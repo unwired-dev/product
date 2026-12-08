@@ -5,6 +5,7 @@ import type {
   EncryptedProductSyncPayloadPage,
 } from '@private-email/contracts/productSync';
 
+import payloadChangedError from '@private-email/contracts/fixtures/productSync.payloadChanged.error.json' with { type: 'json' };
 import {
   mailProfileCapabilityVersion,
   mailProfilesUpgradeRequiredErrorCode,
@@ -13,7 +14,6 @@ import { convexTest } from 'convex-test';
 
 import type { Id } from '../convex/_generated/dataModel.js';
 
-import payloadChangedError from '../../contracts/fixtures/productSync.payloadChanged.error.json' with { type: 'json' };
 import { api, internal } from '../convex/_generated/api.js';
 import schema from '../convex/schema.js';
 import {
@@ -369,57 +369,56 @@ describe('productSync encrypted payloads', () => {
     expect(afterCommit[1]).toBeNull();
   });
 
-  it.each([
-    [
-      'empty transactions',
-      { checks: [], deletes: [], writes: [] },
-      'invalid record count',
-    ],
-    [
-      'oversized transactions',
-      {
-        checks: Array.from({ length: 101 }, (_, index) => ({
-          expectedUpdatedAt: index,
-          payloadIdentifier: `record:${index}`,
-        })),
-        deletes: [],
-        writes: [],
-      },
-      'invalid record count',
-    ],
-    [
-      'duplicate identifiers',
-      {
-        checks: [{ expectedUpdatedAt: 1, payloadIdentifier: 'duplicate' }],
-        deletes: [{ expectedUpdatedAt: 1, payloadIdentifier: 'duplicate' }],
-        writes: [],
-      },
-      'duplicate records',
-    ],
-    [
-      'reserved Recovery material',
-      {
-        checks: [
-          {
-            expectedUpdatedAt: 1,
-            payloadIdentifier: 'product-account-recovery-v1',
-          },
-        ],
-        deletes: [],
-        writes: [],
-      },
-      'Recovery material requires recent authentication',
-    ],
-  ])('rejects %s in an atomic mutation', async (_name, mutation, message) => {
-    expect.assertions(1);
+  it('rejects empty, oversized, duplicate, and reserved atomic mutations', async () => {
+    expect.assertions(4);
     const { asUser, connect } = await connectAppleDevice();
+    const cases = [
+      {
+        message: 'invalid record count',
+        mutation: { checks: [], deletes: [], writes: [] },
+      },
+      {
+        message: 'invalid record count',
+        mutation: {
+          checks: Array.from({ length: 101 }, (_, index) => ({
+            expectedUpdatedAt: index,
+            payloadIdentifier: `record:${index}`,
+          })),
+          deletes: [],
+          writes: [],
+        },
+      },
+      {
+        message: 'duplicate records',
+        mutation: {
+          checks: [{ expectedUpdatedAt: 1, payloadIdentifier: 'duplicate' }],
+          deletes: [{ expectedUpdatedAt: 1, payloadIdentifier: 'duplicate' }],
+          writes: [],
+        },
+      },
+      {
+        message: 'Recovery material requires recent authentication',
+        mutation: {
+          checks: [
+            {
+              expectedUpdatedAt: 1,
+              payloadIdentifier: 'product-account-recovery-v1',
+            },
+          ],
+          deletes: [],
+          writes: [],
+        },
+      },
+    ];
 
-    await expect(
-      asUser.mutation(api.productSync.putEncryptedPayloadsAtomically, {
-        ...mutation,
-        trustedDeviceId: connect.trustedDeviceId,
-      }),
-    ).rejects.toThrow(message);
+    for (const { message, mutation } of cases) {
+      await expect(
+        asUser.mutation(api.productSync.putEncryptedPayloadsAtomically, {
+          ...mutation,
+          trustedDeviceId: connect.trustedDeviceId,
+        }),
+      ).rejects.toThrow(message);
+    }
   });
 
   it('rejects an atomic write encrypted for the wrong key epoch', async () => {
@@ -608,69 +607,53 @@ describe('productSync encrypted payloads', () => {
     expect(response.status).toBe(200);
   });
 
-  it.each([
-    ['missing encrypted payload', { trustedDeviceId: 'device' }],
-    [
-      'invalid algorithm',
+  it('rejects malformed Recovery Key material fields', async () => {
+    expect.assertions(9);
+
+    const { asUser } = await connectAppleDevice();
+    const token = appleIdentityToken(Math.floor(Date.now() / 1000));
+    const malformedBodies = [
+      { trustedDeviceId: 'device' },
       {
         encryptedPayload: { ...encryptedPayload, algorithm: 'AES-128' },
         trustedDeviceId: 'device',
       },
-    ],
-    [
-      'invalid ciphertext',
       {
         encryptedPayload: { ...encryptedPayload, ciphertextBase64: 1 },
         trustedDeviceId: 'device',
       },
-    ],
-    [
-      'invalid key version',
       {
         encryptedPayload: { ...encryptedPayload, keyVersion: '1' },
         trustedDeviceId: 'device',
       },
-    ],
-    [
-      'invalid nonce',
       {
         encryptedPayload: { ...encryptedPayload, nonceBase64: 1 },
         trustedDeviceId: 'device',
       },
-    ],
-    [
-      'invalid schema version',
       {
         encryptedPayload: { ...encryptedPayload, schemaVersion: '1' },
         trustedDeviceId: 'device',
       },
-    ],
-    [
-      'invalid tag',
       {
         encryptedPayload: { ...encryptedPayload, tagBase64: 1 },
         trustedDeviceId: 'device',
       },
-    ],
-    ['invalid trusted device', { encryptedPayload, trustedDeviceId: 1 }],
-    [
-      'invalid expected update time',
+      { encryptedPayload, trustedDeviceId: 1 },
       { encryptedPayload, expectedUpdatedAt: 'now', trustedDeviceId: 'device' },
-    ],
-  ])('rejects malformed Recovery Key material: %s', async (_name, body) => {
-    expect.assertions(1);
+    ];
 
-    const { asUser } = await connectAppleDevice();
-    const response = await asUser.fetch('/product-sync/recovery-material', {
-      body: JSON.stringify(body),
-      headers: {
-        authorization: `Bearer ${appleIdentityToken(Math.floor(Date.now() / 1000))}`,
-        'content-type': 'application/json',
-      },
-      method: 'POST',
-    });
+    for (const body of malformedBodies) {
+      const response = await asUser.fetch('/product-sync/recovery-material', {
+        body: JSON.stringify(body),
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+        },
+        method: 'POST',
+      });
 
-    expect(response.status).toBe(400);
+      expect(response.status).toBe(400);
+    }
   });
 
   it('returns a client error for an unknown trusted device', async () => {
@@ -796,8 +779,8 @@ describe('productSync encrypted payloads', () => {
     expect(account?.productSyncMaterialInitializedAt).toBeTypeOf('number');
   });
 
-  it('paginates encrypted payload listing past the first page', async () => {
-    expect.assertions(4);
+  it('paginates, caps, and preserves unpaginated encrypted payload listing across pages', async () => {
+    expect.assertions(5);
 
     const { asUser, connect } = await connectAppleDevice();
 
@@ -828,12 +811,50 @@ describe('productSync encrypted payloads', () => {
       },
     );
     const pageTwoResponse = requirePayloadPage(pageTwo);
+    const capped = await asUser.query(
+      api.productSync.listEncryptedPayloadsForTrustedDevice,
+      {
+        paginationOpts: {
+          cursor: null,
+          numItems: 1000,
+        },
+        trustedDeviceId: connect.trustedDeviceId,
+      },
+    );
+    const cappedResponse = requirePayloadPage(capped);
+    const nonFinite = await Promise.all(
+      [Number.NaN, Number.POSITIVE_INFINITY].map(async (numItems) =>
+        asUser.query(api.productSync.listEncryptedPayloadsForTrustedDevice, {
+          paginationOpts: { cursor: null, numItems },
+          trustedDeviceId: connect.trustedDeviceId,
+        }),
+      ),
+    );
+    const unpaginated = await asUser.query(
+      api.productSync.listEncryptedPayloadsForTrustedDevice,
+      {
+        trustedDeviceId: connect.trustedDeviceId,
+      },
+    );
 
-    expect(pageOneResponse).toMatchObject({ isDone: false });
-    expect(pageOneResponse.page).toHaveLength(100);
-    expect(pageTwoResponse.isDone).toBe(true);
+    expect({
+      isDone: pageOneResponse.isDone,
+      length: pageOneResponse.page.length,
+    }).toStrictEqual({ isDone: false, length: 100 });
     // The remaining 5 records plus the recovery envelope.
-    expect(pageTwoResponse.page).toHaveLength(6);
+    expect({
+      isDone: pageTwoResponse.isDone,
+      length: pageTwoResponse.page.length,
+    }).toStrictEqual({ isDone: true, length: 6 });
+    expect({
+      isDone: cappedResponse.isDone,
+      length: cappedResponse.page.length,
+    }).toStrictEqual({ isDone: false, length: 100 });
+    // A NaN or infinite page size reads one server page.
+    expect(
+      nonFinite.map((page) => requirePayloadPage(page).page.length),
+    ).toStrictEqual([100, 100]);
+    expect(unpaginated).toHaveLength(100);
   });
 
   it('paginates only encrypted payloads matching an identifier prefix', async () => {
@@ -872,57 +893,34 @@ describe('productSync encrypted payloads', () => {
     );
   });
 
-  it('caps encrypted payload listing pages at the server page size', async () => {
+  it('bounds encrypted payload listing by the caller’s row limit', async () => {
     expect.assertions(2);
 
     const { asUser, connect } = await connectAppleDevice();
 
-    for (let index = 0; index < 105; index += 1) {
-      await putPayload(
-        asUser,
-        connect.trustedDeviceId,
-        `payload-${String(index).padStart(3, '0')}`,
-      );
+    for (let index = 0; index < 3; index += 1) {
+      await putPayload(asUser, connect.trustedDeviceId, `payload-${index}`);
     }
 
-    const page = await asUser.query(
-      api.productSync.listEncryptedPayloadsForTrustedDevice,
-      {
-        paginationOpts: {
-          cursor: null,
-          numItems: 1000,
+    const page = requirePayloadPage(
+      await asUser.query(
+        api.productSync.listEncryptedPayloadsForTrustedDevice,
+        {
+          paginationOpts: { ...firstPage, maximumRowsRead: 2 },
+          payloadIdentifierPrefix: 'payload-',
+          trustedDeviceId: connect.trustedDeviceId,
         },
-        trustedDeviceId: connect.trustedDeviceId,
-      },
-    );
-    const pageResponse = requirePayloadPage(page);
-
-    expect(pageResponse).toMatchObject({ isDone: false });
-    expect(pageResponse.page).toHaveLength(100);
-  });
-
-  it('keeps the unpaginated encrypted payload listing response', async () => {
-    expect.assertions(2);
-
-    const { asUser, connect } = await connectAppleDevice();
-
-    for (let index = 0; index < 105; index += 1) {
-      await putPayload(
-        asUser,
-        connect.trustedDeviceId,
-        `payload-${String(index).padStart(3, '0')}`,
-      );
-    }
-
-    const listed = await asUser.query(
-      api.productSync.listEncryptedPayloadsForTrustedDevice,
-      {
-        trustedDeviceId: connect.trustedDeviceId,
-      },
+      ),
     );
 
-    expect(Array.isArray(listed)).toBe(true);
-    expect(listed).toHaveLength(100);
+    expect(page.page.map((payload) => payload.payloadIdentifier)).toStrictEqual(
+      ['payload-0', 'payload-1'],
+    );
+    expect(page).toMatchObject({
+      isDone: false,
+      pageStatus: 'SplitRequired',
+      splitCursor: expect.any(String),
+    });
   });
 
   it('returns the recovery envelope to a new device of its Product Account only', async () => {
@@ -986,8 +984,8 @@ describe('productSync encrypted payloads', () => {
     expect(missing).toBeNull();
   });
 
-  it('does not expose targeted encrypted payloads across Product Accounts', async () => {
-    expect.assertions(1);
+  it('does not expose encrypted payloads across Product Accounts', async () => {
+    expect.assertions(2);
 
     const t = convexTest(schema, modules);
     const asUser = t.withIdentity(appleIdentity);
@@ -1001,13 +999,7 @@ describe('productSync encrypted payloads', () => {
       platform: 'ios',
     });
     await initializeProductSync(asUser, connect);
-
-    await asUser.mutation(api.productSync.putEncryptedPayloadIfUnchanged, {
-      encryptedPayload,
-      expectedUpdatedAt: undefined,
-      payloadIdentifier: 'payload-001',
-      trustedDeviceId: connect.trustedDeviceId,
-    });
+    await putPayload(asUser, connect.trustedDeviceId, 'payload-001');
 
     await expect(
       asOtherUser.query(api.productSync.getEncryptedPayloadForTrustedDevice, {
@@ -1015,26 +1007,6 @@ describe('productSync encrypted payloads', () => {
         trustedDeviceId: otherConnect.trustedDeviceId,
       }),
     ).resolves.toBeNull();
-  });
-
-  it('does not expose encrypted payloads across Product Accounts', async () => {
-    expect.assertions(1);
-
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const asOtherUser = t.withIdentity(otherAppleIdentity);
-    const connect = await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
-    const otherConnect = await connectTrusted(t, asOtherUser, {
-      deviceIdentifier: 'device-002',
-      platform: 'ios',
-    });
-    await initializeProductSync(asUser, connect);
-
-    await putPayload(asUser, connect.trustedDeviceId, 'payload-001');
-
     await expect(
       asOtherUser.query(api.productSync.listEncryptedPayloadsForTrustedDevice, {
         paginationOpts: firstPage,
@@ -1070,8 +1042,8 @@ describe('productSync encrypted payloads', () => {
     ).rejects.toThrow('Trusted device required');
   });
 
-  it('rejects encrypted payload reads using another Product Account device', async () => {
-    expect.assertions(2);
+  it('rejects encrypted payload reads and writes using another Product Account device', async () => {
+    expect.assertions(3);
 
     const t = convexTest(schema, modules);
     const asUser = t.withIdentity(appleIdentity);
@@ -1099,23 +1071,6 @@ describe('productSync encrypted payloads', () => {
         trustedDeviceId: otherConnect.trustedDeviceId,
       }),
     ).rejects.toThrow('Trusted device required');
-  });
-
-  it('rejects writes from a trusted device outside the signed-in Product Account', async () => {
-    expect.assertions(1);
-
-    const t = convexTest(schema, modules);
-    const asUser = t.withIdentity(appleIdentity);
-    const asOtherUser = t.withIdentity(otherAppleIdentity);
-    const otherConnect = await connectTrusted(t, asOtherUser, {
-      deviceIdentifier: 'device-002',
-      platform: 'ios',
-    });
-    await connectTrusted(t, asUser, {
-      deviceIdentifier: 'device-001',
-      platform: 'ios',
-    });
-
     await expect(
       asUser.mutation(api.productSync.putEncryptedPayloadIfUnchanged, {
         encryptedPayload,

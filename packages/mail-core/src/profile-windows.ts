@@ -332,13 +332,14 @@ export const createProfileChoices = (native: NativePreferences) => {
 export type ProfileChoicesStore = ReturnType<typeof createProfileChoices>;
 
 // Where a Mac Inbox window was in its Mail Profile's mail: its chosen mailbox, folder, Gmail view,
-// Unified Mailbox or Outbox, and its selected message.
+// Unified Mailbox, Pins or Outbox, and its selected message.
 const WindowPlaceSchema = Schema.Struct({
   profile: Schema.NonEmptyString,
   view: Schema.Struct({
     mailbox: Schema.optional(Schema.String),
     folder: Schema.optional(Schema.String),
     unified: Schema.optional(Schema.Literals(unifiedRoles)),
+    pins: Schema.optional(Schema.Boolean),
     outbox: Schema.optional(Schema.Boolean),
   }),
   selected: Schema.optional(

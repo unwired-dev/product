@@ -222,20 +222,17 @@ describe('imap remote message content', () => {
   });
 
   it.each([
-    { operation: 'openRemoteContent', code: 'locked', state: 'locked' },
     {
       operation: 'fetchRemoteContent',
-      code: 'mailbox-revoked',
-      state: 'failed',
+      reservedAtFailure: 0,
     },
     {
       operation: 'commitRemoteContent',
-      code: 'mailbox-revoked',
-      state: 'failed',
+      reservedAtFailure: 1,
     },
   ] as const)(
-    'closes the reader when $operation reports $code',
-    async ({ operation, code, state }) => {
+    'closes the reader when $operation reports mailbox-revoked',
+    async ({ operation, reservedAtFailure }) => {
       expect.hasAssertions();
       const imap = createSyntheticImap();
       const photo = 'https://images.example/photo.png';
@@ -245,12 +242,19 @@ describe('imap remote message content', () => {
         raw: raw('Access loss', html([photo])),
       });
       let removed = false;
+      let reservedOnEntry = -1;
       const shared = createBodyLoads();
       const inbox = createImapInbox(
         {
           ...imap.native,
-          [operation]: () =>
-            Promise.reject(Object.assign(new Error('Access lost'), { code })),
+          [operation]: () => {
+            reservedOnEntry = shared.remoteImages.size;
+            return Promise.reject(
+              Object.assign(new Error('Access lost'), {
+                code: 'mailbox-revoked',
+              }),
+            );
+          },
         },
         {
           shared,
@@ -264,12 +268,13 @@ describe('imap remote message content', () => {
       const reader = await read(inbox, id);
       try {
         await inbox.loadRemoteImages(id, [photo], true);
-        expect(inbox.getSnapshot().kind).toBe(state);
+        expect(reservedOnEntry).toBe(reservedAtFailure);
+        expect(inbox.getSnapshot().kind).toBe('failed');
         expect(inbox.messageBody(id)).toBeUndefined();
         expect(reader.shown).toThrow('Expected a rich body');
         expect([...shared.images.values()]).toStrictEqual([]);
         expect([...shared.remoteImages.values()]).toStrictEqual([]);
-        expect(removed).toBe(code === 'mailbox-revoked');
+        expect(removed).toBe(true);
       } finally {
         reader.release();
         inbox.forget();

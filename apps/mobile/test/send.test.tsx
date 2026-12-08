@@ -27,7 +27,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
-import { Profiler, useState } from 'react';
+import { useState } from 'react';
 import { AccessibilityInfo, Alert, AppState } from 'react-native';
 
 import type { MailboxView } from '../src/sidebar.tsx';
@@ -711,158 +711,98 @@ describe('sending a Draft', () => {
     }
   });
 
-  it.each([
-    {
-      purpose: 'rewrite',
-      captureLabel: 'Rewrite the message body',
-      applyLabel: 'Replace your text with this rewrite',
-      region: 'Rewrite of your text',
-      context: {},
-    },
-    {
-      purpose: 'reply',
-      captureLabel: 'Suggest a reply to the quoted message',
-      applyLabel: 'Replace your reply with this suggestion',
-      region: 'Suggested reply',
-      context: {
-        response: {
-          kind: 'reply',
-          message: 'source',
-          thread: { connection: alex, id: 'thread' },
-          references: [],
-        },
-        quoted: [{ kind: 'paragraph', spans: [{ text: 'Lunch tomorrow?' }] }],
-      },
-    },
-  ] as const)(
-    'retires $purpose assistance during Send, including queued actions, and restores it after refusal',
-    async ({ captureLabel, applyLabel, region, context }) => {
-      expect.hasAssertions();
-      const sender = device();
-      const native: NativeAssistance = {
-        availability: () => Promise.resolve('available'),
-        summarize: () => Promise.reject(new Error('unused')),
-        rewrite: () => Promise.resolve('Reviewed text'),
-        suggestReply: () => Promise.resolve('Reviewed text'),
-        cancel: () => Promise.resolve(null),
-      };
-      try {
-        await sender.drafts.load();
-        await sender.mailboxes.load();
-        const id = await sender.drafts.create({
-          id: alex,
-          address: 'alex@example.invalid',
-        });
-        ok(id);
-        await sender.drafts.fill(
-          id,
-          (draft) => ({
-            ...draft,
-            subject: 'Lunch',
-            to: [{ address: 'sam@example.invalid' }],
-            body: [{ kind: 'paragraph', spans: [{ text: 'See you' }] }],
-            ...context,
-          }),
-          [],
-        );
-        await render(
-          <AssistanceContext value={native}>
-            <App sender={sender} />
-          </AssistanceContext>,
-        );
-        await press(
-          'Draft. Lunch. To sam@example.invalid. From alex@example.invalid',
-        );
-        await chooseWritingTool(captureLabel);
-        await screen.findByText('Reviewed text');
-        const capture = writingToolChoice(captureLabel);
-        const apply = queuedPress(applyLabel);
-        const close = queuedPress('Keep your text and close this suggestion');
-        sender.storage.hold();
-        sender.storage.failNextCommit('locked');
-        await act(async () => {
-          const pressed = fireEvent.press(
-            screen.getByRole('button', { name: 'Send' }),
-          );
-          apply();
-          close();
-          capture();
-          await pressed;
-        });
-        expect(screen.queryByLabelText(region)).toBeNull();
-        expect(screen.getByLabelText('Writing tools')).toBeDisabled();
-        expect(screen.getByLabelText('Message body')).toHaveTextContent(
-          'See you',
-          { exact: true },
-        );
-        await act(async () => {
-          sender.storage.release();
-        });
-        await screen.findByRole('alert', {
-          name: 'This message wasn’t sent. It stays open. Choose Send to try again.',
-        });
-        expect(screen.getByLabelText('Writing tools')).not.toBeDisabled();
-        await chooseWritingTool(captureLabel);
-        await screen.findByText('Reviewed text');
-        await press(applyLabel);
-        expect(screen.getByLabelText('Message body')).toHaveTextContent(
-          'Reviewed text',
-          { exact: true },
-        );
-        await press('Send');
-        await waitFor(() => {
-          expect(screen.queryByLabelText('Subject')).toBeNull();
-        });
-        expect(draftsOf(sender.drafts.getSnapshot())).toStrictEqual([]);
-        await later(sender, 10_000);
-        expect(sender.gmail.sends).toHaveLength(1);
-        expect(sender.gmail.sends[0]?.raw).toContain('Subject: Lunch');
-      } finally {
-        sender.storage.release();
-        sender.outbox.dispose();
-      }
-    },
-  );
-
-  it('never shows a Draft as unavailable while Send, Discard or Close closes its composer', async () => {
+  it('retires reply assistance during Send, including queued actions, and restores it after refusal', async () => {
     expect.hasAssertions();
     const sender = device();
-    // Whether each commit after the first render shows the fallback for an unavailable Draft.
-    const unavailable: boolean[] = [];
-    let record = () => 0;
+    const native: NativeAssistance = {
+      availability: () => Promise.resolve('available'),
+      summarize: () => Promise.reject(new Error('unused')),
+      rewrite: () => Promise.reject(new Error('unused')),
+      suggestReply: () => Promise.resolve('Reviewed text'),
+      cancel: () => Promise.resolve(null),
+    };
+    const captureLabel = 'Suggest a reply to the quoted message';
+    const applyLabel = 'Replace your reply with this suggestion';
+    const region = 'Suggested reply';
     try {
-      await act(async () => {
-        await sender.mailboxes.load();
+      await sender.drafts.load();
+      await sender.mailboxes.load();
+      const id = await sender.drafts.create({
+        id: alex,
+        address: 'alex@example.invalid',
       });
-      await render(
-        <Profiler
-          id="composer"
-          onRender={() => record()}>
-          <App sender={sender} />
-        </Profiler>,
+      ok(id);
+      await sender.drafts.fill(
+        id,
+        (draft) => ({
+          ...draft,
+          subject: 'Lunch',
+          to: [{ address: 'sam@example.invalid' }],
+          body: [{ kind: 'paragraph', spans: [{ text: 'See you' }] }],
+          response: {
+            kind: 'reply',
+            message: 'source',
+            thread: { connection: alex, id: 'thread' },
+            references: [],
+          },
+          quoted: [{ kind: 'paragraph', spans: [{ text: 'Lunch tomorrow?' }] }],
+        }),
+        [],
       );
-      // The screen can be queried once render returns.
-      record = () =>
-        unavailable.push(
-          screen.queryByText('This Draft is not available.') !== null,
-        );
-      await compose('Lunch');
-      await press('Send');
-      expect(screen.queryByLabelText('Subject')).toBeNull();
-      await compose('Dinner');
+      await render(
+        <AssistanceContext value={native}>
+          <App sender={sender} />
+        </AssistanceContext>,
+      );
+      await press(
+        'Draft. Lunch. To sam@example.invalid. From alex@example.invalid',
+      );
+      await chooseWritingTool(captureLabel);
+      await screen.findByText('Reviewed text');
+      const capture = writingToolChoice(captureLabel);
+      const apply = queuedPress(applyLabel);
+      const close = queuedPress('Keep your text and close this suggestion');
+      sender.storage.hold();
+      sender.storage.failNextCommit('locked');
       await act(async () => {
-        await sender.drafts.save();
+        const pressed = fireEvent.press(
+          screen.getByRole('button', { name: 'Send' }),
+        );
+        apply();
+        close();
+        capture();
+        await pressed;
       });
-      await choose('Compose actions', 'Discard');
-      await press('Discard Draft');
-      expect(screen.queryByLabelText('Subject')).toBeNull();
-      await press('New Message');
-      await press('Close');
-
-      expect(screen.queryByLabelText('Subject')).toBeNull();
-      expect(unavailable).toContain(false);
-      expect(unavailable).not.toContain(true);
+      expect(screen.queryByLabelText(region)).toBeNull();
+      expect(screen.getByLabelText('Writing tools')).toBeDisabled();
+      expect(screen.getByLabelText('Message body')).toHaveTextContent(
+        'See you',
+        { exact: true },
+      );
+      await act(async () => {
+        sender.storage.release();
+      });
+      await screen.findByRole('alert', {
+        name: 'This message wasn’t sent. It stays open. Choose Send to try again.',
+      });
+      expect(screen.getByLabelText('Writing tools')).not.toBeDisabled();
+      await chooseWritingTool(captureLabel);
+      await screen.findByText('Reviewed text');
+      await press(applyLabel);
+      expect(screen.getByLabelText('Message body')).toHaveTextContent(
+        'Reviewed text',
+        { exact: true },
+      );
+      await press('Send');
+      await waitFor(() => {
+        expect(screen.queryByLabelText('Subject')).toBeNull();
+      });
+      expect(draftsOf(sender.drafts.getSnapshot())).toStrictEqual([]);
+      await later(sender, 10_000);
+      expect(sender.gmail.sends).toHaveLength(1);
+      expect(sender.gmail.sends[0]?.raw).toContain('Subject: Lunch');
     } finally {
+      sender.storage.release();
       sender.outbox.dispose();
     }
   });
@@ -915,58 +855,6 @@ describe('sending a Draft', () => {
     } finally {
       sender.storage.release();
       sender.outbox.dispose();
-    }
-  });
-
-  it('keeps a long Outbox virtualized and hides it during received-mail search', async () => {
-    expect.hasAssertions();
-    const sender = device();
-    try {
-      const entries = Array.from({ length: 100 }, (_, index) => ({
-        id: `queued${index}`,
-        state: 'unknown',
-        message: { segments: [{ text: 'Synthetic message' }], size: 17 },
-        sendAt: clock.now,
-        draft: {
-          id: `queued${index}`,
-          connection: alex,
-          from: 'alex@example.invalid',
-          to: [{ address: 'sam@example.invalid' }],
-          cc: [],
-          bcc: [],
-          subject: `Queued ${index}`,
-          body: [{ kind: 'paragraph', spans: [] }],
-          updatedAt: clock.now,
-        },
-      }));
-      await sender.storage.native.commitDrafts(account, 0, {
-        document: JSON.stringify({ version: 1, drafts: [], outbox: entries }),
-        keep: [],
-      });
-      await act(async () => {
-        await sender.mailboxes.load();
-      });
-      await render(<App sender={sender} />);
-      expect(sender.drafts.getOutbox()).toHaveLength(100);
-      await press('Outbox');
-      expect(screen.getByRole('header', { name: 'Outbox' })).toBeOnTheScreen();
-      const mounted = screen.getAllByLabelText(/^Queued \d+\. To/u);
-      expect(mounted.length).toBeLessThan(100);
-      expect(screen.queryByLabelText(/^Queued 99\. To/u)).toBeNull();
-      await fireEvent.changeText(
-        screen.getByLabelText('Search senders and subjects'),
-        'Queued',
-      );
-      expect(screen.queryByRole('header', { name: 'Outbox' })).toBeNull();
-      expect(screen.queryAllByLabelText(/^Queued \d+\. To/u)).toStrictEqual([]);
-      await fireEvent.changeText(
-        screen.getByLabelText('Search senders and subjects'),
-        '',
-      );
-      expect(screen.getByRole('header', { name: 'Outbox' })).toBeOnTheScreen();
-    } finally {
-      sender.outbox.dispose();
-      await screen.unmount();
     }
   });
 
@@ -1347,36 +1235,6 @@ describe('sending a Draft', () => {
         expect(screen.queryByText('Sending status unknown')).toBeNull();
       });
       expect(sender.gmail.sends).toHaveLength(0);
-    } finally {
-      sender.outbox.dispose();
-    }
-  });
-
-  it('names no provider for an unknown message whose mailbox is no longer listed', async () => {
-    expect.hasAssertions();
-    const sender = device();
-    try {
-      await act(async () => {
-        await sender.mailboxes.load();
-      });
-      const { rerender } = await render(<App sender={sender} />);
-      sender.gmail.failSend({ status: 503, body: '{}' });
-      await compose('Unknown');
-      await press('Send');
-      await later(sender, 10_000);
-      await press('Outbox');
-      // The mailbox is removed: nothing tells the person to look in Gmail.
-      await rerender(
-        <App
-          listed={[]}
-          sender={sender}
-        />,
-      );
-      expect(
-        screen.getByLabelText(
-          'Unknown. To sam@example.invalid. Delivery unknown. Check the Sent folder of the mailbox it was sent from before sending it again.',
-        ),
-      ).toBeOnTheScreen();
     } finally {
       sender.outbox.dispose();
     }

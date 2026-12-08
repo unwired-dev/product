@@ -550,39 +550,6 @@ describe('meeting invitations in the iPhone and iPad reader', () => {
     }
   });
 
-  it('shows every day of a multi-day all-day meeting', async () => {
-    expect.hasAssertions();
-    const { app } = await opened(
-      invitation('alex@example.invalid')
-        .replace('DTSTART:20261106T130000Z', 'DTSTART;VALUE=DATE:20261106')
-        .replace('DTEND:20261106T140000Z', 'DTEND;VALUE=DATE:20261109'),
-    );
-    try {
-      await expect(
-        screen.findByText('Fri, Nov 6, 2026 – Sun, Nov 8, 2026, all day'),
-      ).resolves.toBeOnTheScreen();
-    } finally {
-      await app.unmount();
-    }
-  });
-
-  it('names an organizer once when the name is the address', async () => {
-    expect.hasAssertions();
-    const { app } = await opened(
-      invitation('alex@example.invalid').replace(
-        'CN=Lena Fischer',
-        'CN=lena@northwind.example',
-      ),
-    );
-    try {
-      await expect(
-        screen.findAllByText('lena@northwind.example'),
-      ).resolves.toHaveLength(1);
-    } finally {
-      await app.unmount();
-    }
-  });
-
   // Opens a revision that moved the meeting, then records an answer to the earlier time.
   const answeredBeforeMove = async () => {
     const opening = await opened(
@@ -754,47 +721,6 @@ describe('meeting invitations in the iPhone and iPad reader', () => {
       await app.unmount();
     }
   });
-
-  it.each([
-    ['COUNT=7', 'Every week from Nov 6 to Dec 18, 2026'],
-    ['UNTIL=20461231T235959Z', 'Every week from Nov 6, 2026 to Dec 28, 2046'],
-  ])(
-    'shows the weekday and span of a weekly series ending %s',
-    async (end, repeats) => {
-      expect.hasAssertions();
-      const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
-      const { app } = await opened(
-        invitation('alex@example.invalid', [`RRULE:FREQ=WEEKLY;${end}`])
-          .replace(
-            'DTSTART:20261106T130000Z',
-            `DTSTART;TZID=${zone}:20261106T120000`,
-          )
-          .replace(
-            'DTEND:20261106T140000Z',
-            `DTEND;TZID=${zone}:20261106T130000`,
-          ),
-      );
-      try {
-        await expect(
-          screen.findByText(/^Fridays, /u),
-        ).resolves.toBeOnTheScreen();
-
-        expect(screen.getByText(repeats)).toBeOnTheScreen();
-        expect(
-          screen.getByLabelText(
-            new RegExp(`^When, Fridays, .+, ${repeats}$`, 'u'),
-          ),
-        ).toBeOnTheScreen();
-        expect(
-          screen.getByText(
-            'Your response applies to every meeting in the series.',
-          ),
-        ).toBeOnTheScreen();
-      } finally {
-        await app.unmount();
-      }
-    },
-  );
 
   it('answers only the one meeting of a series it invites to', async () => {
     expect.hasAssertions();

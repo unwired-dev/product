@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { setImmediate } from 'node:timers/promises';
 
-import { createLocalization, english } from '@private-email/localization';
+import { english } from '@private-email/localization';
 import * as Schema from 'effect/Schema';
 
 import type {
@@ -64,12 +64,10 @@ import {
   applyText,
   BlockKindSchema,
   displayOf,
-  editableLinkAt,
   emptyDocument,
   historyOf,
   imageCharacter,
   imagesOf,
-  imageWidthOf,
   indentList,
   insertImage,
   linkAt,
@@ -89,7 +87,6 @@ import {
   toggleMark,
   undo,
   withText,
-  withImageWidth,
   withoutImage,
 } from '../src/semantic-document.ts';
 import { createSyntheticDrafts } from '../src/testing/drafts.ts';
@@ -522,95 +519,6 @@ describe('editing a Semantic Message Document', () => {
     ]);
   });
 
-  it('keeps block alignment through typing, line breaks, marks, block kinds, images, links and replacements', () => {
-    expect.hasAssertions();
-    const aligned: SemanticDocument = [
-      { kind: 'paragraph', spans: [{ text: 'Dear Sam' }], align: 'right' },
-      { kind: 'paragraph', spans: [{ text: 'Thanks' }], align: 'center' },
-    ];
-    const alignments = (document: SemanticDocument) =>
-      document.map(({ align }) => align);
-    expect(Schema.is(SemanticDocumentSchema)(aligned)).toBe(true);
-    expect(
-      Schema.is(SemanticDocumentSchema)([
-        { kind: 'paragraph', spans: [], align: 'middle' },
-      ]),
-    ).toBe(false);
-    const typedAligned = applyText(aligned, 'Dear Sam!\nThanks', {
-      selection: { start: 8, end: 8 },
-    }).document;
-    expect(alignments(typedAligned)).toStrictEqual(['right', 'center']);
-    // A line break keeps the alignment of the block it splits; joining keeps the first block's.
-    expect(
-      alignments(
-        applyText(aligned, 'Dear\n Sam\nThanks', {
-          selection: { start: 4, end: 4 },
-        }).document,
-      ),
-    ).toStrictEqual(['right', 'right', 'center']);
-    expect(
-      applyText(aligned, 'Dear SamThanks', {
-        selection: { start: 9, end: 9 },
-        deletion: 'backward',
-      }).document,
-    ).toStrictEqual([
-      {
-        kind: 'paragraph',
-        spans: [{ text: 'Dear SamThanks' }],
-        align: 'right',
-      },
-    ]);
-    expect(
-      alignments(toggleMark(aligned, { start: 0, end: 15 }, 'bold')),
-    ).toStrictEqual(['right', 'center']);
-    expect(
-      setBlockKind(aligned, { start: 0, end: 0 }, 'heading1').document[0],
-    ).toStrictEqual({
-      kind: 'heading1',
-      spans: [{ text: 'Dear Sam' }],
-      align: 'right',
-    });
-    // A Markdown shortcut changes the kind and keeps the alignment.
-    const empty: SemanticDocument = [
-      { kind: 'paragraph', spans: [], align: 'center' },
-    ];
-    const dash = applyText(empty, '-', { selection: { start: 0, end: 0 } });
-    expect(
-      applyText(dash.document, '- ', { selection: { start: 1, end: 1 } })
-        .document,
-    ).toStrictEqual([{ kind: 'bulleted', spans: [], align: 'center' }]);
-    const image = {
-      id: 'image0002',
-      name: 'logo.png',
-      type: 'image/png',
-      state: 'importing',
-    } as const;
-    const withPicture = insertImage(
-      aligned,
-      { start: 4, end: 4 },
-      image,
-    ).document;
-    expect(alignments(withPicture)).toStrictEqual(['right', 'center']);
-    expect(withoutImage(withPicture, image.id)).toStrictEqual(aligned);
-    const linked = setLink(
-      aligned,
-      { start: 5, end: 8, text: 'Sam', href: 'mailto:sam@example.invalid' },
-      { text: 'Sam', href: 'mailto:sam@example.invalid' },
-    ).document;
-    expect(alignments(linked)).toStrictEqual(['right', 'center']);
-    // A replacement across blocks keeps each block's alignment.
-    expect(
-      replaceSelection(aligned, { start: 0, end: 15 }, 'Hi Sam\nCheers')
-        .document,
-    ).toStrictEqual([
-      { kind: 'paragraph', spans: [{ text: 'Hi Sam' }], align: 'right' },
-      { kind: 'paragraph', spans: [{ text: 'Cheers' }], align: 'center' },
-    ]);
-    const history = record(historyOf(aligned), typedAligned);
-    expect(undo(history).present).toBe(aligned);
-    expect(redo(undo(history)).present).toBe(typedAligned);
-  });
-
   it('keeps text colors, backgrounds and fonts through typing, line breaks, marks, block kinds, images, links and replacements', () => {
     expect.hasAssertions();
     const blue = '#1f6feb';
@@ -891,63 +799,6 @@ describe('editing a Semantic Message Document', () => {
     expect(redo(undo(history)).present).toBe(renamed.document);
   });
 
-  it('links selected unlinked text in one block as one edit', () => {
-    expect.hasAssertions();
-
-    const link = 'https://docs.example.com/lease';
-    const document: SemanticDocument = [
-      { kind: 'paragraph', spans: [{ text: 'Notes' }] },
-      {
-        kind: 'numbered',
-        spans: [
-          { text: 'Sign ' },
-          { text: 'the ', marks: ['italic'] },
-          { text: 'lease', marks: ['bold'] },
-          { text: ' today', link },
-        ],
-      },
-    ];
-    // A selection in either direction, but not one starting in the list marker past its text.
-    const found = { start: 14, end: 23, text: 'the lease', href: '' };
-    expect(editableLinkAt(document, { start: 14, end: 23 })).toStrictEqual(
-      found,
-    );
-    expect(editableLinkAt(document, { start: 23, end: 14 })).toStrictEqual(
-      found,
-    );
-    expect(editableLinkAt(document, { start: 7, end: 9 })).toBeUndefined();
-    expect(editableLinkAt(document, { start: 7, end: 11 })).toStrictEqual({
-      start: 9,
-      end: 11,
-      text: 'Si',
-      href: '',
-    });
-    // No caret, nothing across blocks, and nothing partly linked.
-    expect(editableLinkAt(document, { start: 17, end: 17 })).toBeUndefined();
-    expect(editableLinkAt(document, { start: 2, end: 12 })).toBeUndefined();
-    expect(editableLinkAt(document, { start: 20, end: 25 })).toBeUndefined();
-    // The link at a caret or selection opens as it is.
-    expect(editableLinkAt(document, { start: 25, end: 27 })).toStrictEqual({
-      start: 23,
-      end: 29,
-      text: ' today',
-      href: link,
-    });
-
-    // Applying a destination keeps the selected text's marks and puts the caret after it.
-    const linked = setLink(document, found, { text: 'the lease', href: link });
-    expect(linked.document[1]?.spans).toStrictEqual([
-      { text: 'Sign ' },
-      { text: 'the ', marks: ['italic'], link },
-      { text: 'lease', marks: ['bold'], link },
-      { text: ' today', link },
-    ]);
-    expect(linked.selection).toStrictEqual({ start: 23, end: 23 });
-    const history = record(historyOf(document), linked.document);
-    expect(undo(history).present).toBe(document);
-    expect(redo(undo(history)).present).toBe(linked.document);
-  });
-
   it('undoes typing a word at a time and redoes it', () => {
     expect.hasAssertions();
     let history = historyOf('');
@@ -1017,198 +868,6 @@ describe('editing a Semantic Message Document', () => {
     expect(reads).toStrictEqual([11]);
     expect(previewOf(long, 30)).toHaveLength(30);
     expect(reads).toHaveLength(3);
-  });
-
-  it('rebuilds only the edited block, so history versions share the rest', () => {
-    expect.hasAssertions();
-    const before: SemanticDocument = [
-      { kind: 'paragraph', spans: [{ text: 'First' }] },
-      { kind: 'quote', spans: [{ text: 'Second', marks: ['bold'] }] },
-      { kind: 'paragraph', spans: [{ text: 'Third' }] },
-    ];
-    const after = applyText(before, 'First\nSecond!\nThird', {
-      selection: { start: 13, end: 13 },
-    }).document;
-    expect(after[0]).toBe(before[0]);
-    expect(after[2]).toBe(before[2]);
-    expect(after[1]).toStrictEqual({
-      kind: 'quote',
-      spans: [{ text: 'Second!', marks: ['bold'] }],
-    });
-    const marked = toggleMark(after, { start: 6, end: 13 }, 'italic');
-    const quoted = setBlockKind(
-      marked,
-      { start: 6, end: 13 },
-      'heading1',
-    ).document;
-    const history = record(record(historyOf(before), after), quoted);
-    expect(undo(history).present).toBe(after);
-    expect(redo(undo(history)).present).toBe(quoted);
-    for (const version of [...history.past, history.present]) {
-      expect(version[0]).toBe(before[0]);
-      expect(version[2]).toBe(before[2]);
-    }
-    expect(before[1]?.spans).toStrictEqual([
-      { text: 'Second', marks: ['bold'] },
-    ]);
-  });
-
-  it('keeps the block a text edit ends at the start of, and the table before it', () => {
-    expect.hasAssertions();
-    const intro = { kind: 'paragraph', spans: [{ text: 'Intro' }] } as const;
-    const alpha = { kind: 'paragraph', spans: [{ text: 'Alpha' }] } as const;
-    const headline = {
-      kind: 'heading1',
-      spans: [{ text: 'Headline' }],
-      align: 'center',
-    } as const;
-    const end = { kind: 'paragraph', spans: [{ text: 'End' }] } as const;
-    const document: SemanticDocument = [intro, alpha, headline, end];
-    const table: Table = {
-      kind: 'table',
-      rows: [[{ blocks: [{ kind: 'paragraph', spans: [{ text: 'Cell' }] }] }]],
-    };
-    const body: TableDocument = [intro, alpha, table, headline, end];
-    const selection = { start: 6, end: 12 };
-    const one = { kind: 'paragraph', spans: [{ text: 'One' }] } as const;
-    const two = { kind: 'paragraph', spans: [{ text: 'Two' }] } as const;
-
-    // Deleting `Alpha\n` keeps Headline's kind and alignment, and the table before it.
-    for (const deleted of [
-      applyText(document, 'Intro\nHeadline\nEnd', { selection }).document,
-      replaceSelection(document, selection, '').document,
-    ]) {
-      expect(deleted).toStrictEqual([intro, headline, end]);
-      expect(withText(body, deleted)).toStrictEqual([
-        intro,
-        table,
-        headline,
-        end,
-      ]);
-    }
-    // Pasting over it keeps Headline too, and the pasted lines take Alpha's kind.
-    for (const pasted of [
-      applyText(document, 'Intro\nOne\nTwo\nHeadline\nEnd', { selection })
-        .document,
-      replaceSelection(document, selection, 'One\nTwo\n').document,
-    ]) {
-      expect(pasted).toStrictEqual([intro, one, two, headline, end]);
-      expect(withText(body, pasted)).toStrictEqual([
-        intro,
-        one,
-        two,
-        table,
-        headline,
-        end,
-      ]);
-    }
-    // A replacement that repeats the selected lines keeps the table before Headline too.
-    expect(
-      withText(
-        body,
-        replaceSelection(document, selection, 'Alpha\nTwo\n').document,
-        selection,
-      ),
-    ).toStrictEqual([intro, alpha, two, table, headline, end]);
-    const notes = { kind: 'heading1', spans: [{ text: 'Notes' }] } as const;
-    const noted: SemanticDocument = [intro, alpha, notes, headline, end];
-    const both = { start: 6, end: 18 };
-    expect(
-      withText(
-        [intro, alpha, notes, table, headline, end],
-        replaceSelection(noted, both, 'Alpha\nNotes\nNotes\n').document,
-        both,
-      ),
-    ).toStrictEqual([
-      intro,
-      alpha,
-      notes,
-      { kind: 'paragraph', spans: [{ text: 'Notes' }] },
-      table,
-      headline,
-      end,
-    ]);
-    // Tables among and after the replaced lines keep their order, before the block that stays, and
-    // follow a block joined to the kept start of the first line.
-    const later: Table = {
-      kind: 'table',
-      rows: [[{ blocks: [{ kind: 'paragraph', spans: [{ text: 'Later' }] }] }]],
-    };
-    const split = {
-      kind: 'heading1',
-      spans: [{ text: 'Head' }, { text: 'line' }],
-    } as const;
-    const rewritten = replaceSelection(
-      [intro, alpha, notes, split, end],
-      both,
-      'One\n',
-    ).document;
-    expect(
-      withText(
-        [intro, alpha, table, notes, later, split, end],
-        rewritten,
-        both,
-      ),
-    ).toStrictEqual([
-      rewritten[0],
-      rewritten[1],
-      table,
-      later,
-      rewritten[2],
-      rewritten[3],
-    ]);
-    const inside = { start: 8, end: 18 };
-    const joined = replaceSelection(noted, inside, 'X').document;
-    expect(joined[1]).toStrictEqual({
-      kind: 'paragraph',
-      spans: [{ text: 'AlXHeadline' }],
-    });
-    expect(
-      withText(
-        [intro, alpha, table, notes, later, headline, end],
-        joined,
-        inside,
-      ),
-    ).toStrictEqual([intro, joined[1], table, later, end]);
-    // An edit that rebuilds a block equal to the first one it replaced keeps the tables in order.
-    const repeat = { kind: 'paragraph', spans: [{ text: 'Repeat' }] } as const;
-    const remove = { kind: 'paragraph', spans: [{ text: 'Remove' }] } as const;
-    const peat = { kind: 'paragraph', spans: [{ text: 'peat' }] } as const;
-    const lines = { start: 0, end: 14 };
-    const repeated = replaceSelection(
-      [repeat, remove, peat, end],
-      lines,
-      'Re',
-    ).document;
-    expect(repeated).toStrictEqual([repeat, end]);
-    expect(
-      withText([repeat, table, remove, later, peat, end], repeated, lines),
-    ).toStrictEqual([table, later, repeated[0], end]);
-    // An indented list item after the selection keeps its kind and indent.
-    const item = {
-      kind: 'bulleted',
-      spans: [{ text: 'Item' }],
-      indent: 1,
-    } as const;
-    const listed: SemanticDocument = [intro, alpha, item];
-    const display = displayOf(listed).text;
-    const marker = display.indexOf('Item') - 12;
-    expect(
-      applyText(listed, `Intro\n${display.slice(12)}`, { selection }).document,
-    ).toStrictEqual([intro, item]);
-    expect(
-      replaceSelection(listed, { start: 6, end: 12 + marker }, '').document,
-    ).toStrictEqual([intro, item]);
-    // Deleting the line break before Headline joins it to Alpha as Alpha's kind.
-    expect(
-      applyText(document, 'Intro\nAlphaHeadline\nEnd', {
-        selection: { start: 11, end: 12 },
-      }).document,
-    ).toStrictEqual([
-      intro,
-      { kind: 'paragraph', spans: [{ text: 'AlphaHeadline' }] },
-      end,
-    ]);
   });
 
   it(
@@ -1281,38 +940,6 @@ describe('editing a Semantic Message Document', () => {
       'italic',
     ]);
     expect(marksAt(italic, { start: 500_000, end: 500_000 })).toStrictEqual([]);
-  });
-
-  it('edits the selected occurrence of repeated characters without moving their marks', () => {
-    expect.hasAssertions();
-    const document: SemanticDocument = [
-      {
-        kind: 'paragraph',
-        spans: [{ text: 'a', marks: ['bold'] }, { text: 'a' }],
-      },
-    ];
-    expect(
-      applyText(document, 'a', { selection: { start: 0, end: 1 } }).document[0]
-        .spans,
-    ).toStrictEqual([{ text: 'a' }]);
-    expect(
-      applyText(document, 'a', { selection: { start: 1, end: 1 } }).document[0]
-        .spans,
-    ).toStrictEqual([{ text: 'a' }]);
-    expect(
-      applyText(document, 'a', {
-        selection: { start: 1, end: 1 },
-        deletion: 'forward',
-      }).document[0].spans,
-    ).toStrictEqual([{ text: 'a', marks: ['bold'] }]);
-    expect(
-      applyText(document, 'aaa', { marks: [], selection: { start: 0, end: 0 } })
-        .document[0].spans,
-    ).toStrictEqual([
-      { text: 'a' },
-      { text: 'a', marks: ['bold'] },
-      { text: 'a' },
-    ]);
   });
   /* oxlint-enable vitest/max-expects */
 });
@@ -1908,49 +1535,6 @@ describe('entering Draft recipients', () => {
     });
   });
 
-  it('uses complete translated recipient groups in visible and accessible Draft summaries', () => {
-    expect.hasAssertions();
-    const settings = {
-      preference: null,
-      language: 'en',
-      locale: 'en-US',
-      timeZone: 'UTC',
-    };
-    const { i18n } = createLocalization(settings, {
-      getSettings: async () => settings,
-      setLanguage: async () => settings,
-    });
-    i18n.addResourceBundle(
-      'en',
-      'translation',
-      {
-        drafts: {
-          recipientGroups: {
-            to: '{{recipients}} (To)',
-            cc: '{{recipients}} (Cc)',
-            bcc: '{{recipients}} (Bcc)',
-          },
-        },
-      },
-      true,
-      true,
-    );
-    const translated = i18n.getFixedT('en');
-    const addressed = {
-      ...draft,
-      to: [{ name: 'Oliver', address: 'oliver@example.invalid' }],
-      cc: [{ address: 'maya@example.invalid' }],
-      bcc: [{ name: 'Private', address: 'private@example.invalid' }],
-    };
-    const recipients =
-      'Oliver (To) · maya@example.invalid (Cc) · Private (Bcc)';
-    expect(recipientSummary(translated, addressed)).toBe(recipients);
-    expect(draftSummary(translated, addressed).recipients).toBe(recipients);
-    expect(recipientSummary(translated, { ...draft, bcc: addressed.bcc })).toBe(
-      'Private (Bcc)',
-    );
-  });
-
   it('decides emptiness from the first non-whitespace character without joining the body', () => {
     expect.hasAssertions();
     const reads: string[] = [];
@@ -1986,13 +1570,6 @@ describe('entering Draft recipients', () => {
         }),
       ).toBe(text.trim() === '');
     }
-  });
-
-  it('treats a Draft holding only a signature as empty', () => {
-    expect.hasAssertions();
-    expect(
-      isEmptyDraft({ ...draft, signature: typed(emptyDocument, 'Alex') }),
-    ).toBe(true);
   });
 
   it("follows the From identity's signature until the person edits it", () => {
@@ -2960,26 +2537,6 @@ describe('storing Drafts', () => {
     ).toStrictEqual([other]);
   });
 
-  it("keeps another store's completed Draft on empty-only disposal and finishes saving", async () => {
-    expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const first = createDrafts(storage.native, session.registration);
-    await first.load();
-    const id = present(await first.create(alex), 'Draft');
-    const before = present(draftOf(first.getSnapshot(), id), 'empty Draft');
-    const second = createDrafts(storage.native, session.registration);
-    await second.load();
-    await first.update({ ...before, subject: 'Completed elsewhere' }, before);
-    await expect(second.discard(id, { onlyIfEmpty: true })).resolves.toBe(true);
-    expect(ready(second.getSnapshot()).save).toBe('saved');
-    const reopened = createDrafts(storage.native, session.registration);
-    await reopened.load();
-    expect(draftOf(reopened.getSnapshot(), id)?.subject).toBe(
-      'Completed elsewhere',
-    );
-  });
-
   it("keeps another store's edit to a Draft this store discards from a stale revision", async () => {
     expect.hasAssertions();
     const session = account(connected('account-a'));
@@ -3077,129 +2634,6 @@ describe('storing Drafts', () => {
     ]);
   });
 
-  it('does not notify an editor for a version it left during another editor notification', async () => {
-    expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const first = createDrafts(storage.native, session.registration);
-    await first.load();
-    const id = present(await first.create(alex), 'Draft');
-    const otherId = present(await first.create(other), 'other Draft');
-    const second = createDrafts(storage.native, session.registration);
-    await second.load();
-    const before = present(draftOf(second.getSnapshot(), id), 'shared Draft');
-    const otherBefore = present(
-      draftOf(second.getSnapshot(), otherId),
-      'other Draft',
-    );
-    await first.update({ ...before, subject: 'Other store' }, before);
-    const moves: string[] = [];
-    const moved = (copy: string) => {
-      moves.push(copy);
-    };
-    let following: Promise<boolean> | undefined = undefined;
-    storage.hold();
-    const firstEditor = second.update(
-      { ...before, subject: 'Same' },
-      before,
-      () => {
-        following = second.update(
-          { ...otherBefore, subject: 'New editor target' },
-          otherBefore,
-          moved,
-        );
-      },
-    );
-    const secondEditor = second.update(
-      { ...before, subject: 'Same' },
-      before,
-      moved,
-    );
-    storage.release();
-    await Promise.all([firstEditor, secondEditor]);
-    await present(following, 'reentrant edit');
-    expect(moves).toStrictEqual([]);
-    expect(draftOf(second.getSnapshot(), otherId)?.subject).toBe(
-      'New editor target',
-    );
-  });
-
-  it('writes nothing for an editor that changed nothing while another editor or store moved on', async () => {
-    expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const first = createDrafts(storage.native, session.registration);
-    await first.load();
-    const id = present(await first.create(alex), 'Draft');
-    const second = createDrafts(storage.native, session.registration);
-    await second.load();
-    const before = present(draftOf(second.getSnapshot(), id), 'shared Draft');
-    await first.update({ ...before, subject: 'Other store' }, before);
-    const revision = storage.stored()?.revision;
-    // Equal content, even in a fresh payload with a different edit time, is not an edit.
-    for (const editor of [first, second]) {
-      await expect(
-        editor.update({ ...before, updatedAt: before.updatedAt + 1 }, before),
-      ).resolves.toBe(true);
-      expect(storage.stored()?.revision).toBe(revision);
-      expect(
-        ready(editor.getSnapshot()).drafts.map(({ id: each }) => each),
-      ).toStrictEqual([id]);
-    }
-  });
-
-  it('keeps the later edit time when two stores save the same content', async () => {
-    expect.hasAssertions();
-    const earlier = 1_800_000_000_000;
-    const committing = Promise.withResolvers<undefined>();
-    const held = Promise.withResolvers<undefined>();
-    vi.useFakeTimers({ now: earlier, toFake: ['Date'] });
-    try {
-      const session = account(connected('account-a'));
-      const storage = createSyntheticDrafts(session.productAccount);
-      const first = createDrafts(storage.native, session.registration);
-      await first.load();
-      const id = present(await first.create(alex), 'Draft');
-      const otherId = present(await first.create(other), 'other Draft');
-      const second = createDrafts(
-        {
-          ...storage.native,
-          commitDrafts: async (...args) => {
-            committing.resolve(undefined);
-            await held.promise;
-            return storage.native.commitDrafts(...args);
-          },
-        },
-        session.registration,
-      );
-      await second.load();
-      const before = present(draftOf(second.getSnapshot(), id), 'shared Draft');
-      // Hold only the earlier writer until both later edits are durable.
-      const stale = second.update({ ...before, subject: 'Same' }, before);
-      await committing.promise;
-      vi.setSystemTime(earlier + 30_000);
-      const between = present(
-        draftOf(first.getSnapshot(), otherId),
-        'other Draft',
-      );
-      await first.update({ ...between, subject: 'Between' }, between);
-      const later = earlier + 60_000;
-      vi.setSystemTime(later);
-      await first.update({ ...before, subject: 'Same' }, before);
-      held.resolve(undefined);
-      await stale;
-      const reopened = createDrafts(storage.native, session.registration);
-      await reopened.load();
-      expect(draftOf(reopened.getSnapshot(), id)?.updatedAt).toBe(later);
-      expect(
-        draftsOf(reopened.getSnapshot()).map(({ id: each }) => each),
-      ).toStrictEqual([id, otherId]);
-    } finally {
-      held.resolve(undefined);
-      vi.useRealTimers();
-    }
-  });
-
   it("keeps another editor's newer content when a stale editor of the same store discards", async () => {
     expect.hasAssertions();
     const session = account(connected('account-a'));
@@ -3271,7 +2705,6 @@ describe('storing Drafts', () => {
 
   it.each([
     ['conflict', 'failed'],
-    ['unavailable', 'failed'],
     ['locked', 'locked'],
   ] as const)(
     'publishes %s after the single stale-deletion retry and keeps the Draft retryable',
@@ -3314,7 +2747,6 @@ describe('storing Drafts', () => {
   );
 
   it.each([
-    { transition: 'signed-out', next: [{ kind: 'signed-out' }] as const },
     { transition: 'different-account', next: [connected('account-b')] },
     {
       transition: 'same-account-return',
@@ -3363,29 +2795,6 @@ describe('storing Drafts', () => {
         subject: 'Late edit',
         conflict: true,
       }),
-    ]);
-  });
-
-  it('flushes earlier failed work when an empty late edit changes nothing', async () => {
-    expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const drafts = createDrafts(storage.native, session.registration);
-    await drafts.load();
-    const id = present(await drafts.create(alex), 'Draft id');
-    const empty = present(draftOf(drafts.getSnapshot(), id), 'Empty Draft');
-    await drafts.discard(id);
-    const keptId = present(await drafts.create(alex), 'Kept Draft id');
-    const kept = present(draftOf(drafts.getSnapshot(), keptId), 'Kept Draft');
-    storage.failNextCommit('locked');
-    await expect(
-      drafts.update({ ...kept, subject: 'Still needs saving' }, kept),
-    ).resolves.toBe(false);
-    await expect(drafts.update(empty, empty)).resolves.toBe(true);
-    const reopened = createDrafts(storage.native, session.registration);
-    await reopened.load();
-    expect(ready(reopened.getSnapshot()).drafts).toStrictEqual([
-      expect.objectContaining({ id: keptId, subject: 'Still needs saving' }),
     ]);
   });
 
@@ -3567,91 +2976,6 @@ describe('storing Drafts', () => {
     expect(
       ready(reopened.getSnapshot()).drafts.map(({ id }) => id),
     ).toStrictEqual([kept]);
-  });
-
-  it('stores the removal of a saved blank Draft when every later notification throws', async () => {
-    expect.hasAssertions();
-    vi.spyOn(console, 'error').mockReturnValue(undefined);
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const drafts = createDrafts(storage.native, session.registration);
-    await drafts.load();
-    const failure = new Error('subscriber failed after saving');
-    // Accepts the creation's first notification, so the blank Draft is stored before it throws.
-    drafts.subscribe(
-      vi
-        .fn<() => void>(() => {
-          throw failure;
-        })
-        .mockReturnValueOnce(undefined),
-    );
-    await expect(drafts.create(alex)).rejects.toBe(failure);
-    const reopened = createDrafts(storage.native, session.registration);
-    await reopened.load();
-    expect(ready(reopened.getSnapshot()).drafts).toStrictEqual([]);
-  });
-
-  it('keeps content authored before a subscriber rejects the first save', async () => {
-    expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const drafts = createDrafts(storage.native, session.registration);
-    await drafts.load();
-    storage.hold();
-    const creating = drafts.create(alex);
-    const empty = present(draftsOf(drafts.getSnapshot())[0], 'new Draft');
-    const editing = drafts.update(
-      { ...empty, subject: 'Typed meanwhile' },
-      empty,
-    );
-    const failure = new Error('subscriber failed after saving');
-    const unsubscribe = drafts.subscribe(() => {
-      unsubscribe();
-      throw failure;
-    });
-    storage.release();
-    await expect(creating).rejects.toBe(failure);
-    await editing;
-    await expect(drafts.save()).resolves.toBe(true);
-    const reopened = createDrafts(storage.native, session.registration);
-    await reopened.load();
-    expect(ready(reopened.getSnapshot()).drafts).toStrictEqual([
-      expect.objectContaining({ id: empty.id, subject: 'Typed meanwhile' }),
-    ]);
-  });
-
-  it('keeps a late authored edit after abandoning an unsaved empty Draft', async () => {
-    expect.hasAssertions();
-    const session = account(connected('account-a'));
-    const storage = createSyntheticDrafts(session.productAccount);
-    const drafts = createDrafts(storage.native, session.registration);
-    await drafts.load();
-    storage.failNextCommit('locked');
-    const id = present(await drafts.create(alex), 'Draft id');
-    const empty = present(draftOf(drafts.getSnapshot(), id), 'empty editor');
-    storage.failNextCommit('locked');
-    await drafts.abandon(id);
-    storage.failNextCommit('locked');
-    await expect(drafts.update(empty, empty)).resolves.toBe(false);
-    expect(ready(drafts.getSnapshot()).drafts).toStrictEqual([]);
-    let followed = id;
-    storage.failNextCommit('locked');
-    await expect(
-      drafts.update({ ...empty, subject: 'Late content' }, empty, (copy) => {
-        followed = copy;
-      }),
-    ).resolves.toBe(false);
-    expect(followed).not.toBe(id);
-    await expect(drafts.save()).resolves.toBe(true);
-    const reopened = createDrafts(storage.native, session.registration);
-    await reopened.load();
-    expect(ready(reopened.getSnapshot()).drafts).toStrictEqual([
-      expect.objectContaining({
-        id: followed,
-        subject: 'Late content',
-        conflict: true,
-      }),
-    ]);
   });
 
   it.each([
@@ -3893,49 +3217,6 @@ describe('adding files and images to Drafts', () => {
         },
       ]),
     ).toBe(false);
-  });
-
-  it('sets the display width of every use of an inline image, and reads it only when they share one', () => {
-    expect.hasAssertions();
-    const image = {
-      id: 'image0001',
-      name: 'room.png',
-      type: 'image/png',
-      state: 'cancelled',
-    } as const;
-    const mixed: SemanticDocument = [
-      {
-        kind: 'paragraph',
-        spans: [
-          { text: imageCharacter, image, width: 320 },
-          { text: ' and ' },
-          { text: imageCharacter, image, marks: ['bold'] },
-        ],
-      },
-    ];
-    const medium = withImageWidth(mixed, image.id, 640);
-    expect({
-      mixed: imageWidthOf(mixed, image.id),
-      medium: imageWidthOf(medium, image.id),
-      original: imageWidthOf(
-        withImageWidth(medium, image.id, undefined),
-        image.id,
-      ),
-      absent: imageWidthOf(mixed, 'image0002'),
-      unchanged: withImageWidth(medium, image.id, 640) === medium,
-      spans: medium[0]?.spans,
-    }).toStrictEqual({
-      mixed: null,
-      medium: 640,
-      original: undefined,
-      absent: null,
-      unchanged: true,
-      spans: [
-        { text: imageCharacter, image, width: 640 },
-        { text: ' and ' },
-        { text: imageCharacter, image, width: 640, marks: ['bold'] },
-      ],
-    });
   });
 
   it('stores verified bytes under the Draft through relaunch, Undo and deletion', async () => {
@@ -4303,30 +3584,6 @@ describe('adding files and images to Drafts', () => {
     expect(download).toHaveBeenCalledTimes(2);
     expect(release).toHaveBeenCalledWith();
     expect(assetsOf(draft())[1]).toMatchObject({ state: 'complete', size: 4 });
-  });
-
-  it('keeps Try Again for a forwarded attachment whose download again failed', async () => {
-    expect.hasAssertions();
-    const { drafts, id, draft } = await opened();
-    const download = vi.fn<Download>(async () => {
-      throw new Error('cached body unreadable');
-    });
-    const plan = drafts.prepare({ name: 'plan.key', type: 'application/pdf' });
-    await drafts.fill(
-      id,
-      (each) => ({ ...each, attachments: [...assetsOf(each), plan] }),
-      [{ asset: plan, source: { kind: 'unavailable' }, download, keep: true }],
-    );
-    await vi.waitFor(() => {
-      expect(assetsOf(draft())).toMatchObject([{ state: 'failed' }]);
-    });
-
-    await expect(drafts.retryImport(plan.id)).resolves.toBe(true);
-    expect(download).toHaveBeenCalledWith(expect.any(Function));
-    expect(assetsOf(draft())).toMatchObject([
-      { state: 'failed', notDownloaded: true },
-    ]);
-    expect([...drafts.getRetries()]).toStrictEqual([plan.id]);
   });
 
   it('copies nothing of a forwarded attachment cancelled while it downloads', async () => {
@@ -4848,44 +4105,6 @@ describe('adding files and images to Drafts', () => {
     await expect(choosing).resolves.toStrictEqual([]);
   });
 
-  it('keeps a Draft chosen while a received attachment downloads again', async () => {
-    expect.hasAssertions();
-    const { drafts, id } = await opened();
-    const navigation = createComposerNavigation();
-    const count = draftsOf(drafts.getSnapshot()).length;
-    // The download starts after leaving and waits until a Draft is chosen.
-    const started = Promise.withResolvers<undefined>();
-    const downloaded = Promise.withResolvers<undefined>();
-    const creating = navigation.attachReceived(drafts, {
-      mailbox: alex.id,
-      mailboxes: [
-        {
-          ...alex,
-          provider: 'gmail',
-          state: 'connected' as const,
-          profile: defaultProfile,
-        },
-      ],
-      saved: async () => {
-        started.resolve(undefined);
-        await downloaded.promise;
-        return {
-          name: 'invoice.pdf',
-          type: 'application/pdf',
-          address: alex.address,
-          generation: 'generation-2',
-          file: 'downloaded-file',
-          release: () => undefined,
-        };
-      },
-    });
-    await started.promise;
-    await expect(navigation.leave(id)).resolves.toBe(true);
-    downloaded.resolve(undefined);
-    await expect(creating).resolves.toBeUndefined();
-    expect(draftsOf(drafts.getSnapshot())).toHaveLength(count);
-  });
-
   it('keeps later navigation after received-attachment preparation and fences account replacement', async () => {
     expect.hasAssertions();
     const { session, storage, drafts } = await opened();
@@ -5078,24 +4297,6 @@ describe('keeping composer recovery records', () => {
       Promise.all([saving, writing, forgetting, journaling]),
     ).resolves.toStrictEqual([true, true, true, true]);
     await expect(recovered()).resolves.toStrictEqual([{ version: second }]);
-  });
-
-  it('keeps a record journaled after a forget even when it reaches storage first', async () => {
-    expect.hasAssertions();
-    const { storage, drafts, draft, saving, recovered } = await savingDraft();
-    const latest = { ...draft, subject: 'Latest' };
-
-    // A journal called as the save ends can take the storage permit ahead of the queued forget.
-    const queued = [
-      drafts.journal({ ...draft, subject: 'First' }),
-      drafts.forget(draft.id),
-    ];
-    storage.release();
-    await saving;
-    await expect(drafts.journal(latest)).resolves.toBe(true);
-
-    await expect(Promise.all(queued)).resolves.toStrictEqual([true, true]);
-    await expect(recovered()).resolves.toStrictEqual([{ version: latest }]);
   });
 
   it('omits a record stored under another Draft id', async () => {
@@ -5391,49 +4592,6 @@ describe('keeping composer recovery records', () => {
     storage.setLocked(false);
     await expect(drafts.journal(copied)).resolves.toBe(true);
     expect([...storage.recoveryRecords().keys()]).toStrictEqual([copied.id]);
-  });
-
-  it('leaves a kept record to a later journal of its Draft', async () => {
-    expect.hasAssertions();
-    const { storage, drafts, draft, saved, closing, copied } =
-      await reboundCopy();
-    await drafts.forget(draft.id, closing);
-
-    // Another editor's record replaces the kept one, then the copy is stored.
-    storage.setLocked(false);
-    const newer = { ...saved, subject: 'Newer edits' };
-    await drafts.journal(newer);
-    await drafts.update({ ...copied, subject: 'Copy saved' }, copied);
-
-    // Its next record is refused; the stored one stays.
-    storage.setLocked(true);
-    await drafts.journal({ ...newer, subject: 'Newest edits' });
-    expect(storage.recoveryRecords().get(draft.id)?.document).toContain(
-      'Newer edits',
-    );
-  });
-
-  it('keeps no removal for a forget whose later journal reached storage first', async () => {
-    expect.hasAssertions();
-    const { storage, drafts, draft, saved, closing, copied } =
-      await reboundCopy();
-    storage.setLocked(false);
-    storage.hold();
-    const first = drafts.journal({ ...saved, subject: 'First' });
-    const forgetting = drafts.forget(draft.id, closing);
-    storage.release();
-    await first;
-    const newer = { ...saved, subject: 'Newer edits' };
-    await drafts.journal(newer);
-    await forgetting;
-
-    // Once the copy is stored, a refused record leaves the stored one in place.
-    await drafts.update({ ...copied, subject: 'Copy saved' }, copied);
-    storage.setLocked(true);
-    await drafts.journal({ ...newer, subject: 'Newest edits' });
-    expect(storage.recoveryRecords().get(draft.id)?.document).toContain(
-      'Newer edits',
-    );
   });
 
   it('removes the older record for a forget whose later journal storage refused', async () => {

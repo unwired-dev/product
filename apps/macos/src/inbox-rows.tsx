@@ -8,7 +8,7 @@ import {
   messageRowLabel,
   messageRowPreview,
 } from '@private-email/mail-core/mailboxes';
-import { useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -43,19 +43,7 @@ const sidebarInsets: Readonly<Record<string, number>> = { 1: -2, 3: 2 };
 const sidebarInset = () =>
   sidebarInsets[String(Settings.get('NSTableViewDefaultSizeMode'))] ?? 0;
 
-// fallow-ignore-next-line complexity -- The row draws its own checked state while the list selects; the Mac window suite selects, checks and unchecks rows.
-export function MessageRow({
-  message,
-  mailbox,
-  status,
-  selected,
-  checked,
-  pinned = false,
-  onSelect,
-  actions = noActions,
-  now,
-  beforeDivider = false,
-}: {
+interface MessageRowProps {
   readonly message: Message | GmailMessage | ImapMessage;
   // Shown when the Inbox holds more than one mailbox.
   readonly mailbox: string | undefined;
@@ -74,7 +62,48 @@ export function MessageRow({
   readonly now: number;
   // The last row above the next day's divider, which draws no separator.
   readonly beforeDivider?: boolean | undefined;
-}) {
+}
+
+type DrawnRowProps = Omit<MessageRowProps, 'actions'> & {
+  // The actions' names and labels: a row runs one through `onRun`.
+  readonly actions: readonly RowAction[];
+  readonly onRun: (name: string) => void;
+};
+
+// Rows whose props are the same but for new actions with the same names and labels.
+const sameRow = (
+  { actions: before, ...earlier }: DrawnRowProps,
+  { actions: after, ...later }: DrawnRowProps,
+) => {
+  const shown = new Map(Object.entries(earlier));
+  const entries = Object.entries(later);
+  return (
+    entries.length === shown.size &&
+    entries.every(
+      ([key, value]) => shown.has(key) && Object.is(shown.get(key), value),
+    ) &&
+    before.length === after.length &&
+    before.every(
+      ({ name, label }, index) =>
+        name === after[index]?.name && label === after[index].label,
+    )
+  );
+};
+
+// fallow-ignore-next-line complexity -- The row draws its own checked state while the list selects; the Mac window suite selects, checks and unchecks rows.
+function DrawnRowView({
+  message,
+  mailbox,
+  status,
+  selected,
+  checked,
+  pinned = false,
+  onSelect,
+  actions,
+  onRun,
+  now,
+  beforeDivider = false,
+}: DrawnRowProps) {
   const colors = usePalette();
   const primaryColor = selected ? colors.accentOnFill : colors.textPrimary;
   const secondaryColor = selected ? colors.accentOnFill : colors.textSecondary;
@@ -87,7 +116,17 @@ export function MessageRow({
   const attachment = 'attachment' in message && message.attachment;
   const label = messageRowLabel(t, message, { pinned, mailbox, status });
   const row = (
-    <ContextMenu sections={rowContextMenu(t, message.id, actions)}>
+    <ContextMenu
+      sections={rowContextMenu(
+        t,
+        message.id,
+        actions.map(({ name }) => ({
+          name,
+          run: () => {
+            onRun(name);
+          },
+        })),
+      )}>
       <Pressable
         accessibilityActions={actions.map(({ name, label: actionLabel }) => ({
           name,
@@ -98,7 +137,7 @@ export function MessageRow({
         accessibilityState={checked === undefined ? { selected } : { checked }}
         focusable
         onAccessibilityAction={({ nativeEvent }) => {
-          actions.find(({ name }) => name === nativeEvent.actionName)?.run();
+          onRun(nativeEvent.actionName);
         }}
         onBlur={() => {
           setFocused(false);
@@ -236,6 +275,41 @@ export function MessageRow({
       onSelect={onSelect}>
       {row}
     </SelectingRow>
+  );
+}
+
+const DrawnRow = memo(DrawnRowView, sameRow);
+
+// The Mac app has no React Compiler, and the Inbox hands each row new handlers on every render. The
+// row keeps one handler of each kind that calls the latest, so it draws again only when what it
+// shows changes.
+export function MessageRow({
+  onSelect,
+  actions = noActions,
+  ...shown
+}: MessageRowProps) {
+  const latest = useRef({ onSelect, actions });
+  useLayoutEffect(() => {
+    latest.current = { onSelect, actions };
+  });
+  const handlers = useMemo(
+    () => ({
+      handleSelect: (extend: boolean) => {
+        latest.current.onSelect(extend);
+      },
+      handleRun: (name: string) => {
+        latest.current.actions.find((action) => action.name === name)?.run();
+      },
+    }),
+    [],
+  );
+  return (
+    <DrawnRow
+      {...shown}
+      actions={actions}
+      onSelect={handlers.handleSelect}
+      onRun={handlers.handleRun}
+    />
   );
 }
 

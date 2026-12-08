@@ -17,7 +17,7 @@ import { assembled, createSyntheticGmail } from './gmail-mailbox.ts';
 export interface SyntheticGraphAttachment {
   readonly name: string;
   readonly contentType: string;
-  readonly bytes: readonly number[];
+  readonly bytes: Uint8Array | readonly number[];
   readonly isInline?: boolean;
   readonly contentId?: string;
 }
@@ -31,6 +31,7 @@ interface SyntheticGraphMessage {
   readonly id: string;
   readonly conversationId: string;
   readonly receivedDateTime: string;
+  readonly receivedAt: number;
   readonly subject: string;
   readonly bodyPreview: string;
   readonly from: Readonly<{ name: string; address: string }>;
@@ -128,6 +129,11 @@ export function createSyntheticGraph({
 } = {}) {
   const storage = createSyntheticGmail({ address });
   const messages = new Map<string, SyntheticGraphMessage>();
+  // Cached newest-first listings per folder; cleared on any message addition, move or purge.
+  const folderListings = new Map<string, readonly SyntheticGraphMessage[]>();
+  const invalidateListings = () => {
+    folderListings.clear();
+  };
   // Every change in order; a delta link names the change it was issued after.
   const changes: string[] = [];
   let expiredBefore = 0;
@@ -198,12 +204,14 @@ export function createSyntheticGraph({
     readonly conversation?: string;
   } = {}) => {
     nextId += 1;
+    const received = new Date(at);
     // Graph IDs are long URL-safe base64 text.
     const id = `AAMkAGI2-${String(nextId).padStart(4, '0')}_x=`;
     messages.set(id, {
       id,
       conversationId: conversation ?? `conversation-${nextId}`,
-      receivedDateTime: new Date(at).toISOString().replace('.000Z', 'Z'),
+      receivedDateTime: received.toISOString().replace('.000Z', 'Z'),
+      receivedAt: received.getTime(),
       subject,
       bodyPreview: preview,
       from,
@@ -218,6 +226,7 @@ export function createSyntheticGraph({
       headers,
       ...(calendar === undefined ? {} : { calendar }),
     });
+    invalidateListings();
     changes.push(id);
     return id;
   };
@@ -230,7 +239,11 @@ export function createSyntheticGraph({
   ) => {
     const message = messages.get(id);
     if (message !== undefined) {
+      const previousFolder = message.folder;
       update(message);
+      if (message.folder !== previousFolder) {
+        invalidateListings();
+      }
       changes.push(id);
     }
   };
@@ -298,16 +311,22 @@ export function createSyntheticGraph({
       message: SyntheticGraphMessage | undefined,
     ): message is SyntheticGraphMessage =>
       message?.folder === folder;
-  const newest = (folder: string) =>
-    Arr.sort(
-      [...messages.values()].filter(inFolder(folder)),
-      Order.flip(
-        Order.mapInput(
-          Order.String,
-          (message: SyntheticGraphMessage) => message.receivedDateTime,
+  const newest = (folder: string) => {
+    let cached = folderListings.get(folder);
+    if (cached === undefined) {
+      cached = Arr.sort(
+        [...messages.values()].filter(inFolder(folder)),
+        Order.flip(
+          Order.mapInput(
+            Order.String,
+            (message: SyntheticGraphMessage) => message.receivedDateTime,
+          ),
         ),
-      ),
-    );
+      );
+      folderListings.set(folder, cached);
+    }
+    return cached;
+  };
 
   // The first round lists every message in the folder over several pages; a later round names each
   // message changed since its link, or `@removed` when it left the folder.
@@ -444,7 +463,11 @@ export function createSyntheticGraph({
           '@odata.type': '#microsoft.graph.fileAttachment',
           id: file.id,
           contentId: file.attachment.contentId ?? null,
-          contentBytes: Base64.encode(Uint8Array.from(file.attachment.bytes)),
+          contentBytes: Base64.encode(
+            file.attachment.bytes instanceof Uint8Array
+              ? file.attachment.bytes
+              : Uint8Array.from(file.attachment.bytes),
+          ),
         });
   };
 
@@ -458,11 +481,12 @@ export function createSyntheticGraph({
     const until = url.searchParams
       .get('$filter')
       ?.replace('receivedDateTime le ', '');
-    const listing = newest(folder).filter(
-      (each) =>
-        until === undefined ||
-        Date.parse(each.receivedDateTime) <= Date.parse(until),
-    );
+    const untilMs = until === undefined ? undefined : Date.parse(until);
+    const all = newest(folder);
+    const listing =
+      untilMs === undefined
+        ? all
+        : all.filter((each) => each.receivedAt <= untilMs);
     const next = new URL(url);
     next.searchParams.set('$skip', String(offset + pageSize));
     return respond({
@@ -481,11 +505,13 @@ export function createSyntheticGraph({
   // The folders inside `parent`, a folder's ID, or the top-level ones, each with its count of
   // folders of its own.
   const children = (parent: string | undefined) => {
-    const own = (id: string) =>
-      [...folders.values()].filter(
-        (folder) =>
-          folder.parent !== undefined && folderId(folder.parent) === id,
-      ).length;
+    const childCounts = new Map<string, number>();
+    for (const folder of folders.values()) {
+      if (folder.parent !== undefined) {
+        const key = folderId(folder.parent);
+        childCounts.set(key, (childCounts.get(key) ?? 0) + 1);
+      }
+    }
     return [
       ...(parent === undefined
         ? Object.entries(wellKnown)
@@ -503,7 +529,10 @@ export function createSyntheticGraph({
               : folderId(folder.parent)) === parent,
         )
         .map(([id, folder]) => ({ id, displayName: folder.name })),
-    ].map((folder) => ({ ...folder, childFolderCount: own(folder.id) }));
+    ].map((folder) => ({
+      ...folder,
+      childFolderCount: childCounts.get(folder.id) ?? 0,
+    }));
   };
   // A well-known folder's name or a folder's ID as a path names it, or undefined when it is gone.
   const pathFolder = (segment: string) => {
@@ -570,7 +599,7 @@ export function createSyntheticGraph({
           parentFolderId: folderId(found.folder),
         });
   };
-  // Where a message is, as organizing reads it back.
+  // Where a message is, as organizing reads it back, with the other fields asked for.
   const placementRead = (url: URL) => {
     if (url.searchParams.get('$select')?.includes('parentFolderId') !== true) {
       return undefined;
@@ -578,7 +607,9 @@ export function createSyntheticGraph({
     const found = messages.get(
       decodeURIComponent(url.pathname.split('/').at(-1) ?? ''),
     );
-    return found === undefined ? notFound() : respond(placement(found));
+    return found === undefined
+      ? notFound()
+      : respond({ ...selected(url, found), ...placement(found) });
   };
   // Graph's search of every folder: each quoted word must appear in the sender, subject or preview.
   const searchPage = (url: URL) => {
@@ -668,12 +699,14 @@ export function createSyntheticGraph({
     const header = (name: string) =>
       new RegExp(`^${name}: (?<value>.*)\\r$`, 'mu').exec(raw)?.groups?.value;
     const messageId = header('Message-ID');
+    const receivedAt = Date.UTC(2026, 8, 1) + nextId * 60_000;
     const copy: SyntheticGraphMessage = {
       id,
       conversationId: `conversation-${nextId}`,
-      receivedDateTime: new Date(Date.UTC(2026, 8, 1) + nextId * 60_000)
+      receivedDateTime: new Date(receivedAt)
         .toISOString()
         .replace('.000Z', 'Z'),
+      receivedAt,
       subject: header('Subject') ?? '',
       bodyPreview: '',
       from: { name: '', address },
@@ -689,6 +722,7 @@ export function createSyntheticGraph({
     sends.push({ raw, id, attachments });
     if (filing === undefined) {
       messages.set(id, copy);
+      invalidateListings();
     } else {
       filing.push(copy);
     }
@@ -763,6 +797,7 @@ export function createSyntheticGraph({
       });
     }
     found.folder = destination;
+    invalidateListings();
     changes.push(found.id);
     return Promise.resolve({
       status: 201,
@@ -798,7 +833,7 @@ export function createSyntheticGraph({
       : {
           name: file.name,
           contentType: file.type,
-          bytes: [...bytes],
+          bytes,
           ...(file.contentId === undefined
             ? {}
             : { isInline: true, contentId: file.contentId }),
@@ -928,6 +963,9 @@ export function createSyntheticGraph({
       for (const copy of filing ?? []) {
         messages.set(copy.id, copy);
       }
+      if ((filing?.length ?? 0) > 0) {
+        invalidateListings();
+      }
       filing = undefined;
     },
     markRead: (id: string) => {
@@ -964,6 +1002,7 @@ export function createSyntheticGraph({
     // The message is deleted for good, as when emptied from Deleted Items in Outlook.
     purge: (id: string) => {
       if (messages.delete(id)) {
+        invalidateListings();
         changes.push(id);
       }
     },

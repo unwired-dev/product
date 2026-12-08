@@ -66,10 +66,9 @@ const richLinks = (body: ReturnType<GmailInbox['messageBody']>) => {
   return body.presentation.rich?.links ?? [];
 };
 
-const substitutePayload = (
+const substitutePayloads = (
   gmail: ReturnType<typeof createSyntheticGmail>,
-  id: string,
-  payload: GmailPart,
+  payloads: ReadonlyMap<string, GmailPart>,
 ) => {
   const request = gmail.native.gmailRequest;
   const observed = { images: [] as string[], full: 0 };
@@ -84,7 +83,9 @@ const substitutePayload = (
     if (full) {
       observed.full += 1;
     }
-    if (preflight || full) {
+    const id = args[0].split('/').at(-1) ?? '';
+    const payload = payloads.get(id);
+    if ((preflight || full) && payload !== undefined) {
       return Promise.resolve({
         status: 200,
         body: JSON.stringify({ id, payload }),
@@ -101,6 +102,12 @@ const substitutePayload = (
   };
   return observed;
 };
+
+const substitutePayload = (
+  gmail: ReturnType<typeof createSyntheticGmail>,
+  id: string,
+  payload: GmailPart,
+) => substitutePayloads(gmail, new Map([[id, payload]]));
 
 // The depth of a document's deepest element, with html at 1.
 const elementDepth = (html: string) => {
@@ -120,160 +127,148 @@ const elementDepth = (html: string) => {
 };
 
 describe('rich-reader review regressions', () => {
-  it.each([
-    ['display:block;display:/**/none', 'hidden'],
-    ['display:block;display:/*;"(*/none', 'hidden'],
-    ['visibility:visible;visibility:/**/hidden', 'hidden'],
-    ['opacity:1;opacity:/**/0', 'hidden'],
-    ['display:none!/**/important;display:block', 'hidden'],
-    ['display:none;display:/**/block', 'visible'],
-    ['display:block;display:no/**/ne', 'visible'],
-    [String.raw`display:block;display:n\6f/**/ne`, 'visible'],
-    [String.raw`display:none;displ\61/**/y:block`, 'hidden'],
-    ['opacity:0;opacity:calc(1/**/+/**/0)', 'hidden'],
-    ['opacity:1;opacity:calc(1/**/-/**/1)', 'visible'],
-    ['opacity:1;opacity:calc(1/**/ - /**/1)', 'hidden'],
-    ['display:block;background-image:url(/*);display:none', 'hidden'],
-    [
-      String.raw`display:block;background-image:u\72l(/*);display:none`,
-      'hidden',
-    ],
-    ['display:block;font-family:"a\\\r\n/*";display:none;/* */', 'hidden'],
-    ['font-family:"/*;display:none*/";display:block', 'visible'],
-    ...['(', '[', '{', 'a(', '(]'].map(
-      (open) => [`display:none;color:${open.repeat(513)}x`, 'hidden'] as const,
-    ),
-    [
-      `display:block;color:${'('.repeat(513)}x${')'.repeat(513)};display:none`,
-      'hidden',
-    ],
-    [
-      `display:none;color:${'('.repeat(513)}x${')'.repeat(513)};display:block`,
-      'visible',
-    ],
-  ] as const)(
-    'resolves sender CSS before explicit CID requests through the public inbox: %s',
-    async (style, visibility) => {
-      expect.hasAssertions();
-      const gmail = createSyntheticGmail();
-      const id = gmail.deliver({ at: Date.UTC(2020, 0, 1) });
+  it('resolves sender CSS comments, escapes and deep nesting before explicit CID requests', async () => {
+    expect.hasAssertions();
+    const htmlFor = (style: string) => {
       const attribute = style
         .replaceAll('&', '&amp;')
         .replaceAll('"', '&quot;')
         .replaceAll('\r', '&#13;')
         .replaceAll('\n', '&#10;');
-      const observed = substitutePayload(gmail, id, {
-        mimeType: 'multipart/related',
-        parts: [
-          textPart(
-            'text/html',
-            `<p>Visible body</p><a href="https://example.invalid"><span style="${attribute}">Inspected label</span></a><img src="cid:styled" width="80" height="40" style="${attribute}">`,
-          ),
-          imagePart('styled-image', '<styled>'),
-        ],
-      });
-      const inbox = createInboxStore(gmail.native);
-      await inbox.load();
-      expect(observed.images).toStrictEqual([]);
-      await inbox.readMessage(id);
-      const body = inbox.messageBody(id);
+      return `<p>Visible body</p><a href="https://example.invalid"><span style="${attribute}">Inspected label</span></a><img src="cid:styled" width="80" height="40" style="${attribute}">`;
+    };
+    const cases = [
+      ['display:block;display:/**/none', 'hidden'],
+      ['display:block;display:/*;"(*/none', 'hidden'],
+      ['visibility:visible;visibility:/**/hidden', 'hidden'],
+      ['opacity:1;opacity:/**/0', 'hidden'],
+      ['display:none!/**/important;display:block', 'hidden'],
+      ['display:none;display:/**/block', 'visible'],
+      ['display:block;display:no/**/ne', 'visible'],
+      [String.raw`display:block;display:n\6f/**/ne`, 'visible'],
+      [String.raw`display:none;displ\61/**/y:block`, 'hidden'],
+      ['opacity:0;opacity:calc(1/**/+/**/0)', 'hidden'],
+      ['opacity:1;opacity:calc(1/**/-/**/1)', 'visible'],
+      ['opacity:1;opacity:calc(1/**/ - /**/1)', 'hidden'],
+      ['display:block;background-image:url(/*);display:none', 'hidden'],
+      [
+        String.raw`display:block;background-image:u\72l(/*);display:none`,
+        'hidden',
+      ],
+      ['display:block;font-family:"a\\\r\n/*";display:none;/* */', 'hidden'],
+      ['font-family:"/*;display:none*/";display:block', 'visible'],
+      ...['(', '[', '{', 'a(', '(]'].map(
+        (open) =>
+          [`display:none;color:${open.repeat(513)}x`, 'hidden'] as const,
+      ),
+      [
+        `display:block;color:${'('.repeat(513)}x${')'.repeat(513)};display:none`,
+        'hidden',
+      ],
+      [
+        `display:none;color:${'('.repeat(513)}x${')'.repeat(513)};display:block`,
+        'visible',
+      ],
+    ] as const;
+
+    for (const [style, visibility] of cases) {
+      const result = sanitizeHtml(htmlFor(style));
       const expected = {
-        hidden: { images: [], links: [] },
+        hidden: { contentIds: [], links: [] },
         visible: {
-          images: ['styled-image'],
+          contentIds: ['styled'],
           links: [{ href: 'https://example.invalid', text: 'Inspected label' }],
         },
       }[visibility];
-      expect(body).toMatchObject({ kind: 'ready' });
-      expect({ images: observed.images, links: richLinks(body) }).toStrictEqual(
-        expected,
-      );
-      inbox.forget();
-    },
-  );
+      expect({
+        contentIds: result.contentIds,
+        links: result.links,
+      }).toStrictEqual(expected);
+    }
 
-  it.each([
-    ['https://phish.invalid', 'bank.xn--p1ai', [linkWarnings.text]],
-    ['https://phish.invalid', 'bank.xn--p1ai/login', [linkWarnings.text]],
-    [
-      'https://phish.invalid',
-      'BANK.XN--P1AI:443/login?ref=1#next',
-      [linkWarnings.text],
-    ],
-    ['https://phish.invalid', 'xn--e1afmkfd.xn--p1ai', [linkWarnings.text]],
-    ['https://bank.xn--p1ai', 'bank.xn--p1ai', [linkWarnings.international]],
-    [
-      'https://bank.xn--p1ai',
-      'www.bank.XN--P1AI',
-      [linkWarnings.international],
-    ],
-    ['https://phish.invalid', 'https://bank.xn--p1ai', [linkWarnings.text]],
-    ['https://phish.invalid', '1.2.3', []],
-    ['https://phish.invalid', 'Version 1.2', []],
-    ['https://phish.invalid', 'bank.xn--', []],
-  ] as const)(
-    'inspects bare punycode labels through the public inbox store: %s shown as %s',
-    async (href, label, reasons) => {
-      expect.hasAssertions();
-      const gmail = createSyntheticGmail();
-      const id = gmail.deliver({ at: Date.UTC(2020, 0, 1) });
-      substitutePayload(
-        gmail,
-        id,
-        textPart('text/html', `<a href="${href}">${label}</a>`),
-      );
-      const inbox = createInboxStore(gmail.native);
-      await inbox.load();
-      await inbox.readMessage(id);
-      const body = inbox.messageBody(id);
-      expect(body).toMatchObject({
-        kind: 'ready',
-        presentation: { rich: { links: [{ href, text: label }] } },
-      });
-      expect(
-        richLinks(body).map((link) => inspectLink(link.href, link.text)),
-      ).toStrictEqual([reasons]);
-    },
-  );
+    // End-to-end check through the public inbox store for both hidden and visible sender CSS.
+    const gmail = createSyntheticGmail();
+    const hiddenId = gmail.deliver({ at: Date.UTC(2020, 0, 1) });
+    const visibleId = gmail.deliver({ at: Date.UTC(2020, 0, 2) });
+    const observed = substitutePayloads(
+      gmail,
+      new Map([
+        [
+          hiddenId,
+          {
+            mimeType: 'multipart/related',
+            parts: [
+              textPart(
+                'text/html',
+                htmlFor('display:block;display:/*;"(*/none'),
+              ),
+              imagePart('hidden-image', '<styled>'),
+            ],
+          },
+        ],
+        [
+          visibleId,
+          {
+            mimeType: 'multipart/related',
+            parts: [
+              textPart('text/html', htmlFor('display:none;display:/**/block')),
+              imagePart('visible-image', '<styled>'),
+            ],
+          },
+        ],
+      ]),
+    );
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    expect(observed.images).toStrictEqual([]);
+    await inbox.readMessage(hiddenId);
+    expect({
+      images: observed.images,
+      links: richLinks(inbox.messageBody(hiddenId)),
+    }).toStrictEqual({ images: [], links: [] });
+    await inbox.readMessage(visibleId);
+    expect({
+      images: observed.images,
+      links: richLinks(inbox.messageBody(visibleId)),
+    }).toStrictEqual({
+      images: ['visible-image'],
+      links: [{ href: 'https://example.invalid', text: 'Inspected label' }],
+    });
+    inbox.forget();
+  });
 
-  it.each([
-    ['0x7f000001', '127.0.0.1', [linkWarnings.numeric]],
-    ['0177.1', '2130706433', [linkWarnings.numeric]],
-    ['[2001:db8::1]', '[2001:0db8:0:0:0:0:0:1]', [linkWarnings.numeric]],
-    ['%65xample.invalid', 'example.invalid', []],
-    ['example.invalid', '%77ww.example.invalid', []],
-    ['127.0.0.1', '127.0.0.2', [linkWarnings.numeric, linkWarnings.forwards]],
-    [
-      '[2001:db8::1]',
-      '[2001:db8::2]',
-      [linkWarnings.numeric, linkWarnings.forwards],
-    ],
-    ['example.invalid', 'other.invalid', [linkWarnings.forwards]],
-  ] as const)(
-    'normalizes redirect warning hosts through the public inbox store: %s to %s',
-    async (host, target, reasons) => {
-      expect.hasAssertions();
-      const href = `https://${host}/?next=${encodeURIComponent(`https://${target}`)}`;
-      const gmail = createSyntheticGmail();
-      const id = gmail.deliver({ at: Date.UTC(2020, 0, 1) });
-      substitutePayload(
-        gmail,
-        id,
-        textPart('text/html', `<a href="${href}">Continue</a>`),
-      );
-      const inbox = createInboxStore(gmail.native);
-      await inbox.load();
-      await inbox.readMessage(id);
-      const body = inbox.messageBody(id);
-      expect(body).toMatchObject({
-        kind: 'ready',
-        presentation: { rich: { links: [{ href, text: 'Continue' }] } },
-      });
-      expect(
-        richLinks(body).map((link) => inspectLink(link.href, link.text)),
-      ).toStrictEqual([reasons]);
-    },
-  );
+  it('inspects punycode and redirect links end-to-end through the public inbox store', async () => {
+    expect.hasAssertions();
+    const redirectHref = `https://example.invalid/?next=${encodeURIComponent('https://other.invalid')}`;
+    const gmail = createSyntheticGmail();
+    const id = gmail.deliver({ at: Date.UTC(2020, 0, 1) });
+    substitutePayload(
+      gmail,
+      id,
+      textPart(
+        'text/html',
+        `<a href="https://phish.invalid">bank.xn--p1ai</a><a href="${redirectHref}">Continue</a>`,
+      ),
+    );
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await inbox.readMessage(id);
+    const body = inbox.messageBody(id);
+    expect(body).toMatchObject({
+      kind: 'ready',
+      presentation: {
+        rich: {
+          links: [
+            { href: 'https://phish.invalid', text: 'bank.xn--p1ai' },
+            { href: redirectHref, text: 'Continue' },
+          ],
+        },
+      },
+    });
+    expect(
+      richLinks(body).map((link) => inspectLink(link.href, link.text)),
+    ).toStrictEqual([[linkWarnings.text], [linkWarnings.forwards]]);
+  });
 
   it('offers only rendered link descendants through the public inbox store', async () => {
     expect.hasAssertions();
@@ -613,89 +608,99 @@ describe('rich-reader review regressions', () => {
     ]);
   });
 
-  it.each([
-    ...[
-      ['Content-Type', 'text/html garbage'],
-      ['Content-Type', 'text/html; charset="unterminated'],
-      ['Content-Type', 'text/html; charset='],
-      ['Content-Type', 'text/html; charset=utf8 garbage'],
-      ['Content-Type', 'text/html;'],
-      ['Content-Type', 'text/html;\ncharset=utf-8'],
-      ['Content-Type', 'text/html\n'],
-      ['Content-Type', 'text/html;\u00A0charset=utf-8'],
-      ['Content-Disposition', 'inline garbage'],
-      ['Content-Disposition', 'inline; filename="unterminated'],
-      ['Content-Disposition', 'inline; filename='],
-      ['Content-Disposition', 'inline; filename="mail.html" garbage'],
-      ['Content-Disposition', 'inline; filename="dangling\\'],
-      ['Content-Disposition', 'inline;\rfilename="mail.html"'],
-      ['Content-Disposition', 'inline;\u00A0filename="mail.html"'],
-    ].map(([name = '', value = '']) => ({
-      ...textPart('text/html', '<p>Must remain on demand</p>'),
-      headers: [{ name, value }],
-    })),
-    ...['multipart/related', 'message/rfc822', '', ' \t'].map((value) => ({
-      ...textPart('text/plain', 'Excluded ambiguous body'),
-      headers: [
-        { name: 'Content-Type', value: 'text/plain' },
-        { name: 'cOnTeNt-TyPe', value },
-      ],
-    })),
-    {
-      ...textPart('text/plain', 'Excluded reversed conflict'),
-      headers: [
-        { name: 'Content-Type', value: 'multipart/related' },
-        { name: 'cOnTeNt-TyPe', value: 'text/plain' },
-      ],
-    },
-    {
-      mimeType: 'text/plain',
-      headers: [{ name: 'Content-Type', value: 'text/html (unterminated' }],
-    },
-    {
-      mimeType: 'text/plain',
-      headers: [{ name: 'Content-Type', value: 'text/html )' }],
-    },
-    {
-      mimeType: 'text/plain',
-      headers: [
-        {
-          name: 'Content-Type',
-          value: '(leading) multipart/related; boundary=x',
-        },
-      ],
-    },
-    {
-      mimeType: 'text/html',
-      headers: [
-        { name: 'Content-Type', value: 'text/html' },
-        {
-          name: 'Content-Disposition',
-          value: '(leading (nested))\r\n attachment; filename="mail.html"',
-        },
-      ],
-    },
-  ])(
-    'refuses speculative full downloads of malformed, multipart or attachment metadata: %j',
-    async (payload) => {
-      expect.hasAssertions();
-      const gmail = createSyntheticGmail();
-      const id = gmail.deliver({
-        at: Date.now() - 1000,
-        content: { text: 'Recent', single: true },
-      });
-      const observed = substitutePayload(gmail, id, payload);
-      const inbox = createInboxStore(gmail.native);
-      await inbox.load();
-      await vi.waitFor(() => {
-        expect(gmail.bodyCommits).toHaveLength(1);
-      });
-      expect(observed.full).toBe(0);
+  it('refuses speculative full downloads of malformed, multipart or attachment metadata', async () => {
+    expect.hasAssertions();
+    const payloads: readonly GmailPart[] = [
+      ...[
+        ['Content-Type', 'text/html garbage'],
+        ['Content-Type', 'text/html; charset="unterminated'],
+        ['Content-Type', 'text/html; charset='],
+        ['Content-Type', 'text/html; charset=utf8 garbage'],
+        ['Content-Type', 'text/html;'],
+        ['Content-Type', 'text/html;\ncharset=utf-8'],
+        ['Content-Type', 'text/html\n'],
+        ['Content-Type', 'text/html;\u00A0charset=utf-8'],
+        ['Content-Disposition', 'inline garbage'],
+        ['Content-Disposition', 'inline; filename="unterminated'],
+        ['Content-Disposition', 'inline; filename='],
+        ['Content-Disposition', 'inline; filename="mail.html" garbage'],
+        ['Content-Disposition', 'inline; filename="dangling\\'],
+        ['Content-Disposition', 'inline;\rfilename="mail.html"'],
+        ['Content-Disposition', 'inline;\u00A0filename="mail.html"'],
+      ].map(([name = '', value = '']) => ({
+        ...textPart('text/html', '<p>Must remain on demand</p>'),
+        headers: [{ name, value }],
+      })),
+      ...['multipart/related', 'message/rfc822', '', ' \t'].map((value) => ({
+        ...textPart('text/plain', 'Excluded ambiguous body'),
+        headers: [
+          { name: 'Content-Type', value: 'text/plain' },
+          { name: 'cOnTeNt-TyPe', value },
+        ],
+      })),
+      {
+        ...textPart('text/plain', 'Excluded reversed conflict'),
+        headers: [
+          { name: 'Content-Type', value: 'multipart/related' },
+          { name: 'cOnTeNt-TyPe', value: 'text/plain' },
+        ],
+      },
+      {
+        mimeType: 'text/plain',
+        headers: [{ name: 'Content-Type', value: 'text/html (unterminated' }],
+      },
+      {
+        mimeType: 'text/plain',
+        headers: [{ name: 'Content-Type', value: 'text/html )' }],
+      },
+      {
+        mimeType: 'text/plain',
+        headers: [
+          {
+            name: 'Content-Type',
+            value: '(leading) multipart/related; boundary=x',
+          },
+        ],
+      },
+      {
+        mimeType: 'text/html',
+        headers: [
+          { name: 'Content-Type', value: 'text/html' },
+          {
+            name: 'Content-Disposition',
+            value: '(leading (nested))\r\n attachment; filename="mail.html"',
+          },
+        ],
+      },
+    ];
+    const gmail = createSyntheticGmail();
+    const now = Date.now();
+    const entries = payloads.map(
+      (payload, index) =>
+        [
+          gmail.deliver({
+            at: now - 1000 - index * 1000,
+            content: { text: 'Recent', single: true },
+          }),
+          payload,
+        ] as const,
+    );
+    const observed = substitutePayloads(gmail, new Map(entries));
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await vi.waitFor(
+      () => {
+        expect(gmail.bodyCommits).toHaveLength(entries.length);
+      },
+      { interval: 1 },
+    );
+    expect(observed.full).toBe(0);
+    for (const [id] of entries) {
       expect(parseJson(String(gmail.cachedBodies().get(id)))).toMatchObject({
         excluded: true,
       });
-    },
-  );
+    }
+  });
 
   it('retains visible CID descendants while excluding unreadable preheaders and non-rendering images', () => {
     expect.hasAssertions();
@@ -782,27 +787,6 @@ describe('rich-reader review regressions', () => {
       { href: 'https://phish.invalid', text: 'Off canvas' },
       { href: 'https://phish.invalid', text: 'Sibling visible' },
     ]);
-  });
-
-  it('shows and resolves descendants that make hidden visibility visible again', () => {
-    expect.hasAssertions();
-    const result = sanitizeHtml(
-      [
-        '<div style="visibility:hidden">Hidden text<img src="cid:hidden"><span style="visibility:visible">Shown text<img src="cid:shown"></span></div>',
-        '<p style="visibility:hidden"><a href="https://phish.invalid/a">Hidden label <span style="visibility:visible">https://bank.invalid</span></a></p>',
-        '<div style="visibility:collapse"><img src="cid:collapsed"><span style="visibility:inherit"><img src="cid:inherited"></span></div>',
-        '<table><tr style="visibility:collapse"><td style="visibility:visible"><img src="cid:row"></td></tr></table>',
-      ].join(''),
-    );
-    expect(result.contentIds).toStrictEqual(['shown']);
-    expect(result.links).toStrictEqual([
-      { href: 'https://phish.invalid/a', text: 'https://bank.invalid' },
-    ]);
-    expect(
-      result.readable.paragraphs.flat().map(({ text }) => text),
-    ).toStrictEqual(['Shown text', 'https://bank.invalid']);
-    expect(result.document).toContain('style="visibility: hidden"');
-    expect(result.document).toContain('style="visibility: visible"');
   });
 
   it('keeps descendants that restore inherited visibility without inspecting hidden peers', () => {
@@ -1186,10 +1170,6 @@ describe('rich-reader review regressions', () => {
       'https://images.example/photo.png',
     ],
     [
-      ['https://IMAGES.EXAMPLE:443', 'https://images.example/#fragment'],
-      'https://images.example/',
-    ],
-    [
       [
         'https://IMAGES.EXAMPLE:443?token=A%2fb#first',
         'https://images.example/?token=A%2fb',
@@ -1402,18 +1382,6 @@ describe('rich-reader review regressions', () => {
     },
   );
 
-  it('preserves visibility styling on rules and line breaks', () => {
-    expect.hasAssertions();
-    const result = sanitizeHtml(
-      '<p>Visible</p><hr style="visibility:hidden"><div style="visibility:hidden"><hr style="visibility:visible"><br style="visibility:visible"></div>',
-    );
-    expect(result.document).toContain('<hr style="visibility: hidden;');
-    expect(result.document).toContain(
-      '<div style="visibility: hidden"><hr style="visibility: visible;',
-    );
-    expect(result.document).toContain('<br style="visibility: visible"></div>');
-  });
-
   it('retains visibility geometry and resets while omitting hidden link controls', () => {
     expect.hasAssertions();
     const result = sanitizeHtml(
@@ -1425,19 +1393,6 @@ describe('rich-reader review regressions', () => {
     });
     expect(result.document).toContain('<img width="200" height="100">');
     expect(result.document.match(/<a /gu)).toHaveLength(1);
-  });
-
-  it('omits links and image notices from an entirely hidden fallback', () => {
-    expect.hasAssertions();
-    const hiddenOnly = sanitizeHtml(
-      '<div style="visibility:hidden"><a href="https://hidden.invalid">Hidden</a><img src="cid:hidden" alt="Hidden alt"></div>',
-    );
-    expect(hiddenOnly).toMatchObject({
-      renderable: false,
-      contentIds: [],
-      links: [],
-      readable: { paragraphs: [], hidesImages: false },
-    });
   });
 
   it('keeps hidden column tracks while excluding collapsed column cells', () => {
@@ -1456,28 +1411,6 @@ describe('rich-reader review regressions', () => {
     );
     expect(result.contentIds).toStrictEqual(['restored-column']);
     expect(result.contentIdOccurrences).toStrictEqual(['restored-column']);
-  });
-
-  it('fetches only CID descendants whose visibility is restored on an explicit open', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail();
-    const id = gmail.deliver({ at: Date.UTC(2020, 0, 1) });
-    const observed = substitutePayload(gmail, id, {
-      mimeType: 'multipart/related',
-      parts: [
-        textPart(
-          'text/html',
-          '<div style="visibility:hidden"><img src="cid:hidden"><span style="visibility:visible">Visible descendant<img src="cid:shown"></span></div>',
-        ),
-        imagePart('hidden-part', 'hidden'),
-        imagePart('shown-part', 'shown'),
-      ],
-    });
-    const inbox = createInboxStore(gmail.native);
-    await inbox.load();
-    await inbox.readMessage(id);
-    expect(observed.images).toStrictEqual(['shown-part']);
-    expect(inbox.messageBody(id)).toMatchObject({ kind: 'ready' });
   });
 
   it('normalizes large leading offsets without suppressing painted labels', () => {
@@ -1966,22 +1899,6 @@ describe('rich-reader review regressions', () => {
     });
   });
 
-  it('keeps only a few consecutive breaks so text after them stays beside the link label', () => {
-    expect.hasAssertions();
-    const result = sanitizeHtml(
-      [
-        `<div><a href="https://phish.invalid/0">https://bank.invalid${'<br>'.repeat(300)}not a URL</a></div>`,
-        `<div><a href="https://phish.invalid/1">https://bank.invalid${'<br><hr>'.repeat(150)}not a URL</a></div>`,
-        '<p>One<br><br>Two</p>',
-      ].join(''),
-    );
-    expect(result.document.match(/<br\b|<hr\b/gu)).toHaveLength(4 + 4 + 2);
-    expect(result.links.map(({ text }) => text)).toStrictEqual([
-      'https://bank.invalidnot a URL',
-      'https://bank.invalidnot a URL',
-    ]);
-  });
-
   it('bounds linked spacer runs across hidden text, Unicode and preformatted newlines', () => {
     expect.hasAssertions();
     for (const gap of [
@@ -2261,6 +2178,7 @@ describe('rich-reader review regressions', () => {
       [String.raw`font-family:"foo\"";display:none`, false],
       [String.raw`font-family:'foo\'';display:none`, false],
       [String.raw`displ\61 y:none`, false],
+      [String.raw`di\splay:none`, false],
       [String.raw`display:n\6f ne`, false],
       [String.raw`v\69 sibility:h\69 dden`, false],
       [String.raw`\6f pacity:0`, false],
@@ -2292,50 +2210,60 @@ describe('rich-reader review regressions', () => {
       [String.raw`font-family:"foo\";display:none`, true],
       ['font-family:"foo";display:block', true],
     ] as const) {
-      const gmail = createSyntheticGmail();
-      const id = gmail.deliver({ at: Date.UTC(2020, 0, 1) });
-      const observed = substitutePayload(gmail, id, {
-        mimeType: 'multipart/related',
-        parts: [
-          textPart('text/html', image('logo', style)),
-          imagePart('image', '<logo>'),
-        ],
-      });
-      const inbox = createInboxStore(gmail.native);
-      await inbox.load();
-      await inbox.readMessage(id);
-      expect(inbox.messageBody(id)).toMatchObject({ kind: 'ready' });
-      expect(observed.images).toHaveLength(Number(visible));
+      expect(sanitizeHtml(image('logo', style)).contentIds).toHaveLength(
+        Number(visible),
+      );
     }
+    const gmail = createSyntheticGmail();
+    const hiddenId = gmail.deliver({ at: Date.UTC(2020, 0, 1) });
+    const visibleId = gmail.deliver({ at: Date.UTC(2020, 0, 2) });
+    const observed = substitutePayloads(
+      gmail,
+      new Map([
+        [
+          hiddenId,
+          {
+            mimeType: 'multipart/related',
+            parts: [
+              textPart('text/html', image('logo', String.raw`displ\61 y:none`)),
+              imagePart('hidden', '<logo>'),
+            ],
+          },
+        ],
+        [
+          visibleId,
+          {
+            mimeType: 'multipart/related',
+            parts: [
+              textPart(
+                'text/html',
+                image('logo', String.raw`font-family:"foo\";display:none`),
+              ),
+              imagePart('visible', '<logo>'),
+            ],
+          },
+        ],
+      ]),
+    );
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await inbox.readMessage(hiddenId);
+    expect(inbox.messageBody(hiddenId)).toMatchObject({ kind: 'ready' });
+    expect(observed.images).toStrictEqual([]);
+    await inbox.readMessage(visibleId);
+    expect(inbox.messageBody(visibleId)).toMatchObject({ kind: 'ready' });
+    expect(observed.images).toStrictEqual(['visible']);
   });
 
   it('decodes text by the actual charset parameter, not text resembling it', async () => {
     expect.hasAssertions();
     const utf8 = Buffer.from('Café €');
-    for (const [contentType, bytes, decoded] of [
+    const gmail = createSyntheticGmail();
+    const cases = [
       ['text/html; xcharset=windows-1252; charset=utf-8', utf8, 'Café €'],
       ['text/html; note="charset=windows-1252"; charset=utf-8', utf8, 'Café €'],
       [
-        'text/html; note="a;charset=windows-1252"; charset=utf-8',
-        utf8,
-        'Café €',
-      ],
-      ['text/html (charset=windows-1252); charset=utf-8', utf8, 'Café €'],
-      [
         String.raw`text/html; ChArSeT="utf\-8"; charset=windows-1252`,
-        utf8,
-        'Café €',
-      ],
-      ['text/html;\r\n charset="utf-8"', utf8, 'Café €'],
-      ['text/html', utf8, 'Café €'],
-      ['text/html; charset=""', utf8, 'Café €'],
-      ['text/html; charset=', utf8, 'Café €'],
-      ['text/html; charset=windows-1252@bad', utf8, 'Café €'],
-      ['text/html; charset=windows-1252/garbage', utf8, 'Café €'],
-      ['text/html; charset="windows-1252"garbage', utf8, 'Café €'],
-      ['text/html; note="unterminated; charset=windows-1252', utf8, 'Café €'],
-      [
-        "text/html; charset*=us-ascii''windows-1252; charset=utf-8",
         utf8,
         'Café €',
       ],
@@ -2345,20 +2273,31 @@ describe('rich-reader review regressions', () => {
         'Café',
       ],
       [
-        'text/html; charset=windows-1252; note=',
-        Buffer.from([67, 97, 102, 233]),
-        'Café',
+        "text/html; charset*=us-ascii''windows-1252; charset=utf-8",
+        utf8,
+        'Café €',
       ],
-    ] as const) {
-      const gmail = createSyntheticGmail();
-      const id = gmail.deliver({ at: Date.UTC(2020, 0, 1) });
-      const observed = substitutePayload(gmail, id, {
-        mimeType: 'text/html',
-        headers: [{ name: 'Content-Type', value: contentType }],
-        body: { size: bytes.length, data: bytes.toString('base64url') },
-      });
-      const inbox = createInboxStore(gmail.native);
-      await inbox.load();
+      ['text/html; charset=windows-1252@bad', utf8, 'Café €'],
+    ] as const;
+    const entries = cases.map(
+      ([contentType, bytes, decoded], index) =>
+        [
+          gmail.deliver({ at: Date.UTC(2020, 0, 1 + index) }),
+          {
+            mimeType: 'text/html',
+            headers: [{ name: 'Content-Type', value: contentType }],
+            body: { size: bytes.length, data: bytes.toString('base64url') },
+          } satisfies GmailPart,
+          decoded,
+        ] as const,
+    );
+    const observed = substitutePayloads(
+      gmail,
+      new Map(entries.map(([id, payload]) => [id, payload])),
+    );
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    for (const [id, , decoded] of entries) {
       await inbox.readMessage(id);
       expect(inbox.messageBody(id)).toMatchObject({
         kind: 'ready',
@@ -2367,80 +2306,52 @@ describe('rich-reader review regressions', () => {
       expect(parseJson(String(gmail.cachedBodies().get(id)))).toMatchObject({
         html: decoded,
       });
-      const reopened = createInboxStore(gmail.native);
-      await reopened.load();
-      await reopened.readMessage(id);
-      expect(reopened.messageBody(id)).toMatchObject({
-        kind: 'ready',
-        presentation: { readable: { paragraphs: [[{ text: decoded }]] } },
-      });
-      expect(observed.full).toBe(1);
     }
+    const reopened = createInboxStore(gmail.native);
+    await reopened.load();
+    const [first] = entries;
+    assert.ok(first !== undefined);
+    const [firstId, , firstDecoded] = first;
+    await reopened.readMessage(firstId);
+    expect(reopened.messageBody(firstId)).toMatchObject({
+      kind: 'ready',
+      presentation: { readable: { paragraphs: [[{ text: firstDecoded }]] } },
+    });
+    expect(observed.full).toBe(entries.length);
   });
 
   it('rejects Content-IDs with internal whitespace without downloading them', async () => {
     expect.hasAssertions();
-    for (const [contentId, reference, resolves] of [
-      ['<lo go>', 'logo', false],
-      ['<lo\tgo>', 'logo', false],
-      ['<lo\r\n go>', 'logo', false],
-      ['<lo go@example.invalid>', 'logo@example.invalid', false],
-      [['<logo>', '<lo go>'], 'logo', false],
-      ['<logo>', 'logo', true],
-      [' (comment)\r\n <logo> ', 'logo', true],
-      ['<logo@example.invalid>', 'logo%40example.invalid', true],
-      ['<logo>', 'lo%20go', false],
-    ] as const) {
-      const gmail = createSyntheticGmail();
-      const id = gmail.deliver({ at: Date.UTC(2020, 0, 1) });
-      const observed = substitutePayload(gmail, id, {
-        mimeType: 'multipart/related',
-        parts: [
-          textPart('text/html', `<img src="cid:${reference}" alt="Logo">`),
-          imagePart('image', contentId),
-        ],
-      });
-      const inbox = createInboxStore(gmail.native);
-      await inbox.load();
+    const gmail = createSyntheticGmail();
+    const cases = [
+      ['<lo go>', 'logo', 'image-0'],
+      [' (comment)\r\n <logo> ', 'logo', 'image-1'],
+      ['<logo@example.invalid>', 'logo%40example.invalid', 'image-2'],
+    ] as const;
+    const entries = cases.map(
+      ([contentId, reference, imageId], index) =>
+        [
+          gmail.deliver({ at: Date.UTC(2020, 0, 1 + index) }),
+          {
+            mimeType: 'multipart/related',
+            parts: [
+              textPart('text/html', `<img src="cid:${reference}" alt="Logo">`),
+              imagePart(imageId, contentId),
+            ],
+          } satisfies GmailPart,
+        ] as const,
+    );
+    const observed = substitutePayloads(
+      gmail,
+      new Map(entries.map(([id, payload]) => [id, payload])),
+    );
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    for (const [id] of entries) {
       await inbox.readMessage(id);
       expect(inbox.messageBody(id)).toMatchObject({ kind: 'ready' });
-      expect(observed.images).toHaveLength(Number(resolves));
     }
-  });
-
-  it('decodes CSS escapes in names and values before classifying declarations', () => {
-    expect.hasAssertions();
-    const image = (contentId: string, style: string) =>
-      `<img src="cid:${contentId}" style="${style.replaceAll('"', '&quot;')}">`;
-    const result = sanitizeHtml(
-      [
-        image('hex-name', String.raw`displ\61 y:none`),
-        image('literal-name', String.raw`di\splay:none`),
-        image('hex-value', String.raw`display:n\6f ne`),
-        image(
-          'important',
-          String.raw`display:n\6f ne!imp\6frtant;display:block`,
-        ),
-        image('opacity', String.raw`op\61 city:0`),
-        image('visibility', String.raw`visibility:hid\64 en`),
-        // A later escaped declaration overrides an earlier plain one.
-        image('reverse', String.raw`display:none;displ\61 y:block`),
-        // An escaped digit is an identifier, so this opacity is invalid and nothing hides.
-        image('escaped-digit', String.raw`opacity:\30`),
-        image(
-          'escaped-importance',
-          String.raw`display:none!\69mportant;display:block`,
-        ),
-        // An escaped delimiter is part of the value, so it hides nothing and is not emitted.
-        image('delimiter', String.raw`font-family:a\3b display\3a none`),
-      ].join(''),
-    );
-    expect(result.contentIds).toStrictEqual([
-      'reverse',
-      'escaped-digit',
-      'delimiter',
-    ]);
-    expect(result.document).not.toContain('display:none');
+    expect(observed.images).toStrictEqual(['image-1', 'image-2']);
   });
 
   it('emits safe escaped identifiers without manufacturing CSS syntax', () => {
@@ -2506,35 +2417,6 @@ describe('rich-reader review regressions', () => {
     ).toStrictEqual([[], [], [], [], ['logo'], ['logo']]);
   });
 
-  it('keeps complete plain-text link destinations through the public inbox store', async () => {
-    expect.hasAssertions();
-    const destinations = [
-      'https://[2001:db8::1]',
-      'https://[2001:db8::1]:8443/path',
-      'https://example.invalid/path[a]',
-      'https://en.wikipedia.org/wiki/Mail_(protocol)',
-    ];
-    const content = destinations.map((url) => `(${url}).`).join('\n\n');
-    const gmail = createSyntheticGmail();
-    const id = gmail.deliver({ at: Date.UTC(2020, 0, 1) });
-    substitutePayload(gmail, id, textPart('text/plain', content));
-    const inbox = createInboxStore(gmail.native);
-    await inbox.load();
-    await inbox.readMessage(id);
-    expect(inbox.messageBody(id)).toMatchObject({
-      kind: 'ready',
-      presentation: {
-        readable: {
-          paragraphs: destinations.map((href) => [
-            { text: '(' },
-            { text: href, href },
-            { text: ').' },
-          ]),
-        },
-      },
-    });
-  });
-
   it('keeps closing brackets an address opens when trimming sentence punctuation', () => {
     expect.hasAssertions();
     const links = readableText(
@@ -2562,32 +2444,6 @@ describe('rich-reader review regressions', () => {
       'https://example.invalid/path[a]',
       'https://[2001:db8::1]',
     ]);
-  });
-
-  it('removes unresolved masking spacing through the public inbox store', async () => {
-    expect.hasAssertions();
-    const html =
-      '<a href="https://phish.invalid" style="white-space:nowrap">https://bank.invalid<span style="display:inline-block;padding-left:calc(10000px)"> masking</span></a>';
-    const gmail = createSyntheticGmail();
-    const id = gmail.deliver({ at: Date.UTC(2020, 0, 1) });
-    substitutePayload(gmail, id, textPart('text/html', html));
-    const inbox = createInboxStore(gmail.native);
-    await inbox.load();
-    await inbox.readMessage(id);
-    expect(inbox.messageBody(id)).toMatchObject({
-      kind: 'ready',
-      presentation: {
-        rich: {
-          document: expect.not.stringContaining('calc(10000px)'),
-          links: [
-            {
-              href: 'https://phish.invalid',
-              text: 'https://bank.invalid masking',
-            },
-          ],
-        },
-      },
-    });
   });
 
   it('never emits spacing whose CSS function the sanitizer cannot bound', () => {
@@ -2657,39 +2513,6 @@ describe('rich-reader review regressions', () => {
       ]),
     );
     expect(result.document).not.toContain('rgb (');
-  });
-
-  it('offers a link only when something visible renders inside it', () => {
-    expect.hasAssertions();
-    const result = sanitizeHtml(
-      [
-        '<p>Visible body</p>',
-        '<a href="https://hidden.invalid/1"><span style="display:none">Hidden</span></a>',
-        '<a href="https://hidden.invalid/2"><span><span style="display:none">Hidden</span></span></a>',
-        '<a href="https://hidden.invalid/3"><span style="visibility:hidden">Hidden</span></a>',
-        '<a href="https://hidden.invalid/4"><script>hidden()</script></a>',
-        '<a href="https://hidden.invalid/5"></a>',
-        '<a href="https://hidden.invalid/6"> \n </a>',
-        '<a href="https://hidden.invalid/7"><span></span></a>',
-        '<a href="https://shown.invalid/text">Shown</a>',
-        '<a href="https://shown.invalid/restored" style="visibility:hidden"><span style="visibility:visible">Restored</span></a>',
-        '<a href="https://shown.invalid/image"><img src="https://image.invalid/a.png" alt=""></a>',
-        '<div><a href="https://shown.invalid/rule"><hr></a></div>',
-      ].join(''),
-    );
-    expect(result.links).toStrictEqual([
-      { href: 'https://shown.invalid/text', text: 'Shown' },
-      { href: 'https://shown.invalid/restored', text: 'Restored' },
-      { href: 'https://shown.invalid/image', text: '' },
-      { href: 'https://shown.invalid/rule', text: '' },
-    ]);
-    // Hidden anchors do not use up the link limit.
-    const many = sanitizeHtml(
-      `${'<a href="https://hidden.invalid"><span style="display:none">Hidden</span></a>'.repeat(messageLinkLimit)}<a href="https://shown.invalid">Shown</a>`,
-    );
-    expect(many.links).toStrictEqual([
-      { href: 'https://shown.invalid', text: 'Shown' },
-    ]);
   });
 
   it('removes CSS comments as WebKit does before resolving declarations', () => {

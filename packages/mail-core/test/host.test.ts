@@ -2,8 +2,7 @@ import type { NativeErrorReporting } from '@private-email/mail-core/error-report
 import type { GmailInboxState } from '@private-email/mail-core/inbox-store';
 
 import { ErrorReportSchema } from '@private-email/contracts/errorReportingSchema';
-import { allMail, gmailAction } from '@private-email/mail-core/gmail-actions';
-import { unifiedFolders } from '@private-email/mail-core/mailboxes';
+import { gmailAction } from '@private-email/mail-core/gmail-actions';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import * as Schema from 'effect/Schema';
 
@@ -488,75 +487,6 @@ describe('the host assembly', () => {
     required(host.gmailMailboxes.getSnapshot()[0]?.inbox).forget();
   });
 
-  it('cancels an aborted IMAP source read by its request name', async () => {
-    expect.hasAssertions();
-    const { host, shared, imapServers, held, cancelled } = syntheticHost();
-    const imap = createSyntheticImap();
-    await host.registration.register('google');
-    await host.registration.connectImap({
-      address: 'alex@example.invalid',
-      host: 'imap.example.invalid',
-      port: 993,
-      username: 'alex',
-      password: shared.imap.password,
-      smtp: {
-        host: 'smtp.example.invalid',
-        port: 465,
-        security: 'tls',
-        username: 'alex',
-      },
-    });
-    const mailbox = required(
-      mailboxesOf(host.registration.getSnapshot().snapshot)[0],
-    );
-    imapServers[mailbox.id] = imap.native;
-    const uid = imap.deliver('INBOX', {
-      subject: 'Report',
-      raw: [
-        'Subject: Report',
-        'Content-Type: multipart/mixed; boundary="mixed"',
-        '',
-        '--mixed',
-        'Content-Type: text/plain',
-        '',
-        'Attached.',
-        '--mixed',
-        'Content-Type: application/pdf; name="report.pdf"',
-        'Content-Disposition: attachment; filename="report.pdf"',
-        'Content-Transfer-Encoding: base64',
-        '',
-        'JVBERi0xLjQK',
-        '--mixed--',
-      ].join('\r\n'),
-    });
-    await host.gmailMailboxes.load();
-    const inbox = imapInbox(host);
-    const { id } = listedImap(inbox, uid);
-    const close = inbox.retainMessage(id, Symbol('reader'));
-    await inbox.readMessage(id);
-    // Source reads now wait until native code cancels them by name.
-    const named = Promise.withResolvers<string>();
-    imapServers[mailbox.id] = {
-      ...imap.native,
-      imapMessage: async (scope, message) => {
-        await imap.native.imapMessage(scope, message);
-        const request = String(Reflect.get(scope, 'request'));
-        const { promise, reject } = Promise.withResolvers<unknown>();
-        held.set(request, () => {
-          reject(new Error('cancelled'));
-        });
-        named.resolve(request);
-        return promise;
-      },
-    };
-    const download = inbox.downloadAttachment(id, '0.1');
-    const request = await named.promise;
-    inbox.cancelAttachment(id, '0.1');
-    await download;
-    close();
-    expect(cancelled).toStrictEqual([request]);
-  });
-
   it('posts New Mail Notifications only for a connection turned on, with generic content until previews are chosen', async () => {
     expect.hasAssertions();
     const { host, gmail, notified, titles } = syntheticHost(undefined, true);
@@ -752,36 +682,6 @@ describe('the host assembly', () => {
     settings.resolve(undefined);
     await loading;
     expect(notified).toHaveLength(1);
-  });
-
-  it('posts nothing while another Trusted Device overtakes every synchronization pass', async () => {
-    expect.hasAssertions();
-    const { host, native, gmail, notified } = syntheticHost(undefined, true);
-    await host.registration.register('google');
-    await host.registration.addMailbox();
-    await host.gmailMailboxes.load();
-    const connection = required(host.gmailMailboxes.getSnapshot()[0]).id;
-    await host.registration.notifyMailbox(connection, true);
-    await host.notifications.request();
-    // A preference this device must publish, which every write loses to another device's.
-    await host.inboxPreferences.setListDensity(defaultProfile, 'compact');
-    const push = vi.spyOn(native, 'pushInboxPreferences');
-    push.mockImplementation((owner) =>
-      Promise.resolve({ owner, committed: false }),
-    );
-    gmail.deliver({ subject: 'Overtaken' });
-    await host.gmailMailboxes.load();
-    expect(notified).toStrictEqual([]);
-
-    // A write that commits settles it.
-    push.mockImplementation((owner) =>
-      Promise.resolve({ owner, committed: true, updatedAt: Date.now() }),
-    );
-    gmail.deliver({ subject: 'Settled' });
-    await host.gmailMailboxes.load();
-    await vi.waitFor(() => {
-      expect(notified).toHaveLength(1);
-    });
   });
 
   it('posts nothing while Private Sync cannot tell whether another Trusted Device hid the connection', async () => {
@@ -994,80 +894,6 @@ describe('the host assembly', () => {
     });
   });
 
-  it('applies no queued App Icon Badge count once a muted Profile’s mailboxes cannot be told apart', async () => {
-    expect.hasAssertions();
-    const { host, gmail, shared, badges, badgeWrites } = syntheticHost(
-      undefined,
-      true,
-    );
-    host.followBadge();
-    await host.start();
-    gmail.deliver({ subject: 'Unread', unread: true });
-    await host.registration.register('google');
-    await host.registration.addMailbox();
-    await host.gmailMailboxes.load();
-    await host.notifications.request();
-    await host.notifications.setBadge('inbox');
-    await host.registration.createProfile('Work');
-    const work = required(
-      profilesOf(host.registration.getSnapshot().snapshot).find(
-        ({ name }) => name === 'Work',
-      ),
-    ).id;
-    await host.registration.moveMailbox(
-      syntheticMailboxes['alex@example.invalid'],
-      work,
-    );
-    await host.notifications.setProfileBadgeSound(
-      ownerOf(host),
-      defaultProfile,
-      false,
-    );
-    badges.splice(0);
-    // The write of 2 is still running when 3 is wanted.
-    const written = Promise.withResolvers<null>();
-    badgeWrites.answer = () => written.promise;
-    gmail.deliver({ subject: 'Second', unread: true });
-    await host.gmailMailboxes.load();
-    gmail.deliver({ subject: 'Third', unread: true });
-    await host.gmailMailboxes.load();
-    // Then which Profile the mailbox is in cannot be read.
-    shared.device.productSync.unreadable = true;
-    await host.registration.restore();
-    badgeWrites.answer = () => Promise.resolve(null);
-    written.resolve(null);
-    await host.notifications.load();
-    const unreadable = badges.splice(0);
-    shared.device.productSync.unreadable = false;
-    await host.registration.restore();
-    await vi.waitFor(() => {
-      expect({ unreadable, readable: badges }).toStrictEqual({
-        unreadable: [2],
-        readable: [3],
-      });
-    });
-  });
-
-  it('reads the Badge and sound choices again once the Product Account changes', async () => {
-    expect.hasAssertions();
-    const { host, device } = syntheticHost(undefined, true);
-    host.followBadge();
-    await host.start();
-    await host.registration.register('google');
-    await host.notifications.setProfileBadgeSound(
-      ownerOf(host),
-      defaultProfile,
-      false,
-    );
-    // Signing out purges the choices, whose Profile ids another Product Account reuses.
-    await host.registration.signOut();
-    device.badgeSoundOff = [];
-    await host.registration.register('google');
-    await vi.waitFor(() => {
-      expect(host.notifications.getSnapshot()?.badgeSoundOff).toStrictEqual([]);
-    });
-  });
-
   it('shows no choices read for the previous Product Account once it changes', async () => {
     expect.hasAssertions();
     const { host, native, device } = syntheticHost(undefined, true);
@@ -1136,32 +962,6 @@ describe('the host assembly', () => {
     held.resolve(undefined);
   });
 
-  it('saves a choice for this device made while the person signs out', async () => {
-    expect.hasAssertions();
-    const { host, native, device } = syntheticHost(undefined, true);
-    host.followBadge();
-    await host.start();
-    await host.registration.register('google');
-    await host.notifications.setPreviews(true);
-    const held = Promise.withResolvers<undefined>();
-    vi.spyOn(native, 'notificationSettings').mockImplementationOnce(
-      async () => {
-        await held.promise;
-        return { ...device };
-      },
-    );
-    const reading = host.notifications.load();
-    const choice = host.notifications.setPreviews(false);
-    await host.registration.signOut();
-    held.resolve(undefined);
-    await Promise.all([reading, choice]);
-    await host.notifications.load();
-    expect({
-      saved: device.previews,
-      shown: host.notifications.getSnapshot()?.previews,
-    }).toStrictEqual({ saved: false, shown: false });
-  });
-
   it('saves no Profile choice that waited while the person signed out and back in', async () => {
     expect.hasAssertions();
     const { host, native, device } = syntheticHost(undefined, true);
@@ -1191,20 +991,6 @@ describe('the host assembly', () => {
       saved: device.badgeSoundOff,
       shown: host.notifications.getSnapshot()?.badgeSoundOff,
     }).toStrictEqual({ saved: [], shown: [] });
-  });
-
-  it('sets the App Icon Badge again after the system refused a write', async () => {
-    expect.hasAssertions();
-    const { host, badges, badgeWrites } = syntheticHost(undefined, true);
-    badgeWrites.answer = () => Promise.reject(new Error('refused'));
-    host.followBadge();
-    await host.notifications.load();
-    const refused = badges.length;
-    badgeWrites.answer = () => Promise.resolve(null);
-    await host.notifications.load();
-    // Tried again at the next change, then left alone once the system applied it.
-    await host.notifications.load();
-    expect([refused > 0, badges.length - refused]).toStrictEqual([true, 1]);
   });
 
   it('logs why New Mail Notifications were or were not posted, never what or whose', async () => {
@@ -1311,61 +1097,6 @@ describe('the host assembly', () => {
     );
   });
 
-  it('counts every Inbox on the App Icon Badge after a notification action launched the app', async () => {
-    expect.hasAssertions();
-    const {
-      host,
-      native,
-      gmail,
-      shared,
-      imapServers,
-      badges,
-      notificationActions,
-    } = syntheticHost(undefined, true);
-    await host.registration.register('google');
-    await host.registration.addMailbox();
-    await host.registration.connectImap({
-      address: 'sam@example.invalid',
-      host: 'imap.example.invalid',
-      port: 993,
-      username: 'sam',
-      password: shared.imap.password,
-      smtp: {
-        host: 'smtp.example.invalid',
-        port: 465,
-        security: 'tls',
-        username: 'sam',
-      },
-    });
-    const [gmailMailbox, imapMailbox] = mailboxesOf(
-      host.registration.getSnapshot().snapshot,
-    );
-    const imap = createSyntheticImap({ address: 'sam@example.invalid' });
-    imapServers[required(imapMailbox).id] = imap.native;
-    const archived = gmail.deliver({ subject: 'Archive me', unread: true });
-    imap.deliver('INBOX', { subject: 'Unread elsewhere' });
-    await host.gmailMailboxes.load();
-    await host.notifications.request();
-    await host.notifications.setBadge('inbox');
-    // The process ends; Archive on a notification launches it again.
-    const launched = createHost(() => native);
-    launched.followBadge();
-    launched.followNotificationActions();
-    await launched.notifications.load();
-    badges.splice(0);
-    await notificationActions.send({
-      id: 'archive',
-      account: 'account-synthetic-product-subject',
-      connection: required(gmailMailbox).id,
-      epoch: required(required(gmailMailbox).epoch),
-      message: archived,
-      action: 'archive',
-    });
-    await vi.waitFor(() => {
-      expect(badges.at(-1)).toBe(1);
-    });
-  });
-
   it('sends a reply typed into a notification from the receiving connection, with only the typed text', async () => {
     expect.hasAssertions();
     const { host, answered, named, reply, replied, sweeps, admitted } =
@@ -1463,44 +1194,6 @@ describe('the host assembly', () => {
     expect(withdrawn).toContain(`${named.connection}.reply.${sending}`);
   });
 
-  it('undoes a typed reply while another reply still reads its message', async () => {
-    expect.hasAssertions();
-    const {
-      host,
-      gmail,
-      answered,
-      gone,
-      named,
-      reply,
-      drafts,
-      notificationActions,
-    } = await replyingHost();
-    await reply('first', answered, 'Thursday works.');
-    const first = required(host.outbox.getSnapshot()[0]).id;
-    // Gmail reads, as the second reply's, wait for `read`.
-    const read = Promise.withResolvers<undefined>();
-    const request = gmail.native.gmailRequest;
-    gmail.native.gmailRequest = async (...args) => {
-      await read.promise;
-      return request(...args);
-    };
-
-    const second = reply('second', gone, 'Friday too.');
-    await notificationActions.send({
-      id: 'undo',
-      ...named,
-      message: answered,
-      action: 'undo',
-      draft: first,
-    });
-    expect({
-      outbox: host.outbox.getSnapshot(),
-      drafts: drafts().map(({ id }) => id),
-    }).toStrictEqual({ outbox: [], drafts: [first] });
-    read.resolve(undefined);
-    await second;
-  });
-
   it('keeps offering Undo on a typed reply whose return to Drafts could not be saved', async () => {
     expect.hasAssertions();
     const {
@@ -1531,54 +1224,6 @@ describe('the host assembly', () => {
     expect(replied).toMatchObject([
       { draft, kind: 'sending' },
       { draft, kind: 'sending', title: 'Reply to Maya Chen' },
-    ]);
-  });
-
-  it('withdraws a repeated Undo offer that lands after the Undo Send Window ended', async () => {
-    expect.hasAssertions();
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
-    const {
-      host,
-      native,
-      answered,
-      named,
-      reply,
-      withdrawn,
-      draftStorage,
-      notificationActions,
-    } = await replyingHost();
-
-    await reply('reply', answered, 'Thursday works.');
-    const draft = required(host.outbox.getSnapshot()[0]).id;
-    draftStorage.failNextCommit('unavailable');
-    // The Undo offer posted again waits until the window has ended.
-    const post = native.postReplyNotification;
-    const posting = Promise.withResolvers<undefined>();
-    const held = Promise.withResolvers<undefined>();
-    vi.spyOn(native, 'postReplyNotification').mockImplementationOnce(
-      async (...args) => {
-        posting.resolve(undefined);
-        await held.promise;
-        return post(...args);
-      },
-    );
-    const undoing = notificationActions.send({
-      id: 'undo',
-      ...named,
-      message: answered,
-      action: 'undo',
-      draft,
-    });
-    await posting.promise;
-    await vi.advanceTimersByTimeAsync(10_000);
-    held.resolve(undefined);
-    await undoing;
-    expect(withdrawn).toStrictEqual([
-      `${named.connection}.reply.${draft}`,
-      `${named.connection}.reply.${draft}`,
     ]);
   });
 
@@ -1649,82 +1294,6 @@ describe('the host assembly', () => {
         {
           kind: 'saved',
           title: 'Couldn’t reply',
-          body: 'Your text couldn’t be saved. Open the Draft to try again.',
-        },
-      ],
-    });
-  });
-
-  it('sends the typed reply as prepared when its Draft changes while notification settings are read', async () => {
-    expect.hasAssertions();
-    const { host, answered, reply, drafts, settingsGate } =
-      await replyingHost();
-    const settings = Promise.withResolvers<undefined>();
-    const reading = Promise.withResolvers<undefined>();
-    settingsGate.held = settings.promise;
-    settingsGate.started = () => {
-      reading.resolve(undefined);
-    };
-
-    const replying = reply('reply', answered, 'Thursday works.');
-    await reading.promise;
-    // Another editor changes any Draft still listed meanwhile.
-    await Promise.all(
-      drafts().map(({ id }) =>
-        host.drafts.fill(id, (each) => ({ ...each, subject: 'Edited' }), []),
-      ),
-    );
-    settingsGate.held = undefined;
-    settingsGate.started = undefined;
-    settings.resolve(undefined);
-    await replying;
-    expect(
-      host.outbox.getSnapshot().map(({ draft }) => draft.subject),
-    ).toStrictEqual(['Re: Studio review']);
-  });
-
-  it('says a typed reply was not kept when its Draft cannot be created', async () => {
-    expect.hasAssertions();
-    const { host, answered, named, reply, replied } = await replyingHost();
-    host.drafts.create = async () => undefined;
-
-    await reply('reply', answered, 'Thursday works.');
-    expect({ outbox: host.outbox.getSnapshot(), replied }).toMatchObject({
-      outbox: [],
-      replied: [
-        {
-          id: `${named.connection}.reply.${answered}`,
-          draft: '',
-          kind: 'failed',
-          title: 'Couldn’t reply',
-          body: 'Your text couldn’t be saved. Open the message to reply again.',
-        },
-      ],
-    });
-  });
-
-  it('keeps another editor’s change to the new Draft and sends nothing', async () => {
-    expect.hasAssertions();
-    const { host, answered, reply, drafts, replied } = await replyingHost();
-    // Another editor completes the Draft while its creation saves.
-    const { create } = host.drafts;
-    host.drafts.create = async (...args) => {
-      const id = required(await create(...args));
-      await host.drafts.fill(id, (each) => ({ ...each, subject: 'Mine' }), []);
-      return id;
-    };
-
-    await reply('reply', answered, 'Thursday works.');
-    expect({
-      outbox: host.outbox.getSnapshot(),
-      drafts: drafts().map(({ subject, body }) => ({ subject, body })),
-      replied,
-    }).toMatchObject({
-      outbox: [],
-      drafts: [{ subject: 'Mine', body: [{ kind: 'paragraph', spans: [] }] }],
-      replied: [
-        {
-          kind: 'saved',
           body: 'Your text couldn’t be saved. Open the Draft to try again.',
         },
       ],
@@ -1825,31 +1394,6 @@ describe('the host assembly', () => {
     expect(reopened.profile()).toBe(work);
     await host.registration.removeMailbox(named.connection);
     expect(reopened.profile()).toBeUndefined();
-  });
-
-  it('opens a typed reply’s Draft chosen on a notification before the Drafts opened', async () => {
-    expect.hasAssertions();
-    const { host, gone, named, opened, draftStorage, notificationActions } =
-      await replyingHost();
-    // Stored by an earlier launch; this one has not opened its Drafts yet.
-    const earlier = createDrafts(draftStorage.native, host.registration);
-    await earlier.load();
-    const draft = required(
-      await earlier.create({
-        id: named.connection,
-        address: 'alex@example.invalid',
-      }),
-    );
-    await earlier.fill(draft, (each) => ({ ...each, subject: 'Later' }), []);
-
-    await notificationActions.send({
-      id: 'open',
-      ...named,
-      message: gone,
-      action: 'open-draft',
-      draft,
-    });
-    expect(opened).toStrictEqual([{ draft, profile: defaultProfile }]);
   });
 
   it('opens a Send Reminder’s Draft from its tap, before the Drafts opened, and nothing for a stale Draft or another account', async () => {
@@ -1972,28 +1516,6 @@ describe('the host assembly', () => {
     expect(outboxes).toStrictEqual([defaultProfile]);
   });
 
-  it('archives nothing when the connection is recreated while a notification action opens the Drafts', async () => {
-    expect.hasAssertions();
-    const { host, gmail, answered, named, notificationActions } =
-      await replyingHost();
-    const { load } = host.drafts;
-    host.drafts.load = async () => {
-      host.drafts.load = load;
-      await host.registration.removeMailbox(named.connection);
-      await host.registration.addMailbox();
-      await host.gmailMailboxes.load();
-      return load();
-    };
-
-    await notificationActions.send({
-      id: 'archive',
-      ...named,
-      message: answered,
-      action: 'archive',
-    });
-    expect(gmail.labelsOf(answered)).toContain('INBOX');
-  });
-
   it('sends and saves nothing from a notification of a recreated connection or another account', async () => {
     expect.hasAssertions();
     const { host, answered, named, drafts, replied, notificationActions } =
@@ -2021,63 +1543,6 @@ describe('the host assembly', () => {
       replied: [],
       drafts: [],
     });
-  });
-
-  it('applies Spam and Trash folders chosen through Product Sync to the open IMAP Inbox, and reports a refused choice on its row', async () => {
-    expect.hasAssertions();
-    const { host, shared, imapServers } = syntheticHost(undefined, true);
-    const imap = createSyntheticImap();
-    imap.addFolder('Spam');
-    imap.addFolder('Bin');
-    await host.registration.register('google');
-    await host.registration.connectImap({
-      address: 'alex@example.invalid',
-      host: 'imap.example.invalid',
-      port: 993,
-      username: 'alex',
-      password: shared.imap.password,
-      smtp: {
-        host: 'smtp.example.invalid',
-        port: 465,
-        security: 'tls',
-        username: 'alex',
-      },
-    });
-    const mailbox = required(
-      mailboxesOf(host.registration.getSnapshot().snapshot)[0],
-    );
-    imapServers[mailbox.id] = imap.native;
-    await host.gmailMailboxes.load();
-    const allMailFolders = () => {
-      const connection = required(host.gmailMailboxes.getConnections()[0]);
-      return unifiedFolders(
-        { ...connection, state: connection.inbox.getSnapshot() },
-        allMail,
-      );
-    };
-    expect(allMailFolders()).toBeUndefined();
-
-    await host.registration.chooseFolders(mailbox.id, {
-      junk: 'Spam',
-      trash: 'Bin',
-    });
-    expect(
-      mailboxesOf(host.registration.getSnapshot().snapshot)[0]?.folders,
-    ).toStrictEqual({ junk: 'Spam', trash: 'Bin' });
-    expect({
-      folders: allMailFolders(),
-      failure: host.registration.getSnapshot().foldersFailure,
-    }).toStrictEqual({ folders: ['INBOX'], failure: undefined });
-
-    // One folder cannot be both, so the choice is refused and the previous one stays.
-    await host.registration.chooseFolders(mailbox.id, {
-      junk: 'Bin',
-      trash: 'Bin',
-    });
-    expect({
-      folders: allMailFolders(),
-      failure: host.registration.getSnapshot().foldersFailure,
-    }).toStrictEqual({ folders: ['INBOX'], failure: mailbox.id });
   });
 
   it('posts New Mail Notifications for an IMAP connection turned on, and archives or marks as read from them', async () => {
@@ -2268,70 +1733,6 @@ describe('the host assembly', () => {
     });
   });
 
-  it('carries a Pin to its moved IMAP message once Pin storage accepts writes again', async () => {
-    expect.hasAssertions();
-    const { host, native, shared, imapServers } = syntheticHost(
-      undefined,
-      true,
-    );
-    const imap = createSyntheticImap();
-    imap.addFolder('Archive', ['archive']);
-    await host.registration.register('google');
-    await host.registration.connectImap({
-      address: 'alex@example.invalid',
-      host: 'imap.example.invalid',
-      port: 993,
-      username: 'alex',
-      password: shared.imap.password,
-      smtp: {
-        host: 'smtp.example.invalid',
-        port: 465,
-        security: 'tls',
-        username: 'alex',
-      },
-    });
-    const mailbox = required(
-      mailboxesOf(host.registration.getSnapshot().snapshot)[0],
-    );
-    imapServers[mailbox.id] = imap.native;
-    const uid = imap.deliver('INBOX', { subject: 'Kept' });
-    await host.gmailMailboxes.load();
-    const inbox = imapInbox(host);
-    const pinned = () => host.pins.pins([mailbox.id]);
-    await host.pins.pin(mailbox.id, `7.${uid}.INBOX`);
-    const stored = await pinned();
-    const original = required(stored?.[0]);
-
-    const { commitPins } = native;
-    let refusals = 0;
-    Object.assign(native, {
-      commitPins: () => {
-        refusals += 1;
-        return Promise.reject(
-          Object.assign(new Error('Synthetic locked'), { code: 'locked' }),
-        );
-      },
-    });
-    await inbox.organize(listedImap(inbox, uid), {
-      kind: 'archive',
-      destination: 'Archive',
-    });
-    await vi.waitFor(() => {
-      expect(refusals).toBe(1);
-    });
-    await expect(pinned()).resolves.toStrictEqual([original]);
-
-    Object.assign(native, { commitPins });
-    // Pinned again while it showed unpinned, it keeps the first date.
-    await host.pins.pin(mailbox.id, '3.1.Archive');
-    await host.gmailMailboxes.load();
-    await vi.waitFor(async () => {
-      await expect(pinned()).resolves.toStrictEqual([
-        { ...original, thread: '3.1.Archive' },
-      ]);
-    });
-  });
-
   it('posts nothing for a connection turned off or removed while posting waited, and groups a moved one under its new Profile', async () => {
     expect.hasAssertions();
     const { host, native, gmail, notified, settingsGate } = syntheticHost(
@@ -2424,65 +1825,6 @@ describe('the host assembly', () => {
     gate.release();
     await loading;
     expect(notified).toHaveLength(2);
-  });
-
-  it('mutes a connection moved into a Profile that hides it when the read after the move fails', async () => {
-    expect.hasAssertions();
-    const { host, native, gmail, notified } = syntheticHost(undefined, true);
-    await host.registration.register('google');
-    await host.registration.addMailbox();
-    await host.gmailMailboxes.load();
-    const connection = required(host.gmailMailboxes.getSnapshot()[0]).id;
-    await host.notifications.request();
-    await host.registration.notifyMailbox(connection, true);
-    await host.registration.createProfile('Work');
-    const work = required(
-      profilesOf(host.registration.getSnapshot().snapshot).find(
-        ({ name }) => name === 'Work',
-      ),
-    ).id;
-    gmail.deliver({ subject: 'Shown in Primary' });
-    await host.gmailMailboxes.load();
-    await vi.waitFor(() => {
-      expect(notified).toHaveLength(1);
-    });
-    // Another Trusted Device hid the connection in Work; Private Sync carries the hide.
-    const preferences = JSON.stringify({
-      profile: work,
-      fields: {
-        [`sectionShown:${connection}`]: { value: false, at: Date.now() },
-      },
-    });
-    vi.spyOn(native, 'pullInboxPreferences').mockImplementation((owner) =>
-      Promise.resolve({
-        owner,
-        records: [{ id: work, version: 1, updatedAt: Date.now(), preferences }],
-        unreadable: [],
-      }),
-    );
-
-    // The move is saved, then the read of the registration that follows fails once.
-    const record = native.recordProfiles;
-    const read = vi.spyOn(native, 'registration');
-    vi.spyOn(native, 'recordProfiles').mockImplementationOnce(async (state) => {
-      const saved = await record(state);
-      read.mockRejectedValueOnce(new Error('Synthetic failed read'));
-      return saved;
-    });
-    await host.registration.moveMailbox(connection, work);
-    // The failure is reported, and the connection shows in the Profile storage holds.
-    expect(host.registration.getSnapshot()).toMatchObject({
-      profileFailure: 'failed',
-    });
-    expect(
-      mailboxesOf(host.registration.getSnapshot().snapshot).map(
-        ({ profile }) => profile,
-      ),
-    ).toStrictEqual([work]);
-
-    gmail.deliver({ subject: 'Hidden in Work' });
-    await host.gmailMailboxes.load();
-    expect(notified).toHaveLength(1);
   });
 
   it('shows a connection removed everywhere, alone or with its Profile, once added again, with its folders in the server order', async () => {
@@ -2694,33 +2036,6 @@ describe('the host assembly', () => {
       ]);
     } finally {
       Error.prepareStackTrace = prepareStackTrace;
-      host.errorReporting.dispose();
-      vi.restoreAllMocks();
-    }
-  });
-
-  it('reports a failed backend envelope even when its HTTP transport succeeded', async () => {
-    expect.hasAssertions();
-    const reporting = reportingFixture();
-    const { host, native } = syntheticHost(reporting.native);
-    try {
-      await host.errorReporting.load();
-      await host.errorReporting.setEnabled(true);
-      await host.registration.register('google');
-      vi.spyOn(native, 'call').mockResolvedValue({
-        status: 200,
-        body: '{"status":"error","errorMessage":"private account value"}',
-      });
-      await host.registration.resume();
-      await host.errorReporting.refresh();
-      const captures = reporting.requests
-        .filter((request) => request.operation === 'capture')
-        .map((request) => request.body)
-        .join('');
-      expect(captures).toMatch(/(?:backend|sync)-failed/u);
-      expect(captures).not.toContain('private account value');
-      expect(host.registration.getSnapshot().busy).toBe(false);
-    } finally {
       host.errorReporting.dispose();
       vi.restoreAllMocks();
     }

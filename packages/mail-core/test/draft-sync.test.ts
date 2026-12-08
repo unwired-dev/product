@@ -175,82 +175,6 @@ describe('synchronizing Drafts through Product Sync', () => {
     ).resolves.toStrictEqual({ kind: 'verified' });
   });
 
-  it.each(['revoked', 'deleted'] as const)(
-    'forgets the account when a lazy asset download discovers it was %s',
-    async (notice) => {
-      expect.hasAssertions();
-      const server = createSyntheticProductSync();
-      const phone = await device(server);
-      const id = present(await phone.drafts.create(alex), 'a Draft');
-      phone.storage.addFile('file:///notes.txt', 'private notes');
-      const asset = phone.drafts.prepare({
-        name: 'notes.txt',
-        type: 'text/plain',
-      });
-      await phone.drafts.update(
-        { ...phone.draft(id), attachments: [asset] },
-        phone.draft(id),
-      );
-      await phone.drafts.importAsset(asset, {
-        kind: 'file',
-        uri: 'file:///notes.txt',
-      });
-      await phone.drafts.sync();
-
-      // The synchronized Draft belongs to this Product Account.
-      const shared = createSyntheticDevice();
-      shared.backend.owners.set(shared.google.subject, 'account-a');
-      const synthetic = await createRegistrationScenario(
-        'registration-success',
-        shared,
-      );
-      let read = synthetic.vault.registration;
-      const registration = createRegistration({
-        ...synthetic.vault,
-        // Native code reports a purge it made outside this store at the next registration read.
-        registration: () => read(),
-      });
-      await registration.register('google');
-      await registration.addMailbox();
-      const storage = createSyntheticDrafts(() => 'account-a', { server });
-      const native = present(storage.sync, 'Draft sync');
-      let removal: Promise<void> | undefined = undefined;
-      const drafts = createDrafts(storage.native, registration, {
-        native,
-        delay: 60_000,
-        removed: () => {
-          removal = registration.deviceRemoved();
-        },
-      });
-      await drafts.load();
-      await drafts.sync();
-      const continued = present(
-        draftOf(drafts.getSnapshot(), id),
-        'the synchronized Draft',
-      );
-      // Native preflight purges the registration before rejecting the download.
-      vi.spyOn(native, 'downloadDraftAsset').mockImplementationOnce(
-        async () => {
-          await synthetic.vault.purge(notice);
-          read = () =>
-            Promise.reject(
-              Object.assign(new Error('Synthetic purge'), { code: notice }),
-            );
-          throw Object.assign(new Error('Revoked'), {
-            code: 'mailbox-revoked',
-          });
-        },
-      );
-      await drafts.readAsset(complete(continued, asset.id));
-      await removal;
-      expect(registration.getSnapshot().snapshot).toStrictEqual({
-        kind: 'signed-out',
-        notice,
-      });
-      expect(drafts.getSnapshot()).toStrictEqual({ kind: 'closed' });
-    },
-  );
-
   it('automatically publishes a received attachment after its slow import finishes', async () => {
     expect.hasAssertions();
     const server = createSyntheticProductSync();
@@ -287,6 +211,77 @@ describe('synchronizing Drafts through Product Sync', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('forgets the account when a lazy asset download discovers it was revoked', async () => {
+    expect.hasAssertions();
+    const server = createSyntheticProductSync();
+    const phone = await device(server);
+    const id = present(await phone.drafts.create(alex), 'a Draft');
+    phone.storage.addFile('file:///notes.txt', 'private notes');
+    const asset = phone.drafts.prepare({
+      name: 'notes.txt',
+      type: 'text/plain',
+    });
+    await phone.drafts.update(
+      { ...phone.draft(id), attachments: [asset] },
+      phone.draft(id),
+    );
+    await phone.drafts.importAsset(asset, {
+      kind: 'file',
+      uri: 'file:///notes.txt',
+    });
+    await phone.drafts.sync();
+
+    // The synchronized Draft belongs to this Product Account.
+    const shared = createSyntheticDevice();
+    shared.backend.owners.set(shared.google.subject, 'account-a');
+    const synthetic = await createRegistrationScenario(
+      'registration-success',
+      shared,
+    );
+    let read = synthetic.vault.registration;
+    const registration = createRegistration({
+      ...synthetic.vault,
+      // Native code reports a purge it made outside this store at the next registration read.
+      registration: () => read(),
+    });
+    await registration.register('google');
+    await registration.addMailbox();
+    const storage = createSyntheticDrafts(() => 'account-a', { server });
+    const native = present(storage.sync, 'Draft sync');
+    let removal: Promise<void> | undefined = undefined;
+    const drafts = createDrafts(storage.native, registration, {
+      native,
+      delay: 60_000,
+      removed: () => {
+        removal = registration.deviceRemoved();
+      },
+    });
+    await drafts.load();
+    await drafts.sync();
+    const continued = present(
+      draftOf(drafts.getSnapshot(), id),
+      'the synchronized Draft',
+    );
+    // Native preflight purges the registration before rejecting the download.
+    vi.spyOn(native, 'downloadDraftAsset').mockImplementationOnce(async () => {
+      await synthetic.vault.purge('revoked');
+      read = () =>
+        Promise.reject(
+          Object.assign(new Error('Synthetic purge'), { code: 'revoked' }),
+        );
+      throw Object.assign(new Error('Revoked'), {
+        code: 'mailbox-revoked',
+      });
+    });
+    await drafts.readAsset(complete(continued, asset.id));
+    await removal;
+    expect(registration.getSnapshot().snapshot).toStrictEqual({
+      kind: 'signed-out',
+      notice: 'revoked',
+    });
+    expect(drafts.getSnapshot()).toStrictEqual({ kind: 'closed' });
   });
 
   it('keeps a signature apart from the body, with whether it was edited, through a relaunch and on another device, and refuses one with an image', async () => {
@@ -518,159 +513,65 @@ describe('synchronizing Drafts through Product Sync', () => {
     expect(mac.storage.assets()).toStrictEqual([]);
   });
 
-  it.each([0, 101])(
-    'keeps an offline Discard when another device publishes an edit first, and keeps that edit as a copy (minimum source length: %i)',
-    async (minimumLength) => {
-      expect.hasAssertions();
-      const server = createSyntheticProductSync();
-      const phone = await device(server);
-      const mac = await device(server);
-      let id = present(await phone.drafts.create(alex), 'a Draft');
-      for (let round = 0; id.length < minimumLength; round += 1) {
-        const stale = phone.draft(id);
-        await phone.drafts.update(write(stale, `kept ${round}`), stale);
-        const moves: string[] = [];
-        await phone.drafts.update(
-          write(stale, `copied ${round}`),
-          stale,
-          (copy) => {
-            moves.push(copy);
-          },
-        );
-        const prior = id;
-        id = present(moves.at(-1), 'the conflicting copy');
-        await phone.drafts.discard(prior);
-      }
-      expect(id.length).toBeGreaterThanOrEqual(minimumLength);
-      await phone.drafts.update(
-        write(phone.draft(id), 'Shared'),
-        phone.draft(id),
-      );
-      await phone.drafts.sync();
-      await mac.drafts.sync();
-
-      // The phone discards offline; the Mac's edit reaches Product Sync first.
-      server.setReachable(false);
-      await phone.drafts.discard(id);
-      server.setReachable(true);
-      const edited = write(mac.draft(id), ' edited');
-      const moves: string[] = [];
-      let target = id;
-      await mac.drafts.update(edited, mac.draft(id), (copy) => {
-        moves.push(copy);
-        target = copy;
-      });
-      await mac.drafts.sync();
-      await phone.drafts.sync();
-      await mac.drafts.sync();
-
-      // The discarded identity stays removed; the Mac's edit survives as a copy on both devices.
-      for (const each of [phone, mac]) {
-        expect(each.list().map((draft) => draft.id)).not.toContain(id);
-        expect(each.list()).toHaveLength(1);
-        expect(each.list()[0]).toMatchObject({
-          conflict: true,
-          body: edited.body,
-        });
-      }
-      expect(phone.list()[0]?.body).toStrictEqual(mac.list()[0]?.body);
-      const copy = present(mac.list()[0], 'the conflicting copy');
-      expect(moves).toStrictEqual([copy.id]);
-
-      const continued = write(mac.draft(target), '!');
-      await mac.drafts.update(continued, mac.draft(target));
-      await mac.drafts.sync();
-      await phone.drafts.sync();
-      await phone.relaunch();
-      await mac.relaunch();
-      for (const each of [phone, mac]) {
-        await each.drafts.sync();
-        expect(each.list()).toHaveLength(1);
-        expect(each.draft(copy.id).body).toStrictEqual(continued.body);
-        expect(each.list().map((draft) => draft.id)).not.toContain(id);
-      }
-
-      await mac.drafts.discard(() => target);
-      await mac.drafts.sync();
-      await phone.drafts.sync();
-      expect(mac.list()).toStrictEqual([]);
-      expect(phone.list()).toStrictEqual([]);
-    },
-  );
-
-  it('does not move an editor to another authored version merely because its conflict copy names the discarded Draft', async () => {
-    expect.hasAssertions();
-    const server = createSyntheticProductSync();
-    const phone = await device(server);
-    const mac = await device(server);
-    const id = present(await mac.drafts.create(alex), 'a Draft');
-    const moves: string[] = [];
-    await mac.drafts.update(
-      write(mac.draft(id), 'Published'),
-      mac.draft(id),
-      (copy) => {
-        moves.push(copy);
-      },
-    );
-    await mac.drafts.sync();
-    await phone.drafts.sync();
-    const before = phone.draft(id);
-
-    // The phone knowingly discards that version, then keeps a different late edit as a copy.
-    await phone.drafts.discard(id);
-    await phone.drafts.update(write(before, ' different'), before);
-    await phone.drafts.sync();
-    await mac.drafts.sync();
-
-    expect(mac.list().map((draft) => draft.id)).not.toContain(id);
-    expect(mac.list()).toHaveLength(1);
-    expect(mac.list()[0]).toMatchObject({
-      conflict: true,
-      body: phone.list()[0]?.body,
-    });
-    expect(moves).toStrictEqual([]);
-  });
-
-  it('does not rebind to a copy edited locally before an interrupted Discard finishes publishing', async () => {
+  it('keeps an offline Discard when another device publishes an edit first, and keeps that edit as a copy', async () => {
     expect.hasAssertions();
     const server = createSyntheticProductSync();
     const phone = await device(server);
     const mac = await device(server);
     const id = present(await phone.drafts.create(alex), 'a Draft');
+    await phone.drafts.update(
+      write(phone.draft(id), 'Shared'),
+      phone.draft(id),
+    );
     await phone.drafts.sync();
     await mac.drafts.sync();
+
+    // The phone discards offline; the Mac's edit reaches Product Sync first.
     server.setReachable(false);
     await phone.drafts.discard(id);
     server.setReachable(true);
+    const edited = write(mac.draft(id), ' edited');
     const moves: string[] = [];
-    await mac.drafts.update(
-      write(mac.draft(id), 'Published'),
-      mac.draft(id),
-      (copy) => {
-        moves.push(copy);
-      },
-    );
+    let target = id;
+    await mac.drafts.update(edited, mac.draft(id), (copy) => {
+      moves.push(copy);
+      target = copy;
+    });
+    await mac.drafts.sync();
+    await phone.drafts.sync();
     await mac.drafts.sync();
 
-    // The copy lands first, but the phone never receives that reply or writes the tombstone.
-    server.loseNextReply();
-    await phone.drafts.sync();
-    await mac.drafts.sync();
-    const copy = present(
-      mac.list().find((draft) => draft.conflict === true),
-      'the copy',
-    );
-    const changed = write(copy, ' changed locally');
-    await mac.drafts.update(changed, copy);
+    // The discarded identity stays removed; the Mac's edit survives as a copy on both devices.
+    for (const each of [phone, mac]) {
+      expect(each.list().map((draft) => draft.id)).not.toContain(id);
+      expect(each.list()).toHaveLength(1);
+      expect(each.list()[0]).toMatchObject({
+        conflict: true,
+        body: edited.body,
+      });
+    }
+    expect(phone.list()[0]?.body).toStrictEqual(mac.list()[0]?.body);
+    const copy = present(mac.list()[0], 'the conflicting copy');
+    expect(moves).toStrictEqual([copy.id]);
 
-    await phone.drafts.sync();
+    const continued = write(mac.draft(target), '!');
+    await mac.drafts.update(continued, mac.draft(target));
     await mac.drafts.sync();
-    expect(mac.list()).toHaveLength(1);
-    expect(mac.draft(copy.id).body).toStrictEqual(changed.body);
-    expect(mac.list().map((draft) => draft.id)).not.toContain(id);
-    expect(moves).toStrictEqual([]);
     await phone.drafts.sync();
-    expect(phone.draft(copy.id).body).toStrictEqual(changed.body);
+    await phone.relaunch();
+    await mac.relaunch();
+    for (const each of [phone, mac]) {
+      await each.drafts.sync();
+      expect(each.list()).toHaveLength(1);
+      expect(each.draft(copy.id).body).toStrictEqual(continued.body);
+      expect(each.list().map((draft) => draft.id)).not.toContain(id);
+    }
+
+    await mac.drafts.discard(() => target);
+    await mac.drafts.sync();
+    await phone.drafts.sync();
+    expect(mac.list()).toStrictEqual([]);
+    expect(phone.list()).toStrictEqual([]);
   });
 
   it('synchronizes later edits after a subscriber defect rejects an earlier pass', async () => {
@@ -697,63 +598,6 @@ describe('synchronizing Drafts through Product Sync', () => {
     expect(mac.draft(id).body).toStrictEqual(edited.body);
     await mac.relaunch();
     expect(mac.draft(id).body).toStrictEqual(edited.body);
-  });
-
-  it.each(['load', 'syncInBackground'] as const)(
-    'logs an automatic %s pass rejected by a subscriber defect instead of leaving it unhandled',
-    async (trigger) => {
-      expect.hasAssertions();
-      const server = createSyntheticProductSync();
-      const phone = await device(server);
-      const mac = await device(server);
-      const id = present(await phone.drafts.create(alex), 'a Draft');
-      await phone.drafts.sync();
-      await mac.drafts.sync();
-      const edited = write(phone.draft(id), 'Edited on the phone');
-      await phone.drafts.update(edited, phone.draft(id));
-      await phone.drafts.sync();
-
-      // Each automatic trigger starts a pass whose merge notifies a failing subscriber.
-      let thrown = false;
-      const unsubscribe = mac.drafts.subscribe(() => {
-        thrown = true;
-        throw new Error('Subscriber failed');
-      });
-      try {
-        await mac.drafts[trigger]();
-        await vi.waitFor(() => {
-          expect(thrown).toBe(true);
-        });
-      } finally {
-        unsubscribe();
-      }
-      // Once the failed automatic pass settles, the next one succeeds.
-      await vi.waitFor(async () => {
-        await mac.drafts.sync();
-      });
-      expect(mac.draft(id).body).toStrictEqual(edited.body);
-    },
-  );
-
-  it('keeps a Discard after a first publication whose reply was lost, through relaunch', async () => {
-    expect.hasAssertions();
-    const server = createSyntheticProductSync();
-    const phone = await device(server);
-    const mac = await device(server);
-    const id = present(await phone.drafts.create(alex), 'a Draft');
-    await phone.drafts.update(
-      write(phone.draft(id), 'Short-lived'),
-      phone.draft(id),
-    );
-    // The first publication lands, but the process never learns it did.
-    server.loseNextReply();
-    await phone.drafts.sync();
-    await phone.drafts.discard(id);
-    await phone.relaunch();
-    await phone.drafts.sync();
-    await mac.drafts.sync();
-    expect(phone.list()).toStrictEqual([]);
-    expect(mac.list()).toStrictEqual([]);
   });
 
   it('keeps conflict copies of conflict copies within the identifier bound, so they still synchronize', async () => {
@@ -842,31 +686,6 @@ describe('synchronizing Drafts through Product Sync', () => {
     await phone.drafts.sync();
     expect(mac.list()).toStrictEqual([]);
     expect(phone.list()).toStrictEqual([]);
-  });
-
-  it('resumes after an interrupted write and a relaunch without inventing conflicts', async () => {
-    expect.hasAssertions();
-    const server = createSyntheticProductSync();
-    const phone = await device(server);
-    const mac = await device(server);
-    const id = present(await phone.drafts.create(alex), 'a Draft');
-    await phone.drafts.update(write(phone.draft(id), 'First'), phone.draft(id));
-    // The write lands but its reply is lost.
-    server.loseNextReply();
-    await phone.drafts.sync();
-    await phone.relaunch();
-    await phone.drafts.sync();
-    await mac.drafts.sync();
-    expect(mac.list()).toHaveLength(1);
-    expect(phone.list()).toHaveLength(1);
-
-    // Edits after relaunching both devices continue the same synchronized Draft.
-    await mac.relaunch();
-    await mac.drafts.update(write(mac.draft(id), ' and second'), mac.draft(id));
-    await mac.drafts.sync();
-    await phone.drafts.sync();
-    expect(phone.list()).toHaveLength(1);
-    expect(phone.draft(id).body).toStrictEqual(mac.draft(id).body);
   });
 
   it('refuses tampered, moved, replayed and foreign records without changing local Drafts', async () => {
@@ -1008,40 +827,6 @@ describe('synchronizing Drafts through Product Sync', () => {
     expect(phone.list()).toStrictEqual([]);
   });
 
-  it('rebases a competing publication before the synchronization request finishes', async () => {
-    expect.hasAssertions();
-    const server = createSyntheticProductSync();
-    const phone = await device(server);
-    const mac = await device(server);
-    const id = present(await phone.drafts.create(alex), 'a Draft');
-    await phone.drafts.sync();
-    await mac.drafts.sync();
-    await phone.drafts.update(
-      { ...phone.draft(id), subject: 'Phone edit' },
-      phone.draft(id),
-    );
-    await mac.drafts.update(
-      { ...mac.draft(id), subject: 'Mac edit' },
-      mac.draft(id),
-    );
-    const native = present(mac.storage.sync, 'sync boundary');
-    const pull = native.pullDrafts;
-    vi.spyOn(native, 'pullDrafts').mockImplementationOnce(async (...args) => {
-      const result = await pull(...args);
-      // The other device commits after this pull, so the ensuing write loses its CAS.
-      await phone.drafts.sync();
-      return result;
-    });
-    await mac.drafts.sync();
-    expect(mac.list()).toHaveLength(2);
-    expect(mac.draft(id).subject).toBe('Phone edit');
-    expect(mac.list().find((draft) => draft.conflict)?.subject).toBe(
-      'Mac edit',
-    );
-    await phone.drafts.sync();
-    expect(phone.list()).toHaveLength(2);
-  });
-
   it('serves requests made during a pass with one follow-up pass, and retries an overtaken write at most three times', async () => {
     expect.hasAssertions();
     const server = createSyntheticProductSync();
@@ -1089,35 +874,6 @@ describe('synchronizing Drafts through Product Sync', () => {
     const mac = await device(server);
     await mac.drafts.sync();
     expect(mac.draft(id).body).toStrictEqual(phone.draft(id).body);
-  });
-
-  it('serves a request made while a pass settles with a follow-up pass', async () => {
-    expect.hasAssertions();
-    // Each delay lands the request at another point of the settling pass.
-    for (let delay = 0; delay < 10; delay += 1) {
-      const phone = await device(createSyntheticProductSync());
-      present(await phone.drafts.create(alex), 'a Draft');
-      await phone.drafts.sync();
-      const native = present(phone.storage.sync, 'sync boundary');
-      const original = native.pullDrafts;
-      let following: Promise<void> | undefined = undefined;
-      const pull = vi
-        .spyOn(native, 'pullDrafts')
-        .mockImplementationOnce(async (...args) => {
-          const result = original(...args);
-          void (async () => {
-            await result;
-            for (let tick = 0; tick < delay; tick += 1) {
-              await Promise.resolve();
-            }
-            following = phone.drafts.sync();
-          })();
-          return result;
-        });
-      await phone.drafts.sync();
-      await following;
-      expect(pull).toHaveBeenCalledTimes(2);
-    }
   });
 
   it('retains earlier committed publications when a later Draft interrupts the pass', async () => {

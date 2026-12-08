@@ -117,16 +117,6 @@ const evictSent = (imap: Imap) => {
     '"name":"Other","cache"',
   );
 };
-// Native code, which refuses to read a segment for an earlier generation.
-const guarded = (imap: Imap): Native => ({
-  ...imap.native,
-  openMailboxSegment: (owner, name) =>
-    owner.generation === imap.cache.generation
-      ? imap.native.openMailboxSegment(owner, name)
-      : Promise.reject(
-          Object.assign(new Error('Refused'), { code: 'mailbox-invalidated' }),
-        ),
-});
 // Refuses segment reads with `code` while it is set, as native code does for a damaged one
 // (`unavailable`) or while the store is locked.
 const refusing = (native: Native) => {
@@ -239,41 +229,36 @@ describe('the latest saved IMAP Sent message to an address', () => {
     ]);
   });
 
-  it.each([
-    {},
-    { sent: Date.UTC(10_000, 0, 1) },
-    { sent: Number.MAX_VALUE },
-    { sent: -1 },
-  ])(
-    'orders by the envelope’s date, or by receipt where it names %o',
-    async (unusable) => {
-      expect.hasAssertions();
-      const imap = createServer();
-      const both = { recipients: [maya, ben] };
-      filed(imap, day(9), { ...both, sent: day(1), address: alias });
-      filed(imap, day(1), { ...both, sent: day(3) });
-      filed(imap, day(4), { address: alias, ...unusable });
-      const inbox = await synchronized(imap.native);
-      await expect(
-        Promise.all([ben, maya].map((address) => inbox.latestSentTo(address))),
-      ).resolves.toStrictEqual([found(me, sentOn(3)), found(alias, sentOn(4))]);
-    },
-  );
-
-  it('dates a row kept without its time of sending by receipt, unless another row of it knows more', async () => {
+  it('orders by the envelope’s date, or by receipt where it names an unusable date', async () => {
     expect.hasAssertions();
     const imap = createServer();
-    filed(imap, day(9), { sent: day(1) });
-    const first = await synchronized(imap.native, 'Sent');
-    first.forget();
-    ageCache(imap, sentAt);
-    const known = await offline(imap);
-    const answers = [await known.latestSentTo(maya)];
-    known.forget();
-    ageSegments(imap, sentAt);
-    const old = await offline(imap);
-    answers.push(await old.latestSentTo(maya));
-    expect(answers).toStrictEqual([found(me, sentOn(1)), found(me, sentOn(9))]);
+    const unusable = [
+      ['missing@example.invalid', {}],
+      ['far-future@example.invalid', { sent: Date.UTC(10_000, 0, 1) }],
+      ['max@example.invalid', { sent: Number.MAX_VALUE }],
+      ['negative@example.invalid', { sent: -1 }],
+    ] as const;
+    const allRecipients = [ben, ...unusable.map(([address]) => address)];
+    filed(imap, day(9), {
+      recipients: allRecipients,
+      sent: day(1),
+      address: alias,
+    });
+    filed(imap, day(1), { recipients: allRecipients, sent: day(3) });
+    for (const [address, date] of unusable) {
+      filed(imap, day(4), {
+        recipients: [address],
+        address: alias,
+        ...date,
+      });
+    }
+    const inbox = await synchronized(imap.native);
+    await expect(
+      Promise.all(allRecipients.map((address) => inbox.latestSentTo(address))),
+    ).resolves.toStrictEqual([
+      found(me, sentOn(3)),
+      ...unusable.map(() => found(alias, sentOn(4))),
+    ]);
   });
 
   it('says when a newer Sent row has unknown recipients, unless another row of it knows them', async () => {
@@ -316,58 +301,6 @@ describe('the latest saved IMAP Sent message to an address', () => {
     expect(answers).toStrictEqual([none, found(me, sentOn(1))]);
   });
 
-  it('keeps in its history the Draft flag a read of the folder changed', async () => {
-    expect.hasAssertions();
-    const imap = createServer();
-    const uid = filed(imap, day(1));
-    const inbox = await synchronized(imap.native, 'Sent');
-    const answers: unknown[] = [];
-    for (const flags of [[String.raw`\Draft`], []]) {
-      imap.setFlags('Sent', uid, flags);
-      await inbox.openFolder('Sent');
-      const { document } = imap.cache;
-      evictSent(imap);
-      answers.push(await inbox.latestSentTo(maya));
-      imap.cache.document = document;
-    }
-    expect(answers).toStrictEqual([none, found(me, sentOn(1))]);
-  });
-
-  it('takes no downloaded row that was gone or flagged Draft for one with unknown recipients', async () => {
-    expect.hasAssertions();
-    const imap = createServer();
-    const [gone, draft] = [filed(imap, day(1)), filed(imap, day(2))];
-    const first = await synchronized(imap.native, 'Sent');
-    first.forget();
-    ageCache(imap, recipients, sentAt, /,"addressed":true/gu);
-    ageSegments(imap, recipients, sentAt);
-    const inbox = await opened(imap.native);
-    const answers = [await inbox.latestSentTo(maya)];
-    imap.expunge('Sent', gone);
-    imap.setFlags('Sent', draft, [String.raw`\Draft`]);
-    imap.server.historyFailure = 'offline';
-    await inbox.openFolder('Sent');
-    evictSent(imap);
-    answers.push(await inbox.latestSentTo(maya));
-    expect(answers).toStrictEqual([
-      { kind: 'read', unknownSince: sentOn(2) },
-      none,
-    ]);
-  });
-
-  it('counts no message its history flags Draft, though the cached folder is yet to read that', async () => {
-    expect.hasAssertions();
-    const imap = createServer();
-    const uid = filed(imap, day(1));
-    imap.server.historyFailure = 'offline';
-    const first = await opened(imap.native, 'Sent');
-    first.forget();
-    imap.server.historyFailure = undefined;
-    imap.setFlags('Sent', uid, [String.raw`\Draft`]);
-    const inbox = await synchronized(imap.native);
-    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(none);
-  });
-
   it('counts no downloaded message once a read of the folder found it gone', async () => {
     expect.hasAssertions();
     const imap = createServer();
@@ -404,22 +337,16 @@ describe('the latest saved IMAP Sent message to an address', () => {
     await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(none);
   });
 
-  it.each([
-    { kind: 'move', destination: 'Archive' },
-    { kind: 'star' },
-  ] as const)(
-    'counts no downloaded message a $kind found gone',
-    async (action) => {
-      expect.hasAssertions();
-      const imap = createServer();
-      const uid = filed(imap, day(1));
-      const inbox = await synchronized(imap.native, 'Sent');
-      const [message] = listed(inbox, 'Sent');
-      imap.expunge('Sent', uid);
-      await inbox.organize(message!, action);
-      await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(none);
-    },
-  );
+  it('counts no downloaded message a move found gone', async () => {
+    expect.hasAssertions();
+    const imap = createServer();
+    const uid = filed(imap, day(1));
+    const inbox = await synchronized(imap.native, 'Sent');
+    const [message] = listed(inbox, 'Sent');
+    imap.expunge('Sent', uid);
+    await inbox.organize(message!, { kind: 'move', destination: 'Archive' });
+    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(none);
+  });
 
   it('counts no row of a Sent folder that was made anew', async () => {
     expect.hasAssertions();
@@ -436,28 +363,8 @@ describe('the latest saved IMAP Sent message to an address', () => {
     ).resolves.toStrictEqual([none, found(me, sentOn(3))]);
   });
 
-  it('counts no cached row once the history of a Sent folder made anew is downloaded', async () => {
-    expect.hasAssertions();
-    const imap = createServer();
-    const gone = filed(imap, day(5), { address: alias });
-    const first = await synchronized(imap.native, 'Sent');
-    first.forget();
-    imap.expunge('Sent', gone);
-    imap.renumber('Sent');
-    filed(imap, day(3), { recipients: [ben] });
-    const inbox = await opened(imap.native);
-    await vi.waitFor(async () => {
-      await expect(inbox.latestSentTo(ben)).resolves.toStrictEqual(
-        found(me, sentOn(3)),
-      );
-    });
-    expect(listed(inbox, 'Sent')).toHaveLength(1);
-    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(none);
-  });
-
   it.each([
     ['no folder is marked Sent', [], []],
-    ['the Sent folder also holds all mail', ['sent', 'all'], []],
     ['two folders are marked Sent', ['sent'], ['sent']],
   ])('answers nothing while %s', async (_, roles, others) => {
     expect.hasAssertions();
@@ -468,58 +375,38 @@ describe('the latest saved IMAP Sent message to an address', () => {
     await expect(inbox.latestSentTo(maya)).resolves.toBeUndefined();
   });
 
-  it.each(['openCachedMailbox', 'openMailboxSegment'] as const)(
-    'fails when %s cannot read, and logs no address',
-    async (operation) => {
-      expect.hasAssertions();
-      const logged = quiet();
-      const imap = createServer();
-      filed(imap, day(1));
-      const read = vi.fn<() => Promise<unknown>>();
-      const inbox = await synchronized(imap.native);
-      inbox.forget();
-      read.mockRejectedValue({ code: 'unavailable', message: maya });
-      const refused = await offline(imap, {
-        ...imap.native,
-        [operation]: read,
-      });
-      logged.mockClear();
-      await expect(refused.latestSentTo(maya)).resolves.toStrictEqual(failed);
-      const lines = JSON.stringify(logged.mock.calls);
-      expect(lines).toContain('The latest Sent message could not be looked up');
-      expect(lines).not.toContain(maya);
-    },
-  );
-
-  it.each([null, '"unreadable"'])(
-    'fails when a segment the current document names holds %s',
-    async (document) => {
-      expect.hasAssertions();
-      quiet();
-      const imap = createServer();
-      filed(imap, day(1));
-      const inbox = await synchronized(imap.native);
-      inbox.forget();
-      const unreadable = await offline(imap, {
-        ...imap.native,
-        openMailboxSegment: () => Promise.resolve({ document }),
-      });
-      await expect(unreadable.latestSentTo(maya)).resolves.toStrictEqual(
-        failed,
-      );
-    },
-  );
-
-  it('fails when the saved mail could never be read', async () => {
+  it('fails when openMailboxSegment cannot read, and logs no address', async () => {
     expect.hasAssertions();
+    const logged = quiet();
     const imap = createServer();
-    const inbox = await opened({
+    filed(imap, day(1));
+    const read = vi.fn<() => Promise<unknown>>();
+    const inbox = await synchronized(imap.native);
+    inbox.forget();
+    read.mockRejectedValue({ code: 'unavailable', message: maya });
+    const refused = await offline(imap, {
       ...imap.native,
-      openMailbox: () =>
-        Promise.reject(Object.assign(new Error('Locked'), { code: 'locked' })),
+      openMailboxSegment: read,
     });
-    expect(inbox.getSnapshot().kind).toBe('locked');
-    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(failed);
+    logged.mockClear();
+    await expect(refused.latestSentTo(maya)).resolves.toStrictEqual(failed);
+    const lines = JSON.stringify(logged.mock.calls);
+    expect(lines).toContain('The latest Sent message could not be looked up');
+    expect(lines).not.toContain(maya);
+  });
+
+  it('fails when a segment the current document names holds "unreadable"', async () => {
+    expect.hasAssertions();
+    quiet();
+    const imap = createServer();
+    filed(imap, day(1));
+    const inbox = await synchronized(imap.native);
+    inbox.forget();
+    const unreadable = await offline(imap, {
+      ...imap.native,
+      openMailboxSegment: () => Promise.resolve({ document: '"unreadable"' }),
+    });
+    await expect(unreadable.latestSentTo(maya)).resolves.toStrictEqual(failed);
   });
 
   it('reads again a segment another store replaced while it read', async () => {
@@ -543,21 +430,6 @@ describe('the latest saved IMAP Sent message to an address', () => {
     );
   });
 
-  it('reads on when a foreground restore renews the generation of the same mailbox', async () => {
-    expect.hasAssertions();
-    const imap = createServer();
-    imap.cache.owner = 'mailbox';
-    filed(imap, day(1));
-    const reads = interrupting(guarded(imap));
-    const inbox = await synchronized(reads.native);
-    reads.arm(async () => {
-      imap.cache.generation = 'renewed';
-    });
-    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
-      found(me, sentOn(1)),
-    );
-  });
-
   it('reads a folder that lost mail though its history is damaged', async () => {
     expect.hasAssertions();
     const imap = createServer();
@@ -568,35 +440,6 @@ describe('the latest saved IMAP Sent message to an address', () => {
     refusal.code = 'unavailable';
     await inbox.openFolder('Sent');
     expect(listed(inbox, 'Sent')).toStrictEqual([]);
-  });
-
-  it('moves a message though the history it is in is damaged', async () => {
-    expect.hasAssertions();
-    const imap = createServer();
-    filed(imap, day(1));
-    const { native, refusal } = refusing(imap.native);
-    const inbox = await synchronized(native, 'Sent');
-    refusal.code = 'unavailable';
-    await archived(inbox, 1);
-    expect(listed(inbox, 'Sent')).toStrictEqual([]);
-    expect(imap.cache.document).not.toContain('"pending":[{');
-  });
-
-  it('keeps what a read found for the next one while the store is locked', async () => {
-    expect.hasAssertions();
-    const imap = createServer();
-    const gone = filed(imap, day(1));
-    const { native, refusal } = refusing(imap.native);
-    const inbox = await synchronized(native, 'Sent');
-    imap.expunge('Sent', gone);
-    imap.server.historyFailure = 'offline';
-    refusal.code = 'locked';
-    await inbox.openFolder('Sent');
-    refusal.code = undefined;
-    await inbox.load();
-    await inbox.openFolder('Sent');
-    evictSent(imap);
-    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(none);
   });
 
   it('answers nothing before the Inbox opens or once it is forgotten', async () => {

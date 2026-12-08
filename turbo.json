@@ -32,18 +32,28 @@
         "$TURBO_ROOT$/scripts/mock-mail-scenarios.json"
       ]
     },
+    "transit": {
+      "dependsOn": ["^transit"]
+    },
+    "@private-email/mail-core#transit": {
+      "dependsOn": ["^transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/mock-mail-scenarios.json"
+      ]
+    },
     "test": {
-      "dependsOn": ["^test"]
+      "dependsOn": ["transit"]
     },
     "@private-email/mail-core#test": {
-      "dependsOn": ["^test"],
+      "dependsOn": ["transit"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/scripts/mock-mail-scenarios.json"
       ]
     },
     "@private-email/convex#test": {
-      "dependsOn": ["^test"],
+      "dependsOn": ["transit"],
       "env": [
         "APPLE_BUNDLE_ID",
         "APPLE_PRODUCT_CLIENT_IDS",

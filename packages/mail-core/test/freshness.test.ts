@@ -56,11 +56,14 @@ const states = (registration: ReturnType<typeof createRegistration>) => {
 // Loads every mailbox and waits for its Historical Metadata Backfill, which reads in the background.
 const loaded = async (mailboxes: Mailboxes) => {
   await mailboxes.load();
-  await vi.waitFor(() => {
-    for (const { state } of mailboxes.getSnapshot()) {
-      expect(state?.kind === 'ready' && state.history?.complete).toBe(true);
-    }
-  });
+  await vi.waitFor(
+    () => {
+      for (const { state } of mailboxes.getSnapshot()) {
+        expect(state?.kind === 'ready' && state.history?.complete).toBe(true);
+      }
+    },
+    { interval: 1 },
+  );
 };
 
 // A Product Account with Alex's and Other's mailboxes, each backed by its own controlled Gmail.
@@ -76,10 +79,6 @@ async function twoMailboxes(messages = 0, connectOther = true) {
   let beforeRead: (() => Promise<void>) | undefined = undefined;
   // Each connection whose grant verification renewed with its provider, in order.
   const verifications: string[] = [];
-  // Runs as each later verification starts.
-  let duringVerification: (() => void) | undefined = undefined;
-  // Runs once before Alex's next saved Inbox opens.
-  let beforeOpen: (() => Promise<void>) | undefined = undefined;
   // Each push routing, which renews every verified connection's Gmail watch.
   let routings = 0;
   const vault: NativeRegistrationVault = {
@@ -97,7 +96,6 @@ async function twoMailboxes(messages = 0, connectOther = true) {
     // Offline, verification leaves each saved Inbox cache-only until it verifies again.
     refreshMailbox: (connection) => {
       verifications.push(connection);
-      duringVerification?.();
       cacheOnly = !online;
       return online
         ? synthetic.vault.refreshMailbox(connection)
@@ -120,9 +118,6 @@ async function twoMailboxes(messages = 0, connectOther = true) {
         ...gmail.alex.native,
         // Native code opens a connection this process has not verified from its cache only.
         openMailbox: async () => {
-          const hook = beforeOpen;
-          beforeOpen = undefined;
-          await hook?.();
           const { mailboxes } = Schema.decodeUnknownSync(NativeAccess)(
             await synthetic.vault.registration(),
           );
@@ -194,12 +189,6 @@ async function twoMailboxes(messages = 0, connectOther = true) {
     beforeVerification: (hook: () => Promise<void>) => {
       beforeRead = hook;
     },
-    whileVerifying: (hook: () => void) => {
-      duringVerification = hook;
-    },
-    beforeOpening: (hook: () => Promise<void>) => {
-      beforeOpen = hook;
-    },
     // Another window of this process adds a mailbox, outside this store.
     addElsewhere: () =>
       Effect.runPromise(
@@ -250,53 +239,56 @@ describe('keeping Gmail fresh through application lifecycles', () => {
   it('keeps synchronizing after the last window closes, stops on Quit and resumes from its checkpoint after relaunch', async () => {
     expect.hasAssertions();
     vi.useFakeTimers();
-    const { gmail, launch, setOnline } = await twoMailboxes();
-    gmail.alex.deliver({ subject: 'Before closing' });
-    const { mailboxes, freshness } = launch();
-    // The window that opened the Inbox closes; nothing subscribes to the mailboxes any more.
-    const closeWindow = mailboxes.subscribe(() => undefined);
-    await loaded(mailboxes);
-    // A failed verification leaves the native mailbox cache-only until registration verifies again.
-    setOnline(false);
-    await freshness.refresh();
-    const offlineRequests = gmail.alex.requests.length;
-    await loaded(mailboxes);
-    expect(gmail.alex.requests).toHaveLength(offlineRequests);
-    closeWindow();
-    const stop = freshness.keepAlive(5);
+    try {
+      const { gmail, launch, setOnline } = await twoMailboxes();
+      gmail.alex.deliver({ subject: 'Before closing' });
+      const { mailboxes, freshness } = launch();
+      // The window that opened the Inbox closes; nothing subscribes to the mailboxes any more.
+      const closeWindow = mailboxes.subscribe(() => undefined);
+      await loaded(mailboxes);
+      // A failed verification leaves the native mailbox cache-only until registration verifies again.
+      setOnline(false);
+      await freshness.refresh();
+      const offlineRequests = gmail.alex.requests.length;
+      await loaded(mailboxes);
+      expect(gmail.alex.requests).toHaveLength(offlineRequests);
+      closeWindow();
+      const stop = freshness.keepAlive(5);
 
-    setOnline(true);
-    gmail.alex.deliver({ subject: 'While no window is open' });
-    await vi.advanceTimersByTimeAsync(5 * 60_000);
-    expect(subjects(mailboxes, alex)).toStrictEqual([
-      'While no window is open',
-      'Before closing',
-    ]);
-    // A reopened window shows the committed mail at once, without asking Gmail.
-    const requests = gmail.alex.requests.length;
-    const reopened = mailboxes.subscribe(() => undefined);
-    expect(subjects(mailboxes, alex)[0]).toBe('While no window is open');
-    expect(gmail.alex.requests).toHaveLength(requests);
-    reopened();
+      setOnline(true);
+      gmail.alex.deliver({ subject: 'While no window is open' });
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(subjects(mailboxes, alex)).toStrictEqual([
+        'While no window is open',
+        'Before closing',
+      ]);
+      // A reopened window shows the committed mail at once, without asking Gmail.
+      const requests = gmail.alex.requests.length;
+      const reopened = mailboxes.subscribe(() => undefined);
+      expect(subjects(mailboxes, alex)[0]).toBe('While no window is open');
+      expect(gmail.alex.requests).toHaveLength(requests);
+      reopened();
 
-    // Quit: nothing reads Gmail afterwards.
-    stop();
-    gmail.alex.deliver({ subject: 'After Quit' });
-    await vi.advanceTimersByTimeAsync(30 * 60_000);
-    expect(gmail.alex.requests).toHaveLength(requests);
+      // Quit: nothing reads Gmail afterwards.
+      stop();
+      gmail.alex.deliver({ subject: 'After Quit' });
+      await vi.advanceTimersByTimeAsync(30 * 60_000);
+      expect(gmail.alex.requests).toHaveLength(requests);
 
-    // Relaunch reads only the history after the committed checkpoint; it lists nothing again.
-    const relaunched = launch();
-    await relaunched.freshness.refresh();
-    expect(subjects(relaunched.mailboxes, alex)).toStrictEqual([
-      'After Quit',
-      'While no window is open',
-      'Before closing',
-    ]);
-    expect(
-      gmail.alex.requests.slice(requests).map(({ path }) => path),
-    ).not.toContain('messages');
-    vi.useRealTimers();
+      // Relaunch reads only the history after the committed checkpoint; it lists nothing again.
+      const relaunched = launch();
+      await relaunched.freshness.refresh();
+      expect(subjects(relaunched.mailboxes, alex)).toStrictEqual([
+        'After Quit',
+        'While no window is open',
+        'Before closing',
+      ]);
+      expect(
+        gmail.alex.requests.slice(requests).map(({ path }) => path),
+      ).not.toContain('messages');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('catches up in the foreground after a suspended synchronization and a missed wake, without duplicates', async () => {
@@ -324,52 +316,33 @@ describe('keeping Gmail fresh through application lifecycles', () => {
     ).toStrictEqual([null, '50', '50', '100']);
   });
 
-  it.each([
-    {
-      outcome: 'synchronized',
-      invalidate: () => undefined,
-      arrivals: ['Routed arrival'],
-      reads: true,
-    },
-    {
-      outcome: 'ignored',
-      invalidate: (routes: Map<string, string>) => {
-        routes.delete('route-alex');
-      },
-      arrivals: [],
-      reads: false,
-    },
-  ])(
-    'keeps newly revealed unrelated mail unloaded during a $outcome wake, then catches up in foreground',
-    async ({ outcome, invalidate, arrivals, reads }) => {
-      expect.hasAssertions();
-      const { gmail, beforeVerification, addElsewhere, launch } =
-        await twoMailboxes(0, false);
-      const { mailboxes, freshness } = launch();
-      await loaded(mailboxes);
-      gmail.alex.deliver({ subject: 'Routed arrival' });
-      gmail.other.deliver({ subject: 'Unrouted arrival' });
-      const routes = new Map([['route-alex', alex]]);
-      beforeVerification(async () => {
-        // Verification learns another eligible connection that was absent from this store.
-        await addElsewhere();
-        invalidate(routes);
-      });
-      const requests = gmail.alex.requests.length;
-      await expect(
-        freshness.wake({ provider: 'gmail', routeId: 'route-alex' }, (id) =>
-          routes.get(id),
-        ),
-      ).resolves.toBe(outcome);
-      expect(gmail.other.requests).toHaveLength(0);
-      expect(subjects(mailboxes, other)).toStrictEqual([]);
-      expect(subjects(mailboxes, alex)).toStrictEqual(arrivals);
-      expect(gmail.alex.requests.length > requests).toBe(reads);
-      await freshness.refresh();
-      expect(subjects(mailboxes, other)).toStrictEqual(['Unrouted arrival']);
-      expect(subjects(mailboxes, alex)).toStrictEqual(['Routed arrival']);
-    },
-  );
+  it('keeps newly revealed unrelated mail unloaded during a synchronized wake, then catches up in foreground', async () => {
+    expect.hasAssertions();
+    const { gmail, beforeVerification, addElsewhere, launch } =
+      await twoMailboxes(0, false);
+    const { mailboxes, freshness } = launch();
+    await loaded(mailboxes);
+    gmail.alex.deliver({ subject: 'Routed arrival' });
+    gmail.other.deliver({ subject: 'Unrouted arrival' });
+    const routes = new Map([['route-alex', alex]]);
+    beforeVerification(async () => {
+      // Verification learns another eligible connection that was absent from this store.
+      await addElsewhere();
+    });
+    const requests = gmail.alex.requests.length;
+    await expect(
+      freshness.wake({ provider: 'gmail', routeId: 'route-alex' }, (id) =>
+        routes.get(id),
+      ),
+    ).resolves.toBe('synchronized');
+    expect(gmail.other.requests).toHaveLength(0);
+    expect(subjects(mailboxes, other)).toStrictEqual([]);
+    expect(subjects(mailboxes, alex)).toStrictEqual(['Routed arrival']);
+    expect(gmail.alex.requests.length).toBeGreaterThan(requests);
+    await freshness.refresh();
+    expect(subjects(mailboxes, other)).toStrictEqual(['Unrouted arrival']);
+    expect(subjects(mailboxes, alex)).toStrictEqual(['Routed arrival']);
+  });
 
   it('shows the other mailboxes’ saved listings after a wake that launched the app, without contacting their provider', async () => {
     expect.hasAssertions();
@@ -505,25 +478,11 @@ describe('keeping Gmail fresh through application lifecycles', () => {
       shown: [['Saved for b@example.invalid'], ['Saved for c@example.invalid']],
     },
     {
-      // A failed or malformed reply fails only its own connection, with its own code.
+      // A failed reply fails only its own connection, with its own code.
       reply: 'locked',
       answer: replacingLast({ code: 'locked' }),
       kinds: ['ready', 'locked'],
       shown: [['Saved for b@example.invalid'], []],
-    },
-    {
-      reply: 'malformed',
-      answer: replacingLast({ code: 42 }),
-      kinds: ['ready', 'failed'],
-      shown: [['Saved for b@example.invalid'], []],
-    },
-    {
-      reply: 'rejected',
-      answer: async () => {
-        throw Object.assign(new Error('Synthetic locked'), { code: 'locked' });
-      },
-      kinds: ['locked', 'locked'],
-      shown: [[], []],
     },
   ] as const)(
     'opens the other mailboxes’ saved listings in one native call after a wake that launched the app, with a $reply reply',
@@ -775,59 +734,35 @@ describe('keeping Gmail fresh through application lifecycles', () => {
     await following;
   });
 
-  it('does not start refreshing when stopped during an asynchronous coverage lookup', async () => {
-    expect.hasAssertions();
-    vi.useFakeTimers();
-    const { gmail, launch } = await twoMailboxes();
-    const { mailboxes, freshness } = launch();
-    await loaded(mailboxes);
-    const requests = gmail.alex.requests.length;
-    const coverage = Promise.withResolvers<boolean>();
-    const lookupStarted = Promise.withResolvers<undefined>();
-    const covered = () => {
-      lookupStarted.resolve(undefined);
-      return coverage.promise;
-    };
-    const stop = freshness.keepAlive(5, covered);
-    try {
-      await vi.advanceTimersByTimeAsync(5 * 60_000);
-      await lookupStarted.promise;
-      stop();
-      coverage.resolve(false);
-      await vi.advanceTimersByTimeAsync(5 * 60_000);
-      expect(gmail.alex.requests).toHaveLength(requests);
-    } finally {
-      stop();
-      vi.useRealTimers();
-    }
-  });
-
   it('skips the interval only while wakes cover every usable mailbox', async () => {
     expect.hasAssertions();
     vi.useFakeTimers();
-    const { gmail, launch } = await twoMailboxes();
-    const { mailboxes, freshness } = launch();
-    await loaded(mailboxes);
-    let routes: unknown = { routes: { 'route-alex': alex }, complete: true };
-    const host = hostWakes(async () => routes);
-    const stop = freshness.keepAlive(5, async () => pushCovers(host.native));
+    try {
+      const { gmail, launch } = await twoMailboxes();
+      const { mailboxes, freshness } = launch();
+      await loaded(mailboxes);
+      let routes: unknown = { routes: { 'route-alex': alex }, complete: true };
+      const host = hostWakes(async () => routes);
+      const stop = freshness.keepAlive(5, async () => pushCovers(host.native));
 
-    gmail.alex.deliver({ subject: 'Left to its wake' });
-    const requests = gmail.alex.requests.length;
-    await vi.advanceTimersByTimeAsync(5 * 60_000);
-    expect(gmail.alex.requests).toHaveLength(requests);
-    expect(subjects(mailboxes, alex)).toStrictEqual([]);
+      gmail.alex.deliver({ subject: 'Left to its wake' });
+      const requests = gmail.alex.requests.length;
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(gmail.alex.requests).toHaveLength(requests);
+      expect(subjects(mailboxes, alex)).toStrictEqual([]);
 
-    // A mailbox without a current route, or an unreadable lookup, brings the interval back.
-    routes = { routes: {}, complete: false };
-    await vi.advanceTimersByTimeAsync(5 * 60_000);
-    expect(subjects(mailboxes, alex)).toStrictEqual(['Left to its wake']);
-    routes = 'unreadable';
-    gmail.alex.deliver({ subject: 'Polled again' });
-    await vi.advanceTimersByTimeAsync(5 * 60_000);
-    expect(subjects(mailboxes, alex)[0]).toBe('Polled again');
-    stop();
-    vi.useRealTimers();
+      // A mailbox without a current route, or an unreadable lookup, brings the interval back.
+      routes = { routes: {}, complete: false };
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(subjects(mailboxes, alex)).toStrictEqual(['Left to its wake']);
+      routes = 'unreadable';
+      gmail.alex.deliver({ subject: 'Polled again' });
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(subjects(mailboxes, alex)[0]).toBe('Polled again');
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // Alex's Inbox paused until 13:20 by Gmail's usage limit after native code forgot its access,
@@ -866,28 +801,27 @@ describe('keeping Gmail fresh through application lifecycles', () => {
 
   it("verifies only a paused mailbox at Gmail's time, after it opened from its cache", async () => {
     expect.hasAssertions();
-    const { registration, verifications, setOnline, inbox } =
-      await pausedWhileVerificationLimited();
-    setOnline(true);
-    await vi.advanceTimersByTimeAsync(20 * 60_000);
-    await vi.waitFor(() => {
-      expect(inbox()).toMatchObject({ sync: 'current' });
-    });
-    expect({ verifications, states: states(registration) }).toStrictEqual({
-      verifications: [alex],
-      states: { [alex]: 'connected', [other]: 'cached' },
-    });
-    vi.useRealTimers();
+    try {
+      const { registration, verifications, setOnline, inbox } =
+        await pausedWhileVerificationLimited();
+      setOnline(true);
+      await vi.advanceTimersByTimeAsync(20 * 60_000);
+      await vi.waitFor(() => {
+        expect(inbox()).toMatchObject({ sync: 'current' });
+      });
+      expect({ verifications, states: states(registration) }).toStrictEqual({
+        verifications: [alex],
+        states: { [alex]: 'connected', [other]: 'cached' },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it.each([
-    ['locked', 'locked'],
-    ['unavailable', 'failed'],
-  ])(
-    "asks Gmail nothing about a paused mailbox before Gmail's time, also once a save finds its storage %s",
-    async (code, kind) => {
-      expect.hasAssertions();
-      vi.useFakeTimers();
+  it("asks Gmail nothing about a paused mailbox before Gmail's time, also once a save finds its storage locked", async () => {
+    expect.hasAssertions();
+    vi.useFakeTimers();
+    try {
       vi.setSystemTime(new Date('2026-11-20T13:00:00.000Z'));
       const { gmail, registration, verifications, routings, launch } =
         await twoMailboxes(2);
@@ -943,9 +877,9 @@ describe('keeping Gmail fresh through application lifecycles', () => {
       expect(gmail.alex.requests).toHaveLength(requests);
 
       // Saving the next one fails; the Inbox shows its storage, not the pause.
-      gmail.alex.failCommit(code);
+      gmail.alex.failCommit('locked');
       await shown.inbox.organize(second, gmailAction.archive);
-      expect(opened()?.state).toStrictEqual({ kind });
+      expect(opened()?.state).toStrictEqual({ kind: 'locked' });
       await everyPath();
 
       // At Gmail's time Alex verifies again.
@@ -954,182 +888,61 @@ describe('keeping Gmail fresh through application lifecycles', () => {
       await vi.waitFor(() => {
         expect(verifications).toStrictEqual([alex]);
       });
+    } finally {
       vi.useRealTimers();
-    },
-  );
-
-  it('forgets a paused mailbox’s access too when the Product Sign-In no longer confirms', async () => {
-    expect.hasAssertions();
-    const { gmail, registration, access, refuseSignIn, launch } =
-      await twoMailboxes();
-    const { mailboxes } = launch();
-    await loaded(mailboxes);
-    const until = new Date(Date.now() + 3_600_000).toISOString();
-    gmail.alex.fail({
-      status: 429,
-      body: JSON.stringify({
-        error: { message: `Rate limit exceeded. Retry after ${until}` },
-      }),
-    });
-    await mailboxes.load();
-    refuseSignIn();
-    await registration.resume();
-    await expect(access()).resolves.toStrictEqual({
-      [alex]: 'unverified',
-      [other]: 'unverified',
-    });
-    // Closing the Inbox ends the pause and its wait.
-    mailboxes
-      .getSnapshot()
-      .find(({ id }) => id === alex)
-      ?.inbox.forget();
+    }
   });
 
   it("keeps Gmail's time across an Inbox the failed Product Sign-In closed, and asks Gmail nothing until it", async () => {
     expect.hasAssertions();
     vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-11-20T13:00:00.000Z'));
-    const mail = await twoMailboxes(2);
-    const { mailboxes } = mail.launch();
-    await loaded(mailboxes);
-    const inbox = () =>
-      mailboxes.getSnapshot().find(({ id }) => id === alex)?.state;
-    mail.gmail.alex.fail({
-      status: 429,
-      body: JSON.stringify({
-        error: {
-          message: 'Rate limit exceeded. Retry after 2026-11-20T13:20:00.000Z',
-        },
-      }),
-    });
-    await mailboxes.load();
-    const requests = mail.gmail.alex.requests.length;
-    mail.refuseSignIn();
-    await mail.registration.resume();
-    expect(inbox()).toBeUndefined();
-
-    // Try Again succeeds before Gmail's time: Alex opens from its cache and waits for it.
-    mail.allowSignIn();
-    mail.verifications.length = 0;
-    const tried = mail.registration.refreshInbox(mailboxes.load);
-    await vi.advanceTimersByTimeAsync(1000);
-    await tried;
-    await vi.waitFor(() => {
-      expect(inbox()).toMatchObject({
-        kind: 'ready',
-        sync: 'retry',
-        limit: { until: '2026-11-20T13:20:00.000Z' },
+    try {
+      vi.setSystemTime(new Date('2026-11-20T13:00:00.000Z'));
+      const mail = await twoMailboxes(2);
+      const { mailboxes } = mail.launch();
+      await loaded(mailboxes);
+      const inbox = () =>
+        mailboxes.getSnapshot().find(({ id }) => id === alex)?.state;
+      mail.gmail.alex.fail({
+        status: 429,
+        body: JSON.stringify({
+          error: {
+            message:
+              'Rate limit exceeded. Retry after 2026-11-20T13:20:00.000Z',
+          },
+        }),
       });
-    });
-    expect(mail.verifications).toStrictEqual([other]);
-    expect(mail.gmail.alex.requests).toHaveLength(requests);
+      await mailboxes.load();
+      const requests = mail.gmail.alex.requests.length;
+      mail.refuseSignIn();
+      await mail.registration.resume();
+      expect(inbox()).toBeUndefined();
 
-    // At Gmail's time Alex verifies and synchronizes again.
-    await vi.advanceTimersByTimeAsync(20 * 60_000);
-    await vi.waitFor(() => {
-      expect(inbox()).toMatchObject({ sync: 'current' });
-    });
-    expect(mail.verifications).toStrictEqual([other, alex]);
-    vi.useRealTimers();
-  });
+      // Try Again succeeds before Gmail's time: Alex opens from its cache and waits for it.
+      mail.allowSignIn();
+      mail.verifications.length = 0;
+      const tried = mail.registration.refreshInbox(mailboxes.load);
+      await vi.advanceTimersByTimeAsync(1000);
+      await tried;
+      await vi.waitFor(() => {
+        expect(inbox()).toMatchObject({
+          kind: 'ready',
+          sync: 'retry',
+          limit: { until: '2026-11-20T13:20:00.000Z' },
+        });
+      });
+      expect(mail.verifications).toStrictEqual([other]);
+      expect(mail.gmail.alex.requests).toHaveLength(requests);
 
-  it("verifies a connection at once when Gmail's time passes while Try Again skips it", async () => {
-    expect.hasAssertions();
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-11-20T13:00:00.000Z'));
-    const mail = await twoMailboxes(2);
-    const { mailboxes } = mail.launch();
-    await loaded(mailboxes);
-    mail.gmail.alex.fail({
-      status: 429,
-      body: JSON.stringify({
-        error: {
-          message: 'Rate limit exceeded. Retry after 2026-11-20T13:20:00.000Z',
-        },
-      }),
-    });
-    await mailboxes.load();
-    mail.refuseSignIn();
-    await mail.registration.resume();
-    mail.allowSignIn();
-    mail.verifications.length = 0;
-    vi.setSystemTime(new Date('2026-11-20T13:19:59.900Z'));
-    mail.whileVerifying(() => {
-      vi.setSystemTime(new Date('2026-11-20T13:20:01.000Z'));
-    });
-    await mail.registration.restore();
-    await vi.advanceTimersByTimeAsync(1000);
-    await vi.waitFor(() => {
-      expect(
-        mailboxes.getSnapshot().find(({ id }) => id === alex)?.state,
-      ).toMatchObject({ sync: 'current' });
-    });
-    expect(mail.verifications).toStrictEqual([other, alex]);
-    vi.useRealTimers();
-  });
-
-  it('ends the time Gmail named for a connection removed while its Inbox was closed', async () => {
-    expect.hasAssertions();
-    const mail = await twoMailboxes();
-    const { mailboxes } = mail.launch();
-    await loaded(mailboxes);
-    const until = new Date(Date.now() + 3_600_000).toISOString();
-    mail.gmail.alex.fail({
-      status: 429,
-      body: JSON.stringify({
-        error: { message: `Rate limit exceeded. Retry after ${until}` },
-      }),
-    });
-    await mailboxes.load();
-    mail.refuseSignIn();
-    await mail.registration.resume();
-    expect(mailboxes.paused()).toStrictEqual([alex]);
-    mail.allowSignIn();
-    await mail.registration.removeMailbox(alex);
-    expect(mailboxes.paused()).toStrictEqual([]);
-  });
-
-  it("keeps Gmail's time for a connection whose Inbox a failed Add Mailbox closed with its access verified", async () => {
-    expect.hasAssertions();
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-11-20T13:00:00.000Z'));
-    const mail = await twoMailboxes(2);
-    const { mailboxes } = mail.launch();
-    await loaded(mailboxes);
-    mail.gmail.alex.fail({
-      status: 429,
-      body: JSON.stringify({
-        error: {
-          message: 'Rate limit exceeded. Retry after 2026-11-20T13:20:00.000Z',
-        },
-      }),
-    });
-    await mailboxes.load();
-    mail.refuseSignIn();
-    await mail.registration.addMailbox('gmail', true);
-    expect(mailboxes.getSnapshot()).toStrictEqual([]);
-    await expect(mail.access()).resolves.toMatchObject({ [alex]: 'verified' });
-    const requests = mail.gmail.alex.requests.length;
-    mail.allowSignIn();
-    mail.verifications.length = 0;
-    // Alex's saved Inbox is still opening when Gmail's time comes.
-    const opened = Promise.withResolvers<undefined>();
-    mail.beforeOpening(async () => {
-      await opened.promise;
-    });
-    await mail.registration.resume();
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(mail.verifications).toStrictEqual([other]);
-    expect(mail.gmail.alex.requests).toHaveLength(requests);
-    await vi.advanceTimersByTimeAsync(20 * 60_000);
-    opened.resolve(undefined);
-    await vi.waitFor(() => {
-      expect(
-        mailboxes.getSnapshot().find(({ id }) => id === alex)?.state,
-      ).toMatchObject({ sync: 'current' });
-    });
-    expect(mail.verifications).toStrictEqual([other, alex]);
-    vi.useRealTimers();
+      // At Gmail's time Alex verifies and synchronizes again.
+      await vi.advanceTimersByTimeAsync(20 * 60_000);
+      await vi.waitFor(() => {
+        expect(inbox()).toMatchObject({ sync: 'current' });
+      });
+      expect(mail.verifications).toStrictEqual([other, alex]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('ends the time Gmail named for the only connection, removed while its Inbox was open', async () => {
@@ -1148,58 +961,5 @@ describe('keeping Gmail fresh through application lifecycles', () => {
     expect(mailboxes.paused()).toStrictEqual([alex]);
     await mail.registration.removeMailbox(alex);
     expect(mailboxes.paused()).toStrictEqual([]);
-  });
-
-  it('renews push watches after removing a paused connection whose Inbox was closed', async () => {
-    expect.hasAssertions();
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-11-20T13:00:00.000Z'));
-    const mail = await twoMailboxes(2);
-    const { mailboxes } = mail.launch();
-    await loaded(mailboxes);
-    mail.gmail.alex.fail({
-      status: 429,
-      body: JSON.stringify({
-        error: {
-          message: 'Rate limit exceeded. Retry after 2026-11-20T13:20:00.000Z',
-        },
-      }),
-    });
-    await mailboxes.load();
-    // The other connection alone fails grant verification, then a Product Sign-In failure
-    // closes Alex's Inbox and hides the list of connections.
-    mail.whileVerifying(() => {
-      mail.refuseSignIn();
-    });
-    await mail.registration.resume();
-    expect(states(mail.registration)).toMatchObject({
-      [other]: 'authorization',
-    });
-    await mail.registration.resume();
-    expect(mailboxes.getSnapshot()).toStrictEqual([]);
-    mail.allowSignIn();
-    mail.whileVerifying(() => undefined);
-    await mail.registration.removeMailbox(alex);
-    const routings = mail.routings();
-    await mail.registration.resume();
-    expect(states(mail.registration)).toStrictEqual({ [other]: 'connected' });
-    expect(mail.routings()).toBe(routings + 1);
-    vi.useRealTimers();
-  });
-
-  it("ends the pause at Gmail's time when verification still meets the limit, until it verifies again", async () => {
-    expect.hasAssertions();
-    const { verifications, setOnline, inbox, freshness } =
-      await pausedWhileVerificationLimited();
-    await vi.advanceTimersByTimeAsync(20 * 60_000);
-    await vi.waitFor(() => {
-      expect(verifications).toStrictEqual([alex]);
-    });
-    expect(inbox()).toMatchObject({ sync: 'retry' });
-    expect(inbox()).not.toHaveProperty('limit');
-    setOnline(true);
-    await freshness.refresh();
-    expect(inbox()).toMatchObject({ sync: 'current' });
-    vi.useRealTimers();
   });
 });

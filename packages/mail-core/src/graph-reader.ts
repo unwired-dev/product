@@ -72,7 +72,7 @@ import {
   rejectedGrant,
   SyncFailure,
 } from './mailbox-read.ts';
-import { calendarPart, partText } from './message-body.ts';
+import { calendarPart, calendarType, partText } from './message-body.ts';
 import {
   decodeGraphAttachments,
   decodeGraphAutomaticReplies,
@@ -87,6 +87,7 @@ import {
   decodeGraphInbox,
   decodeGraphListed,
   decodeGraphPlacement,
+  decodeGraphListedMessage,
   decodeGraphSearch,
   decodeGraphTotal,
   decodeSavedAutomaticReplies,
@@ -114,6 +115,7 @@ import {
   graphPlacement,
   graphSearch,
   graphSentCopies,
+  graphListedMessage,
   graphThread,
   graphUnavailableActions,
   graphAutomaticReplies,
@@ -211,6 +213,121 @@ type PendingChange = Pick<PendingAction, 'action' | 'message'>;
 
 // The most folders Move to lists for one mailbox.
 const folderLimit = 250;
+// The most folders a mailbox's folder inventory walk finds, and the most folder list pages it reads.
+const inventoryLimit = 10_000;
+const inventoryPages = 20_000;
+
+// The inventory after a walk's page: the walk goes on while it has lists to read, or ends with what
+// it found. It is `partial` when cut short by a folder or a page listed again, a folder past
+// `inventoryLimit` or lists left after `inventoryPages` pages.
+const walkedPage = (
+  walk: GraphInventory['walk'],
+  {
+    pending,
+    fresh,
+    links,
+    roles,
+    repeated,
+  }: Readonly<{
+    pending: readonly string[];
+    fresh: readonly string[];
+    links: readonly string[];
+    roles: FolderRoles;
+    repeated: boolean;
+  }>,
+): GraphInventory => {
+  const seen = [
+    ...new Set([
+      ...(walk?.seen ?? []),
+      ...fresh.filter((id) => !roles.has(id)),
+    ]),
+  ];
+  const pages = (walk?.pages ?? 0) + 1;
+  if (
+    repeated ||
+    seen.length > inventoryLimit ||
+    (pending.length > 0 && pages >= inventoryPages)
+  ) {
+    return { found: seen.slice(0, inventoryLimit), partial: true };
+  }
+  return pending.length === 0
+    ? { found: seen }
+    : {
+        walk: {
+          pending,
+          seen,
+          wellKnown: [
+            ...(walk?.wellKnown ?? []),
+            ...fresh.filter((id) => roles.has(id)),
+          ],
+          links,
+          pages,
+        },
+      };
+};
+
+// A query part decoded, or as sent when it does not decode.
+const queryPart = (part: string) => {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+};
+
+// A folder list page whichever form its URL takes: the folder whose folders it lists, none for the
+// top level, and the page as that folder and its query, each parameter split at its first `=`,
+// decoded and sorted. The bundled URL parsers cut values at a second `=`, so they are not used.
+const listPage = (link: string) => {
+  const at = link.indexOf('?');
+  const path = at === -1 ? link : link.slice(0, at);
+  const { plain, quoted } =
+    /mail[Ff]olders(?:\/(?<plain>[\w=-]+)|\('(?<quoted>[\w=-]+)'\))?/u.exec(
+      path,
+    )?.groups ?? {};
+  const list = plain ?? quoted ?? '';
+  const query = (at === -1 ? '' : link.slice(at + 1))
+    .split('&')
+    .filter((part) => part !== '')
+    .map((part) => {
+      const equals = part.indexOf('=');
+      return JSON.stringify(
+        equals === -1
+          ? [queryPart(part)]
+          : [
+              queryPart(part.slice(0, equals)),
+              queryPart(part.slice(equals + 1)),
+            ],
+      );
+    });
+  return { list, page: `${list}?${Arr.sort(query, Order.String).join('&')}` };
+};
+
+// Whether a continuation leaves its folder list or names a page of it the walk read or will read:
+// its own page, the list's first page, or a continuation the walk followed.
+const revisits = (walk: GraphInventory['walk'], url: string, next: string) => {
+  const at = listPage(url);
+  const to = listPage(next);
+  const first = listPage(
+    at.list === '' ? graphFolders : graphChildFolders(at.list),
+  );
+  return (
+    to.list !== at.list ||
+    [at.page, first.page].includes(to.page) ||
+    (walk?.links ?? []).some((link) => listPage(link).page === to.page)
+  );
+};
+
+// The folders not yet in `found`, each once; they join `found`.
+const newFolders = <Folder extends Readonly<{ id: string }>>(
+  folders: readonly Folder[],
+  found: Set<string>,
+) =>
+  folders.filter(({ id }) => {
+    const isNew = !found.has(id);
+    found.add(id);
+    return isNew;
+  });
 
 // The new Inbox mail one delta page brought: unread and not already cached, so an update to a
 // listed message is not. A full cache has dropped its oldest messages, so an uncached one no newer
@@ -574,7 +691,8 @@ export function createGraphReader(
     id: string,
   ) {
     const mime = yield* graphGet(scope)(graphMime(id), decodeMime);
-    const tree = parseMime(new TextEncoder().encode(mime));
+    // Only calendar parts are decoded, not the attachments beside them.
+    const tree = parseMime(new TextEncoder().encode(mime), calendarType);
     const part = tree === undefined ? undefined : calendarPart(tree);
     const text =
       part === undefined
@@ -770,14 +888,20 @@ export function createGraphReader(
       path: readonly string[];
       inbox: boolean;
     }> = [{ url: graphFolders, path: [], inbox: false }];
+    // A folder listed again, such as one Graph lists as its own folder, adds nothing and leaves
+    // the list limited, so the list names no folder for removal from the history.
+    const found = new Set<string>();
     for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
       if (listed.length >= folderLimit) {
         limited = true;
         break;
       }
       const page = yield* graphGet(scope)(next.url, decodeGraphFolders);
-      limited ||= page['@odata.nextLink'] !== undefined;
-      for (const { id, displayName, childFolderCount = 0 } of page.value) {
+      const fresh = newFolders(page.value, found);
+      limited ||=
+        page['@odata.nextLink'] !== undefined ||
+        fresh.length < page.value.length;
+      for (const { id, displayName, childFolderCount = 0 } of fresh) {
         const path = [...next.path, displayName];
         if (!roles.has(id)) {
           listed.push({
@@ -887,12 +1011,36 @@ export function createGraphReader(
     };
   });
 
+  // A Thread named by the ID of its one message, which Graph named no conversation for: that
+  // message; none when Graph has no such message, refuses the ID, or names a conversation for it.
+  const loneMessage = Effect.fnUntraced(function* (
+    scope: MailboxScope,
+    id: string,
+  ) {
+    const listed = yield* graphGet(scope)(
+      graphListedMessage(id),
+      decodeGraphListedMessage,
+    ).pipe(
+      Effect.asSome,
+      Effect.catchTag('SyncFailure', (failure) =>
+        failure.cause === 400 ? Effect.succeedNone : Effect.fail(failure),
+      ),
+    );
+    if (Option.isNone(listed)) {
+      return Option.none<ThreadRead>();
+    }
+    const message = placedMessage(listed.value, yield* folderRoles(scope));
+    return message.id === id && message.threadId === id
+      ? Option.some<ThreadRead>({ messages: [message], complete: true })
+      : Option.none<ThreadRead>();
+  });
+
   // A Thread's messages in every folder, labeled as search results are; none when Graph names no
   // conversation for the message or finds none. Graph orders no filtered read of a conversation, so
   // a Thread longer than one read is incomplete.
   const thread = Effect.fnUntraced(function* (
     scope: MailboxScope,
-    { id, threadId }: Readonly<{ id: string; threadId: string }>,
+    { id, threadId }: Readonly<{ id?: string; threadId: string }>,
   ) {
     // A message Graph named no conversation for is its own Thread.
     if (threadId === id || !isGraphId(threadId)) {
@@ -904,7 +1052,9 @@ export function createGraphReader(
     );
     const next = page['@odata.nextLink'];
     if (page.value.length === 0 && next === undefined) {
-      return Option.none<ThreadRead>();
+      return id === undefined
+        ? yield* loneMessage(scope, threadId)
+        : Option.none<ThreadRead>();
     }
     const roles = yield* folderRoles(scope);
     return Option.some<ThreadRead>({
@@ -1093,15 +1243,21 @@ export function createGraphReader(
   // Names the backfill run whose folder walk completed, beside the folder IDs in `done`; no folder
   // ID holds `#`.
   const walked = '#folders';
-  // One folder list page of the inventory's walk, which begins anew once per backfill run. Its own
+  // One folder list page of the inventory's walk, which begins anew once per backfill run. Its new
   // folders' lists and its continuation join the walk; a folder gone since its parent was listed
-  // has none. The well-known folders stay out.
+  // has none. A folder listed again, such as one listed as its own descendant, a continuation
+  // leaving its list or naming a page the walk read, a folder past `inventoryLimit`, or
+  // lists left after `inventoryPages` pages end the walk cut short: it is saved `partial`, so no
+  // folder leaves the history. The well-known folders stay out of the found ones.
   const inventoryStep = Effect.fnUntraced(function* (
     scope: MailboxScope,
     inventory: GraphInventory | undefined,
     done: Set<string>,
   ) {
-    const [url = graphFolders, ...pending] = inventory?.walk?.pending ?? [];
+    // A walk saved without its continuations, by an earlier release, begins anew.
+    const walk =
+      inventory?.walk?.links === undefined ? undefined : inventory.walk;
+    const [url = graphFolders, ...pending] = walk?.pending ?? [];
     const roles = yield* folderRoles(scope);
     const page = yield* graphGet(scope)(url, decodeGraphFolders).pipe(
       Effect.catchTag('GmailNotFound', () =>
@@ -1110,11 +1266,20 @@ export function createGraphReader(
         }),
       ),
     );
+    const fresh = newFolders(
+      page.value,
+      new Set([...(walk?.seen ?? []), ...(walk?.wellKnown ?? [])]),
+    );
     const next = page['@odata.nextLink'];
+    // The continuations the walk followed, so one naming a page already read ends it.
+    const links = [
+      ...(walk?.links ?? []),
+      ...(next === undefined ? [] : [next]),
+    ];
     const lists = [
       ...pending,
       ...(next === undefined ? [] : [next]),
-      ...page.value.flatMap(({ id, childFolderCount = 0 }) =>
+      ...fresh.flatMap(({ id, childFolderCount = 0 }) =>
         childFolderCount > 0 ? [graphChildFolders(id)] : [],
       ),
     ];
@@ -1125,15 +1290,20 @@ export function createGraphReader(
         diagnostic: 'folder page without link',
       });
     }
-    const seen = [
-      ...(inventory?.walk?.seen ?? []),
-      ...page.value.flatMap(({ id }) => (roles.has(id) ? [] : [id])),
-    ];
-    if (lists.length === 0) {
+    const after = walkedPage(walk, {
+      pending: lists,
+      fresh: fresh.map(({ id }) => id),
+      links,
+      roles,
+      repeated:
+        fresh.length < page.value.length ||
+        (next !== undefined && revisits(walk, url, next)),
+    });
+    if (after.walk === undefined) {
       done.add(walked);
-      return { found: seen };
+      return after;
     }
-    return { ...inventory, walk: { pending: lists, seen } };
+    return { ...inventory, ...after };
   });
 
   // A new folder's total, then its round while it has no link or the round has not ended in this
@@ -1267,7 +1437,7 @@ export function createGraphReader(
     const { done } = options;
     const saved = document.graphHistory;
     const inventory = saved?.inventory;
-    const folders = keptFolders(document);
+    const folders = keptFolders(document, done.has(walked));
     const updated = (next: readonly GraphFolderHistory[]) =>
       withFolders(saved, next);
     const listed = new Set(folders.map(({ folder }) => folder));
@@ -1441,7 +1611,7 @@ export function createGraphReader(
     search,
     thread: (
       scope: MailboxScope,
-      message: Readonly<{ id: string; threadId: string }>,
+      message: Readonly<{ id?: string; threadId: string }>,
     ) =>
       thread(scope, message).pipe(
         Effect.catchTag('GmailNotFound', () => Effect.succeedNone),

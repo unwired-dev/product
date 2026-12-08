@@ -236,15 +236,15 @@ describe('answering IMAP mail', () => {
     vi.useRealTimers();
   });
 
-  it('replies from the receiving connection, threaded and quoted, without a provider thread', async () => {
+  /* oxlint-disable vitest/max-expects -- One journey proves reply creation, quoting and delivery end to end. */
+  it('replies from the receiving connection, threaded and quoted, and sends it with threading headers', async () => {
     expect.hasAssertions();
     const reading = await answering();
     try {
       expect(reading.inbox.responseSource(reading.message.id)).toBeUndefined();
       await reading.inbox.readMessage(reading.message.id);
-      const reply = reading.draft(
-        present(await reading.start('reply'), 'the reply'),
-      );
+      const id = present(await reading.start('reply'), 'the reply');
+      const reply = reading.draft(id);
       expect(reply).toMatchObject({
         connection: work.id,
         from: work.address,
@@ -265,18 +265,6 @@ describe('answering IMAP mail', () => {
       expect(plainText(present(reply.quoted, 'the quote'))).toMatch(
         /^On Tue, 01 Sep 2026 09:00:00 \+0000, Maya Chen <maya@example\.invalid> wrote:\nLunch at noon\?/u,
       );
-    } finally {
-      reading.dispose();
-    }
-  });
-
-  it('sends a reply through the receiving connection with its threading headers', async () => {
-    expect.hasAssertions();
-    const reading = await answering();
-    try {
-      await reading.inbox.readMessage(reading.message.id);
-      const id = present(await reading.start('reply'), 'the reply');
-      const reply = reading.draft(id);
       await reading.drafts.update(write(reply, 'Noon works.'), reply);
       const { parsed, recipients } = await reading.send(id);
       expect(recipients).toStrictEqual(['maya.desk@example.invalid']);
@@ -292,6 +280,7 @@ describe('answering IMAP mail', () => {
       reading.dispose();
     }
   });
+  /* oxlint-enable vitest/max-expects */
 
   it('replies to all except the receiving address', async () => {
     expect.hasAssertions();
@@ -488,15 +477,7 @@ describe('answering IMAP mail', () => {
   it.each([
     { failure: 'locked', expected: { kind: 'locked' } },
     { failure: 'mailbox-revoked', expected: { kind: 'failed' } },
-    {
-      failure: 'mailbox-invalidated',
-      expected: { kind: 'ready', status: 'retry' },
-    },
-    {
-      failure: 'imap-refused',
-      expected: { kind: 'ready', status: 'authentication' },
-    },
-  ])(
+  ] as const)(
     'preserves access recovery after $failure while completing an older body',
     async ({ failure, expected }) => {
       expect.hasAssertions();

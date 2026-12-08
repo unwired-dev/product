@@ -1,20 +1,14 @@
-import type { ImapInbox } from '@private-email/mail-core/imap-inbox';
 import type { RemoteContentSettingsStore } from '@private-email/mail-core/remote-content';
 import type { TurboModule } from 'react-native';
 
-import { createImapInbox } from '@private-email/mail-core/imap-inbox';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createRemoteContentSettings } from '@private-email/mail-core/remote-content';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
-import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import * as Schema from 'effect/Schema';
 import {
-  AccessibilityInfo,
   DeviceEventEmitter,
-  Pressable,
   ScrollView,
-  Text,
   TurboModuleRegistry,
   View,
 } from 'react-native';
@@ -22,12 +16,7 @@ import {
 import { MessageBody, ReaderScrollView } from '../src/message-body.tsx';
 import { MessagePrintScope } from '../src/message-print.tsx';
 import { setMessageZoom } from '../src/reading.ts';
-import {
-  RemoteContentContext,
-  RemoteContentSettings,
-} from '../src/remote-content.tsx';
-import { settingsButton } from '../src/settings.tsx';
-import { chooseMenuItem } from './native-menu.ts';
+import { RemoteContentContext } from '../src/remote-content.tsx';
 
 // A 1×1 PNG served by the controlled image server.
 const photo =
@@ -481,52 +470,6 @@ describe('remote message content in the reader', () => {
     }
   });
 
-  it('fetches one normalized resource for every admitted equivalent occurrence', async () => {
-    expect.hasAssertions();
-    placeDocument();
-    const settings = settingsWith(null);
-    await settings.load();
-    const { gmail, app } = await openReader(
-      settings,
-      '<p>Photos</p><img src="HTTPS://IMAGES.EXAMPLE:443/photo.png#one"><img src="https://images.example/photo.png#two"><img src="https://images.example/photo.png">',
-    );
-    try {
-      const webview = await screen.findByTestId('message-webview');
-      await act(() => {
-        fireEvent(webview, 'contentSizeChange', {
-          nativeEvent: {
-            ...measured(0),
-            remoteImages: [0, 1, 2].map((index) => ({
-              index,
-              top: 0,
-              bottom: 100,
-            })),
-          },
-        });
-      });
-      await act(() => {
-        fireEvent.press(screen.getByRole('button', { name: 'Load Images' }));
-      });
-      expect(gmail.remoteFetches).toStrictEqual([source]);
-      const nodes = decodeUpdates(
-        webview.props.nativeConfig.props.remoteImageUpdates,
-      );
-      expect(nodes).toHaveLength(3);
-      expect(
-        nodes.map((node) => /<img data-remote="\d"/u.exec(node)?.[0]),
-      ).toStrictEqual([
-        '<img data-remote="0"',
-        '<img data-remote="1"',
-        '<img data-remote="2"',
-      ]);
-      expect(
-        nodes.map((node) => node.includes('src="data:image/png;base64,')),
-      ).toStrictEqual([true, true, true]);
-    } finally {
-      await app.unmount();
-    }
-  });
-
   it('retires measurements after scrolling away, revoking automatic loading or closing', async () => {
     expect.hasAssertions();
     const queued: Array<(...values: number[]) => void> = [];
@@ -658,7 +601,7 @@ describe('remote message content in the reader', () => {
     }
   });
 
-  it('never loads under Never, and under Always only near the visible range', async () => {
+  it('never loads images for a mailbox whose override is Never while the device policy is Always', async () => {
     expect.hasAssertions();
     placeDocument();
     const never = settingsWith(
@@ -678,31 +621,6 @@ describe('remote message content in the reader', () => {
       ).toBeVisible();
     } finally {
       await blocked.app.unmount();
-    }
-
-    const always = settingsWith('{"policy":"always","overrides":{}}');
-    await always.load();
-    const { gmail, app, scroll } = await openReader(always);
-    try {
-      const webview = await screen.findByTestId('message-webview');
-      // Two viewports below the visible range is outside the one-viewport margin.
-      await act(() => {
-        fireEvent(webview, 'contentSizeChange', {
-          nativeEvent: measured(1800),
-        });
-      });
-      expect(gmail.remoteFetches).toStrictEqual([]);
-      await act(() => {
-        fireEvent.scroll(scroll, {
-          nativeEvent: {
-            contentOffset: { y: 900 },
-            layoutMeasurement: { height: 600 },
-          },
-        });
-      });
-      expect(gmail.remoteFetches).toStrictEqual([source]);
-    } finally {
-      await app.unmount();
     }
   });
 
@@ -793,196 +711,4 @@ describe('remote message content in the reader', () => {
       setMessageZoom(100);
     }
   });
-});
-
-// The IMAP Inbox's only listed message.
-const firstMessage = (inbox: ImapInbox) => {
-  const state = inbox.getSnapshot();
-  const id = state.kind === 'ready' ? state.messages[0]?.id : undefined;
-  if (id === undefined) {
-    throw new Error('Expected the delivered IMAP message');
-  }
-  return id;
-};
-
-describe('remote message content in IMAP mail', () => {
-  it('loads IMAP remote images once the person chooses Load Images, and offers the IMAP mailbox its own policy', async () => {
-    expect.hasAssertions();
-    placeDocument();
-    const settings = settingsWith(null);
-    await settings.load();
-    const imap = createSyntheticImap({ address: 'imap@example.invalid' });
-    imap.serveRemote(source, { data: photo });
-    imap.deliver('INBOX', {
-      subject: 'Weekly news',
-      raw: [
-        'From: Synthetic Sender <sender@example.invalid>',
-        'To: imap@example.invalid',
-        'Subject: Weekly news',
-        'MIME-Version: 1.0',
-        'Content-Type: text/html; charset=utf-8',
-        '',
-        `<p>Weekly news</p><img src="${source}" alt="Photo">`,
-      ].join('\r\n'),
-    });
-    const inbox = createImapInbox(imap.native, { connection: 'imap-a' });
-    await inbox.load();
-    const id = firstMessage(inbox);
-    const reader = await render(
-      <RemoteContentContext value={settings}>
-        <ReaderScrollView>
-          <MessageBody
-            inbox={inbox}
-            id={id}
-            connection="imap-a"
-          />
-        </ReaderScrollView>
-      </RemoteContentContext>,
-    );
-    try {
-      await act(() => {
-        fireEvent(readerRoot(), 'layout', {
-          nativeEvent: { layout: { height: 600 } },
-        });
-      });
-      const webview = await screen.findByTestId('message-webview');
-      await act(() => {
-        fireEvent(webview, 'contentSizeChange', { nativeEvent: measured(0) });
-      });
-      // Under Ask, nothing is fetched until the person chooses Load Images.
-      expect(imap.remoteFetches).toStrictEqual([]);
-      await act(() => {
-        fireEvent.press(screen.getByRole('button', { name: 'Load Images' }));
-      });
-      expect(imap.remoteFetches).toStrictEqual([source]);
-      expect(screen.queryByRole('button', { name: 'Load Images' })).toBeNull();
-    } finally {
-      await reader.unmount();
-    }
-
-    const page = await render(
-      <RemoteContentContext value={settings}>
-        <RemoteContentSettings
-          button={(label, action) => (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                void action();
-              }}>
-              <Text>{label}</Text>
-            </Pressable>
-          )}
-          mailboxes={[
-            {
-              id: 'imap-a',
-              provider: 'imap',
-              address: 'imap@example.invalid',
-              imap: {
-                host: 'imap.example.invalid',
-                port: 993,
-                username: 'imap',
-              },
-              state: 'connected',
-              profile: 'default',
-            },
-          ]}
-        />
-      </RemoteContentContext>,
-    );
-    try {
-      await act(() => {
-        fireEvent.press(
-          screen.getByRole('button', {
-            name: 'Remote images for imap@example.invalid',
-          }),
-        );
-      });
-      await chooseMenuItem('Never');
-      expect(settings.getSnapshot()?.overrides).toStrictEqual({
-        'imap-a': 'never',
-      });
-    } finally {
-      await page.unmount();
-    }
-  });
-});
-
-// The real settings store serializes writes while its controls remain usable.
-describe('remote content settings feedback', () => {
-  const warning =
-    'Couldn’t save this change. Remote Message Content is still set to Always Load. Try again.';
-
-  it.each([
-    { firstSaved: false, text: undefined, speech: [] },
-    { firstSaved: true, text: warning, speech: [[warning]] },
-  ])(
-    'keeps feedback current when overlapping writes start with saved=$firstSaved',
-    async ({ firstSaved, text, speech }) => {
-      expect.hasAssertions();
-      let accept: () => void = () => undefined;
-      let refuse: (reason: unknown) => void = () => undefined;
-      // oxlint-disable-next-line promise/avoid-new -- Hold the first native write so another choice can start before it settles.
-      const first = new Promise<null>((resolve, reject) => {
-        accept = () => {
-          resolve(null);
-        };
-        refuse = reject;
-      });
-      const refused = Object.assign(new Error('Synthetic refusal'), {
-        code: 'locked',
-      });
-      const write = jest
-        .fn(() => Promise.resolve(null))
-        .mockReturnValueOnce(first)
-        // oxlint-disable-next-line vitest/prefer-mock-return-shorthand -- Create the rejection only when this serialized native write starts.
-        .mockImplementationOnce(() =>
-          // oxlint-disable-next-line vitest/no-conditional-in-test -- Select the table's second native outcome lazily, without an unhandled rejection.
-          firstSaved ? Promise.reject(refused) : Promise.resolve(null),
-        );
-      const settings = createRemoteContentSettings({
-        remoteContentSettings: () => Promise.resolve({ settings: null }),
-        setRemoteContentSettings: write,
-        clearRemoteContent: () => Promise.resolve(null),
-      });
-      await settings.load();
-      const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
-      announce.mockClear();
-      const page = await render(
-        <RemoteContentContext value={settings}>
-          <RemoteContentSettings
-            button={settingsButton(false)}
-            mailboxes={[]}
-          />
-        </RemoteContentContext>,
-      );
-      const choose = async (label: string) => {
-        await act(() => {
-          fireEvent.press(
-            screen.getByRole('button', { name: 'On this device' }),
-          );
-        });
-        await chooseMenuItem(label);
-      };
-      try {
-        await choose('Always Load');
-        await choose('Never');
-        await act(async () => {
-          // oxlint-disable-next-line vitest/no-conditional-in-test -- The table drives both native settlement orders through the real store.
-          if (firstSaved) {
-            accept();
-          } else {
-            refuse(refused);
-          }
-          await first.catch(() => undefined);
-        });
-        expect(
-          screen.queryByText(/^Couldn’t save this change/u)?.props.children,
-        ).toBe(text);
-        expect(announce.mock.calls).toStrictEqual(speech);
-      } finally {
-        accept();
-        await page.unmount();
-      }
-    },
-  );
 });

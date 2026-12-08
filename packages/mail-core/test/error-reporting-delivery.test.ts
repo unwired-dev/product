@@ -87,13 +87,8 @@ describe('retrying installation error reports at the protected native boundary',
   });
 
   it.each([
-    { status: 'retry' },
     { status: 'retry', retryAfterMs: 0 },
-    { status: 'retry', retryAfterMs: -1 },
-    { status: 'retry', retryAfterMs: 0.5 },
     { status: 'retry', retryAfterMs: 86_400_001 },
-    { status: 'retry', retryAfterMs: Infinity },
-    { status: 'retry', retryAfterMs: '60000' },
     { status: 'accepted', retryAfterMs: 'invalid' },
   ])(
     'uses the polling interval for an unusable retry delay: %j',

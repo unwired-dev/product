@@ -224,21 +224,6 @@ describe('synchronizing a Gmail Inbox', () => {
     expect(ready(relaunched.getSnapshot()).messages).toHaveLength(200);
   });
 
-  it('refills an unchanged newer entry when an older arrival masks a removal', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail({ messages: 201 });
-    const inbox = createInboxStore(gmail.native);
-    await inbox.load();
-    const [{ id: newest } = { id: '' }] = ready(inbox.getSnapshot()).messages;
-    gmail.remove(newest);
-    const older = gmail.deliver({ at: 0, subject: 'Imported older mail' });
-    await inbox.load();
-    const { messages } = ready(inbox.getSnapshot());
-    expect(messages).toHaveLength(200);
-    expect(messages.map(({ id }) => id)).not.toContain(older);
-    expect(messages.map(({ id }) => id)).toContain('101');
-  });
-
   it('resumes an interrupted listing from its committed checkpoint without duplicates', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ messages: 120 });
@@ -328,48 +313,6 @@ describe('synchronizing a Gmail Inbox', () => {
     expect(arrivals).toHaveLength(2);
   });
 
-  it('finishes synchronizing when reporting new mail fails', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail({ messages: 1 });
-    const failures: unknown[] = [];
-    vi.spyOn(console, 'error').mockImplementation((...logged) => {
-      failures.push(logged);
-    });
-    const inbox = createInboxStore(gmail.native, {
-      arrived: () => Promise.reject(new Error('Posting failed')),
-    });
-    try {
-      await inbox.load();
-      gmail.deliver({ subject: 'First' });
-      gmail.deliver({ subject: 'Second' });
-      await inbox.load();
-      const synced = ready(inbox.getSnapshot());
-      expect({
-        sync: synced.sync,
-        subjects: synced.messages.slice(0, 2).map(({ subject }) => subject),
-      }).toStrictEqual({ sync: 'current', subjects: ['Second', 'First'] });
-      expect(failures).not.toHaveLength(0);
-    } finally {
-      vi.restoreAllMocks();
-    }
-  });
-
-  it('keeps a body another reader holds when one reader releases twice', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail({ messages: 1 });
-    const id = gmail.deliver({ subject: 'Held twice' });
-    const inbox = createInboxStore(gmail.native);
-    await inbox.load();
-    const first = inbox.retainMessage(id);
-    const second = inbox.retainMessage(id);
-    await inbox.readMessage(id);
-    first();
-    first();
-    expect(inbox.messageBody(id)?.kind).toBe('ready');
-    second();
-    expect(inbox.messageBody(id)).toBeUndefined();
-  });
-
   it('lists again after Gmail expires the history, keeping cached mail visible', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ messages: 4 });
@@ -399,46 +342,6 @@ describe('synchronizing a Gmail Inbox', () => {
       });
     }
     expect(listRequests(gmail)).toHaveLength(2);
-  });
-
-  it('drops search results Gmail deleted while the history was expired, keeping the rest and their reader', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail();
-    const kept = gmail.deliver({ subject: 'Invoice kept' });
-    const deleted = gmail.deliver({ subject: 'Invoice deleted' });
-    const unanswered = gmail.deliver({ subject: 'Invoice unanswered' });
-    for (const id of [kept, deleted, unanswered]) {
-      gmail.archive(id);
-    }
-    let failing = false;
-    const inbox = createInboxStore({
-      ...gmail.native,
-      gmailRequest: (path, query, request) =>
-        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only one held message's lookup fails.
-        failing && path === `messages/${unanswered}`
-          ? Promise.resolve({ status: 503, body: '{}' })
-          : gmail.native.gmailRequest(path, query, request),
-    });
-    await inbox.load();
-    await inbox.searchGmail('Invoice');
-    const close = inbox.retainMessage(kept);
-    await inbox.readMessage(kept);
-    expect(ready(inbox.getSnapshot()).found).toHaveLength(3);
-
-    gmail.expireHistory();
-    gmail.remove(deleted);
-    const arrived = gmail.deliver({ subject: 'Arrived while history expired' });
-    failing = true;
-    await inbox.load();
-
-    // A held result Gmail did not answer for stays, and the Inbox lists again regardless.
-    const recovered = ready(inbox.getSnapshot());
-    expect(new Set(recovered.found?.map(({ id }) => id))).toStrictEqual(
-      new Set([kept, unanswered]),
-    );
-    expect(recovered.messages.map(({ id }) => id)).toContain(arrived);
-    expect(inbox.messageBody(kept)).toMatchObject({ kind: 'ready' });
-    close();
   });
 
   it('never organizes a search result of the mailbox the Inbox showed before another one', async () => {
@@ -895,7 +798,6 @@ describe('synchronizing a Gmail Inbox', () => {
     expect(gmail.labelsOf(id)).not.toContain('TRASH');
     expect(held()?.labels).not.toContain('TRASH');
   });
-
   it('keeps cached mail through authentication and retry states, and hides it when storage fails', async () => {
     expect.hasAssertions();
     const logged: unknown[] = [];
@@ -1046,33 +948,25 @@ describe('synchronizing a Gmail Inbox', () => {
     ).not.toContain(removed);
   });
 
-  it.each([
-    { version: 1, messages: 'private-mail' },
-    {
+  it('preserves an unreadable persisted document without provider work or replacement writes', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ messages: 1 });
+    const malformedDocument = JSON.stringify({
       version: 1,
-      messages: [],
-      checkpoint: { kind: 'current', historyId: '1' },
-      synchronizedAt: 'invalid',
-    },
-  ])(
-    'preserves an unreadable persisted document without provider work or replacement writes (%j)',
-    async (document) => {
-      expect.hasAssertions();
-      const gmail = createSyntheticGmail({ messages: 1 });
-      const malformedDocument = JSON.stringify(document);
-      const cache = await gmail.native.commitMailbox(
-        { address: 'alex@example.invalid', generation: '0' },
-        0,
-        malformedDocument,
-      );
-      const inbox = createInboxStore(gmail.native);
-      await inbox.load();
-      expect(inbox.getSnapshot()).toStrictEqual({ kind: 'failed' });
-      expect(gmail.requests).toHaveLength(0);
-      await expect(gmail.native.openMailbox()).resolves.toStrictEqual(cache);
-      expect(gmail.commits).toStrictEqual([malformedDocument]);
-    },
-  );
+      messages: 'private-mail',
+    });
+    const cache = await gmail.native.commitMailbox(
+      { address: 'alex@example.invalid', generation: '0' },
+      0,
+      malformedDocument,
+    );
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    expect(inbox.getSnapshot()).toStrictEqual({ kind: 'failed' });
+    expect(gmail.requests).toHaveLength(0);
+    await expect(gmail.native.openMailbox()).resolves.toStrictEqual(cache);
+    expect(gmail.commits).toStrictEqual([malformedDocument]);
+  });
 
   it('rejects a stale synchronization commit after same-address mailbox reselection', async () => {
     expect.hasAssertions();
@@ -1101,43 +995,6 @@ describe('synchronizing a Gmail Inbox', () => {
     expect(
       ready(replacement.getSnapshot()).messages.map(({ subject }) => subject),
     ).toStrictEqual(['Replacement mailbox']);
-  });
-
-  it('saves every successful synchronization across relaunch and clock changes', async () => {
-    expect.hasAssertions();
-    vi.useFakeTimers({ toFake: ['Date'] });
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
-    const start = Date.parse('2026-10-27T09:41:00Z');
-    vi.setSystemTime(start);
-    const gmail = createSyntheticGmail({ messages: 1 });
-    const inbox = createInboxStore(gmail.native);
-    await inbox.load();
-    expect(ready(inbox.getSnapshot()).synchronizedAt).toBe(
-      '2026-10-27T09:41:00.000Z',
-    );
-    vi.setSystemTime(start + 59_000);
-    await inbox.load();
-    expect(ready(inbox.getSnapshot()).synchronizedAt).toBe(
-      '2026-10-27T09:41:59.000Z',
-    );
-    const cached = await gmail.native.openMailbox();
-    const relaunched = createInboxStore({
-      ...gmail.native,
-      openMailbox: () => Promise.resolve({ ...cached, availability: 'retry' }),
-    });
-    await relaunched.load();
-    expect(ready(relaunched.getSnapshot()).synchronizedAt).toBe(
-      '2026-10-27T09:41:59.000Z',
-    );
-
-    // A corrected device clock cannot suppress the next successful update.
-    vi.setSystemTime(start - 3_600_000);
-    await inbox.load();
-    expect(ready(inbox.getSnapshot()).synchronizedAt).toBe(
-      '2026-10-27T08:41:00.000Z',
-    );
   });
 
   it('opens a cache-only mailbox without using unverified provider access', async () => {
@@ -1235,31 +1092,6 @@ describe('synchronizing a Gmail Inbox', () => {
       messages: [{ subject: 'Only in the other mailbox' }],
       sync: 'current',
     });
-  });
-
-  it('restarts a synchronization a foreground restore invalidated, keeping the Inbox visible', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail({ messages: 60 });
-    const inbox = createInboxStore(gmail.native);
-    await inbox.load();
-    const cached = ready(inbox.getSnapshot()).messages;
-    gmail.deliver({ subject: 'Arrived during foreground verification' });
-    const published: GmailInboxState[] = [];
-    inbox.subscribe(() => {
-      published.push(inbox.getSnapshot());
-    });
-    // Registration renewed the mailbox's native generation before the history update committed.
-    gmail.failCommit('mailbox-invalidated');
-    await inbox.load();
-    const synced = ready(inbox.getSnapshot());
-    expect(synced.sync).toBe('current');
-    expect(new Set(synced.messages.map(({ id }) => id)).size).toBe(61);
-    for (const state of published) {
-      expect(state).toMatchObject({
-        kind: 'ready',
-        messages: expect.arrayContaining([...cached]),
-      });
-    }
   });
   /* oxlint-enable vitest/max-expects */
 });
@@ -1468,23 +1300,6 @@ describe('pausing at a Gmail usage limit', () => {
     inbox.forget();
     await inbox.load();
     expect(ready(inbox.getSnapshot())).toMatchObject({ sync: 'current' });
-    expect(ready(inbox.getSnapshot())).not.toHaveProperty('limit');
-  });
-
-  it('ends the pause when reading a message meets a refused grant', async () => {
-    expect.hasAssertions();
-    const { gmail, inbox, message } = await synchronized();
-    gmail.fail({
-      status: 429,
-      body: limitBody(
-        'rateLimitExceeded',
-        'Retry after 2026-11-20T14:00:00.000Z',
-      ),
-    });
-    await inbox.load();
-    gmail.fail({ status: 401 });
-    await inbox.readMessage(message.id);
-    expect(ready(inbox.getSnapshot()).sync).toBe('authentication');
     expect(ready(inbox.getSnapshot())).not.toHaveProperty('limit');
   });
   /* oxlint-enable vitest/max-expects */

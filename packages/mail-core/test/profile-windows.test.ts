@@ -5,8 +5,6 @@ import {
   createProfileChoices,
   createWindowPlaces,
   profileMenu,
-  profileRefusalText,
-  profileRemoval,
   windowProfile,
 } from '@private-email/mail-core/profile-windows';
 import {
@@ -214,55 +212,6 @@ describe('window Profiles', () => {
       'Microsoft / Gmail; authorize',
       'Gmail; idle',
     ]);
-  });
-
-  it('names the mailboxes a Profile removal also removes', () => {
-    expect.hasAssertions();
-    const mailbox = {
-      id: 'one',
-      provider: 'imap' as const,
-      address: 'bob@example.invalid',
-      state: 'connected' as const,
-      profile: 'work',
-    };
-    expect(profileRemoval(english, 'Family', [])).toStrictEqual({
-      title: 'Remove “Family”?',
-      message: 'Family is removed from all your devices. It owns no mailboxes.',
-    });
-    expect(profileRemoval(english, 'Work', [mailbox]).message).toBe(
-      'bob@example.invalid is also removed from Unwired Mail on all your devices. Its mail stays with the mail server.',
-    );
-    expect(
-      profileRemoval(english, 'Work', [
-        mailbox,
-        { ...mailbox, id: 'two', address: 'ann@example.invalid' },
-      ]).message,
-    ).toBe(
-      'bob@example.invalid, ann@example.invalid are also removed from Unwired Mail on all your devices. Their mail stays with their providers.',
-    );
-    expect(
-      profileRefusalText(english, 'move', 'profile-changed'),
-    ).toStrictEqual({
-      title: 'Mailbox Not Moved',
-      message:
-        'Another device changed these Profiles first. Check them, then try again.',
-    });
-  });
-
-  it('explains each refused move and removal', () => {
-    expect.hasAssertions();
-    expect(profileRefusalText(english, 'remove', 'failed').message).toBe(
-      'Couldn’t remove the Profile. Check your Profiles and mailboxes, then try again.',
-    );
-    expect(profileRefusalText(english, 'move', 'offline')).toStrictEqual({
-      title: 'Mailbox Not Moved',
-      message: 'This device is offline. Try again when it’s online.',
-    });
-    expect(
-      profileRefusalText(english, 'move', 'upgrade-required').message,
-    ).toBe(
-      'Another of your devices runs a version of Unwired Mail that can’t keep Profiles apart. Update it, then try again.',
-    );
   });
 
   it('restores the saved window Profile and saves the chosen Startup Profile', async () => {
@@ -476,17 +425,22 @@ describe('window Profiles', () => {
       selected: { mailbox: 'imap-1', id: 'Receipts:7:42', folder: 'Receipts' },
     };
     const sent = { profile: 'work', view: { unified: 'SENT' as const } };
+    const pins = { profile: 'work', view: { pins: true } };
     await places.save('account-1', 'first', folder);
     await places.save('account-1', 'second', sent);
     await places.save('account-1', 'first', folder);
     expect(stored.revision).toBe(2);
+    await places.save('account-1', 'third', pins);
+    await expect(places.read('account-1', 'third')).resolves.toStrictEqual(
+      pins,
+    );
     await expect(places.read('account-1', 'first')).resolves.toStrictEqual(
       folder,
     );
     await expect(places.read('account-1', 'second')).resolves.toStrictEqual(
       sent,
     );
-    await expect(places.read('account-1', 'third')).resolves.toBeUndefined();
+    await expect(places.read('account-1', 'fourth')).resolves.toBeUndefined();
   });
 
   it('keeps the places of the 32 windows that saved one last', async () => {

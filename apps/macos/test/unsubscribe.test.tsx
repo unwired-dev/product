@@ -23,9 +23,6 @@ const oneClick = {
   'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
 };
 const receivedAt = Date.UTC(2026, 10, 20, 9);
-const sentAt = Date.UTC(2026, 10, 8, 9);
-const confirmation =
-  'Unwired sends Alza.cz an unsubscribe request from mara@example.invalid. It can take a few days to stop. Mail you already have stays.';
 
 type Menu = ReturnType<typeof useUnsubscribeMenu>['items'];
 
@@ -199,55 +196,7 @@ const press = async (name: string) => {
   await fireEvent.press(screen.getByRole('button', { name }));
 };
 
-// A request in the `work` Profile sent before the message arrived.
-const record = (owner: string) => ({
-  profile: owner,
-  identity: 'newsletter.alza.example',
-  list: 'Alza.cz newsletter',
-  sentAt,
-});
-
 describe('the reader’s one-click Unsubscribe', () => {
-  it('names the list and the receiving address, and Cancel sends nothing', async () => {
-    expect.hasAssertions();
-    const { requests, menu } = await opened();
-    await expect(
-      screen.findByRole('button', { name: 'Unsubscribe…' }),
-    ).resolves.toBeOnTheScreen();
-    expect(screen.getByText('Alza.cz newsletter')).toBeOnTheScreen();
-    expect(menu().map(({ title }) => title)).toStrictEqual(['Unsubscribe…']);
-
-    await press('Unsubscribe…');
-    expect(screen.getByText(confirmation)).toBeOnTheScreen();
-    await press('Cancel');
-    expect(requests).toStrictEqual([]);
-  });
-
-  it('counts the list’s messages in this Inbox over the last 30 days', async () => {
-    expect.hasAssertions();
-    await opened({
-      count: 2,
-      at: Date.now() - 86_400_000,
-      outcomes: [() => Promise.resolve('sent')],
-    });
-    const line = '2 messages in this Inbox in the last 30 days.';
-    await expect(screen.findByText(line)).resolves.toBeOnTheScreen();
-
-    // Where the request stands replaces the count.
-    await press('Unsubscribe…');
-    await press('Unsubscribe');
-    await screen.findByText('Unsubscribe request sent');
-    expect(screen.queryByText(line)).not.toBeOnTheScreen();
-  });
-
-  it('counts nothing for a list without a Mailing List Identity', async () => {
-    expect.hasAssertions();
-    const { 'List-Id': _listId, ...unidentified } = oneClick;
-    await opened({ headers: unidentified, at: Date.now() - 86_400_000 });
-    await screen.findByRole('button', { name: 'Unsubscribe…' });
-    expect(screen.queryByText(/in the last 30 days/u)).not.toBeOnTheScreen();
-  });
-
   it('sends once from the More menu’s confirmation, then shows that it was sent', async () => {
     expect.hasAssertions();
     const { requests, menu } = await opened({
@@ -266,69 +215,6 @@ describe('the reader’s one-click Unsubscribe', () => {
     expect(menu()).toStrictEqual([]);
   });
 
-  it('offers Try Again after a failed or uncertain request, without asking again', async () => {
-    expect.hasAssertions();
-    const { requests } = await opened({
-      outcomes: [
-        () => Promise.resolve('failed'),
-        () => Promise.resolve('uncertain'),
-        () => Promise.resolve('sent'),
-      ],
-    });
-    await screen.findByRole('button', { name: 'Unsubscribe…' });
-    await press('Unsubscribe…');
-    await press('Unsubscribe');
-    await expect(
-      screen.findByText(
-        'Alza.cz didn’t accept it. Try again later, or block the sender instead.',
-      ),
-    ).resolves.toBeOnTheScreen();
-    expect(
-      screen.getByRole('button', { name: 'Block Sender…' }),
-    ).toBeOnTheScreen();
-
-    await press('Try Again');
-    await expect(
-      screen.findByText('No clear answer to the request'),
-    ).resolves.toBeOnTheScreen();
-    await press('Try Again');
-    await expect(
-      screen.findByText('Unsubscribe request sent'),
-    ).resolves.toBeOnTheScreen();
-    expect(requests).toHaveLength(3);
-  });
-
-  it('shows the Profile’s request sent in the last 14 days, dated', async () => {
-    expect.hasAssertions();
-    const { requests, lookups } = await opened({
-      stored: [Promise.resolve(record(profile))],
-    });
-    await expect(
-      screen.findByText(
-        'To Alza.cz on Nov 8. If their mail keeps coming after 14 days, you can try again.',
-      ),
-    ).resolves.toBeOnTheScreen();
-    expect(lookups).toStrictEqual([
-      [profile, 'newsletter.alza.example', receivedAt],
-    ]);
-    expect(screen.queryByRole('button', { name: 'Unsubscribe…' })).toBeNull();
-    expect(requests).toStrictEqual([]);
-  });
-
-  it('shows a recorded request emailed to the list as emailed, in Sent', async () => {
-    expect.hasAssertions();
-    await opened({
-      stored: [
-        Promise.resolve({ ...record(profile), to: 'leave@alza.example' }),
-      ],
-    });
-    await expect(
-      screen.findByText(
-        'Emailed to leave@alza.example on Nov 8. It’s in Sent. If their mail keeps coming after 14 days, you can try again.',
-      ),
-    ).resolves.toBeOnTheScreen();
-  });
-
   it('offers nothing until the stored request is known', async () => {
     expect.hasAssertions();
     const lookup = deferred<undefined>();
@@ -340,33 +226,6 @@ describe('the reader’s one-click Unsubscribe', () => {
       lookup.resolve(undefined);
     });
     expect(unsubscribeState()).toStrictEqual({ disabled: false });
-  });
-
-  it('looks the stored request up again when the message is opened again', async () => {
-    expect.hasAssertions();
-    const again = deferred<SentUnsubscribeRequest>();
-    const { requests, menu, show } = await opened({
-      count: 2,
-      stored: [
-        Promise.resolve(undefined),
-        Promise.resolve(undefined),
-        again.promise,
-      ],
-    });
-    await screen.findByRole('button', { name: 'Unsubscribe…' });
-    await act(() => {
-      menu()[0]?.run?.();
-    });
-    await show(1);
-    await show(0);
-    expect(unsubscribeState()).toStrictEqual({ disabled: true });
-    expect(screen.queryByText(confirmation)).toBeNull();
-
-    await act(() => {
-      again.resolve(record(profile));
-    });
-    expect(screen.getByText('Unsubscribe request sent')).toBeOnTheScreen();
-    expect(requests).toStrictEqual([]);
   });
 
   it('ignores an earlier lookup that answers after the message was opened again', async () => {

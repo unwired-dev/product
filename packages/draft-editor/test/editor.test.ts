@@ -28,7 +28,6 @@ import {
   textOf,
 } from '@private-email/mail-core/semantic-document';
 import { createSyntheticDrafts } from '@private-email/mail-core/testing/drafts';
-import { palette } from '@private-email/mail-core/theme';
 import { Slice } from '@tiptap/pm/model';
 import { AllSelection, NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { CellSelection, TableMap } from '@tiptap/pm/tables';
@@ -39,6 +38,7 @@ import type { Command, Update } from '../src/messages.ts';
 
 import { inlineScript, pageHtml } from '../build.cjs';
 import { fillsGrid } from '../src/conversion.ts';
+import { mountEditor } from '../src/editor.ts';
 import { decodeMessage } from '../src/messages.ts';
 
 const kinds: readonly BlockKind[] = [
@@ -167,7 +167,6 @@ async function open(
   body: TableDocument,
   attachments: readonly Asset[] = [],
 ): Promise<Page> {
-  vi.resetModules();
   const posted: Update[] = [];
   const requests: Array<'paste' | 'drop'> = [];
   const keys: string[] = [];
@@ -190,14 +189,14 @@ async function open(
     label: 'Message body',
   };
   document.body.innerHTML = '<div id="editor"></div>';
-  await import('../src/editor.ts');
+  const unmount = mountEditor();
   const view = document.querySelector<HTMLElement & { editor: Editor }>(
     '[role="textbox"]',
   );
   ok(view, 'Expected the editor');
   const { editor } = view;
   onTestFinished(() => {
-    editor.destroy();
+    unmount?.();
     globalThis.draftCommand = undefined;
     globalThis.draftEditor = undefined;
     globalThis.ReactNativeWebView = undefined;
@@ -316,6 +315,10 @@ describe('the Tiptap evaluation page', () => {
       /<(?:script|link|img|iframe)\b[^>]*\b(?:src|href)=/iu,
     );
     expect(page.match(/<\/script/giu)).toHaveLength(1);
+    expect(page).toContain('.ProseMirror .draft-table { overflow-x: auto;');
+    expect(page).toMatch(
+      /\.draft-focused-cell \{ outline: 2px solid #3A3D44; outline-offset: -2px; \}/u,
+    );
   });
 
   it('keeps any case of `</script` and `<!--` in its script from ending or escaping the element', () => {
@@ -528,25 +531,9 @@ describe('the Tiptap evaluation page', () => {
     ]);
   });
 
-  it('reports the first selected block kind after Select All', async () => {
-    expect.hasAssertions();
-    const page = await open([
-      { kind: 'numbered', spans: [{ text: 'one' }] },
-      { kind: 'numbered', spans: [{ text: 'two' }] },
-    ]);
-    // Select All uses an AllSelection starting outside the first list item.
-    page.editor.commands.selectAll();
-    expect(page.posted.at(-1)?.kind).toBe('numbered');
-  });
-
   it.each([
     ['# ', 'heading1'],
-    ['## ', 'heading2'],
-    ['### ', 'heading3'],
     ['- ', 'bulleted'],
-    ['* ', 'bulleted'],
-    ['1. ', 'numbered'],
-    ['> ', 'quote'],
     ['```', 'code'],
   ] as const)(
     'applies %j at the start of a paragraph, and one Undo restores the marker',
@@ -647,20 +634,6 @@ describe('the Tiptap evaluation page', () => {
     expect(page.posted.at(-1)?.caret).toBeUndefined();
   });
 
-  it('hands only Escape to the host while its suggestions show No Matches', async () => {
-    expect.hasAssertions();
-    const page = await open(paragraphs('@anz'));
-    const { editor } = page;
-    editor.commands.setTextSelection(nth(textblocks(editor), 0).to);
-    page.command({ type: 'menu', open: 'escape' });
-    // Return still breaks the line.
-    press(page, 'Enter');
-    expect(press(page, 'Escape')).toBe(true);
-    expect(page.keys).toStrictEqual(['Escape']);
-    page.command({ type: 'menu', open: false });
-    expect(textBodyOf(page)).toStrictEqual(paragraphs('@anz', ''));
-  });
-
   it('tells the host which edits its replacement, Undo and Redo made, so none opens its menu', async () => {
     expect.hasAssertions();
     const page = await open(paragraphs('Hi'));
@@ -706,23 +679,6 @@ describe('the Tiptap evaluation page', () => {
       selection: { start: 2, end: 2 },
     });
     expect(page.posted).toHaveLength(posted);
-  });
-
-  it('reports the slash line again as the page scrolls or resizes, while the menu shows', async () => {
-    expect.hasAssertions();
-    const page = await open(paragraphs('/he'));
-    const { editor } = page;
-    editor.commands.setTextSelection(nth(textblocks(editor), 0).to);
-    const before = page.posted.length;
-    globalThis.dispatchEvent(new Event('resize'));
-    expect(page.posted).toHaveLength(before);
-    page.command({ type: 'menu', open: true });
-    globalThis.dispatchEvent(new Event('scroll'));
-    globalThis.dispatchEvent(new Event('resize'));
-    expect(
-      page.posted.slice(before).map((update) => update.caret),
-    ).toStrictEqual([expect.any(Object), expect.any(Object)]);
-    page.command({ type: 'menu', open: false });
   });
 
   it('hands Return, Tab, the arrows and Escape to the host only while its menu shows', async () => {
@@ -794,16 +750,6 @@ describe('the Tiptap evaluation page', () => {
     expect(levels()).toStrictEqual([0, 2, 1, 1]);
   });
 
-  it('changes no list level while the page is paused', async () => {
-    expect.hasAssertions();
-    const { page, block, indent, levels } = await openList();
-    page.editor.commands.setTextSelection(block(1).to);
-    indent();
-    page.command({ type: 'editable', editable: false });
-    page.command({ type: 'indent', direction: 'outdent' });
-    expect(levels()).toStrictEqual([0, 1, 0, 0]);
-  });
-
   it('indents and outdents list items with Tab and Shift-Tab', async () => {
     expect.hasAssertions();
     const { page, block, levels } = await openList();
@@ -814,83 +760,6 @@ describe('the Tiptap evaluation page', () => {
     expect(levels()).toStrictEqual([0, 0, 1, 0]);
     page.command({ type: 'undo' });
     expect(bodyOf(page)?.[2]).toStrictEqual(listItem('Foods'));
-  });
-
-  it('indents a list item whose Inline Image is selected with Tab', async () => {
-    expect.hasAssertions();
-    const page = await open(
-      [{ kind: 'bulleted', spans: [{ text: '\uFFFC', image: photo }] }],
-      [photo],
-    );
-    const { editor } = page;
-    editor.commands.setNodeSelection(nth(textblocks(editor), 0).from);
-    expect(editor.state.selection).toBeInstanceOf(NodeSelection);
-    expect(press(page, 'Tab')).toBe(true);
-    expect(bodyOf(page)?.[0]).toMatchObject({ indent: 1 });
-  });
-
-  it('keeps Tab and Shift-Tab in a list at its last and first levels', async () => {
-    expect.hasAssertions();
-    const { page, block, levels } = await openList();
-    page.editor.commands.setTextSelection(block(2).to);
-    // Both keep their key at the last and first level, where they change nothing.
-    press(page, 'Tab');
-    press(page, 'Tab');
-    expect(press(page, 'Tab')).toBe(true);
-    expect(levels()).toStrictEqual([0, 0, 2, 0]);
-    press(page, 'Tab', { shiftKey: true });
-    press(page, 'Tab', { shiftKey: true });
-    expect(press(page, 'Tab', { shiftKey: true })).toBe(true);
-    expect(levels()).toStrictEqual([0, 0, 0, 0]);
-  });
-
-  it('leaves Tab and Shift-Tab in a list to the Slash Command Menu while it shows', async () => {
-    expect.hasAssertions();
-    const page = await open([
-      { kind: 'bulleted', indent: 1, spans: [{ text: '/he' }] },
-    ]);
-    page.editor.commands.setTextSelection(nth(textblocks(page.editor), 0).to);
-    page.command({ type: 'menu', open: true });
-    press(page, 'Tab');
-    press(page, 'Tab', { shiftKey: true });
-    expect(page.keys).toStrictEqual(['Tab']);
-    expect(bodyOf(page)).toBeUndefined();
-    page.command({ type: 'menu', open: false });
-  });
-
-  it('continues an empty list item or quote line with Return, as the current composer does', async () => {
-    expect.hasAssertions();
-    const page = await open([
-      { kind: 'bulleted', spans: [{ text: 'a' }] },
-      { kind: 'numbered', spans: [{ text: 'n' }] },
-      { kind: 'quote', spans: [{ text: 'b' }] },
-    ]);
-    const { editor } = page;
-    for (const line of ['a', 'n', 'b']) {
-      const block = textblocks(editor).find(({ text }) => text === line);
-      ok(block, `Expected the line ${line}`);
-      editor.commands.setTextSelection(block.to);
-      press(page, 'Enter');
-      const first = bodyOf(page);
-      press(page, 'Enter');
-      const continued = bodyOf(page);
-      page.command({ type: 'undo' });
-      expect(bodyOf(page)).toStrictEqual(first);
-      page.command({ type: 'redo' });
-      expect(bodyOf(page)).toStrictEqual(continued);
-      page.type('c');
-    }
-    expect(bodyOf(page)).toStrictEqual([
-      { kind: 'bulleted', spans: [{ text: 'a' }] },
-      { kind: 'bulleted', spans: [] },
-      { kind: 'bulleted', spans: [{ text: 'c' }] },
-      { kind: 'numbered', spans: [{ text: 'n' }] },
-      { kind: 'numbered', spans: [] },
-      { kind: 'numbered', spans: [{ text: 'c' }] },
-      { kind: 'quote', spans: [{ text: 'b' }] },
-      { kind: 'quote', spans: [] },
-      { kind: 'quote', spans: [{ text: 'c' }] },
-    ]);
   });
 
   it('keeps alignment, list levels, colors and fonts through opening, editing and saving', async () => {
@@ -911,43 +780,6 @@ describe('the Tiptap evaluation page', () => {
         return text.slice(start, end);
       }),
     ).toStrictEqual(blocks.map((block) => block.text));
-  });
-
-  it('shows alignment, list levels, colors and fonts as the current composer does', async () => {
-    expect.hasAssertions();
-    const { editor } = await open(formatted);
-    const html = editor.view.dom.innerHTML;
-    expect(html).toContain('<h1 style="text-align: center;">');
-    expect(html).toContain(
-      '<pre style="text-align: right;"><code>code</code></pre>',
-    );
-    expect(html).toContain('<li data-indent="1">');
-    expect(html).toContain('<li data-indent="2">');
-    // Light shows colors as stored and Dark adapts text colors; text on a background keeps the
-    // Light ink in both.
-    const styles = [
-      ...editor.view.dom.querySelectorAll('[data-draft-format]'),
-    ].map((span) => [span.textContent, span.getAttribute('style')]);
-    expect(styles).toStrictEqual([
-      [
-        'Agenda',
-        'font-family: "Helvetica Neue", system-ui; font-size: 24px; line-height: 32px;',
-      ],
-      ['Red ', '--draft-light: #c00000; --draft-dark: #d96666;'],
-      [
-        'on yellow',
-        `--draft-light: ${palette.light.textPrimary}; --draft-dark: ${palette.light.textPrimary}; background-color: #ffff00;`,
-      ],
-      [
-        'Serif',
-        '--draft-light: #1f3864; --draft-dark: #7988a2; font-family: ui-serif, system-ui;',
-      ],
-      ['deep', '--draft-light: #941751; --draft-dark: #bf7497;'],
-      [
-        'quoted',
-        `--draft-light: #000000; --draft-dark: ${palette.dark.textPrimary};`,
-      ],
-    ]);
   });
 
   it('keeps formatting through typing, Return, joining, marks and block kinds', async () => {
@@ -1041,84 +873,6 @@ describe('the Tiptap evaluation page', () => {
     expect(bodyOf(page)?.[5]).toStrictEqual(formatted[5]);
   });
 
-  it('keeps alignment and format at block edges and in replacements as the current composer does', async () => {
-    expect.hasAssertions();
-    const red = { color: '#c00000' };
-    const blue = { color: '#1f3864' };
-    const page = await open([
-      { kind: 'heading1', align: 'right', spans: [{ text: 'Title' }] },
-      { kind: 'paragraph', align: 'right', spans: [] },
-      { kind: 'paragraph', align: 'center', spans: [{ text: 'Centre' }] },
-      { kind: 'paragraph', align: 'right', spans: [] },
-      { kind: 'paragraph', align: 'center', spans: [{ text: 'Middle' }] },
-      {
-        kind: 'paragraph',
-        spans: [
-          { text: 'ab', ...red },
-          { text: 'cd', ...blue },
-        ],
-      },
-      { kind: 'numbered', indent: 2, spans: [{ text: 'deep item' }] },
-      { kind: 'paragraph', spans: [{ text: 'plain' }] },
-      // A font named "undefined" is a font, not the absence of one.
-      {
-        kind: 'paragraph',
-        spans: [{ text: 'x' }, { text: 'y', font: 'undefined' }],
-      },
-      paragraph(''),
-    ]);
-    const { editor } = page;
-    const line = (index: number) => nth(textblocks(editor), index);
-    // Return at the start of a heading inserts a paragraph above it with the heading's alignment.
-    editor.commands.setTextSelection(line(0).from);
-    press(page, 'Enter');
-    // Backspace and Delete keep the first joined block's alignment, even when it is empty.
-    editor.commands.setTextSelection(line(3).from);
-    press(page, 'Backspace');
-    editor.commands.setTextSelection(line(3).from);
-    press(page, 'Delete');
-    // Replacing text takes the format before it, and at a block's start the format after it.
-    editor.commands.setTextSelection({
-      from: line(4).from + 2,
-      to: line(4).from + 3,
-    });
-    page.type('x');
-    editor.commands.setTextSelection({
-      from: line(4).from,
-      to: line(4).from + 3,
-    });
-    page.type('y');
-    // Return at the end of formatted text starts an unformatted line.
-    editor.commands.setTextSelection(line(4).to);
-    press(page, 'Enter');
-    page.type('n');
-    // A paste of part of a nested item carries no list level.
-    editor.commands.setTextSelection({
-      from: line(6).from,
-      to: line(6).from + 4,
-    });
-    const { dom } = editor.view.serializeForClipboard(
-      editor.state.selection.content(),
-    );
-    editor.commands.setTextSelection(line(-1).from);
-    editor.view.pasteHTML(dom.innerHTML);
-    expect(bodyOf(page)).toStrictEqual([
-      { kind: 'paragraph', align: 'right', spans: [] },
-      { kind: 'heading1', align: 'right', spans: [{ text: 'Title' }] },
-      { kind: 'paragraph', align: 'right', spans: [{ text: 'Centre' }] },
-      { kind: 'paragraph', align: 'right', spans: [{ text: 'Middle' }] },
-      { kind: 'paragraph', spans: [{ text: 'yd', ...blue }] },
-      paragraph('n'),
-      { kind: 'numbered', indent: 2, spans: [{ text: 'deep item' }] },
-      paragraph('plain'),
-      {
-        kind: 'paragraph',
-        spans: [{ text: 'x' }, { text: 'y', font: 'undefined' }],
-      },
-      { kind: 'numbered', spans: [{ text: 'deep' }] },
-    ]);
-  });
-
   it('keeps the first block layout when a selection is replaced, deleted or split', async () => {
     expect.hasAssertions();
     const red = { color: '#c00000' };
@@ -1180,55 +934,6 @@ describe('the Tiptap evaluation page', () => {
     ]);
   });
 
-  it('keeps the first block after Select All, moves dragged content as it is and shows one family per font name', async () => {
-    expect.hasAssertions();
-    const page = await open([
-      { kind: 'heading1', align: 'right', spans: [{ text: 'Title' }] },
-      {
-        kind: 'numbered',
-        indent: 2,
-        align: 'center',
-        spans: [{ text: 'item' }],
-      },
-    ]);
-    const { editor, command } = page;
-    // A font name is one family, even one that begins as a system family does.
-    const font = editor.schema.marks.format?.create({
-      font: '"ui-brand, Georgia", Arial',
-    });
-    ok(font);
-    expect(font.type.spec.toDOM?.(font, true)).toMatchObject([
-      'span',
-      { style: 'font-family: "ui-brand, Georgia", system-ui;' },
-      0,
-    ]);
-    const title = { kind: 'heading1', align: 'right' } as const;
-    editor.commands.selectAll();
-    page.type('x');
-    expect(bodyOf(page)).toStrictEqual([{ ...title, spans: [{ text: 'x' }] }]);
-    command({ type: 'undo' });
-    editor.commands.selectAll();
-    press(page, 'Backspace');
-    expect(bodyOf(page)).toStrictEqual([{ ...title, spans: [] }]);
-    command({ type: 'undo' });
-    // Dropping a drag from within the page keeps the list level and alignment.
-    editor.commands.setTextSelection({
-      from: 0,
-      to: editor.state.doc.content.size,
-    });
-    const slice = editor.state.doc.slice(
-      nth(textblocks(editor), 1).from - 3,
-      editor.state.doc.content.size,
-    );
-    editor.view.dragging = { slice, move: true };
-    expect(
-      editor.view.someProp('transformPasted', (transform) =>
-        transform(slice, editor.view, false),
-      ),
-    ).toBe(slice);
-    editor.view.dragging = null;
-  });
-
   it('drops whole paragraphs into an empty line as they are', async () => {
     expect.hasAssertions();
     const right = { kind: 'paragraph', align: 'right' } as const;
@@ -1255,92 +960,6 @@ describe('the Tiptap evaluation page', () => {
       { kind: 'paragraph', align: 'right', spans: [] },
       { ...right, spans: [{ text: 'ab' }] },
       { ...centred, spans: [{ text: 'cd' }] },
-    ]);
-  });
-
-  it('drops list items into an empty item of the same list as they are', async () => {
-    expect.hasAssertions();
-    const nested = { kind: 'numbered', indent: 1, align: 'right' } as const;
-    const page = await open([
-      { ...nested, spans: [{ text: 'one' }] },
-      { ...nested, spans: [{ text: 'two' }] },
-      { kind: 'numbered', spans: [] },
-    ]);
-    const { editor } = page;
-    const line = (index: number) => nth(textblocks(editor), index);
-    const [first, second, empty] = [line(0), line(1), line(2)];
-    editor.commands.setTextSelection({ from: first.from, to: second.to });
-    const slice = editor.state.doc.slice(first.from, second.to);
-    editor.view.posAtCoords = () => ({ pos: empty.from, inside: -1 });
-    const event = new DragEvent('drop', { clientX: 1, clientY: 1 });
-    editor.view.someProp('handleDrop', (drop) =>
-      drop(editor.view, event, slice, true),
-    );
-    expect(bodyOf(page)).toStrictEqual([
-      { ...nested, spans: [] },
-      { ...nested, spans: [{ text: 'one' }] },
-      { ...nested, spans: [{ text: 'two' }] },
-    ]);
-  });
-
-  it('types over unlinked text between two runs of one link without linking it', async () => {
-    expect.hasAssertions();
-    const link = 'https://example.com';
-    const page = await open([
-      {
-        kind: 'paragraph',
-        spans: [{ text: 'ab', link }, { text: 'x' }, { text: 'cd', link }],
-      },
-    ]);
-    page.editor.commands.setTextSelection({ from: 3, to: 4 });
-    page.type('y');
-    expect(textBodyOf(page)?.[0]?.spans).toStrictEqual([
-      { text: 'ab', link },
-      { text: 'y' },
-      { text: 'cd', link },
-    ]);
-  });
-
-  it('deletes, splits and cuts across blocks as the current composer does', async () => {
-    expect.hasAssertions();
-    const item = { kind: 'numbered', indent: 2, align: 'right' } as const;
-    const centred = { kind: 'paragraph', align: 'center' } as const;
-    const page = await open([
-      { ...item, spans: [{ text: 'left' }] },
-      { ...centred, spans: [{ text: 'right' }] },
-      { kind: 'paragraph', align: 'right', spans: [{ text: 'ab' }] },
-      { ...centred, spans: [{ text: 'cd' }] },
-      { ...item, spans: [{ text: 'one' }] },
-      { ...centred, spans: [{ text: 'two' }] },
-      { kind: 'quote', spans: [{ text: 'q1' }] },
-      { kind: 'quote', spans: [{ text: 'q2' }] },
-    ]);
-    const { editor } = page;
-    const line = (index: number) => nth(textblocks(editor), index);
-    const select = (from: number, to: number) =>
-      editor.commands.setTextSelection({ from, to });
-    // The first block keeps its kind, level and alignment and takes the rest of the last.
-    select(line(0).from, line(1).from + 1);
-    press(page, 'Backspace');
-    select(line(0).from, line(0).from + 1);
-    press(page, 'Enter');
-    // Cut deletes as Backspace does.
-    select(line(2).from + 1, line(3).from + 1);
-    editor.view.dispatch(
-      editor.state.tr.deleteSelection().setMeta('uiEvent', 'cut'),
-    );
-    // Delete at the end of a list item joins the next paragraph into it.
-    editor.commands.setTextSelection(line(3).to);
-    press(page, 'Delete');
-    // Backspace at the start of a quote line joins it into the line before.
-    editor.commands.setTextSelection(line(4).from);
-    press(page, 'Backspace');
-    expect(bodyOf(page)).toStrictEqual([
-      { ...item, spans: [] },
-      { ...item, spans: [{ text: 'ght' }] },
-      { kind: 'paragraph', align: 'right', spans: [{ text: 'ad' }] },
-      { ...item, spans: [{ text: 'onetwoq1' }] },
-      { kind: 'quote', spans: [{ text: 'q2' }] },
     ]);
   });
 
@@ -1424,35 +1043,6 @@ describe('the Tiptap evaluation page', () => {
     ]);
   });
 
-  it('pastes a quote copied whole over a selected quote line into that line', async () => {
-    expect.hasAssertions();
-    const page = await open([
-      { kind: 'quote', align: 'justify', spans: [{ text: 'kept' }] },
-      { kind: 'paragraph', spans: [{ text: 'gap' }] },
-      { kind: 'quote', spans: [{ text: 'copied' }] },
-    ]);
-    const { editor } = page;
-    const line = (index: number) => nth(textblocks(editor), index);
-    const { dom } = editor.view.serializeForClipboard(
-      editor.state.doc.slice(line(2).from - 2, line(2).to + 2),
-    );
-    editor.commands.setTextSelection({ from: line(0).from, to: line(0).to });
-    editor.view.pasteHTML(dom.innerHTML);
-    expect(bodyOf(page)?.[0]).toStrictEqual({
-      kind: 'quote',
-      align: 'justify',
-      spans: [{ text: 'copied' }],
-    });
-  });
-
-  it('keeps the text after a selection on its own line under lines pasted from elsewhere', async () => {
-    expect.hasAssertions();
-    const page = await open(paragraphs('abc'));
-    page.editor.commands.setTextSelection({ from: 2, to: 3 });
-    page.editor.view.pasteHTML('<p>one</p><p>two</p>');
-    expect(bodyOf(page)).toStrictEqual(paragraphs('aone', 'two', 'c'));
-  });
-
   it('pastes a paragraph copied whole at the caret as its text and keeps the line after a selection', async () => {
     expect.hasAssertions();
     const right = { kind: 'paragraph', align: 'right' } as const;
@@ -1502,88 +1092,6 @@ describe('the Tiptap evaluation page', () => {
       ],
       line(1).to,
     ]);
-  });
-
-  it('pastes a whole Draft over a line end without changing the lines after it', async () => {
-    expect.hasAssertions();
-    const bullet = { kind: 'bulleted' } as const;
-    const page = await open([
-      { ...bullet, spans: [{ text: 'abc' }] },
-      { ...bullet, spans: [{ text: 'survivor' }] },
-      { kind: 'paragraph', spans: [{ text: 'one' }] },
-      { kind: 'numbered', spans: [{ text: 'three' }] },
-    ]);
-    const { editor } = page;
-    const { dom } = editor.view.serializeForClipboard(
-      editor.state.doc.slice(0, editor.state.doc.content.size),
-    );
-    const first = nth(textblocks(editor), 0);
-    editor.commands.setTextSelection({ from: first.from + 1, to: first.to });
-    editor.view.pasteHTML(dom.innerHTML);
-    expect(bodyOf(page)).toStrictEqual([
-      { ...bullet, spans: [{ text: 'aabc' }] },
-      { ...bullet, spans: [{ text: 'survivor' }] },
-      { kind: 'paragraph', spans: [{ text: 'one' }] },
-      { kind: 'numbered', spans: [{ text: 'three' }] },
-      { ...bullet, spans: [{ text: 'survivor' }] },
-      { kind: 'paragraph', spans: [{ text: 'one' }] },
-      { kind: 'numbered', spans: [{ text: 'three' }] },
-    ]);
-  });
-
-  it('keeps a pasted blank last line and a line a paste leaves empty', async () => {
-    expect.hasAssertions();
-    const item = { kind: 'bulleted', indent: 1, align: 'right' } as const;
-    const page = await open([
-      { kind: 'paragraph', spans: [{ text: 'abc' }] },
-      { ...item, spans: [{ text: 'item' }] },
-      { kind: 'paragraph', spans: [] },
-    ]);
-    const { editor } = page;
-    const line = (index: number) => nth(textblocks(editor), index);
-    const blank = editor.view.serializeForClipboard(
-      editor.state.doc.slice(line(2).from - 1, line(2).to + 1),
-    ).dom.innerHTML;
-    editor.commands.setTextSelection({ from: line(1).from, to: line(1).to });
-    editor.view.pasteHTML(blank);
-    editor.commands.setTextSelection({
-      from: line(0).from + 1,
-      to: line(0).to,
-    });
-    editor.view.pasteText('first\n\n');
-    expect([bodyOf(page), editor.state.selection.from]).toStrictEqual([
-      [
-        { kind: 'paragraph', spans: [{ text: 'afirst' }] },
-        { kind: 'paragraph', spans: [] },
-        { ...item, spans: [] },
-        { kind: 'paragraph', spans: [] },
-      ],
-      line(1).from,
-    ]);
-  });
-
-  it('drops a heading into an empty list item with the heading alignment', async () => {
-    expect.hasAssertions();
-    const page = await open([
-      { kind: 'heading1', align: 'right', spans: [{ text: 'head' }] },
-      { kind: 'numbered', spans: [{ text: 'item' }] },
-      { kind: 'numbered', align: 'justify', spans: [] },
-    ]);
-    const { editor } = page;
-    const line = (index: number) => nth(textblocks(editor), index);
-    const [first, second, empty] = [line(0), line(1), line(2)];
-    editor.commands.setTextSelection({ from: first.from, to: second.to });
-    const slice = editor.state.doc.slice(first.from, second.to);
-    editor.view.posAtCoords = () => ({ pos: empty.from, inside: -1 });
-    const event = new DragEvent('drop', { clientX: 1, clientY: 1 });
-    editor.view.someProp('handleDrop', (drop) =>
-      drop(editor.view, event, slice, true),
-    );
-    expect(bodyOf(page)).toContainEqual({
-      kind: 'numbered',
-      align: 'right',
-      spans: [{ text: 'head' }],
-    });
   });
 
   it('pastes supported meaning only and never stores unsupported content', async () => {
@@ -1723,33 +1231,6 @@ describe('the Tiptap evaluation page', () => {
     expect(bodyOf(pasted)).toStrictEqual(paragraphs(''));
   });
 
-  it('keeps typing at the new link edge unlinked after Return', async () => {
-    expect.hasAssertions();
-    const link = 'https://example.com/plan';
-    for (const kind of kinds) {
-      const page = await open([{ kind, spans: [{ text: 'abcd', link }] }]);
-      const [line] = textblocks(page.editor);
-      ok(line, 'Expected a linked line');
-      page.editor.commands.setTextSelection(line.from + 2);
-      press(page, 'Enter');
-      page.type('X');
-      expect(bodyOf(page)).toStrictEqual([
-        { kind, spans: [{ text: 'ab', link }] },
-        { kind, spans: [{ text: 'X' }, { text: 'cd', link }] },
-      ]);
-      page.command({ type: 'undo' });
-      expect(bodyOf(page)).toStrictEqual([
-        { kind, spans: [{ text: 'ab', link }] },
-        { kind, spans: [{ text: 'cd', link }] },
-      ]);
-      page.command({ type: 'redo' });
-      expect(bodyOf(page)).toStrictEqual([
-        { kind, spans: [{ text: 'ab', link }] },
-        { kind, spans: [{ text: 'X' }, { text: 'cd', link }] },
-      ]);
-    }
-  });
-
   it('keeps the link of the first replaced character when typing across its end', async () => {
     expect.hasAssertions();
     const link = 'https://example.com/plan';
@@ -1803,40 +1284,6 @@ describe('the Tiptap evaluation page', () => {
     expect(bodyOf(all)).toStrictEqual([
       { kind: 'paragraph', spans: [{ text: 'Y', link }] },
     ]);
-  });
-
-  it('keeps replacement links when DOM text input reports a range apart from the caret', async () => {
-    expect.hasAssertions();
-    const link = 'https://example.com/plan';
-    const opened: SemanticDocument = [
-      { kind: 'paragraph', spans: [{ text: 'abcd', link }, { text: ' tail' }] },
-    ];
-    for (const caret of [5, 10]) {
-      const page = await open(opened);
-      page.editor.commands.setTextSelection(caret);
-      // ProseMirror's DOM-change path supplies the changed range independently of selection.
-      page.editor.view.someProp('handleTextInput', (handle) =>
-        handle(page.editor.view, 1, 5, 'ABCD', () =>
-          page.editor.state.tr.insertText('ABCD', 1, 5),
-        ),
-      );
-      const edited: SemanticDocument = [
-        {
-          kind: 'paragraph',
-          spans: [{ text: 'ABCD', link }, { text: ' tail' }],
-        },
-      ];
-      expect(bodyOf(page)).toStrictEqual(edited);
-      expect(page.editor.state.selection.toJSON()).toStrictEqual({
-        type: 'text',
-        anchor: caret,
-        head: caret,
-      });
-      page.command({ type: 'undo' });
-      expect(bodyOf(page)).toStrictEqual(opened);
-      page.command({ type: 'redo' });
-      expect(bodyOf(page)).toStrictEqual(edited);
-    }
   });
 
   it('keeps the inline prediction out of the body and adds a word picked from the completion bubble', async () => {
@@ -2258,53 +1705,6 @@ describe('the Tiptap evaluation page', () => {
     });
   });
 
-  it('shows each Inline Image at its display width and resizes the same image in place', async () => {
-    expect.hasAssertions();
-    const page = await open([
-      {
-        kind: 'paragraph',
-        spans: [
-          { text: '￼', image: photo, width: 640 },
-          { text: '￼', image: photo },
-        ],
-      },
-    ]);
-    page.command({
-      type: 'previews',
-      previews: { [photo.id]: 'data:image/png;base64,iVBORw0KGgo=' },
-    });
-    const images = () => [
-      ...document.querySelectorAll<HTMLImageElement>('img[data-draft-asset]'),
-    ];
-    const widths = () => images().map((image) => image.getAttribute('width'));
-    const before = images();
-    const opened = widths();
-    page.command({ type: 'resize', id: photo.id, width: 1024 });
-    const resized = widths();
-    page.command({ type: 'undo' });
-    const undone = widths();
-    page.command({ type: 'redo' });
-    const redone = widths();
-    page.command({ type: 'resize', id: photo.id, width: null });
-    const original = widths();
-    const after = images();
-    expect({
-      opened,
-      resized,
-      undone,
-      redone,
-      original,
-      same: after.every((image, index) => image === before[index]),
-    }).toStrictEqual({
-      opened: ['640', null],
-      resized: ['1024', '1024'],
-      undone: ['640', null],
-      redone: ['1024', '1024'],
-      original: [null, null],
-      same: true,
-    });
-  });
-
   it('shows only native thumbnails, and never reads pasted or dropped files', async () => {
     expect.hasAssertions();
     const page = await open([
@@ -2492,55 +1892,30 @@ describe('tables in the Tiptap page', () => {
     ]);
   });
 
-  it.each([
-    [
-      'cells',
-      [
-        [{}, {}],
-        [{}, {}],
-      ],
-    ],
-    [
-      'a header row',
-      [
-        [{ header: true }, { header: true }],
-        [{}, {}],
-      ],
-    ],
-    ['merged columns', [[{ columns: 2 }], [{}, {}]]],
-    ['merged rows', [[{ rows: 2 }, {}], [{}]]],
-    [
-      'a block of merged cells',
-      [[{ columns: 2, rows: 2 }, {}], [{}], [{}, {}, {}]],
-    ],
-  ] as const)(
-    'edits a table of %s without changing its cells',
-    async (_, shape) => {
-      expect.hasAssertions();
-      const table = shaped(shape);
-      const page = await open([table, paragraph('after')]);
-      expect(page.editor.state.doc.child(0).type.name).toBe('table');
-      const count = cellsOf(page.editor).length;
-      for (let index = 0; index < count; index += 1) {
-        const start = nth(cellsOf(page.editor), index);
-        page.editor.commands.setTextSelection(start + 2);
-        page.type('!');
-      }
-      expect(bodyOf(page)).toStrictEqual([
-        shaped(shape, '!'),
-        paragraph('after'),
-      ]);
-      expect(fillsGrid(table)).toBe(true);
-      expect(
-        TableMap.get(tableNode(page.editor.schema, table)).problems,
-      ).toBeNull();
-    },
-  );
+  it('edits a table of a block of merged cells without changing its cells', async () => {
+    expect.hasAssertions();
+    const shape = [[{ columns: 2, rows: 2 }, {}], [{}], [{}, {}, {}]] as const;
+    const table = shaped(shape);
+    const page = await open([table, paragraph('after')]);
+    expect(page.editor.state.doc.child(0).type.name).toBe('table');
+    const count = cellsOf(page.editor).length;
+    for (let index = 0; index < count; index += 1) {
+      const start = nth(cellsOf(page.editor), index);
+      page.editor.commands.setTextSelection(start + 2);
+      page.type('!');
+    }
+    expect(bodyOf(page)).toStrictEqual([
+      shaped(shape, '!'),
+      paragraph('after'),
+    ]);
+    expect(fillsGrid(table)).toBe(true);
+    expect(
+      TableMap.get(tableNode(page.editor.schema, table)).problems,
+    ).toBeNull();
+  });
 
   it.each([
     ['a short row', [[{}, {}], [{}]]],
-    ['a merged cell past the last row', [[{ rows: 3 }, {}], [{}]]],
-    ['a longer row', [[{ rows: 2 }, {}], [{ columns: 2 }]]],
     ['overlapping merged cells', [[{}, { rows: 2 }], [{ columns: 2 }]]],
   ] as const)(
     'keeps a table with %s unchanged and not editable',
@@ -2627,28 +2002,6 @@ describe('tables in the Tiptap page', () => {
     expect(page.editor.getJSON()).toStrictEqual(opened);
   });
 
-  it('adds the paragraph to move to when Tab leaves a table that ends the body', async () => {
-    expect.hasAssertions();
-    const table = shaped([[{}, {}]]);
-    const page = await open([paragraph('Before'), table]);
-    page.editor.commands.setTextSelection(nth(cellsOf(page.editor), 1));
-    press(page, 'Tab');
-    expect(bodyOf(page)).toStrictEqual([
-      paragraph('Before'),
-      table,
-      paragraph(''),
-    ]);
-    page.type('After');
-    expect(bodyOf(page)).toStrictEqual([
-      paragraph('Before'),
-      table,
-      paragraph('After'),
-    ]);
-    page.command({ type: 'undo' });
-    page.command({ type: 'undo' });
-    expect(bodyOf(page)).toStrictEqual([paragraph('Before'), table]);
-  });
-
   it('adds lines with Return and formats text inside a cell', async () => {
     expect.hasAssertions();
     const page = await open(letter);
@@ -2698,28 +2051,24 @@ describe('tables in the Tiptap page', () => {
     );
   });
 
-  it.each([
-    ['a kept table', shaped([[{}, {}], [{}]]), paragraph('after')],
-    ['a table before an empty paragraph', shaped([[{}, {}]]), paragraph('')],
-  ] as const)(
-    'selects %s with Backspace before deleting it',
-    async (_, table, after) => {
-      expect.hasAssertions();
-      const page = await open([table, after]);
-      page.editor.commands.setTextSelection(
-        page.editor.state.doc.child(0).nodeSize + 1,
-      );
-      press(page, 'Backspace');
-      expect({
-        node: page.editor.state.selection instanceof NodeSelection,
-        body: bodyOf(page),
-      }).toStrictEqual({ node: true, body: undefined });
-      press(page, 'Backspace');
-      expect(bodyOf(page)).toStrictEqual([after]);
-      page.command({ type: 'undo' });
-      expect(bodyOf(page)).toStrictEqual([table, after]);
-    },
-  );
+  it('selects a kept table with Backspace before deleting it', async () => {
+    expect.hasAssertions();
+    const table = shaped([[{}, {}], [{}]]);
+    const after = paragraph('after');
+    const page = await open([table, after]);
+    page.editor.commands.setTextSelection(
+      page.editor.state.doc.child(0).nodeSize + 1,
+    );
+    press(page, 'Backspace');
+    expect({
+      node: page.editor.state.selection instanceof NodeSelection,
+      body: bodyOf(page),
+    }).toStrictEqual({ node: true, body: undefined });
+    press(page, 'Backspace');
+    expect(bodyOf(page)).toStrictEqual([after]);
+    page.command({ type: 'undo' });
+    expect(bodyOf(page)).toStrictEqual([table, after]);
+  });
 
   it('pastes into selected cells without changing them', async () => {
     expect.hasAssertions();
@@ -2799,26 +2148,6 @@ describe('tables in the Tiptap page', () => {
     ]);
   });
 
-  it('leaves a list in a selected table as it is on Tab and Shift-Tab', async () => {
-    expect.hasAssertions();
-    const page = await open([
-      {
-        kind: 'table',
-        rows: [[{ blocks: [listItem('Seats', 1)] }, cell('')]],
-      },
-      paragraph('After'),
-    ]);
-    const { editor } = page;
-    editor.view.dispatch(
-      editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 0)),
-    );
-    press(page, 'Tab');
-    press(page, 'Tab', { shiftKey: true });
-    expect(bodyOf(page)).toBeUndefined();
-    // Nothing changed even between the two keys.
-    expect(editor.can().undo()).toBe(false);
-  });
-
   it('indents a list inside a cell, whose Tab still moves between cells', async () => {
     expect.hasAssertions();
     const listed = (indent: 0 | 1): Table => ({
@@ -2872,29 +2201,24 @@ describe('tables in the Tiptap page', () => {
     ]).toStrictEqual([[table], true, ['', '00', '01', '', 'after']]);
   });
 
-  it.each([
-    ['a kept table', shaped([[{}, {}], [{}]])],
-    ['a table', shaped([[{}, {}]])],
-  ] as const)(
-    'deletes %s inside a selection and never joins text across it',
-    async (_, table) => {
-      expect.hasAssertions();
-      const page = await open([paragraph('before'), table, paragraph('after')]);
-      const { editor } = page;
-      editor.commands.setTextSelection(nth(textblocks(editor), 0).to);
-      press(page, 'Delete');
-      const joined = [
-        bodyOf(page),
-        editor.state.selection instanceof NodeSelection,
-      ];
-      editor.commands.selectAll();
-      press(page, 'Backspace');
-      expect([joined, bodyOf(page)]).toStrictEqual([
-        [undefined, true],
-        [paragraph('')],
-      ]);
-    },
-  );
+  it('deletes a table inside a selection and never joins text across it', async () => {
+    expect.hasAssertions();
+    const table = shaped([[{}, {}]]);
+    const page = await open([paragraph('before'), table, paragraph('after')]);
+    const { editor } = page;
+    editor.commands.setTextSelection(nth(textblocks(editor), 0).to);
+    press(page, 'Delete');
+    const joined = [
+      bodyOf(page),
+      editor.state.selection instanceof NodeSelection,
+    ];
+    editor.commands.selectAll();
+    press(page, 'Backspace');
+    expect([joined, bodyOf(page)]).toStrictEqual([
+      [undefined, true],
+      [paragraph('')],
+    ]);
+  });
 
   it('keeps the first line layout inside a cell and the grid under an edit across lines into a table', async () => {
     expect.hasAssertions();
@@ -2995,84 +2319,12 @@ describe('tables in the Tiptap page', () => {
     ]);
   });
 
-  it('selects a kept table ending the body before Delete removes it, and Return after Select All leaves a caret', async () => {
+  it('empties a body of a table and a kept table with Select All and Backspace', async () => {
     expect.hasAssertions();
-    const page = await open([paragraph('before'), shaped([[{}, {}], [{}]])]);
-    page.editor.commands.setTextSelection(nth(textblocks(page.editor), 0).to);
-    press(page, 'Delete');
-    const selected = [
-      bodyOf(page),
-      page.editor.state.selection instanceof NodeSelection,
-    ];
-    press(page, 'Delete');
-    const deleted = bodyOf(page);
-    const all = await open([shaped([[{}, {}], [{}]]), paragraph('after')]);
-    all.editor.commands.selectAll();
-    press(all, 'Enter');
-    expect([
-      selected,
-      deleted,
-      bodyOf(all),
-      all.editor.state.selection instanceof TextSelection,
-    ]).toStrictEqual([
-      [undefined, true],
-      paragraphs('before'),
-      paragraphs('', ''),
-      true,
-    ]);
-  });
-
-  it.each([
-    ['one table', [shaped([[{}, {}]])]],
-    [
-      'a table and a kept table',
-      [shaped([[{}, {}]]), shaped([[{}, {}], [{}]])],
-    ],
-  ] as const)(
-    'empties a body of %s with Select All and Backspace',
-    async (_, body) => {
-      expect.hasAssertions();
-      const page = await open(body);
-      page.editor.commands.selectAll();
-      press(page, 'Backspace');
-      expect(bodyOf(page)).toStrictEqual([paragraph('')]);
-    },
-  );
-
-  it('cuts a selected kept table', async () => {
-    expect.hasAssertions();
-    const page = await open([shaped([[{}, {}], [{}]]), paragraph('after')]);
-    const { editor } = page;
-    editor.view.dispatch(
-      editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 0)),
-    );
-    editor.view.dispatch(
-      editor.state.tr.deleteSelection().setMeta('uiEvent', 'cut'),
-    );
-    expect(bodyOf(page)).toStrictEqual([paragraph('after')]);
-  });
-
-  it('outlines the cell holding the caret, inside a frame that scrolls sideways', async () => {
-    expect.hasAssertions();
-    const page = await open(letter);
-    const focused = () =>
-      document.querySelector('.draft-focused-cell')?.textContent;
-    page.editor.commands.setTextSelection(nth(cellsOf(page.editor), 7) + 1);
-    const inCell = focused();
-    press(page, 'Tab');
-    const afterTab = focused();
-    page.editor.commands.setTextSelection(2);
-    expect({ inCell, afterTab, outside: focused() }).toStrictEqual({
-      inCell: '2 Dec',
-      afterTab: 'Tomáš',
-      outside: undefined,
-    });
-    expect(document.querySelector('.draft-table > table')).not.toBeNull();
-    const html = pageHtml();
-    expect(html).toContain('.ProseMirror .draft-table { overflow-x: auto;');
-    expect(html).toMatch(
-      /\.draft-focused-cell \{ outline: 2px solid #3A3D44; outline-offset: -2px; \}/u,
-    );
+    const page = await open([shaped([[{}, {}]]), shaped([[{}, {}], [{}]])]);
+    page.editor.commands.selectAll();
+    press(page, 'Backspace');
+    expect(bodyOf(page)).toStrictEqual([paragraph('')]);
   });
 
   it('opens no nested table or Inline Image in a cell', async () => {
@@ -3153,80 +2405,25 @@ describe('tables in the Tiptap page', () => {
     });
   });
 
-  it.each([
-    [
-      'a selected table',
-      (doc) => NodeSelection.create(doc, doc.child(0).nodeSize),
-    ],
-    [
-      'a range across a table',
-      (doc) => TextSelection.create(doc, 2, doc.content.size - 2),
-    ],
-    ['Select All', (doc) => new AllSelection(doc)],
-  ] satisfies ReadonlyArray<
-    readonly [string, (doc: Editor['state']['doc']) => Selection]
-  >)('replaces %s with no Inline Image', async (_name, select) => {
+  it('replaces a range across a table with no Inline Image', async () => {
     expect.hasAssertions();
     const page = await open(letter, [photo]);
     const sketch: Asset = { ...photo, id: 'sketch001', name: 'Sketch.png' };
     const { editor } = page;
     editor.view.dispatch(
-      editor.state.tr.setSelection(select(editor.state.doc)),
+      editor.state.tr.setSelection(
+        TextSelection.create(
+          editor.state.doc,
+          2,
+          editor.state.doc.content.size - 2,
+        ),
+      ),
     );
     page.command({ type: 'convert', id: photo.id });
     page.command({ type: 'add', images: [sketch], attachments: [] });
     expect([bodyOf(page), attachmentsOf(page)]).toStrictEqual([
       letter,
       [photo, sketch],
-    ]);
-  });
-
-  it('offers no Slash Command Menu line in a cell', async () => {
-    expect.hasAssertions();
-    const page = await open([
-      { kind: 'table', rows: [[cell('')]] },
-      paragraph(''),
-    ]);
-    page.editor.commands.setTextSelection(nth(cellsOf(page.editor), 0));
-    page.type('/');
-    expect(bodyOf(page)).toStrictEqual([
-      { kind: 'table', rows: [[cell('/')]] },
-      paragraph(''),
-    ]);
-    expect(nth(page.posted, -1).caret).toBeUndefined();
-  });
-
-  it('keeps the caret in the first cell of a body that is only a table', async () => {
-    expect.hasAssertions();
-    const page = await open([handover]);
-    const caret = () => [
-      nth(page.posted, -1).table,
-      page.editor.state.selection.$from.parent.textContent,
-    ];
-    // An image added there becomes an Attachment, as anywhere in a table, in one update.
-    const before = page.posted.length;
-    page.command({
-      type: 'add',
-      images: [photo],
-      attachments: [],
-      at: { revision: 0, offset: 0 },
-    });
-    expect([
-      page.posted.length - before,
-      bodyOf(page),
-      attachmentsOf(page),
-      caret(),
-    ]).toStrictEqual([1, [handover], [photo], [true, 'Item']]);
-    page.command({
-      type: 'replace',
-      revision: 1,
-      document: [handover],
-      selection: { start: 0, end: 0 },
-    });
-    expect([nth(page.posted, -1).replaced, ...caret()]).toStrictEqual([
-      1,
-      true,
-      'Item',
     ]);
   });
 

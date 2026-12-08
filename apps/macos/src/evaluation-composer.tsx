@@ -132,6 +132,7 @@ import {
   useComposerNavigation,
   useDraftStore,
   useDrafts,
+  useLeaveGuard,
   useOutbox,
 } from './mailbox.tsx';
 import { AssistanceContext } from './message-summary.tsx';
@@ -1140,21 +1141,19 @@ function EvaluationEditor({
   const navigation = useComposerNavigation();
   // Command-W, the window's close button and Quit ask the same question before closing.
   useCloseGuard(() => navigation.leave());
-  useLayoutEffect(() =>
-    navigation.register(async () => {
-      if (await close()) {
-        return true;
-      }
-      // Only an open question can still answer; a refused Close leaves at once.
-      if (!asked.current || busy.current || !mounted.current) {
-        return false;
-      }
-      // oxlint-disable-next-line promise/avoid-new -- Navigation waits for Save, Delete or dismissal.
-      return new Promise<boolean>((resolve) => {
-        leaving.current = resolve;
-      });
-    }),
-  );
+  useLeaveGuard(async () => {
+    if (await close()) {
+      return true;
+    }
+    // Only an open question can still answer; a refused Close leaves at once.
+    if (!asked.current || busy.current || !mounted.current) {
+      return false;
+    }
+    // oxlint-disable-next-line promise/avoid-new -- Navigation waits for Save, Delete or dismissal.
+    return new Promise<boolean>((resolve) => {
+      leaving.current = resolve;
+    });
+  });
   useEffect(() => {
     if (open !== 'save' && !busy.current) {
       answerLeave(false);

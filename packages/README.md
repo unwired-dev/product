@@ -33,6 +33,10 @@ repository sources, including packages, apps and root tooling. It runs in CI thr
   points and their own `test/` fixtures, never package internals, including their
   own package's internals. Nothing outside tests imports from a `test/` folder.
 - **No cycles.** No dependency cycles anywhere.
+- **Declared layering.** A package imports only the workspace packages its
+  `package.json` declares in `dependencies`, `devDependencies` or
+  `peerDependencies`. A leaf package such as `contracts` or `localization`
+  declares none and depends on none.
 
 Violations that predate the check are recorded in
 [`.dependency-cruiser-known-violations.json`](../.dependency-cruiser-known-violations.json)

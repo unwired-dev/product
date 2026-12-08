@@ -4,7 +4,10 @@ import type { BrowsableMailbox } from './mailbox-views.ts';
 import type { Pins } from './pins.ts';
 import type { ThreadMail } from './thread-mail.ts';
 
+import { allMail, labelsOf } from './gmail-actions.ts';
+import { inboxFolder } from './imap-model.ts';
 import { newestFirst } from './mailbox-views.ts';
+import { labeledFolder } from './microsoft-graph.ts';
 import { pinnedThread } from './pins.ts';
 
 type Mail = ThreadMail<GmailMessage | ImapMessage>;
@@ -19,7 +22,43 @@ interface Followed {
   // A Pin or store change arrived during a read, which is read again rather than shown.
   again: boolean;
   answer: Mail | undefined;
+  // Each pinned Thread with no saved mail asked of the provider: `asking` while it is read,
+  // `answered` until the saved mail is read again after, then `asked`; or the synchronization a
+  // read that failed followed, which is asked again after a newer one.
+  provider: Map<string, Asked>;
 }
+type Asked =
+  | 'asking'
+  | 'answered'
+  | 'asked'
+  | Readonly<{ failedAfter: string | undefined }>;
+const underWay = (asked: Asked | undefined) =>
+  asked === 'asking' || asked === 'answered';
+// Whether a pinned Thread is asked of its provider: never yet, or after a failed read once the
+// mailbox synchronized again.
+const askable = (asked: Asked | undefined, synchronized: string | undefined) =>
+  asked === undefined ||
+  (!underWay(asked) && asked !== 'asked' && asked.failedAfter !== synchronized);
+
+// The folder or view a pinned message is listed in, whose actions it has: an IMAP message's folder,
+// a Microsoft message's folder, which its one label other than Unread or a category names; for Gmail, Spam, Trash or the Inbox by
+// its labels, and All Mail otherwise.
+const folderOf = (
+  mailbox: BrowsableMailbox,
+  message: GmailMessage | ImapMessage,
+) => {
+  if ('folder' in message) {
+    return message.folder;
+  }
+  const labels = labelsOf(message);
+  if (mailbox.provider === 'microsoft-graph') {
+    return labeledFolder(labels) ?? inboxFolder;
+  }
+  return (
+    ['SPAM', 'TRASH', inboxFolder].find((label) => labels.includes(label)) ??
+    allMail
+  );
+};
 
 // What `read` resolves, or `fallback` when it rejects.
 const settled = async <A>(read: () => Promise<A>, fallback: A) => {
@@ -76,6 +115,9 @@ export function createPinsMailbox<
       return;
     }
     each.reading = true;
+    const answered = [...each.provider].flatMap(([thread, asked]) =>
+      asked === 'answered' ? [thread] : [],
+    );
     const answer = await settled<Mail | undefined>(
       () => inbox.savedThreadMail(threads),
       failed,
@@ -94,11 +136,69 @@ export function createPinsMailbox<
       answer: answer ?? none,
       threads: threads.join('\n'),
     });
+    for (const thread of answered) {
+      each.provider.set(thread, 'asked');
+    }
     publish();
+    void ask(id, each);
   };
-  // Whether the answer `each` shows is for Threads no longer pinned, or none yet.
+  // The next pinned Thread with no saved mail to ask its provider for, with the synchronization the
+  // mailbox last completed; none when no provider read serves the mailbox.
+  const unread = (
+    id: string,
+    { inbox, answer, provider }: Readonly<Followed>,
+  ) => {
+    if (!('readPinnedThread' in inbox) || answer?.kind !== 'read') {
+      return undefined;
+    }
+    const state = inbox.getSnapshot();
+    const synchronized =
+      state.kind === 'ready' ? state.synchronizedAt : undefined;
+    const saved = new Set(answer.messages.map(pinnedThread));
+    const thread = threadsOf(id).find(
+      (pinnedOne) =>
+        !saved.has(pinnedOne) && askable(provider.get(pinnedOne), synchronized),
+    );
+    return thread === undefined ? undefined : { thread, synchronized };
+  };
+  // Asks the provider of a Gmail or Microsoft mailbox for its pinned Threads with no saved mail, one
+  // at a time, each once; the saved mail read again after each answer lists what it holds.
+  async function ask(id: string, each: Readonly<Followed>) {
+    const { inbox } = each;
+    const next = unread(id, each);
+    // No provider is asked for Pins about to change, nor while it answers another read.
+    if (
+      next === undefined ||
+      !('readPinnedThread' in inbox) ||
+      pinsAnswered !== pinsRead ||
+      [...each.provider.values()].some(underWay)
+    ) {
+      return;
+    }
+    const { thread, synchronized } = next;
+    each.provider.set(thread, 'asking');
+    publish();
+    const result = await settled(
+      () => inbox.readPinnedThread(thread),
+      'failed',
+    );
+    if (followed.get(id) !== each) {
+      return;
+    }
+    each.provider.set(
+      thread,
+      result === 'read' ? 'answered' : { failedAfter: synchronized },
+    );
+    publish();
+    void read(id);
+  }
+  // Whether the answer `each` shows is for Threads no longer pinned, or none yet, or a pinned
+  // Thread's provider read has not been listed yet or is still to start.
   const stale = (id: string, each: Readonly<Followed>) =>
-    each.answer === undefined || each.threads !== threadsOf(id).join('\n');
+    each.answer === undefined ||
+    each.threads !== threadsOf(id).join('\n') ||
+    threadsOf(id).some((thread) => underWay(each.provider.get(thread))) ||
+    unread(id, each) !== undefined;
   const readPins = async () => {
     if (disposed) {
       return;
@@ -149,7 +249,11 @@ export function createPinsMailbox<
           return answer?.kind === 'read'
             ? answer.messages
                 .filter((message) => threads.has(pinnedThread(message)))
-                .map((message) => ({ mailbox, message }))
+                .map((message) => ({
+                  mailbox,
+                  message,
+                  folder: folderOf(mailbox, message),
+                }))
             : [];
         }),
       ),
@@ -172,9 +276,11 @@ export function createPinsMailbox<
   };
 
   return {
-    listed: () => {
+    // The list, which has not listed mailboxes `current` gives that it does not follow yet, as a
+    // render before its `update` does.
+    listed: (current: readonly M[] | undefined = mailboxes) => {
       last ??= list();
-      return last;
+      return current === mailboxes ? last : { ...last, unlisted: true };
     },
     // Follows `next`, the window's mailboxes now. A mailbox whose store changed is read again.
     update: (next: readonly M[]) => {
@@ -205,6 +311,7 @@ export function createPinsMailbox<
             reading: false,
             again: false,
             answer: undefined,
+            provider: new Map(),
           });
           added = true;
         }

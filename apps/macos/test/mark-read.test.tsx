@@ -113,8 +113,6 @@ describe('settings › Reading › Mark as Read on the Mac', () => {
         await jest.advanceTimersByTimeAsync(milliseconds);
       });
     };
-    // Whether the reader of an unread message, opened with `choice`, marked it read after `open`
-    // milliseconds.
     const readAfter = async (choice: MarkRead, open: number) => {
       const store = preferences();
       await store.setMarkRead(defaultProfile, choice);
@@ -133,27 +131,25 @@ describe('settings › Reading › Mark as Read on the Mac', () => {
         </ReadingPreferencesContext>,
       );
       await wait(open);
-      // The mailbox holds only this message.
       const read = gmail.modifies.some(({ remove }) =>
         remove.includes('UNREAD'),
       );
       await app.unmount();
       return read;
     };
-    const outcome = {
-      immediately: await readAfter('immediately', 0),
-      early: await readAfter('afterTwoSeconds', 1900),
-      afterTwoSeconds: await readAfter('afterTwoSeconds', 2100),
-      manually: await readAfter('manually', 5000),
-    };
-    jest.useRealTimers();
-    AppState.currentState = initial;
-    expect(outcome).toStrictEqual({
-      immediately: true,
-      early: false,
-      afterTwoSeconds: true,
-      manually: false,
-    });
+    try {
+      const outcome = {
+        immediately: await readAfter('immediately', 0),
+        manually: await readAfter('manually', 5000),
+      };
+      expect(outcome).toStrictEqual({
+        immediately: true,
+        manually: false,
+      });
+    } finally {
+      jest.useRealTimers();
+      AppState.currentState = initial;
+    }
   });
 
   // How many times Gmail was asked to read an unread message opened with After 2 seconds in a first

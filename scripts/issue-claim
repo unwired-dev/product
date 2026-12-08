@@ -45,18 +45,32 @@ read_issue() {
   gh api "repos/$repo/issues/$issue" --jq '[.state, ((.parent_issue_url // "") | capture("repos/(?<r>[^/]+/[^/]+)/issues/(?<n>[0-9]+)$") // {} | if .r then "\(.r)#\(.n)" else "" end), any(.labels[]; .name == "in progress") | tostring] | join("|")'
 }
 
-# Prints every comment body of owner/repo#number, in order.
+# Prints the comments of owner/repo#number as one JSON array of {id, created_at, body}, in order.
 comments() {
-  gh api "repos/${1%#*}/issues/${1##*#}/comments" --paginate --slurp | jq -r '.[][].body'
+  gh api "repos/${1%#*}/issues/${1##*#}/comments" --paginate --slurp | jq -c '[.[][] | {id, created_at, body}]'
 }
 
-# Prints the owners of claims that have no matching release, one JSON object per
-# line, in the order they claimed.
+bodies() {
+  jq -r '.[].body' <<<"$1"
+}
+
+# A jq function over comments: the active claims, one {owner, ids, at} per
+# owner in the order they claimed, where ids are the owner's claim comments with
+# no matching release or retirement and at is the newest one's date. A release
+# cancels its owner's claim comments; a retirement only the comment it names, so
+# a claim its owner posts later stays.
+claims='def claims: reduce (.[] | . as $c | .body
+    | capture("<!-- issue-(?<kind>claim|release|retire) (?<arg>\\{.*?\\}) -->"; "g") | .id = $c.id | .at = $c.created_at) as $m
+  ([]; if $m.kind == "claim" then . + [{owner: $m.arg, id: $m.id, at: $m.at}]
+    elif $m.kind == "release" then map(select(.owner != $m.arg))
+    else (($m.arg | fromjson? | .comment?) // null) as $retired | map(select(.id != $retired)) end)
+  | reduce .[] as $c ([]; if any(.[]; .owner == $c.owner)
+    then map(if .owner == $c.owner then .ids += [$c.id] | .at = $c.at else . end)
+    else . + [{owner: $c.owner, ids: [$c.id], at: $c.at}] end);'
+
+# Prints the owners of active claims, one JSON object per line, in the order they claimed.
 active_claims() {
-  jq -Rrs '
-    [capture("<!-- issue-(?<kind>claim|release) (?<owner>\\{.*?\\}) -->"; "g")]
-    | reduce .[] as $m ([]; if $m.kind == "release" then . - [$m.owner] elif index([$m.owner]) then . else . + [$m.owner] end)
-    | .[]' <<<"$1"
+  jq -r "$claims claims[].owner" <<<"$1"
 }
 
 # Posts a comment ending in marker $3 unless it already appears after the last
@@ -64,7 +78,8 @@ active_claims() {
 post_once() {
   local existing
   existing=$(comments "$1")
-  awk -v m="$3" -v o="$4" 'index($0, m) {last = "m"} index($0, o) {last = "o"} END {exit last != "m"}' <<<"$existing" &&
+  existing=$(bodies "$existing")
+  awk -v m="$3" -v o="$4" 'index($0, m) {last = "m"} o != "" && index($0, o) {last = "o"} END {exit last != "m"}' <<<"$existing" &&
     return 0
   gh issue comment "${1##*#}" --repo "${1%#*}" --body "$2
 
@@ -76,10 +91,10 @@ $3" >/dev/null
 before=$(comments "$repo#$issue")
 state=$(read_issue)
 IFS='|' read -r issue_state parent labelled <<<"$state"
-claims=$(active_claims "$before")
 mine=false
-grep -qxF "$owner" <<<"$claims" && mine=true
-others=$(grep -vxF "$owner" <<<"$claims" || true)
+grep -qxF "$owner" <<<"$(active_claims "$before")" && mine=true
+# The other active claims' newest dates and comment ids.
+others=$(jq -r --arg owner "$owner" "$claims"' claims[] | select(.owner != $owner) | "\(.at) \(.ids | join(" "))"' <<<"$before")
 
 case $command in
   claim)
@@ -92,16 +107,18 @@ case $command in
     # adding its label, which takes seconds.
     retired=false
     if [[ $mode == takeover || ( $mode != parallel && $mine == false ) ]]; then
-      [[ $mode == takeover || -z $others ]] || times=$(gh api "repos/$repo/issues/$issue/comments" --paginate --slurp)
-      while IFS= read -r previous; do
-        [[ -n $previous ]] || continue
+      # A retirement names each claim comment this claim inspected, so a claim
+      # its owner posts after that read stays active.
+      while read -r at ids; do
+        [[ -n $at ]] || continue
         if [[ $mode != takeover ]]; then
-          stale=$(jq -r --arg m "<!-- issue-claim $previous -->" \
-            '[.[][] | select(.body | contains($m)) | .created_at | fromdateiso8601] | max | . != null and . < now - 600' <<<"$times")
-          [[ $stale == true ]] || fail "#$issue is being claimed concurrently by other work"
+          [[ $(jq -n --arg at "$at" '$at | fromdateiso8601 < now - 600') == true ]] ||
+            fail "#$issue is being claimed concurrently by other work"
           retired=true
         fi
-        post_once "$repo#$issue" "Claim taken over by branch \`$branch\`." "<!-- issue-release $previous -->" "<!-- issue-claim $previous -->"
+        for id in $ids; do
+          post_once "$repo#$issue" "Claim taken over by branch \`$branch\`." "<!-- issue-retire {\"comment\":$id} -->" ""
+        done
       done <<<"$others"
       # A label added since the first read is a concurrent claim, such as a
       # retired owner retrying. Restoring its marker could race further claims,
@@ -110,7 +127,9 @@ case $command in
         fail "#$issue is being claimed concurrently by other work"
     fi
     # The marker goes first, so a rerun after a partial claim recognizes it as ours.
-    post_once "$repo#$issue" "Claimed on branch \`$branch\` in worktree \`$worktree\`." "<!-- issue-claim $owner -->" "<!-- issue-release $owner -->"
+    [[ $mine == true ]] || gh issue comment "$issue" --repo "$repo" --body "Claimed on branch \`$branch\` in worktree \`$worktree\`.
+
+<!-- issue-claim $owner -->" >/dev/null
     # Of concurrent claims the first posted wins: unless parallel, a claim that
     # is not the earliest active one withdraws, before adding the label and
     # again at the final readback.
@@ -140,8 +159,9 @@ case $command in
       *) echo "issue-claim: --outcome must be merged, closed, abandoned, handed-back or blocked" >&2; exit 2 ;;
     esac
     released="<!-- issue-release $owner -->"
-    # A rerun after a partial release finds its own release marker instead of a claim.
-    [[ $mine == true ]] || grep -qF "$released" <<<"$before" ||
+    # A rerun after a partial release, or a release of a retired claim, finds
+    # its own claim marker no longer active.
+    [[ $mine == true ]] || grep -qF "<!-- issue-claim $owner -->" <<<"$(bodies "$before")" ||
       fail "no claim on #$issue for this branch and worktree"
     post_once "$repo#$issue" "Claim released ($outcome) on branch \`$branch\`." "$released" "<!-- issue-claim $owner -->"
     # A parallel implementation keeps the label while another claim remains.

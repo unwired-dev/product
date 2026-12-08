@@ -10,6 +10,7 @@ import * as Clock from 'effect/Clock';
 import * as Config from 'effect/Config';
 import * as DateTime from 'effect/DateTime';
 import * as Effect from 'effect/Effect';
+import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 import {
   createLocalJWKSet,
@@ -90,6 +91,8 @@ const gmailPushVerificationBatchSize = 10;
 const gmailActiveRouteInspectionLimit = 100;
 const gmailConnectionLimitPerTrustedDevice = 20;
 const gmailLegacyRouteFallbackLimit = 100;
+// One push wakes at most this many routes, and reads no more of a digest's.
+const gmailRecipientLimit = 100;
 const gmailLegacySignalMigrationLimit = 100;
 const microsoftGraphConnectionLimitPerTrustedDevice = 20;
 const microsoftGraphWakeupClaimLeaseMs = 5 * 60 * 1000;
@@ -100,9 +103,11 @@ const googleJWKSetUrl = 'https://www.googleapis.com/oauth2/v3/certs';
 const googleSigningKeyFallbackLifetimeMs = 5 * 60 * 1000;
 const googleSigningKeyMaximumLifetimeMs = 24 * 60 * 60 * 1000;
 const googleSigningKeyFetchTimeoutMs = 10 * 1000;
+const googleSigningKeyRefreshCooldownMs = 60 * 1000;
 
 type CachedGoogleSigningKeys = Readonly<{
   expiresAt: number;
+  fetchedAt: number;
   keys: ReadonlyMap<string, JWK>;
 }>;
 
@@ -119,6 +124,13 @@ const decodeGoogleIdentityTokenClaims = Schema.decodeUnknownOption(
     email: Schema.NonEmptyString,
     email_verified: Schema.Literals([true, 'true']),
     sub: Schema.NonEmptyString,
+  }),
+);
+
+const decodeGmailPushTokenClaims = Schema.decodeUnknownOption(
+  Schema.Struct({
+    email: Schema.NonEmptyString,
+    email_verified: Schema.Literals([true, 'true']),
   }),
 );
 
@@ -248,26 +260,26 @@ const fetchGoogleSigningKeys = Effect.gen(function* () {
   const keys = yield* googleSigningKeys(body);
   const refreshed: CachedGoogleSigningKeys = {
     expiresAt: fetchedAt + googleSigningKeyLifetimeMs(response),
+    fetchedAt,
     keys,
   };
   return refreshed;
 });
 
-function cachedGoogleSigningKey(keyId: string, now: number): JWK | undefined {
-  const cached = cachedGoogleSigningKeys;
-  return cached === null || cached.expiresAt <= now
-    ? undefined
-    : cached.keys.get(keyId);
-}
-
-// Signing keys are cached for the isolate until Google's cache lifetime ends.
+// Signing keys are cached for the isolate until Google's cache lifetime ends. An
+// unknown key id refreshes them at most once a minute, so the public Gmail push
+// endpoint cannot make every forged token fetch Google's keys.
 const googleSigningKey = Effect.fnUntraced(function* (keyId: string) {
-  const cachedKey = cachedGoogleSigningKey(
-    keyId,
-    yield* Clock.currentTimeMillis,
-  );
-  if (cachedKey !== undefined) {
-    return cachedKey;
+  const now = yield* Clock.currentTimeMillis;
+  const cached = cachedGoogleSigningKeys;
+  if (cached !== null && cached.expiresAt > now) {
+    const cachedKey = cached.keys.get(keyId);
+    if (cachedKey !== undefined) {
+      return cachedKey;
+    }
+    if (now - cached.fetchedAt < googleSigningKeyRefreshCooldownMs) {
+      return yield* proofRejected();
+    }
   }
   const refreshed = yield* fetchGoogleSigningKeys;
   cachedGoogleSigningKeys = refreshed;
@@ -276,6 +288,37 @@ const googleSigningKey = Effect.fnUntraced(function* (keyId: string) {
     return yield* proofRejected();
   }
   return key;
+});
+
+// Checks the token's Google signature, issuer, audience and expiry.
+const verifiedGoogleTokenPayload = Effect.fnUntraced(function* (
+  token: string,
+  audience: string,
+) {
+  const { kid: keyId } = yield* Effect.try({
+    try: () => decodeProtectedHeader(token),
+    catch: proofRejected,
+  });
+  if (keyId === undefined) {
+    return yield* proofRejected();
+  }
+  const signingKey = yield* googleSigningKey(keyId);
+  const now = yield* DateTime.now;
+  const { payload } = yield* Effect.tryPromise({
+    try: async () =>
+      jwtVerify(token, createLocalJWKSet({ keys: [signingKey] }), {
+        algorithms: ['RS256'],
+        audience,
+        currentDate: DateTime.toDate(now),
+        issuer: ['accounts.google.com', 'https://accounts.google.com'],
+        requiredClaims: ['exp'],
+      }),
+    catch: (cause) =>
+      cause instanceof errors.JOSEError
+        ? proofRejected()
+        : new GoogleVerificationFailed({ cause }),
+  });
+  return payload;
 });
 
 const verifyGoogleIdentityToken = Effect.fnUntraced(function* (
@@ -294,29 +337,7 @@ const verifyGoogleIdentityToken = Effect.fnUntraced(function* (
       message: 'Gmail mailbox ownership proof required',
     });
   }
-  const { kid: keyId } = yield* Effect.try({
-    try: () => decodeProtectedHeader(identityToken),
-    catch: proofRejected,
-  });
-  if (keyId === undefined) {
-    return yield* proofRejected();
-  }
-  const signingKey = yield* googleSigningKey(keyId);
-  const now = yield* DateTime.now;
-  const { payload } = yield* Effect.tryPromise({
-    try: async () =>
-      jwtVerify(identityToken, createLocalJWKSet({ keys: [signingKey] }), {
-        algorithms: ['RS256'],
-        audience: clientId,
-        currentDate: DateTime.toDate(now),
-        issuer: ['accounts.google.com', 'https://accounts.google.com'],
-        requiredClaims: ['exp'],
-      }),
-    catch: (cause) =>
-      cause instanceof errors.JOSEError
-        ? proofRejected()
-        : new GoogleVerificationFailed({ cause }),
-  });
+  const payload = yield* verifiedGoogleTokenPayload(identityToken, clientId);
   const claims = yield* Effect.fromOption(
     decodeGoogleIdentityTokenClaims(payload),
   ).pipe(Effect.mapError(proofRejected));
@@ -325,6 +346,33 @@ const verifyGoogleIdentityToken = Effect.fnUntraced(function* (
     providerAccountIdentifier: claims.sub,
   };
 });
+
+// Pub/Sub signs each authenticated push with an OIDC token naming the
+// subscription's service account. A missing setting or failed check refuses it.
+export async function gmailPushTokenVerified(token: string): Promise<boolean> {
+  return runConvexProgram(
+    Effect.gen(function* () {
+      const settings = yield* Config.all({
+        audience: Config.NonEmptyString('GMAIL_PUSH_AUDIENCE'),
+        serviceAccount: Config.NonEmptyString('GMAIL_PUSH_SERVICE_ACCOUNT'),
+      }).pipe(Effect.option);
+      if (Option.isNone(settings)) {
+        return false;
+      }
+      const payload = yield* verifiedGoogleTokenPayload(
+        token,
+        settings.value.audience,
+      );
+      return Option.exists(
+        decodeGmailPushTokenClaims(payload),
+        ({ email }) => email === settings.value.serviceAccount,
+      );
+    }).pipe(
+      Effect.catchTag('GmailRequestRejected', () => Effect.succeed(false)),
+    ),
+    (failure) => failure.cause,
+  );
+}
 
 function gmailHistoryIdAtOrAfter(
   candidateHistoryId: string,
@@ -372,14 +420,16 @@ async function gmailRecipients(
   routingDigest: string,
   emailAddress?: string,
 ): Promise<ApnsRecipient[]> {
-  const connections = ctx.db
+  const connections = await ctx.db
     .query('mailProviderConnections')
     .withIndex('by_gmailRoutingDigest_and_pushVerifiedAt', (q) =>
       q.eq('gmailRoutingDigest', routingDigest).gt('pushVerifiedAt', undefined),
-    );
+    )
+    .order('desc')
+    .take(gmailRecipientLimit);
   const recipients: ApnsRecipient[] = [];
 
-  for await (const connection of connections) {
+  for (const connection of connections) {
     const recipient = (await productAccountDeletionIsFenced(
       ctx,
       connection.productAccountId,
@@ -394,12 +444,9 @@ async function gmailRecipients(
     if (recipient !== null) {
       recipients.push(recipient);
     }
-    if (recipients.length === 100) {
-      break;
-    }
   }
 
-  if (emailAddress !== undefined && recipients.length < 100) {
+  if (emailAddress !== undefined && recipients.length < gmailRecipientLimit) {
     const legacyConnections = ctx.db
       .query('mailProviderConnections')
       .withIndex('by_provider_email_gmailDigest_pushVerifiedAt', (q) =>
@@ -424,7 +471,7 @@ async function gmailRecipients(
       if (recipient !== null) {
         recipients.push(recipient);
       }
-      if (recipients.length >= 100) {
+      if (recipients.length >= gmailRecipientLimit) {
         break;
       }
     }
@@ -889,8 +936,13 @@ async function verifyPendingGmailConnections(
 ): Promise<ApnsRecipient[]> {
   const page = await ctx.db
     .query('mailProviderConnections')
-    .withIndex('by_gmailRoutingDigest_and_pushVerifiedAt', (q) =>
-      q.eq('gmailRoutingDigest', request.routingDigest),
+    .withIndex('by_gmailRoutingDigest_and_pushVerificationRequestedAt', (q) =>
+      q
+        .eq('gmailRoutingDigest', request.routingDigest)
+        .gte(
+          'pushVerificationRequestedAt',
+          request.now - gmailPushVerificationSignalLifetimeMs,
+        ),
     )
     .order('desc')
     .paginate({
@@ -2676,14 +2728,31 @@ async function enqueueMicrosoftGraphWakeupForRoute(
   return { accepted: true };
 }
 
-export const enqueueMicrosoftGraphWakeup = internalMutation({
+export const maxMicrosoftGraphNotificationsPerRequest = 100;
+
+// One webhook request's notifications for its route, in one transaction.
+export const enqueueMicrosoftGraphWakeups = internalMutation({
   args: {
-    clientStateDigest: v.string(),
+    notifications: v.array(
+      v.object({ clientStateDigest: v.string(), subscriptionId: v.string() }),
+    ),
     routeId: v.string(),
-    subscriptionId: v.string(),
   },
-  handler: enqueueMicrosoftGraphWakeupForRoute,
-  returns: v.object({ accepted: v.boolean() }),
+  handler: async (ctx, { notifications, routeId }) => {
+    if (notifications.length > maxMicrosoftGraphNotificationsPerRequest) {
+      throw new Error('Too many Microsoft Graph notifications');
+    }
+    let accepted = 0;
+    for (const notification of notifications) {
+      const result = await enqueueMicrosoftGraphWakeupForRoute(ctx, {
+        ...notification,
+        routeId,
+      });
+      accepted += result.accepted ? 1 : 0;
+    }
+    return { accepted };
+  },
+  returns: v.object({ accepted: v.number() }),
 });
 
 type MicrosoftGraphWakeupScheduleArgs = Readonly<{

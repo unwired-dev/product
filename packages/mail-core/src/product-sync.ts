@@ -59,6 +59,8 @@ const MailProfileFence = Schema.Struct({ fenced: Schema.Boolean });
 const legacyEpoch = 'legacy';
 // Convex serves at most this many records per page.
 const pageSize = 100;
+// The most pages one listing reads, far more records than an account holds under one prefix.
+const pageLimit = 1000;
 
 const KeyRing = Schema.Struct({
   recoveryEnvelope: EncryptedPayload,
@@ -404,7 +406,8 @@ export function createProductSyncProgram(vault: NativeRegistrationVault) {
     return parts.join('-');
   });
 
-  // Every record under an identifier prefix; Profile pages are learned before another request.
+  // Every record under an identifier prefix; Profile pages are learned before another request. A
+  // reply that repeats a cursor or runs past `pageLimit` pages makes the listing unavailable.
   const list = Effect.fnUntraced(function* (
     prefix: string,
     read?: (
@@ -412,9 +415,16 @@ export function createProductSyncProgram(vault: NativeRegistrationVault) {
     ) => Effect.Effect<void, RegistrationRejected>,
   ) {
     const records: Array<typeof StoredPayload.Type> = [];
+    const cursors = new Set<string>();
     let cursor: string | null = null;
     let done = false;
     while (!done) {
+      if (cursor !== null) {
+        if (cursors.has(cursor) || cursors.size + 1 >= pageLimit) {
+          return yield* failWith('unavailable');
+        }
+        cursors.add(cursor);
+      }
       const page: typeof StoredPayloadPage.Type = yield* convex(
         {
           endpoint: 'query',

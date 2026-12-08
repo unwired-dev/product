@@ -29,6 +29,10 @@ import {
   organizingWork,
   profileMailboxes,
   resultKey,
+  emptyDetail,
+  hasNoMail,
+  listLoading,
+  spansMailboxes,
 } from '@private-email/mail-core/mailboxes';
 import { profileName } from '@private-email/mail-core/profile-windows';
 import {
@@ -700,13 +704,6 @@ function inboxSections<M>({
   ];
 }
 
-const hasNoMail = ({
-  ready,
-  syncing,
-  count,
-}: Readonly<{ ready: boolean; syncing: boolean; count: number }>) =>
-  ready && !syncing && count === 0;
-
 // A mail server the online search could not reach, which the subtitle reports as Offline.
 const searchOffline = (search: ReturnType<typeof useGmailSearch>) =>
   search.found?.failures.some(({ reason }) => reason === 'offline') === true;
@@ -819,6 +816,7 @@ function ListFooter({
   profile,
   results,
   noMail,
+  empty,
   ready,
   unlisted,
   scope,
@@ -832,6 +830,8 @@ function ListFooter({
   profile: string;
   results: readonly unknown[] | undefined;
   noMail: boolean;
+  // What the empty list says will fill it.
+  empty: string;
   ready: boolean;
   unlisted: boolean;
   scope: string;
@@ -851,7 +851,7 @@ function ListFooter({
       {!searching && noMail ? (
         <EmptyInbox
           title={t('inbox.empty')}
-          detail={t('inbox.emptyDetail', { scope })}
+          detail={empty}
         />
       ) : null}
       <NoResults
@@ -1108,6 +1108,7 @@ export function Inbox({
   // With more than one mailbox, every row and notice names its own.
   const several = (account === undefined ? mailboxes : connections).length > 1;
   const gmail = account !== undefined;
+  const spans = spansMailboxes(view);
   const [query, setQuery] = useState('');
   // Set while the list is scrolled from its top, so synchronization keeps the reading position.
   const [keepPosition, setKeepPosition] = useState<typeof keepTopRow>();
@@ -1258,6 +1259,7 @@ export function Inbox({
       scope,
       folder,
       view.unified,
+      view.pins,
       outboxView === undefined,
       searched,
       ...shown.map(({ inbox }) => inbox),
@@ -1456,7 +1458,10 @@ export function Inbox({
       composeSearch.reveal();
     }
   });
-  const syncing = shown.some(({ state }) => checking(state));
+  const syncing = listLoading(
+    shown.some(({ state }) => checking(state)),
+    { view, unlisted, failure },
+  );
   // Synchronizing clears a recovered connection's status; a listed IMAP folder is read again after
   // it, since the folder read hides an evicted folder's rows from the synchronization's body prune.
   const load = (loaded: readonly InboxMailbox[]) => async () => {
@@ -1487,7 +1492,7 @@ export function Inbox({
     void refresh();
   });
   const scopeName = scopeOf(t, shown, {
-    unified: view.unified !== undefined,
+    unified: spans,
     several,
     gmail,
     waiting: chosenWaiting,
@@ -1500,7 +1505,7 @@ export function Inbox({
     waiting: chosenWaiting,
     downloading,
     now,
-    inbox: view.unified === undefined && folder === inboxFolder,
+    inbox: !spans && folder === inboxFolder,
     signIn: signIn !== undefined,
   });
   const listHeading = headingOf(t, {
@@ -1513,7 +1518,7 @@ export function Inbox({
     search: online,
     unconnected: unconnected !== undefined,
     unlisted,
-    unified: view.unified !== undefined,
+    unified: spans,
     signIn,
   });
   const { emptyScope } = listHeading;
@@ -1824,7 +1829,13 @@ export function Inbox({
                 unconnected={unconnected}
                 profile={profile}
                 results={results}
-                noMail={hasNoMail({ ready, syncing, count: messages.length })}
+                noMail={hasNoMail({
+                  ready,
+                  syncing,
+                  count: messages.length,
+                  failure,
+                })}
+                empty={emptyDetail(t, view, emptyScope)}
                 ready={ready}
                 // No Results waits for the saved bodies' answer too.
                 unlisted={unlisted || !bodiesSearched}
@@ -1880,11 +1891,7 @@ export function Inbox({
                   motion.settle(rowKey(item));
                 }}>
                 <MessageRow
-                  mailbox={
-                    several || view.unified !== undefined
-                      ? item.mailbox.address
-                      : undefined
-                  }
+                  mailbox={several || spans ? item.mailbox.address : undefined}
                   message={item.message}
                   pinned={pinned(item.mailbox.id, item.message)}
                   // fallow-ignore-next-line code-duplication -- iPhone and iPad list a row the same way.

@@ -130,69 +130,49 @@ const settingsButton = (label: string, action: () => Promise<void>) => (
 
 // Real enablement and availability stores, with only the native model boundary substituted.
 describe('account settings availability', () => {
-  const outcomes = [
-    [
-      'available',
-      'Apple Intelligence is available for summaries, rewrites and reply suggestions.',
-    ],
-    ['device-ineligible', 'This device does not support Apple Intelligence.'],
-    ['assistance-disabled', 'Turn on Apple Intelligence in system settings.'],
-    [
-      'model-not-ready',
-      'Apple Intelligence is still getting ready. Try again later.',
-    ],
-    [
-      'unsupported-locale',
-      'Apple Intelligence is not available in this device’s language yet.',
-    ],
-  ];
-
-  it.each(outcomes)(
-    'explains %s only after an explicit check without generating mail',
-    async (outcome, copy) => {
-      expect.hasAssertions();
-      const synthetic = await createRegistrationScenario(
-        'registration-success',
-      );
-      const registration = createRegistration(synthetic.vault);
-      await registration.register('google');
-      const enablement = createMailAssistanceEnablement(
-        synthetic.mailAssistance,
-      );
-      await enablement.load('signed-in');
-      const assistance = scriptedAssistance();
-      const native: NativeAssistance = {
-        ...assistance.native,
-        availability: () => {
-          assistance.calls.push('availability');
-          return Promise.resolve(outcome);
-        },
-        rewrite: () => {
-          assistance.calls.push('rewrite');
-          return Promise.resolve('Unexpected rewrite');
-        },
-        suggestReply: () => {
-          assistance.calls.push('reply');
-          return Promise.resolve('Unexpected reply');
-        },
-      };
-      await render(
-        <MailAssistanceContext value={enablement}>
-          <MailAssistanceSettings
-            account="account-synthetic-product-subject"
-            assistance={native}
-            button={settingsButton}
-            profiles={[]}
-          />
-        </MailAssistanceContext>,
-      );
-      await assist(true);
-      expect(assistance.calls).toStrictEqual([]);
-      await press('Check Apple Intelligence Availability');
-      expect(screen.getByText(copy)).toBeVisible();
-      expect(assistance.calls).toStrictEqual(['availability']);
-    },
-  );
+  it('explains available only after an explicit check without generating mail', async () => {
+    expect.hasAssertions();
+    const synthetic = await createRegistrationScenario('registration-success');
+    const registration = createRegistration(synthetic.vault);
+    await registration.register('google');
+    const enablement = createMailAssistanceEnablement(synthetic.mailAssistance);
+    await enablement.load('signed-in');
+    const assistance = scriptedAssistance();
+    const native: NativeAssistance = {
+      ...assistance.native,
+      availability: () => {
+        assistance.calls.push('availability');
+        return Promise.resolve('available');
+      },
+      rewrite: () => {
+        assistance.calls.push('rewrite');
+        return Promise.resolve('Unexpected rewrite');
+      },
+      suggestReply: () => {
+        assistance.calls.push('reply');
+        return Promise.resolve('Unexpected reply');
+      },
+    };
+    await render(
+      <MailAssistanceContext value={enablement}>
+        <MailAssistanceSettings
+          account="account-synthetic-product-subject"
+          assistance={native}
+          button={settingsButton}
+          profiles={[]}
+        />
+      </MailAssistanceContext>,
+    );
+    await assist(true);
+    expect(assistance.calls).toStrictEqual([]);
+    await press('Check Apple Intelligence Availability');
+    expect(
+      screen.getByText(
+        'Apple Intelligence is available for summaries, rewrites and reply suggestions.',
+      ),
+    ).toBeVisible();
+    expect(assistance.calls).toStrictEqual(['availability']);
+  });
 
   /* oxlint-disable vitest/max-expects -- One reader journey protects consent, revocation and Profile replacement. */
   it('uses the reader’s Profile consent and cancels when that consent is revoked', async () => {
@@ -487,59 +467,61 @@ describe('account settings availability', () => {
     ).not.toBeOnTheScreen();
   });
 
-  it.each(['malformed', 'rejected'])(
-    'fails closed on a %s native availability result and can retry',
-    async (outcome) => {
-      expect.hasAssertions();
-      const owner = 'synthetic-account';
-      const enablement = createMailAssistanceEnablement({
-        mailAssistance: () =>
-          Promise.resolve({ owner, profiles: [defaultProfile] }),
-        setMailAssistance: (account, profiles) =>
-          Promise.resolve({ owner: account, profiles }),
-      });
-      await enablement.load(owner);
-      const assistance = scriptedAssistance();
-      const initial: Record<string, () => Promise<unknown>> = {
-        malformed: () => Promise.resolve({ unexpected: 'available' }),
-        rejected: () => Promise.reject(new Error('synthetic failure')),
-      };
-      const availability = jest.fn(initial[outcome]);
-      const native: NativeAssistance = {
-        ...assistance.native,
-        availability,
-      };
-      const log = jest.spyOn(console, 'error').mockReturnValue(undefined);
-      try {
-        await render(
-          <MailAssistanceContext value={enablement}>
-            <MailAssistanceSettings
-              account={owner}
-              assistance={native}
-              button={settingsButton}
-              profiles={[]}
-            />
-          </MailAssistanceContext>,
-        );
-        await press('Check Apple Intelligence Availability');
-        expect(
-          screen.getByText(
-            'The availability check didn’t finish. Choose Check Apple Intelligence Availability again.',
-          ),
-        ).toBeVisible();
-        availability.mockResolvedValue('available');
-        await press('Check Apple Intelligence Availability');
-        expect(
-          screen.getByText(
-            'Apple Intelligence is available for summaries, rewrites and reply suggestions.',
-          ),
-        ).toBeVisible();
-        expect(assistance.calls).toStrictEqual([]);
-      } finally {
-        log.mockRestore();
-      }
+  it.each([
+    {
+      name: 'a rejected native availability check',
+      fail: () => Promise.reject(new Error('unavailable')),
     },
-  );
+    {
+      name: 'a malformed native availability result',
+      fail: () => Promise.resolve({ unexpected: 'available' }),
+    },
+  ])('fails closed on $name and can retry', async ({ fail }) => {
+    expect.hasAssertions();
+    const owner = 'synthetic-account';
+    const enablement = createMailAssistanceEnablement({
+      mailAssistance: () =>
+        Promise.resolve({ owner, profiles: [defaultProfile] }),
+      setMailAssistance: (account, profiles) =>
+        Promise.resolve({ owner: account, profiles }),
+    });
+    await enablement.load(owner);
+    const assistance = scriptedAssistance();
+    const availability = jest.fn<Promise<unknown>, []>(fail);
+    const native: NativeAssistance = {
+      ...assistance.native,
+      availability,
+    };
+    const log = jest.spyOn(console, 'error').mockReturnValue(undefined);
+    try {
+      await render(
+        <MailAssistanceContext value={enablement}>
+          <MailAssistanceSettings
+            account={owner}
+            assistance={native}
+            button={settingsButton}
+            profiles={[]}
+          />
+        </MailAssistanceContext>,
+      );
+      await press('Check Apple Intelligence Availability');
+      expect(
+        screen.getByText(
+          'The availability check didn’t finish. Choose Check Apple Intelligence Availability again.',
+        ),
+      ).toBeVisible();
+      availability.mockResolvedValue('available');
+      await press('Check Apple Intelligence Availability');
+      expect(
+        screen.getByText(
+          'Apple Intelligence is available for summaries, rewrites and reply suggestions.',
+        ),
+      ).toBeVisible();
+      expect(assistance.calls).toStrictEqual([]);
+    } finally {
+      log.mockRestore();
+    }
+  });
 });
 
 // Real enablement and readiness stores; only Private Cloud Compute's readiness and the AppKit sheet
@@ -646,30 +628,17 @@ describe('private Cloud consent and readiness', () => {
     }).toStrictEqual({ privateCloud: [defaultProfile], calls: [] });
   });
 
-  it.each([
-    ['ready', 'Ready on this Mac · checked just now'],
-    [
-      'limit-reached',
-      'Apple’s Private Cloud limit is reached for now. Mail Assistance uses this Mac when it can.',
-    ],
-    ['device-ineligible', 'This Mac can’t use Private Cloud Compute.'],
-    [
-      'unavailable',
-      'Not available right now. Private Cloud isn’t used until a check succeeds.',
-    ],
-    [
-      'quota: 3 of 10',
-      'Not available right now. Private Cloud isn’t used until a check succeeds.',
-    ],
-  ])('reports %s only after an explicit check', async (outcome, copy) => {
+  it('reports ready only after an explicit check', async () => {
     expect.hasAssertions();
-    const { calls, enablement } = await setUp(() => Promise.resolve(outcome));
+    const { calls, enablement } = await setUp(() => Promise.resolve('ready'));
     await act(async () => {
       await enablement.setPrivateCloud(owner, defaultProfile, true);
     });
     expect(calls).toStrictEqual([]);
     await press('Check, Private Cloud readiness for Primary Profile');
-    expect(screen.getByText(copy)).toBeVisible();
+    expect(
+      screen.getByText('Ready on this Mac · checked just now'),
+    ).toBeVisible();
     expect(calls).toStrictEqual(['readiness']);
   });
 

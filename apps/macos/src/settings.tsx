@@ -5,12 +5,20 @@ import { radius, spacing } from '@private-email/mail-core/theme';
 import {
   createContext,
   Fragment,
+  use,
   useCallback,
   useLayoutEffect,
   useRef,
   useState,
 } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  FlatList,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 
 import { BackButton, Button, Glass, SFSymbol } from './design.tsx';
 import { Label } from './label.tsx';
@@ -157,6 +165,26 @@ const styles = StyleSheet.create({
     borderRadius: radius.card,
     borderCurve: 'continuous',
   },
+  // A destination's own list draws `content`'s column one item at a time.
+  listHeader: {
+    gap: spacing.s,
+    paddingLeft: spacing.xl,
+    paddingRight: spacing.xxl,
+    maxWidth: 680,
+  },
+  listItem: {
+    paddingLeft: spacing.xl,
+    paddingRight: spacing.xxl,
+    maxWidth: 680,
+  },
+  listGap: { paddingTop: spacing.s },
+  listContent: { paddingBottom: spacing.xl },
+  // An end of a card is a whole card, uniformly rounded so AppKit keeps its continuous corners,
+  // that runs past the edge joining the next part, where its cell clips it.
+  cell: { overflow: 'hidden' },
+  // A continuous corner curves for about 1.5 radii, so each end runs two past its join.
+  cellTop: { marginBottom: -2 * radius.card, paddingBottom: 2 * radius.card },
+  cellBottom: { marginTop: -2 * radius.card, paddingTop: 2 * radius.card },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -313,6 +341,9 @@ export const SettingsScroll = createContext<
   | undefined
 >(undefined);
 
+// The page's title and content, which a destination's own list scrolls above its items.
+const SettingsListHeader = createContext<ReactElement | null>(null);
+
 // Scrolls a row the keyboard moves to into its page's view.
 export const RevealRow = createContext<((row: View) => void) | undefined>(
   undefined,
@@ -409,6 +440,7 @@ export function SettingsWindow({
   accessory,
   detail,
   onWelcome,
+  list,
   children,
 }: {
   // The Product Account the account item names.
@@ -420,6 +452,9 @@ export function SettingsWindow({
   // Shown in the destination's place.
   readonly detail?: SettingsDetail | undefined;
   readonly onWelcome?: () => void;
+  // A destination's SettingsList, which scrolls the page with the title and children above its
+  // items, so a long list mounts only the items near its visible part.
+  readonly list?: ReactNode;
   readonly children: ReactNode;
 }) {
   const colors = usePalette();
@@ -428,6 +463,21 @@ export function SettingsWindow({
   const selected = destination === 'account';
   const scroll = useRef<ScrollView>(null);
   const content = useRef<View>(null);
+  const title = (
+    <View style={styles.titleRow}>
+      <Label
+        accessibilityRole="header"
+        style={[
+          textStyles.title3Emphasized,
+          { alignSelf: 'center', color: colors.textPrimary },
+        ]}>
+        {t(
+          `settings.destinations.${onWelcome === undefined ? destination : 'privacy'}`,
+        )}
+      </Label>
+      {accessory}
+    </View>
+  );
   return (
     <View style={[styles.window, { backgroundColor: colors.surfaceContent }]}>
       {/* The surface beneath the glass gives AppKit a layer to cast the sidebar's shadow from, as
@@ -544,31 +594,36 @@ export function SettingsWindow({
           )}
         </ScrollView>
       </View>
-      <SettingsScroll value={{ scroll, content }}>
-        <CoveredScrollView
-          ref={scroll}
-          covered={detail !== undefined}
-          style={[styles.detail, { backgroundColor: colors.surfaceContent }]}>
-          <View style={styles.titleRow}>
-            <Label
-              accessibilityRole="header"
-              style={[
-                textStyles.title3Emphasized,
-                { alignSelf: 'center', color: colors.textPrimary },
-              ]}>
-              {t(
-                `settings.destinations.${onWelcome === undefined ? destination : 'privacy'}`,
-              )}
-            </Label>
-            {accessory}
-          </View>
-          <View
-            ref={content}
-            style={styles.content}>
-            {children}
-          </View>
-        </CoveredScrollView>
-      </SettingsScroll>
+      {list === undefined ? (
+        <SettingsScroll value={{ scroll, content }}>
+          <CoveredScrollView
+            ref={scroll}
+            covered={detail !== undefined}
+            style={[styles.detail, { backgroundColor: colors.surfaceContent }]}>
+            {title}
+            <View
+              ref={content}
+              style={styles.content}>
+              {children}
+            </View>
+          </CoveredScrollView>
+        </SettingsScroll>
+      ) : (
+        <SettingsListHeader
+          value={
+            <>
+              {title}
+              {/* The empty view ends the column, so content above the list keeps the gap before
+                  it and no content leaves none. */}
+              <View style={styles.listHeader}>
+                {children}
+                <View />
+              </View>
+            </>
+          }>
+          {list}
+        </SettingsListHeader>
+      )}
       {detail === undefined ? null : (
         <ScrollView
           style={[styles.detail, { backgroundColor: colors.surfaceContent }]}>
@@ -691,6 +746,65 @@ export function SettingsGroup({
         </View>
       )}
     </>
+  );
+}
+
+// A destination's own list in SettingsWindow's place: the page's title and content, then its
+// items in the page's column with the page's gap above each one not `joined` to the one before.
+export function SettingsList<Item extends Readonly<{ key: string }>>({
+  data,
+  joined,
+  renderItem,
+}: {
+  readonly data: readonly Item[];
+  readonly joined: (item: Item) => boolean;
+  readonly renderItem: (item: Item) => ReactElement;
+}) {
+  const colors = usePalette();
+  return (
+    <FlatList
+      data={data}
+      ListHeaderComponent={use(SettingsListHeader)}
+      renderItem={({ item, index }) => (
+        <View
+          style={[
+            styles.listItem,
+            index > 0 && !joined(item) && styles.listGap,
+          ]}>
+          {renderItem(item)}
+        </View>
+      )}
+      // Two screens on each side of the visible one; the default 21 mounts most long lists.
+      windowSize={5}
+      contentContainerStyle={styles.listContent}
+      style={[styles.detail, { backgroundColor: colors.surfaceContent }]}
+    />
+  );
+}
+
+// One part of a group's card as its own SettingsList item. The top part hides its cell's
+// hairline, as SettingsGroup does for the first cell; the bottom part closes the card.
+export function SettingsGroupCell({
+  edge,
+  children,
+}: {
+  readonly edge?: 'top' | 'bottom' | undefined;
+  readonly children: ReactNode;
+}) {
+  const colors = usePalette();
+  return (
+    <View style={styles.cell}>
+      <View
+        style={[
+          edge !== undefined && styles.group,
+          edge === 'top' && styles.cellTop,
+          edge === 'bottom' && styles.cellBottom,
+          { backgroundColor: colors.fillQuiet },
+        ]}>
+        {/* One tree for every edge, so a row that stops being first keeps its state. */}
+        <View style={edge === 'top' && styles.cells}>{children}</View>
+      </View>
+    </View>
   );
 }
 

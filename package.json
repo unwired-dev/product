@@ -45,6 +45,7 @@
     "@changesets/cli": "catalog:",
     "@convex-dev/eslint-plugin": "catalog:",
     "@effect/tsgo": "catalog:",
+    "@private-email/localization": "workspace:*",
     "@rajzik/oxfmt-config": "catalog:",
     "@rajzik/oxlint-config": "catalog:",
     "dependency-cruiser": "catalog:",

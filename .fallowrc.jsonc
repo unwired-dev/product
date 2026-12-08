@@ -37,6 +37,17 @@
       "rules": { "introduced-clone-group": "error" },
     },
   ],
+  "duplicates": {
+    // Reviewed mirrors of the Mac and mobile apps, which share no React package: the list
+    // hooks, a row's mailbox, the Favorites row and the status's Inbox check that Pins changed
+    // in both apps (#3611).
+    "ignoredClones": [
+      "dup:29f07a5f:2",
+      "dup:21ae540f:2",
+      "dup:b05e1c0d:2",
+      "dup:69339235:2",
+    ],
+  },
   "ignoreUnresolvedImports": ["**/_generated/**", "./_generated/dataModel.js"],
   "ignoreDependencies": [
     // Used by prepare and the ignored Oxlint configuration files.

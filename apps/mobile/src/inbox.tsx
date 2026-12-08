@@ -12,7 +12,11 @@ import type {
   ReactElement,
   ReactNode,
 } from 'react';
-import type { TextInputInstance } from 'react-native';
+import type {
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  TextInputInstance,
+} from 'react-native';
 
 import { Host, Button as SwiftUIButton } from '@expo/ui/swift-ui';
 import { buttonStyle, controlSize, tint } from '@expo/ui/swift-ui/modifiers';
@@ -36,6 +40,10 @@ import {
   organizingWork,
   profileMailboxes,
   resultKey,
+  emptyDetail,
+  hasNoMail,
+  listLoading,
+  spansMailboxes,
   sectionShown,
 } from '@private-email/mail-core/mailboxes';
 import { profileName } from '@private-email/mail-core/profile-windows';
@@ -750,13 +758,6 @@ const listState = (
   };
 };
 
-const hasNoMail = ({
-  ready,
-  syncing,
-  count,
-}: Readonly<{ ready: boolean; syncing: boolean; count: number }>) =>
-  ready && !syncing && count === 0;
-
 // A signed-in window's Profile that owns no mailbox has no Inbox, only a way to manage Profiles.
 const unconnectedProfile = (
   t: Translate,
@@ -918,14 +919,15 @@ function useShownInboxes<W extends Readonly<{ id: string }>>({
   waiting: readonly W[];
   profile: string;
   scope: string | undefined;
-  unified: MailboxView['unified'];
+  // A Unified Mailbox or Pins, which spans every mailbox of the Profile.
+  unified: boolean;
 }>) {
   const sections = useReadSections(profile);
   const unreadable = usePreferencesUnreadable();
   const preferences = use(InboxPreferencesContext);
   // All Inboxes lists no connection until the preferences are read.
   const waits =
-    unified === undefined &&
+    !unified &&
     scope === undefined &&
     sections === undefined &&
     mailboxes.length + waiting.length > 0;
@@ -945,18 +947,16 @@ function useShownInboxes<W extends Readonly<{ id: string }>>({
       ),
     [inboxes, sections],
   );
-  const named =
-    unified === undefined
-      ? waiting.filter(
-          ({ id }) =>
-            id === scope ||
-            (sections !== undefined && sectionShown(sections, id)),
-        )
-      : waiting;
-  const searched =
-    unified === undefined
-      ? shown.filter((mailbox) => inboxes.includes(mailbox))
-      : shown;
+  const named = unified
+    ? waiting
+    : waiting.filter(
+        ({ id }) =>
+          id === scope ||
+          (sections !== undefined && sectionShown(sections, id)),
+      );
+  const searched = unified
+    ? shown
+    : shown.filter((mailbox) => inboxes.includes(mailbox));
   return {
     inboxes,
     unhidden,
@@ -967,7 +967,7 @@ function useShownInboxes<W extends Readonly<{ id: string }>>({
     // A pull while the preferences are unread, as All Inboxes or search widened from an Inbox waits
     // for them, reads them again, and refreshes the mailboxes they then show and the scoped one.
     reread: async () => {
-      if (unified !== undefined || sections !== undefined) {
+      if (unified || sections !== undefined) {
         return searched;
       }
       await preferences.load();
@@ -978,7 +978,7 @@ function useShownInboxes<W extends Readonly<{ id: string }>>({
       );
     },
     everyHidden:
-      unified === undefined &&
+      !unified &&
       sections !== undefined &&
       mailboxes.length + waiting.length > 0 &&
       inboxes.length === 0 &&
@@ -1110,6 +1110,7 @@ export function Inbox({
   // With more than one mailbox, every row and notice names its own.
   const several = (account === undefined ? mailboxes : connections).length > 1;
   const gmail = account !== undefined;
+  const spans = spansMailboxes(view);
   const {
     inboxes,
     unhidden,
@@ -1126,7 +1127,7 @@ export function Inbox({
     waiting: allWaiting,
     profile,
     scope,
-    unified: view.unified,
+    unified: spans,
   });
   const inboxListed = useMemo(
     () => inboxMessages(inboxes, scoped),
@@ -1224,6 +1225,7 @@ export function Inbox({
       scope,
       folder,
       view.unified,
+      view.pins,
       outboxView === undefined,
       searching,
       searched,
@@ -1278,13 +1280,18 @@ export function Inbox({
     () => ({ selected, saved, composing }),
     [selected, saved, composing],
   );
-  const { ready, syncing } = listState(searchedMailboxes, {
+  const { ready, syncing: checkingMail } = listState(searchedMailboxes, {
     everyHidden,
     reading,
   });
+  const syncing = listLoading(checkingMail, {
+    view,
+    unlisted,
+    failure,
+  });
   // A hidden connection's name stays out of All Inboxes, as its mail does.
   const scopeName = scopeOf(t, searchedMailboxes, {
-    unified: view.unified !== undefined,
+    unified: spans,
     several,
     everyHidden,
     gmail,
@@ -1300,7 +1307,7 @@ export function Inbox({
     waiting: chosenWaiting,
     downloading,
     now,
-    inbox: view.unified === undefined && folder === inboxFolder,
+    inbox: !spans && folder === inboxFolder,
     signIn: signIn !== undefined,
   });
   const title =
@@ -1308,6 +1315,11 @@ export function Inbox({
     t(ipad && scope === undefined ? 'inbox.unifiedTitle' : 'inbox.title');
   // Set while the list is scrolled from its top, so synchronization keeps the reading position.
   const [keepPosition, setKeepPosition] = useState<typeof keepTopRow>();
+  const keepFrom = ({
+    nativeEvent,
+  }: NativeSyntheticEvent<NativeScrollEvent>) => {
+    setKeepPosition(nativeEvent.contentOffset.y > 0 ? keepTopRow : undefined);
+  };
   // Pulling down synchronizes the shown mailboxes' listed view after registration verifies, as Try
   // Again does. The control ignores further pulls until it settles, so they start no duplicate work.
   const [refreshing, setRefreshing] = useState(false);
@@ -1512,7 +1524,7 @@ export function Inbox({
       detail={
         filtering.hidesAll
           ? t('filters.emptyDetail')
-          : t('inbox.emptyDetail', { scope: folderName ?? scopeName })
+          : emptyDetail(t, view, folderName ?? scopeName)
       }
     />
   );
@@ -1549,12 +1561,26 @@ export function Inbox({
         downloading={downloading}
         oldest={listed.at(-1)}
         now={now}
-        empty={hasNoMail({ ready, syncing, count: inboxRows.length })}
+        empty={hasNoMail({
+          ready,
+          syncing,
+          count: inboxRows.length,
+          failure,
+        })}
         syncing={syncing}>
         {empty}
       </InboxFooter>
     ),
   });
+  // Where scrolling stopped, which the throttled scroll events may have left unreported: it
+  // decides the kept row, and within the list's own 2 pt end threshold it shows older mail.
+  const settled = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    keepFrom(event);
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    if (contentSize.height - layoutMeasurement.height - contentOffset.y <= 2) {
+      onEndReached?.();
+    }
+  };
   return (
     // The surface fills the safe area's margins too, behind the status bar and home indicator.
     <View
@@ -1594,11 +1620,14 @@ export function Inbox({
             onScrollBeginDrag={() => {
               motion.interrupt();
             }}
-            onScroll={({ nativeEvent }) => {
-              setKeepPosition(
-                nativeEvent.contentOffset.y > 0 ? keepTopRow : undefined,
-              );
-            }}
+            // Scroll events come at most every 50 ms, the list's own cell-update batching period,
+            // not every frame. A throttle can drop where scrolling stopped, so the end of a drag,
+            // a fling or a status bar tap reports it again (#3689).
+            scrollEventThrottle={50}
+            onScroll={keepFrom}
+            onScrollEndDrag={settled}
+            onMomentumScrollEnd={settled}
+            onScrollToTop={settled}
             contentContainerStyle={[
               styles.list,
               {
@@ -1791,9 +1820,7 @@ export function Inbox({
                   }}>
                   <MessageRow
                     mailbox={
-                      several || view.unified !== undefined
-                        ? item.mailbox.address
-                        : undefined
+                      several || spans ? item.mailbox.address : undefined
                     }
                     message={item.message}
                     pinned={pinned(item.mailbox.id, item.message)}

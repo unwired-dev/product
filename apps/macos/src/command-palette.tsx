@@ -9,6 +9,8 @@ import type {
   KeyEvent,
   LayoutChangeEvent,
   LayoutRectangle,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   TextInput as TextInputHandle,
   TurboModule,
 } from 'react-native';
@@ -36,6 +38,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import {
+  FlatList,
   NativeEventEmitter,
   Pressable,
   ScrollView,
@@ -828,6 +831,9 @@ function Palette({
   // Keyboard selection keeps the query focused, so the list scrolls its highlighted row into view
   // itself: each row's place in the list, and the list's visible part.
   const list = useRef<ScrollView>(null);
+  // A folder choice can list hundreds of folders, so it mounts only the rows near its visible part;
+  // each row is one fixed height, which places the rows it has not mounted.
+  const folders = useRef<FlatList<CommandChoice>>(null);
   const places = useRef(new Map<string, LayoutRectangle>());
   const visible = useRef({ offset: 0, height: 0 });
   const place =
@@ -838,6 +844,7 @@ function Palette({
   // The scroll event arrives later, so a quickly repeated key already sees the new offset.
   const scroll = (y: number) => {
     list.current?.scrollTo({ y, animated: false });
+    folders.current?.scrollToOffset({ offset: y, animated: false });
     visible.current.offset = y;
   };
   // A new query, picker or the way back highlights the first row, at the top of the list.
@@ -915,8 +922,14 @@ function Palette({
       scroll(0);
       return;
     }
-    const id = enabled[index]?.item.id;
-    const row = id === undefined ? undefined : places.current.get(id);
+    const next = enabled[index];
+    if (next === undefined) {
+      return;
+    }
+    const row =
+      choices === undefined
+        ? places.current.get(next.item.id)
+        : { y: next.index * styles.row.height, height: styles.row.height };
     if (row === undefined) {
       return;
     }
@@ -934,6 +947,21 @@ function Palette({
       highlight(Math.max(current - 1, 0));
     }
   };
+  const scrolling = {
+    onLayout: ({ nativeEvent }: LayoutChangeEvent) => {
+      visible.current.height = nativeEvent.layout.height;
+    },
+    onScroll: ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+      visible.current.offset = nativeEvent.contentOffset.y;
+    },
+    scrollEventThrottle: 16,
+    testID: 'command-list',
+  };
+  const empty = (
+    <Label style={[styles.empty, { color: colors.textSecondary }]}>
+      {t('commands.empty')}
+    </Label>
+  );
   const prompt =
     choosing === undefined
       ? t('commands.placeholder')
@@ -1013,47 +1041,48 @@ function Palette({
             </Text>
           </View>
         )}
-        <ScrollView
-          onLayout={({ nativeEvent }) => {
-            visible.current.height = nativeEvent.layout.height;
-          }}
-          onScroll={({ nativeEvent }) => {
-            visible.current.offset = nativeEvent.contentOffset.y;
-          }}
-          ref={list}
-          scrollEventThrottle={16}
-          testID="command-list">
-          {choices === undefined ? (
+        {choices === undefined ? (
+          <ScrollView
+            {...scrolling}
+            ref={list}>
             <CommandList
               commands={listed}
               highlighted={selected?.index}
               onPlace={place}
               onRun={run}
             />
-          ) : (
-            choices.map((choice, index) => (
-              <View
-                key={choice.id}
-                onLayout={place(choice.id)}>
-                <CommandRow
-                  detail={choice.disabled}
-                  disabled={choice.disabled !== undefined}
-                  highlighted={selected?.index === index}
-                  icon={choice.icon ?? 'folder'}
-                  onPress={() => {
-                    choose(choice);
-                  }}
-                  title={choice.title}
-                />
-              </View>
-            ))
-          )}
-          {(choices ?? listed).length === 0 ? (
-            <Label style={[styles.empty, { color: colors.textSecondary }]}>
-              {t('commands.empty')}
-            </Label>
-          ) : null}
-        </ScrollView>
+            {listed.length === 0 ? empty : null}
+          </ScrollView>
+        ) : (
+          <FlatList
+            {...scrolling}
+            data={choices}
+            getItemLayout={(_, index) => ({
+              length: styles.row.height,
+              offset: styles.row.height * index,
+              index,
+            })}
+            initialNumToRender={Math.ceil(
+              styles.panel.maxHeight / styles.row.height,
+            )}
+            keyExtractor={({ id }) => id}
+            ListEmptyComponent={empty}
+            ref={folders}
+            windowSize={5}
+            renderItem={({ item: choice, index }) => (
+              <CommandRow
+                detail={choice.disabled}
+                disabled={choice.disabled !== undefined}
+                highlighted={selected?.index === index}
+                icon={choice.icon ?? 'folder'}
+                onPress={() => {
+                  choose(choice);
+                }}
+                title={choice.title}
+              />
+            )}
+          />
+        )}
         <View style={[styles.hints, { borderTopColor: colors.separator }]}>
           <Hint
             keys={t('commands.keys.arrows')}

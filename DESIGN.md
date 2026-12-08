@@ -733,7 +733,11 @@ form accessories, keyboards, status bar).
   17/22 and the subtitle Footnote 13/18, the icon's 15pt symbol (Signature's
   12.5pt) sits in a 24pt slot, and a row pads 13pt: at least 52pt tall, 56pt
   with a switch and 62pt with its 36pt push button. A destructive label alone in
-  its row, such as Delete Unwired Account…, is a 52pt row too.
+  its row, such as Delete Unwired Account…, is a 52pt row too. Rows are divided
+  by a 1pt `separator` rule inset 16pt from each side. The Settings list's
+  destinations end in a 17pt semibold `chevron.right` in `labelTertiary`. An
+  iPhone pop-up's `chevron.up.chevron.down` is light, 12.3pt and at 88.5%
+  opacity in its 22pt `fill/control` disc, to match the frames' softer artwork.
 - **Icons:** SF Symbols only, regular weight, tinted with a color token. The
   approved compose Writing tools control uses `sparkles`; other controls never use
   sparkle or "AI" iconography. A provider tile in Add a Mailbox shows an SF

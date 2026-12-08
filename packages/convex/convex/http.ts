@@ -18,11 +18,14 @@ import {
   trustedDeviceReconnectRequiredErrorCode,
   trustedDeviceRevokedErrorCode,
 } from './productAccountAuth.js';
-import { enqueueGmailWakeupsFromMetadata } from './pushRelay.js';
+import {
+  enqueueGmailWakeupsFromMetadata,
+  gmailPushTokenVerified,
+  maxMicrosoftGraphNotificationsPerRequest,
+} from './pushRelay.js';
 import { signInLinkErrorCodes } from './signInLinks.js';
 
 const http = httpRouter();
-const maxMicrosoftGraphNotificationsPerRequest = 100;
 const recentAuthenticationMaximumAgeSeconds = 5 * 60;
 const recentAuthenticationClockSkewSeconds = 5;
 
@@ -427,6 +430,24 @@ async function hasValidVerificationToken(request: Request): Promise<boolean> {
   );
 }
 
+// A push with an Authorization header must carry a valid Pub/Sub OIDC token. Until
+// GMAIL_PUSH_VERIFICATION_TOKEN is removed after the rollout, a push without one
+// may still authenticate with the query-string token, and logs that it did.
+async function isAuthenticatedGmailPush(request: Request): Promise<boolean> {
+  if (request.headers.get('authorization') === null) {
+    const accepted = await hasValidVerificationToken(request);
+    if (accepted) {
+      await runConvexProgram(
+        Effect.logWarning('Gmail push used the query-string token'),
+        () => undefined,
+      );
+    }
+    return accepted;
+  }
+  const token = bearerToken(request);
+  return token !== null && gmailPushTokenVerified(token);
+}
+
 function microsoftGraphNotifications(
   value: unknown,
 ): MicrosoftGraphNotification[] {
@@ -494,16 +515,11 @@ async function microsoftGraphPushResponse(
           { clientStateDigest, subscriptionId: notification.subscriptionId },
         );
       }
-      yield* Effect.forEach(
-        uniqueNotifications.values(),
-        (notification) =>
-          call(async () =>
-            ctx.runMutation(internal.pushRelay.enqueueMicrosoftGraphWakeup, {
-              ...notification,
-              routeId,
-            }),
-          ),
-        { discard: true },
+      yield* call(async () =>
+        ctx.runMutation(internal.pushRelay.enqueueMicrosoftGraphWakeups, {
+          notifications: [...uniqueNotifications.values()],
+          routeId,
+        }),
       );
       return new Response(null, { status: 202 });
     }),
@@ -515,7 +531,7 @@ http.route({
   path: '/gmail/push',
   method: 'POST',
   handler: httpAction(async (ctx, request) => {
-    if (!(await hasValidVerificationToken(request))) {
+    if (!(await isAuthenticatedGmailPush(request))) {
       return new Response('Unauthorized', { status: 401 });
     }
 

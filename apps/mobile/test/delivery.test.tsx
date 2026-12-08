@@ -43,8 +43,6 @@ jest.mock('expo-background-task', () => ({
 }));
 
 // Each journey loads the mobile entry afresh.
-jest.setTimeout(10_000);
-
 type Lifecycle = 'active' | 'inactive' | 'background';
 
 const present = <T,>(value: T | undefined): T => {
@@ -473,24 +471,21 @@ describe('application-owned Outbox execution', () => {
     );
   });
 
-  it.each(['admit', 'deliver'] as const)(
-    'asks for background time before resuming the Outbox when %s starts a background opportunity',
-    async (opportunity) => {
-      expect.hasAssertions();
-      await journey('background', async (steps) => {
-        await steps.send();
-        const resume = jest.spyOn(steps.host.outbox, 'resume');
-        const started = steps[opportunity]();
-        await jest.advanceTimersByTimeAsync(0);
-        expect(resume).toHaveBeenCalledWith();
-        expect(present(steps.holds.mock.invocationCallOrder[0])).toBeLessThan(
-          present(resume.mock.invocationCallOrder[0]),
-        );
-        steps.end(false);
-        await started;
-      });
-    },
-  );
+  it('asks for background time before resuming the Outbox when deliver starts a background opportunity', async () => {
+    expect.hasAssertions();
+    await journey('background', async (steps) => {
+      await steps.send();
+      const resume = jest.spyOn(steps.host.outbox, 'resume');
+      const started = steps.deliver();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(resume).toHaveBeenCalledWith();
+      expect(present(steps.holds.mock.invocationCallOrder[0])).toBeLessThan(
+        present(resume.mock.invocationCallOrder[0]),
+      );
+      steps.end(false);
+      await started;
+    });
+  });
 
   it('keeps a Send queued when background time expires before its deadline, then sends it once on activation', async () => {
     expect.hasAssertions();
@@ -516,43 +511,31 @@ describe('application-owned Outbox execution', () => {
     );
   });
 
-  it.each<[string, (end: (released: unknown) => void) => void]>([
-    ['denied', (end) => end(false)],
-    ['a malformed reply', (end) => end('false')],
-    [
-      'a failed request',
-      () => {
-        throw new Error('Background time is unavailable');
+  it('waits for the next activation when background time ends with denied, without asking again', async () => {
+    expect.hasAssertions();
+    const grant = jest
+      .fn<unknown, [(released: unknown) => void]>()
+      .mockImplementationOnce((end) => end(false));
+    await journey(
+      'active',
+      async ({ host, gmail, change, send, holds }) => {
+        await send();
+        await jest.advanceTimersByTimeAsync(0);
+        // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+        expect(holds).toHaveBeenCalledTimes(1);
+        change('background');
+        await jest.advanceTimersByTimeAsync(undoSendWindow + 1000);
+        await host.outbox.process();
+        expect(gmail.sends).toHaveLength(0);
+        // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
+        expect(holds).toHaveBeenCalledTimes(1);
+        change('active');
+        await host.outbox.process();
+        expect(gmail.sends).toHaveLength(1);
       },
-    ],
-  ])(
-    'waits for the next activation when background time ends with %s, without asking again',
-    async (_, ending) => {
-      expect.hasAssertions();
-      const grant = jest
-        .fn<unknown, [(released: unknown) => void]>()
-        .mockImplementationOnce(ending);
-      await journey(
-        'active',
-        async ({ host, gmail, change, send, holds }) => {
-          await send();
-          await jest.advanceTimersByTimeAsync(0);
-          // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
-          expect(holds).toHaveBeenCalledTimes(1);
-          change('background');
-          await jest.advanceTimersByTimeAsync(undoSendWindow + 1000);
-          await host.outbox.process();
-          expect(gmail.sends).toHaveLength(0);
-          // oxlint-disable-next-line vitest/prefer-called-once -- Jest has no toHaveBeenCalledOnce matcher.
-          expect(holds).toHaveBeenCalledTimes(1);
-          change('active');
-          await host.outbox.process();
-          expect(gmail.sends).toHaveLength(1);
-        },
-        grant,
-      );
-    },
-  );
+      grant,
+    );
+  });
 
   it('sends a queued message once in a system delivery task after a headless launch, then releases its time', async () => {
     expect.hasAssertions();

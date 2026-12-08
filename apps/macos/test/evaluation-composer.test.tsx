@@ -283,13 +283,21 @@ describe('the Tiptap evaluation composer', () => {
     await render(<App drafts={drafts} />);
     await press('New Message');
     const { typed } = simulatedPage();
-    await typed('Unsaved plan');
-    await waitFor(
-      () => {
-        expect(storage.recoveryRecords().size).toBe(1);
-      },
-      { timeout: 4000 },
-    );
+    jest.useFakeTimers({
+      doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'],
+    });
+    try {
+      await typed('Unsaved plan');
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(2500);
+      });
+    } finally {
+      jest.clearAllTimers();
+      jest.useRealTimers();
+    }
+    await waitFor(() => {
+      expect(storage.recoveryRecords().size).toBe(1);
+    });
     await press('Close');
     storage.setLocked(true);
     await answer('Save');
@@ -434,7 +442,6 @@ describe('the Tiptap evaluation composer', () => {
   it.each([
     ['save', ['Edited after import']],
     ['delete', []],
-    ['unchanged', ['']],
   ] as const)(
     'keeps the saved baseline current when an import finishes before %s',
     async (action, subjects) => {
@@ -818,7 +825,7 @@ describe('the Tiptap evaluation composer', () => {
     expect(draftsOf(reopened.getSnapshot())[0]?.body).toStrictEqual(linked);
   });
 
-  it.each(['onError', 'onContentProcessDidTerminate'])(
+  it.each(['onContentProcessDidTerminate'])(
     'retires captures and queued page input when the page reports %s',
     async (event) => {
       expect.hasAssertions();

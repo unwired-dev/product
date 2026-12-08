@@ -1,8 +1,8 @@
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 
+import type { BodyDocument } from './body-document.ts';
 import type { BodyLink, InlineImage, RemoteImage } from './html-sanitizer.ts';
-import type { BodyDocument } from './message-body.ts';
 import type { ReadableBody } from './readable-text.ts';
 
 import { labelImagePlaceholders, sanitizeHtml } from './html-sanitizer.ts';
@@ -29,6 +29,17 @@ export interface MessagePresentation {
   // The same body without trailing quoted history; absent for inline replies and quote-only mail.
   readonly withoutQuotedHistory?: MessagePresentation;
 }
+
+// A presentation's plain-text fallback after its rich view failed, still collapsible.
+export const readableOnly = ({
+  readable,
+  withoutQuotedHistory,
+}: MessagePresentation): MessagePresentation => ({
+  readable,
+  ...(withoutQuotedHistory === undefined
+    ? {}
+    : { withoutQuotedHistory: { readable: withoutQuotedHistory.readable } }),
+});
 
 // Decode the patched WebKit view's native measurement at the shared boundary.
 const decodeContentSize = Schema.decodeUnknownOption(

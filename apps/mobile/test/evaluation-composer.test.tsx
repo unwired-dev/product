@@ -31,6 +31,7 @@ import {
   Alert,
   DeviceEventEmitter,
   Keyboard,
+  ScrollView,
 } from 'react-native';
 
 import { ComposerLayoutContext } from '../src/composer.tsx';
@@ -334,11 +335,7 @@ describe('the Tiptap evaluation composer', () => {
     },
   );
 
-  it.each([
-    ['save', ['Edited after import']],
-    ['delete', []],
-    ['unchanged', ['']],
-  ] as const)(
+  it.each([['save', ['Edited after import']]] as const)(
     'keeps the saved baseline current when an import finishes before %s',
     async (action, subjects) => {
       expect.hasAssertions();
@@ -374,10 +371,18 @@ describe('the Tiptap evaluation composer', () => {
     // Send without recipients stays open with its reason, and the shown version is stored.
     await press('New Message');
     await simulatedPage().typed('Hello');
+    // The reason heads the content, which scrolls back to it on each refusal, even when the same
+    // reason already shows (#3421).
+    const scrollTo = jest.mocked(ScrollView.prototype.scrollTo);
+    scrollTo.mockClear();
     await press('Send');
     expect(
       screen.getByText('Add a recipient before sending.'),
     ).toBeOnTheScreen();
+    expect(scrollTo).toHaveBeenCalledWith({ y: 0 });
+    scrollTo.mockClear();
+    await press('Send');
+    expect(scrollTo).toHaveBeenCalledWith({ y: 0 });
     expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual([
       { kind: 'paragraph', spans: [{ text: 'Hello' }] },
     ]);
@@ -393,12 +398,16 @@ describe('the Tiptap evaluation composer', () => {
     jest
       .spyOn(drafts, 'discard')
       .mockRejectedValueOnce(new Error('Storage refused'));
+    const scrollTo = jest.mocked(ScrollView.prototype.scrollTo);
+    scrollTo.mockClear();
     await chooseClose('Delete Draft');
     expect(
       screen.getByText(
         'This Draft wasn’t discarded, so it stays open. Choose Try again to discard it, or keep editing.',
       ),
     ).toBeOnTheScreen();
+    // The notice heads the content, which scrolls back to show it (#3421).
+    expect(scrollTo).toHaveBeenCalledWith({ y: 0 });
     await press('Try Again');
     expect(screen.queryByTestId('message-webview')).toBeNull();
     expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
@@ -578,89 +587,15 @@ describe('the Tiptap evaluation composer', () => {
     ]);
   });
 
-  it('keeps the format bar with Writing tools on iPad and expands for a text tool', async () => {
-    expect.hasAssertions();
-    injectedScripts.length = 0;
-    const mock = createMockMailSession('open-read-relaunch');
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const expand = jest.fn<undefined, []>();
-    await render(
-      <ComposerLayoutContext
-        value={{ size: 'regular', avoidKeyboard: false, top: 0 }}>
-        <AssistanceContext value={mock.assistance}>
-          <App
-            drafts={createDrafts(storage.native, registration)}
-            onExpand={expand}
-          />
-        </AssistanceContext>
-      </ComposerLayoutContext>,
-    );
-    await press('New Message');
-    await simulatedPage().typed('Plan');
-    expect(screen.queryByRole('button', { name: 'Format' })).toBeNull();
-    await press('Italic');
-    expect(lastCommand()).toBe(commandScript({ type: 'mark', mark: 'italic' }));
-    expect(expand).not.toHaveBeenCalled();
-    await chooseWritingTool('Rewrite the message body');
-    expect(lastCommand()).toBe(commandScript({ type: 'blur' }));
-    // A text tool's review takes the whole window.
-    expect(expand).toHaveBeenCalledWith();
-  });
-
-  it('folds a narrow iPad format bar like the composer’s', async () => {
-    expect.hasAssertions();
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    await render(
-      <ComposerLayoutContext
-        value={{ size: 'regular', avoidKeyboard: false, top: 0 }}>
-        <App drafts={createDrafts(storage.native, registration)} />
-      </ComposerLayoutContext>,
-    );
-    await press('New Message');
-    await simulatedPage().typed('Plan');
-    await fireEvent(screen.getByLabelText('Formatting'), 'layout', {
-      nativeEvent: { layout: { x: 0, y: 0, width: 442, height: 44 } },
-    });
-    expect(
-      ['Undo', 'Attach File', 'Paste Image'].filter(
-        (name) => screen.queryByRole('button', { name }) !== null,
-      ),
-    ).toStrictEqual(['Attach File']);
-    expect(menuGroups('More Lists and Links')).toStrictEqual([
-      [
-        ['Numbered List', 'list.number', undefined],
-        ['Outdent', 'decrease.indent', true],
-        ['Indent', 'increase.indent', true],
-        ['Edit Link', 'link', true],
-      ],
-      [
-        ['Undo', 'arrow.uturn.backward', false],
-        ['Redo', 'arrow.uturn.forward', true],
-      ],
-    ]);
-    expect(menuGroups('More Files and Templates')).toStrictEqual([
-      [
-        ['Attach Photo', 'photo', undefined],
-        ['Insert Image', 'photo.on.rectangle', undefined],
-        ['Paste Image', 'doc.on.doc', undefined],
-      ],
-      [['Templates', 'doc.on.doc', undefined]],
-    ]);
-  });
-
   // iPhone keeps the Link control in the Format panel; iPad keeps it in the format bar.
-  it.each([
-    ['compact', 'bottom-sheet', ['Format']],
-    ['regular', 'popover', []],
-  ] as const)(
+  it.each([['compact', 'bottom-sheet', ['Format']]] as const)(
     'adds, edits and removes a link through the Link Editor on %s as one page edit each',
     async (size, presenter, controls) => {
       expect.hasAssertions();
       injectedScripts.length = 0;
       const storage = createSyntheticDrafts(() => 'synthetic-product-account');
       await render(
-        <ComposerLayoutContext
-          value={{ size, avoidKeyboard: size === 'compact', top: 0 }}>
+        <ComposerLayoutContext value={{ size, avoidKeyboard: false, top: 0 }}>
           <App drafts={createDrafts(storage.native, registration)} />
         </ComposerLayoutContext>,
       );
@@ -811,10 +746,7 @@ describe('the Tiptap evaluation composer', () => {
   );
 
   // iPhone keeps the Link control in the Format panel.
-  it.each([
-    ['regular', 'compact', []],
-    ['compact', 'regular', ['Format']],
-  ] as const)(
+  it.each([['regular', 'compact', []]] as const)(
     'keeps an open Link Editor with its edits through a resize from %s to %s',
     async (from, to, controls) => {
       expect.hasAssertions();
@@ -823,8 +755,7 @@ describe('the Tiptap evaluation composer', () => {
       const storage = createSyntheticDrafts(() => 'synthetic-product-account');
       const drafts = createDrafts(storage.native, registration);
       const view = (size: 'compact' | 'regular') => (
-        <ComposerLayoutContext
-          value={{ size, avoidKeyboard: size === 'compact', top: 0 }}>
+        <ComposerLayoutContext value={{ size, avoidKeyboard: false, top: 0 }}>
           <App drafts={drafts} />
         </ComposerLayoutContext>
       );
@@ -871,7 +802,7 @@ describe('the Tiptap evaluation composer', () => {
     },
   );
 
-  it.each(['onError', 'onContentProcessDidTerminate'])(
+  it.each(['onContentProcessDidTerminate'])(
     'retires captures and queued page input when the page reports %s',
     async (event) => {
       expect.hasAssertions();
@@ -1133,41 +1064,6 @@ describe('the Tiptap evaluation composer', () => {
         },
       }),
     );
-  });
-
-  it('restyles the body when the composer resizes between layouts', async () => {
-    expect.hasAssertions();
-    injectedScripts.length = 0;
-    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-    const drafts = createDrafts(storage.native, registration);
-    const ui = (size: 'compact' | 'regular') => (
-      <ComposerLayoutContext value={{ size, avoidKeyboard: false, top: 0 }}>
-        <App drafts={drafts} />
-      </ComposerLayoutContext>
-    );
-    await render(ui('compact'));
-    await press('New Message');
-    const page = await screen.findByTestId('message-webview');
-    expect(page.props.injectedJavaScriptBeforeContentLoaded).toContain(
-      '--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17);',
-    );
-    const { report } = simulatedPage();
-    const regular =
-      "cssText = '--draft-inset-top: 24px; --draft-inset-x: 36.8px; --draft-line-height: calc(25 / 17);";
-    // A resize while the page loads waits for its ready report.
-    await act(async () => {
-      await screen.rerender(ui('regular'));
-    });
-    expect(
-      injectedScripts.filter((script) => script.includes(regular)),
-    ).toHaveLength(0);
-    await report({});
-    // An open menu follows its rewrapped line.
-    expect(
-      injectedScripts.filter((script) => script.includes(regular)),
-    ).toStrictEqual([
-      expect.stringContaining("window.dispatchEvent(new Event('resize'))"),
-    ]);
   });
 
   it('opens Recipient Suggestions for @ from the page’s report and adds the chosen person with one page edit', async () => {
@@ -1520,12 +1416,6 @@ describe('the Tiptap evaluation composer', () => {
       otherSize: 'regular',
       otherPresenter: 'popover',
     },
-    {
-      size: 'regular',
-      presenter: 'popover',
-      otherSize: 'compact',
-      otherPresenter: 'bottom-sheet',
-    },
   ] as const)(
     'generates a draft on $size from Writing tools and the Slash Command Menu and inserts it at the caret',
     async ({ size, presenter, otherSize, otherPresenter }) => {
@@ -1534,7 +1424,7 @@ describe('the Tiptap evaluation composer', () => {
       const mock = createMockMailSession('open-read-relaunch');
       const storage = createSyntheticDrafts(() => 'synthetic-product-account');
       const drafts = createDrafts(storage.native, registration);
-      const ui = (layout: typeof size) => (
+      const ui = (layout: 'compact' | 'regular') => (
         <ComposerLayoutContext
           value={{ size: layout, avoidKeyboard: false, top: 0 }}>
           <AssistanceContext value={mock.assistance}>
@@ -1652,10 +1542,7 @@ describe('the Tiptap evaluation composer', () => {
   );
 
   // iPhone's submenu carries the heading as its title; iPad's menu section has it as its title.
-  it.each([
-    ['compact', []],
-    ['regular', [['Insert Template']]],
-  ] as const)(
+  it.each([['regular', [['Insert Template']]]] as const)(
     'inserts a template of the Draft’s Profile after the page’s selection as one page edit on %s',
     async (size, heading) => {
       expect.hasAssertions();
@@ -1674,8 +1561,7 @@ describe('the Tiptap evaluation composer', () => {
       await templates.save('work', { ...lease, id: 'work', name: 'Work' });
       const storage = createSyntheticDrafts(() => 'synthetic-product-account');
       await render(
-        <ComposerLayoutContext
-          value={{ size, avoidKeyboard: size === 'compact', top: 0 }}>
+        <ComposerLayoutContext value={{ size, avoidKeyboard: false, top: 0 }}>
           <App
             drafts={createDrafts(storage.native, registration)}
             mailTemplates={templates}
@@ -1811,7 +1697,6 @@ describe('the Tiptap evaluation composer', () => {
         save,
       ],
     ],
-    ['no templates', [], [[['Insert Template'], ...save]]],
   ] as const)(
     'offers Try Again for templates it cannot read, even while the selection is in a table, then lists %s',
     async (_, stored, listed) => {

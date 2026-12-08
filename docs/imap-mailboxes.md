@@ -423,6 +423,9 @@ per-message and shared display budgets, including repeated images and multiple w
 A reader held back by the shared budget shows its images once a Gmail or IMAP reader closes
 or hides Remote Message Content, or Gmail removes a message from its cached views
 or refreshes it to a smaller presentation.
+A message whose rich view fails falls back to its plain text and, as Gmail and Microsoft
+mail do, keeps the version without its trailing quoted history; the IMAP reader does not
+collapse quoted history yet ([#846](https://github.com/unwired-dev/product/issues/846)).
 
 Remote Message Content in IMAP mail follows the device's remote content policy and the
 connection's own setting in Settings, with the same **Load Images** consent, Authorized
@@ -744,8 +747,9 @@ attribute is bounded by SwiftMail's 1 MiB response buffer, and each reply by its
 
 Closing a session also closes its connection at once: in SwiftMail 1.18,
 cancelling an active command closes its transport, and disconnecting no longer
-waits for that command. The product's proof that a closed session stops its
-command on the wire is [#1184](https://github.com/unwired-dev/product/issues/1184). The hosted
+waits for that command. The hosted TLS test proves it on the wire: the fixture
+never answers a SELECT, and closing that session ends its connection within
+seconds ([#1184](https://github.com/unwired-dev/product/issues/1184)). The hosted
 close-answers-at-once cases, including a session closed during IDLE, use a
 controlled `ImapSession`.
 

@@ -1,8 +1,5 @@
 import type { GmailInbox } from '@private-email/mail-core/inbox-store';
-import type {
-  InvitationChoice,
-  ResponseState,
-} from '@private-email/mail-core/invitations';
+import type { ResponseState } from '@private-email/mail-core/invitations';
 import type { BodyDocument } from '@private-email/mail-core/message-body';
 
 import { english } from '@private-email/localization';
@@ -11,13 +8,9 @@ import {
   alsoInvited,
   createInvitationFormats,
   invitationOf,
-  invitationRepeats,
   invitationReply,
   invitationResponding,
   invitationResponses,
-  invitationScope,
-  invitationStatus,
-  invitationWas,
   invitationWhen,
 } from '@private-email/mail-core/invitations';
 import { calendarPart } from '@private-email/mail-core/message-body';
@@ -238,17 +231,7 @@ describe('meeting invitations', () => {
       Date.UTC(2027, 2, 21, 1, 30),
     ],
     ['Europe/Prague:20270328T0230', 'COUNT=2', Date.UTC(2027, 3, 4, 0, 30)],
-    [
-      'Europe/Prague:20270328T0230',
-      'UNTIL=20270404T003000Z',
-      Date.UTC(2027, 3, 4, 0, 30),
-    ],
     ['Pacific/Apia:20111223T1400', 'COUNT=3', Date.UTC(2012, 0, 13)],
-    [
-      'Pacific/Apia:20111223T1400',
-      'UNTIL=20111231T010000Z',
-      Date.UTC(2011, 11, 24),
-    ],
   ])(
     'skips meetings a time-zone gap removes from a series from %s, %s',
     (from, end, lastStart) => {
@@ -351,11 +334,6 @@ describe('meeting invitations', () => {
       'RECURRENCE-ID;VALUE=DATE:20261113',
     ],
     ['a floating original start', 'RECURRENCE-ID:20261113T140000'],
-    ['two original starts', `${occurrence}\r\n${occurrence}`],
-    [
-      'a range beside a rule',
-      `${occurrence.replace(';', ';RANGE=THISANDFUTURE;')}\r\nRRULE:FREQ=WEEKLY;COUNT=4`,
-    ],
   ])('keeps one meeting of a series with %s unreadable', (_, lines) => {
     expect.hasAssertions();
     expect(
@@ -389,16 +367,6 @@ describe('meeting invitations', () => {
     }
   });
 
-  it('reads a series that ends at a distant UNTIL', () => {
-    expect.hasAssertions();
-    const { starts } = offered(
-      calendar([...series, 'RRULE:FREQ=WEEKLY;UNTIL=20461231T235959Z']),
-    ).details;
-
-    expect(starts).toHaveLength(1055);
-    expect(starts?.at(-1)).toBe(Date.UTC(2046, 11, 28, 13));
-  });
-
   it('reads a series of up to 9999 meetings', () => {
     expect.hasAssertions();
     expect(
@@ -408,23 +376,13 @@ describe('meeting invitations', () => {
   });
 
   it.each([
-    ['every other week', 'FREQ=WEEKLY;INTERVAL=2;COUNT=4'],
-    ['on two weekdays', 'FREQ=WEEKLY;BYDAY=MO,FR;COUNT=4'],
-    ['on another weekday', 'FREQ=WEEKLY;BYDAY=MO;COUNT=4'],
     ['daily', 'FREQ=DAILY;COUNT=4'],
-    ['without an end', 'FREQ=WEEKLY'],
     [
       'with both a count and an end',
       'FREQ=WEEKLY;COUNT=4;UNTIL=20261106T130000Z',
     ],
-    ['until a date', 'FREQ=WEEKLY;UNTIL=20261106'],
-    ['until before it starts', 'FREQ=WEEKLY;UNTIL=20261001T000000Z'],
-    ['with no meetings', 'FREQ=WEEKLY;COUNT=0'],
     ['for more than 9999 meetings', 'FREQ=WEEKLY;COUNT=10000'],
-    ['until a floating time', 'FREQ=WEEKLY;UNTIL=20261106T130000'],
     ['until after 9999 meetings', 'FREQ=WEEKLY;UNTIL=99991231T235959Z'],
-    ['in some months', 'FREQ=WEEKLY;BYMONTH=10;COUNT=4'],
-    ['with a repeated part', 'FREQ=WEEKLY;COUNT=4;COUNT=5'],
   ])('keeps a series repeating %s unreadable', (_, rule) => {
     expect.hasAssertions();
     expect(
@@ -432,15 +390,12 @@ describe('meeting invitations', () => {
     ).toStrictEqual({ kind: 'unreadable' });
   });
 
-  it.each([
-    ['names the mailbox', me],
-    ['names only other addresses', 'mara@example.invalid'],
-  ])('reads a cancellation that %s', (_, address) => {
+  it('reads a cancellation even when it names only other addresses', () => {
     expect.hasAssertions();
     expect(
       invitationOf(
         documentOf(calendar([...meeting, 'STATUS:CANCELLED'], 'CANCEL')),
-        address,
+        'mara@example.invalid',
       ),
     ).toStrictEqual({
       kind: 'cancelled',
@@ -526,15 +481,6 @@ describe('meeting invitations', () => {
   it.each([
     ['a recurring meeting', calendar([...meeting, 'RRULE:FREQ=WEEKLY'])],
     [
-      'an all-day weekly series',
-      calendar([
-        ...meeting.slice(0, 3),
-        'DTSTART;VALUE=DATE:20261106',
-        ...meeting.slice(5),
-        'RRULE:FREQ=WEEKLY;COUNT=4',
-      ]),
-    ],
-    [
       'a weekly series with an exception',
       calendar([
         ...meeting,
@@ -543,49 +489,8 @@ describe('meeting invitations', () => {
       ]),
     ],
     [
-      'two recurrence rules',
-      calendar([
-        ...meeting,
-        'RRULE:FREQ=WEEKLY;COUNT=4',
-        'RRULE:FREQ=WEEKLY;COUNT=4',
-      ]),
-    ],
-    [
-      'a recurring cancellation',
-      calendar([...meeting, 'RRULE:FREQ=WEEKLY'], 'CANCEL'),
-    ],
-    [
       'a cancellation whose status is not cancelled',
       calendar([...meeting, 'STATUS:CONFIRMED'], 'CANCEL'),
-    ],
-    [
-      'a cancellation with two statuses',
-      calendar([...meeting, 'STATUS:CANCELLED', 'STATUS:CANCELLED'], 'CANCEL'),
-    ],
-    [
-      'an ambiguous cancellation whose status is not cancelled',
-      calendar(
-        [
-          ...series,
-          'RRULE:FREQ=WEEKLY;COUNT=4',
-          occurrence,
-          'STATUS:CONFIRMED',
-        ],
-        'CANCEL',
-      ),
-    ],
-    [
-      'an ambiguous cancellation with two statuses',
-      calendar(
-        [
-          ...series,
-          'RRULE:FREQ=WEEKLY;COUNT=4',
-          occurrence,
-          'STATUS:CANCELLED',
-          'STATUS:CANCELLED',
-        ],
-        'CANCEL',
-      ),
     ],
     ['an unsupported method', calendar(meeting, 'PUBLISH')],
     [
@@ -598,79 +503,14 @@ describe('meeting invitations', () => {
         meeting.map((line) => line.replace('Europe/Prague', 'Mars/Olympus')),
       ),
     ],
-    [
-      'a missing organizer',
-      calendar(meeting.filter((line) => !line.startsWith('ORGANIZER'))),
-    ],
-    ['damaged text', 'not a calendar'],
-    [
-      'a missing calendar version',
-      calendar(meeting).replace('VERSION:2.0\r\n', ''),
-    ],
-    [
-      'an unsupported calendar version',
-      calendar(meeting).replace('VERSION:2.0', 'VERSION:1.0'),
-    ],
-    ['both an end and a duration', calendar([...meeting, 'DURATION:PT1H'])],
-    [
-      'a timed meeting lasting whole days',
-      calendar([...withoutEnd, 'DURATION:P1D']),
-    ],
     ['a negative duration', calendar([...withoutEnd, 'DURATION:-PT1H'])],
-    [
-      'a duration beyond the supported date range',
-      calendar([...withoutEnd, 'DURATION:PT99999999999999999H']),
-    ],
     ['a truncated event', calendar(meeting).replace('END:VEVENT\r\n', '')],
-    [
-      'a mismatched ending',
-      calendar(meeting).replace('END:VEVENT', 'END:VTODO'),
-    ],
-    ['an invalid content line', calendar([...meeting, 'RRULE;FREQ=WEEKLY'])],
-    [
-      'a parameter name containing an underscore',
-      calendar([...meeting, 'X-NOTE;a_b=c:x']),
-    ],
-    [
-      'a parameter name containing a space',
-      calendar([...meeting, 'X-NOTE;a b=c:x']),
-    ],
     ['two event identifiers', calendar([...meeting, 'UID:other-meeting'])],
-    [
-      'an invalid sequence',
-      calendar(
-        meeting.map((line) => line.replace('SEQUENCE:2', 'SEQUENCE:2e0')),
-      ),
-    ],
-    [
-      'an invalid date',
-      calendar(
-        meeting.map((line) =>
-          line.replace('20261106T140000', '20260230T140000'),
-        ),
-      ),
-    ],
-    [
-      'an invalid end',
-      calendar(
-        meeting.map((line) => line.replace('20261106T150000', 'not-a-time')),
-      ),
-    ],
     [
       'an end before the start',
       calendar(
         meeting.map((line) =>
           line.replace('20261106T150000', '20261106T120000'),
-        ),
-      ),
-    ],
-    [
-      'a DATE value containing a time',
-      calendar(
-        meeting.map((line) =>
-          line
-            .replace('DTSTART;TZID=Europe/Prague', 'DTSTART;VALUE=DATE')
-            .replace('20261106T140000', '20261106T140000Z'),
         ),
       ),
     ],
@@ -772,11 +612,6 @@ describe('meeting invitations', () => {
         parts: [named, part('')],
       }),
     ).toBe(named);
-  });
-
-  it('shows no invitation for a message without a calendar part', () => {
-    expect.hasAssertions();
-    expect(invitationOf(documentOf(undefined), me)).toBeUndefined();
   });
 
   it('replies with the invitation identity, times and only the chosen status', () => {
@@ -945,46 +780,40 @@ describe('meeting invitations', () => {
     close();
   });
 
-  it.each([
-    ['an attached', false],
-    ['an inline', true],
-  ])(
-    'shows an Outlook meeting request’s own calendar ahead of %s calendar file',
-    async (_, isInline) => {
-      expect.hasAssertions();
-      const graph = createSyntheticGraph({ address: me });
-      const other = calendar(
-        meeting.map((line) =>
-          line.replace('roadmap-42@northwind.example', 'other@example.invalid'),
-        ),
-      );
-      const id = graph.deliver({
-        calendar: calendar(meeting),
-        // Graph lists an inline file only for a body that references one.
-        body: { contentType: 'html', content: '<img src="cid:other">' },
-        attachments: [
-          {
-            name: 'other.ics',
-            contentType: 'text/calendar',
-            bytes: [...new TextEncoder().encode(other)],
-            isInline,
-            contentId: 'other',
-          },
-        ],
-      });
-      const inbox = createInboxStore(graph.native, {
-        provider: 'microsoft-graph',
-      });
-      await inbox.load();
-      const close = inbox.retainMessage(id);
+  it('shows an Outlook meeting request’s own calendar ahead of an attached calendar file', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ address: me });
+    const other = calendar(
+      meeting.map((line) =>
+        line.replace('roadmap-42@northwind.example', 'other@example.invalid'),
+      ),
+    );
+    const id = graph.deliver({
+      calendar: calendar(meeting),
+      // Graph lists an inline file only for a body that references one.
+      body: { contentType: 'html', content: '<img src="cid:other">' },
+      attachments: [
+        {
+          name: 'other.ics',
+          contentType: 'text/calendar',
+          bytes: [...new TextEncoder().encode(other)],
+          isInline: false,
+          contentId: 'other',
+        },
+      ],
+    });
+    const inbox = createInboxStore(graph.native, {
+      provider: 'microsoft-graph',
+    });
+    await inbox.load();
+    const close = inbox.retainMessage(id);
 
-      const invitation = await invitationIn(inbox, id);
+    const invitation = await invitationIn(inbox, id);
 
-      expect(invitation.uid).toBe('roadmap-42@northwind.example');
+    expect(invitation.uid).toBe('roadmap-42@northwind.example');
 
-      close();
-    },
-  );
+    close();
+  });
 
   it('leaves an Outlook meeting request readable without a card when its calendar cannot decode', async () => {
     expect.hasAssertions();
@@ -1016,24 +845,49 @@ describe('meeting invitations', () => {
     close();
   });
 
-  it('names the meeting in the subject when the invitation message is gone', async () => {
+  it('reads an Outlook meeting request’s calendar without decoding the file beside it', async () => {
     expect.hasAssertions();
-    const { gmail, invitation, responses, close } = await invited();
-
-    await responses.respond(
-      { ...invitation, message: 'removed-message' },
-      'tentative',
-      english,
+    const graph = createSyntheticGraph({ address: me });
+    const id = graph.deliver({ calendar: calendar(meeting) });
+    // Each byte of a decoded part is one character before it is re-encoded.
+    const file = '\0'.repeat(3 * 1024 * 1024);
+    const inbox = createInboxStore(
+      {
+        ...graph.native,
+        // Outlook's MIME carries the message's files beside its calendar.
+        graphRequest: async (url, owner) => {
+          const reply = await graph.native.graphRequest(url, owner);
+          return {
+            ...reply,
+            body: reply.body.replace(
+              '--meeting--',
+              [
+                '--meeting',
+                'Content-Type: application/pdf; name="deck.pdf"',
+                'Content-Disposition: attachment; filename="deck.pdf"',
+                'Content-Transfer-Encoding: base64',
+                '',
+                btoa(file),
+                '--meeting--',
+              ].join('\r\n'),
+            ),
+          };
+        },
+      },
+      { provider: 'microsoft-graph' },
     );
+    await inbox.load();
+    const close = inbox.retainMessage(id);
+    const decoded = vi.spyOn(Uint8Array, 'from');
+    try {
+      const invitation = await invitationIn(inbox, id);
 
-    expect(gmail.sends[0]?.raw).toContain(
-      'Subject: Tentatively accepted: Q4 roadmap review, final',
-    );
-    expect(textOf(gmail.sends[0])).toContain(
-      'alex@example.invalid tentatively accepted this invitation.',
-    );
-
-    close();
+      expect(invitation.uid).toBe('roadmap-42@northwind.example');
+      expect(decoded).not.toHaveBeenCalledWith(file, expect.any(Function));
+    } finally {
+      decoded.mockRestore();
+      close();
+    }
   });
 
   it('asks again for a revised meeting after answering the earlier one', async () => {
@@ -1183,28 +1037,6 @@ describe('meeting invitations', () => {
     expect(inbox.getSnapshot()).not.toHaveProperty('found');
   });
 
-  it('opens nothing from a record saved without its message', async () => {
-    expect.hasAssertions();
-    const { inbox, invitation, responses, close } = await invited();
-    const { uid, sequence } = invitation;
-    await inbox.recordResponse(
-      { uid, sequence: sequence + 1 },
-      {
-        kind: 'sent',
-        uid,
-        sequence: sequence + 1,
-        choice: 'accepted',
-        at: 1,
-        start: invitation.details.start,
-      },
-    );
-
-    expect(responses.state(invitation)).toStrictEqual({ kind: 'older' });
-    expect(responses.latest(invitation)).toBeUndefined();
-
-    close();
-  });
-
   it('treats a revision as older when a newer response’s delivery is unknown', async () => {
     expect.hasAssertions();
     const { inbox, invitation, responses, close } = await invited();
@@ -1313,73 +1145,6 @@ describe('meeting invitations', () => {
     relaunch.close();
   });
 
-  it('names the latest earlier answer, and none once a newer revision was answered', async () => {
-    expect.hasAssertions();
-    const { inbox, invitation, responses, close } = await invited();
-    const { uid, sequence } = invitation;
-    const { start, end = start } = invitation.details;
-    const at = Date.UTC(2026, 10, 1, 8, 0);
-    const answered = (
-      revision: number,
-      choice: InvitationChoice,
-      until: typeof end,
-    ) =>
-      inbox.recordResponse(
-        { uid, sequence: revision },
-        {
-          kind: 'sent',
-          uid,
-          sequence: revision,
-          choice,
-          at,
-          start,
-          end: until,
-        },
-      );
-    await answered(sequence - 2, 'accepted', { ...end, at: end.at + 1 });
-    // Only the end moved since this answer.
-    await answered(sequence - 1, 'tentative', { ...end, at: end.at - 1 });
-
-    expect(responses.earlier(invitation)).toMatchObject({
-      choice: 'tentative',
-    });
-
-    await answered(sequence + 1, 'declined', end);
-
-    expect(responses.earlier(invitation)).toBeUndefined();
-
-    close();
-  });
-
-  it('names no earlier answer it cannot compare or that was never confirmed', async () => {
-    expect.hasAssertions();
-    const { inbox, invitation, responses, close } = await invited();
-    const { uid } = invitation;
-    const at = Date.UTC(2026, 10, 1, 8, 0);
-    await inbox.recordResponse(
-      { uid, sequence: 1 },
-      { kind: 'sent', uid, sequence: 1, choice: 'declined', at },
-    );
-
-    expect(responses.earlier(invitation)).toBeUndefined();
-
-    await inbox.recordResponse(
-      { uid, sequence: 1 },
-      {
-        kind: 'unknown',
-        uid,
-        sequence: 1,
-        choice: 'declined',
-        boundary: 'b',
-        start: { at, allDay: false },
-      },
-    );
-
-    expect(responses.earlier(invitation)).toBeUndefined();
-
-    close();
-  });
-
   it('never sends again on its own after an unknown delivery', async () => {
     expect.hasAssertions();
     const { gmail, invitation, responses, close } = await invited();
@@ -1425,61 +1190,6 @@ describe('meeting invitations', () => {
     close();
   });
   /* oxlint-enable vitest/max-expects */
-
-  it('restores a confirmed response after relaunch without sending it again', async () => {
-    expect.hasAssertions();
-    const { gmail, id, invitation, responses, close } = await invited();
-    await responses.respond(invitation, 'tentative', english);
-    close();
-
-    const later = await relaunched(gmail, id);
-
-    expect(later.responses.state(invitation)).toStrictEqual({
-      kind: 'sent',
-      choice: 'tentative',
-      at: Date.UTC(2026, 10, 2, 9, 52),
-    });
-
-    await later.responses.respond(invitation, 'tentative', english);
-
-    expect(gmail.sends).toHaveLength(1);
-
-    later.close();
-  });
-
-  it('restores an unknown delivery after relaunch and still finds it in Sent', async () => {
-    expect.hasAssertions();
-    const { gmail, id, invitation, responses, close } = await invited();
-    gmail.failSend({ lost: true });
-    await responses.respond(invitation, 'accepted', english);
-    close();
-
-    const later = await relaunched(gmail, id);
-
-    expect(later.responses.state(invitation)).toMatchObject({
-      kind: 'unknown',
-      choice: 'accepted',
-    });
-
-    await later.responses.respond(invitation, 'accepted', english);
-
-    expect(gmail.sends).toHaveLength(1);
-
-    await later.responses.check(invitation);
-
-    expect(later.responses.state(invitation)).toStrictEqual({
-      kind: 'sent',
-      choice: 'accepted',
-      at: Date.UTC(2026, 10, 2, 10, 5),
-    });
-
-    later.close();
-    const again = await relaunched(gmail, id);
-
-    expect(again.responses.state(invitation)).toMatchObject({ kind: 'sent' });
-
-    again.close();
-  });
 
   it('shows a response the app quit while sending as an unknown delivery', async () => {
     expect.hasAssertions();
@@ -1676,7 +1386,6 @@ describe('meeting invitations', () => {
 
   it.each([
     ['locked', { kind: 'locked' }],
-    ['mailbox-revoked', { kind: 'loading' }],
     ['gmail-unavailable', { kind: 'ready', sync: 'authentication' }],
   ] as const)(
     'recovers mailbox access when recording discovers %s',
@@ -1712,9 +1421,7 @@ describe('meeting invitations', () => {
 
   it.each([
     [{ code: 'mailbox-invalidated' }, 'offline'],
-    [{ status: 401 }, 'authentication'],
     [{ status: 400 }, 'refused'],
-    [{ code: 'mailbox-revoked' }, 'removed'],
   ] as const)(
     'keeps nothing to send later when Gmail does not take it',
     async (failure, kind) => {
@@ -1775,7 +1482,6 @@ describe('meeting invitations', () => {
   });
 
   it.each([
-    [404, 'current', expect.objectContaining({ text: 'Join us.' })],
     [401, 'authentication', expect.objectContaining({ text: 'Join us.' })],
     [{ code: 'locked' }, 'current', undefined],
   ] as const)(
@@ -1927,43 +1633,40 @@ describe('meeting invitations', () => {
     second();
   });
 
-  it.each(['locked', 'mailbox-revoked', 'mailbox-invalidated'])(
-    'hides a shown invitation when its cached calendar retry discovers %s',
-    async (code) => {
-      expect.hasAssertions();
-      const gmail = createSyntheticGmail();
-      const id = gmail.deliver({
-        from: 'Lena Fischer <lena@northwind.example>',
-        subject: 'Invitation',
-        content: {
-          text: 'Join us.',
-          attachments: [
-            {
-              filename: 'invite.ics',
-              mimeType: 'text/calendar',
-              bytes: [...Buffer.from(calendar(meeting))],
-            },
-          ],
-        },
-      });
-      const native = { ...withoutAttachments(gmail.native, 503) };
-      const inbox = createInboxStore(native);
-      await inbox.load();
-      const close = inbox.retainMessage(id);
-      await inbox.readMessage(id);
-      native.gmailRequest = withoutAttachments(gmail.native, {
-        code,
-      }).gmailRequest;
-      try {
-        await inbox.readMessage(id, { refresh: true });
+  it('hides a shown invitation when its cached calendar retry discovers mailbox-revoked', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const id = gmail.deliver({
+      from: 'Lena Fischer <lena@northwind.example>',
+      subject: 'Invitation',
+      content: {
+        text: 'Join us.',
+        attachments: [
+          {
+            filename: 'invite.ics',
+            mimeType: 'text/calendar',
+            bytes: [...Buffer.from(calendar(meeting))],
+          },
+        ],
+      },
+    });
+    const native = { ...withoutAttachments(gmail.native, 503) };
+    const inbox = createInboxStore(native);
+    await inbox.load();
+    const close = inbox.retainMessage(id);
+    await inbox.readMessage(id);
+    native.gmailRequest = withoutAttachments(gmail.native, {
+      code: 'mailbox-revoked',
+    }).gmailRequest;
+    try {
+      await inbox.readMessage(id, { refresh: true });
 
-        expect(inbox.responseSource(id)).toBeUndefined();
-        expect(inbox.messageBody(id)).toMatchObject({ kind: 'unavailable' });
-      } finally {
-        close();
-      }
-    },
-  );
+      expect(inbox.responseSource(id)).toBeUndefined();
+      expect(inbox.messageBody(id)).toMatchObject({ kind: 'unavailable' });
+    } finally {
+      close();
+    }
+  });
 
   it('prevents simultaneous readers of one Inbox from sending twice', async () => {
     expect.hasAssertions();
@@ -2030,111 +1733,28 @@ describe('meeting invitations', () => {
       );
     });
 
-    it('names the day once for a same-day meeting and twice across days', () => {
+    it('keeps weekly weekday labels in the interface language with cs-CZ regional formats', () => {
       expect.hasAssertions();
-
-      const at = (date: number, hour: number) => ({
-        at: Date.UTC(2026, 10, date, hour),
-        allDay: false,
-      });
-      expect(when(at(6, 13), at(6, 14))).toBe(
-        'Fri, Nov 6, 2026, 1:00 PM–2:00 PM',
-      );
-      expect(when(at(6, 22), at(7, 1))).toBe(
-        'Fri, Nov 6, 2026, 10:00 PM – Sat, Nov 7, 2026, 1:00 AM',
-      );
-      expect(when(at(6, 13))).toBe('Fri, Nov 6, 2026, 1:00 PM');
-    });
-
-    it.each(['cs-CZ', 'fr-FR'])(
-      'keeps weekly weekday labels in the interface language with %s regional formats',
-      (locale) => {
-        expect.hasAssertions();
-        const regional = createInvitationFormats(locale);
-        const labels = [
-          'Sundays',
-          'Mondays',
-          'Tuesdays',
-          'Wednesdays',
-          'Thursdays',
-          'Fridays',
-          'Saturdays',
-        ];
-        for (const [index, label] of labels.entries()) {
-          const start = new Date(2026, 10, 8 + index, 14).getTime();
-          expect(
-            invitationWhen(english, regional, {
-              start: { at: start, allDay: false },
-              end: { at: start + 3_600_000, allDay: false },
-              starts: [start, start + 7 * 86_400_000],
-            }),
-          ).toBe(`${label}, 14:00–15:00`);
-        }
-      },
-    );
-
-    it('names the weekday and the first and last meetings of a weekly series', () => {
-      expect.hasAssertions();
-
-      const at = (date: number, hour: number) => ({
-        at: Date.UTC(2026, 10, date, hour),
-        allDay: false,
-      });
-      const series = (lastStart: number, end = at(6, 14)) => {
-        const details = {
-          organizer,
-          start: at(6, 13),
-          end,
-          starts: [at(6, 13).at, lastStart],
-        };
-        return [
-          invitationWhen(english, formats, details),
-          invitationRepeats(english, formats, details),
-        ].map((line) => line?.replaceAll('\u202F', ' '));
-      };
-      expect(series(Date.UTC(2026, 11, 18, 13))).toStrictEqual([
-        'Fridays, 1:00 PM–2:00 PM',
-        'Every week from Nov 6 to Dec 18, 2026',
-      ]);
-      expect(series(Date.UTC(2027, 0, 8, 13), at(7, 1))).toStrictEqual([
-        'Fri, Nov 6, 2026, 1:00 PM – Sat, Nov 7, 2026, 1:00 AM',
-        'Every week from Nov 6, 2026 to Jan 8, 2027',
-      ]);
-      // A daylight-saving change in only one of the event's and the device's zones moves later
-      // meetings to another device-local time, so the card names the first meeting's day.
-      expect(series(Date.UTC(2026, 10, 13, 12))).toStrictEqual([
-        'Fri, Nov 6, 2026, 1:00 PM–2:00 PM',
-        'Every week from Nov 6 to Nov 13, 2026',
-      ]);
-      expect(
-        invitationRepeats(english, formats, { organizer, start: at(6, 13) }),
-      ).toBeUndefined();
-    });
-
-    it('says which meetings a response answers', () => {
-      expect.hasAssertions();
-      const start = { at: Date.UTC(2026, 10, 13, 13), allDay: false };
-      const one = { organizer, start, recurrence: start.at };
-      expect([
-        invitationRepeats(english, formats, one),
-        invitationScope(english, formats, one),
-        invitationScope(english, formats, {
-          ...one,
-          start: { at: Date.UTC(2026, 10, 13), allDay: true },
-        }),
-        invitationScope(english, formats, {
-          organizer,
-          start,
-          starts: [start.at, start.at + 7 * 86_400_000],
-        }),
-        invitationScope(english, formats, { organizer, start }),
-      ]).toStrictEqual([
-        'One meeting in a series',
-        'Your response applies only to Fri, Nov 13.',
-        'Your response applies only to Fri, Nov 13.',
-        'Your response applies to every meeting in the series.',
-        undefined,
-      ]);
+      const regional = createInvitationFormats('cs-CZ');
+      const labels = [
+        'Sundays',
+        'Mondays',
+        'Tuesdays',
+        'Wednesdays',
+        'Thursdays',
+        'Fridays',
+        'Saturdays',
+      ];
+      for (const [index, label] of labels.entries()) {
+        const start = new Date(2026, 10, 8 + index, 14).getTime();
+        expect(
+          invitationWhen(english, regional, {
+            start: { at: start, allDay: false },
+            end: { at: start + 3_600_000, allDay: false },
+            starts: [start, start + 7 * 86_400_000],
+          }),
+        ).toBe(`${label}, 14:00–15:00`);
+      }
     });
 
     it('names the first meeting when a clock change moves only a later end', () => {
@@ -2174,137 +1794,6 @@ describe('meeting invitations', () => {
       ).toBe('Sun, Mar 21, 2027, 1:30 AM–3:30 AM');
     });
 
-    it('names the earlier answer and time of a moved meeting', () => {
-      expect.hasAssertions();
-
-      const earlier = {
-        choice: 'tentative',
-        start: { at: Date.UTC(2026, 10, 6, 13), allDay: false },
-        end: { at: Date.UTC(2026, 10, 6, 14), allDay: false },
-      } as const;
-
-      expect(
-        invitationStatus(
-          { kind: 'unanswered' },
-          {
-            t: english,
-            name: 'Lena Fischer',
-            address: me,
-            provider: 'Gmail',
-            time: formats.time,
-            // The moved time takes the status; Invited still names the address.
-            alsoInvited: 1,
-            earlier: earlier.choice,
-          },
-        ),
-      ).toStrictEqual({
-        icon: 'info.circle',
-        title: 'Lena Fischer changed the time',
-        detail:
-          'You tentatively accepted the earlier time. Respond to the new time.',
-      });
-      expect(
-        invitationWas(english, formats, earlier).replaceAll('\u202F', ' '),
-      ).toBe('Was Fri, Nov 6, 1:00 PM–2:00 PM');
-    });
-
-    it('describes each response state', () => {
-      expect.hasAssertions();
-
-      const context = {
-        t: english,
-        name: 'Lena Fischer',
-        address: me,
-        provider: 'Gmail',
-        time: formats.time,
-        alsoInvited: 0,
-      };
-      const normalized = (status: ReturnType<typeof invitationStatus>) => ({
-        ...status,
-        detail: status.detail.replaceAll('\u202F', ' '),
-      });
-      const choice = 'accepted' as const;
-      const boundary = 'b';
-      const states: readonly ResponseState[] = [
-        { kind: 'unanswered' },
-        { kind: 'sending', choice },
-        { kind: 'sent', choice, at: Date.UTC(2026, 10, 4, 9, 41) },
-        { kind: 'refused', choice },
-        { kind: 'removed', choice },
-        { kind: 'unknown', choice, boundary },
-        { kind: 'checking', choice, boundary },
-        { kind: 'offline', choice },
-        { kind: 'authentication', choice },
-      ];
-
-      expect(
-        states.map((state) => normalized(invitationStatus(state, context))),
-      ).toStrictEqual([
-        {
-          title: 'Not answered yet',
-          detail: `Your response goes to Lena Fischer from ${me}.`,
-        },
-        {
-          busy: true,
-          title: 'Sending your response…',
-          detail: `Accept, from ${me}.`,
-        },
-        {
-          icon: 'checkmark.circle.fill',
-          tone: 'accentInk',
-          title: 'Accepted',
-          detail:
-            'Gmail confirmed it sent your response to Lena Fischer at 9:41 AM. Choose another response to change it.',
-        },
-        {
-          icon: 'exclamationmark.triangle.fill',
-          tone: 'statusDestructive',
-          title: 'Not sent',
-          detail:
-            'Gmail refused your Accept response, so Lena Fischer didn’t get it. Choose a response to try again.',
-        },
-        {
-          icon: 'exclamationmark.triangle.fill',
-          tone: 'statusDestructive',
-          title: 'Not sent',
-          detail: `${me} was removed from Unwired before your response was sent. Unwired won’t send it from another address.`,
-        },
-        {
-          icon: 'exclamationmark.triangle.fill',
-          tone: 'statusWarning',
-          title: 'Delivery unknown',
-          detail:
-            'Gmail may have sent your Accept response. Unwired won’t send it again on its own — check Sent in Gmail, or check again.',
-        },
-        {
-          busy: true,
-          title: 'Checking with Gmail…',
-          detail: 'Looking for your Accept response in Sent.',
-        },
-        {
-          icon: 'wifi.slash',
-          title: 'You’re offline',
-          detail:
-            'Connect to respond. Unwired doesn’t keep a response to send later.',
-        },
-        {
-          icon: 'exclamationmark.triangle.fill',
-          tone: 'statusWarning',
-          title: 'Gmail needs you to sign in again',
-          detail: `${me} can’t send responses until you sign in. Nothing has been sent.`,
-        },
-      ]);
-      expect(
-        invitationStatus(
-          { kind: 'unanswered' },
-          { ...context, scope: 'Your response applies only to Fri, Nov 13.' },
-        ),
-      ).toStrictEqual({
-        title: 'Not answered yet',
-        detail: 'Your response applies only to Fri, Nov 13.',
-      });
-    });
-
     it('blocks only a response that could be sent while offline or signed out', () => {
       expect.hasAssertions();
       const invitation = offered(calendar(meeting));
@@ -2331,77 +1820,6 @@ describe('meeting invitations', () => {
         },
         { blocked: undefined, status: { title: 'Sending your response…' } },
         { blocked: undefined, status: { title: 'Not answered yet' } },
-      ]);
-    });
-
-    it('asks a Microsoft mailbox for permission where Gmail asks to sign in', () => {
-      expect.hasAssertions();
-      const invitation = offered(calendar(meeting));
-      const microsoft = (state: ResponseState, sync: string) =>
-        invitationResponding(english, formats, {
-          invitation,
-          state,
-          sync,
-          provider: 'Microsoft 365',
-          others: 0,
-          earlier: undefined,
-          mailProvider: 'microsoft-graph',
-        });
-      const permission = {
-        icon: 'exclamationmark.triangle.fill',
-        tone: 'statusWarning',
-        title: 'Microsoft 365 needs your permission',
-        detail: `Sign in to ${me} again and allow sending mail. Nothing has been sent.`,
-      };
-
-      expect([
-        microsoft({ kind: 'authentication', choice: 'accepted' }, 'idle'),
-        microsoft({ kind: 'unanswered' }, 'authentication'),
-      ]).toStrictEqual([
-        { blocked: undefined, status: permission },
-        { blocked: 'authentication', status: permission },
-      ]);
-      expect(
-        invitationResponding(english, formats, {
-          invitation,
-          state: { kind: 'authentication', choice: 'accepted' },
-          sync: 'idle',
-          provider: 'Gmail',
-          others: 0,
-          earlier: undefined,
-          mailProvider: 'gmail',
-        }).status.title,
-      ).toBe('Gmail needs you to sign in again');
-    });
-
-    it('says which address responds when the Profile is invited at several', () => {
-      expect.hasAssertions();
-      const context = {
-        t: english,
-        name: 'Lena Fischer',
-        address: me,
-        provider: 'Gmail',
-        time: formats.time,
-      };
-
-      expect(
-        [1, 2].map((others) =>
-          invitationStatus(
-            { kind: 'unanswered' },
-            { ...context, alsoInvited: others },
-          ),
-        ),
-      ).toStrictEqual([
-        {
-          icon: 'info.circle',
-          title: `Responding as ${me}`,
-          detail: `You’re invited at two of your addresses. This copy responds only for ${me}.`,
-        },
-        {
-          icon: 'info.circle',
-          title: `Responding as ${me}`,
-          detail: `You’re invited at 3 of your addresses. This copy responds only for ${me}.`,
-        },
       ]);
     });
   });

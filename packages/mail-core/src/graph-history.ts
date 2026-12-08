@@ -21,7 +21,7 @@ export const historyPage = 50;
 // Inbox, Sent Items and Archive, then the mailbox's own folders. Deleted Items, Junk Email, Drafts
 // and Outbox stay out, as Trash and Spam stay out of Gmail's All Mail. Move to lists every own
 // folder unless the mailbox has more than it lists; then the walked inventory names them too, and
-// they are `known` once the current walk completed.
+// they are `known` once the current walk completed without being cut short.
 export const historyFolders = (document: MailboxDocument) => {
   const limited = document.labelsLimited === true;
   const inventory = document.graphHistory?.inventory;
@@ -39,7 +39,9 @@ export const historyFolders = (document: MailboxDocument) => {
     ],
     known:
       !limited ||
-      (inventory?.found !== undefined && inventory.walk === undefined),
+      (inventory?.found !== undefined &&
+        inventory.walk === undefined &&
+        inventory.partial !== true),
   };
 };
 
@@ -49,12 +51,13 @@ export const walkDue = (document: MailboxDocument, walked: boolean) =>
   document.labelsLimited === true &&
   (document.graphHistory?.inventory?.walk !== undefined || !walked);
 
-// The saved folders a step starts from: once the mailbox's folders are all known, a folder it no
-// longer has leaves the history.
-export const keptFolders = (document: MailboxDocument) => {
+// The saved folders a step starts from: once the mailbox's folders are all known, and no new walk
+// is due to check them, a folder it no longer has leaves the history.
+export const keptFolders = (document: MailboxDocument, walked: boolean) => {
   const { wanted, known } = historyFolders(document);
+  const keep = !known || walkDue(document, walked);
   return (document.graphHistory?.folders ?? []).filter(
-    ({ folder }) => !known || wanted.includes(folder),
+    ({ folder }) => keep || wanted.includes(folder),
   );
 };
 

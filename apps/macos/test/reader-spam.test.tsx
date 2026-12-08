@@ -3,7 +3,6 @@ import { createImapInbox } from '@private-email/mail-core/imap-inbox';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { singleMailbox } from '@private-email/mail-core/mailboxes';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
-import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import {
   act,
@@ -44,25 +43,9 @@ const gmailMailbox = async () => {
     openSpam: () => inbox.openView('SPAM'),
     reported: () => gmail.labelsOf(inboxMessage).includes('SPAM'),
     returned: () => gmail.labelsOf(spam).includes('INBOX'),
-  };
-};
-
-const microsoftMailbox = async () => {
-  const graph = createSyntheticGraph({ messages: 0 });
-  const inboxMessage = graph.deliver({ subject: 'Lunch on Friday' });
-  const spam = graph.deliver({ subject: 'Seed catalogue' });
-  graph.move(spam, 'junkemail');
-  const inbox = createInboxStore(graph.native, { provider: 'microsoft-graph' });
-  await inbox.load();
-  return {
-    inbox,
-    provider: 'microsoft-graph' as const,
-    inboxMessage,
-    spam,
-    folder: 'SPAM',
-    openSpam: () => inbox.openView('SPAM'),
-    reported: () => graph.folderOf(inboxMessage) === 'junkemail',
-    returned: () => graph.folderOf(spam) === 'inbox',
+    restoredToSpam: async () =>
+      gmail.labelsOf(spam).includes('SPAM') &&
+      !gmail.labelsOf(spam).includes('INBOX'),
   };
 };
 
@@ -83,12 +66,19 @@ const imapMailbox = async (roles: string[]) => {
     openSpam: () => inbox.openFolder('Junk'),
     reported: () => imap.server.changes.at(-1) === `move INBOX ${uid} Junk`,
     returned: () => imap.server.changes.at(-1) === `move Junk ${junk} INBOX`,
+    restoredToSpam: async () => {
+      await inbox.openFolder('Junk');
+      const listed = inbox.folder('Junk');
+      return (
+        /^move INBOX \d+ Junk$/u.test(imap.server.changes.at(-1) ?? '') &&
+        listed.kind === 'ready' &&
+        listed.messages.some(({ subject }) => subject === 'Seed catalogue')
+      );
+    },
   };
 };
 
-type Mailbox = Awaited<
-  ReturnType<typeof gmailMailbox | typeof microsoftMailbox | typeof imapMailbox>
->;
+type Mailbox = Awaited<ReturnType<typeof gmailMailbox | typeof imapMailbox>>;
 
 type Opened = Pick<Mailbox, 'inbox' | 'provider'>;
 
@@ -165,11 +155,6 @@ describe('moving to Spam from the Mac reader', () => {
       rest: ['Labels', 'Message Zoom…'],
     },
     {
-      provider: 'Microsoft',
-      mailbox: microsoftMailbox,
-      rest: ['Message Zoom…'],
-    },
-    {
       provider: 'IMAP',
       mailbox: () => imapMailbox(['junk']),
       rest: ['Message Zoom…'],
@@ -230,6 +215,7 @@ describe('moving to Spam from the Mac reader', () => {
           returned: false,
         });
       });
+      await expect(second.restoredToSpam()).resolves.toBe(true);
       // An Undo says so in the pill too, and offers none of its own.
       await expect(
         within(screen.getByTestId('pill')).findByText(

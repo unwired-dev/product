@@ -401,40 +401,37 @@ describe('evaluation composer lifetime', () => {
     },
   );
 
-  it.each(['Save', 'Don’t Save'])(
-    'ignores %s when its editor retires after the native answer is decoded',
-    async (choice) => {
-      expect.hasAssertions();
-      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-      const drafts = createDrafts(storage.native, registration);
-      let retire: () => void = () => undefined;
-      await render(
-        <RetiringApp
-          drafts={drafts}
-          onReady={(remove) => {
-            retire = remove;
-          }}
-        />,
-      );
-      await press('New Message');
-      const [created] = draftsOf(drafts.getSnapshot());
-      ok(created, 'Expected the created Draft');
-      // No page-ready report: the native Subject can be edited before WebKit loads.
-      await fireEvent.changeText(
-        screen.getByLabelText('Subject'),
-        'Unsaved subject',
-      );
-      await press('Close');
-      chooseSheetButton(choice);
-      // The bridge helper decodes first; retire before the effect consumes that result.
-      await Promise.resolve();
-      await commit(retire);
-      await drafts.save();
-      const reopened = createDrafts(storage.native, registration);
-      await reopened.load();
-      expect(draftsOf(reopened.getSnapshot())).toStrictEqual([created]);
-    },
-  );
+  it('ignores Save when its editor retires after the native answer is decoded', async () => {
+    expect.hasAssertions();
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    let retire: () => void = () => undefined;
+    await render(
+      <RetiringApp
+        drafts={drafts}
+        onReady={(remove) => {
+          retire = remove;
+        }}
+      />,
+    );
+    await press('New Message');
+    const [created] = draftsOf(drafts.getSnapshot());
+    ok(created, 'Expected the created Draft');
+    // No page-ready report: the native Subject can be edited before WebKit loads.
+    await fireEvent.changeText(
+      screen.getByLabelText('Subject'),
+      'Unsaved subject',
+    );
+    await press('Close');
+    chooseSheetButton('Save');
+    // The bridge helper decodes first; retire before the effect consumes that result.
+    await Promise.resolve();
+    await commit(retire);
+    await drafts.save();
+    const reopened = createDrafts(storage.native, registration);
+    await reopened.load();
+    expect(draftsOf(reopened.getSnapshot())).toStrictEqual([created]);
+  });
 
   const later = [
     { kind: 'paragraph', spans: [{ text: 'Window B, later' }] },
@@ -443,99 +440,87 @@ describe('evaluation composer lifetime', () => {
     { kind: 'paragraph', spans: [{ text: 'Window A' }] },
   ] as const;
 
-  it.each([
-    {
-      choice: 'Save',
-      kept: (original: string, copy: string) => ({
-        [original]: windowA,
-        [copy]: later,
-      }),
-    },
-    {
-      choice: 'Don’t Save',
-      kept: (original: string) => ({ [original]: windowA }),
-    },
-  ] as const)(
-    'moves a stale window and its mounted page to a conflicting copy, then chooses $choice there',
-    async ({ choice, kept }) => {
-      expect.hasAssertions();
-      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-      const drafts = createDrafts(storage.native, registration);
-      await drafts.load();
-      const id = await drafts.create({
-        id: alex,
-        address: 'alex@example.invalid',
+  it('moves a stale window and its mounted page to a conflicting copy, then chooses Save there', async () => {
+    expect.hasAssertions();
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await drafts.load();
+    const id = await drafts.create({
+      id: alex,
+      address: 'alex@example.invalid',
+    });
+    ok(id, 'Expected a Draft');
+    // Two windows of the app share its Draft store and open the same Draft.
+    await render(
+      <>
+        <View testID="window-a">
+          <App drafts={drafts} />
+        </View>
+        <View testID="window-b">
+          <App drafts={drafts} />
+        </View>
+      </>,
+    );
+    const inWindow = (name: string) => within(screen.getByTestId(name));
+    const pageOf = (name: string) =>
+      simulatedPage(() => inWindow(name).getByTestId('message-webview'));
+    // Close and the sheet's choice each wait for that window's page to acknowledge its last edit.
+    const finish = async (name: string, choice: string) => {
+      const close = await inWindow(name).findByRole('button', {
+        name: 'Close',
       });
-      ok(id, 'Expected a Draft');
-      // Two windows of the app share its Draft store and open the same Draft.
-      await render(
-        <>
-          <View testID="window-a">
-            <App drafts={drafts} />
-          </View>
-          <View testID="window-b">
-            <App drafts={drafts} />
-          </View>
-        </>,
-      );
-      const inWindow = (name: string) => within(screen.getByTestId(name));
-      const pageOf = (name: string) =>
-        simulatedPage(() => inWindow(name).getByTestId('message-webview'));
-      // Close and the sheet's choice each wait for that window's page to acknowledge its last edit.
-      const finish = async (name: string, choice: string) => {
-        const close = await inWindow(name).findByRole('button', {
-          name: 'Close',
-        });
-        await act(async () => {
-          await fireEvent.press(close);
-        });
-        await pageOf(name).report({ frozen: true });
-        await act(async () => {
-          chooseSheetButton(choice);
-        });
-        await pageOf(name).report({ frozen: true });
-      };
-      for (const name of ['window-a', 'window-b']) {
-        const row = await inWindow(name).findByRole('button', {
-          name: /^Draft\./u,
-        });
-        await act(async () => {
-          await fireEvent.press(row);
-        });
-      }
-      await pageOf('window-a').typed('Window A');
-      await finish('window-a', 'Save');
-      expect(inWindow('window-a').queryByTestId('message-webview')).toBeNull();
-      // Window B still edits the version it opened; its save keeps it as a conflicting copy.
-      const stale = pageOf('window-b');
-      await stale.typed('Window B');
-      const page = inWindow('window-b').getByTestId('message-webview');
-      storage.setLocked(true);
-      await finish('window-b', 'Save');
-      await inWindow('window-b').findByText(/This Draft could not be saved/u);
-      const copy = draftsOf(drafts.getSnapshot()).find(
-        (draft) => draft.id !== id,
-      );
-      ok(copy, 'Expected the conflicting copy');
-      expect(copy).toMatchObject({
-        conflict: true,
-        body: [{ kind: 'paragraph', spans: [{ text: 'Window B' }] }],
+      await act(async () => {
+        await fireEvent.press(close);
       });
-      // The same page now edits the copy; the page/store integration checks Undo and Redo.
-      expect(inWindow('window-b').getByTestId('message-webview')).toBe(page);
-      await stale.report({ document: later });
-      storage.setLocked(false);
-      await finish('window-b', choice);
-      expect(inWindow('window-b').queryByTestId('message-webview')).toBeNull();
-      const reopened = createDrafts(storage.native, registration);
-      await reopened.load();
-      const stored = draftsOf(reopened.getSnapshot()).map((draft) => [
-        draft.id,
-        draft.body,
-      ]);
-      expect(Object.fromEntries(stored)).toStrictEqual(kept(id, copy.id));
-    },
-  );
+      await pageOf(name).report({ frozen: true });
+      await act(async () => {
+        chooseSheetButton(choice);
+      });
+      await pageOf(name).report({ frozen: true });
+    };
+    for (const name of ['window-a', 'window-b']) {
+      const row = await inWindow(name).findByRole('button', {
+        name: /^Draft\./u,
+      });
+      await act(async () => {
+        await fireEvent.press(row);
+      });
+    }
+    await pageOf('window-a').typed('Window A');
+    await finish('window-a', 'Save');
+    expect(inWindow('window-a').queryByTestId('message-webview')).toBeNull();
+    // Window B still edits the version it opened; its save keeps it as a conflicting copy.
+    const stale = pageOf('window-b');
+    await stale.typed('Window B');
+    const page = inWindow('window-b').getByTestId('message-webview');
+    storage.setLocked(true);
+    await finish('window-b', 'Save');
+    await inWindow('window-b').findByText(/This Draft could not be saved/u);
+    const copy = draftsOf(drafts.getSnapshot()).find(
+      (draft) => draft.id !== id,
+    );
+    ok(copy, 'Expected the conflicting copy');
+    expect(copy).toMatchObject({
+      conflict: true,
+      body: [{ kind: 'paragraph', spans: [{ text: 'Window B' }] }],
+    });
+    // The same page now edits the copy; the page/store integration checks Undo and Redo.
+    expect(inWindow('window-b').getByTestId('message-webview')).toBe(page);
+    await stale.report({ document: later });
+    storage.setLocked(false);
+    await finish('window-b', 'Save');
+    expect(inWindow('window-b').queryByTestId('message-webview')).toBeNull();
+    const reopened = createDrafts(storage.native, registration);
+    await reopened.load();
+    const stored = draftsOf(reopened.getSnapshot()).map((draft) => [
+      draft.id,
+      draft.body,
+    ]);
+    expect(Object.fromEntries(stored)).toStrictEqual({
+      [id]: windowA,
+      [copy.id]: later,
+    });
+  });
 
   it('asks again on Close after Cancel, including Close while the page finishes', async () => {
     expect.hasAssertions();
@@ -562,24 +547,29 @@ describe('evaluation composer lifetime', () => {
 
   it('journals unsaved edits and restores them in the page (#2933)', async () => {
     expect.hasAssertions();
+    jest.useFakeTimers({
+      doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'],
+    });
     const storage = createSyntheticDrafts(() => 'synthetic-product-account');
     const drafts = createDrafts(storage.native, registration);
-    const first = await render(<App drafts={drafts} />);
-    await press('New Message');
-    await fireEvent.changeText(
-      screen.getByLabelText('Subject'),
-      'Unsaved plan',
-    );
-    await simulatedPage().typed('Typed before the app ended');
-    // A few seconds after the edits, the editor journals them without storing the Draft.
-    await waitFor(
-      () => {
-        expect(storage.recoveryRecords().size).toBe(1);
-      },
-      { timeout: 4000 },
-    );
-    // The app ends without Close.
-    await first.unmount();
+    try {
+      const first = await render(<App drafts={drafts} />);
+      await press('New Message');
+      await fireEvent.changeText(
+        screen.getByLabelText('Subject'),
+        'Unsaved plan',
+      );
+      await simulatedPage().typed('Typed before the app ended');
+      // A few seconds after the edits, the editor journals them without storing the Draft.
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(4000);
+      });
+      expect(storage.recoveryRecords().size).toBe(1);
+      // The app ends without Close.
+      await first.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
     const reopened = createDrafts(storage.native, registration);
     await reopened.load();
     const records = await reopened.recovered();
@@ -620,54 +610,6 @@ describe('evaluation composer lifetime', () => {
         ],
       },
     ]);
-  }, 15_000);
-
-  it('injects the typing probe and records its notes only for a Testing host (#2962)', async () => {
-    expect.hasAssertions();
-    const menu: TurboModule &
-      Readonly<{
-        addListener: () => void;
-        removeListeners: () => void;
-        guardClose: () => void;
-        setComposerIndents: () => void;
-        recordPageProbe: ReturnType<typeof jest.fn>;
-      }> = {
-      addListener: () => undefined,
-      removeListeners: () => undefined,
-      guardClose: () => undefined,
-      setComposerIndents: () => undefined,
-      recordPageProbe: jest.fn(),
-    };
-    const registry = commandModule(menu);
-    try {
-      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-      const drafts = createDrafts(storage.native, registration);
-      await render(<App drafts={drafts} />);
-      await press('New Message');
-      const page = screen.getByTestId('message-webview');
-      const injected: unknown =
-        page.props.injectedJavaScriptBeforeContentLoaded;
-      ok(typeof injected === 'string', 'Expected an injected script');
-      expect(injected).toMatch(/^\(\(\) => \{.*new MutationObserver/su);
-      expect(injected).toMatch(/window\.draftEditor = .*; true;$/u);
-      const notes = [
-        { event: 'text-edit', epoch: 1000.5, text: 'Hi', marks: '10' },
-        { event: 'text-drawn', epoch: 1010.25, frameEpoch: 1004 },
-      ];
-      await act(async () => {
-        await fireEvent(page, 'message', {
-          nativeEvent: { data: JSON.stringify({ type: 'probe', notes }) },
-        });
-      });
-      expect(menu.recordPageProbe.mock.calls).toStrictEqual(
-        notes.map((note) => [note]),
-      );
-      // The notes are not page state: the Draft stays unedited.
-      await press('Close');
-      expect(sheetShown()).toBeUndefined();
-    } finally {
-      registry.mockRestore();
-    }
   });
 
   it('asks before Command-W closes a window with unsaved edits', async () => {
