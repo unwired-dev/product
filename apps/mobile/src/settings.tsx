@@ -904,7 +904,7 @@ export function SettingsWorkspace({
       <>
         {titleView}
         {/* An empty right view still takes room in the bar, which pushes a long title off centre. */}
-        {accessory == null ? null : (
+        {accessory === null || accessory === undefined ? null : (
           <ScreenStackHeaderRightView hidesSharedBackground>
             {accessory}
           </ScreenStackHeaderRightView>

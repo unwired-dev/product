@@ -734,7 +734,7 @@ form accessories, keyboards, status bar).
   12.5pt) sits in a 24pt slot, and a row pads 13pt: at least 52pt tall, 56pt
   with a switch and 62pt with its 36pt push button. A destructive label alone in
   its row, such as Delete Unwired Account…, is a 52pt row too. Rows are divided
-  by a 1pt `separator` rule inset to the row's padding. The Settings list's
+  by a 1pt `separator` rule inset 16pt from each side. The Settings list's
   destinations end in a 17pt semibold `chevron.right` in `labelTertiary`.
 - **Icons:** SF Symbols only, regular weight, tinted with a color token. The
   approved compose Writing tools control uses `sparkles`; other controls never use
