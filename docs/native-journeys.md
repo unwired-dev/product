@@ -1736,7 +1736,11 @@ and Return submits it. On iPad each audit permits the Mailboxes sidebar's
 SwiftUI Edit button to fail Dynamic Type, which the audit reports though the button's text
 grows with the text size: after the Mailboxes audit the journey relaunches at the largest
 accessibility size, checks that the button is more than two and a half times as tall and still
-in reach, and relaunches at the system's size ([#2769](https://github.com/unwired-dev/product/issues/2769)). The expanded
+in reach, and relaunches at the system's size ([#2769](https://github.com/unwired-dev/product/issues/2769)).
+The Mailboxes audit also permits the message list's search field, UIKit's search text field,
+which it sometimes reports for Dynamic Type though the field grows: at the same relaunch the
+journey checks that the field is more than one and a half times as tall
+([#3519](https://github.com/unwired-dev/product/issues/3519)). The expanded
 composer is modal, but the audit still measures that Edit button's contrast
 under it, so its Composer audit permits that finding. In the reader, Command-K with no field focused opens the palette
 ([#3484](https://github.com/unwired-dev/product/issues/3484)), whose

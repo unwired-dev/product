@@ -4325,12 +4325,16 @@ final class InboxTests: XCTestCase {
   }
 
   // #2769: the iPad Mailboxes sidebar's SwiftUI Edit button grows with the text size, though the
-  // Dynamic Type audit reports it, so the journey measures it at the largest size instead. Mailboxes
-  // is showing; it shows again, at the system's text size, when this returns.
+  // Dynamic Type audit reports it, so the journey measures it at the largest size instead. The
+  // message list's search field, which the audit sometimes reports as well, is measured the same
+  // way (#3519). Mailboxes is showing; it shows again, at the system's text size, when this returns.
   private func verifyMailboxesEditLargestText(_ app: XCUIApplication) {
     let edit = app.buttons["mailboxes-edit"]
+    let search = app.searchFields["Search senders and subjects"]
     let height = edit.frame.height
+    let searchHeight = search.frame.height
     XCTAssertGreaterThan(height, 0)
+    XCTAssertGreaterThan(searchHeight, 0)
     let arguments = app.launchArguments
     func relaunch() {
       app.terminate()
@@ -4344,6 +4348,7 @@ final class InboxTests: XCTestCase {
     relaunch()
     XCTAssertGreaterThan(edit.frame.height, height * 2.5)
     XCTAssertTrue(edit.isHittable)
+    XCTAssertGreaterThan(search.frame.height, searchHeight * 1.5)
     app.launchArguments = arguments
     relaunch()
   }
@@ -4737,6 +4742,12 @@ final class InboxTests: XCTestCase {
     where UIDevice.current.userInterfaceIdiom == .pad
       && issue.element?.identifier == "mailboxes-edit":
       return "Mailboxes Edit button, which grows with the text size (#2769)"
+    // The message list's search field, UIKit's UISearchTextField, which grows with the text size
+    // all the same: verifyMailboxesEditLargestText measures it (#3519).
+    case .dynamicType
+    where UIDevice.current.userInterfaceIdiom == .pad && screen == "Mailboxes"
+      && issue.element?.elementType == .searchField && label == "Search senders and subjects":
+      return "system search field, which grows with the text size (#3519)"
     // WCAG sets no contrast for an inactive control, such as the Link Editor's Apply before a link.
     case .contrast where issue.element?.elementType == .button && issue.element?.isEnabled == false:
       return "inactive control"
