@@ -18,11 +18,13 @@ import {
   trustedDeviceReconnectRequiredErrorCode,
   trustedDeviceRevokedErrorCode,
 } from './productAccountAuth.js';
-import { enqueueGmailWakeupsFromMetadata } from './pushRelay.js';
+import {
+  enqueueGmailWakeupsFromMetadata,
+  maxMicrosoftGraphNotificationsPerRequest,
+} from './pushRelay.js';
 import { signInLinkErrorCodes } from './signInLinks.js';
 
 const http = httpRouter();
-const maxMicrosoftGraphNotificationsPerRequest = 100;
 const recentAuthenticationMaximumAgeSeconds = 5 * 60;
 const recentAuthenticationClockSkewSeconds = 5;
 
@@ -494,16 +496,11 @@ async function microsoftGraphPushResponse(
           { clientStateDigest, subscriptionId: notification.subscriptionId },
         );
       }
-      yield* Effect.forEach(
-        uniqueNotifications.values(),
-        (notification) =>
-          call(async () =>
-            ctx.runMutation(internal.pushRelay.enqueueMicrosoftGraphWakeup, {
-              ...notification,
-              routeId,
-            }),
-          ),
-        { discard: true },
+      yield* call(async () =>
+        ctx.runMutation(internal.pushRelay.enqueueMicrosoftGraphWakeups, {
+          notifications: [...uniqueNotifications.values()],
+          routeId,
+        }),
       );
       return new Response(null, { status: 202 });
     }),
