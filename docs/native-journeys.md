@@ -562,7 +562,8 @@ above **Cancel**; **Cancel** closes it, and **Block** in the last orientation
 blocks the domain. After **Block Sender…** blocks the address again, Settings ›
 Blocked Senders keeps the domain, its choices and the address in the window, a
 swipe's **Delete** unblocks each in the last orientation, and the journey
-relaunches at the default size. The tap that
+relaunches at the default size. On iPhone each relaunch first shows the restored
+reader and goes Back to the Inbox ([#3407](https://github.com/unwired-dev/product/issues/3407)). The tap that
 closes an open menu goes to the link in the rendered body on iPad, and on iPhone
 to the dimmed top half above the Labels sheet
 ([#2781](https://github.com/unwired-dev/product/issues/2781)). The
@@ -579,7 +580,8 @@ kept as attachments.
 Back in that message, the journey chooses **Pin**
 ([#2343](https://github.com/unwired-dev/product/issues/2343)): from the
 toolbar's last group on iPad and from the Reply sheet on iPhone; the reader then
-offers **Unpin**. After a relaunch the row reads `… Pinned`, and **Unpin** in the
+offers **Unpin**. After a relaunch, which on iPhone first shows the restored reader and goes Back
+([#3407](https://github.com/unwired-dev/product/issues/3407)), the row reads `… Pinned`, and **Unpin** in the
 reopened reader removes the Pin. The pinned reader and the relaunched Inbox are
 kept as attachments.
 
@@ -1755,7 +1757,8 @@ opens as Add Link with Text from the selection and Link focused and empty, shows
 the invalid-link reason after Return, and leaves the body and selection as they
 were when dismissed. A valid destination applied with Return makes the control
 Edit Link, which offers Remove Link; one Undo removes the link and keeps the
-text, and Redo restores it, in iPad's expanded composer. After relaunch, the Inbox lists the saved Draft,
+text, and Redo restores it, in iPad's expanded composer. After relaunch, which on iPhone first shows the
+restored reader and goes Back ([#3407](https://github.com/unwired-dev/product/issues/3407)), the Inbox lists the saved Draft,
 which reopens with both edits and the link's destination; when the docked reply's iPad format bar is too narrow
 for it, Edit Link comes from **More Lists and Links**
 ([#2357](https://github.com/unwired-dev/product/issues/2357)). Each relaunched
