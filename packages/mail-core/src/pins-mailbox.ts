@@ -151,7 +151,7 @@ export function createPinsMailbox<
       !('readPinnedThread' in inbox) ||
       pinsAnswered !== pinsRead ||
       answer?.kind !== 'read' ||
-      [...each.provider.values()].some(underWay)
+      threadsOf(id).some((thread) => underWay(each.provider.get(thread)))
     ) {
       return;
     }

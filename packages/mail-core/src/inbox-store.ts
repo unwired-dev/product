@@ -149,6 +149,7 @@ import {
   withinMetadataBudgets,
 } from './message-body.ts';
 import { messageIdOf } from './outgoing-message.ts';
+import { pinnedThread } from './pins.ts';
 import {
   createRemoteContentLoader,
   shownRemote,
@@ -5022,24 +5023,29 @@ export function createInboxStore(
           threadMail,
           'Thread mail',
         ).pipe(
-          Effect.map((answer) =>
-            answer?.kind === 'read'
-              ? {
-                  ...answer,
-                  messages: ownSaved(
-                    withHeldThreads(
-                      answer.messages,
-                      [...new Set(threads)].flatMap((thread) =>
-                        (pinnedReads.get(thread) ?? []).flatMap((id) => {
-                          const message = found.get(id);
-                          return message === undefined ? [] : [message];
-                        }),
-                      ),
-                    ),
+          Effect.map((answer) => {
+            if (answer?.kind !== 'read') {
+              return answer;
+            }
+            // A Thread with saved mail lists it from then on, never again what a read held.
+            for (const message of answer.messages) {
+              pinnedReads.delete(pinnedThread(message));
+            }
+            return {
+              ...answer,
+              messages: ownSaved(
+                withHeldThreads(
+                  answer.messages,
+                  [...new Set(threads)].flatMap((thread) =>
+                    (pinnedReads.get(thread) ?? []).flatMap((id) => {
+                      const message = found.get(id);
+                      return message === undefined ? [] : [message];
+                    }),
                   ),
-                }
-              : answer,
-          ),
+                ),
+              ),
+            };
+          }),
         ),
       ),
     // Searches this mailbox at its provider; undefined when the Inbox closed or changed meanwhile.

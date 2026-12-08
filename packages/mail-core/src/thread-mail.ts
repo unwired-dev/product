@@ -41,15 +41,15 @@ export const threadMail = <M extends Row>(
 const isDraft = (message: GmailMessage) =>
   labelsOf(message).includes('DRAFT') || message.draft === true;
 
-// The `saved` messages with the `held` ones but Drafts of each Thread none of whose messages is
-// saved, newest first.
+// The `saved` messages with the `held` ones but Drafts, Spam and Trash, newest first.
 export const withHeldThreads = (
   saved: readonly GmailMessage[],
   held: readonly GmailMessage[],
 ) => {
-  const savedOnes = new Set(saved.map(pinnedThread));
   const added = held.filter(
-    (message) => !savedOnes.has(pinnedThread(message)) && !isDraft(message),
+    (message) =>
+      !isDraft(message) &&
+      !labelsOf(message).some((label) => label === 'SPAM' || label === 'TRASH'),
   );
   return added.length === 0 ? saved : Arr.sort([...saved, ...added], newest);
 };
