@@ -662,6 +662,11 @@ final class InboxTests: XCTestCase {
     func reopen() {
       app.terminate()
       app.launch()
+      // The first relaunch comes seconds after the reader opened, which can beat saving its place
+      // (#3406), and the last comes from Settings, so iPhone shows the restored reader or the list
+      // (#3407).
+      waitWithoutWelcome(for: row, sender, in: app)
+      if sender.exists { leaveRestoredReader(sender, in: app) }
       waitWithoutWelcome(for: row, in: app)
       for _ in 0..<5 where !row.isHittable { app.swipeDown() }
       row.tap()
@@ -786,6 +791,7 @@ final class InboxTests: XCTestCase {
     app.terminate()
     app.launch()
     let pinned = app.buttons["\(row). Pinned"]
+    leaveRestoredReader(header("rowan@example.invalid", in: app), in: app)
     waitWithoutWelcome(for: pinned, in: app)
     attachScreen("Pinned row after relaunch", of: app, to: self)
     pinned.tap()
@@ -3355,13 +3361,24 @@ final class InboxTests: XCTestCase {
 
   // #1070: a launch with a saved account shows no Welcome before `settled`. Queries run back to
   // back, since an expectation's 1-second polling would miss a brief flash.
-  private func waitWithoutWelcome(for settled: XCUIElement, in app: XCUIApplication) {
+  private func waitWithoutWelcome(for settled: XCUIElement..., in app: XCUIApplication) {
     let welcome = app.staticTexts["Your mail,\non your devices."]
     let deadline = Date().addingTimeInterval(20)
-    while !settled.exists && Date() < deadline {
+    let shown = { settled.contains { $0.exists } }
+    while !shown() && Date() < deadline {
       XCTAssertFalse(welcome.exists, "Welcome showed before the saved account's page")
     }
-    XCTAssertTrue(settled.exists)
+    XCTAssertTrue(shown())
+  }
+
+  // #3407: on iPhone a relaunch shows the reader of the message the scene last saved as selected
+  // over the list (#3406), and Back returns to the list. iPad lists the rows beside the reader.
+  private func leaveRestoredReader(_ header: XCUIElement, in app: XCUIApplication) {
+    guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+    waitWithoutWelcome(for: header, in: app)
+    app.navigationBars.buttons.matching(
+      NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Back", "Back,")
+    ).firstMatch.tap()
   }
 
   // #2363: on iPad the sidebar toggle, the Command Input and the reader toolbar share the top row's
@@ -4303,6 +4320,7 @@ final class InboxTests: XCTestCase {
     app.terminate()
     app.launch()
     let draft = row("Draft. Re: Outlook update 003 by keyboard")
+    leaveRestoredReader(text("Outlook update 003 body.", in: app), in: app)
     XCTAssertTrue(draft.waitForExistence(timeout: 30))
     draft.tap()
     XCTAssertTrue(subject.waitForExistence(timeout: 15))
