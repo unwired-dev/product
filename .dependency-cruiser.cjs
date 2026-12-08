@@ -46,7 +46,11 @@ const ENTRY_POINTS = PACKAGES.flatMap(({ folder, manifest }) =>
  * A regex for the given packages: their folders, and their names, which an
  * import keeps when pnpm has not linked the package where it could resolve.
  *
- * @param {typeof PACKAGES} packages The packages to match.
+ * @param {readonly {
+ *   readonly folder: string;
+ *   readonly manifest: { readonly name: string };
+ * }[]} packages
+ *   The packages to match.
  * @returns {string} The anchored regex.
  */
 const packagesPattern = (packages) =>
