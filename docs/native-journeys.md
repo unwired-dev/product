@@ -1737,7 +1737,7 @@ SwiftUI Edit button to fail Dynamic Type, which the audit reports though the but
 grows with the text size: after the Mailboxes audit the journey relaunches at the largest
 accessibility size, checks that the button is more than two and a half times as tall and still
 in reach, and relaunches at the system's size ([#2769](https://github.com/unwired-dev/product/issues/2769)).
-The Mailboxes audit also permits the message list's search field, UIKit's search text field,
+The Mailboxes audit also permits the message list's search field, React Native's text input,
 which it sometimes reports for Dynamic Type though the field grows: at the same relaunch the
 journey checks that the field is more than one and a half times as tall
 ([#3519](https://github.com/unwired-dev/product/issues/3519)). The expanded

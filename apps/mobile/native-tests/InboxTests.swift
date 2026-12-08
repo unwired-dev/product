@@ -4348,6 +4348,8 @@ final class InboxTests: XCTestCase {
     relaunch()
     XCTAssertGreaterThan(edit.frame.height, height * 2.5)
     XCTAssertTrue(edit.isHittable)
+    // The field replaces its placeholder once the mailbox is readable.
+    XCTAssertTrue(search.waitForExistence(timeout: 20))
     XCTAssertGreaterThan(search.frame.height, searchHeight * 1.5)
     app.launchArguments = arguments
     relaunch()
@@ -4742,12 +4744,12 @@ final class InboxTests: XCTestCase {
     where UIDevice.current.userInterfaceIdiom == .pad
       && issue.element?.identifier == "mailboxes-edit":
       return "Mailboxes Edit button, which grows with the text size (#2769)"
-    // The message list's search field, UIKit's UISearchTextField, which grows with the text size
-    // all the same: verifyMailboxesEditLargestText measures it (#3519).
+    // The iPad message list's search field, React Native's single-line TextInput in SearchField,
+    // which grows with the text size all the same: verifyMailboxesEditLargestText measures it (#3519).
     case .dynamicType
     where UIDevice.current.userInterfaceIdiom == .pad && screen == "Mailboxes"
       && issue.element?.elementType == .searchField && label == "Search senders and subjects":
-      return "system search field, which grows with the text size (#3519)"
+      return "React Native search field, which grows with the text size (#3519)"
     // WCAG sets no contrast for an inactive control, such as the Link Editor's Apply before a link.
     case .contrast where issue.element?.elementType == .button && issue.element?.isEnabled == false:
       return "inactive control"
