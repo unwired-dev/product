@@ -1797,7 +1797,8 @@ Settings and each destination it lists pass the clipped-text and Dynamic Type
 audits, and no text of four or more characters is narrower than 60 points, the
 width of a title squeezed beside its value a letter to a line. On another fresh
 launch each button and switch, on iPhone and in iPad's detail, scrolls into
-reach. Relaunched at
+reach, taken from the top of the page down
+([#3524](https://github.com/unwired-dev/product/issues/3524)). Relaunched at
 that size ([#2230](https://github.com/unwired-dev/product/issues/2230)),
 the reopened Draft's composer passes the clipped-text audit, expanded on iPad,
 and its fields scroll into reach with **Show Cc and Bcc**, where the Dynamic Type

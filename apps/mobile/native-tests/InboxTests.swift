@@ -4509,10 +4509,16 @@ final class InboxTests: XCTestCase {
       if destination == nil && !phone { continue }
       // Each control scrolls into reach, checked on a fresh launch because the audit leaves the app
       // at the system's text size. On iPad the swipe scrolls the detail, so the check skips the
-      // 256pt sidebar (8pt inset and 248pt panel), whose list scrolls apart.
+      // 256pt sidebar (8pt inset and 248pt panel), whose list scrolls apart. #3524: the query lists
+      // hosted SwiftUI controls before the page's own rows, so the check goes top to bottom, where
+      // swiping up reaches each control without leaving an earlier one above the screen.
       open(destination)
-      let controls = app.buttons.allElementsBoundByIndex + app.switches.allElementsBoundByIndex
-      for control in controls where phone || control.frame.minX >= 256 {
+      let controls = (app.buttons.allElementsBoundByIndex + app.switches.allElementsBoundByIndex)
+        .map { ($0, $0.frame) }
+        .filter { phone || $0.1.minX >= 256 }
+        .sorted { $0.1.minY < $1.1.minY }
+        .map(\.0)
+      for control in controls {
         for _ in 0..<8 where !control.isHittable {
           app.swipeUp()
         }
