@@ -519,21 +519,23 @@ export function createInboxPreferences(
   });
 
   // `profiles` with each address hidden before a Draft to it was admitted, by `due`, shown again as of
-  // that admission, so a hide made since stands.
+  // that admission, so a hide made since stands; at admission itself, every hide this device holds
+  // was made before it, whatever its clock says.
   const restored = (
     profiles: readonly ProfilePreferences[],
     due: typeof restoring,
+    admitting = false,
   ) =>
     due.reduce((all, { profile, address, at }) => {
       const fields = fieldsOf(all, profile);
       const name = hiddenField(address);
       const field = fields[name];
-      return field?.value === true && field.at < at
+      return field?.value === true && (admitting || field.at < at)
         ? withFields(all, profile, {
             ...fields,
             [name]: {
               value: false,
-              at,
+              at: Math.max(at, field.at + 1),
               ...(sync === undefined ? {} : { unpublished: true as const }),
             },
           })
@@ -557,6 +559,8 @@ export function createInboxPreferences(
       ...profilesOf(snapshot).map(({ id }) => id),
       ...mailboxesOf(snapshot).map(({ profile }) => profile),
     ]);
+    // Only the Drafts admitted before this pull: one admitted during it waits for the next pass.
+    const due = restoring.filter((restore) => restore.account === account);
     const fetched = yield* native(
       () => remote.pullInboxPreferences(account, [...known]),
       PulledSchema,
@@ -568,7 +572,6 @@ export function createInboxPreferences(
     const sendable = (kept: ProfilePreferences) =>
       !unreadable.has(kept.profile) && publishable(kept.profile);
     // Marks what it publishes before publishing it, so a later pass knows it for this device's own.
-    const due = restoring.filter((restore) => restore.account === account);
     const stored = yield* changed(account, (profiles) => {
       const next = restored(
         records.reduce((all, { id, fields }) => {
@@ -911,18 +914,19 @@ export function createInboxPreferences(
       const due = Arr.dedupe(
         addresses.map((address) => address.toLowerCase()),
       ).map((address) => ({ account, profile, address, at }));
-      restoring = [...restoring, ...due];
+      // Shown here at once, and again once a pass pulls a hide other devices made first.
       if (sync !== undefined) {
-        await synchronize();
-        return;
+        restoring = [...restoring, ...due];
       }
-      restoring = restoring.filter((restore) => !due.includes(restore));
       await runLogged(
-        changed(account, (profiles) => restored(profiles, due)).pipe(
+        changed(account, (profiles) => restored(profiles, due, true)).pipe(
           Effect.asVoid,
           Effect.catchTag('DraftStorageFailure', report),
         ),
       );
+      if (sync !== undefined) {
+        await synchronize();
+      }
     },
     // Whether a choice made here for `profile` waits for Private Sync to publish it.
     waiting: (profile: string) =>

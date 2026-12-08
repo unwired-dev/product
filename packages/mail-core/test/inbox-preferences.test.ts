@@ -1135,6 +1135,54 @@ describe('synchronized Inbox preferences', () => {
     );
   });
 
+  it('undoes a hide pulled after a Draft admitted while an earlier pull was under way', async () => {
+    expect.hasAssertions();
+    const { mac, phone } = devices();
+    await mac.store.hideSuggestion('work', 'ana@example.invalid');
+    await mac.store.synchronize();
+    vi.setSystemTime(november8 + 1000);
+    await phone.store.restoreSuggestions('work', ['ana@example.invalid']);
+    await mac.store.synchronize();
+    expect(mac.store.hiddenSuggestions('work')).toStrictEqual(new Set());
+
+    // While the phone's pull is under way, the Mac hides Ana again and then the phone admits a
+    // Draft to her: the pull read neither.
+    const pull = phone.sync!.pullInboxPreferences;
+    const admitted: Promise<void>[] = [];
+    vi.spyOn(phone.sync!, 'pullInboxPreferences').mockImplementationOnce(
+      async (owner, known) => {
+        const pulled = await pull(owner, known);
+        vi.setSystemTime(november8 + 2000);
+        await mac.store.hideSuggestion('work', 'ana@example.invalid');
+        await mac.store.synchronize();
+        vi.setSystemTime(november8 + 3000);
+        admitted.push(
+          phone.store.restoreSuggestions('work', ['ana@example.invalid']),
+        );
+        return pulled;
+      },
+    );
+    await phone.store.synchronize();
+    await Promise.all(admitted);
+    await phone.store.synchronize();
+    await mac.store.synchronize();
+    expect(mac.store.hiddenSuggestions('work')).toStrictEqual(new Set());
+  });
+
+  it('suggests a hidden address again here at once when a Draft to it is admitted offline, even after the clock went back', async () => {
+    expect.hasAssertions();
+    const { server, phone } = devices();
+    vi.setSystemTime(november8 + 5000);
+    await phone.store.hideSuggestion('work', 'ana@example.invalid');
+    server.setReachable(false);
+    vi.setSystemTime(november8 + 4000);
+    await phone.store.restoreSuggestions('work', ['ana@example.invalid']);
+    expect(phone.store.hiddenSuggestions('work')).toStrictEqual(new Set());
+    server.setReachable(true);
+    await phone.store.synchronize();
+    expect(phone.store.hiddenSuggestions('work')).toStrictEqual(new Set());
+  });
+
   it('changes nothing for a record that does not open or names another Profile, and keeps it', async () => {
     expect.hasAssertions();
     const { server, mac, phone } = devices();
