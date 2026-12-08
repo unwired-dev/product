@@ -335,9 +335,10 @@ Quit. Clearing it permits Command-W and the Inbox retains the Draft. Reopening
 that Draft and expanding again permits Quit from the new guarded window, stopping
 the app. This checks the regular editor's recipient guard
 and successful save/close; failed or locked native saves and multiple guarded
-windows remain deferred. Opening a message, placing the
-caret in the new reply and Send still use the pointer (see
-[#849](https://github.com/unwired-dev/product/issues/849)). The journey never
+windows remain deferred. The reply's body takes keyboard focus as it opens, so
+the journey types into it without a click; opening the message still uses the
+pointer here, and the [composer focus journey](#mac-composer-focus-journey)
+opens, answers and sends one from the keyboard. The journey never
 sends. Cut and Copy use
 the desktop pasteboard. The journey restores its earlier contents only if
 nothing has written to it since the journey's last Cut or Copy.
@@ -1110,6 +1111,24 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 With a message open, R opens a Reply whose Subject starts with "Re: ". Then
 R, Shift-R and F pressed one by one in the search field type `rRf` there and
 start no other response.
+
+## Mac composer focus journey
+
+The `testComposerOpeningFocus` journey uses the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3734](https://github.com/unwired-dev/product/issues/3734)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testComposerOpeningFocus
+```
+
+New Message, and F after J opens the first message, each give **To** keyboard
+focus. R gives the Reply's body focus, so typed text lands there without a click.
+After Close and Save, the reopened Draft focuses its body again, and
+Command-Return sends it to the **Outbox**.
 
 ## Mac Next Message journey
 

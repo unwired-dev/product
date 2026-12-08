@@ -97,6 +97,10 @@ transport and known native exit gaps.
   closes: when the window widens, a sheet stays the compact sheet without
   **Expand**, and when it narrows, a card covers the window. The next composer
   opens as the window's width then calls for. Each window has one composer.
+  On the Mac, a Draft the composer opens takes keyboard focus once: **To** while it
+  has no recipient, as a New Message or Forward does, and otherwise the body, as a
+  Reply or a saved Draft with a recipient does
+  ([#3734](https://github.com/unwired-dev/product/issues/3734)).
   The floating search and New Message bar hides while composing. On Mac,
   **Search Mail** reveals it without closing the Draft; New Message remains
   available through the Command Palette and asks before switching the

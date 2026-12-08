@@ -250,6 +250,71 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
   }
 
+  // #3734: an opened Draft takes keyboard focus, To until it has a recipient and then the body, so
+  // J, R, typing and Command-Return answer a message without the pointer.
+  func testComposerOpeningFocus() throws {
+    continueAfterFailure = false
+    let env = ProcessInfo.processInfo.environment
+    XCTAssertEqual(env["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let appURL = URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"]))
+    let app = XCUIApplication(url: appURL)
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    let subject = window.textFields["Subject"]
+    let to = window.textFields["To"]
+    // New Message has no recipient, so To takes focus; closing the empty Draft asks nothing.
+    window.buttons["New Message"].click()
+    waitForFocus(to)
+    window.buttons["Close"].click()
+    XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
+    // Forward has no recipient either.
+    app.typeKey("j", modifierFlags: [])
+    let reply = window.buttons["Reply"]
+    XCTAssertTrue(reply.waitForExistence(timeout: 30))
+    waitUntil { reply.isEnabled }
+    app.typeKey("f", modifierFlags: [])
+    XCTAssertTrue(subject.waitForExistence(timeout: 30))
+    XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Fwd: "))
+    waitForFocus(to)
+    window.buttons["Close"].click()
+    let dontSave = window.sheets.firstMatch.buttons["Don’t Save"]
+    if dontSave.waitForExistence(timeout: 5) { dontSave.click() }
+    XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
+    // A reply has its recipient, so typing goes into its body at once.
+    waitUntil { reply.isEnabled }
+    app.typeKey("r", modifierFlags: [])
+    XCTAssertTrue(subject.waitForExistence(timeout: 30))
+    XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
+    let focusedBody = window.textViews.matching(
+      NSPredicate(format: "hasKeyboardFocus == true AND label CONTAINS %@", "Message")
+    ).firstMatch
+    XCTAssertTrue(focusedBody.waitForExistence(timeout: 15))
+    app.typeText("Keyboard reply")
+    let typed = window.textViews.matching(NSPredicate(format: "value CONTAINS %@", "Keyboard reply"))
+      .firstMatch
+    XCTAssertTrue(typed.waitForExistence(timeout: 10))
+    // The saved reply reopens with the caret in its body too.
+    window.buttons["Close"].click()
+    let save = window.sheets.firstMatch.buttons["Save"]
+    XCTAssertTrue(save.waitForExistence(timeout: 10))
+    save.click()
+    XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
+    let draft = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Draft. Re: "))
+      .firstMatch
+    XCTAssertTrue(draft.waitForExistence(timeout: 10))
+    draft.click()
+    XCTAssertTrue(typed.waitForExistence(timeout: 30))
+    waitForFocus(typed)
+    app.typeText(" sent")
+    app.typeKey(.return, modifierFlags: .command)
+    XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
+    // The message waits out its Undo Send Window in the Outbox.
+    XCTAssertTrue(window.buttons["Outbox"].waitForExistence(timeout: 5))
+  }
+
   // #3436: View › Next Message (J) and Previous Message (K) step through the list's messages, and
   // J and K still type into a focused text field, where both items are unavailable.
   func testNextAndPreviousMessage() throws {
@@ -6454,11 +6519,13 @@ final class WindowTests: XCTestCase {
     waitUntil { row("Outlook update 003").isSelected }
     try audit(app, "Reader")
     runCommand("Reply", in: app)
-    // The empty body is labelled with its placeholder; once typed into, it is found by its text.
-    let message = window.textViews.matching(NSPredicate(format: "label == %@", "Message")).firstMatch
+    // The reply has its recipient, so its body takes keyboard focus (#3734); once typed into, it
+    // is found by its text.
+    let message = window.textViews.matching(
+      NSPredicate(format: "hasKeyboardFocus == true AND label CONTAINS %@", "Message")
+    ).firstMatch
     XCTAssertTrue(message.waitForExistence(timeout: 15))
-    message.click()
-    message.typeText("Keyboard reply")
+    app.typeText("Keyboard reply")
     let typed = window.textViews.matching(NSPredicate(format: "value CONTAINS %@", "Keyboard reply"))
       .firstMatch
     XCTAssertTrue(typed.waitForExistence(timeout: 10))
