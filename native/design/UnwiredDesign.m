@@ -78,6 +78,7 @@ static NSImage *UnwiredSymbolImage(NSString *name, CGFloat size, NSFontWeight we
 @property (nonatomic) CGFloat size;
 @property (nonatomic, copy) NSString *symbolScale;
 @property (nonatomic) BOOL semibold;
+@property (nonatomic) BOOL light;
 @property (nonatomic) BOOL monochrome;
 @property (nonatomic, strong) NSColor *color;
 @end
@@ -97,12 +98,14 @@ static NSImage *UnwiredSymbolImage(NSString *name, CGFloat size, NSFontWeight we
 - (void)setSize:(CGFloat)size { _size = size; [self render]; }
 - (void)setSymbolScale:(NSString *)symbolScale { _symbolScale = [symbolScale copy]; [self render]; }
 - (void)setSemibold:(BOOL)semibold { _semibold = semibold; [self render]; }
+- (void)setLight:(BOOL)light { _light = light; [self render]; }
 - (void)setMonochrome:(BOOL)monochrome { _monochrome = monochrome; [self render]; }
 - (void)setColor:(NSColor *)color { _color = color; self.contentTintColor = color; }
 - (void)render
 {
   self.image = self.name == nil ? nil
-      : UnwiredSymbolImage(self.name, self.size, self.semibold ? NSFontWeightSemibold : NSFontWeightRegular,
+      : UnwiredSymbolImage(self.name, self.size, self.semibold ? NSFontWeightSemibold
+                                                  : self.light ? NSFontWeightLight : NSFontWeightRegular,
                            self.monochrome);
 }
 @end
@@ -312,6 +315,7 @@ typedef UIView UnwiredPlatformView;
 @property (nonatomic) CGFloat size;
 @property (nonatomic, copy) NSString *symbolScale;
 @property (nonatomic) BOOL semibold;
+@property (nonatomic) BOOL light;
 @property (nonatomic) BOOL monochrome;
 @property (nonatomic, strong) UIColor *color;
 @end
@@ -328,6 +332,7 @@ typedef UIView UnwiredPlatformView;
 - (void)setSize:(CGFloat)size { _size = size; [self render]; }
 - (void)setSymbolScale:(NSString *)symbolScale { _symbolScale = [symbolScale copy]; [self render]; }
 - (void)setSemibold:(BOOL)semibold { _semibold = semibold; [self render]; }
+- (void)setLight:(BOOL)light { _light = light; [self render]; }
 - (void)setMonochrome:(BOOL)monochrome { _monochrome = monochrome; [self render]; }
 - (void)setColor:(UIColor *)color { _color = color; self.tintColor = color; }
 - (void)render
@@ -342,7 +347,8 @@ typedef UIView UnwiredPlatformView;
   UIImageSymbolConfiguration *configuration =
       [UIImageSymbolConfiguration configurationWithPointSize:self.size
                                                       weight:self.semibold ? UIImageSymbolWeightSemibold
-                                                                           : UIImageSymbolWeightRegular
+                                                      : self.light       ? UIImageSymbolWeightLight
+                                                                         : UIImageSymbolWeightRegular
                                                        scale:scale];
   if (self.monochrome) {
     configuration = [configuration
@@ -2276,6 +2282,7 @@ RCT_EXPORT_VIEW_PROPERTY(name, NSString)
 RCT_EXPORT_VIEW_PROPERTY(size, CGFloat)
 RCT_EXPORT_VIEW_PROPERTY(symbolScale, NSString)
 RCT_EXPORT_VIEW_PROPERTY(semibold, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(light, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(monochrome, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(color, UIColor)
 - (UnwiredPlatformView *)view { return [UnwiredSymbolView new]; }

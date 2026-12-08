@@ -1406,7 +1406,8 @@ export function SettingsRow({
 }
 
 // The iPhone Settings Row pop-up's up-down chevrons in a 22pt circle, 12pt after its value, sized
-// to the frames' 11.7pt-tall glyph; iPad frames that draw the circle use the Mac's 16pt one at 1.15×.
+// to the frames' 11.7pt-tall glyph and light to match their softer artwork's ink; iPad frames that
+// draw the circle use the Mac's 16pt one at 1.15×.
 export function PopUpChevrons({
   scaled = false,
 }: {
@@ -1428,6 +1429,7 @@ export function PopUpChevrons({
       <SFSymbol
         name="chevron.up.chevron.down"
         size={scaled ? 10 * ipadListScale : 12.3}
+        light={!scaled}
         color={colors.textPrimary}
       />
     </View>

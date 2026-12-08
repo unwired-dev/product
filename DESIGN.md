@@ -816,11 +816,6 @@ These frame sizes differ from the device on purpose. Here the system wins:
   natural proportions, as #2088 requires: at 15pt their ink matches the frames'
   16pt height, and runs up to about 5pt narrower
   ([#2783](https://github.com/unwired-dev/product/issues/2783)).
-- **iPhone pop-up chevrons:** the frames draw `chevron.up.chevron.down` as a
-  bitmap mask of a 16pt macOS render, shrunk to 9.4 × 11.7pt, whose soft edges
-  carry about a third less ink than a drawn symbol. The app draws the SF Symbol
-  at 12.3pt, the frames' 11.7pt height, so its strokes read heavier
-  ([#3495](https://github.com/unwired-dev/product/issues/3495)).
 - **Mac quiet push buttons:** AppKit draws a quiet push button's bezel, such as
   Try Again and Close on a Writing tools card, with a slightly stronger tint than the frames'
   `fill/quiet` (#E8DCD8 for #EEE2DE on the Light on-device surface, #493430 for
