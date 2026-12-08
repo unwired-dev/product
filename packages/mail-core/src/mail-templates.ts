@@ -38,7 +38,7 @@ export type MailTemplate = typeof MailTemplateSchema.Type;
 // The built-in variables a Draft fills, each written in a template as its name in braces, such as
 // {First Name}. My Name has no source yet and stays as written, as does a name in doubled braces.
 const variable = /\{+(?<name>[^{}]*)\}+/gu;
-type TemplateValues = Readonly<Record<string, string | undefined>>;
+type TemplateValues = ReadonlyMap<string, string | undefined>;
 
 // The values a Draft gives the built-in variables: its first To recipient's name, whose first word
 // is First Name ("Family, Given" gives the first word after the comma), its From address, and
@@ -48,17 +48,21 @@ const templateValues = (
   locale: string,
 ): TemplateValues => {
   const name = draft.to[0]?.name;
-  return {
-    'First Name': name
-      ?.slice(name.indexOf(',') + 1)
-      .split(/\s+/u)
-      .find((word) => word !== ''),
-    'Full Name': name,
-    'Profile Email': draft.from,
-    'Today’s Date': new Intl.DateTimeFormat(locale, {
-      dateStyle: 'long',
-    }).format(Date.now()),
-  };
+  return new Map([
+    [
+      'First Name',
+      name
+        ?.slice(name.indexOf(',') + 1)
+        .split(/\s+/u)
+        .find((word) => word !== ''),
+    ],
+    ['Full Name', name],
+    ['Profile Email', draft.from],
+    [
+      'Today’s Date',
+      new Intl.DateTimeFormat(locale, { dateStyle: 'long' }).format(Date.now()),
+    ],
+  ]);
 };
 
 // The value of a variable written as `token`, kept within one line; none for text that is not a
@@ -66,7 +70,8 @@ const templateValues = (
 const valueOf = (token: string, name: string, values: TemplateValues) => {
   const value =
     token.length === name.length + 2
-      ? values[name.replace("'", '’')]
+      ? values
+          .get(name.replace("'", '’'))
           ?.replaceAll(/\r\n?|[\n\u2028\u2029]/gu, ' ')
           .replaceAll(imageCharacter, ' ')
       : undefined;

@@ -194,18 +194,18 @@ describe('the Mail Template model', () => {
     expect(literal.edit.document).toStrictEqual(line('Hi {Full {Full Name}'));
   });
 
-  it('fills a variable split between formats, keeps doubled braces and keeps a value on one line', () => {
+  it('fills a variable split between formats, keeps doubled braces and other names, and keeps a value on one line', () => {
     expect.hasAssertions();
     const tricky: MailTemplate = {
       name: 'Tricky',
-      subject: '{{Full Name}} {Full Name}',
+      subject: '{{Full Name}} {Full Name} {constructor}',
       body: [
         {
           kind: 'paragraph',
           spans: [
             { text: 'Hi {First' },
             { text: ' Name}', marks: ['bold'] },
-            { text: '! {Profile Email}' },
+            { text: '! {Profile Email} {toString} {__proto__}' },
           ],
         },
       ],
@@ -219,11 +219,14 @@ describe('the Mail Template model', () => {
       { start: 0, end: 0 },
       tricky,
     );
-    expect(subject).toBe('{{Full Name}} Anna Novak');
+    expect(subject).toBe('{{Full Name}} Anna Novak {constructor}');
     expect(edit.document).toStrictEqual([
       {
         kind: 'paragraph',
-        spans: [{ text: 'Hi Anna' }, { text: '! {Profile Email}' }],
+        spans: [
+          { text: 'Hi Anna' },
+          { text: '! {Profile Email} {toString} {__proto__}' },
+        ],
       },
     ]);
   });

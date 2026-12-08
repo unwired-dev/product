@@ -892,19 +892,47 @@ function EvaluationEditor({
       menus.reported(previous, next);
     }
   };
-  const afterTemplate = (replaced: number | undefined) => {
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this Undo and Redo of a template’s Subject.
+  // Each template that filled an empty Subject, by the revision its insertion was computed from, so
+  // that the page's Undo of that insertion clears the Subject it gave and its Redo gives it again;
+  // a Subject edited since stays as it is. `applied` while the page shows the insertion.
+  const templateEdits = useRef<
+    Array<{
+      readonly revision: number;
+      readonly subject: string;
+      applied: boolean;
+    }>
+  >([]);
+  const afterTemplate = (
+    next: Readonly<{ replaced?: number; replacements?: readonly number[] }>,
+  ) => {
     const filled = templateSubject.current;
     templateSubject.current = undefined;
     // A Subject typed or cleared meanwhile stays as it is.
-    if (
-      filled !== undefined &&
-      filled.revision === replaced &&
-      filled.subject !== '' &&
-      authored.current.subject.trim() === ''
-    ) {
-      change({ ...authored.current, subject: filled.subject });
+    if (filled !== undefined && filled.revision === next.replaced) {
+      if (filled.subject !== '' && authored.current.subject.trim() === '') {
+        change({ ...authored.current, subject: filled.subject });
+        templateEdits.current.push({ ...filled, applied: true });
+      }
+      return;
+    }
+    const { replacements } = next;
+    // Only the insertions this Undo or Redo reverted or restored.
+    for (const edit of templateEdits.current.filter(
+      (each) =>
+        replacements !== undefined &&
+        replacements.includes(each.revision) !== each.applied,
+    )) {
+      const latest = authored.current;
+      edit.applied = !edit.applied;
+      if (!edit.applied && latest.subject === edit.subject) {
+        change({ ...latest, subject: '' });
+      } else if (edit.applied && latest.subject.trim() === '') {
+        change({ ...latest, subject: edit.subject });
+      }
     }
   };
+  // fallow-ignore-end code-duplication
   // The page's requests other than edit reports.
   const request = (message: Exclude<PageMessage, { type: 'update' }>) => {
     if (message.type === 'paste') {
@@ -1490,7 +1518,7 @@ function EvaluationEditor({
                   { ...next, body: textOf(body) },
                 );
                 afterSlash(next.replaced);
-                afterTemplate(next.replaced);
+                afterTemplate(next);
                 afterRecipient(next);
                 if (freeze !== undefined) {
                   paused.current?.(freeze);
