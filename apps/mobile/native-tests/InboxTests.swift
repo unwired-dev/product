@@ -4240,6 +4240,11 @@ final class InboxTests: XCTestCase {
     pressText("Move to", into: query, in: app)
     move.tap()
     waitForFocus(app.textFields["Choose a folder"])
+    // #3698: the picker lists its folders in a virtualized list, whose rows still draw and take taps.
+    let projects = palette.buttons["Projects"]
+    XCTAssertTrue(projects.waitForExistence(timeout: 10))
+    XCTAssertTrue(projects.isHittable, "The palette's folder rows are not hittable")
+    attachScreen("Command Palette folder choice", of: app, to: self)
     app.buttons["Back to commands"].tap()
     waitForFocus(query)
     app.buttons["Cancel"].tap()

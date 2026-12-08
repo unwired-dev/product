@@ -1740,7 +1740,8 @@ in reach, and relaunches at the system's size ([#2769](https://github.com/unwire
 composer is modal, but the audit still measures that Edit button's contrast
 under it, so its Composer audit permits that finding. In the reader, Command-K with no field focused opens the palette
 ([#3484](https://github.com/unwired-dev/product/issues/3484)), whose
-**Move to…** row, tapped, opens the folder picker, whose **Back to commands**, a system button,
+**Move to…** row, tapped, opens the folder picker, whose virtualized list draws the hittable
+**Projects** folder ([#3698](https://github.com/unwired-dev/product/issues/3698)) and whose **Back to commands**, a system button,
 returns to the commands, and **Cancel** closes the palette
 ([#3149](https://github.com/unwired-dev/product/issues/3149)); on iPad that is the
 **esc** key cap, a system button too ([#3198](https://github.com/unwired-dev/product/issues/3198)).

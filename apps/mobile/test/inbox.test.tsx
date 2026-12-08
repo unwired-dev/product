@@ -3704,6 +3704,48 @@ describe('command palette', () => {
     expect(screen.queryByText('Saturday, by the river?')).toBeNull();
   });
 
+  it('mounts only the first folders of a long folder choice in the palette, and its query reaches the rest', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const labels = Array.from({ length: 60 }, (_, index) =>
+      gmail.createLabel(`Project ${index}`),
+    );
+    const oliver = gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Saturday, by the river?',
+    });
+    await renderConnected(gmail.native);
+    await fireEvent.press(
+      await screen.findByRole('button', {
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
+      }),
+    );
+    await screen.findByRole('button', { name: 'Folders' });
+    await openPalette(
+      await screen.findByRole('header', { name: 'Saturday, by the river?' }),
+    );
+    await fireEvent.press(
+      openedPalette().getByRole('button', { name: 'Move to…' }),
+    );
+    expect(
+      openedPalette().getByRole('button', { name: 'Project 0' }),
+    ).toBeVisible();
+    expect(
+      openedPalette().queryByRole('button', { name: 'Project 59' }),
+    ).toBeNull();
+    await fireEvent.changeText(
+      screen.getByPlaceholderText('Choose a folder'),
+      'project 59',
+    );
+    await act(async () => {
+      await fireEvent.press(
+        openedPalette().getByRole('button', { name: 'Project 59' }),
+      );
+    });
+    expect(gmail.labelsOf(oliver)).toContain(labels[59]);
+    expect(gmail.labelsOf(oliver)).not.toContain('INBOX');
+  });
+
   it('never runs a command on a message that left the reader after the palette opened', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
