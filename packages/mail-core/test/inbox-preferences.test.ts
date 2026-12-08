@@ -1148,7 +1148,7 @@ describe('synchronized Inbox preferences', () => {
     // While the phone's pull is under way, the Mac hides Ana again and then the phone admits a
     // Draft to her: the pull read neither.
     const pull = phone.sync!.pullInboxPreferences;
-    const admitted: Promise<void>[] = [];
+    const admitted: Array<Promise<void>> = [];
     vi.spyOn(phone.sync!, 'pullInboxPreferences').mockImplementationOnce(
       async (owner, known) => {
         const pulled = await pull(owner, known);
