@@ -4266,6 +4266,17 @@ final class InboxTests: XCTestCase {
     waitForFocus(query)
     app.buttons["Cancel"].tap()
     XCTAssertTrue(query.waitForNonExistence(timeout: 10))
+    // #3726: a hardware Escape leaves the picker, then closes the palette. The simulator delivers
+    // no Escape key to the app, so Command-period, which UIKit sends as Escape, stands in for it.
+    app.typeKey("k", modifierFlags: .command)
+    waitForFocus(query)
+    pressText("Move to", into: query, in: app)
+    move.tap()
+    waitForFocus(app.textFields["Choose a folder"])
+    app.typeKey(".", modifierFlags: .command)
+    waitForFocus(query)
+    app.typeKey(".", modifierFlags: .command)
+    XCTAssertTrue(query.waitForNonExistence(timeout: 10))
 
     // Reply from the palette opens a Draft with nothing focused. Typing extends its subject, Tab
     // moves on to the recipients, and the body takes typing once touched.
@@ -4288,10 +4299,11 @@ final class InboxTests: XCTestCase {
       XCTAssertTrue(app.buttons["Expand"].waitForExistence(timeout: 10))
     }
     focus(subject) { self.hasFocus(subject) }
-    // #3484: Command-K opens the palette from the focused Subject too, iPhone's over its sheet.
+    // #3484: Command-K opens the palette from the focused Subject too, iPhone's over its sheet;
+    // #3726: Command-period closes it.
     app.typeKey("k", modifierFlags: .command)
     waitForFocus(query)
-    app.buttons["Cancel"].tap()
+    app.typeKey(".", modifierFlags: .command)
     XCTAssertTrue(query.waitForNonExistence(timeout: 10))
     focus(subject) { self.hasFocus(subject) }
     app.typeKey(.rightArrow, modifierFlags: .command)

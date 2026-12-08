@@ -3746,6 +3746,47 @@ describe('command palette', () => {
     expect(gmail.labelsOf(oliver)).not.toContain('INBOX');
   });
 
+  it('leaves the folder choice, then closes the palette, with a hardware Escape', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.createLabel('Travel');
+    const oliver = gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Saturday, by the river?',
+    });
+    await renderConnected(gmail.native);
+    await fireEvent.press(
+      await screen.findByRole('button', {
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
+      }),
+    );
+    await screen.findByRole('button', { name: 'Folders' });
+    await openPalette(
+      await screen.findByRole('header', { name: 'Saturday, by the river?' }),
+    );
+    // The native view taking the key around the palette's query field.
+    const escape = async () => {
+      let keys = screen.getByPlaceholderText(/./).parent;
+      while (keys !== null && keys.type !== 'UnwiredArrowKeys') {
+        keys = keys.parent;
+      }
+      ok(keys !== null);
+      expect(keys.props.escape).toBe(true);
+      await act(() => {
+        keys.props.onEscape();
+      });
+    };
+    await fireEvent.press(
+      openedPalette().getByRole('button', { name: 'Move to…' }),
+    );
+    await escape();
+    expect(openedPalette().queryByText('Move 1 message')).toBeNull();
+    expect(screen.getByPlaceholderText('Type a command')).toBeVisible();
+    await escape();
+    expect(screen.queryByPlaceholderText('Type a command')).toBeNull();
+    expect(gmail.labelsOf(oliver)).toContain('INBOX');
+  });
+
   it('never runs a command on a message that left the reader after the palette opened', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });

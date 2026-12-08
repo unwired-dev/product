@@ -815,6 +815,13 @@ function Palette({
       choose(first);
     }
   };
+  const escape = () => {
+    if (choosing === undefined) {
+      close();
+    } else {
+      setChoosing(undefined);
+    }
+  };
   const prompt =
     choosing === undefined
       ? t('commands.placeholder')
@@ -832,142 +839,151 @@ function Palette({
       pointerEvents={open ? 'auto' : 'none'}
       style={[StyleSheet.absoluteFill, styles.layer, motion.backdropStyle]}
       testID="command-palette">
-      <Pressable
-        accessibilityLabel={t('commands.close')}
-        accessibilityRole="button"
-        onPress={close}
-        style={[StyleSheet.absoluteFill, { backgroundColor: frame.scrim }]}
-      />
-      <PanelGlass
-        anchor={anchor}
-        motion={motion}
-        panel={panel}
-      />
-      <Animated.View
-        style={[{ transform: motion.style.transform }, frame.body]}>
-        <View style={frame.inputRow}>
-          <View style={frame.field}>
-            <SFSymbol
-              name="command"
-              color={colors.textSecondary}
-            />
-            {choosing === undefined ? null : (
-              <Text
-                style={[
-                  styles.chip,
-                  {
-                    backgroundColor: colors.accentFill,
-                    color: colors.accentOnFill,
-                  },
-                ]}>
-                {choosing.chip ?? choosing.title}
-              </Text>
-            )}
-            <TextInput
-              accessibilityLabel={prompt}
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={open}
-              key={choosing === undefined ? 'commands' : 'choices'}
-              onChangeText={choosing === undefined ? setQuery : setChoiceQuery}
-              // The input receives focus as soon as the palette, or its picker, appears.
-              onLayout={() => {
-                input.current?.focus();
-              }}
-              onSubmitEditing={submit}
-              placeholder={prompt}
-              placeholderTextColor={colors.textSecondary}
-              ref={input}
-              returnKeyType="go"
-              style={[styles.input, { color: colors.textPrimary }]}
-              value={choosing === undefined ? query : choiceQuery}
-            />
-            {anchor === undefined ? null : (
-              <View style={styles.escape}>
-                <PaletteButton
-                  label={t('common.cancel')}
-                  onPress={close}>
-                  <View style={styles.escapeTarget}>
+      {/* A hardware Escape, or Command-period, leaves the picker, as Back does, or closes the
+          palette, as on the Mac. */}
+      <ArrowKeys
+        style={StyleSheet.absoluteFill}
+        contentStyle={StyleSheet.absoluteFill}
+        onEscape={open ? escape : undefined}>
+        <Pressable
+          accessibilityLabel={t('commands.close')}
+          accessibilityRole="button"
+          onPress={close}
+          style={[StyleSheet.absoluteFill, { backgroundColor: frame.scrim }]}
+        />
+        <PanelGlass
+          anchor={anchor}
+          motion={motion}
+          panel={panel}
+        />
+        <Animated.View
+          style={[{ transform: motion.style.transform }, frame.body]}>
+          <View style={frame.inputRow}>
+            <View style={frame.field}>
+              <SFSymbol
+                name="command"
+                color={colors.textSecondary}
+              />
+              {choosing === undefined ? null : (
+                <Text
+                  style={[
+                    styles.chip,
+                    {
+                      backgroundColor: colors.accentFill,
+                      color: colors.accentOnFill,
+                    },
+                  ]}>
+                  {choosing.chip ?? choosing.title}
+                </Text>
+              )}
+              <TextInput
+                accessibilityLabel={prompt}
+                autoCapitalize="none"
+                autoCorrect={false}
+                editable={open}
+                key={choosing === undefined ? 'commands' : 'choices'}
+                onChangeText={
+                  choosing === undefined ? setQuery : setChoiceQuery
+                }
+                // The input receives focus as soon as the palette, or its picker, appears.
+                onLayout={() => {
+                  input.current?.focus();
+                }}
+                onSubmitEditing={submit}
+                placeholder={prompt}
+                placeholderTextColor={colors.textSecondary}
+                ref={input}
+                returnKeyType="go"
+                style={[styles.input, { color: colors.textPrimary }]}
+                value={choosing === undefined ? query : choiceQuery}
+              />
+              {anchor === undefined ? null : (
+                <View style={styles.escape}>
+                  <PaletteButton
+                    label={t('common.cancel')}
+                    onPress={close}>
+                    <View style={styles.escapeTarget}>
+                      <Text
+                        maxFontSizeMultiplier={keyCapScale}
+                        style={[
+                          styles.keyCap,
+                          {
+                            backgroundColor: colors.fillQuiet,
+                            color: colors.textSecondary,
+                          },
+                        ]}>
+                        {t('commands.escape')}
+                      </Text>
+                    </View>
+                  </PaletteButton>
+                </View>
+              )}
+            </View>
+            {anchor === undefined ? (
+              <PaletteButton
+                label={t('common.cancel')}
+                onPress={close}>
+                <Text style={[styles.cancel, { color: colors.accentInk }]}>
+                  {t('common.cancel')}
+                </Text>
+              </PaletteButton>
+            ) : null}
+          </View>
+          {choosing === undefined ? null : (
+            <View
+              style={[styles.backRow, { borderBottomColor: colors.separator }]}>
+              <PaletteButton
+                label={t('commands.backLabel')}
+                onPress={() => {
+                  setChoosing(undefined);
+                }}>
+                <View style={styles.back}>
+                  <View
+                    style={[
+                      styles.backPill,
+                      { backgroundColor: colors.fillQuiet },
+                    ]}>
+                    <SFSymbol
+                      name="chevron.left"
+                      color={colors.textPrimary}
+                      size={14}
+                    />
                     <Text
-                      maxFontSizeMultiplier={keyCapScale}
-                      style={[
-                        styles.keyCap,
-                        {
-                          backgroundColor: colors.fillQuiet,
-                          color: colors.textSecondary,
-                        },
-                      ]}>
-                      {t('commands.escape')}
+                      style={[styles.backText, { color: colors.textPrimary }]}>
+                      {t('commands.back')}
                     </Text>
                   </View>
-                </PaletteButton>
-              </View>
+                </View>
+              </PaletteButton>
+              <Text style={[styles.choosing, { color: colors.textPrimary }]}>
+                {choosing.choosing ?? choosing.title}
+              </Text>
+            </View>
+          )}
+          <View
+            onLayout={(event) => {
+              setPanel(event.nativeEvent.layout);
+            }}
+            style={frame.panel}>
+            {choices === undefined ? (
+              <ScrollView {...scrolling}>
+                <CommandList
+                  commands={listed}
+                  onRun={run}
+                  subject={subject}
+                />
+                {listed.length === 0 ? empty : null}
+              </ScrollView>
+            ) : (
+              <ChoiceList
+                choices={choices}
+                empty={empty}
+                onChoose={choose}
+              />
             )}
           </View>
-          {anchor === undefined ? (
-            <PaletteButton
-              label={t('common.cancel')}
-              onPress={close}>
-              <Text style={[styles.cancel, { color: colors.accentInk }]}>
-                {t('common.cancel')}
-              </Text>
-            </PaletteButton>
-          ) : null}
-        </View>
-        {choosing === undefined ? null : (
-          <View
-            style={[styles.backRow, { borderBottomColor: colors.separator }]}>
-            <PaletteButton
-              label={t('commands.backLabel')}
-              onPress={() => {
-                setChoosing(undefined);
-              }}>
-              <View style={styles.back}>
-                <View
-                  style={[
-                    styles.backPill,
-                    { backgroundColor: colors.fillQuiet },
-                  ]}>
-                  <SFSymbol
-                    name="chevron.left"
-                    color={colors.textPrimary}
-                    size={14}
-                  />
-                  <Text
-                    style={[styles.backText, { color: colors.textPrimary }]}>
-                    {t('commands.back')}
-                  </Text>
-                </View>
-              </View>
-            </PaletteButton>
-            <Text style={[styles.choosing, { color: colors.textPrimary }]}>
-              {choosing.choosing ?? choosing.title}
-            </Text>
-          </View>
-        )}
-        <View
-          onLayout={(event) => {
-            setPanel(event.nativeEvent.layout);
-          }}
-          style={frame.panel}>
-          {choices === undefined ? (
-            <ScrollView {...scrolling}>
-              <CommandList
-                commands={listed}
-                onRun={run}
-                subject={subject}
-              />
-              {listed.length === 0 ? empty : null}
-            </ScrollView>
-          ) : (
-            <ChoiceList
-              choices={choices}
-              empty={empty}
-              onChoose={choose}
-            />
-          )}
-        </View>
-      </Animated.View>
+        </Animated.View>
+      </ArrowKeys>
     </Animated.View>
   );
 }
