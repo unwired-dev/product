@@ -564,9 +564,22 @@ discarded.
 Result metadata stays in the connection's memory-only `found` map until forget, allowing
 the ordinary isolated reader to open mail outside every cached view. These bodies retain
 the existing presentation and image bounds and never enter the encrypted body cache
-unless the message is also listed in the Inbox or another cached view. Mail-server
-results use Inbox organizing context and offer organizing actions only for messages
-listed in that exact view. Search neither persists a body index nor calls Convex.
+unless the message is also listed in the Inbox or another cached view. A mail-server
+result offers the organizing actions of the place it is in (`resultView`: Inbox, Spam,
+Trash, otherwise All Mail), only while the open, verified mailbox and owner that found it
+hold it. Its changes use the ordinary pending queue, and the connection keeps each held
+result's newest observation: every search, lookup or Thread read takes its own stamp as its
+request begins, and a settled change or a deletion history confirms takes one as it lands, so
+an older answer never overwrites a newer one, a change made here or a confirmed deletion. Each
+open search lists a result only while it is in the place that search found it, so a change that
+moves it away removes it until a later change, such as Undo, returns it. A provider may find a
+result before or after a change still on its way or settled after the request began, so a page
+listing such a result is asked again, of the open generation, once one of those changes settles;
+a result whose change no local synchronization can send now, as offline, paused, behind a blocked
+change or sent by another Inbox of the mailbox, is left out of the page. A change this Inbox
+never had pending, as one another client made, shows only from the next search. A Thread read keeps a held result that went to Spam or
+Trash, out of the Thread, so Undo still finds it.
+Search neither persists a body index nor calls Convex.
 Controlled TypeScript pagination/failure journeys and native
 URLSession search-page responses remain separate from protected live-Gmail evidence.
 

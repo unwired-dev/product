@@ -289,7 +289,9 @@ Inbox closes isn't sent.
 
 Online search covers every folder of each Microsoft mailbox beside Gmail's.
 Microsoft orders its results by sent time and returns up to 1,000 matches; the
-Inbox lists all returned results newest first.
+Inbox lists all returned results newest first. A result offers the organizing
+actions of its folder, and leaves the open search once a change made here moves it
+out of that folder ([#3683](https://github.com/unwired-dev/product/issues/3683)).
 
 ## Out of Office
 

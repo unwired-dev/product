@@ -58,6 +58,7 @@ import type {
   ThreadRead,
   ViewEntry,
 } from './provider-reader.ts';
+import type { MailProvider } from './registration-snapshot.ts';
 import type { MailGrantProvider } from './registration-snapshot.ts';
 import type {
   NativeRemoteContentCache,
@@ -86,6 +87,7 @@ import {
   labelsOf,
   offeredViews,
   relabel,
+  resultView,
   undoOf,
 } from './gmail-actions.ts';
 import { createHistoryReveals } from './gmail-history-reveals.ts';
@@ -451,31 +453,54 @@ const bodyFailure = (kind: SyncFailure['kind']): MessageBodyState => {
 // Where a Thread read from its provider leaves messages out.
 const hiddenLabels = new Set(['SPAM', 'TRASH']);
 
-// Holds a provider's read of a Thread among the found messages. A Thread never spans another
-// Thread identity, whatever the provider answers, and leaves out Spam and Trash, as search does,
-// also for a message held from before. A complete read also drops a held message the provider no
-// longer has. Returns the messages it no longer holds.
+// A message held for the reader, with the observation of it that it shows.
+type Held = Readonly<{ message: GmailMessage; at: number }>;
+// A change settled, or a deletion confirmed, while a provider read was under way: the labels its
+// provider confirmed, or none once it no longer had the message.
+type Observed = Readonly<{ at: number; labels: readonly string[] | undefined }>;
+
+// Holds a provider's read of a Thread, which began at `since`, among the found messages. A Thread
+// never spans another Thread identity, whatever the provider answers, and it adds no Spam or Trash,
+// as search does; a message held from before follows to Spam or Trash, where `threadMessages`
+// leaves it out of the Thread and Undo finds it again. A complete read also drops a held message
+// the provider no longer has, unless observed after the read began. Returns the messages it no
+// longer holds.
 const holdThread = (
-  found: Map<string, GmailMessage>,
-  threadId: string,
-  { messages, complete }: ThreadRead,
+  found: Map<string, Held>,
+  {
+    threadId,
+    read: { messages, complete },
+    since,
+  }: Readonly<{
+    threadId: string;
+    read: ThreadRead;
+    since: number;
+  }>,
+  hold: (message: GmailMessage, since: number) => void,
 ) => {
   const answered = messages.filter((message) => message.threadId === threadId);
   const read = new Set(answered.map(({ id }) => id));
   const dropped = [...found.values()]
     .filter(
-      (held) => held.threadId === threadId && (complete || read.has(held.id)),
+      ({ message, at }) =>
+        complete &&
+        message.threadId === threadId &&
+        !read.has(message.id) &&
+        at < since,
     )
-    .map(({ id }) => id);
+    .map(({ message }) => message.id);
   for (const id of dropped) {
     found.delete(id);
   }
   for (const message of answered) {
-    if (!message.labels?.some((label) => hiddenLabels.has(label))) {
-      found.set(message.id, message);
+    if (
+      found.has(message.id) ||
+      !message.labels?.some((label) => hiddenLabels.has(label))
+    ) {
+      hold(message, since);
     }
   }
-  return dropped.filter((id) => !found.has(id));
+  return dropped;
 };
 
 // ponytail: opened bodies held in memory; reopening an older one reads the encrypted cache again.
@@ -491,6 +516,20 @@ export const viewMessage = (
     ? state.messages
     : state.views?.find(({ label }) => label === view)?.messages
   )?.find((message) => message.id === id);
+
+// The message a reader opened in `view` shows, and the view whose actions it offers: the one that
+// lists it, else, for a mail server result, the place the result is in.
+export const readerMessage = (
+  state: Extract<GmailInboxState, { kind: 'ready' }>,
+  id: string,
+  { view, provider }: Readonly<{ view: string; provider?: MailProvider }>,
+) => {
+  const listed = viewMessage(state, id, view);
+  const result = listed ?? state.found?.find((message) => message.id === id);
+  return result === undefined || result === listed
+    ? { message: listed, view }
+    : { message: result, view: resultView(result, provider) };
+};
 
 // A message the Inbox or another opened view lists.
 export const listedMessage = (
@@ -597,6 +636,26 @@ const organized = (
     newestFirst,
   );
 };
+
+// Online results with the changes made here not yet settled, as the rows they are listed in show.
+const organizedResults = (
+  found: readonly GmailMessage[],
+  pending: readonly PendingAction[],
+) =>
+  found.map((message) => {
+    const changes = pending.filter(
+      (change) => change.message.id === message.id,
+    );
+    return changes.length === 0 || !canOrganize(message)
+      ? message
+      : withLabels(
+          message,
+          changes.reduce(
+            (labels, { action }) => relabel(labels, action),
+            labelsOf(message),
+          ),
+        );
+  });
 
 // Every message the document keeps, once, whether in the Inbox or in other views.
 const cachedMessages = (document: MailboxDocument) => [
@@ -1397,7 +1456,74 @@ export function createInboxStore(
   // Online search results, by Gmail ID, held for the reader until the open Inbox closes. They are
   // never committed to the cache, and their bodies are read from Gmail without being saved.
   // ponytail: grows only with the result pages the person asks for; evict when that matters.
-  const found = new Map<string, GmailMessage>();
+  // Each is held with the observation it shows: a provider read takes one as its request begins, a
+  // change settled here or a deletion confirmed takes one as it lands.
+  const found = new Map<string, Held>();
+  let observations = 0;
+  // Provider reads of results under way, and the changes settled or deletions confirmed for their
+  // messages meanwhile, oldest first, whose outcome a read that began before one holds.
+  let asking = 0;
+  const settledResults = new Map<string, readonly Observed[]>();
+  // When a pending change to a message left the shown document while a read was under way,
+  // however it left, as when an adopted cache no longer has it.
+  const leftResults = new Map<string, number>();
+  const stamp = () => {
+    observations += 1;
+    return observations;
+  };
+  // Records the labels a change settled here confirmed for a message, or none once the provider
+  // no longer has it, for its held result and for the reads under way.
+  const observe = (id: string, labels: readonly string[] | undefined) => {
+    const at = stamp();
+    if (asking > 0) {
+      settledResults.set(id, [
+        ...(settledResults.get(id) ?? []),
+        { at, labels },
+      ]);
+    }
+    const held = found.get(id);
+    if (labels === undefined) {
+      found.delete(id);
+    } else if (held !== undefined) {
+      found.set(id, { message: withLabels(held.message, labels), at });
+    }
+  };
+  // Holds what a read whose request began at `since` answered, unless a newer observation stands:
+  // with the labels a change settled meanwhile confirmed, or not at all once the provider no
+  // longer has it.
+  const hold = (message: GmailMessage, since: number) => {
+    const latest = settledResults.get(message.id)?.at(-1);
+    if ((found.get(message.id)?.at ?? 0) > since) {
+      return;
+    }
+    if (latest === undefined || latest.at < since) {
+      found.set(message.id, { message, at: since });
+    } else if (latest.labels !== undefined) {
+      found.set(message.id, {
+        message: withLabels(message, latest.labels),
+        at: latest.at,
+      });
+    }
+  };
+  // Runs a provider read of results from the observation its request begins at. What their
+  // messages go through is kept only while a read is under way, however it ends.
+  const readResults = <A, E, R>(
+    read: (since: number) => Effect.Effect<A, E, R>,
+  ) =>
+    Effect.suspend(() => {
+      asking += 1;
+      return read(stamp());
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          asking -= 1;
+          if (asking === 0) {
+            settledResults.clear();
+            leftResults.clear();
+          }
+        }),
+      ),
+    );
   // The messages each pinned Thread none of whose messages this device saved last answered when
   // read from its provider; those still held list with the saved mail of pinned Threads until the
   // open Inbox closes.
@@ -1467,7 +1593,7 @@ export function createInboxStore(
       return (deleted) => {
         if (!forgotten && owner === reading) {
           for (const id of deleted) {
-            found.delete(id);
+            observe(id, undefined);
           }
         }
       };
@@ -1539,11 +1665,28 @@ export function createInboxStore(
     { readonly ownership: number; readonly scope: MailboxScope }
   >();
   const listeners = new Set<() => void>();
+  // Searches waiting for changes to reach the provider, woken whenever the Inbox changes or local
+  // work that could send them ends: loads, and organizing until its load.
+  const wakers = new Set<() => void>();
+  let advancing = 0;
+  const wake = () => {
+    for (const waker of wakers) {
+      waker();
+    }
+  };
+  const advance = <T>(work: Promise<T>) => {
+    advancing += 1;
+    return work.finally(() => {
+      advancing -= 1;
+      wake();
+    });
+  };
   const notify = (next: GmailInboxState) => {
     state = next;
     for (const listener of listeners) {
       listener();
     }
+    wake();
   };
   // Messages the Inbox shows can be organized only for the mailbox and owner that showed them.
   const claim = (messages: readonly GmailMessage[]) => {
@@ -1665,11 +1808,15 @@ export function createInboxStore(
       changes,
     );
     const listed = listedLabels(document);
-    claim(messages);
+    const results = organizedResults(
+      [...found.values()].map(({ message }) => message),
+      changes,
+    );
+    claim([...messages, ...results]);
     return {
       kind: 'ready',
       messages,
-      ...(found.size === 0 ? {} : { found: [...found.values()] }),
+      ...(found.size === 0 ? {} : { found: results }),
       ...renderedViews(document, changes),
       ...shownHistory(document),
       ...(document?.synchronizedAt === undefined
@@ -1810,12 +1957,30 @@ export function createInboxStore(
     }
     if (shown === undefined || !sameMailbox(shown.scope, cache)) {
       reveals.clear();
+      // Another mailbox's results are never shown or organized as this one's.
+      found.clear();
+      settledResults.clear();
+      leftResults.clear();
     }
+    const before = shown?.document?.pending ?? [];
     shown = {
       scope: cache,
       document,
       organize: cache.availability === undefined,
     };
+    if (asking > 0) {
+      const after = new Set(
+        [
+          ...(document?.pending ?? []),
+          ...queued.map(({ pending }) => pending),
+        ].map(({ message }) => message.id),
+      );
+      for (const { message } of before) {
+        if (!after.has(message.id)) {
+          leftResults.set(message.id, stamp());
+        }
+      }
+    }
     settle(next);
     const reading = owner;
     yield* reveals.revealAll.pipe(
@@ -3256,6 +3421,8 @@ export function createInboxStore(
     opened = undefined;
     attachments.discard();
     found.clear();
+    settledResults.clear();
+    leftResults.clear();
     pinnedReads.clear();
     requestedViews.clear();
     failedViews.clear();
@@ -3528,6 +3695,18 @@ export function createInboxStore(
   const providerRequested = (labels: readonly string[], action: GmailAction) =>
     requestedLabels(labels, action) && providerReader.applied(labels, action);
 
+  // An online result follows its settled change: the confirmed labels replace its own, and one the
+  // provider no longer has leaves. Each open search lists it only while it is in the place that
+  // search found it, so Undo lists it there again.
+  const settledResult = (
+    document: MailboxDocument,
+    head: PendingAction,
+    labels: readonly string[] | undefined,
+  ) => {
+    observe(head.message.id, labels);
+    return settleObserved(document, head, labels);
+  };
+
   // A refused change leaves the queue once Gmail's current labels for its message are read.
   const settleRefusal = Effect.fnUntraced(function* (
     current: Readonly<{ cache: Cache; document: MailboxDocument }>,
@@ -3539,7 +3718,7 @@ export function createInboxStore(
     }
     const startedFor = ownership;
     const observed = yield* providerLabels(current.cache, head.message);
-    const next = settleObserved(
+    const next = settledResult(
       current.document,
       head,
       Option.getOrUndefined(observed),
@@ -3597,7 +3776,7 @@ export function createInboxStore(
         });
         return yield* settleRefusal(refused, refusedHead);
       }
-      const next = settled(prepared.document, outcome.value);
+      const next = settledResult(prepared.document, attempted, outcome.value);
       const done = yield* commitOver(prepared.cache, prepared.document, next);
       return done;
     }).pipe(
@@ -3624,7 +3803,7 @@ export function createInboxStore(
     ) {
       return Option.none<{ cache: Cache; document: MailboxDocument }>();
     }
-    const next = settleObserved(
+    const next = settledResult(
       current.document,
       head,
       Option.getOrUndefined(observed),
@@ -3873,40 +4052,42 @@ export function createInboxStore(
     }
     let started = false;
     const requestedFor = ownership;
-    const run = runLogged(
-      foreground.withPermit(
-        Effect.suspend(() => {
-          started = true;
-          if (admit === undefined) {
-            waiting = null;
-          }
-          if (requestedFor !== ownership || admit?.() === false) {
-            return Effect.void;
-          }
-          // Before Gmail's named time, changes made meanwhile are saved and wait for it, and an Inbox
-          // that shows nothing yet shows its saved mail.
-          if (held()) {
-            if (queued.length > 0) {
-              return persistence.withPermit(save);
+    const run = advance(
+      runLogged(
+        foreground.withPermit(
+          Effect.suspend(() => {
+            started = true;
+            if (admit === undefined) {
+              waiting = null;
             }
-            return state.kind === 'loading'
-              ? savedFrom(native.openMailbox)
-              : adopt;
-          }
-          forgotten = false;
-          authenticationRejected = false;
-          speculativeFailure = false;
-          synchronizations += 1;
-          return queued.length === 0
-            ? synchronize
-            : persistence
-                .withPermit(save)
-                .pipe(
-                  Effect.flatMap((saved) =>
-                    saved ? synchronize : Effect.void,
-                  ),
-                );
-        }),
+            if (requestedFor !== ownership || admit?.() === false) {
+              return Effect.void;
+            }
+            // Before Gmail's named time, changes made meanwhile are saved and wait for it, and an Inbox
+            // that shows nothing yet shows its saved mail.
+            if (held()) {
+              if (queued.length > 0) {
+                return persistence.withPermit(save);
+              }
+              return state.kind === 'loading'
+                ? savedFrom(native.openMailbox)
+                : adopt;
+            }
+            forgotten = false;
+            authenticationRejected = false;
+            speculativeFailure = false;
+            synchronizations += 1;
+            return queued.length === 0
+              ? synchronize
+              : persistence
+                  .withPermit(save)
+                  .pipe(
+                    Effect.flatMap((saved) =>
+                      saved ? synchronize : Effect.void,
+                    ),
+                  );
+          }),
+        ),
       ),
     );
     // With a free permit, the synchronization has already started.
@@ -4015,7 +4196,7 @@ export function createInboxStore(
       };
     }
     const observed = yield* providerReader.readLabels(cache, head.message);
-    return settleObserved(document, head, Option.getOrUndefined(observed));
+    return settledResult(document, head, Option.getOrUndefined(observed));
   });
 
   const resolvePending = (
@@ -4181,6 +4362,41 @@ export function createInboxStore(
     return owner === reading ? answered : undefined;
   });
 
+  // Whether the Inbox still shows `mailbox`, the one a provider read started for, so its answer is
+  // held.
+  const stillShows = (mailbox: MailboxScope | undefined, reading: number) =>
+    owner === reading &&
+    state.kind === 'ready' &&
+    mailbox !== undefined &&
+    shown !== undefined &&
+    sameMailbox(shown.scope, mailbox);
+  // Whether a change to the message has yet to reach its provider.
+  const onItsWay = (id: string) =>
+    [
+      ...(shown?.document?.pending ?? []),
+      ...queued.map(({ pending }) => pending),
+    ].some(({ message }) => message.id === id);
+  // Whether a provider read that began at `since` may have found the message before or after a
+  // change to it: one still on its way, or one that settled after the read began.
+  const unsure = (id: string, since: number) =>
+    onItsWay(id) ||
+    (leftResults.get(id) ?? 0) > since ||
+    (settledResults.get(id)?.some(({ at }) => at > since) ?? false);
+  // Waits until `done` holds, checked again whenever the Inbox changes or local work ends.
+  const until = (done: () => boolean) =>
+    Effect.callback<undefined>((resolve) => {
+      const check = () => {
+        if (done()) {
+          wakers.delete(check);
+          resolve(Effect.undefined);
+        }
+      };
+      wakers.add(check);
+      check();
+      return Effect.sync(() => {
+        wakers.delete(check);
+      });
+    });
   // The saved `messages` as this store owns them, with the changes still waiting for the provider
   // applied, so their actions apply: a message a view lists as saved is the listed one, and any
   // other, such as one a stale view lists in another folder, is held for the reader, as search
@@ -4200,43 +4416,85 @@ export function createInboxStore(
           changed.id === saved.id ? relabeled(current, action) : current,
         { message: saved, labels: labelsOf(saved) },
       );
-      return (
-        [listedMessage(shownState, message.id), found.get(message.id)].find(
-          (copy) => JSON.stringify(copy) === JSON.stringify(message),
-        ) ?? message
-      );
+      return {
+        saved,
+        message:
+          [
+            listedMessage(shownState, message.id),
+            shownState.found?.find(({ id }) => id === message.id),
+          ].find((copy) => JSON.stringify(copy) === JSON.stringify(message)) ??
+          message,
+      };
     });
     const unlisted = owned.filter(
-      (message) => listedMessage(shownState, message.id) !== message,
+      ({ message }) => listedMessage(shownState, message.id) !== message,
     );
+    // Held as saved: rendering applies the changes still waiting, and a refusal rolls them back.
     const newly = unlisted.filter(
-      (message) => found.get(message.id) !== message,
+      ({ saved }) =>
+        JSON.stringify(found.get(saved.id)?.message) !== JSON.stringify(saved),
     );
-    for (const message of newly) {
-      found.set(message.id, message);
+    for (const { saved } of newly) {
+      found.set(saved.id, { message: saved, at: stamp() });
     }
-    claim(unlisted);
+    claim(unlisted.map(({ message }) => message));
     if (newly.length > 0) {
       publish(render());
     }
-    return owned;
+    return owned.map(({ message }) => message);
   };
 
   // One page of the provider's search of this mailbox: Gmail's, or Graph's across every folder.
   // Results are held for the reader; a reply for an Inbox that closed or changed owner meanwhile
-  // is dropped.
-  const searchPage = Effect.fnUntraced(function* (
+  // is dropped, and one cannot overwrite what a later read or a change made here observed. A page
+  // with a result the provider may have found before or after a change to it is asked again, of
+  // the open generation, once such a change settles; one whose change no local work can send now,
+  // as offline, paused or behind a blocked change, is left out.
+  const answerPage: (
     scope: MailboxScope,
-    reading: number,
     request: Readonly<{ query: string; pageToken?: string }>,
-  ) {
+    asked: Readonly<{ reading: number; since: number }>,
+  ) => Effect.Effect<
+    GmailSearchPage | undefined,
+    SyncFailure | GmailNotFound | GmailInvalidPage
+  > = Effect.fnUntraced(function* (scope, request, { reading, since }) {
+    const mailbox = shown?.scope;
     const page = yield* providerReader.search(scope, request, searchPageSize);
-    const { messages } = page;
-    if (owner !== reading || state.kind !== 'ready') {
+    if (!stillShows(mailbox, reading)) {
       return undefined;
     }
+    // Every result found uncertain while this answer waits, however its change later leaves.
+    const uncertain = new Set<string>();
+    const recheck = () => {
+      for (const { id } of page.messages) {
+        if (unsure(id, since)) {
+          uncertain.add(id);
+        }
+      }
+      return [...uncertain];
+    };
+    if (recheck().length > 0) {
+      // Waits while local work may still send the changes on their way.
+      yield* until(
+        () =>
+          !stillShows(mailbox, reading) ||
+          !recheck().some(onItsWay) ||
+          advancing === 0,
+      );
+      const current = opened;
+      if (!stillShows(mailbox, reading) || current === undefined) {
+        return undefined;
+      }
+      if (recheck().some((id) => !onItsWay(id))) {
+        return yield* readResults((next) =>
+          answerPage(current, request, { reading, since: next }),
+        );
+      }
+    }
+    // What is left uncertain waits for changes that cannot reach the provider for now.
+    const messages = page.messages.filter(({ id }) => !uncertain.has(id));
     for (const message of messages) {
-      found.set(message.id, message);
+      hold(message, since);
     }
     publish(render());
     const result: GmailSearchPage = {
@@ -4246,6 +4504,11 @@ export function createInboxStore(
     };
     return result;
   });
+  const searchPage = (
+    scope: MailboxScope,
+    reading: number,
+    request: Readonly<{ query: string; pageToken?: string }>,
+  ) => readResults((since) => answerPage(scope, request, { reading, since }));
   // Reads one of this mailbox's settings from its provider, as a search does. Undefined when it
   // was not read, as when the provider offers none, or the Inbox closed or changed meanwhile.
   // Microsoft's 403 asks for MailboxSettings, not for mail again: the mail grant works, so the
@@ -4297,43 +4560,49 @@ export function createInboxStore(
     scope: MailboxScope,
     reading: number,
     {
+      mailbox,
       answered,
       ...thread
     }: Readonly<{
+      mailbox: MailboxScope | undefined;
       id?: string;
       threadId: string;
       answered?: (ids: readonly string[]) => void;
     }>,
   ) =>
-    foreground.withPermit(providerReader.thread(scope, thread)).pipe(
-      Effect.map((read) => {
-        if (owner !== reading || state.kind !== 'ready') {
-          return undefined;
-        }
-        if (Option.isSome(read)) {
-          // A message no longer held or listed releases its body and files, as settling does.
-          for (const dropped of holdThread(
-            found,
-            thread.threadId,
-            read.value,
-          )) {
-            if (!listed(dropped)) {
-              releaseBody(dropped);
+    foreground.withPermit(
+      readResults((since) =>
+        providerReader.thread(scope, thread).pipe(
+          Effect.map((read) => {
+            if (!stillShows(mailbox, reading)) {
+              return undefined;
             }
-          }
-        }
-        answered?.(
-          Option.match(read, {
-            onNone: () => [],
-            onSome: ({ messages }) =>
-              messages
-                .filter(({ threadId }) => threadId === thread.threadId)
-                .map(({ id }) => id),
+            if (Option.isSome(read)) {
+              // A message no longer held or listed releases its body and files, as settling does.
+              for (const dropped of holdThread(
+                found,
+                { threadId: thread.threadId, read: read.value, since },
+                hold,
+              )) {
+                if (!listed(dropped)) {
+                  releaseBody(dropped);
+                }
+              }
+            }
+            answered?.(
+              Option.match(read, {
+                onNone: () => [],
+                onSome: ({ messages }) =>
+                  messages
+                    .filter(({ threadId }) => threadId === thread.threadId)
+                    .map(({ id }) => id),
+              }),
+            );
+            publish(render());
+            return read;
           }),
-        );
-        publish(render());
-        return read;
-      }),
+        ),
+      ),
     );
 
   function searchFailed(
@@ -4442,15 +4711,24 @@ export function createInboxStore(
         ...(undoing === undefined ? {} : { undoing }),
       };
     }
-    publish(render());
+    // Counts as work that may send these changes from before they show until their load ends.
+    advancing += 1;
     // Resolves false when a change rolled back unsaved.
-    return runLogged(persistence.withPermit(save)).then(async (saved) => {
-      // During a usage limit's pause the saved change waits for the next synchronization.
-      if (saved && requestedFor === ownership && pause === undefined) {
-        await load();
+    const send = async () => {
+      try {
+        publish(render());
+        const saved = await runLogged(persistence.withPermit(save));
+        // During a usage limit's pause the saved change waits for the next synchronization.
+        if (saved && requestedFor === ownership && pause === undefined) {
+          await load();
+        }
+        return !requests.some((request) => rolledBack.has(request));
+      } finally {
+        advancing -= 1;
+        wake();
       }
-      return !requests.some((request) => rolledBack.has(request));
-    });
+    };
+    return send();
   };
 
   // A failed creation that changed access recovers the Inbox, unless its owner already left. Gmail
@@ -4867,29 +5145,37 @@ export function createInboxStore(
     // a deletion that synchronization applies cannot be undone by an older answer.
     findMessage: (id: string) => {
       const scope = opened;
+      const mailbox = shown?.scope;
       const reading = owner;
       const lookUp = providerReader.message;
       if (scope === undefined || forgotten || lookUp === undefined) {
         return Promise.resolve(undefined);
       }
       return runLogged(
-        foreground.withPermit(lookUp(scope, id)).pipe(
-          Effect.map((message) => {
-            if (owner !== reading || state.kind !== 'ready') {
-              return undefined;
-            }
-            if (message !== undefined) {
-              found.set(message.id, message);
-              publish(render());
-            }
-            return message !== undefined;
-          }),
-          Effect.catchTags({
-            SyncFailure: (failure) =>
-              searchFailed(failure, reading).pipe(Effect.as(undefined)),
-            GmailInvalidPage: () => Effect.void,
-          }),
-        ),
+        foreground
+          .withPermit(
+            readResults((since) =>
+              lookUp(scope, id).pipe(
+                Effect.map((message) => {
+                  if (!stillShows(mailbox, reading)) {
+                    return undefined;
+                  }
+                  if (message !== undefined) {
+                    hold(message, since);
+                    publish(render());
+                  }
+                  return message !== undefined;
+                }),
+              ),
+            ),
+          )
+          .pipe(
+            Effect.catchTags({
+              SyncFailure: (failure) =>
+                searchFailed(failure, reading).pipe(Effect.as(undefined)),
+              GmailInvalidPage: () => Effect.void,
+            }),
+          ),
       );
     },
     // Holds the rest of a message's Thread from its provider for the reader, as search results are
@@ -4899,6 +5185,7 @@ export function createInboxStore(
     // changed meanwhile. It waits for a synchronization, as `findMessage` does.
     findThread: (id: string) => {
       const scope = opened;
+      const mailbox = shown?.scope;
       const reading = owner;
       const threadId = threadMessages(state, id).find(
         (message) => message.id === id,
@@ -4907,7 +5194,7 @@ export function createInboxStore(
         return Promise.resolve(undefined);
       }
       return runLogged(
-        holdProviderThread(scope, reading, { id, threadId }).pipe(
+        holdProviderThread(scope, reading, { mailbox, id, threadId }).pipe(
           Effect.map((read) =>
             Option.match(read ?? Option.none(), {
               onNone: () => undefined,
@@ -4931,6 +5218,7 @@ export function createInboxStore(
       thread: string,
     ): Promise<'read' | 'failed' | undefined> => {
       const scope = opened;
+      const mailbox = shown?.scope;
       const reading = owner;
       if (scope === undefined || forgotten) {
         return Promise.resolve(undefined);
@@ -4939,6 +5227,7 @@ export function createInboxStore(
         owner === reading && state.kind === 'ready' ? answer : undefined;
       return runLogged(
         holdProviderThread(scope, reading, {
+          mailbox,
           threadId: thread,
           answered: (ids) => {
             pinnedReads.set(thread, ids);
@@ -5028,7 +5317,7 @@ export function createInboxStore(
                   answer.messages,
                   [...new Set(threads)].flatMap((thread) =>
                     (pinnedReads.get(thread) ?? []).flatMap((id) => {
-                      const message = found.get(id);
+                      const message = found.get(id)?.message;
                       return message === undefined ? [] : [message];
                     }),
                   ),

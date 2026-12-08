@@ -55,7 +55,7 @@ import {
 import { inboxFolder } from '@private-email/mail-core/imap-inbox';
 import {
   listedMessage,
-  viewMessage,
+  readerMessage,
 } from '@private-email/mail-core/inbox-store';
 import { gmailViewName } from '@private-email/mail-core/mailboxes';
 import { messageZooms } from '@private-email/mail-core/message-body';
@@ -1390,15 +1390,6 @@ function RespondAndPin({
   );
 }
 
-// The message the reader shows: the one its view lists, or an online result the view does not list.
-const shownMessage = <Listed,>(
-  state: Extract<ReturnType<typeof useInbox>, { kind: 'ready' }>,
-  id: string,
-  listed: Listed | undefined,
-) =>
-  listed ??
-  ('found' in state ? state.found?.find((item) => item.id === id) : undefined);
-
 // The Dark frames draw the labels' popover as the glass panel surface; Light keeps the system's
 // popover glass, as the Reply sheet keeps its sheet glass.
 const darkPanel = (appearance: string, surface: string) =>
@@ -1461,12 +1452,15 @@ function GmailMessageActions({
     return null;
   }
   // A label or folder the provider removed falls back to the Inbox, as the list does.
-  const view = gmailViewName(state, opened, provider);
-  const message = viewMessage(state, id, view);
+  // A mail server result the view does not list offers the actions of the place it is in.
+  const { message, view } = readerMessage(state, id, {
+    view: gmailViewName(state, opened, provider),
+    provider,
+  });
   if (message === undefined || !canOrganize(message) || !state.organize) {
     return (
       <RespondAndPin
-        message={shownMessage(state, id, message)}
+        message={message}
         onPanel={setPanel}>
         {children}
       </RespondAndPin>
