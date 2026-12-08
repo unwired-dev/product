@@ -226,7 +226,7 @@ import {
 } from './design.tsx';
 import { DraftAssistance, DroppedAssistance } from './draft-assistance.tsx';
 import { DraftSignature, useSignatureShown } from './draft-signature.tsx';
-import { native } from './host.ts';
+import { composePreferences, native } from './host.ts';
 import { ipad } from './inbox-styles.ts';
 import { useLocalization } from './localization.ts';
 import {
@@ -1450,19 +1450,50 @@ function SuggestionMenu({
   );
 }
 
+// Each Mail Profile's compose preferences, which tests replace.
+export const ComposePreferencesContext = createContext(composePreferences);
+
+// The lowercase addresses the Mac hid from the Recent Recipient Suggestions of the Draft's Mail
+// Profile, read again each time `reading` starts.
+function useHiddenSuggestions(draft: Draft, reading: boolean) {
+  const store = use(ComposePreferencesContext);
+  const profile = profileOf(
+    draft.connection,
+    use(AccountContext)?.mailboxes ?? [],
+  );
+  const hidden = useSyncExternalStore(store.subscribe, () =>
+    store.hiddenSuggestions(profile),
+  );
+  useEffect(() => {
+    if (reading) {
+      void store.load();
+    }
+  }, [reading, store]);
+  return hidden;
+}
+
 // Senders of the mail held on this device for the Draft's Mail Profile, never another Profile's,
-// newest first, and the Profile's own addresses, which are never suggested.
+// newest first, leaving out the addresses it `hidden`, and the Profile's own addresses, which are
+// never suggested.
 function correspondentsFor(
   draft: Draft,
   connections: readonly MailboxConnection[],
-  held: ReturnType<typeof useAllMailboxes>,
+  {
+    held,
+    hidden,
+  }: Readonly<{
+    held: ReturnType<typeof useAllMailboxes>;
+    hidden: ReadonlySet<string>;
+  }>,
 ) {
   const profile = profileOf(draft.connection, connections);
   return {
     correspondents: inboxMessages(
       held.filter((mailbox) => mailbox.profile === profile),
       { profile },
-    ).map(({ message }) => message),
+    )
+      .map(({ message }) => message)
+      .filter(({ address }) => !hidden.has(address.toLowerCase())),
     // Including connections awaiting authorization, which hold no mail here.
     excluded: connections.flatMap((mailbox) =>
       mailbox.profile === profile ? [mailbox.address] : [],
@@ -1516,7 +1547,9 @@ export function Recipients({
   const [entering, setEntering] = useState(false);
   const account = use(AccountContext);
   const held = useAllMailboxes();
-  const contacts = useContactAddresses(entering && editable).addresses;
+  const suggesting = entering && editable;
+  const contacts = useContactAddresses(suggesting).addresses;
+  const hidden = useHiddenSuggestions(draft, suggesting);
   const name = t(`drafts.fields.${field}`);
   // Recent correspondents of the Draft's Mail Profile, then Apple Contacts not already suggested.
   const suggestions = useMemo(() => {
@@ -1526,7 +1559,7 @@ export function Recipients({
     const { correspondents, excluded } = correspondentsFor(
       draft,
       account?.mailboxes ?? [],
-      held,
+      { held, hidden },
     );
     const recent = recipientSuggestions(draft, field, {
       correspondents,
@@ -1539,7 +1572,7 @@ export function Recipients({
         excluded: [...excluded, ...recent.map(({ address }) => address)],
       }),
     };
-  }, [entering, editable, draft, field, account, held, contacts]);
+  }, [entering, editable, draft, field, account, held, hidden, contacts]);
   const [first] = [...suggestions.recent, ...suggestions.contacts];
   // Text Send would leave in the field, once it is no longer typed in, is not an address it can use.
   const entry = addRecipients(draft, {
@@ -4022,15 +4055,17 @@ function bodySuggestions(
   {
     connections,
     held,
+    hidden,
     contacts,
   }: Readonly<{
     connections: readonly MailboxConnection[];
     held: ReturnType<typeof useAllMailboxes>;
+    hidden: ReadonlySet<string>;
     contacts: Iterable<Readonly<{ sender: string; address: string }>>;
   }>,
 ) {
   return bodySuggestionSections(draft, query, {
-    ...correspondentsFor(draft, connections, held),
+    ...correspondentsFor(draft, connections, { held, hidden }),
     contacts,
   });
 }
@@ -4083,19 +4118,22 @@ export function useBodyRecipients(
   );
   const open = !paused && armed !== undefined && query?.start === armed;
   // Read once each time an @ arms, never asking for Contacts access.
-  const contacts = useContactAddresses(armed !== undefined, false);
+  const suggesting = armed !== undefined;
+  const contacts = useContactAddresses(suggesting, false);
   const connections = use(AccountContext)?.mailboxes;
   const held = useAllMailboxes();
+  const unsuggested = useHiddenSuggestions(draft, suggesting);
   const sections = useMemo(
     () =>
       open && query !== undefined
         ? bodySuggestions(draft, query, {
             connections: connections ?? [],
             held,
+            hidden: unsuggested,
             contacts: contacts.addresses,
           })
         : undefined,
-    [open, draft, query, connections, held, contacts.addresses],
+    [open, draft, query, connections, held, unsuggested, contacts.addresses],
   );
   const suggestions =
     sections === undefined ? [] : [...sections.recent, ...sections.contacts];
@@ -4159,6 +4197,7 @@ export function useBodyRecipients(
     const listed = bodySuggestions(latest, current, {
       connections: connections ?? [],
       held,
+      hidden: unsuggested,
       contacts: contacts.addresses,
     });
     return [...listed.recent, ...listed.contacts];

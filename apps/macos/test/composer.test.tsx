@@ -2599,6 +2599,22 @@ describe('composing Drafts', () => {
     );
     const copy = jest.spyOn(Clipboard, 'setString').mockReturnValue(undefined);
     const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    // The native body reports where each character is drawn.
+    const host: TurboModule &
+      Readonly<Record<string, (...args: never[]) => unknown>> = {
+      addListener: ignore,
+      removeListeners: ignore,
+      guardClose: ignore,
+      forgetComposerTyping: ignore,
+      setComposerIndents: ignore,
+      composerCharacterFrame: async () => ({
+        x: 0,
+        y: 0,
+        width: 8,
+        height: 16,
+      }),
+    };
+    const modules = windowHostWith(host);
     try {
       await render(
         <ComposePreferencesContext value={preferences}>
@@ -2658,7 +2674,27 @@ describe('composing Drafts', () => {
       expect(
         screen.getByRole('button', { name: 'To: anders@example.invalid' }),
       ).toBeOnTheScreen();
+
+      // The body's @ leaves it out too, and offers no menu on its rows.
+      await fireEvent.changeText(to, '');
+      const body = screen.getByLabelText('Message body');
+      for (const text of ['@', '@an']) {
+        await fireEvent.changeText(body, text);
+        await fireEvent(body, 'selectionChange', {
+          nativeEvent: { selection: { start: text.length, end: text.length } },
+        });
+      }
+      const ana = await screen.findByRole('button', {
+        name: 'Ana Kovač, ana@example.invalid',
+      });
+      expect(assetMenuOf(ana).sections).toStrictEqual([]);
+      expect(
+        screen.queryByRole('button', {
+          name: 'Anders Berg, anders@example.invalid',
+        }),
+      ).toBeNull();
     } finally {
+      modules.mockRestore();
       copy.mockRestore();
       appleContacts.granted = false;
       appleContacts.addresses = [];

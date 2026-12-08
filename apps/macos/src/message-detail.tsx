@@ -753,10 +753,11 @@ function SenderLine({
         accessibilityRole="text"
         accessibilityLabel={`${message.sender}, ${message.address}`}
         accessibilityActions={[
-          { name: 'copy', label: t('contextMenu.copyAddress') },
+          // The Mac reads an action's name as its title.
+          { name: t('contextMenu.copyAddress') },
         ]}
         onAccessibilityAction={({ nativeEvent }) => {
-          if (nativeEvent.actionName === 'copy') {
+          if (nativeEvent.actionName === t('contextMenu.copyAddress')) {
             Clipboard.setString(message.address);
           }
         }}

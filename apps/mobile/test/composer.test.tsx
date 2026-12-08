@@ -10,6 +10,7 @@ import type { StyleProp, TextInputProps, TextStyle } from 'react-native';
 
 import { createMailAssistanceEnablement } from '@private-email/mail-core/assistance-enablement';
 import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
+import { createInboxPreferences } from '@private-email/mail-core/inbox-preferences';
 import { createMailTemplates } from '@private-email/mail-core/mail-templates';
 import { createMailboxes } from '@private-email/mail-core/mailboxes';
 import { createOutbox } from '@private-email/mail-core/outbox';
@@ -70,7 +71,11 @@ import type { MailboxView } from '../src/sidebar.tsx';
 
 import { redirectSystemPath } from '../app/+native-intent.tsx';
 import { CommandPaletteProvider } from '../src/command-palette.tsx';
-import { CloseQuestion, ComposerLayoutContext } from '../src/composer.tsx';
+import {
+  CloseQuestion,
+  ComposePreferencesContext,
+  ComposerLayoutContext,
+} from '../src/composer.tsx';
 import { DraftComposer } from '../src/evaluation-composer.tsx';
 import { Inbox } from '../src/inbox.tsx';
 import {
@@ -2174,6 +2179,66 @@ describe('composing Drafts', () => {
     await fireEvent.changeText(bcc, 'k');
     await fireEvent(bcc, 'blur');
     expect(screen.queryByLabelText('Recipient suggestions')).toBeNull();
+  });
+
+  it('leaves out a recent suggestion the Profile hid on the Mac, while Contacts still suggest it', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const personal = createSyntheticGmail();
+    personal.deliver({ from: 'Ana Kovač <ana@example.invalid>' });
+    personal.deliver({ from: 'Anders Berg <anders@example.invalid>' });
+    appleContacts.contacts = [
+      {
+        id: 'anders',
+        fullName: 'Anders Berg',
+        emails: [{ id: 'anders-home', address: 'anders@example.invalid' }],
+      },
+    ];
+    appleContacts.granted = true;
+    const kept = { revision: 0, document: null as string | null };
+    const preferences = createInboxPreferences(
+      {
+        openInboxPreferences: async () => ({
+          owner: 'synthetic-product-account',
+          ...kept,
+        }),
+        commitInboxPreferences: async (owner, revision, document) => {
+          Object.assign(kept, { revision: revision + 1, document });
+          return { owner, revision: kept.revision };
+        },
+      },
+      registration,
+    );
+    await preferences.hideSuggestion(defaultProfile, 'Anders@example.invalid');
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    try {
+      await render(
+        <ComposePreferencesContext value={preferences}>
+          <App
+            drafts={createDrafts(storage.native, registration)}
+            registration={registration}
+            mailboxes={createMailboxes(
+              syntheticConnections({ [alex]: personal }),
+              registration,
+            )}
+          />
+        </ComposePreferencesContext>,
+      );
+      await press('New Message');
+      await fireEvent.changeText(screen.getByLabelText('To'), 'an');
+      await expect(screen.findByText('Contacts')).resolves.toBeOnTheScreen();
+      expect(
+        screen.getByRole('button', { name: 'Ana Kovač, ana@example.invalid' }),
+      ).toBeOnTheScreen();
+      // Anders shows once, under Contacts, after Ana.
+      const rows = screen.getAllByRole('button', { name: /, \S+@/u });
+      expect(rows.map((row) => row.props.accessibilityLabel)).toStrictEqual([
+        'Ana Kovač, ana@example.invalid',
+        'Anders Berg, anders@example.invalid',
+      ]);
+    } finally {
+      Object.assign(appleContacts, { granted: false, contacts: [], reads: 0 });
+    }
   });
 
   it('suggests Apple Contacts after recent correspondents only once access is granted', async () => {

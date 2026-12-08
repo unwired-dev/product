@@ -862,17 +862,24 @@ export function createInboxPreferences(
     hideSuggestion: (profile: string, address: string) =>
       choose([profile], hiddenField(address), true),
     // Suggests again each of `addresses` that `profile` hides, once it is written to again, in one
-    // write that it then publishes; when none is hidden, it writes and publishes nothing.
+    // write that it then publishes; when none is hidden, it writes and publishes nothing. It pulls
+    // first, so a hide another device published is undone too; when that pull fails, an address
+    // this device does not hide may be hidden on another, so it is marked shown as well.
     restoreSuggestions: async (
       profile: string,
       addresses: readonly string[],
     ) => {
+      await synchronize();
+      const account = signedIn();
+      const uncertain = sync !== undefined && pulled?.account !== account;
       let restored = false;
       await runLogged(
-        changed(signedIn(), (kept) => {
+        changed(account, (kept) => {
           const fields = fieldsOf(kept, profile);
-          const names = Arr.dedupe(addresses.map(hiddenField)).filter(
-            (name) => fields[name]?.value === true,
+          const names = Arr.dedupe(addresses.map(hiddenField)).filter((name) =>
+            uncertain
+              ? fields[name]?.value !== false
+              : fields[name]?.value === true,
           );
           if (names.length === 0) {
             return kept;

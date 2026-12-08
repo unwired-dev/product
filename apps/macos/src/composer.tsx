@@ -864,7 +864,7 @@ const toSignature = (
     : [{ key: 'Tab', ...plainKey }];
 
 // A hideable Recipient Suggestion's actions: Don't Suggest This Address, which `onHide` answers,
-// and Copy Address; none for another.
+// and Copy Address; none for another, or without `onHide`.
 const suggestionActions = (
   hideable: boolean,
   recipient: Recipient,
@@ -872,22 +872,22 @@ const suggestionActions = (
     onHide,
     t,
   }: Readonly<{
-    onHide: (recipient: Recipient) => void;
+    onHide: ((recipient: Recipient) => void) | undefined;
     t: ReturnType<typeof useLocalization>['t'];
   }>,
 ) =>
-  hideable
+  hideable && onHide !== undefined
     ? [
         {
-          name: 'hide',
-          label: t('contextMenu.dontSuggest'),
+          key: 'hide',
+          title: t('contextMenu.dontSuggest'),
           run: () => {
             onHide(recipient);
           },
         },
         {
-          name: 'copy',
-          label: t('contextMenu.copyAddress'),
+          key: 'copy',
+          title: t('contextMenu.copyAddress'),
           run: () => {
             Clipboard.setString(recipient.address);
           },
@@ -897,7 +897,8 @@ const suggestionActions = (
 
 // Recipient Suggestions in a glass menu, Recent then Contacts, with the active one highlighted;
 // `empty` shows when none matches, and `note` beneath them. Control-clicking a Recent one not on
-// the Draft offers Don't Suggest This Address, which `onHide` answers, and Copy Address.
+// the Draft offers Don't Suggest This Address, which `onHide` answers, and Copy Address; with no
+// `onHide`, as under a body @, none does.
 function SuggestionMenu({
   sections,
   active,
@@ -914,7 +915,7 @@ function SuggestionMenu({
   }>;
   readonly active: Recipient | undefined;
   readonly onAccept: (recipient: Recipient) => void;
-  readonly onHide: (recipient: Recipient) => void;
+  readonly onHide?: ((recipient: Recipient) => void) | undefined;
   readonly style: StyleProp<ViewStyle>;
   readonly empty?: string | undefined;
   readonly note?: string | undefined;
@@ -968,10 +969,10 @@ function SuggestionMenu({
               return (
                 <ContextMenu
                   key={recipient.address}
-                  sections={actions.map(({ name, label: title, run }) => ({
+                  sections={actions.map(({ key, title, run }) => ({
                     items: [
                       {
-                        key: `${name}\n${recipient.address}`,
+                        key: `${key}\n${recipient.address}`,
                         title,
                         symbol: '',
                         run,
@@ -979,11 +980,14 @@ function SuggestionMenu({
                     ],
                   }))}>
                   <Pressable
-                    // VoiceOver reaches the menu's actions as the row's own.
-                    accessibilityActions={actions}
+                    // VoiceOver reaches the menu's actions as the row's own, each named by its
+                    // title, which the Mac reads as the action's name.
+                    accessibilityActions={actions.map(({ title }) => ({
+                      name: title,
+                    }))}
                     onAccessibilityAction={({ nativeEvent }) => {
                       actions
-                        .find(({ name }) => name === nativeEvent.actionName)
+                        .find(({ title }) => title === nativeEvent.actionName)
                         ?.run();
                     }}
                     accessibilityLabel={
@@ -3436,7 +3440,7 @@ export function useBodyRecipients(
   const contacts = useContactAddresses(suggesting, false);
   const connections = use(AccountContext)?.mailboxes;
   const held = useAllMailboxes();
-  const { hidden: unsuggested, hide } = useHiddenSuggestions(draft, suggesting);
+  const unsuggested = useHiddenSuggestions(draft, suggesting).hidden;
   const sections = useMemo(
     () =>
       open && query !== undefined
@@ -3483,7 +3487,6 @@ export function useBodyRecipients(
               top: body.y + anchor.bottom + spacing.s,
             },
           ],
-          onHide: hide,
           empty: t('drafts.bodyRecipient.noMatches'),
           note:
             contacts.failed && sections.query.text !== ''

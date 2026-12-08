@@ -284,6 +284,30 @@ describe('stored Inbox preferences', () => {
     });
   });
 
+  it('logs where a stored hidden suggestion is malformed without its address', async () => {
+    expect.hasAssertions();
+    const error = vi.spyOn(console, 'error').mockReturnValue(undefined);
+    const { state, store } = storage();
+    Object.assign(state, {
+      owner: state.account,
+      revision: 1,
+      document: JSON.stringify({
+        profiles: [
+          {
+            profile: 'work',
+            fields: {
+              'hiddenSuggestion:ana@example.invalid': { value: true, at: 'x' },
+            },
+          },
+        ],
+      }),
+    });
+    await store.load();
+    const logged = JSON.stringify(error.mock.calls);
+    expect(logged).toContain('<address>');
+    expect(logged).not.toContain('ana@example.invalid');
+  });
+
   it('reports a failed read as unreadable for its own account only, until a read succeeds', async () => {
     expect.hasAssertions();
     const { state, store } = storage();
@@ -1050,6 +1074,46 @@ describe('synchronized Inbox preferences', () => {
       expect(device.store.listDensity('work')).toBe('compact');
       expect(device.store.listDensity('home')).toBe('comfortable');
     }
+  });
+
+  it('suggests an address again on a device that has yet to pull its hide, also from a send made offline, and writes nothing for an address never hidden', async () => {
+    expect.hasAssertions();
+    const { server, mac, phone } = devices();
+    await mac.store.hideSuggestion('work', 'Ana@example.invalid');
+    await mac.store.hideSuggestion('work', 'sam@example.invalid');
+    await mac.store.synchronize();
+    expect(mac.store.hiddenSuggestions('work')).toStrictEqual(
+      new Set(['ana@example.invalid', 'sam@example.invalid']),
+    );
+
+    // The phone has not pulled either hide when its message to Ana is admitted.
+    vi.setSystemTime(november8 + 1000);
+    await phone.store.restoreSuggestions('work', ['ana@example.invalid']);
+    await phone.store.synchronize();
+    await mac.store.synchronize();
+    expect(mac.store.hiddenSuggestions('work')).toStrictEqual(
+      new Set(['sam@example.invalid']),
+    );
+    const { commits } = phone.state;
+    await phone.store.restoreSuggestions('work', ['zoe@example.invalid']);
+    expect(phone.state.commits).toBe(commits);
+
+    // The Mac hides Lee; offline, the phone sends to Lee before it hears of that.
+    vi.setSystemTime(november8 + 2000);
+    await mac.store.hideSuggestion('work', 'lee@example.invalid');
+    await mac.store.synchronize();
+    server.setReachable(false);
+    vi.setSystemTime(november8 + 3000);
+    await phone.store.restoreSuggestions('work', ['lee@example.invalid']);
+    server.setReachable(true);
+    await phone.store.synchronize();
+    await mac.store.synchronize();
+    expect(mac.store.hiddenSuggestions('work')).toStrictEqual(
+      new Set(['sam@example.invalid']),
+    );
+    expect(phone.store.hiddenSuggestions('work')).toStrictEqual(
+      new Set(['sam@example.invalid']),
+    );
   });
 
   it('changes nothing for a record that does not open or names another Profile, and keeps it', async () => {
