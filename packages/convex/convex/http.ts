@@ -20,6 +20,7 @@ import {
 } from './productAccountAuth.js';
 import {
   enqueueGmailWakeupsFromMetadata,
+  gmailPushTokenVerified,
   maxMicrosoftGraphNotificationsPerRequest,
 } from './pushRelay.js';
 import { signInLinkErrorCodes } from './signInLinks.js';
@@ -429,6 +430,17 @@ async function hasValidVerificationToken(request: Request): Promise<boolean> {
   );
 }
 
+// A push with an Authorization header must carry a valid Pub/Sub OIDC token. Until
+// GMAIL_PUSH_VERIFICATION_TOKEN is removed after the rollout, a push without one
+// may still authenticate with the query-string token.
+async function isAuthenticatedGmailPush(request: Request): Promise<boolean> {
+  if (request.headers.get('authorization') === null) {
+    return hasValidVerificationToken(request);
+  }
+  const token = bearerToken(request);
+  return token !== null && gmailPushTokenVerified(token);
+}
+
 function microsoftGraphNotifications(
   value: unknown,
 ): MicrosoftGraphNotification[] {
@@ -512,7 +524,7 @@ http.route({
   path: '/gmail/push',
   method: 'POST',
   handler: httpAction(async (ctx, request) => {
-    if (!(await hasValidVerificationToken(request))) {
+    if (!(await isAuthenticatedGmailPush(request))) {
       return new Response('Unauthorized', { status: 401 });
     }
 

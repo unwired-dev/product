@@ -3648,6 +3648,87 @@ describe('gmail push relay', () => {
     }
   });
 
+  it('authenticates a Gmail push by its Pub/Sub OIDC token', async () => {
+    expect.assertions(4);
+
+    const audience = 'https://deployment.convex.site/gmail/push';
+    const serviceAccount = 'gmail-push@project.iam.gserviceaccount.com';
+    const pushToken = (
+      overrides: Parameters<typeof createGoogleIdentityToken>[2] = {},
+    ): string =>
+      createGoogleIdentityToken(serviceAccount, '111111111111111111111', {
+        ...overrides,
+        claims: { aud: audience, ...overrides.claims },
+      });
+    const body = JSON.stringify({
+      message: {
+        data: btoa(
+          JSON.stringify({
+            emailAddress: 'matching@example.com',
+            historyId: 'history-123',
+          }),
+        ),
+      },
+    });
+    vi.stubEnv('GMAIL_PUSH_AUDIENCE', audience);
+    vi.stubEnv('GMAIL_PUSH_SERVICE_ACCOUNT', serviceAccount);
+    vi.stubEnv('GMAIL_PUSH_VERIFICATION_TOKEN', '');
+    vi.stubEnv('GMAIL_ROUTING_KEY', 'gmail-routing-test-key');
+    try {
+      const t = convexTest(schema, modules);
+      const push = async (
+        authorization: string | null,
+        path = '/gmail/push',
+      ): Promise<number> => {
+        const response = await t.fetch(path, {
+          body,
+          headers: authorization === null ? {} : { authorization },
+          method: 'POST',
+        });
+        return response.status;
+      };
+
+      await expect(push(`Bearer ${pushToken()}`)).resolves.toBe(204);
+
+      const tampered = pushToken().replace(/\.(?<signature>[^.]+)$/u, '.AAAA');
+      await expect(
+        Promise.all(
+          [
+            null,
+            'Bearer',
+            `Basic ${pushToken()}`,
+            `Bearer ${pushToken()} extra`,
+            `Bearer ${tampered}`,
+            `Bearer ${pushToken({ keyId: 'unknown-key' })}`,
+            `Bearer ${pushToken({ claims: { exp: 1 } })}`,
+            `Bearer ${pushToken({ claims: { aud: 'gmail-client-id' } })}`,
+            `Bearer ${pushToken({ claims: { iss: 'https://issuer.example' } })}`,
+            `Bearer ${pushToken({ claims: { email: 'other@project.iam.gserviceaccount.com' } })}`,
+            `Bearer ${pushToken({ claims: { email_verified: false } })}`,
+          ].map(async (authorization) => push(authorization)),
+        ),
+      ).resolves.toStrictEqual(Array.from({ length: 11 }, () => 401));
+
+      // During the rollout the query-string token still admits a push without a
+      // bearer token, but never one whose bearer token fails.
+      vi.stubEnv('GMAIL_PUSH_VERIFICATION_TOKEN', 'push-secret');
+      await expect(
+        Promise.all([
+          push(null, '/gmail/push?token=push-secret'),
+          push(
+            `Bearer ${pushToken({ claims: { exp: 1 } })}`,
+            '/gmail/push?token=push-secret',
+          ),
+        ]),
+      ).resolves.toStrictEqual([204, 401]);
+
+      vi.stubEnv('GMAIL_PUSH_SERVICE_ACCOUNT', '');
+      await expect(push(`Bearer ${pushToken()}`)).resolves.toBe(401);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('verifies a pending Gmail watch from a numeric-history HTTP notification', async () => {
     expect.assertions(3);
 

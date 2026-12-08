@@ -20,6 +20,8 @@ const app = defineApp({
     APPLE_TEAM_ID: v.optional(v.string()),
     GMAIL_IDENTITY_BINDING_KEY: v.optional(v.string()),
     GMAIL_OAUTH_CLIENT_ID: v.optional(v.string()),
+    GMAIL_PUSH_AUDIENCE: v.optional(v.string()),
+    GMAIL_PUSH_SERVICE_ACCOUNT: v.optional(v.string()),
     GMAIL_PUSH_VERIFICATION_TOKEN: v.optional(v.string()),
     GMAIL_ROUTING_KEY: v.optional(v.string()),
     GMAIL_ROUTING_KEY_VERSION: v.optional(v.string()),

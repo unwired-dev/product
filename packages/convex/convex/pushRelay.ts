@@ -10,6 +10,7 @@ import * as Clock from 'effect/Clock';
 import * as Config from 'effect/Config';
 import * as DateTime from 'effect/DateTime';
 import * as Effect from 'effect/Effect';
+import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 import {
   createLocalJWKSet,
@@ -121,6 +122,13 @@ const decodeGoogleIdentityTokenClaims = Schema.decodeUnknownOption(
     email: Schema.NonEmptyString,
     email_verified: Schema.Literals([true, 'true']),
     sub: Schema.NonEmptyString,
+  }),
+);
+
+const decodeGmailPushTokenClaims = Schema.decodeUnknownOption(
+  Schema.Struct({
+    email: Schema.NonEmptyString,
+    email_verified: Schema.Literals([true, 'true']),
   }),
 );
 
@@ -280,6 +288,37 @@ const googleSigningKey = Effect.fnUntraced(function* (keyId: string) {
   return key;
 });
 
+// Checks the token's Google signature, issuer, audience and expiry.
+const verifiedGoogleTokenPayload = Effect.fnUntraced(function* (
+  token: string,
+  audience: string,
+) {
+  const { kid: keyId } = yield* Effect.try({
+    try: () => decodeProtectedHeader(token),
+    catch: proofRejected,
+  });
+  if (keyId === undefined) {
+    return yield* proofRejected();
+  }
+  const signingKey = yield* googleSigningKey(keyId);
+  const now = yield* DateTime.now;
+  const { payload } = yield* Effect.tryPromise({
+    try: async () =>
+      jwtVerify(token, createLocalJWKSet({ keys: [signingKey] }), {
+        algorithms: ['RS256'],
+        audience,
+        currentDate: DateTime.toDate(now),
+        issuer: ['accounts.google.com', 'https://accounts.google.com'],
+        requiredClaims: ['exp'],
+      }),
+    catch: (cause) =>
+      cause instanceof errors.JOSEError
+        ? proofRejected()
+        : new GoogleVerificationFailed({ cause }),
+  });
+  return payload;
+});
+
 const verifyGoogleIdentityToken = Effect.fnUntraced(function* (
   identityToken: string,
 ): Effect.fn.Return<VerifiedGoogleIdentity, GmailProofFailure> {
@@ -296,29 +335,7 @@ const verifyGoogleIdentityToken = Effect.fnUntraced(function* (
       message: 'Gmail mailbox ownership proof required',
     });
   }
-  const { kid: keyId } = yield* Effect.try({
-    try: () => decodeProtectedHeader(identityToken),
-    catch: proofRejected,
-  });
-  if (keyId === undefined) {
-    return yield* proofRejected();
-  }
-  const signingKey = yield* googleSigningKey(keyId);
-  const now = yield* DateTime.now;
-  const { payload } = yield* Effect.tryPromise({
-    try: async () =>
-      jwtVerify(identityToken, createLocalJWKSet({ keys: [signingKey] }), {
-        algorithms: ['RS256'],
-        audience: clientId,
-        currentDate: DateTime.toDate(now),
-        issuer: ['accounts.google.com', 'https://accounts.google.com'],
-        requiredClaims: ['exp'],
-      }),
-    catch: (cause) =>
-      cause instanceof errors.JOSEError
-        ? proofRejected()
-        : new GoogleVerificationFailed({ cause }),
-  });
+  const payload = yield* verifiedGoogleTokenPayload(identityToken, clientId);
   const claims = yield* Effect.fromOption(
     decodeGoogleIdentityTokenClaims(payload),
   ).pipe(Effect.mapError(proofRejected));
@@ -327,6 +344,33 @@ const verifyGoogleIdentityToken = Effect.fnUntraced(function* (
     providerAccountIdentifier: claims.sub,
   };
 });
+
+// Pub/Sub signs each authenticated push with an OIDC token naming the
+// subscription's service account. A missing setting or failed check refuses it.
+export async function gmailPushTokenVerified(token: string): Promise<boolean> {
+  return runConvexProgram(
+    Effect.gen(function* () {
+      const settings = yield* Config.all({
+        audience: Config.NonEmptyString('GMAIL_PUSH_AUDIENCE'),
+        serviceAccount: Config.NonEmptyString('GMAIL_PUSH_SERVICE_ACCOUNT'),
+      }).pipe(Effect.option);
+      if (Option.isNone(settings)) {
+        return false;
+      }
+      const payload = yield* verifiedGoogleTokenPayload(
+        token,
+        settings.value.audience,
+      );
+      return Option.exists(
+        decodeGmailPushTokenClaims(payload),
+        ({ email }) => email === settings.value.serviceAccount,
+      );
+    }).pipe(
+      Effect.catchTag('GmailRequestRejected', () => Effect.succeed(false)),
+    ),
+    (failure) => failure.cause,
+  );
+}
 
 function gmailHistoryIdAtOrAfter(
   candidateHistoryId: string,
