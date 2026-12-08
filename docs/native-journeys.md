@@ -1050,8 +1050,8 @@ for journey in testKeyboardShortcuts testKeyboardShortcutsDark; do
 done
 ```
 
-At the frames' 1280×800 size, Help › Keyboard Shortcuts opens the sheet, captured
-as "Keyboard Shortcuts" with the appearance. While it is open, Help offers the item
+At the frames' 1280×800 size, the open Help menu is captured as "Help menu" and
+the sheet it opens as "Keyboard Shortcuts", each with the appearance. While it is open, Help offers the item
 disabled. Escape closes it, and so does Done after it opens again.
 
 ## Mac All Inboxes and Search shortcuts journey

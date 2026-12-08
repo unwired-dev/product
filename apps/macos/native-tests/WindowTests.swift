@@ -4797,8 +4797,8 @@ final class WindowTests: XCTestCase {
   }
 
   // #3694: Help › Keyboard Shortcuts opens the window's sheet, and Help offers it no second time
-  // while it is open; Escape and Done end it. The capture "Keyboard Shortcuts" is named with the
-  // appearance.
+  // while it is open; Escape and Done end it. The captures "Help menu" and "Keyboard Shortcuts" are
+  // named with the appearance.
   func testKeyboardShortcuts() throws {
     try keyboardShortcuts(appearance: "Light")
   }
@@ -4832,13 +4832,20 @@ final class WindowTests: XCTestCase {
     XCTAssertEqual(window.frame.height, 800, accuracy: 5)
     let sheet = window.sheets.firstMatch
     let item = app.menuItems["Keyboard Shortcuts"]
-    func open() {
+    func open(capturing: Bool = false) {
       app.menuBars.menuBarItems["Help"].click()
+      XCTAssertTrue(item.waitForExistence(timeout: 10))
+      if capturing {
+        let menu = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        menu.name = "Help menu (\(appearance))"
+        menu.lifetime = .keepAlways
+        add(menu)
+      }
       item.click()
       XCTAssertTrue(sheet.waitForExistence(timeout: 10))
       XCTAssertTrue(text("Keyboard Shortcuts", in: sheet).exists)
     }
-    open()
+    open(capturing: true)
     let attachment = XCTAttachment(screenshot: window.screenshot())
     attachment.name = "Keyboard Shortcuts (\(appearance))"
     attachment.lifetime = .keepAlways
