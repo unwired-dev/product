@@ -420,7 +420,6 @@ describe('message list', () => {
 
   it('opens the next and previous result with Down and Up in the search field', async () => {
     expect.hasAssertions();
-    const commands = commandEvents();
     const gmail = createSyntheticGmail();
     const now = Date.now();
     gmail.deliver({ subject: 'Found first', at: now - 3000 });
@@ -467,7 +466,6 @@ describe('message list', () => {
     } finally {
       await cleanup();
       inbox.forget();
-      commands.mockRestore();
     }
   });
 

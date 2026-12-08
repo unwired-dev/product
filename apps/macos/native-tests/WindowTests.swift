@@ -310,19 +310,26 @@ final class WindowTests: XCTestCase {
     app.typeText("jk")
     XCTAssertEqual(search.value as? String, "jk")
     XCTAssertFalse(nextAvailable())
-    // #3745: Down and Up in the search field open the next and previous result and leave the field
-    // focused, here over the whole list once the query is cleared.
+    // #3745: Down and Up in the search field open the next and previous result, and the field keeps
+    // its focus, text and caret: the next character lands after the text.
+    let opened = try XCTUnwrap(selectedLabel())
     app.typeKey("a", modifierFlags: .command)
-    app.typeKey(.delete, modifierFlags: [])
-    waitUntil { search.value as? String != "jk" }
-    let held = selectedLabel()
-    app.typeKey(.upArrow, modifierFlags: [])
-    waitUntil { selected.count == 1 && selected.firstMatch.label != held }
-    let above = try XCTUnwrap(selectedLabel())
+    app.typeText("update")
+    waitUntil { search.value as? String == "update" }
+    waitUntil { selected.count <= 1 && window.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "update")).count > 2 }
     app.typeKey(.downArrow, modifierFlags: [])
+    waitUntil { selected.count == 1 && selected.firstMatch.label != opened }
+    let held = try XCTUnwrap(selectedLabel())
+    app.typeKey(.downArrow, modifierFlags: [])
+    waitUntil { selected.count == 1 && selected.firstMatch.label != held }
+    let below = try XCTUnwrap(selectedLabel())
+    app.typeKey(.upArrow, modifierFlags: [])
     waitUntil { selected.count == 1 && selected.firstMatch.label == held }
-    waitForFocus(search)
-    XCTAssertNotEqual(above, held)
+    XCTAssertNotEqual(below, held)
+    XCTAssertEqual(search.value as? String, "update")
+    app.typeText("s")
+    waitUntil { search.value as? String == "updates" }
   }
 
   // #3576: Shift-Down and Shift-Up (Extend Selection) start selecting from the open message and add
