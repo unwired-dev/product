@@ -357,11 +357,14 @@ export const RevealRow = createContext<((row: View) => void) | undefined>(
 );
 
 // Asks about a page's unsaved changes and resolves whether to leave the page.
-type Leave = () => Promise<boolean>;
+export type Leave = () => Promise<boolean>;
 // The shown page's Leave, which the sidebar awaits before moving to another destination.
 export const SettingsLeave = createContext<RefObject<Leave | undefined>>({
   current: undefined,
 });
+// Whether the shown page lets the window leave it, once it asked about its unsaved changes.
+export const mayLeave = async (leave: RefObject<Leave | undefined>) =>
+  (await leave.current?.()) ?? true;
 
 // A page's scroll view, which keeps its place and its content's state while a detail covers it.
 // Hidden, it lays out empty, so it returns to the offset it had.
@@ -455,6 +458,7 @@ export function SettingsWindow({
   detail,
   onWelcome,
   list,
+  leave,
   children,
 }: {
   // The Product Account the account item names.
@@ -469,6 +473,8 @@ export function SettingsWindow({
   // A destination's SettingsList, which scrolls the page with the title and children above its
   // items, so a long list mounts only the items near its visible part.
   readonly list?: ReactNode;
+  // Asks the shown page about its unsaved changes, for the sidebar and for the owner.
+  readonly leave: RefObject<Leave | undefined>;
   readonly children: ReactNode;
 }) {
   const colors = usePalette();
@@ -477,9 +483,8 @@ export function SettingsWindow({
   const selected = destination === 'account';
   const scroll = useRef<ScrollView>(null);
   const content = useRef<View>(null);
-  const leave = useRef<Leave>(undefined);
   const go = async (next: SettingsDestination) => {
-    if ((await leave.current?.()) ?? true) {
+    if (await mayLeave(leave)) {
       onDestination(next);
     }
   };

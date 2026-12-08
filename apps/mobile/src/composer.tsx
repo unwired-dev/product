@@ -106,7 +106,10 @@ import {
   withAsset,
   withSignedSender,
 } from '@private-email/mail-core/drafts';
-import { applyTemplate } from '@private-email/mail-core/mail-templates';
+import {
+  applyTemplate,
+  randomId,
+} from '@private-email/mail-core/mail-templates';
 import { inboxMessages } from '@private-email/mail-core/mailboxes';
 import { createRecoveryJournal } from '@private-email/mail-core/recovery-journal';
 import {
@@ -3141,15 +3144,6 @@ export function WritingTools({
   );
 }
 
-// A new Mail Template's identifier: random lowercase letters and digits.
-const templateId = () => {
-  let id = '';
-  while (id.length < 24) {
-    id += Math.random().toString(36).slice(2);
-  }
-  return id.slice(0, 24);
-};
-
 // The Templates menu's items: the Mail Profile's templates for the Draft from `connection`, read
 // when the composer opens, after it saves one and on Try Again when they could not be, and saving
 // the Draft as `getDraft` gives it, when chosen, as a new template under the name asked for. The
@@ -3230,7 +3224,7 @@ export function useTemplateItems({
         return;
       }
       const saved = await store
-        .save(owner, { id: templateId(), name, subject, body })
+        .save(owner, { id: randomId(), name, subject, body })
         .catch(() => false);
       if (!mounted.current) {
         return;

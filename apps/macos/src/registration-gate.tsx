@@ -27,13 +27,14 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
 import { ActivityIndicator, AppState, ScrollView, View } from 'react-native';
 
 import type { SettingsRequest } from './settings-window.ts';
-import type { SettingsDestination } from './settings.tsx';
+import type { Leave, SettingsDestination } from './settings.tsx';
 
 import { AccountPage } from './account-page.tsx';
 import { AccountActions, AccountSettings } from './account-settings.tsx';
@@ -71,6 +72,7 @@ import {
   AccountCard,
   CoveredScrollView,
   DetailTitle,
+  mayLeave,
   SettingsBlock,
   SettingsGroup,
   SettingsWindow,
@@ -371,6 +373,8 @@ function SettingsGateContent({
     snapshot.kind === 'signed-out' &&
     request.account === undefined &&
     request.destination === 'errorReporting';
+  // Error Reporting asks nothing before leaving.
+  const leave = useRef<Leave>(undefined);
   const open =
     privacyAccess ||
     (screen.destination !== 'locked' &&
@@ -391,7 +395,8 @@ function SettingsGateContent({
           account=""
           destination="errorReporting"
           onDestination={() => undefined}
-          onWelcome={onClose}>
+          onWelcome={onClose}
+          leave={leave}>
           <ErrorReportingSettings signedOut />
         </SettingsWindow>
       </AccountPage>
@@ -464,14 +469,35 @@ function SettingsPage({
   const [repair, setRepair] = useState(request);
   // A later request names its destination; one without keeps the person's place.
   const [followed, setFollowed] = useState(request);
+  // That destination, until the page it replaces lets it go, as the sidebar asks it.
+  const [requested, setRequested] = useState<SettingsDestination>();
   if (followed !== request) {
     setFollowed(request);
     setRepair(request);
     if (request?.destination !== undefined) {
-      setDestination(request.destination);
+      setRequested(request.destination);
       trustedDevice.forget();
     }
   }
+  const leave = useRef<Leave>(undefined);
+  useEffect(() => {
+    if (requested === undefined) {
+      return undefined;
+    }
+    let current = true;
+    void (async () => {
+      const left = await mayLeave(leave);
+      if (current) {
+        setRequested(undefined);
+        if (left) {
+          setDestination(requested);
+        }
+      }
+    })();
+    return () => {
+      current = false;
+    };
+  }, [requested]);
   const navigate = (next: typeof destination) => {
     setRepair(undefined);
     trustedDevice.forget();
@@ -494,6 +520,7 @@ function SettingsPage({
         destination={destination}
         detail={trustedDevice.shown}
         onDestination={navigate}
+        leave={leave}
         list={blockedSendersList(destination, actions.settings, snapshot)}
         accessory={
           <>

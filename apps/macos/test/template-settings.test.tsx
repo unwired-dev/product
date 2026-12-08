@@ -17,14 +17,14 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   AppState,
   DeviceEventEmitter,
   TurboModuleRegistry,
 } from 'react-native';
 
-import type { SettingsDestination } from '../src/settings.tsx';
+import type { Leave, SettingsDestination } from '../src/settings.tsx';
 
 import { CommandPaletteProvider } from '../src/command-palette.tsx';
 import { MailTemplatesContext } from '../src/mail-templates-context.ts';
@@ -103,6 +103,7 @@ async function templatesPane(profiles: readonly MailProfile[] = []) {
   function Window() {
     const [destination, setDestination] =
       useState<SettingsDestination>('templates');
+    const leave = useRef<Leave>(undefined);
     return (
       <CommandPaletteProvider
         windowId="settings"
@@ -111,6 +112,7 @@ async function templatesPane(profiles: readonly MailProfile[] = []) {
           <SettingsWindow
             account="Mara Novak"
             destination={destination}
+            leave={leave}
             onDestination={(next) => {
               destinations.push(next);
               setDestination(next);
@@ -293,6 +295,18 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     expect(
       screen.getAllByText(/^(?:Primary Profile|Work|No templates)$/u),
     ).toHaveLength(3);
+
+    // A refresh that fails keeps Work's templates, but no longer says the Primary Profile has none.
+    pane.storage.state.unreadable = true;
+    await pane.activate();
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: 'Try Again' })).toHaveLength(
+        1,
+      );
+    });
+    pane.storage.state.unreadable = false;
+    await press('Try Again');
+    await screen.findByText('No templates');
 
     // The Primary Profile's own New Template, before the open Work template's.
     const [newTemplate] = screen.getAllByRole('button', {

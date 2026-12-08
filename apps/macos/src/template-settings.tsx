@@ -40,6 +40,7 @@ import { askForText, askInSheet, Button, SFSymbol } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { useMailTemplates } from './mail-templates-context.ts';
 import {
+  mayLeave,
   SettingsGroup,
   SettingsLeave,
   SettingsRow,
@@ -74,8 +75,21 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   actions: { flexDirection: 'row', alignItems: 'center', gap: spacing.s },
+  chevron: { width: 8, height: 13 },
   spacer: { flex: 1 },
 });
+
+// Says a template was not saved, and why.
+const askNotSaved = (
+  anchor: View | null,
+  t: ReturnType<typeof useLocalization>['t'],
+  detail: string,
+) =>
+  askInSheet(anchor, {
+    title: t('drafts.templates.notSaved'),
+    detail,
+    buttons: [t('common.ok')],
+  });
 
 // While mounted, closing Settings or quitting first asks about the unsaved changes.
 function CloseGuard({ leave }: { readonly leave: () => Promise<boolean> }) {
@@ -86,6 +100,7 @@ function CloseGuard({ leave }: { readonly leave: () => Promise<boolean> }) {
 // The open template's editor: its subject and formatted body, which Save Template stores. A
 // version another device stores shows here while there are no changes; with changes, Save Template
 // says it changed and stores them on the next try. Leaving with changes asks to save them.
+// fallow-ignore-next-line complexity -- The template settings suite and journey cover each save, refusal and leave.
 function TemplateEditor({
   template,
   latest,
@@ -105,8 +120,8 @@ function TemplateEditor({
   const { t } = useLocalization();
   const store = useMailTemplates();
   const leaveRef = use(SettingsLeave);
-  // The stored version the changes are made from; undefined after a refused save found it removed.
-  const [base, setBase] = useState<MailTemplate | undefined>(template);
+  // The stored version the changes are made from; null after a refused save found it removed.
+  const [base, setBase] = useState<MailTemplate | null>(template);
   const [subject, setSubject] = useState(template.subject);
   const [body, setBody] = useState<SemanticDocument>(template.body);
   const [selection, setSelection] = useState<Selection>({ start: 0, end: 0 });
@@ -138,7 +153,7 @@ function TemplateEditor({
     bodyNow.current = body;
   });
   const edited =
-    base === undefined || !sameContent(base, { ...template, subject, body });
+    base === null || !sameContent(base, { ...template, subject, body });
   const name = latest?.name ?? template.name;
   // Another device's version shows while there are no changes, and its removal closes the editor.
   const [read, setRead] = useState(latest);
@@ -146,7 +161,7 @@ function TemplateEditor({
     setRead(latest);
     if (
       !edited &&
-      base !== undefined &&
+      base !== null &&
       latest !== null &&
       !sameContent(latest, base)
     ) {
@@ -162,11 +177,7 @@ function TemplateEditor({
     }
   }, [gone, onGone]);
   const notSaved = (detail: string) => {
-    question.current = askInSheet(anchor.current, {
-      title: t('drafts.templates.notSaved'),
-      detail,
-      buttons: [t('common.ok')],
-    });
+    question.current = askNotSaved(anchor.current, t, detail);
   };
   const save = async () => {
     const next = { id: template.id, name, subject, body: bodyNow.current };
@@ -189,12 +200,12 @@ function TemplateEditor({
       return false;
     }
     const current = list?.find(({ id }) => id === template.id);
-    if (list !== undefined && base !== undefined && current === undefined) {
-      setBase(undefined);
+    if (list !== undefined && base !== null && current === undefined) {
+      setBase(null);
       notSaved(t('templates.removedElsewhere'));
     } else if (
       current !== undefined &&
-      !sameContent(current, base ?? current)
+      (base === null || !sameContent(current, base))
     ) {
       setBase(current);
       notSaved(t('templates.changedElsewhere'));
@@ -255,6 +266,7 @@ function TemplateEditor({
           </Text>
           <TextInput
             accessibilityLabel={t('templates.subject')}
+            editable={!saving}
             onChangeText={setSubject}
             style={[styles.subjectInput, { color: colors.textPrimary }]}
             value={subject}
@@ -262,6 +274,7 @@ function TemplateEditor({
         </View>
         <TextInput
           accessibilityLabel={t('templates.body', { name })}
+          editable={!saving}
           multiline
           onChangeText={(text) => {
             const result = applyText(bodyNow.current, text, {
@@ -296,7 +309,7 @@ function TemplateEditor({
           />
           <LinkEditor
             title={t('templates.addLink')}
-            disabled={false}
+            disabled={saving}
             link={editableLinkAt(body, selection)}
             source={body}
             onChange={(link, text, href) => {
@@ -307,6 +320,7 @@ function TemplateEditor({
           <PopUp
             label={t('templates.insertVariable')}
             accessibilityLabel={t('templates.insertVariable')}
+            disabled={saving}
             pullsDown
             items={templateVariables.map((variable) => ({
               key: variable,
@@ -339,6 +353,7 @@ function TemplateEditor({
 // Settings › Templates: each Mail Profile's templates, in a group of its own when there are
 // several, then the chosen template's editor, the first one until another is chosen. They are read
 // on opening, after each change, and after each synchronize on opening and returning to the app.
+// fallow-ignore-next-line complexity -- The template settings suite covers each list state, Profile and New Template.
 export function TemplateSettings({
   profiles,
 }: {
@@ -382,21 +397,25 @@ export function TemplateSettings({
         ),
     );
     if (at === reads.current) {
-      // A failed read keeps the Profile's last list.
+      // A failed read keeps the Profile's last templates, but says No templates only when it read none.
       setLists(
         (last) =>
           new Map(
-            results.map(([owner, list]) => [owner, list ?? last.get(owner)]),
+            results.map(([owner, list]) => {
+              const kept = last.get(owner);
+              return [owner, list ?? (kept?.length ? kept : undefined)];
+            }),
           ),
       );
     }
   }, [ownersKey, store]);
+  // Reads again once a synchronize, such as the one each change starts, has landed.
+  const synchronized = useCallback(async () => {
+    await store.synchronize();
+    await read();
+  }, [read, store]);
   useEffect(() => {
     void read();
-    const synchronized = async () => {
-      await store.synchronize();
-      await read();
-    };
     void synchronized();
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
@@ -406,7 +425,7 @@ export function TemplateSettings({
     return () => {
       subscription.remove();
     };
-  }, [read, store]);
+  }, [read, synchronized]);
   // Until one is chosen, the first template opens.
   const first = owners.flatMap((profile) => lists.get(profile) ?? []).at(0);
   if (opened === undefined && first !== undefined) {
@@ -417,20 +436,16 @@ export function TemplateSettings({
       ? undefined
       : (lists.get(opened.profile)?.find(({ id }) => id === opened.id) ?? null);
   const open = async (template: StoredMailTemplate) => {
-    if ((await leaveRef.current?.()) ?? true) {
+    if (await mayLeave(leaveRef)) {
       setOpened(template);
     }
   };
   const notSaved = (detail: string) => {
-    question.current = askInSheet(anchor.current, {
-      title: t('drafts.templates.notSaved'),
-      detail,
-      buttons: [t('common.ok')],
-    });
+    question.current = askNotSaved(anchor.current, t, detail);
   };
   // Names a new empty template of `profile`, as New Template from This Message… does, and opens it.
   const create = async (profile: string) => {
-    if (!((await leaveRef.current?.()) ?? true)) {
+    if (!(await mayLeave(leaveRef))) {
       return;
     }
     question.current?.retire();
@@ -461,6 +476,7 @@ export function TemplateSettings({
     }
     await read();
     setOpened({ ...template, profile });
+    void synchronized();
   };
   // A Profile's templates; until its first read, nothing, and when no read succeeded, Try Again.
   const rows = (profile: string) => {
@@ -506,8 +522,10 @@ export function TemplateSettings({
         <SettingsRow title={template.name}>
           <SFSymbol
             name="chevron.right"
+            semibold
             size={10}
-            color={colors.textSecondary}
+            color={colors.labelTertiary}
+            style={styles.chevron}
           />
         </SettingsRow>
       </SettingsRowButton>
@@ -534,6 +552,7 @@ export function TemplateSettings({
           latest={latest}
           onSaved={() => {
             void read();
+            void synchronized();
           }}
           onNew={() => {
             void create(opened.profile);

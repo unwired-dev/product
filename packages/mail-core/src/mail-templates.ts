@@ -676,11 +676,12 @@ export function createMailTemplates(
     // Adds a template to `profile`, or replaces its template with the same id. Resolves whether
     // storage holds it; a template the model refuses, or whose id native code could not publish,
     // is never stored. With `expected`, it replaces only a stored template still holding that
-    // name, subject and body, so an edit never overwrites, or brings back, a newer version.
+    // name, subject and body, so an edit never overwrites, or brings back, a newer version; with
+    // `null`, it stores the template only while none has its id.
     save: (
       profile: string,
       template: MailTemplate & Readonly<{ id: string }>,
-      expected?: MailTemplate,
+      expected?: MailTemplate | null,
     ) => {
       const stored = { ...template, profile };
       return isStored(stored) && publishable(stored.id)
@@ -689,7 +690,9 @@ export function createMailTemplates(
               ({ id }) => id === stored.id,
             );
             return expected !== undefined &&
-              (current === undefined || !sameContent(current, expected))
+              (expected === null
+                ? current !== undefined
+                : current === undefined || !sameContent(current, expected))
               ? undefined
               : withTemplates(
                   document,
