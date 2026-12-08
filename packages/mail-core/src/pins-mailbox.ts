@@ -141,8 +141,10 @@ export function createPinsMailbox<
   // at a time, each once; the saved mail read again after each answer lists what it holds.
   async function ask(id: string, each: Readonly<Followed>) {
     const { inbox, answer } = each;
+    // No provider is asked for Pins about to change.
     if (
       !('readPinnedThread' in inbox) ||
+      pinsAnswered !== pinsRead ||
       answer?.kind !== 'read' ||
       [...each.provider.values()].some(underWay)
     ) {

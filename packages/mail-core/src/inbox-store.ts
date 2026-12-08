@@ -1407,9 +1407,10 @@ export function createInboxStore(
   // never committed to the cache, and their bodies are read from Gmail without being saved.
   // ponytail: grows only with the result pages the person asks for; evict when that matters.
   const found = new Map<string, GmailMessage>();
-  // Pinned Threads read from the provider because this device saved none of their messages; the
-  // messages held from them list with the saved mail of pinned Threads until the open Inbox closes.
-  const pinnedReads = new Set<string>();
+  // The messages each pinned Thread none of whose messages this device saved last answered when
+  // read from its provider; those still held list with the saved mail of pinned Threads until the
+  // open Inbox closes.
+  const pinnedReads = new Map<string, readonly string[]>();
 
   // Views a reader asked to open, in request order, until the saved document lists each first;
   // and views whose read failed during this synchronization, which wait for the next one.
@@ -4298,8 +4299,8 @@ export function createInboxStore(
   }
 
   // Reads a Thread from its provider and holds its messages for the reader, as search results are
-  // held: whether the provider's Thread was read `complete` or `incomplete`, or undefined when the
-  // provider has no such Thread or the mailbox closed or changed meanwhile.
+  // held: the provider's answer, none when it has no such Thread, or undefined when the mailbox
+  // closed or changed meanwhile.
   const holdProviderThread = (
     scope: MailboxScope,
     reading: number,
@@ -4307,21 +4308,23 @@ export function createInboxStore(
   ) =>
     foreground.withPermit(providerReader.thread(scope, thread)).pipe(
       Effect.map((read) => {
-        if (
-          Option.isNone(read) ||
-          owner !== reading ||
-          state.kind !== 'ready'
-        ) {
+        if (owner !== reading || state.kind !== 'ready') {
           return undefined;
         }
-        // A message no longer held or listed releases its body and files, as settling does.
-        for (const dropped of holdThread(found, thread.threadId, read.value)) {
-          if (!listed(dropped)) {
-            releaseBody(dropped);
+        if (Option.isSome(read)) {
+          // A message no longer held or listed releases its body and files, as settling does.
+          for (const dropped of holdThread(
+            found,
+            thread.threadId,
+            read.value,
+          )) {
+            if (!listed(dropped)) {
+              releaseBody(dropped);
+            }
           }
+          publish(render());
         }
-        publish(render());
-        return read.value.complete ? 'complete' : 'incomplete';
+        return read;
       }),
     );
 
@@ -4897,6 +4900,13 @@ export function createInboxStore(
       }
       return runLogged(
         holdProviderThread(scope, reading, { id, threadId }).pipe(
+          Effect.map((read) =>
+            Option.match(read ?? Option.none(), {
+              onNone: () => undefined,
+              onSome: ({ complete }) =>
+                complete ? ('complete' as const) : ('incomplete' as const),
+            }),
+          ),
           Effect.catchTags({
             SyncFailure: (failure) =>
               searchFailed(failure, reading).pipe(Effect.as(undefined)),
@@ -4917,12 +4927,25 @@ export function createInboxStore(
       if (scope === undefined || forgotten) {
         return Promise.resolve(undefined);
       }
-      pinnedReads.add(thread);
       const answered = (answer: 'read' | 'failed') =>
         owner === reading && state.kind === 'ready' ? answer : undefined;
       return runLogged(
         holdProviderThread(scope, reading, { threadId: thread }).pipe(
-          Effect.map(() => answered('read')),
+          Effect.map((read) => {
+            if (read !== undefined) {
+              pinnedReads.set(
+                thread,
+                Option.match(read, {
+                  onNone: () => [],
+                  onSome: ({ messages }) =>
+                    messages
+                      .filter(({ threadId }) => threadId === thread)
+                      .map(({ id }) => id),
+                }),
+              );
+            }
+            return answered('read');
+          }),
           Effect.catchTags({
             SyncFailure: (failure) =>
               searchFailed(failure, reading).pipe(
@@ -4998,8 +5021,12 @@ export function createInboxStore(
                   messages: ownSaved(
                     withHeldThreads(
                       answer.messages,
-                      [...found.values()],
-                      threads.filter((thread) => pinnedReads.has(thread)),
+                      threads.flatMap((thread) =>
+                        (pinnedReads.get(thread) ?? []).flatMap((id) => {
+                          const message = found.get(id);
+                          return message === undefined ? [] : [message];
+                        }),
+                      ),
                     ),
                   ),
                 }

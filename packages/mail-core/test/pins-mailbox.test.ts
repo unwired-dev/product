@@ -529,6 +529,9 @@ describe('the Pins mailbox of a window', () => {
     gmail.archive(older);
     gmail.setLabel(trashed, 'INBOX', false);
     gmail.setLabel(trashed, 'TRASH', true);
+    const draft = gmail.deliver({ at: day(6), thread: 'plan' });
+    gmail.setLabel(draft, 'INBOX', false);
+    gmail.setLabel(draft, 'DRAFT', true);
     const budget = graph.deliver({
       at: day(5),
       conversation: 'budget',
@@ -563,10 +566,10 @@ describe('the Pins mailbox of a window', () => {
       unlisted: false,
       failed: false,
     });
-    // Each listed message opens, as the reader's lookup finds it.
+    // Each listed message opens, as the reader's lookup finds it, in a Thread that shows its Draft.
     expect(
       threadMessages(gmailStore.getSnapshot(), reply).map(({ id }) => id),
-    ).toStrictEqual([reply, older]);
+    ).toStrictEqual([draft, reply, older]);
     // A listed message's actions apply, as a saved one's do.
     const entry = window.mailbox
       .listed()
@@ -591,6 +594,24 @@ describe('the Pins mailbox of a window', () => {
       gmail: ['threads/plan', 'threads/unknown'],
       graph: 1,
     });
+  });
+
+  it('lists no message held before of a pinned Thread its provider no longer has', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const inbox = await gmailInbox(gmail.native);
+    const gone = gmail.deliver({ at: day(1), thread: 'plan' });
+    await inbox.findMessage(gone);
+    gmail.remove(gone);
+    const { pins } = pinStorage();
+    await pins.pin('gmail', 'plan');
+    const window = pinsWindow(pins, [
+      { id: 'gmail', provider: 'gmail', inbox },
+    ]);
+    await vi.waitFor(() => {
+      expect(gmailThreadReads(gmail)).toStrictEqual(['threads/plan']);
+    });
+    await expect(window.listed()).resolves.toStrictEqual([]);
   });
 
   it('has not listed while a pinned Thread is read from its provider, and asks again after a failed read only once the mailbox synchronized', async () => {
