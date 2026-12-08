@@ -148,7 +148,7 @@ through the Gmail journey above, sent directly through the owning connection.
 
 - Outlook files a meeting request or cancellation as an event message, whose
   Graph JSON carries no calendar text, so opening one also reads its MIME and
-  takes its calendar part as for Gmail, decoding no other part of that MIME
+  takes its calendar part as for Gmail, decoding only its calendar-typed parts
   ([#3428](https://github.com/unwired-dev/product/issues/3428)). A meeting
   message whose attachments exceed 4 MiB, or whose MIME holds no calendar part
   that fits, opens without a card. A calendar attached as an ordinary file is read as for Gmail.
