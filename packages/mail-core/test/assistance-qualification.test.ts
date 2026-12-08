@@ -385,6 +385,10 @@ describe('assistance qualification corpus run', () => {
         result: 'pass',
       }),
     );
+  });
+
+  it('passes a French Expand feasibility question and fails a request to consider', async () => {
+    expect.hasAssertions();
 
     const feasible = binding();
     feasible.assistance.rewrite = () =>
