@@ -1126,7 +1126,8 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 ```
 
 New Message, and F after J opens the first message, each give **To** keyboard
-focus. R gives the Reply's body focus, so typed text lands there without a click.
+focus. Reply from the Command Palette, and then R, give the Reply's body focus, so
+typed text lands there without a click.
 After Close and Save, the reopened Draft focuses its body again, and
 Command-Return sends it to the **Outbox**.
 

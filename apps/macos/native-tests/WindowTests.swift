@@ -279,18 +279,26 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(subject.waitForExistence(timeout: 30))
     XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Fwd: "))
     waitForFocus(to)
-    window.buttons["Close"].click()
     let dontSave = window.sheets.firstMatch.buttons["Don’t Save"]
-    if dontSave.waitForExistence(timeout: 5) { dontSave.click() }
-    XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
-    // A reply has its recipient, so typing goes into its body at once.
+    func closeUnsaved() {
+      window.buttons["Close"].click()
+      if dontSave.waitForExistence(timeout: 5) { dontSave.click() }
+      XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
+    }
+    closeUnsaved()
+    // A reply has its recipient, so typing goes into its body at once, whether the Command Palette
+    // or R starts it.
+    let focusedBody = window.textViews.matching(
+      NSPredicate(format: "hasKeyboardFocus == true AND label CONTAINS %@", "Message")
+    ).firstMatch
+    waitUntil { reply.isEnabled }
+    runCommand("Reply", in: app)
+    XCTAssertTrue(focusedBody.waitForExistence(timeout: 15))
+    closeUnsaved()
     waitUntil { reply.isEnabled }
     app.typeKey("r", modifierFlags: [])
     XCTAssertTrue(subject.waitForExistence(timeout: 30))
     XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
-    let focusedBody = window.textViews.matching(
-      NSPredicate(format: "hasKeyboardFocus == true AND label CONTAINS %@", "Message")
-    ).firstMatch
     XCTAssertTrue(focusedBody.waitForExistence(timeout: 15))
     app.typeText("Keyboard reply")
     let typed = window.textViews.matching(NSPredicate(format: "value CONTAINS %@", "Keyboard reply"))
