@@ -7,7 +7,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { ipadListScale } from '@private-email/mail-core/theme';
 import { createContext, use, useMemo, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 
 import { SFSymbol } from './design.tsx';
 import { useLocalization } from './localization.ts';
@@ -73,6 +73,24 @@ export function SidebarToggle() {
   );
 }
 
+// The display mode the iPad frames draw for the orientation, where UIKit's automatic one differs,
+// once UIKit has placed the side-by-side columns and until the person chooses one.
+function framedMode(
+  displayMode: SplitDisplayMode,
+  placedSideBySide: boolean,
+  portrait: boolean,
+): SplitDisplayMode | undefined {
+  if (displayMode !== 'automatic' || !placedSideBySide) {
+    return undefined;
+  }
+  if (portrait) {
+    return 'oneBesideSecondary';
+  }
+  return Platform.OS === 'ios' && Platform.isPad
+    ? 'twoBesideSecondary'
+    : undefined;
+}
+
 // Side by side, the columns draw their own headers, so the sidebar's toggle is ours: it asks UIKit
 // for the display mode with or without Mailboxes beside the list, and follows each change UIKit
 // makes, such as on rotation.
@@ -121,10 +139,14 @@ export function useSidebarToggle(
           },
     [largeText, inList, shown],
   );
-  // The iPad Portrait frames hide Mailboxes and keep the list beside the reader, where UIKit
-  // would show all three columns.
-  const portraitDefault =
-    displayMode === 'automatic' && sideBySide && portrait && placed;
+  // The iPad frames choose the columns for each orientation: Portrait hides Mailboxes and keeps
+  // the list beside the reader, where UIKit would show all three columns; Landscape shows all
+  // three, which UIKit's automatic mode leaves out at a launch in Landscape (#3515).
+  const orientationDefault = framedMode(
+    displayMode,
+    sideBySide && placed,
+    portrait,
+  );
   return {
     value: sideBySide ? value : undefined,
     // The Mailboxes column's, which at the accessibility text sizes stays hidden.
@@ -135,23 +157,23 @@ export function useSidebarToggle(
       setListed(false);
     },
     displayMode:
-      portraitDefault || (largeText && sideBySide && placed)
+      largeText && sideBySide && placed
         ? 'oneBesideSecondary'
-        : displayMode,
+        : (orientationDefault ?? displayMode),
     follow: (next: string) => {
       setPlaced(true);
       setShown(next.startsWith('two'));
-      // Once the person has chosen a mode, by the toggle or by a swipe that leaves the Portrait
-      // default, record the one UIKit reports, so the next toggle always asks for a change; until
-      // then UIKit keeps choosing for the orientation. The largest text sizes' hidden Mailboxes
-      // are not a choice, so returning from them keeps the one made before.
+      // Once the person has chosen a mode, by the toggle or by a swipe that leaves the
+      // orientation's default, record the one UIKit reports, so the next toggle always asks for a
+      // change; until then the orientation chooses. The largest text sizes' hidden Mailboxes are
+      // not a choice, so returning from them keeps the one made before.
       if (
         !largeText &&
         (next === 'oneBesideSecondary' || next === 'twoBesideSecondary')
       ) {
         setDisplayMode((mode) =>
           mode === 'automatic' &&
-          !(portraitDefault && next === 'twoBesideSecondary')
+          (orientationDefault === undefined || next === orientationDefault)
             ? mode
             : next,
         );

@@ -1070,6 +1070,30 @@ extension PrivateInboxTests {
     await watching.close()
     await #expect(throws: ImapFailure.offline) { _ = try await wait.value }
     #expect(ContinuousClock.now - closing < .seconds(5))
+
+    // Closing a session while its command waits for the server's reply ends the TLS connection
+    // at once, without the reply or SwiftMail's command timeout. The fixture never answers Held's
+    // SELECT, and the probe sees one message while that connection stays open.
+    let probe = try await provider.open(try account("held-probe"), password: password)
+    func holding(_ open: Bool, until deadline: ContinuousClock.Instant) async throws -> Bool {
+      while ContinuousClock.now < deadline {
+        let seen = try await probe.examine("INBOX").messages > 0
+        if seen == open { return ContinuousClock.now <= deadline }
+        try await Task.sleep(for: .milliseconds(50))
+      }
+      return false
+    }
+    let holder = try await provider.open(synthetic, password: password)
+    let held = Task { try await holder.select("Held") }
+    let started = try await holding(true, until: .now + .seconds(60))
+    // The connection must be gone within 3 seconds of the close starting.
+    let deadline = ContinuousClock.now + .seconds(3)
+    await holder.close()
+    await #expect(throws: (any Error).self) { _ = try await held.value }
+    let ended = try await holding(false, until: deadline)
+    await probe.close()
+    #expect(started)
+    #expect(ended)
   }
 }
 

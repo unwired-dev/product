@@ -7,7 +7,10 @@ import type { RegistrationSnapshot } from '@private-email/mail-core/registration
 
 import { gmailAction } from '@private-email/mail-core/gmail-actions';
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
-import { createInboxStore } from '@private-email/mail-core/inbox-store';
+import {
+  createInboxStore,
+  threadMessages,
+} from '@private-email/mail-core/inbox-store';
 import { createPinsMailbox } from '@private-email/mail-core/mailboxes';
 import { createPins } from '@private-email/mail-core/pins';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
@@ -166,6 +169,51 @@ const heldWindow = (
     { id: 'gmail', provider: 'gmail', inbox: slow },
   ]);
   return { held, asked, window };
+};
+
+// The Thread reads `requests` shows: Gmail's `threads/…` and Graph's by `conversationId`.
+const gmailThreadReads = (gmail: ReturnType<typeof createSyntheticGmail>) =>
+  gmail.requests
+    .filter(({ path }) => path.startsWith('threads/'))
+    .map(({ path }) => path);
+const graphThreadReads = (graph: ReturnType<typeof createSyntheticGraph>) =>
+  graph.requests.filter((url) =>
+    url.searchParams.get('$filter')?.startsWith('conversationId eq'),
+  ).length;
+
+// `inbox` as a window sees it: its pinned Thread reads wait for `held`, `change` tells the window
+// its store changed, and `synchronize` that it synchronized again.
+const observed = (inbox: GmailInbox, held: Promise<unknown>) => {
+  const listeners: Array<() => void> = [];
+  let synchronizedAt = 'first';
+  const change = () => {
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+  const seen: GmailInbox = {
+    ...inbox,
+    subscribe: (listener) => {
+      listeners.push(listener);
+      return inbox.subscribe(listener);
+    },
+    getSnapshot: () => {
+      const state = inbox.getSnapshot();
+      return state.kind === 'ready' ? { ...state, synchronizedAt } : state;
+    },
+    readPinnedThread: async (thread) => {
+      await held;
+      return inbox.readPinnedThread(thread);
+    },
+  };
+  return {
+    inbox: seen,
+    change,
+    synchronize: () => {
+      synchronizedAt = 'second';
+      change();
+    },
+  };
 };
 
 describe('the Pins mailbox of a window', () => {
@@ -464,6 +512,206 @@ describe('the Pins mailbox of a window', () => {
     expect({ asked, changed: window.changed.mock.calls }).toStrictEqual({
       asked: [['trip'], ['other']],
       changed: [],
+    });
+  });
+
+  it('lists a pinned Gmail or Microsoft Thread this device has not saved from its provider, asking once', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const saved = gmail.deliver({ at: day(1), thread: 'trip' });
+    const graph = createSyntheticGraph();
+    const gmailStore = await gmailInbox(gmail.native);
+    const graphStore = await gmailInbox(graph.native, 'microsoft-graph');
+    // Mail that reached the providers after this device's last synchronization.
+    const older = gmail.deliver({ at: day(2), thread: 'plan' });
+    const reply = gmail.deliver({ at: day(3), thread: 'plan' });
+    const trashed = gmail.deliver({ at: day(4), thread: 'plan' });
+    gmail.archive(older);
+    gmail.setLabel(trashed, 'INBOX', false);
+    gmail.setLabel(trashed, 'TRASH', true);
+    const draft = gmail.deliver({ at: day(6), thread: 'plan' });
+    gmail.setLabel(draft, 'INBOX', false);
+    gmail.setLabel(draft, 'DRAFT', true);
+    const budget = graph.deliver({
+      at: day(5),
+      conversation: 'budget',
+      folder: 'archive',
+    });
+    const { pins } = pinStorage();
+    await pins.pin('gmail', 'trip');
+    await pins.pin('gmail', 'plan');
+    await pins.pin('outlook', 'budget');
+    const window = pinsWindow(pins, [
+      { id: 'gmail', provider: 'gmail', inbox: gmailStore },
+      { id: 'outlook', provider: 'microsoft-graph', inbox: graphStore },
+    ]);
+    await vi.waitFor(() => {
+      expect(window.mailbox.listed().entries).toHaveLength(4);
+    });
+    expect(
+      window.mailbox
+        .listed()
+        .entries.map(({ mailbox: { id }, message, folder }) => [
+          id,
+          message.id,
+          folder,
+        ]),
+    ).toStrictEqual([
+      ['outlook', budget, 'ARCHIVE'],
+      ['gmail', reply, 'INBOX'],
+      ['gmail', older, 'ALL_MAIL'],
+      ['gmail', saved, 'INBOX'],
+    ]);
+    expect(window.mailbox.listed()).toMatchObject({
+      unlisted: false,
+      failed: false,
+    });
+    // Each listed message opens, as the reader's lookup finds it, in a Thread that shows its Draft.
+    expect(
+      threadMessages(gmailStore.getSnapshot(), reply).map(({ id }) => id),
+    ).toStrictEqual([draft, reply, older]);
+    // A listed message's actions apply, as a saved one's do.
+    const entry = window.mailbox
+      .listed()
+      .entries.find(({ message }) => message.id === reply);
+    assert.ok(entry);
+    assert.ok('threadId' in entry.message);
+    await gmailStore.organize(entry.message, gmailAction.archive);
+    await vi.waitFor(() => {
+      expect(gmail.modifies).toContainEqual(
+        expect.objectContaining({ id: reply, remove: ['INBOX'] }),
+      );
+    });
+    // Later store changes and Pins ask nothing more of the providers.
+    await pins.pin('gmail', 'unknown');
+    await gmailStore.load();
+    await graphStore.load();
+    await window.listed();
+    expect({
+      gmail: gmailThreadReads(gmail),
+      graph: graphThreadReads(graph),
+    }).toStrictEqual({
+      gmail: ['threads/plan', 'threads/unknown'],
+      graph: 1,
+    });
+  });
+
+  it('lists no message held before of a pinned Thread its provider no longer has', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const inbox = await gmailInbox(gmail.native);
+    const gone = gmail.deliver({ at: day(1), thread: 'plan' });
+    await inbox.findMessage(gone);
+    gmail.remove(gone);
+    const { pins } = pinStorage();
+    await pins.pin('gmail', 'plan');
+    const window = pinsWindow(pins, [
+      { id: 'gmail', provider: 'gmail', inbox },
+    ]);
+    await vi.waitFor(() => {
+      expect(gmailThreadReads(gmail)).toStrictEqual(['threads/plan']);
+    });
+    await expect(window.listed()).resolves.toStrictEqual([]);
+  });
+
+  it('lists in no window a pinned Thread another window found its provider no longer has', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const inbox = await gmailInbox(gmail.native);
+    const gone = gmail.deliver({ at: day(1), thread: 'plan' });
+    const { pins } = pinStorage();
+    await pins.pin('gmail', 'plan');
+    const first = pinsWindow(pins, [{ id: 'gmail', provider: 'gmail', inbox }]);
+    await expect(first.listed()).resolves.toStrictEqual([`gmail ${gone}`]);
+    gmail.remove(gone);
+    // Another window's read of the Thread.
+    await expect(inbox.readPinnedThread('plan')).resolves.toBe('read');
+    await vi.waitFor(() => {
+      expect(first.mailbox.listed().entries).toStrictEqual([]);
+    });
+  });
+
+  it('lists a pinned Microsoft message Graph named no conversation for', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const inbox = await gmailInbox(
+      {
+        ...graph.native,
+        graphRequest: async (url, scope) => {
+          const reply = await graph.native.graphRequest(url, scope);
+          return {
+            ...reply,
+            body: reply.body.replaceAll(
+              '"conversationId":"unnamed"',
+              '"conversationId":""',
+            ),
+          };
+        },
+      },
+      'microsoft-graph',
+    );
+    const lone = graph.deliver({
+      at: day(1),
+      conversation: 'unnamed',
+      folder: 'archive',
+    });
+    const { pins } = pinStorage();
+    await pins.pin('outlook', lone);
+    const window = pinsWindow(pins, [
+      { id: 'outlook', provider: 'microsoft-graph', inbox },
+    ]);
+    await vi.waitFor(() => {
+      expect(window.mailbox.listed().entries).toHaveLength(1);
+    });
+    await expect(window.listed()).resolves.toStrictEqual([`outlook ${lone}`]);
+  });
+
+  it('has not listed while a pinned Thread is read from its provider, and asks again after a failed read only once the mailbox synchronized', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const saved = gmail.deliver({ at: day(1), thread: 'trip' });
+    const inbox = await gmailInbox(gmail.native);
+    const unsaved = gmail.deliver({ at: day(2), thread: 'plan' });
+    const { pins } = pinStorage();
+    await pins.pin('gmail', 'trip');
+    await pins.pin('gmail', 'plan');
+    const { promise, resolve } = Promise.withResolvers();
+    const seen = observed(inbox, promise);
+    gmail.fail({ code: 'unavailable' });
+    const window = pinsWindow(pins, [
+      { id: 'gmail', provider: 'gmail', inbox: seen.inbox },
+    ]);
+    await vi.waitFor(() => {
+      expect(window.mailbox.listed()).toMatchObject({
+        entries: [{ message: { id: saved } }],
+        unlisted: true,
+      });
+    });
+    resolve(undefined);
+    // The failed read keeps the saved list, and a change before a newer synchronization asks
+    // nothing.
+    const lists = [await window.listed()];
+    seen.change();
+    lists.push(await window.listed());
+    const reads = [gmailThreadReads(gmail).length];
+    seen.synchronize();
+    await vi.waitFor(() => {
+      expect(window.mailbox.listed().entries).toHaveLength(2);
+    });
+    lists.push(await window.listed());
+    reads.push(gmailThreadReads(gmail).length);
+    expect({
+      lists,
+      reads,
+      failed: window.mailbox.listed().failed,
+    }).toStrictEqual({
+      lists: [
+        [`gmail ${saved}`],
+        [`gmail ${saved}`],
+        [`gmail ${unsaved}`, `gmail ${saved}`],
+      ],
+      reads: [1, 2],
+      failed: false,
     });
   });
 

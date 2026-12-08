@@ -53,8 +53,9 @@ observable close contract.
 Closing removes the handle and answers its in-flight caller once with
 `mailbox-invalidated`; the command's later result cannot resume that caller.
 Closing also cancels that command. In SwiftMail 1.18.0, cancelling an active
-command closes its transport, and `disconnect()` no longer waits behind it; the
-product's proof that a closed session stops its command on the wire remains #1184. The
+command closes its transport, and `disconnect()` no longer waits behind it. The
+hosted TLS test proves it on the wire: the fixture never answers a SELECT, and
+closing the session ends that connection within seconds (#1184). The
 TypeScript IDLE interruption test verifies handle cleanup when a watch stops;
 the controlled native session test verifies that closing during IDLE answers
 the caller at once. The hosted TLS test covers the real primitive's change,

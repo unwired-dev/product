@@ -151,7 +151,12 @@ const describe = (
   };
 };
 
-export function parseMime(raw: Readonly<Uint8Array>): GmailPart | undefined {
+// `wanted` chooses the leaves whose content is decoded, every leaf by default. Any other leaf keeps
+// its headers and no body, so a caller after one part never copies the others.
+export function parseMime(
+  raw: Readonly<Uint8Array>,
+  wanted: (part: GmailPart) => boolean = () => true,
+): GmailPart | undefined {
   let parts = 0;
   let exceeded = false;
   const parse = (entity: string, depth: number): GmailPart => {
@@ -182,7 +187,8 @@ export function parseMime(raw: Readonly<Uint8Array>): GmailPart | undefined {
         parts: children,
       };
     }
-    return { mimeType, filename, headers, body: leaf(headers, body) };
+    const part = { mimeType, filename, headers };
+    return wanted(part) ? { ...part, body: leaf(headers, body) } : part;
   };
   // One byte per character, so structure is found without decoding any charset.
   const tree = parse(isomorphicDecode(raw), 0);
