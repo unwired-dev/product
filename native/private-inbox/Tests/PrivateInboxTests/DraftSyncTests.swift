@@ -219,6 +219,30 @@ struct DraftSyncTests {
     let readingRecords = try #require(pulledReading["records"] as? [[String: Any]])
     #expect(readingRecords.first?["preferences"] as? String == reading)
 
+    // A Profile's compose preferences record is ciphertext under its own identifier, naming no
+    // hidden address, and a reading preferences record moved there does not open.
+    let compose =
+      #"{"profile":"work","fields":{"hiddenSuggestion:ana@example.invalid":{"value":true,"at":1}}}"#
+    let composed = try await phone.push(
+      ComposePreferencesRecord(id: "work", version: 1, content: compose), expected: nil)
+    #expect(composed["committed"] as? Bool == true)
+    let composeIdentifier = try phone.identifier(ComposePreferencesRecord.self, "work")
+    #expect(
+      composeIdentifier.hasPrefix("profile-compose-preferences.")
+        && !composeIdentifier.contains("work"))
+    let sealedCompose = try #require(backend.records[owner]?[composeIdentifier])
+    #expect(
+      try #require(Data(base64Encoded: sealedCompose.encryptedPayload.ciphertextBase64))
+        .range(of: Data("ana@example.invalid".utf8)) == nil)
+    let movedCompose = try phone.identifier(ComposePreferencesRecord.self, "home")
+    backend.records[owner]?[movedCompose] = StoredPayload(
+      payloadIdentifier: movedCompose, encryptedPayload: sealedReading.encryptedPayload,
+      updatedAt: updatedAt)
+    let pulledCompose = try await mac.pull(ComposePreferencesRecord.self, known: ["home"])
+    #expect(pulledCompose["unreadable"] as? [String] == ["home"])
+    let composeRecords = try #require(pulledCompose["records"] as? [[String: Any]])
+    #expect(composeRecords.first?["preferences"] as? String == compose)
+
     // A connection's Pins record is ciphertext under an identifier that names neither the
     // connection nor a Thread, and a reading preferences record moved there does not open.
     let pins = #"{"connection":"gmail-1","changes":[{"thread":"thread-42","pinned":true,"at":1}]}"#

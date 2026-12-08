@@ -51,6 +51,7 @@ import { mailboxes as defaultMailboxes } from './private-storage.ts';
 import { AccountContext } from './registration-gate.tsx';
 import {
   blockedSenders,
+  composePreferences,
   drafts as defaultDrafts,
   mailTemplates as defaultMailTemplates,
   outbox as defaultOutbox,
@@ -131,9 +132,10 @@ export function InboxProvider({
     void inboxPreferences.load();
     void inboxPreferences.synchronize();
     void readingPreferences.synchronize();
+    void composePreferences.synchronize();
     void pins.synchronize();
-    // Returning picks up other devices' Draft, Mail Template, Blocked Sender, Send Reminder, Inbox
-    // preference and Pin changes; leaving publishes this device's.
+    // Returning picks up other devices' Draft, Mail Template, Blocked Sender, Send Reminder, Inbox,
+    // reading and compose preference and Pin changes; leaving publishes this device's.
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active' || state === 'background') {
         void drafts.syncInBackground();
@@ -142,6 +144,7 @@ export function InboxProvider({
         void sendReminders.synchronize();
         void inboxPreferences.synchronize();
         void readingPreferences.synchronize();
+        void composePreferences.synchronize();
         void pins.synchronize();
       }
     });

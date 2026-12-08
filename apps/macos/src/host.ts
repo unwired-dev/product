@@ -55,6 +55,7 @@ export const {
   unsubscribe,
   inboxPreferences,
   readingPreferences,
+  composePreferences,
   outbox,
   wakes,
   freshness,

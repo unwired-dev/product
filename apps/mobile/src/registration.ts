@@ -17,6 +17,7 @@ export {
   unsubscribe,
   inboxPreferences,
   readingPreferences,
+  composePreferences,
   outbox,
   freshness,
   remoteContent,

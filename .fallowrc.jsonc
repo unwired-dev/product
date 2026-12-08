@@ -47,6 +47,15 @@
       "dup:21ae540f:2",
       "dup:b05e1c0d:2",
       "dup:69339235:2",
+      // Hidden Recipient Suggestions in both composers: the Recent filter, its hook, the body @
+      // list, the compose preferences' native module and their sync on foreground (#3732).
+      "dup:bc862fe5:2",
+      "dup:e9fba7ce:2",
+      "dup:7733ae20:2",
+      "dup:28cdfcfd:2",
+      "dup:dec5d4a8:2",
+      "dup:81d4675a:2",
+      "dup:fc51afcf:2",
       "dup:1f9f05ea:2",
       "dup:12db739e:2",
     ],
