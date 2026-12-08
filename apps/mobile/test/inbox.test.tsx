@@ -1019,6 +1019,15 @@ const openPalette = (header: ReturnType<typeof screen.getByRole>) =>
   });
 // The open palette, apart from the reader's own buttons beneath it.
 const openedPalette = () => within(screen.getByTestId('command-palette'));
+// The native view taking a hardware keyboard's keys around a rendered field.
+const arrowKeysAround = (element: ReturnType<typeof screen.getByRole>) => {
+  let node = element.parent;
+  while (node !== null && node.type !== 'UnwiredArrowKeys') {
+    node = node.parent;
+  }
+  ok(node !== null);
+  return node;
+};
 
 describe('connected Gmail Inbox', () => {
   it('keeps synchronization attention over the list column beside a window-wide bar', async () => {
@@ -3764,13 +3773,8 @@ describe('command palette', () => {
     await openPalette(
       await screen.findByRole('header', { name: 'Saturday, by the river?' }),
     );
-    // The native view taking the key around the palette's query field.
-    const escape = async () => {
-      let keys = screen.getByPlaceholderText(/./).parent;
-      while (keys !== null && keys.type !== 'UnwiredArrowKeys') {
-        keys = keys.parent;
-      }
-      ok(keys !== null);
+    const escape = async (field: string) => {
+      const keys = arrowKeysAround(screen.getByPlaceholderText(field));
       expect(keys.props.escape).toBe(true);
       await act(() => {
         keys.props.onEscape();
@@ -3779,10 +3783,10 @@ describe('command palette', () => {
     await fireEvent.press(
       openedPalette().getByRole('button', { name: 'Move to…' }),
     );
-    await escape();
+    await escape('Choose a folder');
     expect(openedPalette().queryByText('Move 1 message')).toBeNull();
     expect(screen.getByPlaceholderText('Type a command')).toBeVisible();
-    await escape();
+    await escape('Type a command');
     expect(screen.queryByPlaceholderText('Type a command')).toBeNull();
     expect(gmail.labelsOf(oliver)).toContain('INBOX');
   });
