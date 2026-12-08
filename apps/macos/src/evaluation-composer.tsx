@@ -876,20 +876,16 @@ function EvaluationEditor({
       }
     }
   };
-  // The menus read the page's edit report as typing; a template's insertion or a recipient
-  // choice is not, even when it inserts a / or @.
+  // The menus read the page's edit report as typing; an edit this editor's replacement made, such
+  // as a template, a link or a recipient choice, is not, even when it inserts a / or @.
   const reportedEdit = (
     replaced: number | undefined,
     ...[previous, next]: Parameters<typeof menus.reported>
   ) => {
-    if (
-      replaced !== undefined &&
-      (templateSubject.current?.revision === replaced ||
-        recipientNext.current?.revision === replaced)
-    ) {
-      menus.close();
-    } else {
+    if (replaced === undefined) {
       menus.reported(previous, next);
+    } else {
+      menus.close();
     }
   };
   const afterTemplate = (replaced: number | undefined) => {
