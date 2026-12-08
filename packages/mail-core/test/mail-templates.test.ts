@@ -128,7 +128,7 @@ describe('the Mail Template model', () => {
       ],
     };
     vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(Date.UTC(2026, 11, 8, 12));
+    vi.setSystemTime(new Date(2026, 11, 8, 12));
     const values = templateValues(
       {
         from: 'mara@example.invalid',
