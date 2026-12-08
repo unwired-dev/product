@@ -29,18 +29,22 @@ branch_date() {
 }
 
 for issue in $issues; do
-  comments=$(gh api "repos/$repo/issues/$issue/comments" --paginate --slurp | jq -c '[.[][] | {body, created_at}]')
-  # Active claims as {owner: claim date}, read like scripts/issue-claim reads them.
-  # A marker whose owner is not JSON naming a branch is skipped.
-  claims=$(jq -c 'reduce (.[] | .created_at as $at | .body
-      | capture("<!-- issue-(?<kind>claim|release) (?<owner>\\{.*?\\}) -->"; "g")
-      | select([.owner | fromjson? | .branch? | strings] != []) | .at = $at) as $m
-    ({}; if $m.kind == "claim" then .[$m.owner] = $m.at else del(.[$m.owner]) end)' <<<"$comments")
+  comments=$(gh api "repos/$repo/issues/$issue/comments" --paginate --slurp | jq -c '[.[][] | {id, body, created_at}]')
+  # Active claims as {owner: {id, at}}, read like scripts/issue-claim reads them:
+  # id is the first claim comment's, at the newest one's date. A retirement
+  # cancels only the claim comment it names. A marker whose owner is not JSON
+  # naming a branch is skipped.
+  claims=$(jq -c 'reduce (.[] | . as $c | .body
+      | capture("<!-- issue-(?<kind>claim|release|retire) (?<arg>\\{.*?\\}) -->"; "g")
+      | select(.kind == "retire" or [.arg | fromjson? | .branch? | strings] != []) | .id = $c.id | .at = $c.created_at) as $m
+    ({}; if $m.kind == "claim" then .[$m.arg] = {id: (.[$m.arg].id // $m.id), at: $m.at}
+      elif $m.kind == "release" then del(.[$m.arg])
+      else ((($m.arg | fromjson? | .comment?) // null) as $retired | with_entries(select(.value.id != $retired))) end)' <<<"$comments")
   labelled=$(gh api "repos/$repo/issues/$issue/events" --paginate --slurp |
     jq -c '[.[][] | select(.event == "labeled" and .label.name == "in progress") | .created_at]')
   # The newest claim or label addition dates the claim, so a re-added label
   # restarts it even when an unreleased claim comment is older.
-  since=$(jq -rn --argjson claims "$claims" --argjson labelled "$labelled" '[$claims[], $labelled[]] | max // empty')
+  since=$(jq -rn --argjson claims "$claims" --argjson labelled "$labelled" '[$claims[].at, $labelled[]] | max // empty')
   [[ -n $since ]] || { echo "#$issue: no claim or label date" >&2; continue; }
   # The claim's date identifies it, so a new claim or label can be flagged again.
   marker="<!-- issue-stale-claim $since -->"
