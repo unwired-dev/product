@@ -4276,7 +4276,9 @@ final class InboxTests: XCTestCase {
     app.typeKey(".", modifierFlags: .command)
     waitForFocus(query)
     // Return on a query nothing matches keeps the field focused, so Escape still reaches it.
-    press(" none", in: app)
+    app.typeKey("a", modifierFlags: .command)
+    pressText("No such command", into: query, in: app)
+    XCTAssertTrue(text("No matching commands", in: app).waitForExistence(timeout: 10))
     press("\n", in: app)
     waitForFocus(query)
     app.typeKey(".", modifierFlags: .command)
