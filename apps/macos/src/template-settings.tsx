@@ -181,14 +181,12 @@ function TemplateEditor({
   };
   const write = async () => {
     const next = { id: template.id, name, subject, body: bodyNow.current };
-    setSaving(true);
     const saved = await store
       .save(template.profile, next, base)
       .catch(() => false);
     if (!mounted.current) {
       return false;
     }
-    setSaving(false);
     if (saved) {
       setBase(next);
       onSaved();
@@ -218,8 +216,12 @@ function TemplateEditor({
   const pending = useRef<Promise<boolean>>(undefined);
   const save = async () => {
     pending.current ??= (async () => {
+      setSaving(true);
       const saved = await write().catch(() => false);
       pending.current = undefined;
+      if (mounted.current) {
+        setSaving(false);
+      }
       return saved;
     })();
     return pending.current;
