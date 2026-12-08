@@ -47,8 +47,10 @@ results never appear in the palette. The vocabulary lives in the
   overlay Draft open. Expand moves that Draft into a separate New Message
   window, which has no Inbox search field or Collapse action.
 - **Go To:** Inbox, which leaves the reader or composer through the same
-  checks as closing them, and Account, which opens Settings while a Product
-  Account is signed in. The palette stays available in Settings and on the
+  checks as closing them; Pins and each Unified Mailbox, as their Favorites
+  rows show them, even while Favorites hides them
+  ([#3705](https://github.com/unwired-dev/product/issues/3705)); and Account,
+  which opens Settings while a Product Account is signed in. The palette stays available in Settings and on the
   account page, where Inbox returns to the connected Inbox; in the Mac's
   Settings window it brings an Inbox window forward.
 - Reply, Forward, Archive and Move to… stay listed and disabled with a reason
