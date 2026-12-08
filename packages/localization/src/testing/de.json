@@ -102,9 +102,48 @@
     "zoomIn": "Vergrößern",
     "zoomOut": "Verkleinern",
     "actualSize": "Tatsächliche Größe",
+    "help": "Hilfe",
+    "keyboardShortcuts": "Tastenkurzbefehle",
     "settings": "Einstellungen …",
     "settingsTitle": "Einstellungen",
     "newMessageTitle": "Neue Nachricht"
+  },
+  "shortcuts": {
+    "title": "Tastenkurzbefehle",
+    "group": {
+      "navigate": "Navigieren",
+      "select": "Auswählen",
+      "act": "Aktionen",
+      "compose": "Schreiben"
+    },
+    "row": {
+      "nextMessage": "Nächste E-Mail",
+      "previousMessage": "Vorherige E-Mail",
+      "allInboxes": "Alle Posteingänge",
+      "search": "Suchen",
+      "commandPalette": "Befehlspalette",
+      "extendSelection": "Auswahl erweitern",
+      "selectAll": "Alles auswählen",
+      "clearSelection": "Auswahl aufheben",
+      "archive": "Archivieren",
+      "delete": "Löschen",
+      "reply": "Antworten",
+      "replyAll": "Allen antworten",
+      "forward": "Weiterleiten",
+      "pin": "Anheften",
+      "moveTo": "Bewegen nach …",
+      "undo": "Widerrufen",
+      "newMessage": "Neue Nachricht",
+      "send": "Senden"
+    },
+    "key": {
+      "command": "Befehlstaste",
+      "shift": "Umschalttaste",
+      "delete": "Löschen",
+      "return": "Zeilenschalter",
+      "down": "Pfeil nach unten",
+      "escape": "Escape-Taste"
+    }
   },
   "settings": {
     "back": "Zurück",
