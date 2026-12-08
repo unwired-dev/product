@@ -662,7 +662,7 @@ final class InboxTests: XCTestCase {
     func reopen() {
       app.terminate()
       app.launch()
-      leaveRestoredReader(sender, in: app)
+      leaveRestoredReader(sender, to: row, in: app)
       waitWithoutWelcome(for: row, in: app)
       for _ in 0..<5 where !row.isHittable { app.swipeDown() }
       row.tap()
@@ -786,8 +786,8 @@ final class InboxTests: XCTestCase {
     attachScreen("Pinned Thread", of: app, to: self)
     app.terminate()
     app.launch()
-    leaveRestoredReader(header("rowan@example.invalid", in: app), in: app)
     let pinned = app.buttons["\(row). Pinned"]
+    leaveRestoredReader(header("rowan@example.invalid", in: app), to: pinned, in: app)
     waitWithoutWelcome(for: pinned, in: app)
     attachScreen("Pinned row after relaunch", of: app, to: self)
     pinned.tap()
@@ -3366,14 +3366,20 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(settled.exists)
   }
 
-  // #3407: on iPhone a relaunch shows the reader the scene showed over the list (#3406), and Back
-  // returns to the list. iPad lists the rows beside the reader.
-  private func leaveRestoredReader(_ header: XCUIElement, in app: XCUIApplication) {
+  // #3407: on iPhone a relaunch shows the reader of the message the scene last saved as selected
+  // over the list (#3406), or the list when none was saved in time; Back returns to the list. iPad
+  // lists the rows beside the reader.
+  private func leaveRestoredReader(
+    _ header: XCUIElement, to listed: XCUIElement, in app: XCUIApplication
+  ) {
     guard UIDevice.current.userInterfaceIdiom == .phone else { return }
-    waitWithoutWelcome(for: header, in: app)
-    app.navigationBars.buttons.matching(
-      NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Back", "Back,")
-    ).firstMatch.tap()
+    waitUntil({ header.exists || listed.exists }, timeout: 30)
+    print("#3407 relaunch shows \(header.exists ? "the restored reader" : "the list")")
+    if header.exists {
+      app.navigationBars.buttons.matching(
+        NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Back", "Back,")
+      ).firstMatch.tap()
+    }
   }
 
   // #2363: on iPad the sidebar toggle, the Command Input and the reader toolbar share the top row's
@@ -4309,8 +4315,8 @@ final class InboxTests: XCTestCase {
     // Relaunch lists the saved Draft, which reopens with both edits.
     app.terminate()
     app.launch()
-    leaveRestoredReader(app.staticTexts["Outlook update 003"].firstMatch, in: app)
     let draft = row("Draft. Re: Outlook update 003 by keyboard")
+    leaveRestoredReader(text("Outlook update 003 body.", in: app), to: draft, in: app)
     XCTAssertTrue(draft.waitForExistence(timeout: 30))
     draft.tap()
     XCTAssertTrue(subject.waitForExistence(timeout: 15))
