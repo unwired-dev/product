@@ -204,8 +204,9 @@ const rowPadding = settingsColumns ? 10 * ipadListScale : 13;
 // iPhone's frames draw a row with a switch at least 56pt tall.
 export const switchRowHeight = settingsColumns ? undefined : 56;
 const rowInset = settingsColumns ? spacing.m * ipadListScale : spacing.l;
-// iPad's row rules are the Mac recipe's point at 1.15×, as its frames draw them.
-const rule = settingsColumns ? ipadListScale : StyleSheet.hairlineWidth;
+// Row rules are a point thick on iPhone and the Mac recipe's point at 1.15× on iPad, as the frames
+// draw them.
+const rule = settingsColumns ? ipadListScale : 1;
 
 // iPad draws the Mac's 28pt push button at 1.15×, iPhone's frames a 36pt one; the clear slop
 // around it keeps the 44pt target without moving the layout.
@@ -322,6 +323,8 @@ const styles = StyleSheet.create({
   trailingStacked: { justifyContent: 'flex-start', marginVertical: 0 },
   // A 24pt symbol slot puts the destinations' titles on the frames' x68 axis.
   destinationIcon: { width: 24, alignItems: 'center' },
+  // The frames' disclosure: a 17pt semibold chevron centred in a 13pt slot.
+  disclosure: { width: 13, alignItems: 'center' },
   // iPad's two-line rows are 61.3pt, as the frames draw them.
   rowText: { flex: 1, gap: settingsColumns ? 3.8 : 2 },
   // On iPad trailing controls take the row's padding, so a push button or the native picker keeps
@@ -342,7 +345,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: rowInset,
     paddingVertical: spacing.m,
   },
-  // iPad's thicker rule ends where a hairline would, so the rows keep their places and the group
+  // The rule ends where a hairline would, so the rows keep their places and the group
   // still hides the first.
   separator: {
     position: 'absolute',
@@ -643,11 +646,14 @@ function DestinationRow({
           ]}>
           {label}
         </Text>
-        <SFSymbol
-          name="chevron.right"
-          size={14}
-          color={colors.textSecondary}
-        />
+        <View style={styles.disclosure}>
+          <SFSymbol
+            name="chevron.right"
+            semibold
+            size={17}
+            color={colors.labelTertiary}
+          />
+        </View>
       </View>
     </SettingsActionRow>
   );
@@ -897,9 +903,12 @@ export function SettingsWorkspace({
     children: (
       <>
         {titleView}
-        <ScreenStackHeaderRightView hidesSharedBackground>
-          {accessory}
-        </ScreenStackHeaderRightView>
+        {/* An empty right view still takes room in the bar, which pushes a long title off centre. */}
+        {accessory == null ? null : (
+          <ScreenStackHeaderRightView hidesSharedBackground>
+            {accessory}
+          </ScreenStackHeaderRightView>
+        )}
       </>
     ),
   });
