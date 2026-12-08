@@ -1764,7 +1764,13 @@ in reach, and relaunches at the system's size ([#2769](https://github.com/unwire
 The Mailboxes audit also permits the message list's search field, React Native's text input,
 which it sometimes reports for Dynamic Type though the field grows: at the same relaunch the
 journey checks that the field is more than one and a half times as tall
-([#3519](https://github.com/unwired-dev/product/issues/3519)). The expanded
+([#3519](https://github.com/unwired-dev/product/issues/3519)). Each iPad audit also permits
+the message list's **Select**, a SwiftUI glass button, to fail Dynamic Type, which it grows with:
+the same relaunch, before Mailboxes covers the list, checks that Select is more than one and a
+half times as tall and still in reach
+([#3727](https://github.com/unwired-dev/product/issues/3727)). They permit its contrast finding
+too: its drawn label measures 12.4:1 against its capsule in Light and 6.9:1 in Dark
+([#3604](https://github.com/unwired-dev/product/issues/3604)). The expanded
 composer is modal, but the audit still measures that Edit button's contrast
 under it, so its Composer audit permits that finding. In the reader, Command-K with no field focused opens the palette
 ([#3484](https://github.com/unwired-dev/product/issues/3484)), whose
