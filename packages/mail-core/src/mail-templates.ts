@@ -1,8 +1,11 @@
+import * as Arr from 'effect/Array';
 import * as Effect from 'effect/Effect';
+import * as Function from 'effect/Function';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
+import type { Recipient } from './draft-model.ts';
 import type { Registration } from './registration.ts';
 import type { SemanticDocument, Selection } from './semantic-document.ts';
 
@@ -15,13 +18,14 @@ import {
 } from './draft-sync.ts';
 import { ownerOf } from './drafts.ts';
 import {
+  imageCharacter,
   imagesOf,
   insertDocument,
   SemanticDocumentSchema,
 } from './semantic-document.ts';
 
-// A Mail Template: a reusable name, subject and body. It never carries recipients, attachments,
-// Inline Images, signatures or placeholders, and never sends anything.
+// A Mail Template: a reusable name, subject and body, whose variables are text such as {First Name}.
+// It never carries recipients, attachments, Inline Images or signatures, and never sends anything.
 export const MailTemplateSchema = Schema.Struct({
   name: Schema.String.check(Schema.makeFilter((name) => name.trim() !== '')),
   subject: Schema.String,
@@ -41,6 +45,61 @@ export const applyTemplate = (
 ) => ({
   subject: draft.subject.trim() === '' ? template.subject : draft.subject,
   edit: insertDocument(draft.body, selection, template.body),
+});
+
+// The built-in variables a Draft fills, each written in a template as its name in braces, such as
+// {First Name}. My Name has no source yet and stays as written.
+const variable =
+  /\{(?<name>First Name|Full Name|Profile Email|Today[’']s Date)\}/gu;
+type TemplateValues = Readonly<Record<string, string | undefined>>;
+
+// The values a Draft gives the built-in variables: its first To recipient's name, whose first word
+// is First Name ("Family, Given" gives the first word after the comma), its From address, and
+// today written in full in `locale`.
+export const templateValues = (
+  draft: Readonly<{ from: string; to: readonly Recipient[] }>,
+  locale: string,
+): TemplateValues => {
+  const name = draft.to[0]?.name;
+  return {
+    'First Name': name
+      ?.slice(name.indexOf(',') + 1)
+      .split(/\s+/u)
+      .find((word) => word !== ''),
+    'Full Name': name,
+    'Profile Email': draft.from,
+    'Today’s Date': new Intl.DateTimeFormat(locale, {
+      dateStyle: 'long',
+    }).format(Date.now()),
+  };
+};
+
+// `text` with each built-in variable that has a value replaced by it, as literal text: a value is
+// never read as another variable, and keeps within one line.
+const fill = (text: string, values: TemplateValues) =>
+  text.replaceAll(variable, (token, name: string) =>
+    (values[name.replace("'", '’')] ?? token)
+      .replaceAll('\n', ' ')
+      .replaceAll(imageCharacter, ' '),
+  );
+
+// `template` with its built-in variables filled from `values`, each value keeping the formatting
+// of the variable it replaces.
+export const fillTemplate = (
+  template: MailTemplate,
+  values: TemplateValues,
+): MailTemplate => ({
+  ...template,
+  subject: fill(template.subject, values),
+  body: Function.pipe(
+    template.body,
+    Arr.map((block) => ({
+      ...block,
+      spans: block.spans.map((span) =>
+        'image' in span ? span : { ...span, text: fill(span.text, values) },
+      ),
+    })),
+  ),
 });
 
 // A stored Mail Template: its identifier and the Mail Profile that owns it. A conflict copy keeps

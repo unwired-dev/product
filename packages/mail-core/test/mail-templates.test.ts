@@ -9,6 +9,8 @@ import type { SemanticDocument } from '@private-email/mail-core/semantic-documen
 import {
   applyTemplate,
   createMailTemplates,
+  fillTemplate,
+  templateValues,
 } from '@private-email/mail-core/mail-templates';
 import {
   displayOf,
@@ -96,6 +98,104 @@ describe('the Mail Template model', () => {
     expect(
       displayOf(split.document).text.slice(0, split.selection?.start),
     ).toBe('Hello\nReminder\n• Pay here');
+  });
+
+  it('fills the built-in variables the Draft answers, keeping their formatting', () => {
+    expect.hasAssertions();
+    const variables: MailTemplate = {
+      name: 'Pilot follow-up',
+      subject: 'Plan for {First Name}',
+      body: [
+        {
+          kind: 'paragraph',
+          spans: [
+            { text: 'Hi ' },
+            { text: '{First Name}', marks: ['bold'] },
+            { text: ' ({Full Name}),' },
+          ],
+        },
+        {
+          kind: 'paragraph',
+          spans: [
+            { text: 'Reply to {Profile Email} by ' },
+            { text: "{Today's Date}", link: 'https://example.invalid/plan' },
+          ],
+        },
+        {
+          kind: 'paragraph',
+          spans: [{ text: 'Best, {My Name}. Starts {Start date}.' }],
+        },
+      ],
+    };
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.UTC(2026, 11, 8, 12));
+    const values = templateValues(
+      {
+        from: 'mara@example.invalid',
+        to: [
+          { name: 'Novak, Anna Marie', address: 'anna@example.invalid' },
+          { name: 'Ben', address: 'ben@example.invalid' },
+        ],
+      },
+      'en-US',
+    );
+    vi.useRealTimers();
+    const { subject, edit } = applyTemplate(
+      { subject: '', body: emptyDocument },
+      { start: 0, end: 0 },
+      fillTemplate(variables, values),
+    );
+    expect(subject).toBe('Plan for Anna');
+    expect(edit.document).toStrictEqual([
+      {
+        kind: 'paragraph',
+        spans: [
+          { text: 'Hi ' },
+          { text: 'Anna', marks: ['bold'] },
+          { text: ' (Novak, Anna Marie),' },
+        ],
+      },
+      {
+        kind: 'paragraph',
+        spans: [
+          { text: 'Reply to mara@example.invalid by ' },
+          { text: 'December 8, 2026', link: 'https://example.invalid/plan' },
+        ],
+      },
+      {
+        kind: 'paragraph',
+        spans: [{ text: 'Best, {My Name}. Starts {Start date}.' }],
+      },
+    ]);
+  });
+
+  it('leaves a variable without a value as written and never reads a value as a variable', () => {
+    expect.hasAssertions();
+    const greeting: MailTemplate = {
+      name: 'Greeting',
+      subject: '',
+      body: line('Hi {First Name} {Full Name}'),
+    };
+    const apply = (to: Parameters<typeof templateValues>[0]['to']) =>
+      applyTemplate(
+        { subject: 'Kept', body: emptyDocument },
+        { start: 0, end: 0 },
+        fillTemplate(
+          greeting,
+          templateValues({ from: 'mara@example.invalid', to }, 'en-US'),
+        ),
+      );
+    expect(apply([]).edit.document).toStrictEqual(
+      line('Hi {First Name} {Full Name}'),
+    );
+    expect(
+      apply([{ address: 'anna@example.invalid' }]).edit.document,
+    ).toStrictEqual(line('Hi {First Name} {Full Name}'));
+    const literal = apply([
+      { name: '{Full Name}', address: 'anna@example.invalid' },
+    ]);
+    expect(literal.subject).toBe('Kept');
+    expect(literal.edit.document).toStrictEqual(line('Hi {Full {Full Name}'));
   });
 });
 

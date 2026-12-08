@@ -47,7 +47,11 @@ import {
   withAsset,
   withSender,
 } from '@private-email/mail-core/drafts';
-import { applyTemplate } from '@private-email/mail-core/mail-templates';
+import {
+  applyTemplate,
+  fillTemplate,
+  templateValues,
+} from '@private-email/mail-core/mail-templates';
 import {
   clip,
   displayOf,
@@ -282,7 +286,7 @@ function EvaluationEditor({
   const store = useDraftStore();
   const outbox = useOutbox();
   const colors = usePalette();
-  const { t } = useLocalization();
+  const { t, settings } = useLocalization();
   // Page messages and field edits can arrive before React commits an earlier edit or a rebind.
   const authored = useRef(opening);
   const getDraft = useCallback(() => authored.current, []);
@@ -744,7 +748,7 @@ function EvaluationEditor({
     const applied = applyTemplate(
       { ...latest, body: textOf(latest.body) },
       reported.selection,
-      template,
+      fillTemplate(template, templateValues(latest, settings.locale)),
     );
     const at = reported.selection.end;
     templateSubject.current = {

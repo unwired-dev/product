@@ -106,7 +106,11 @@ import {
   withAsset,
   withSignedSender,
 } from '@private-email/mail-core/drafts';
-import { applyTemplate } from '@private-email/mail-core/mail-templates';
+import {
+  applyTemplate,
+  fillTemplate,
+  templateValues,
+} from '@private-email/mail-core/mail-templates';
 import { inboxMessages } from '@private-email/mail-core/mailboxes';
 import { createRecoveryJournal } from '@private-email/mail-core/recovery-journal';
 import {
@@ -5156,7 +5160,7 @@ function Editor({
   const askingLeftOut = useRef(false);
   const state = useDrafts();
   const colors = usePalette();
-  const { t } = useLocalization();
+  const { t, settings } = useLocalization();
   const [history, setHistory] = useState(() => historyOf(opening));
   // The latest history, ahead of rendering, so consecutive events each build on the last one.
   const historyNow = useRef(history);
@@ -5853,7 +5857,7 @@ function Editor({
     const applied = applyTemplate(
       { ...latest, body: textOf(latest.body) },
       selectionNow.current,
-      template,
+      fillTemplate(template, templateValues(latest, settings.locale)),
     );
     change({
       ...latest,

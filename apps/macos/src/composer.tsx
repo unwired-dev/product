@@ -99,7 +99,11 @@ import {
   withAsset,
   withSignedSender,
 } from '@private-email/mail-core/drafts';
-import { applyTemplate } from '@private-email/mail-core/mail-templates';
+import {
+  applyTemplate,
+  fillTemplate,
+  templateValues,
+} from '@private-email/mail-core/mail-templates';
 import { inboxMessages } from '@private-email/mail-core/mailboxes';
 import { createRecoveryJournal } from '@private-email/mail-core/recovery-journal';
 import {
@@ -4131,7 +4135,7 @@ function Editor({
 }) {
   const store = useDraftStore();
   const colors = usePalette();
-  const { t } = useLocalization();
+  const { t, settings } = useLocalization();
   const [history, setHistory] = useState(() => historyOf(opening));
   const bodyID = `composer-body${useId()}`;
   // The body shows marks for typing before JavaScript renders them (ComposerFormatting.m); a
@@ -4770,7 +4774,7 @@ function Editor({
     const applied = applyTemplate(
       { ...latest, body: textOf(latest.body) },
       selectionNow.current,
-      template,
+      fillTemplate(template, templateValues(latest, settings.locale)),
     );
     change({
       ...latest,

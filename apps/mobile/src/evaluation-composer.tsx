@@ -55,7 +55,11 @@ import {
   withAsset,
   withSender,
 } from '@private-email/mail-core/drafts';
-import { applyTemplate } from '@private-email/mail-core/mail-templates';
+import {
+  applyTemplate,
+  fillTemplate,
+  templateValues,
+} from '@private-email/mail-core/mail-templates';
 import {
   displayOf,
   imagesOf,
@@ -571,7 +575,7 @@ function EvaluationEditor({
   const state = useDrafts();
   const outbox = useOutbox();
   const colors = usePalette();
-  const { t } = useLocalization();
+  const { t, settings } = useLocalization();
   const layout = use(ComposerLayoutContext);
   // Page messages and field edits can arrive before React commits an earlier edit or a rebind.
   const authored = useRef(opening);
@@ -978,7 +982,7 @@ function EvaluationEditor({
       const applied = applyTemplate(
         { ...latest, body: textOf(latest.body) },
         reported.selection,
-        template,
+        fillTemplate(template, templateValues(latest, settings.locale)),
       );
       const at = reported.selection.end;
       // Waits for the page's report; a Draft with a Subject keeps it, even one cleared meanwhile.
