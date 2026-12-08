@@ -1700,6 +1700,12 @@ describe('connected Gmail Inbox', () => {
       'ipad',
       true,
     );
+    // iPad's Settings covers the Inbox, which stays mounted beneath it.
+    const columns = jest.replaceProperty(
+      jest.requireActual<{ settingsColumns: boolean }>('../src/settings.tsx'),
+      'settingsColumns',
+      true,
+    );
     try {
       const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
       for (const subject of ['Lunch on Friday', 'Tickets for Lisbon']) {
@@ -1748,7 +1754,18 @@ describe('connected Gmail Inbox', () => {
         screen.findByRole('header', { name: 'Tickets for Lisbon' }),
       ).resolves.toBeVisible();
 
-      // While the Command Palette or selecting is open, the keys are not offered.
+      // While Settings, the Command Palette or selecting is open, the keys are not offered.
+      await fireEvent.press(screen.getByRole('button', { name: 'Account' }));
+      await expect(
+        screen.findByRole('button', { name: 'Open Inbox' }),
+      ).resolves.toBeVisible();
+      expect(
+        screen.queryByTestId('message-keys', { includeHiddenElements: true }),
+      ).toBeNull();
+      await fireEvent.press(screen.getByRole('button', { name: 'Open Inbox' }));
+      await expect(
+        screen.findByTestId('message-keys'),
+      ).resolves.toBeOnTheScreen();
       await openPalette(
         screen.getByRole('header', { name: 'Tickets for Lisbon' }),
       );
@@ -1762,6 +1779,7 @@ describe('connected Gmail Inbox', () => {
       await fireEvent.press(screen.getByRole('button', { name: 'Select' }));
       expect(screen.queryByTestId('message-keys')).toBeNull();
     } finally {
+      columns.restore();
       platform.restore();
     }
   });

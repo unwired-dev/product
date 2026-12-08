@@ -135,7 +135,10 @@ import {
   useOutboxView,
 } from './outbox.tsx';
 import { usePinAction, usePinned } from './pins.tsx';
-import { AccountContext } from './registration-gate.tsx';
+import {
+  AccountContext,
+  SettingsCoveredContext,
+} from './registration-gate.tsx';
 import { useSelectionPane } from './selection-pane.tsx';
 import { useInboxSelection } from './selection.ts';
 import { SidebarToggleContext } from './sidebar-toggle.tsx';
@@ -1735,6 +1738,8 @@ export function Inbox({
             keyboardShouldPersistTaps="handled"
             maintainVisibleContentPosition={keepPosition}
             onScrollBeginDrag={() => {
+              // A drag ends a J or K scroll still trying again.
+              revealing.current = undefined;
               motion.interrupt();
             }}
             // Scroll events come at most every 50 ms, the list's own cell-update batching period,
@@ -2076,7 +2081,8 @@ function besideReader({
   };
 }
 
-// J and K while the list shows beside iPad's reader, outside selecting and the Command Palette.
+// J and K while the list shows beside iPad's reader, outside selecting, the Command Palette and
+// Settings.
 function MessageKeys({
   beside,
   visible,
@@ -2089,7 +2095,12 @@ function MessageKeys({
   onMessage: (next: boolean) => void;
 }>) {
   const palette = useCommandPalette();
-  return beside && visible !== false && !selecting && !palette.isOpen ? (
+  const covered = use(SettingsCoveredContext);
+  return beside &&
+    visible !== false &&
+    !selecting &&
+    !palette.isOpen &&
+    !covered ? (
     <ArrowKeys
       testID="message-keys"
       onMessage={onMessage}
