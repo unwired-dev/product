@@ -1,8 +1,11 @@
+import assert from 'node:assert/strict';
+
 import type {
   GmailInboxState,
   NativeGmailMailbox,
 } from '@private-email/mail-core/inbox-store';
 
+import { gmailAction } from '@private-email/mail-core/gmail-actions';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
@@ -766,6 +769,25 @@ describe('the latest saved Microsoft Sent message to an address', () => {
     await first.openView('SENT');
     const inbox = createMicrosoft(withLegacyRecipients(graph.native));
     await inbox.load();
+    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(none);
+  });
+
+  it('counts no message a confirmed move took out of Sent Items before it reads again', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const moved = posted(graph, day(2), { to: [maya] });
+    const sentItems = failingFolder(graph, 'sentitems');
+    const inbox = await synchronized(createMicrosoft(sentItems.native));
+    await inbox.openView('SENT');
+    await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(
+      found(me, sentOn(2)),
+    );
+    const state = inbox.getSnapshot();
+    assert.ok(state.kind === 'ready');
+    const row = state.views?.find(({ label }) => label === 'SENT')?.messages[0];
+    sentItems.fail();
+    await inbox.organize(row!, gmailAction.archive);
+    expect(graph.folderOf(moved)).toBe('archive');
     await expect(inbox.latestSentTo(maya)).resolves.toStrictEqual(none);
   });
 
