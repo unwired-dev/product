@@ -142,13 +142,13 @@ import {
   inlineImageParts,
   partText,
   presentation,
-  readableOnly,
   receivedAttachments,
   recentWorkingSet,
   responseHeadersOf,
   singleReadablePart,
   withinMetadataBudgets,
 } from './message-body.ts';
+import { readableOnly } from './message-presentation.ts';
 import { messageIdOf } from './outgoing-message.ts';
 import {
   createRemoteContentLoader,

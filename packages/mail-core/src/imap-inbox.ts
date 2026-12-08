@@ -132,12 +132,12 @@ import {
   inlineImageParts,
   partText,
   presentation,
-  readableOnly,
   receivedAttachments,
   recentWorkingSet,
   responseHeadersOf,
   singleReadablePart,
 } from './message-body.ts';
+import { readableOnly } from './message-presentation.ts';
 import { parseMime } from './mime.ts';
 import { withoutBcc } from './outgoing-message.ts';
 import {

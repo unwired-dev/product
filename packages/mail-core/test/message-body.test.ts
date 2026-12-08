@@ -350,7 +350,9 @@ describe('reading Gmail message bodies', () => {
     await inbox.load();
     const state = inbox.getSnapshot();
     assert.equal(state.kind, 'ready');
-    const id = state.messages[0]?.id ?? '';
+    const [message] = state.messages;
+    assert.ok(message);
+    const { id } = message;
     const window = Symbol('window');
     const close = inbox.retainMessage(id, window);
     await inbox.readMessage(id);

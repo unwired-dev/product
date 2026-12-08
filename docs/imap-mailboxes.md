@@ -423,6 +423,9 @@ per-message and shared display budgets, including repeated images and multiple w
 A reader held back by the shared budget shows its images once a Gmail or IMAP reader closes
 or hides Remote Message Content, or Gmail removes a message from its cached views
 or refreshes it to a smaller presentation.
+A message whose rich view fails falls back to its plain text and, as Gmail and Microsoft
+mail do, keeps the version without its trailing quoted history; the IMAP reader does not
+collapse quoted history yet ([#846](https://github.com/unwired-dev/product/issues/846)).
 
 Remote Message Content in IMAP mail follows the device's remote content policy and the
 connection's own setting in Settings, with the same **Load Images** consent, Authorized

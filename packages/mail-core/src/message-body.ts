@@ -34,7 +34,6 @@ export {
   decodeRemoteImagePositions,
   presentation,
   printedMessageDocument,
-  readableOnly,
 } from './message-presentation.ts';
 
 // Safari's page zoom levels, in percent, which Message Zoom offers.
