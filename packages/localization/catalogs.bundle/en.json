@@ -1808,6 +1808,7 @@
       "search": "find filter",
       "favorites": "sidebar customize show hide reorder mailboxes",
       "inbox": "home mail messages back",
+      "pinsMailbox": "pinned mailbox threads",
       "sentMailbox": "sent mailbox outgoing",
       "archiveMailbox": "archive mailbox archived",
       "allMailMailbox": "all mail mailbox everything",

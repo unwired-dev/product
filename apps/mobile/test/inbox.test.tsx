@@ -3793,6 +3793,46 @@ describe('command palette', () => {
     ).toBeSelected();
   });
 
+  it('leaves the reader before Go To Pins shows it, listed after Inbox and before Sent', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Saturday, by the river?',
+    });
+    await renderConnected(gmail.native);
+    await fireEvent.press(
+      await screen.findByRole('button', {
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
+      }),
+    );
+    await openPalette(
+      await screen.findByRole('header', { name: 'Saturday, by the river?' }),
+    );
+    const commands = openedPalette()
+      .getAllByRole('button')
+      .map((item) => String(item.props.accessibilityLabel));
+    const inbox = commands.indexOf('Inbox');
+    expect(commands.slice(inbox, inbox + 3)).toStrictEqual([
+      'Inbox',
+      'Pins',
+      'Sent',
+    ]);
+    await fireEvent.changeText(
+      screen.getByPlaceholderText('Type a command'),
+      'pinned',
+    );
+    await act(async () => {
+      await fireEvent.press(
+        openedPalette().getByRole('button', { name: 'Pins' }),
+      );
+    });
+    expect(screen.queryByText('oliver@example.invalid')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Pins. In All Mailboxes' }),
+    ).toBeSelected();
+  });
+
   it('keeps the reader beside the list when Go To shows a Unified Mailbox in a regular-width window', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });

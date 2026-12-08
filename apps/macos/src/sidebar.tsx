@@ -783,8 +783,8 @@ export function Mailboxes({
           sidebarCommands(t, {
             // The sidebar has its toggle only while it shows.
             favorites: toggle === undefined ? undefined : edit,
-            unified: (role) => {
-              onView({ unified: role });
+            unified: (row) => {
+              onView(favoriteView(row));
             },
           })
         }

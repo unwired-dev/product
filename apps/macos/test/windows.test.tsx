@@ -2042,6 +2042,39 @@ describe('mac window selection with the shared mock mailbox', () => {
     expect(app.queryByTestId('palette-outside-click')).toBeNull();
   });
 
+  it('goes to Pins from the Command Palette while Favorites does not show its row', async () => {
+    expect.hasAssertions();
+    const app = await render(
+      <Windows
+        first
+        second={false}
+      />,
+    );
+    await app.findByRole('button', { name: 'All Inboxes' });
+    await fireEvent.press(app.getByRole('button', { name: 'Favorites' }));
+    expect(
+      app.queryByRole('button', { name: 'Pins. In All Mailboxes' }),
+    ).toBeNull();
+    await fireEvent.press(
+      app.getByRole('button', { name: 'Open Command Palette' }),
+    );
+    const palette = within(app.getByTestId('command-palette'));
+    // Go To lists Pins after Inbox and before Sent, as Favorites does.
+    const goTo = palette
+      .getAllByRole('button')
+      .map((item) => String(item.props.accessibilityLabel));
+    expect(
+      goTo.slice(goTo.indexOf('Inbox'), goTo.indexOf('Inbox') + 3),
+    ).toStrictEqual(['Inbox', 'Pins', 'Sent']);
+    await fireEvent.changeText(
+      app.getByPlaceholderText('Type a command'),
+      'pinned',
+    );
+    await fireEvent.press(palette.getByRole('button', { name: 'Pins' }));
+    expect(app.queryByPlaceholderText('Type a command')).toBeNull();
+    expect(app.getByRole('header', { name: 'Pins' })).toBeVisible();
+  });
+
   it('keeps a closing Command Palette out of reach while it fades and reopens it empty', async () => {
     expect.hasAssertions();
     // The exit never finishes here, so the closed panel is still leaving when the palette reopens.
