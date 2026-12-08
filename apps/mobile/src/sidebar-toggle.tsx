@@ -7,7 +7,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { ipadListScale } from '@private-email/mail-core/theme';
 import { createContext, use, useMemo, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 
 import { SFSymbol } from './design.tsx';
 import { useLocalization } from './localization.ts';
@@ -121,14 +121,16 @@ export function useSidebarToggle(
           },
     [largeText, inList, shown],
   );
-  // Each orientation's frames choose the columns: Portrait hides Mailboxes and keeps the list
-  // beside the reader, where UIKit would show all three columns; Landscape shows all three, which
-  // UIKit's automatic mode leaves out at a launch in Landscape (#3515).
+  // The iPad frames choose the columns for each orientation: Portrait hides Mailboxes and keeps
+  // the list beside the reader, where UIKit would show all three columns; Landscape shows all
+  // three, which UIKit's automatic mode leaves out at a launch in Landscape (#3515).
   const orientationDefault =
     displayMode === 'automatic' && sideBySide && placed
       ? portrait
         ? 'oneBesideSecondary'
-        : 'twoBesideSecondary'
+        : Platform.isPad
+          ? 'twoBesideSecondary'
+          : undefined
       : undefined;
   return {
     value: sideBySide ? value : undefined,
