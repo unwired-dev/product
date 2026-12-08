@@ -22,8 +22,8 @@ const modifiers = new Map<
 ]);
 
 // The approved Keyboard Shortcuts sheet's groups, in its order. Only shortcuts that work are
-// listed: its Open Thread (Return), Snooze (S) and Writing Tools (/) rows wait for their
-// behavior.
+// listed: its Open Thread (Return) and Snooze (S) rows wait for their behavior. Writing Tools (/)
+// is the composer's Slash Command Menu, which lists them while Mail Assistance is on.
 const groups = [
   {
     column: 0,
@@ -65,6 +65,7 @@ const groups = [
     rows: [
       ['newMessage', ['⌘', 'N']],
       ['send', ['⌘', '↩']],
+      ['writingTools', ['/']],
     ],
   },
 ] as const;

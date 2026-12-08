@@ -249,7 +249,8 @@
       "moveTo": "Move to…",
       "undo": "Undo",
       "newMessage": "New Message",
-      "send": "Send"
+      "send": "Send",
+      "writingTools": "Writing Tools"
     },
     "key": {
       "command": "Command",

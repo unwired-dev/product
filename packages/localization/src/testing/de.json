@@ -134,7 +134,8 @@
       "moveTo": "Bewegen nach …",
       "undo": "Widerrufen",
       "newMessage": "Neue Nachricht",
-      "send": "Senden"
+      "send": "Senden",
+      "writingTools": "Schreibwerkzeuge"
     },
     "key": {
       "command": "Befehlstaste",

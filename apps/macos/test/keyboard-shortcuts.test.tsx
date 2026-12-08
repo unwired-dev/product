@@ -19,8 +19,10 @@ describe('the Keyboard Shortcuts sheet (#3694)', () => {
       expect(sheet.getByLabelText('Reply All, Shift R')).toBeVisible();
       expect(sheet.getByLabelText('Send, Command Return')).toBeVisible();
       expect(sheet.getByLabelText('Clear Selection, Escape')).toBeVisible();
+      // #3750: the composer's Slash Command Menu lists the Writing tools.
+      expect(sheet.getByLabelText('Writing Tools, /')).toBeVisible();
       expect(
-        ['Open Thread', 'Snooze', 'Writing Tools'].filter(
+        ['Open Thread', 'Snooze'].filter(
           (row) => sheet.queryByText(row) !== null,
         ),
       ).toStrictEqual([]);
