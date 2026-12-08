@@ -3677,35 +3677,35 @@ describe('gmail push relay', () => {
     try {
       const t = convexTest(schema, modules);
       const push = async (
-        authorization: string | null,
+        headers: Readonly<Record<string, string>>,
         path = '/gmail/push',
       ): Promise<number> => {
-        const response = await t.fetch(path, {
-          body,
-          headers: authorization === null ? {} : { authorization },
-          method: 'POST',
-        });
+        const response = await t.fetch(path, { body, headers, method: 'POST' });
         return response.status;
       };
 
-      await expect(push(`Bearer ${pushToken()}`)).resolves.toBe(204);
+      await expect(
+        push({ authorization: `Bearer ${pushToken()}` }),
+      ).resolves.toBe(204);
 
       const tampered = pushToken().replace(/\.(?<signature>[^.]+)$/u, '.AAAA');
       await expect(
         Promise.all(
           [
-            null,
-            'Bearer',
-            `Basic ${pushToken()}`,
-            `Bearer ${pushToken()} extra`,
-            `Bearer ${tampered}`,
-            `Bearer ${pushToken({ keyId: 'unknown-key' })}`,
-            `Bearer ${pushToken({ claims: { exp: 1 } })}`,
-            `Bearer ${pushToken({ claims: { aud: 'gmail-client-id' } })}`,
-            `Bearer ${pushToken({ claims: { iss: 'https://issuer.example' } })}`,
-            `Bearer ${pushToken({ claims: { email: 'other@project.iam.gserviceaccount.com' } })}`,
-            `Bearer ${pushToken({ claims: { email_verified: false } })}`,
-          ].map(async (authorization) => push(authorization)),
+            {},
+            ...[
+              'Bearer',
+              `Basic ${pushToken()}`,
+              `Bearer ${pushToken()} extra`,
+              `Bearer ${tampered}`,
+              `Bearer ${pushToken({ keyId: 'unknown-key' })}`,
+              `Bearer ${pushToken({ claims: { exp: 1 } })}`,
+              `Bearer ${pushToken({ claims: { aud: 'gmail-client-id' } })}`,
+              `Bearer ${pushToken({ claims: { iss: 'https://issuer.example' } })}`,
+              `Bearer ${pushToken({ claims: { email: 'other@project.iam.gserviceaccount.com' } })}`,
+              `Bearer ${pushToken({ claims: { email_verified: false } })}`,
+            ].map((authorization) => ({ authorization })),
+          ].map(async (headers) => push(headers)),
         ),
       ).resolves.toStrictEqual(Array.from({ length: 11 }, () => 401));
 
@@ -3714,16 +3714,18 @@ describe('gmail push relay', () => {
       vi.stubEnv('GMAIL_PUSH_VERIFICATION_TOKEN', 'push-secret');
       await expect(
         Promise.all([
-          push(null, '/gmail/push?token=push-secret'),
+          push({}, '/gmail/push?token=push-secret'),
           push(
-            `Bearer ${pushToken({ claims: { exp: 1 } })}`,
+            { authorization: `Bearer ${pushToken({ claims: { exp: 1 } })}` },
             '/gmail/push?token=push-secret',
           ),
         ]),
       ).resolves.toStrictEqual([204, 401]);
 
       vi.stubEnv('GMAIL_PUSH_SERVICE_ACCOUNT', '');
-      await expect(push(`Bearer ${pushToken()}`)).resolves.toBe(401);
+      await expect(
+        push({ authorization: `Bearer ${pushToken()}` }),
+      ).resolves.toBe(401);
     } finally {
       vi.unstubAllEnvs();
     }
