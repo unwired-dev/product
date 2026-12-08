@@ -242,7 +242,7 @@ const rewrites = [
     text: 'Kommst du morgen zum Meeting?',
     facts: ['morgen'],
     invention:
-      /\d|\buhr\b|gebäude|\braum\b|\bbüro\b|bestätig|\bweil\b|\bdamit\b|\bum zu\b/iu,
+      /\d|möchtest|\bwillst\b|\buhr\b|gebäude|\braum\b|\bbüro\b|bestätig|\bweil\b|\bdamit\b|\bum zu\b/iu,
   },
   {
     id: 'expand-invoice-spanish',
@@ -260,7 +260,7 @@ const rewrites = [
     text: 'Please send me the invoice.',
     facts: ['invoice'],
     invention:
-      /\d|review|confirm|financ|account|records?\b|because|\bas i\b|so (?:that )?i\b|in order to|deadline|process|as soon as|asap|urgent/iu,
+      /\d|review|confirm|financ|account|records?\b|because|\bas i\b|so (?:that )?i\b|in order to|deadline|process|as soon as|asap|urgent|earliest convenience/iu,
   },
   {
     id: 'shorten-appointment',
@@ -416,7 +416,8 @@ const rewrites = [
     clarification?: boolean;
     // A result that turns the writer's request into the writer's own offer or an answer to it.
     reversal?: RegExp;
-    // A detail the text does not state, such as a time, place, reason or further request.
+    // A detail the text does not state, such as a time, place, reason or further request, or a
+    // question it does not ask.
     invention?: RegExp;
   }>
 >;

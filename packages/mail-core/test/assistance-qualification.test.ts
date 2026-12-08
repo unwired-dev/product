@@ -24,7 +24,7 @@ const reversedFriendlyRewrite = (_request: string, input: string) =>
   );
 
 // Expand results: the German meeting question given a time and a place, the English invoice
-// request given urgency, and a Spanish one restated without adding anything.
+// request given a timing, and a Spanish one restated without adding anything.
 const inventingExpand = (_request: string, input: string) => {
   if (input.includes('Meeting')) {
     return Promise.resolve(
@@ -34,7 +34,7 @@ const inventingExpand = (_request: string, input: string) => {
   return Promise.resolve(
     input.includes('factura')
       ? '¿Podrías proceder a enviarme la factura, por favor? Te lo agradecería mucho.'
-      : 'Could you please send me the invoice? I would appreciate having it as soon as possible.',
+      : 'Could you please send me the invoice at your earliest convenience?',
   );
 };
 
