@@ -347,14 +347,14 @@ export function createInboxPreferences(
   // The Product Accounts whose last read storage failed, so which of their connections are muted is
   // unknown.
   const failed = new Set<string | undefined>();
-  // The Profiles the last pass asked Private Sync about for `account`, and those whose records it
-  // could not read, once a pass merged what it pulled and no other device's write overtook it;
-  // none since a pass failed or was overtaken.
   // Recipients of Drafts admitted to the Outbox, by account, Profile, lowercase address and when,
   // waiting for a pass that has pulled their Profile's latest choices to suggest them again.
   let restoring: ReadonlyArray<
     Readonly<{ account: string; profile: string; address: string; at: number }>
   > = [];
+  // The Profiles the last pass asked Private Sync about for `account`, and those whose records it
+  // could not read, once a pass merged what it pulled and no other device's write overtook it;
+  // none since a pass failed or was overtaken.
   let pulled:
     | Readonly<{
         account: string;

@@ -60,7 +60,9 @@ another device made before the admission; if storage refuses the first write,
 which is reported like any refused choice, only this second rule applies. A hide made here since is stamped
 after each admission it follows, so it stands whatever the clock says, and
 ordinary sends write nothing. As for every preference, choices that two
-devices make before either hears of the other's go by their stamps. Recipients
+devices make before either hears of the other's go by their stamps. A hide
+another device publishes after the admitting device's pull stands.
+Recipients
 waiting for that pull are held in memory for the account that sent, so a
 relaunch before it forgets them. Contacts suggestions and the address book are
 never changed.
