@@ -4787,13 +4787,13 @@ final class InboxTests: XCTestCase {
     // the same: verifyMailboxesEditLargestText measures it (#3727).
     case .dynamicType
     where UIDevice.current.userInterfaceIdiom == .pad
-      && issue.element?.identifier == "select-messages":
+      && issue.element?.identifier == "select-messages" && label == "Select":
       return "Select button, which grows with the text size (#3727)"
     // The same Select fails the contrast audit in Light and Dark, though its drawn label measures
     // 12.4:1 against its capsule in Light and 6.9:1 in Dark (#3604).
     case .contrast
     where UIDevice.current.userInterfaceIdiom == .pad
-      && issue.element?.identifier == "select-messages":
+      && issue.element?.identifier == "select-messages" && label == "Select":
       return "Select glass button, whose drawn label passes contrast (#3604)"
     // WCAG sets no contrast for an inactive control, such as the Link Editor's Apply before a link.
     case .contrast where issue.element?.elementType == .button && issue.element?.isEnabled == false:
