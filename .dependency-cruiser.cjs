@@ -23,21 +23,49 @@ const targets = (value) =>
   typeof value === 'string'
     ? [value]
     : Object.values(value ?? {}).flatMap(targets);
+/**
+ * @param {string} text Text to match literally.
+ * @returns {string} The text as a regex that matches it literally.
+ */
+const literal = (text) =>
+  text.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
+/** Every package's folder name and manifest. */
+const PACKAGES = fs.readdirSync(path.join(__dirname, R)).flatMap((folder) => {
+  const manifest = path.join(__dirname, R, folder, 'package.json');
+  return fs.existsSync(manifest)
+    ? [{ folder, manifest: require(manifest) }]
+    : [];
+});
 /** Every package's entry points, as anchored regex alternatives. */
-const ENTRY_POINTS = fs
-  .readdirSync(path.join(__dirname, R))
-  .flatMap((name) => {
-    const manifest = path.join(__dirname, R, name, 'package.json');
-    if (!fs.existsSync(manifest)) {
-      return [];
-    }
-    return targets(require(manifest).exports).map((target) =>
-      path.posix
-        .join(R, name, target)
-        .replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`),
-    );
-  })
-  .join('|');
+const ENTRY_POINTS = PACKAGES.flatMap(({ folder, manifest }) =>
+  targets(manifest.exports).map((target) =>
+    literal(path.posix.join(R, folder, target)),
+  ),
+).join('|');
+/**
+ * Layering: each package reaches only itself and the workspace packages its
+ * package.json declares, so a leaf package that declares none depends on none.
+ */
+const LAYERING = PACKAGES.map(({ folder, manifest }) => {
+  const declared = new Set(
+    Object.keys({
+      ...manifest.dependencies,
+      ...manifest.devDependencies,
+      ...manifest.peerDependencies,
+    }),
+  );
+  const reachable = PACKAGES.filter(
+    (other) => other.folder === folder || declared.has(other.manifest.name),
+  ).map((other) => literal(other.folder));
+  return {
+    name: 'declared-workspace-dependencies',
+    comment:
+      'A package imports only the workspace packages its package.json declares, so a leaf package that declares none depends on none.',
+    severity: /** @type {const} */ ('error'),
+    from: { path: `^${R}/${literal(folder)}/` },
+    to: { path: `^${R}/`, pathNot: `^${R}/(${reachable.join('|')})/` },
+  };
+});
 
 /**
  * A package's private files: anything inside a package that is not an entry
@@ -112,17 +140,9 @@ module.exports = {
       from: {},
       to: { circular: true },
     },
-
-    // --- Layering (optional, off by default) ----------------------------------
-    // Entry points control HOW you import. Layering controls WHICH packages may
-    // depend on which. Add rules here, e.g.:
-    //
-    // {
-    //   name: "contracts-depends-on-nothing",
-    //   severity: "error",
-    //   from: { path: `^${R}/contracts/` },
-    //   to:   { path: `^${R}/(?!contracts/)` },
-    // },
+    // Entry points control HOW a package is imported; layering controls WHICH
+    // packages may depend on which.
+    ...LAYERING,
   ],
   options: {
     doNotFollow: { path: 'node_modules' },

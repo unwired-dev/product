@@ -46,9 +46,9 @@ test('package boundaries reject deep imports across source scopes and TypeScript
     await write('.dependency-cruiser-known-violations.json', '[]');
     await mkdir(path.join(directory, 'apps/mobile'), { recursive: true });
     await mkdir(path.join(directory, 'apps/macos'), { recursive: true });
-    // Package two names its entry points through nested export conditions.
-    for (const [name, exports] of [
-      ['one', { '.': './src/index.ts' }],
+    // Package one declares package two; two names its entry points through nested export conditions.
+    for (const [name, exports, devDependencies] of [
+      ['one', { '.': './src/index.ts' }, { '@fixture/two': 'workspace:*' }],
       [
         'two',
         {
@@ -59,7 +59,7 @@ test('package boundaries reject deep imports across source scopes and TypeScript
     ]) {
       await write(
         `packages/${name}/package.json`,
-        JSON.stringify({ name: `@fixture/${name}`, exports }),
+        JSON.stringify({ name: `@fixture/${name}`, exports, devDependencies }),
       );
       await mkdir(path.join(directory, 'node_modules/@fixture'), {
         recursive: true,
@@ -160,6 +160,11 @@ test('package boundaries reject deep imports across source scopes and TypeScript
         'tests-through-entrypoints',
       ],
       ['packages/one/src/cycle.ts', "import './cycle.ts';\n", 'no-circular'],
+      [
+        'packages/two/src/undeclared.ts',
+        "import '@fixture/one';\n",
+        'declared-workspace-dependencies',
+      ],
     ]) {
       await write(file, body);
       const result = cruise();
