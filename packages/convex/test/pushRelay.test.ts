@@ -3653,7 +3653,7 @@ describe('gmail push relay', () => {
   });
 
   it('authenticates a Gmail push by its Pub/Sub OIDC token', async () => {
-    expect.assertions(7);
+    expect.assertions(5);
 
     const audience = 'https://deployment.convex.site/gmail/push';
     const serviceAccount = 'gmail-push@project.iam.gserviceaccount.com';
@@ -3720,20 +3720,21 @@ describe('gmail push relay', () => {
       // bearer token, but never one whose bearer token fails.
       vi.stubEnv('GMAIL_PUSH_VERIFICATION_TOKEN', 'push-secret');
       const errors = vi.spyOn(console, 'error').mockReturnValue();
-      await expect(
-        Promise.all([
-          push({}, '/gmail/push?token=push-secret'),
-          push(
-            { authorization: `Bearer ${pushToken({ claims: { exp: 1 } })}` },
-            '/gmail/push?token=push-secret',
-          ),
-        ]),
-      ).resolves.toStrictEqual([204, 401]);
-      expect(errors).toHaveBeenCalledOnce();
-      expect(String(errors.mock.calls[0])).toContain(
-        'Gmail push used the query-string token',
-      );
+      const statuses = await Promise.all([
+        push({}, '/gmail/push?token=push-secret'),
+        push(
+          { authorization: `Bearer ${pushToken({ claims: { exp: 1 } })}` },
+          '/gmail/push?token=push-secret',
+        ),
+      ]);
+      const logs = errors.mock.calls.map(String);
       errors.mockRestore();
+      expect({ logs, statuses }).toStrictEqual({
+        logs: [
+          expect.stringContaining('Gmail push used the query-string token'),
+        ],
+        statuses: [204, 401],
+      });
 
       vi.stubEnv('GMAIL_PUSH_SERVICE_ACCOUNT', '');
       await expect(
