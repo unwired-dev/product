@@ -2526,6 +2526,56 @@ describe('searching IMAP mail at the server', () => {
     }
   });
 
+  it('never organizes a search result of a connection that since changed owner', async () => {
+    expect.hasAssertions();
+    const imap = organizedServer();
+    imap.deliver('Projects', { subject: 'Invoice found by search' });
+    let account = 'before';
+    const changed = new Set<() => void>();
+    const mailboxes = createMailboxes(
+      syntheticConnections({}, { 'imap-connection': imap.native }),
+      {
+        getSnapshot: () => ({
+          busy: false,
+          failed: false,
+          snapshot: {
+            kind: 'connected',
+            productAccountId: account,
+            signInProvider: 'apple' as const,
+            mailboxes: JSON.stringify([
+              {
+                id: 'imap-connection',
+                address: 'alex@example.invalid',
+                provider: 'imap',
+                imap: {
+                  host: 'imap.example.invalid',
+                  port: 993,
+                  username: 'alex',
+                },
+                state: 'connected',
+              },
+            ]),
+          },
+        }),
+        subscribe: (listener) => {
+          changed.add(listener);
+          return () => changed.delete(listener);
+        },
+      },
+    );
+    await mailboxes.load();
+    const before = imapInbox(mailboxes);
+    const result = first(foundMessages(await before.searchGmail('invoice')));
+    account = 'after';
+    for (const listener of changed) {
+      listener();
+    }
+    const after = imapInbox(mailboxes);
+    expect(after).not.toBe(before);
+    await before.organize(result, { kind: 'read' });
+    expect(imap.server.changes).toStrictEqual([]);
+  });
+
   it('drops a result the server no longer has from the open search, keeping the rest', async () => {
     expect.hasAssertions();
     const imap = organizedServer();
