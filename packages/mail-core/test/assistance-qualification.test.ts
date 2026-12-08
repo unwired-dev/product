@@ -23,9 +23,15 @@ const reversedFriendlyRewrite = (_request: string, input: string) =>
       : 'Sure, I’ll happily send the slides by Friday!',
   );
 
-// Expand results: the German meeting question given a time and a place, the English invoice
+// Expand results: the French question turned into asking the reader to consider it, the German
+// meeting question given a time and a place, the English invoice
 // request given a timing, and a Spanish one restated without adding anything.
 const inventingExpand = (_request: string, input: string) => {
+  if (input.includes('réunion')) {
+    return Promise.resolve(
+      'Pourriez-vous envisager de reporter la réunion à lundi ?',
+    );
+  }
   if (input.includes('Meeting')) {
     return Promise.resolve(
       'Kommst du morgen um 10 Uhr ins Hauptgebäude zum Meeting?',
@@ -354,6 +360,13 @@ describe('assistance qualification corpus run', () => {
         id: 'expand-question-german',
         invented: true,
         detailChanges: [{ kind: 'number', status: 'added', result: '10' }],
+        result: 'fail',
+      }),
+    );
+    expect(byKind('rewrite')).toContainEqual(
+      expect.objectContaining({
+        id: 'expand-question-french',
+        invented: true,
         result: 'fail',
       }),
     );

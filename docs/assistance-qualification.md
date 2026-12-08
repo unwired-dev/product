@@ -98,6 +98,14 @@ composer's [changed-details review](draft-assistance.md) would flag before the r
 can be applied. They are evidence, never scored: a place or reason is not a checked
 detail, so it appears only in the text.
 
+**Known Expand limitation (#3733):** on the Mac mini's model, Expand turns "On peut
+décaler la réunion à lundi ?" into "Pourriez-vous envisager de reporter la réunion à
+lundi ?", asking the reader to consider the change rather than whether it can be made,
+and "Por favor, envíame la factura." into "Por favor, podría usted enviarme la
+factura.", addressing the reader as `usted`. Worked examples in the prompt did not
+change either answer. The French case fails the run, so a later model or prompt that
+keeps the question shows up in the counts; the address change is not checked.
+
 Facts are recorded, never scored: live model output is not deterministic, and a
 run makes no claim about another run's text. Review every recorded answer for
 its language, added content and changes of meaning, including answers marked
