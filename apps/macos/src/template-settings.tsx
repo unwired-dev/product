@@ -179,7 +179,7 @@ function TemplateEditor({
   const notSaved = (detail: string) => {
     question.current = askNotSaved(anchor.current, t, detail);
   };
-  const save = async () => {
+  const write = async () => {
     const next = { id: template.id, name, subject, body: bodyNow.current };
     setSaving(true);
     const saved = await store
@@ -214,8 +214,22 @@ function TemplateEditor({
     }
     return false;
   };
-  // Resolves whether to leave: at once without changes, otherwise as the person answers.
+  // One save at a time: Save Template and the leave sheet share the one in flight.
+  const pending = useRef<Promise<boolean>>(undefined);
+  const save = async () => {
+    pending.current ??= (async () => {
+      const saved = await write().catch(() => false);
+      pending.current = undefined;
+      return saved;
+    })();
+    return pending.current;
+  };
+  // Resolves whether to leave: at once without changes, after a save in flight with its result,
+  // otherwise as the person answers.
   const leave = async () => {
+    if (pending.current !== undefined) {
+      return pending.current;
+    }
     if (!edited) {
       return true;
     }
