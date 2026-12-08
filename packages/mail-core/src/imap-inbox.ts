@@ -2398,9 +2398,6 @@ export function createImapInbox(
         messages: settledMessages(view.messages, change, answer),
       });
     }
-    if (settledMessages([change.message], change, answer).length === 0) {
-      gone.add(change.message.id);
-    }
     const searched = found.get(change.message.id);
     if (searched !== undefined) {
       const [retained] = settledMessages([searched], change, answer);
@@ -2478,6 +2475,12 @@ export function createImapInbox(
     const delivered = deliveredTo(head, answer);
     if (delivered !== undefined) {
       movedInto.add(delivered);
+    }
+    // Once the server answered, a search under way no longer lists a message it moved or removed,
+    // even before the answer is saved.
+    if (settledMessages([head.message], head, answer).length === 0) {
+      gone.add(head.message.id);
+      found.delete(head.message.id);
     }
     yield* commitSettled(head, answer);
     if (!applied(answer)) {

@@ -1465,6 +1465,9 @@ export function createInboxStore(
   // messages meanwhile, oldest first, whose outcome a read that began before one holds.
   let asking = 0;
   const settledResults = new Map<string, readonly Observed[]>();
+  // When a pending change to a message left the shown document while a read was under way,
+  // however it left, as when an adopted cache no longer has it.
+  const leftResults = new Map<string, number>();
   const stamp = () => {
     observations += 1;
     return observations;
@@ -1517,6 +1520,7 @@ export function createInboxStore(
           asking -= 1;
           if (asking === 0) {
             settledResults.clear();
+            leftResults.clear();
           }
         }),
       ),
@@ -1953,12 +1957,27 @@ export function createInboxStore(
       // Another mailbox's results are never shown or organized as this one's.
       found.clear();
       settledResults.clear();
+      leftResults.clear();
     }
+    const before = shown?.document?.pending ?? [];
     shown = {
       scope: cache,
       document,
       organize: cache.availability === undefined,
     };
+    if (asking > 0) {
+      const after = new Set(
+        [
+          ...(document?.pending ?? []),
+          ...queued.map(({ pending }) => pending),
+        ].map(({ message }) => message.id),
+      );
+      for (const { message } of before) {
+        if (!after.has(message.id)) {
+          leftResults.set(message.id, stamp());
+        }
+      }
+    }
     settle(next);
     const reading = owner;
     yield* reveals.revealAll.pipe(
@@ -3400,6 +3419,7 @@ export function createInboxStore(
     attachments.discard();
     found.clear();
     settledResults.clear();
+    leftResults.clear();
     requestedViews.clear();
     failedViews.clear();
     activeViews.clear();
@@ -4356,6 +4376,7 @@ export function createInboxStore(
   // change to it: one still on its way, or one that settled after the read began.
   const unsure = (id: string, since: number) =>
     onItsWay(id) ||
+    (leftResults.get(id) ?? 0) > since ||
     (settledResults.get(id)?.some(({ at }) => at > since) ?? false);
   // Waits until `done` holds, checked again whenever the Inbox changes or local work ends.
   const until = (done: () => boolean) =>
@@ -4588,10 +4609,10 @@ export function createInboxStore(
     }
     // Counts as work that may send these changes from before they show until their load ends.
     advancing += 1;
-    publish(render());
     // Resolves false when a change rolled back unsaved.
     const send = async () => {
       try {
+        publish(render());
         const saved = await runLogged(persistence.withPermit(save));
         // During a usage limit's pause the saved change waits for the next synchronization.
         if (saved && requestedFor === ownership && pause === undefined) {

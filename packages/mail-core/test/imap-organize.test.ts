@@ -2247,6 +2247,66 @@ describe('searching IMAP mail at the server', () => {
     }
   });
 
+  it('keeps a result the server moved during a search out of that search before the move is saved', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Trash', ['trash']);
+    imap.deliver('INBOX', { subject: 'Invoice to trash' });
+    const reading = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    const saving = Promise.withResolvers<undefined>();
+    const save = Promise.withResolvers<undefined>();
+    let holding = false;
+    let moved = false;
+    const inbox = createImapInbox({
+      ...imap.native,
+      imapEnvelopes: async (...args) => {
+        const envelopes = await imap.native.imapEnvelopes(...args);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the second search waits.
+        if (holding) {
+          holding = false;
+          reading.resolve(undefined);
+          await release.promise;
+        }
+        return envelopes;
+      },
+      imapMove: async (...args) => {
+        const answer = await imap.native.imapMove(...args);
+        moved = true;
+        return answer;
+      },
+      commitMailbox: async (...args) => {
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only saving the move waits.
+        if (moved) {
+          saving.resolve(undefined);
+          await save.promise;
+        }
+        return imap.native.commitMailbox(...args);
+      },
+    });
+    try {
+      await inbox.load();
+      const [result] = foundMessages(await inbox.searchGmail('invoice'));
+      assert.ok(result);
+      holding = true;
+      const searching = inbox.searchGmail('invoice');
+      await reading.promise;
+      const organizing = inbox.organize(result, {
+        kind: 'trash',
+        destination: 'Trash',
+      });
+      await saving.promise;
+      release.resolve(undefined);
+      expect(foundMessages(await searching)).toStrictEqual([]);
+      save.resolve(undefined);
+      await organizing;
+    } finally {
+      release.resolve(undefined);
+      save.resolve(undefined);
+      inbox.forget();
+    }
+  });
+
   it('drops a result the server no longer has from the open search, keeping the rest', async () => {
     expect.hasAssertions();
     const imap = organizedServer();

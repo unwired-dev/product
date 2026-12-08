@@ -769,6 +769,80 @@ describe('synchronizing a Gmail Inbox', () => {
     });
   });
 
+  it('asks Gmail again for a search result whose change another Inbox settled before the answer arrived', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const id = gmail.deliver({ subject: 'Invoice to trash' });
+    const dispatching = Promise.withResolvers<undefined>();
+    const write = Promise.withResolvers<undefined>();
+    const read = Promise.withResolvers<undefined>();
+    const answer = Promise.withResolvers<undefined>();
+    let searching = false;
+    const writer = createInboxStore({
+      ...gmail.native,
+      gmailModify: async (change, scope) => {
+        dispatching.resolve(undefined);
+        await write.promise;
+        return gmail.native.gmailModify(change, scope);
+      },
+    });
+    const reader = createInboxStore({
+      ...gmail.native,
+      gmailRequest: async (path, query, scope) => {
+        const reply = await gmail.native.gmailRequest(path, query, scope);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the first search's read waits.
+        if (searching && path === `messages/${id}`) {
+          searching = false;
+          read.resolve(undefined);
+          await answer.promise;
+        }
+        return reply;
+      },
+    });
+    await writer.load();
+    const [message] = ready(writer.getSnapshot()).messages;
+    assert.ok(message);
+    const change = writer.organize(message, gmailAction.trash);
+    await dispatching.promise;
+    await reader.load();
+    expect(ready(reader.getSnapshot()).pending).toBe(1);
+
+    // The writer's Delete lands and the reader adopts it before Gmail's answer arrives.
+    searching = true;
+    const page = reader.searchGmail('Invoice');
+    await read.promise;
+    write.resolve(undefined);
+    await change;
+    await reader.load();
+    expect(ready(reader.getSnapshot()).pending).toBe(0);
+    answer.resolve(undefined);
+    await expect(page).resolves.toMatchObject({ kind: 'found', messages: [] });
+  });
+
+  it('answers a search after organizing failed to show its change', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ subject: 'Invoice archived' });
+    const kept = gmail.deliver({ subject: 'Invoice kept' });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const message = ready(inbox.getSnapshot()).messages.find(
+      ({ id }) => id !== kept,
+    );
+    assert.ok(message);
+    const unsubscribe = inbox.subscribe(() => {
+      throw new Error('Subscriber failed');
+    });
+    await expect(inbox.organize(message, gmailAction.archive)).rejects.toThrow(
+      'Subscriber failed',
+    );
+    unsubscribe();
+    await expect(inbox.searchGmail('Invoice')).resolves.toMatchObject({
+      kind: 'found',
+      messages: [expect.objectContaining({ id: kept })],
+    });
+  });
+
   it('keeps a result Gmail confirmed deleted out when a search answer read before the deletion arrives afterwards', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
