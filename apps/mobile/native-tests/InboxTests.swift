@@ -4350,25 +4350,35 @@ final class InboxTests: XCTestCase {
   // #2769: the iPad Mailboxes sidebar's SwiftUI Edit button grows with the text size, though the
   // Dynamic Type audit reports it, so the journey measures it at the largest size instead. The
   // message list's search field, which the audit sometimes reports as well, is measured the same
-  // way (#3519). Mailboxes is showing; it shows again, at the system's text size, when this returns.
+  // way (#3519), as is the list's Select button (#3727). Mailboxes is showing; it shows again, at
+  // the system's text size, when this returns.
   private func verifyMailboxesEditLargestText(_ app: XCUIApplication) {
     let edit = app.buttons["mailboxes-edit"]
     let search = app.searchFields["Search senders and subjects"]
+    let select = app.buttons["select-messages"]
     let height = edit.frame.height
     let searchHeight = search.frame.height
+    let selectHeight = select.frame.height
     XCTAssertGreaterThan(height, 0)
     XCTAssertGreaterThan(searchHeight, 0)
+    XCTAssertGreaterThan(selectHeight, 0)
     let arguments = app.launchArguments
-    func relaunch() {
+    // The app opens on the Inbox, before Mailboxes, which at the largest size covers the list.
+    func relaunch(inbox: () -> Void = {}) {
       app.terminate()
       app.launch()
+      inbox()
       showSidebar(app)
       XCTAssertTrue(edit.waitForExistence(timeout: 20))
     }
     app.launchArguments += [
       "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
     ]
-    relaunch()
+    relaunch {
+      XCTAssertTrue(select.waitForExistence(timeout: 20))
+      XCTAssertGreaterThan(select.frame.height, selectHeight * 1.5)
+      XCTAssertTrue(select.isHittable)
+    }
     XCTAssertGreaterThan(edit.frame.height, height * 2.5)
     XCTAssertTrue(edit.isHittable)
     // The field replaces its placeholder once the mailbox is readable.
@@ -4773,6 +4783,18 @@ final class InboxTests: XCTestCase {
     where UIDevice.current.userInterfaceIdiom == .pad && screen == "Mailboxes"
       && issue.element?.elementType == .searchField && label == "Search senders and subjects":
       return "React Native search field, which grows with the text size (#3519)"
+    // The iPad message list's Select, a SwiftUI glass button, which grows with the text size all
+    // the same: verifyMailboxesEditLargestText measures it (#3727).
+    case .dynamicType
+    where UIDevice.current.userInterfaceIdiom == .pad
+      && issue.element?.identifier == "select-messages":
+      return "Select button, which grows with the text size (#3727)"
+    // The same Select fails the contrast audit in Light and Dark, though its drawn label measures
+    // 12.4:1 against its capsule in Light and 6.9:1 in Dark (#3604).
+    case .contrast
+    where UIDevice.current.userInterfaceIdiom == .pad
+      && issue.element?.identifier == "select-messages":
+      return "Select glass button, whose drawn label passes contrast (#3604)"
     // WCAG sets no contrast for an inactive control, such as the Link Editor's Apply before a link.
     case .contrast where issue.element?.elementType == .button && issue.element?.isEnabled == false:
       return "inactive control"
