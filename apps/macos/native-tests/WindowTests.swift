@@ -4832,11 +4832,22 @@ final class WindowTests: XCTestCase {
     XCTAssertEqual(window.frame.height, 800, accuracy: 5)
     let sheet = window.sheets.firstMatch
     let item = app.menuItems["Keyboard Shortcuts"]
-    func open(capturing: Bool = false) {
+    func open(capturing: Bool = false) throws {
       app.menuBars.menuBarItems["Help"].click()
       XCTAssertTrue(item.waitForExistence(timeout: 10))
       if capturing {
-        let menu = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        // Only the Help title and its open menu: the rest of the screen shows other apps.
+        let screen = XCUIScreen.main.screenshot().image
+        let image = try XCTUnwrap(screen.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let scale = CGFloat(image.width) / screen.size.width
+        let region = app.menuBars.menuBarItems["Help"].frame.union(item.frame)
+          .insetBy(dx: -12, dy: -8).intersection(CGRect(origin: .zero, size: screen.size))
+        let crop = try XCTUnwrap(
+          image.cropping(
+            to: CGRect(
+              x: region.minX * scale, y: region.minY * scale, width: region.width * scale,
+              height: region.height * scale)))
+        let menu = XCTAttachment(image: NSImage(cgImage: crop, size: region.size))
         menu.name = "Help menu (\(appearance))"
         menu.lifetime = .keepAlways
         add(menu)
@@ -4845,7 +4856,7 @@ final class WindowTests: XCTestCase {
       XCTAssertTrue(sheet.waitForExistence(timeout: 10))
       XCTAssertTrue(text("Keyboard Shortcuts", in: sheet).exists)
     }
-    open(capturing: true)
+    try open(capturing: true)
     let attachment = XCTAttachment(screenshot: window.screenshot())
     attachment.name = "Keyboard Shortcuts (\(appearance))"
     attachment.lifetime = .keepAlways
@@ -4859,7 +4870,7 @@ final class WindowTests: XCTestCase {
     app.typeKey(.escape, modifierFlags: [])
     app.typeKey(.escape, modifierFlags: [])
     waitUntil { !sheet.exists }
-    open()
+    try open()
     sheet.buttons["Done"].click()
     waitUntil { !sheet.exists }
   }
