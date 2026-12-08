@@ -1046,11 +1046,13 @@ The `testKeyboardShortcuts` and `testKeyboardShortcutsDark` journeys use the sam
 ([#3694](https://github.com/unwired-dev/product/issues/3694)):
 
 ```sh
+status=0
 for journey in testKeyboardShortcuts testKeyboardShortcutsDark; do
   mise exec -- pnpm --filter @private-email/macos test:native \
     "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
-    "$journey"
+    "$journey" || status=1
 done
+test "$status" -eq 0
 ```
 
 At the frames' 1280×800 size, the open Help menu is captured as "Help menu" and

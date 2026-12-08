@@ -4820,14 +4820,17 @@ final class WindowTests: XCTestCase {
     addTeardownBlock { if app.state != .notRunning { app.terminate() } }
     let window = app.windows["Inbox 1"]
     performanceSetup(app, window: window)
-    // The frames' 1280×800 window.
-    let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
-      .withOffset(CGVector(dx: -2, dy: -2))
-    corner.click(
-      forDuration: 0.2,
-      thenDragTo: corner.withOffset(
-        CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
-      withVelocity: .slow, thenHoldForDuration: 0.5)
+    // The frames' 1280×800 window. A drag can end several points short, so a short drag repeats.
+    for _ in 0..<3
+    where abs(window.frame.width - 1280) > 5 || abs(window.frame.height - 800) > 5 {
+      let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+        .withOffset(CGVector(dx: -2, dy: -2))
+      corner.click(
+        forDuration: 0.2,
+        thenDragTo: corner.withOffset(
+          CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
+        withVelocity: .slow, thenHoldForDuration: 0.5)
+    }
     XCTAssertEqual(window.frame.width, 1280, accuracy: 5)
     XCTAssertEqual(window.frame.height, 800, accuracy: 5)
     let sheet = window.sheets.firstMatch
