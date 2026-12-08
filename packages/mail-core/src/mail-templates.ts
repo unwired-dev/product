@@ -37,7 +37,8 @@ export type MailTemplate = typeof MailTemplateSchema.Type;
 
 // The built-in variables a Draft fills, each written in a template as its name in braces, such as
 // {First Name}. My Name has no source yet and stays as written, as does a name in doubled braces.
-const variable = /\{+(?<name>[^{}]*)\}+/gu;
+const variable =
+  /\{(?<name>First Name|Full Name|Profile Email|Today[’']s Date)\}/gu;
 type TemplateValues = ReadonlyMap<string, string | undefined>;
 
 // The values a Draft gives the built-in variables: its first To recipient's name, whose first word
@@ -65,16 +66,12 @@ const templateValues = (
   ]);
 };
 
-// The value of a variable written as `token`, kept within one line; none for text that is not a
-// variable or a variable without a value.
-const valueOf = (token: string, name: string, values: TemplateValues) => {
-  const value =
-    token.length === name.length + 2
-      ? values
-          .get(name.replace("'", '’'))
-          ?.replaceAll(/\r\n?|[\n\u2028\u2029]/gu, ' ')
-          .replaceAll(imageCharacter, ' ')
-      : undefined;
+// The value of the variable `name`, kept within one line; none for a variable without a value.
+const valueOf = (name: string, values: TemplateValues) => {
+  const value = values
+    .get(name.replace("'", '’'))
+    ?.replaceAll(/\r\n?|[\n\u2028\u2029]/gu, ' ')
+    .replaceAll(imageCharacter, ' ');
   return value?.trim() === '' ? undefined : value;
 };
 
@@ -87,10 +84,14 @@ const fill = <S extends Readonly<{ text: string }>>(
 ): S[] => {
   const text = spans.map((span) => span.text).join('');
   const filled = [...text.matchAll(variable)].flatMap((match) => {
-    const value = valueOf(match[0], match[1] ?? '', values);
-    return value === undefined
-      ? []
-      : [{ start: match.index, end: match.index + match[0].length, value }];
+    const start = match.index;
+    const end = start + match[0].length;
+    // A name in doubled braces is not a variable.
+    const value =
+      text[start - 1] === '{' || text[end] === '}'
+        ? undefined
+        : valueOf(match[1] ?? '', values);
+    return value === undefined ? [] : [{ start, end, value }];
   });
   // The spans and the variables in them, each walked once in order.
   let from = 0;
