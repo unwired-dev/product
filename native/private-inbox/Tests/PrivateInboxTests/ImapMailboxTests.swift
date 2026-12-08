@@ -1075,8 +1075,7 @@ extension PrivateInboxTests {
     // at once, without the reply or SwiftMail's command timeout. The fixture never answers Held's
     // SELECT, and the probe sees one message while that connection stays open.
     let probe = try await provider.open(try account("held-probe"), password: password)
-    func holding(_ open: Bool, within limit: Duration) async throws -> Bool {
-      let deadline = ContinuousClock.now + limit
+    func holding(_ open: Bool, until deadline: ContinuousClock.Instant) async throws -> Bool {
       while ContinuousClock.now < deadline {
         if try await (probe.examine("INBOX").messages > 0) == open { return true }
         try await Task.sleep(for: .milliseconds(50))
@@ -1085,15 +1084,15 @@ extension PrivateInboxTests {
     }
     let holder = try await provider.open(synthetic, password: password)
     let held = Task { try await holder.select("Held") }
-    let started = try await holding(true, within: .seconds(60))
-    let disconnecting = ContinuousClock.now
+    let started = try await holding(true, until: .now + .seconds(60))
+    // The connection must be gone within 3 seconds of the close starting.
+    let deadline = ContinuousClock.now + .seconds(3)
     await holder.close()
     await #expect(throws: (any Error).self) { _ = try await held.value }
-    let ended = try await holding(false, within: .seconds(3))
+    let ended = try await holding(false, until: deadline)
     await probe.close()
     #expect(started)
     #expect(ended)
-    #expect(ContinuousClock.now - disconnecting < .seconds(5))
   }
 }
 
