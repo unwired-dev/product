@@ -193,13 +193,12 @@ export function createPinsMailbox<
     void read(id);
   }
   // Whether the answer `each` shows is for Threads no longer pinned, or none yet, or a pinned
-  // Thread's provider read has not been listed yet or waits for another read.
+  // Thread's provider read has not been listed yet or is still to start.
   const stale = (id: string, each: Readonly<Followed>) =>
     each.answer === undefined ||
     each.threads !== threadsOf(id).join('\n') ||
     threadsOf(id).some((thread) => underWay(each.provider.get(thread))) ||
-    ([...each.provider.values()].some(underWay) &&
-      unread(id, each) !== undefined);
+    unread(id, each) !== undefined;
   const readPins = async () => {
     if (disposed) {
       return;
