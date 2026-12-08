@@ -172,6 +172,25 @@ describe('iPad Mailboxes', () => {
     expect(result.current.displayMode).toBe('oneBesideSecondary');
   });
 
+  it('shows Mailboxes in Landscape when UIKit first places the columns without them', async () => {
+    expect.hasAssertions();
+    const { result } = await renderHook(() => useSidebarToggle(true, false));
+    // At a launch in Landscape, UIKit places the list beside the reader alone.
+    await act(() => {
+      result.current.follow('oneBesideSecondary');
+    });
+    expect(result.current.displayMode).toBe('twoBesideSecondary');
+    await act(() => {
+      result.current.follow('twoBesideSecondary');
+    });
+    expect(result.current.value?.shown).toBe(true);
+    // Hide Sidebar still hides them.
+    await act(() => {
+      result.current.value?.toggle();
+    });
+    expect(result.current.displayMode).toBe('oneBesideSecondary');
+  });
+
   it('hides Mailboxes again when a rotation returns to Portrait after Show Sidebar', async () => {
     expect.hasAssertions();
     const { result, rerender } = await renderHook(
@@ -186,7 +205,7 @@ describe('iPad Mailboxes', () => {
     });
     expect(result.current.displayMode).toBe('twoBesideSecondary');
     await rerender({ portrait: false });
-    expect(result.current.displayMode).toBe('automatic');
+    expect(result.current.displayMode).toBe('twoBesideSecondary');
     await rerender({ portrait: true });
     expect(result.current.displayMode).toBe('oneBesideSecondary');
   });
@@ -227,7 +246,7 @@ describe('iPad Mailboxes', () => {
     expect(state()).toMatchObject({ inList: false });
     // At the usual sizes Landscape shows all three columns again.
     await rerender({ largeText: false });
-    expect(state().displayMode).toBe('automatic');
+    expect(state().displayMode).toBe('twoBesideSecondary');
   });
 
   it('keeps Mailboxes shown by Show Sidebar through a trip to the largest text sizes', async () => {
