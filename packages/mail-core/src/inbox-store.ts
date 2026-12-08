@@ -156,7 +156,7 @@ import {
 import { savedBodyTexts } from './saved-body-search.ts';
 import { answerFromSaved } from './saved-mail.ts';
 import { latestSentTo, savedSent } from './sent-history.ts';
-import { savedThreads, threadMail } from './thread-mail.ts';
+import { savedThreads, threadMail, withHeldThreads } from './thread-mail.ts';
 
 export type { GmailMessage } from './mailbox-document.ts';
 export type { RemoteResource } from './remote-content-loader.ts';
@@ -1407,6 +1407,9 @@ export function createInboxStore(
   // never committed to the cache, and their bodies are read from Gmail without being saved.
   // ponytail: grows only with the result pages the person asks for; evict when that matters.
   const found = new Map<string, GmailMessage>();
+  // Pinned Threads read from the provider because this device saved none of their messages; the
+  // messages held from them list with the saved mail of pinned Threads until the open Inbox closes.
+  const pinnedReads = new Set<string>();
 
   // Views a reader asked to open, in request order, until the saved document lists each first;
   // and views whose read failed during this synchronization, which wait for the next one.
@@ -3261,6 +3264,7 @@ export function createInboxStore(
     opened = undefined;
     attachments.discard();
     found.clear();
+    pinnedReads.clear();
     requestedViews.clear();
     failedViews.clear();
     activeViews.clear();
@@ -4293,6 +4297,34 @@ export function createInboxStore(
     );
   }
 
+  // Reads a Thread from its provider and holds its messages for the reader, as search results are
+  // held: whether the provider's Thread was read `complete` or `incomplete`, or undefined when the
+  // provider has no such Thread or the mailbox closed or changed meanwhile.
+  const holdProviderThread = (
+    scope: MailboxScope,
+    reading: number,
+    thread: Readonly<{ id?: string; threadId: string }>,
+  ) =>
+    foreground.withPermit(providerReader.thread(scope, thread)).pipe(
+      Effect.map((read) => {
+        if (
+          Option.isNone(read) ||
+          owner !== reading ||
+          state.kind !== 'ready'
+        ) {
+          return undefined;
+        }
+        // A message no longer held or listed releases its body and files, as settling does.
+        for (const dropped of holdThread(found, thread.threadId, read.value)) {
+          if (!listed(dropped)) {
+            releaseBody(dropped);
+          }
+        }
+        publish(render());
+        return read.value.complete ? 'complete' : 'incomplete';
+      }),
+    );
+
   function searchFailed(
     { kind, diagnostic }: Readonly<Pick<SyncFailure, 'kind' | 'diagnostic'>>,
     reading: number,
@@ -4864,32 +4896,41 @@ export function createInboxStore(
         return Promise.resolve(undefined);
       }
       return runLogged(
-        foreground
-          .withPermit(providerReader.thread(scope, { id, threadId }))
-          .pipe(
-            Effect.map((read) => {
-              if (
-                Option.isNone(read) ||
-                owner !== reading ||
-                state.kind !== 'ready'
-              ) {
-                return undefined;
-              }
-              // A message no longer held or listed releases its body and files, as settling does.
-              for (const dropped of holdThread(found, threadId, read.value)) {
-                if (!listed(dropped)) {
-                  releaseBody(dropped);
-                }
-              }
-              publish(render());
-              return read.value.complete ? 'complete' : 'incomplete';
-            }),
-            Effect.catchTags({
-              SyncFailure: (failure) =>
-                searchFailed(failure, reading).pipe(Effect.as(undefined)),
-              GmailInvalidPage: () => Effect.undefined,
-            }),
-          ),
+        holdProviderThread(scope, reading, { id, threadId }).pipe(
+          Effect.catchTags({
+            SyncFailure: (failure) =>
+              searchFailed(failure, reading).pipe(Effect.as(undefined)),
+            GmailInvalidPage: () => Effect.undefined,
+          }),
+        ),
+      );
+    },
+    // Reads a pinned Thread none of whose messages this device saved from its provider, as
+    // `findThread` does, so `savedThreadMail` lists the messages it holds. Resolves `read` once the
+    // provider answered, also when it has no such Thread, `failed` when it could not be read, or
+    // undefined when the mailbox closed or changed meanwhile.
+    readPinnedThread: (
+      thread: string,
+    ): Promise<'read' | 'failed' | undefined> => {
+      const scope = opened;
+      const reading = owner;
+      if (scope === undefined || forgotten) {
+        return Promise.resolve(undefined);
+      }
+      pinnedReads.add(thread);
+      const answered = (answer: 'read' | 'failed') =>
+        owner === reading && state.kind === 'ready' ? answer : undefined;
+      return runLogged(
+        holdProviderThread(scope, reading, { threadId: thread }).pipe(
+          Effect.map(() => answered('read')),
+          Effect.catchTags({
+            SyncFailure: (failure) =>
+              searchFailed(failure, reading).pipe(
+                Effect.map(() => answered('failed')),
+              ),
+            GmailInvalidPage: () => Effect.sync(() => answered('failed')),
+          }),
+        ),
       );
     },
     recordResponse: (
@@ -4937,9 +4978,10 @@ export function createInboxStore(
       runLogged(
         fromSaved(savedSent, latestSentTo(address), 'The latest Sent message'),
       ),
-    // Every saved message of these Threads, without asking the provider; undefined when the Inbox
-    // has no saved mail to read, or closed or changed meanwhile. Each message is the store's own, so
-    // it opens and its actions apply.
+    // Every saved message of these Threads, and of those `readPinnedThread` read with none saved
+    // the messages it holds, without asking the provider; undefined when the Inbox has no saved mail
+    // to read, or closed or changed meanwhile. Each message is the store's own, so it opens and its
+    // actions apply.
     savedThreadMail: (
       threads: readonly string[],
     ): Promise<ThreadMail<GmailMessage> | undefined> =>
@@ -4951,7 +4993,16 @@ export function createInboxStore(
         ).pipe(
           Effect.map((answer) =>
             answer?.kind === 'read'
-              ? { ...answer, messages: ownSaved(answer.messages) }
+              ? {
+                  ...answer,
+                  messages: ownSaved(
+                    withHeldThreads(
+                      answer.messages,
+                      [...found.values()],
+                      threads.filter((thread) => pinnedReads.has(thread)),
+                    ),
+                  ),
+                }
               : answer,
           ),
         ),

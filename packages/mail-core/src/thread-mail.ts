@@ -37,6 +37,23 @@ export const threadMail = <M extends Row>(
   messages: Arr.sort(saved.rows(segments).filter(saved.keeps), newest),
 });
 
+// The `saved` messages with the `held` messages of each of `threads` none of whose messages is
+// saved, newest first.
+export const withHeldThreads = <
+  M extends Row & Readonly<{ threadId?: string }>,
+>(
+  saved: readonly M[],
+  held: readonly M[],
+  threads: readonly string[],
+) => {
+  const unsaved = new Set(threads);
+  for (const message of saved) {
+    unsaved.delete(pinnedThread(message));
+  }
+  const added = held.filter((message) => unsaved.has(pinnedThread(message)));
+  return added.length === 0 ? saved : Arr.sort([...saved, ...added], newest);
+};
+
 // Each message once, in its latest state, unless `drops` that state, as a Draft's.
 const latest = <M extends Row>(
   rows: readonly M[],

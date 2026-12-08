@@ -1013,7 +1013,7 @@ export function createGraphReader(
   // a Thread longer than one read is incomplete.
   const thread = Effect.fnUntraced(function* (
     scope: MailboxScope,
-    { id, threadId }: Readonly<{ id: string; threadId: string }>,
+    { id, threadId }: Readonly<{ id?: string; threadId: string }>,
   ) {
     // A message Graph named no conversation for is its own Thread.
     if (threadId === id || !isGraphId(threadId)) {
@@ -1582,7 +1582,7 @@ export function createGraphReader(
     search,
     thread: (
       scope: MailboxScope,
-      message: Readonly<{ id: string; threadId: string }>,
+      message: Readonly<{ id?: string; threadId: string }>,
     ) =>
       thread(scope, message).pipe(
         Effect.catchTag('GmailNotFound', () => Effect.succeedNone),

@@ -75,7 +75,9 @@ still opens the single-message reader; Catch Up bubbles will open the Thread vie
   Thread lists them, and keeps only messages of that Thread identity outside Spam and
   Trash; a complete read also drops held ones the provider no longer has. It resolves `complete`, `incomplete` when Microsoft has more, or undefined
   when nothing was read: the message is unknown or has no Thread identity, the provider
-  has no such Thread, or the Inbox closed or changed. No reader calls it yet.
+  has no such Thread, or the Inbox closed or changed. No reader calls it yet; the Pins
+  mailbox reads a pinned Thread with no saved mail the same way, through `readPinnedThread`
+  ([Gmail Inbox](gmail-inbox.md#saved-mail-of-pinned-threads)).
 - It scrolls to the opened message and highlights it
   (`accessibilityState.selected`); it takes the `accent/selection-subtle` tint and
   a 4pt bar only while the Command Palette targets it as the Selected Message.
