@@ -35,28 +35,15 @@ export const MailTemplateSchema = Schema.Struct({
 });
 export type MailTemplate = typeof MailTemplateSchema.Type;
 
-// Applies a template to a Draft as one edit: its body goes after the selection without replacing
-// authored text, and its subject fills only a Draft without one. Applied to an empty Draft, it
-// gives the template's subject and body.
-export const applyTemplate = (
-  draft: Readonly<{ subject: string; body: SemanticDocument }>,
-  selection: Selection,
-  template: MailTemplate,
-) => ({
-  subject: draft.subject.trim() === '' ? template.subject : draft.subject,
-  edit: insertDocument(draft.body, selection, template.body),
-});
-
 // The built-in variables a Draft fills, each written in a template as its name in braces, such as
-// {First Name}. My Name has no source yet and stays as written.
-const variable =
-  /\{(?<name>First Name|Full Name|Profile Email|Today[’']s Date)\}/gu;
+// {First Name}. My Name has no source yet and stays as written, as does a name in doubled braces.
+const variable = /\{+(?<name>[^{}]*)\}+/gu;
 type TemplateValues = Readonly<Record<string, string | undefined>>;
 
 // The values a Draft gives the built-in variables: its first To recipient's name, whose first word
 // is First Name ("Family, Given" gives the first word after the comma), its From address, and
 // today written in full in `locale`.
-export const templateValues = (
+const templateValues = (
   draft: Readonly<{ from: string; to: readonly Recipient[] }>,
   locale: string,
 ): TemplateValues => {
@@ -74,33 +61,82 @@ export const templateValues = (
   };
 };
 
-// `text` with each built-in variable that has a value replaced by it, as literal text: a value is
-// never read as another variable, and keeps within one line.
-const fill = (text: string, values: TemplateValues) =>
-  text.replaceAll(variable, (token, name: string) =>
-    (values[name.replace("'", '’')] ?? token)
-      .replaceAll('\n', ' ')
-      .replaceAll(imageCharacter, ' '),
-  );
+// The value of a variable written as `token`, kept within one line; none for text that is not a
+// variable or a variable without a value.
+const valueOf = (token: string, name: string, values: TemplateValues) => {
+  const value =
+    token.length === name.length + 2
+      ? values[name.replace("'", '’')]
+          ?.replaceAll(/\r\n?|[\n\u2028\u2029]/gu, ' ')
+          .replaceAll(imageCharacter, ' ')
+      : undefined;
+  return value?.trim() === '' ? undefined : value;
+};
 
-// `template` with its built-in variables filled from `values`, each value keeping the formatting
-// of the variable it replaces.
-export const fillTemplate = (
-  template: MailTemplate,
+// `spans` with each built-in variable that has a value replaced by it, as literal text: a value is
+// never read as another variable. A variable split between spans takes the formatting of its
+// first character.
+const fill = <S extends Readonly<{ text: string }>>(
+  spans: readonly S[],
   values: TemplateValues,
-): MailTemplate => ({
-  ...template,
-  subject: fill(template.subject, values),
-  body: Function.pipe(
-    template.body,
-    Arr.map((block) => ({
-      ...block,
-      spans: block.spans.map((span) =>
-        'image' in span ? span : { ...span, text: fill(span.text, values) },
+): S[] => {
+  const text = spans.map((span) => span.text).join('');
+  const filled = [...text.matchAll(variable)].flatMap((match) => {
+    const value = valueOf(match[0], match[1] ?? '', values);
+    return value === undefined
+      ? []
+      : [{ start: match.index, end: match.index + match[0].length, value }];
+  });
+  let from = 0;
+  return spans.flatMap((span) => {
+    const start = from;
+    const end = start + span.text.length;
+    from = end;
+    let result = '';
+    let at = start;
+    for (const each of filled) {
+      if (each.start < end && each.end > at) {
+        result += text.slice(at, Math.max(at, each.start));
+        result += each.start >= start ? each.value : '';
+        at = Math.min(each.end, end);
+      }
+    }
+    result += text.slice(at, end);
+    return result === '' ? [] : [{ ...span, text: result }];
+  });
+};
+
+// Applies a template to a Draft as one edit, its built-in variables filled from the Draft, with
+// today's date written in `locale`: its body goes after the selection without replacing authored text, and its subject
+// fills only a Draft without one. Applied to an empty Draft, it gives the template's subject and
+// body.
+export const applyTemplate = (
+  draft: Readonly<{
+    subject: string;
+    body: SemanticDocument;
+    from: string;
+    to: readonly Recipient[];
+    locale: string;
+  }>,
+  selection: Selection,
+  template: MailTemplate,
+) => {
+  const values = templateValues(draft, draft.locale);
+  return {
+    subject:
+      draft.subject.trim() === ''
+        ? (fill([{ text: template.subject }], values)[0]?.text ?? '')
+        : draft.subject,
+    edit: insertDocument(
+      draft.body,
+      selection,
+      Function.pipe(
+        template.body,
+        Arr.map((block) => ({ ...block, spans: fill(block.spans, values) })),
       ),
-    })),
-  ),
-});
+    ),
+  };
+};
 
 // A stored Mail Template: its identifier and the Mail Profile that owns it. A conflict copy keeps
 // this device's edit of a template another device changed first.

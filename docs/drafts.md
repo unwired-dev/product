@@ -569,8 +569,9 @@ comma), `{Profile Email}` from the From address and `{Today’s Date}` with toda
 date in the app's language, written in full. A filled value is plain text with
 the formatting of the variable it replaces, and is never read as another
 variable. A variable with no value, such as First Name with no named To
-recipient, stays as written, and so do `{My Name}`, which has no source yet, and
-variables people add themselves.
+recipient, stays as written, and so do `{My Name}`, which has no source yet,
+variables people add themselves and a name in doubled braces, such as
+`{{First Name}}`.
 
 Each Mail Profile's templates are stored on this device
 ([#2035](https://github.com/unwired-dev/product/issues/2035)): `save` adds a

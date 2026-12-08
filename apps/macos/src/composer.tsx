@@ -99,11 +99,7 @@ import {
   withAsset,
   withSignedSender,
 } from '@private-email/mail-core/drafts';
-import {
-  applyTemplate,
-  fillTemplate,
-  templateValues,
-} from '@private-email/mail-core/mail-templates';
+import { applyTemplate } from '@private-email/mail-core/mail-templates';
 import { inboxMessages } from '@private-email/mail-core/mailboxes';
 import { createRecoveryJournal } from '@private-email/mail-core/recovery-journal';
 import {
@@ -4772,9 +4768,9 @@ function Editor({
     }
     const latest = authored.current;
     const applied = applyTemplate(
-      { ...latest, body: textOf(latest.body) },
+      { ...latest, body: textOf(latest.body), locale: settings.locale },
       selectionNow.current,
-      fillTemplate(template, templateValues(latest, settings.locale)),
+      template,
     );
     change({
       ...latest,

@@ -9,8 +9,6 @@ import type { SemanticDocument } from '@private-email/mail-core/semantic-documen
 import {
   applyTemplate,
   createMailTemplates,
-  fillTemplate,
-  templateValues,
 } from '@private-email/mail-core/mail-templates';
 import {
   displayOf,
@@ -57,12 +55,23 @@ const imaged: SemanticDocument = [
 const line = (text: string): SemanticDocument => [
   { kind: 'paragraph', spans: [{ text }] },
 ];
+// A Draft to Anna Novak from Mara.
+const draft: Parameters<typeof applyTemplate>[0] = {
+  subject: '',
+  body: emptyDocument,
+  from: 'mara@example.invalid',
+  locale: 'en-US',
+  to: [
+    { name: 'Novak, Anna Marie', address: 'anna@example.invalid' },
+    { name: 'Ben', address: 'ben@example.invalid' },
+  ],
+};
 
 describe('the Mail Template model', () => {
   it('gives an empty Draft the template subject and exactly its body', () => {
     expect.hasAssertions();
     const { subject, edit } = applyTemplate(
-      { subject: '', body: emptyDocument },
+      draft,
       { start: 0, end: 0 },
       template,
     );
@@ -77,7 +86,7 @@ describe('the Mail Template model', () => {
     const body = line('Hello there');
     // "there" is selected: the template goes after it.
     const { subject, edit } = applyTemplate(
-      { subject: 'Re: March', body },
+      { ...draft, subject: 'Re: March', body },
       { start: 6, end: 11 },
       template,
     );
@@ -86,7 +95,7 @@ describe('the Mail Template model', () => {
 
     // Inside a line, the line splits around the template.
     const split = applyTemplate(
-      { subject: '', body },
+      { ...draft, body },
       { start: 5, end: 5 },
       template,
     ).edit;
@@ -129,22 +138,12 @@ describe('the Mail Template model', () => {
     };
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 11, 8, 12));
-    const values = templateValues(
-      {
-        from: 'mara@example.invalid',
-        to: [
-          { name: 'Novak, Anna Marie', address: 'anna@example.invalid' },
-          { name: 'Ben', address: 'ben@example.invalid' },
-        ],
-      },
-      'en-US',
+    const { subject, edit } = applyTemplate(
+      draft,
+      { start: 0, end: 0 },
+      variables,
     );
     vi.useRealTimers();
-    const { subject, edit } = applyTemplate(
-      { subject: '', body: emptyDocument },
-      { start: 0, end: 0 },
-      fillTemplate(variables, values),
-    );
     expect(subject).toBe('Plan for Anna');
     expect(edit.document).toStrictEqual([
       {
@@ -176,14 +175,11 @@ describe('the Mail Template model', () => {
       subject: '',
       body: line('Hi {First Name} {Full Name}'),
     };
-    const apply = (to: Parameters<typeof templateValues>[0]['to']) =>
+    const apply = (to: (typeof draft)['to']) =>
       applyTemplate(
-        { subject: 'Kept', body: emptyDocument },
+        { ...draft, subject: 'Kept', to },
         { start: 0, end: 0 },
-        fillTemplate(
-          greeting,
-          templateValues({ from: 'mara@example.invalid', to }, 'en-US'),
-        ),
+        greeting,
       );
     expect(apply([]).edit.document).toStrictEqual(
       line('Hi {First Name} {Full Name}'),
@@ -196,6 +192,40 @@ describe('the Mail Template model', () => {
     ]);
     expect(literal.subject).toBe('Kept');
     expect(literal.edit.document).toStrictEqual(line('Hi {Full {Full Name}'));
+  });
+
+  it('fills a variable split between formats, keeps doubled braces and keeps a value on one line', () => {
+    expect.hasAssertions();
+    const tricky: MailTemplate = {
+      name: 'Tricky',
+      subject: '{{Full Name}} {Full Name}',
+      body: [
+        {
+          kind: 'paragraph',
+          spans: [
+            { text: 'Hi {First' },
+            { text: ' Name}', marks: ['bold'] },
+            { text: '! {Profile Email}' },
+          ],
+        },
+      ],
+    };
+    const { subject, edit } = applyTemplate(
+      {
+        ...draft,
+        from: '',
+        to: [{ name: 'Anna\r\nNovak', address: 'anna@example.invalid' }],
+      },
+      { start: 0, end: 0 },
+      tricky,
+    );
+    expect(subject).toBe('{{Full Name}} Anna Novak');
+    expect(edit.document).toStrictEqual([
+      {
+        kind: 'paragraph',
+        spans: [{ text: 'Hi Anna' }, { text: '! {Profile Email}' }],
+      },
+    ]);
   });
 });
 

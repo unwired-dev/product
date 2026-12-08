@@ -47,11 +47,7 @@ import {
   withAsset,
   withSender,
 } from '@private-email/mail-core/drafts';
-import {
-  applyTemplate,
-  fillTemplate,
-  templateValues,
-} from '@private-email/mail-core/mail-templates';
+import { applyTemplate } from '@private-email/mail-core/mail-templates';
 import {
   clip,
   displayOf,
@@ -746,9 +742,9 @@ function EvaluationEditor({
     }
     const latest = authored.current;
     const applied = applyTemplate(
-      { ...latest, body: textOf(latest.body) },
+      { ...latest, body: textOf(latest.body), locale: settings.locale },
       reported.selection,
-      fillTemplate(template, templateValues(latest, settings.locale)),
+      template,
     );
     const at = reported.selection.end;
     templateSubject.current = {

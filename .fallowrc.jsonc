@@ -40,12 +40,13 @@
   "duplicates": {
     // Reviewed mirrors of the Mac and mobile apps, which share no React package: the list
     // hooks, a row's mailbox, the Favorites row and the status's Inbox check that Pins changed
-    // in both apps (#3611).
+    // in both apps (#3611), and the composer's template insertion that fills its variables (#3724).
     "ignoredClones": [
       "dup:29f07a5f:2",
       "dup:21ae540f:2",
       "dup:b05e1c0d:2",
       "dup:69339235:2",
+      "dup:1f9f05ea:2",
     ],
   },
   "ignoreUnresolvedImports": ["**/_generated/**", "./_generated/dataModel.js"],
