@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+
 import type {
   GmailInboxState,
   NativeGmailMailbox,
@@ -781,10 +783,8 @@ describe('the latest saved Microsoft Sent message to an address', () => {
       found(me, sentOn(2)),
     );
     const state = inbox.getSnapshot();
-    const row =
-      state.kind === 'ready'
-        ? state.views?.find(({ label }) => label === 'SENT')?.messages[0]
-        : undefined;
+    assert.ok(state.kind === 'ready');
+    const row = state.views?.find(({ label }) => label === 'SENT')?.messages[0];
     sentItems.fail();
     await inbox.organize(row!, gmailAction.archive);
     expect(graph.folderOf(moved)).toBe('archive');

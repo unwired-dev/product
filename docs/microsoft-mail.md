@@ -149,17 +149,19 @@ folder shows the row until its own next read replaces or drops it; a moved messa
 went. A move Graph confirms is recorded in its destination folder's history, as a draft when
 its source folder's history last read one or it left Sent Items addressed to nobody, so an older removal there no longer hides it; a confirmed
 flag change, such as Mark as Read, leaves the folder's history as its last read found it. The move
-is also recorded as a removal in the history of each folder the message left, and an action that
-finds the message gone records its removal in each folder it was in, so it no longer counts there
-before that folder reads again ([#3568](https://github.com/unwired-dev/product/issues/3568)).
+is also recorded as a removal in the history of the folder its saved row was in, and an action
+that finds the message gone records its removal in every folder's history, so it no longer counts
+there before that folder reads again. A folder that still holds the message from before a move made
+elsewhere keeps it until its own next read ([#3568](https://github.com/unwired-dev/product/issues/3568)).
 
 These cases are left as they are ([#3568](https://github.com/unwired-dev/product/issues/3568)):
 
 - **A draft saved before `isDraft` was asked.** When its folder's history holds the draft mark only
-  in its segments, a confirmed move records the draft unmarked, and a new pass of the folder's
-  history does not hide the cached row until it lists the message again. Either ends when Graph
-  lists the message again, with the mark. Only rows saved before #3556 have no mark, so this
-  passes with them.
+  in its segments, a confirmed move records the draft unmarked where it went and its removal where
+  it was, so the draft counts until it is read again, and a new pass of the folder's
+  history does not hide the cached row until it lists the message again. Either ends when a read
+  that asks `isDraft` lists the message again. Only rows saved before #3556, or read from a page
+  link issued before it, have no mark, so this passes with them.
 - **Two stores sharing one saved mailbox.** A move one store settles changes the folder histories,
   so a historical metadata page the other store holds then is not saved and waits for the next
   synchronization, as Gmail's does through its history. Nothing is lost; the page is read again.

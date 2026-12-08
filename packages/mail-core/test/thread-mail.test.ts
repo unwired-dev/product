@@ -486,7 +486,7 @@ describe('the saved Microsoft mail of some Threads', () => {
     expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([]);
   });
 
-  it('counts no message an action found Graph no longer has', async () => {
+  it('counts no message an action found Graph no longer has, in any folder', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();
     const pinned = graph.deliver({
@@ -501,14 +501,18 @@ describe('the saved Microsoft mail of some Threads', () => {
     const inbox = await synchronized(
       createInbox(archive.native, 'microsoft-graph'),
     );
-    await inbox.openView('ARCHIVE');
-    graph.purge(pinned);
+    // Moved in Outlook; Archive's history misses the move, so it still holds the message.
+    graph.move(pinned, 'inbox');
     archive.refuse();
-    await inbox.organize(
-      rowOf(inbox.getSnapshot(), 'ARCHIVE', pinned)!,
-      gmailAction.read,
-    );
-    expect(viewOf(inbox.getSnapshot(), 'ARCHIVE')).toStrictEqual([]);
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(inboxIds(inbox.getSnapshot())).toStrictEqual([pinned]);
+    });
+    graph.purge(pinned);
+    const state = inbox.getSnapshot();
+    assert.ok(state.kind === 'ready');
+    await inbox.organize(state.messages[0]!, gmailAction.read);
+    expect(inboxIds(inbox.getSnapshot())).toStrictEqual([]);
     expect(ids(await inbox.savedThreadMail(['pinned']))).toStrictEqual([]);
   });
 

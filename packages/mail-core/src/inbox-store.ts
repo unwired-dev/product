@@ -726,9 +726,8 @@ const withRefills = (
   };
 };
 
-// Microsoft's folder histories once Graph confirmed `message` in `labels`, none when it is gone: a
-// folder it left records its removal, so it no longer counts there before that folder reads again.
-// A folder it moved into records it, so an older removal there no longer hides it, as a draft when
+// Microsoft's folder histories once Graph confirmed `message` in `labels`: the folder it left records
+// its removal, so it no longer counts there before that folder reads again. A folder it moved into records it, so an older removal there no longer hides it, as a draft when
 // its folder's history last read one or it is a Sent row addressed to nobody: a row saved before
 // Graph was asked `isDraft` has no mark, and leaving Sent Items drops its recipients.
 const confirmedIn = (
@@ -897,11 +896,16 @@ const settleObserved = (
         ...(document.graphHistory === undefined
           ? {}
           : {
-              graphHistory: confirmedIn(
-                document.graphHistory,
-                head.message,
-                [],
-              ),
+              // Graph has the message in no folder, so every folder's history records it gone.
+              graphHistory: {
+                ...document.graphHistory,
+                folders: document.graphHistory.folders.map((entry) => ({
+                  ...entry,
+                  history: recorded(entry.history, [
+                    [head.message.id, undefined],
+                  ]),
+                })),
+              },
             }),
       })
     : settled(document, labels);
