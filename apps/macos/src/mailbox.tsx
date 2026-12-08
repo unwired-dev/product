@@ -28,6 +28,7 @@ import {
 } from 'react';
 import { AppState } from 'react-native';
 
+import type { MailTemplates } from './mail-templates-context.ts';
 import type {
   InboxMailbox,
   InboxStore,
@@ -35,6 +36,7 @@ import type {
 } from './private-storage.ts';
 
 import { useLocalization } from './localization.ts';
+import { MailTemplatesContext } from './mail-templates-context.ts';
 import { MailboxesContext, useAllMailboxes } from './mailbox-list.ts';
 import { mailboxes as defaultMailboxes } from './private-storage.ts';
 import { AccountContext } from './registration-gate.tsx';
@@ -49,11 +51,9 @@ import {
   sendReminders as defaultSendReminders,
 } from './registration.ts';
 
-export type MailTemplates = typeof defaultMailTemplates;
 export type SendReminders = typeof defaultSendReminders;
 
 const DraftsContext = createContext<Drafts>(defaultDrafts);
-const MailTemplatesContext = createContext(defaultMailTemplates);
 const SendRemindersContext = createContext(defaultSendReminders);
 // fallow-ignore-next-line code-duplication -- iPhone and iPad keep the same contexts and leave guard: the apps share no UI package.
 const OutboxContext = createContext<Outbox>(defaultOutbox);
@@ -204,10 +204,6 @@ export function InboxProvider({
       </DraftsContext>
     </MailboxesContext>
   );
-}
-
-export function useMailTemplates() {
-  return use(MailTemplatesContext);
 }
 
 export function useSendReminders() {

@@ -576,7 +576,9 @@ variables people add themselves and a name in doubled braces, such as
 Each Mail Profile's templates are stored on this device
 ([#2035](https://github.com/unwired-dev/product/issues/2035)): `save` adds a
 template to a Profile or replaces its template with the same id in place, `remove`
-removes one, and `templates` lists only that Profile's. Saving needs no network or
+removes one, and `templates` lists only that Profile's. Given the version an edit
+started from, `save` replaces only a stored template still holding that name,
+subject and body, so the edit never overwrites, or brings back, a newer version. Saving needs no network or
 Product Sign-In. A template the rules above refuse is never stored, and a template
 another Profile owns is never replaced or removed. Each call acts for the Product
 Account signed in when it was made. A write storage refuses, as while locked,
@@ -635,8 +637,28 @@ templates when it opens and after it saves one. As on Mac, a read that fails kee
 the Profile's last list; when there is none, the menu says Templates unavailable
 in the system menu's section title, on iPad in place of its Insert Template title
 and on iPhone at the top of the Insert Template… submenu, and Try Again reads them again
-([#3474](https://github.com/unwired-dev/product/issues/3474)). Manage Templates… and the Settings
-pane follow in later #850 slices.
+([#3474](https://github.com/unwired-dev/product/issues/3474)). Manage Templates… follows in
+a later #850 slice.
+
+On Mac, Settings › Templates, after Signatures, edits the templates
+([#3739](https://github.com/unwired-dev/product/issues/3739), a slice of
+[#1714](https://github.com/unwired-dev/product/issues/1714)). It shows one group
+per Mail Profile, titled Templates while there is only the Primary Profile, and
+opens the first template. The editor changes the subject and the formatted body;
+Insert Variable writes First Name, Full Name, My Name, Profile Email or Today’s
+Date at the body's caret or over its selection, and Add Link links the selection.
+Save Template stores the changes. New Template, in each Profile's group, asks for a
+name in a sheet and opens an empty template of that Profile once it is stored.
+Choosing another template, New Template, another Settings page or closing Settings
+with unsaved changes asks whether to save them; Cancel stays. The pane reads the
+templates again after `synchronize` when it opens and when the app becomes active.
+Another device's version replaces an unchanged template; with changes, the editor
+keeps them and Save Template stores them only over the version they were made
+from, so a first save after another device changed or removed the template is
+refused and says so, and the next one stores them. A Profile whose templates
+cannot be read says Templates unavailable with Try Again, never No templates, and
+signing in to another Product Account discards the editor. The frame's "Used N
+times" detail is not shown: templates do not count their uses.
 
 The [Tiptap evaluation editor](draft-editor-evaluation.md) is an opt-in test build
 of the body editor for comparison with this composer; it does not change it.

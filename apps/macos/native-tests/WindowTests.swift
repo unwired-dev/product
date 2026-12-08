@@ -1210,6 +1210,87 @@ final class WindowTests: XCTestCase {
         .waitForExistence(timeout: 60))
   }
 
+  // #3739: Settings › Templates starts three templates by name, writes the M1 frame's Pilot
+  // follow-up with a variable from Insert Variable, saves it and asks before leaving a change.
+  // The captures are named after the #1714 frames.
+  func testTemplateSettings() throws {
+    try templateSettings(appearance: "Light")
+  }
+
+  func testTemplateSettingsDark() throws {
+    try templateSettings(appearance: "Dark")
+  }
+
+  private func templateSettings(appearance: String) throws {
+    continueAfterFailure = false
+    executionTimeAllowance = 600
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    performanceSignIn(app.windows["Inbox 1"])
+    app.typeKey(",", modifierFlags: .command)
+    let settings = app.windows["settings-window"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 15))
+    func attach(_ name: String, _ screenshot: XCUIScreenshot? = nil) {
+      let attachment = XCTAttachment(screenshot: screenshot ?? settings.screenshot())
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    settings.buttons["Templates"].click()
+    XCTAssertTrue(text("No templates", in: settings).waitForExistence(timeout: 15))
+    attach("No templates")
+    let sheet = settings.sheets.firstMatch
+    for name in ["Lease follow-up", "Pilot follow-up", "Out of office"] {
+      settings.buttons["New Template"].firstMatch.click()
+      XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+      if name == "Lease follow-up" { attach("New Template") }
+      sheet.textFields.firstMatch.typeText(name)
+      sheet.buttons["Save Template"].click()
+      XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
+      XCTAssertTrue(text("Edit “\(name)”", in: settings).waitForExistence(timeout: 15))
+    }
+    settings.buttons["Pilot follow-up"].click()
+    XCTAssertTrue(text("Edit “Pilot follow-up”", in: settings).waitForExistence(timeout: 15))
+    let subject = settings.textFields["Subject"]
+    subject.click()
+    subject.typeText("Next steps for the Northwind pilot")
+    // A multiline text input's label is on its wrapper, around an unlabelled text view.
+    let body = settings.otherElements["Body of Pilot follow-up"].textViews.firstMatch
+    body.click()
+    body.typeText(
+      "Hi {First Name},\nThanks for your time. We can start the Northwind pilot on {Start date}"
+        + " with 20 seats.\nBest, ")
+    let insert = settings.menuButtons["Insert Variable"]
+    insert.click()
+    let myName = app.menuItems["My Name"]
+    XCTAssertTrue(myName.waitForExistence(timeout: 5))
+    attach("M1 Insert Variable", XCUIScreen.main.screenshot())
+    myName.click()
+    waitUntil { (body.value as? String)?.hasSuffix("Best, {My Name}") == true }
+    // Leaving for another page asks first; Cancel stays with the change, then Save Template stores it.
+    settings.buttons["Signatures"].click()
+    XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+    XCTAssertTrue(sheet.buttons["Don’t Save"].exists)
+    attach("Save changes question")
+    sheet.buttons["Cancel"].click()
+    XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
+    settings.buttons["Save Template"].click()
+    settings.buttons["Lease follow-up"].click()
+    XCTAssertTrue(text("Edit “Lease follow-up”", in: settings).waitForExistence(timeout: 15))
+    XCTAssertFalse(sheet.exists)
+    settings.buttons["Pilot follow-up"].click()
+    XCTAssertTrue(text("Edit “Pilot follow-up”", in: settings).waitForExistence(timeout: 15))
+    XCTAssertEqual(subject.value as? String, "Next steps for the Northwind pilot")
+    attach("M1 Templates")
+  }
+
   // #3366: a New Message starts with its From identity's signature, which From changes swap,
   // remove or, once edited, offer to replace. The captures are named after the #850 frames.
   func testComposerSignature() throws {
@@ -7024,9 +7105,8 @@ final class WindowTests: XCTestCase {
     }
   }
 
-  // Signs in with Apple and connects the synthetic Microsoft mailbox, confirms the Recovery Key,
-  // which opens the Inbox, then adds the synthetic Gmail mailbox in Settings.
-  private func performanceSetup(_ app: XCUIApplication, window: XCUIElement) {
+  // Signs in with Apple and connects the Microsoft mailbox, casey@example.invalid.
+  private func performanceSignIn(_ window: XCUIElement) {
     XCTAssertTrue(window.buttons["Continue"].waitForExistence(timeout: 30))
     window.buttons["Continue"].click()
     XCTAssertTrue(window.buttons["Sign in with Apple"].waitForExistence(timeout: 20))
@@ -7041,6 +7121,12 @@ final class WindowTests: XCTestCase {
     entry.typeText(String(presented.suffix(4)))
     window.buttons["Confirm Recovery Key"].click()
     XCTAssertTrue(window.buttons["Inbox. In casey@example.invalid"].waitForExistence(timeout: 15))
+  }
+
+  // Signs in with Apple and connects the synthetic Microsoft mailbox, confirms the Recovery Key,
+  // which opens the Inbox, then adds the synthetic Gmail mailbox in Settings.
+  private func performanceSetup(_ app: XCUIApplication, window: XCUIElement) {
+    performanceSignIn(window)
     app.typeKey(",", modifierFlags: .command)
     let settings = app.windows["settings-window"]
     XCTAssertTrue(settings.waitForExistence(timeout: 15))

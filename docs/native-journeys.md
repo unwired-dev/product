@@ -1200,6 +1200,28 @@ the editor, which shrinks back to that height. The captures "S1 Signature insert
 appearance, after the #850 frames. The unreadable signature (S5) has no mock
 session, so Jest covers it.
 
+## Mac template settings journey
+
+The `testTemplateSettings` journey and its `Dark` variant use the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey), without its Gmail mailbox
+([#3739](https://github.com/unwired-dev/product/issues/3739)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testTemplateSettings
+```
+
+Settings › Templates first says No templates. New Template names Lease follow-up,
+Pilot follow-up and Out of office in its sheet, and each opens once stored. The
+journey writes the Pilot follow-up of the #1714 M1 frame into its subject and body
+and ends the body with My Name from Insert Variable. Choosing Signatures then asks
+whether to save the changes, and Cancel stays. After Save Template, choosing another
+template leaves without asking, and the Pilot follow-up opens again with its saved
+subject. The captures "No templates", "New Template", "M1 Insert Variable", "Save
+changes question" and "M1 Templates" are named with the appearance.
+
 ## Mac Draft editor page journey
 
 In the `registration-draft-editor` `Testing` build, `testIndependentWindowsCloseReopenAndQuit`

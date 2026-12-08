@@ -1,0 +1,548 @@
+import type {
+  MailTemplate,
+  StoredMailTemplate,
+} from '@private-email/mail-core/mail-templates';
+import type { MailProfile } from '@private-email/mail-core/registration';
+import type {
+  SemanticDocument,
+  Selection,
+} from '@private-email/mail-core/semantic-document';
+
+import {
+  randomId,
+  sameContent,
+  templateVariables,
+} from '@private-email/mail-core/mail-templates';
+import { profileName } from '@private-email/mail-core/profile-windows';
+import { defaultProfile } from '@private-email/mail-core/registration';
+import {
+  applyText,
+  displayOf,
+  editableLinkAt,
+  emptyDocument,
+  replaceSelection,
+  setLink,
+} from '@private-email/mail-core/semantic-document';
+import { radius, spacing } from '@private-email/mail-core/theme';
+import {
+  use,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import { AppState, StyleSheet, Text, TextInput, View } from 'react-native';
+
+import { useCloseGuard } from './command-palette.tsx';
+import { DisplayLines, LinkEditor, PopUp } from './composer-controls.tsx';
+import { askForText, askInSheet, Button, SFSymbol } from './design.tsx';
+import { useLocalization } from './localization.ts';
+import { useMailTemplates } from './mail-templates-context.ts';
+import {
+  SettingsGroup,
+  SettingsLeave,
+  SettingsRow,
+  SettingsRowButton,
+} from './settings.tsx';
+import { textStyles, usePalette } from './theme.ts';
+
+const styles = StyleSheet.create({
+  editor: {
+    gap: 10,
+    padding: 14,
+    borderRadius: radius.card,
+    borderCurve: 'continuous',
+  },
+  subject: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.s,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderRadius: radius.control,
+    borderCurve: 'continuous',
+  },
+  subjectInput: { ...textStyles.body, flex: 1, padding: 0 },
+  body: {
+    ...textStyles.body,
+    minHeight: 90,
+    padding: spacing.m,
+    borderWidth: 1,
+    borderRadius: 8,
+    borderCurve: 'continuous',
+  },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: spacing.s },
+  spacer: { flex: 1 },
+});
+
+// While mounted, closing Settings or quitting first asks about the unsaved changes.
+function CloseGuard({ leave }: { readonly leave: () => Promise<boolean> }) {
+  useCloseGuard(leave);
+  return null;
+}
+
+// The open template's editor: its subject and formatted body, which Save Template stores. A
+// version another device stores shows here while there are no changes; with changes, Save Template
+// says it changed and stores them on the next try. Leaving with changes asks to save them.
+function TemplateEditor({
+  template,
+  latest,
+  onSaved,
+  onNew,
+  onGone,
+}: {
+  readonly template: StoredMailTemplate;
+  // The stored version as last read, or null once another device removed it.
+  readonly latest: StoredMailTemplate | null;
+  readonly onSaved: () => void;
+  readonly onNew: () => void;
+  // Closes the editor once another device removed its unchanged template.
+  readonly onGone: () => void;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  const store = useMailTemplates();
+  const leaveRef = use(SettingsLeave);
+  // The stored version the changes are made from; undefined after a refused save found it removed.
+  const [base, setBase] = useState<MailTemplate | undefined>(template);
+  const [subject, setSubject] = useState(template.subject);
+  const [body, setBody] = useState<SemanticDocument>(template.body);
+  const [selection, setSelection] = useState<Selection>({ start: 0, end: 0 });
+  const [placed, setPlaced] = useState<Selection>();
+  const [saving, setSaving] = useState(false);
+  // The latest body and selection, ahead of rendering; opening a menu takes the body's focus.
+  const bodyNow = useRef(body);
+  const selectionNow = useRef(selection);
+  const anchor = useRef<View>(null);
+  const question = useRef<{ readonly retire: () => void }>(undefined);
+  const mounted = useRef(true);
+  useLayoutEffect(
+    () => () => {
+      mounted.current = false;
+      question.current?.retire();
+    },
+    [],
+  );
+  const show = (next: SemanticDocument, at?: Selection) => {
+    bodyNow.current = next;
+    setBody(next);
+    if (at !== undefined) {
+      selectionNow.current = at;
+      setSelection(at);
+      setPlaced(at);
+    }
+  };
+  useLayoutEffect(() => {
+    bodyNow.current = body;
+  });
+  const edited =
+    base === undefined || !sameContent(base, { ...template, subject, body });
+  const name = latest?.name ?? template.name;
+  // Another device's version shows while there are no changes, and its removal closes the editor.
+  const [read, setRead] = useState(latest);
+  if (read !== latest) {
+    setRead(latest);
+    if (
+      !edited &&
+      base !== undefined &&
+      latest !== null &&
+      !sameContent(latest, base)
+    ) {
+      setBase(latest);
+      setSubject(latest.subject);
+      setBody(latest.body);
+    }
+  }
+  const gone = !edited && latest === null;
+  useEffect(() => {
+    if (gone) {
+      onGone();
+    }
+  }, [gone, onGone]);
+  const notSaved = (detail: string) => {
+    question.current = askInSheet(anchor.current, {
+      title: t('drafts.templates.notSaved'),
+      detail,
+      buttons: [t('common.ok')],
+    });
+  };
+  const save = async () => {
+    const next = { id: template.id, name, subject, body: bodyNow.current };
+    setSaving(true);
+    const saved = await store
+      .save(template.profile, next, base)
+      .catch(() => false);
+    if (!mounted.current) {
+      return false;
+    }
+    setSaving(false);
+    if (saved) {
+      setBase(next);
+      onSaved();
+      return true;
+    }
+    // Why it was refused: another device's change keeps these changes, which the next try stores.
+    const list = await store.templates(template.profile).catch(() => undefined);
+    if (!mounted.current) {
+      return false;
+    }
+    const current = list?.find(({ id }) => id === template.id);
+    if (list !== undefined && base !== undefined && current === undefined) {
+      setBase(undefined);
+      notSaved(t('templates.removedElsewhere'));
+    } else if (
+      current !== undefined &&
+      !sameContent(current, base ?? current)
+    ) {
+      setBase(current);
+      notSaved(t('templates.changedElsewhere'));
+    } else {
+      notSaved(t('templates.notSavedDetail'));
+    }
+    return false;
+  };
+  // Resolves whether to leave: at once without changes, otherwise as the person answers.
+  const leave = async () => {
+    if (!edited) {
+      return true;
+    }
+    question.current?.retire();
+    const asking = askInSheet(anchor.current, {
+      title: t('templates.saveQuestion', { name }),
+      detail: t('templates.saveQuestionDetail'),
+      buttons: [
+        t('drafts.saveAction'),
+        t('drafts.dontSave'),
+        t('common.cancel'),
+      ],
+    });
+    question.current = asking;
+    const choice = await asking.answer;
+    if (!mounted.current) {
+      return false;
+    }
+    return choice === 0 ? save() : choice === 1;
+  };
+  useLayoutEffect(() => {
+    leaveRef.current = leave;
+    return () => {
+      leaveRef.current = undefined;
+    };
+  });
+  return (
+    <>
+      <SettingsGroup title={t('templates.edit', { name })} />
+      <View
+        ref={anchor}
+        collapsable={false}
+        style={[styles.editor, { backgroundColor: colors.fillQuiet }]}>
+        {edited ? <CloseGuard leave={leave} /> : null}
+        <Text style={[textStyles.subheadline, { color: colors.textSecondary }]}>
+          {t('templates.hint')}
+        </Text>
+        <View
+          style={[
+            styles.subject,
+            {
+              backgroundColor: colors.surfaceContent,
+              borderColor: colors.separator,
+            },
+          ]}>
+          <Text style={[textStyles.body, { color: colors.textSecondary }]}>
+            {t('templates.subject')}
+          </Text>
+          <TextInput
+            accessibilityLabel={t('templates.subject')}
+            onChangeText={setSubject}
+            style={[styles.subjectInput, { color: colors.textPrimary }]}
+            value={subject}
+          />
+        </View>
+        <TextInput
+          accessibilityLabel={t('templates.body', { name })}
+          multiline
+          onChangeText={(text) => {
+            const result = applyText(bodyNow.current, text, {
+              selection: selectionNow.current,
+            });
+            show(result.document, result.selection);
+          }}
+          onSelectionChange={({ nativeEvent }) => {
+            selectionNow.current = nativeEvent.selection;
+            setSelection(nativeEvent.selection);
+            setPlaced(undefined);
+          }}
+          scrollEnabled={false}
+          selection={placed}
+          style={[
+            styles.body,
+            {
+              backgroundColor: colors.surfaceContent,
+              borderColor: colors.separator,
+              color: colors.textPrimary,
+            },
+          ]}>
+          <DisplayLines
+            lines={displayOf(body).lines}
+            linkColor={colors.accentInk}
+          />
+        </TextInput>
+        <View style={styles.actions}>
+          <Button
+            label={t('templates.new')}
+            onPress={onNew}
+          />
+          <LinkEditor
+            title={t('templates.addLink')}
+            disabled={false}
+            link={editableLinkAt(body, selection)}
+            source={body}
+            onChange={(link, text, href) => {
+              const result = setLink(body, link, { text, href });
+              show(result.document, result.selection);
+            }}
+          />
+          <PopUp
+            label={t('templates.insertVariable')}
+            accessibilityLabel={t('templates.insertVariable')}
+            pullsDown
+            items={templateVariables.map((variable) => ({
+              key: variable,
+              title: variable,
+              run: () => {
+                const result = replaceSelection(
+                  bodyNow.current,
+                  selectionNow.current,
+                  `{${variable}}`,
+                );
+                show(result.document, result.selection);
+              },
+            }))}
+          />
+          <View style={styles.spacer} />
+          <Button
+            fill="accent"
+            disabled={saving}
+            label={t('drafts.templates.save')}
+            onPress={() => {
+              void save();
+            }}
+          />
+        </View>
+      </View>
+    </>
+  );
+}
+
+// Settings › Templates: each Mail Profile's templates, in a group of its own when there are
+// several, then the chosen template's editor, the first one until another is chosen. They are read
+// on opening, after each change, and after each synchronize on opening and returning to the app.
+export function TemplateSettings({
+  profiles,
+}: {
+  readonly profiles: readonly MailProfile[];
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  const store = useMailTemplates();
+  const leaveRef = use(SettingsLeave);
+  const owners = [defaultProfile, ...profiles.map(({ id }) => id)];
+  const ownersKey = owners.join('\n');
+  // Each Profile's last list read; undefined when its reads have all failed.
+  const [lists, setLists] = useState<
+    ReadonlyMap<string, readonly StoredMailTemplate[] | undefined>
+  >(new Map());
+  // The open template as it was opened, so an edit outlives another device removing it.
+  const [opened, setOpened] = useState<StoredMailTemplate>();
+  const anchor = useRef<View>(null);
+  const question = useRef<{ readonly retire: () => void }>(undefined);
+  // Only the latest read shows, and none once unmounted.
+  const reads = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      reads.current += 1;
+      question.current?.retire();
+    },
+    [],
+  );
+  const read = useCallback(async () => {
+    reads.current += 1;
+    const at = reads.current;
+    const results = await Promise.all(
+      ownersKey
+        .split('\n')
+        .map(
+          async (owner) =>
+            [
+              owner,
+              await store.templates(owner).catch(() => undefined),
+            ] as const,
+        ),
+    );
+    if (at === reads.current) {
+      // A failed read keeps the Profile's last list.
+      setLists(
+        (last) =>
+          new Map(
+            results.map(([owner, list]) => [owner, list ?? last.get(owner)]),
+          ),
+      );
+    }
+  }, [ownersKey, store]);
+  useEffect(() => {
+    void read();
+    const synchronized = async () => {
+      await store.synchronize();
+      await read();
+    };
+    void synchronized();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void synchronized();
+      }
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, [read, store]);
+  // Until one is chosen, the first template opens.
+  const first = owners.flatMap((profile) => lists.get(profile) ?? []).at(0);
+  if (opened === undefined && first !== undefined) {
+    setOpened(first);
+  }
+  const latest =
+    opened === undefined
+      ? undefined
+      : (lists.get(opened.profile)?.find(({ id }) => id === opened.id) ?? null);
+  const open = async (template: StoredMailTemplate) => {
+    if ((await leaveRef.current?.()) ?? true) {
+      setOpened(template);
+    }
+  };
+  const notSaved = (detail: string) => {
+    question.current = askInSheet(anchor.current, {
+      title: t('drafts.templates.notSaved'),
+      detail,
+      buttons: [t('common.ok')],
+    });
+  };
+  // Names a new empty template of `profile`, as New Template from This Message… does, and opens it.
+  const create = async (profile: string) => {
+    if (!((await leaveRef.current?.()) ?? true)) {
+      return;
+    }
+    question.current?.retire();
+    const naming = askForText(anchor.current, {
+      title: t('drafts.templates.nameTitle'),
+      detail: t('templates.newDetail'),
+      buttons: [t('drafts.templates.save'), t('common.cancel')],
+      field: t('drafts.templates.name'),
+    });
+    question.current = naming;
+    const choice = await naming.answer;
+    if (choice?.index !== 0 || anchor.current === null) {
+      return;
+    }
+    const name = choice.text.trim();
+    if (name === '') {
+      notSaved(t('drafts.templates.needsName'));
+      return;
+    }
+    const template = { id: randomId(), name, subject: '', body: emptyDocument };
+    const saved = await store.save(profile, template).catch(() => false);
+    if (anchor.current === null) {
+      return;
+    }
+    if (!saved) {
+      notSaved(t('templates.newNotSaved'));
+      return;
+    }
+    await read();
+    setOpened({ ...template, profile });
+  };
+  // A Profile's templates; until its first read, nothing, and when no read succeeded, Try Again.
+  const rows = (profile: string) => {
+    const list = lists.get(profile);
+    if (!lists.has(profile)) {
+      return null;
+    }
+    if (list === undefined) {
+      return (
+        <SettingsRow title={t('drafts.templates.unavailable')}>
+          <Button
+            label={t('drafts.templates.tryAgain')}
+            onPress={() => {
+              void read();
+            }}
+          />
+        </SettingsRow>
+      );
+    }
+    if (list.length === 0) {
+      return (
+        <SettingsRow title={t('templates.none')}>
+          <Button
+            label={t('templates.new')}
+            onPress={() => {
+              void create(profile);
+            }}
+          />
+        </SettingsRow>
+      );
+    }
+    return list.map((template) => (
+      <SettingsRowButton
+        key={template.id}
+        accessibilityLabel={template.name}
+        accessibilityRole="button"
+        accessibilityState={{
+          selected: opened?.profile === profile && opened.id === template.id,
+        }}
+        onPress={() => {
+          void open(template);
+        }}>
+        <SettingsRow title={template.name}>
+          <SFSymbol
+            name="chevron.right"
+            size={10}
+            color={colors.textSecondary}
+          />
+        </SettingsRow>
+      </SettingsRowButton>
+    ));
+  };
+  return (
+    <>
+      {owners.map((profile, index) => (
+        <SettingsGroup
+          key={profile}
+          ref={index === 0 ? anchor : null}
+          title={
+            owners.length === 1
+              ? t('settings.destinations.templates')
+              : profileName(t, profile, profiles)
+          }>
+          {rows(profile)}
+        </SettingsGroup>
+      ))}
+      {opened === undefined || latest === undefined ? null : (
+        <TemplateEditor
+          key={`${opened.profile}\n${opened.id}`}
+          template={opened}
+          latest={latest}
+          onSaved={() => {
+            void read();
+          }}
+          onNew={() => {
+            void create(opened.profile);
+          }}
+          onGone={() => {
+            setOpened(undefined);
+          }}
+        />
+      )}
+    </>
+  );
+}

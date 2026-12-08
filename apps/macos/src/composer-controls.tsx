@@ -696,12 +696,15 @@ export function TemplatesMenu({
 // The format bar's Link control and the Link Editor popover it opens below itself for the link
 // at the caret, or to add one to selected unlinked text. It is unavailable otherwise.
 export function LinkEditor({
+  title,
   link,
   source,
   disabled,
   onChange,
   onShown,
 }: {
+  // A push button's text in place of the toolbar's Link symbol, as in Settings › Templates.
+  readonly title?: string;
   readonly link: Link | undefined;
   // The document the link's offsets index. The popover closes when another replaces it, as when
   // another device stores a signature, since they would apply to other characters.
@@ -780,6 +783,18 @@ export function LinkEditor({
     );
   };
   const invalid = checked && destination.trim() !== '' && href === undefined;
+  const open = () => {
+    if (link !== undefined) {
+      setEditing(link);
+      setText(link.text);
+      setDestination(link.href);
+      setChecked(false);
+      returning.current = false;
+      setOpenedOn(source);
+      setShown(true);
+      onShown?.(true);
+    }
+  };
   // VoiceOver hears the reason when it appears, since macOS ignores live regions.
   useOutcomeAnnouncement(
     shown && invalid ? t('drafts.link.invalid') : undefined,
@@ -795,23 +810,20 @@ export function LinkEditor({
   });
   return (
     <View>
-      <ToolbarButton
-        disabled={disabled || link === undefined}
-        icon="link"
-        label={t(link?.href === '' ? 'drafts.link.add' : 'drafts.link.edit')}
-        onPress={() => {
-          if (link !== undefined) {
-            setEditing(link);
-            setText(link.text);
-            setDestination(link.href);
-            setChecked(false);
-            returning.current = false;
-            setOpenedOn(source);
-            setShown(true);
-            onShown?.(true);
-          }
-        }}
-      />
+      {title === undefined ? (
+        <ToolbarButton
+          disabled={disabled || link === undefined}
+          icon="link"
+          label={t(link?.href === '' ? 'drafts.link.add' : 'drafts.link.edit')}
+          onPress={open}
+        />
+      ) : (
+        <Button
+          disabled={disabled || link === undefined}
+          label={title}
+          onPress={open}
+        />
+      )}
       <Popover
         below
         title={adding ? t('drafts.link.add') : t('drafts.link.edit')}
