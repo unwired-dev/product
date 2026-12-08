@@ -2902,6 +2902,100 @@ describe('mac windows over a connected Gmail mailbox', () => {
     }
   });
 
+  it('archives, deletes and pins the selection with E, Delete and Shift-L while selecting (#3746)', async () => {
+    expect.hasAssertions();
+    const host: TurboModule &
+      Readonly<{
+        addListener: () => void;
+        removeListeners: () => void;
+        setWindowProfile: () => void;
+        setMessagePrintable: () => void;
+        setInboxSelecting: () => void;
+      }> = {
+      addListener: () => undefined,
+      removeListeners: () => undefined,
+      setWindowProfile: () => undefined,
+      setMessagePrintable: () => undefined,
+      setInboxSelecting: () => undefined,
+    };
+    const module = commandModule(host);
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({ subject: 'Lunch on Friday', unread: false });
+    gmail.deliver({ subject: 'Trip plans', unread: false });
+    gmail.deliver({ subject: 'Invoice 42', unread: false });
+    const { registration } = await connectedRegistration();
+    const { pins } = pinStorage(registration);
+    showMailboxes(singleMailbox(createInboxStore(gmail.native), alex));
+    const app = await render(
+      <PinsContext value={pins}>
+        <Windows
+          first
+          second={false}
+        />
+      </PinsContext>,
+    );
+    const choose = async (action: string) => {
+      await act(async () => {
+        DeviceEventEmitter.emit('organize', {
+          window: 'inbox-window-first',
+          direction: action,
+        });
+        await Promise.resolve();
+      });
+    };
+    const select = async (subjects: readonly RegExp[]) => {
+      await fireEvent.press(app.getByRole('button', { name: 'Select' }));
+      for (const subject of subjects) {
+        await fireEvent.press(app.getByRole('button', { name: subject }), {
+          nativeEvent: {},
+        });
+      }
+    };
+    try {
+      await app.findByRole('button', { name: /Invoice 42/u });
+      // Selecting with nothing selected, the keys change nothing.
+      await fireEvent.press(app.getByRole('button', { name: 'Select' }));
+      for (const action of ['archive', 'trash', 'pin']) {
+        await choose(action);
+      }
+      await fireEvent.press(app.getByRole('button', { name: 'Done' }));
+      const untouched = { modifies: gmail.modifies.length };
+      // Shift-L pins both selected Threads and ends selecting, as the pane's Pin does.
+      await select([/Lunch on Friday/u, /Trip plans/u]);
+      await choose('pin');
+      await app.findByRole('button', { name: 'Select' });
+      const pinned = await pins.pins([alex]);
+      // E archives the selection, and Delete deletes it, each with its one toast.
+      await select([/Lunch on Friday/u, /Trip plans/u]);
+      await choose('archive');
+      await expect(
+        app.findByText('Archived 2 Messages'),
+      ).resolves.toBeVisible();
+      await select([/Invoice 42/u]);
+      await choose('trash');
+      await expect(
+        app.findByText('Moved 1 Message to Trash'),
+      ).resolves.toBeVisible();
+      expect({
+        untouched,
+        pinned: pinned.length,
+        modified: gmail.modifies.map(({ add, remove }) => [add, remove]),
+      }).toStrictEqual({
+        untouched: { modifies: 0 },
+        pinned: 2,
+        modified: [
+          [[], ['INBOX']],
+          [[], ['INBOX']],
+          [['TRASH'], ['INBOX']],
+        ],
+      });
+    } finally {
+      await app.unmount();
+      module.mockRestore();
+      jest.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
+    }
+  });
+
   it('ends selecting when a tapped notification opens a message in the window (#3527)', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
