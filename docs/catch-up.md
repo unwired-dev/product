@@ -88,7 +88,9 @@ still opens the single-message reader; Catch Up bubbles will open the Thread vie
   `blockquote type="cite"` (Apple Mail, Thunderbird), everything from an
   "Original Message" marker, or the trailing run of `>` lines with the
   attribution line above it. Inline replies and Outlook HTML quotes stay
-  shown. A body that would be empty without its quote shows in full.
+  shown. A body that would be empty without its quote shows in full. A message
+  whose rich view fails keeps its quoted history collapsible in the plain-text
+  fallback, for Gmail, Microsoft and IMAP mail alike.
 
 Bodies initially load the opened message first, then the messages intersecting the viewport,
 then the rest in distance-from-viewport order. Scrolling reorders reads that are

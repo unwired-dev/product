@@ -142,6 +142,7 @@ import {
   inlineImageParts,
   partText,
   presentation,
+  readableOnly,
   receivedAttachments,
   recentWorkingSet,
   responseHeadersOf,
@@ -436,17 +437,6 @@ export type OutOfOfficeSave = SettingRead<
   | Readonly<{ kind: 'saved'; vacation: GmailVacation }>
   | Readonly<{ kind: 'saved'; automaticReplies: GraphAutomaticReplies }>
 >;
-
-// A presentation's plain-text fallback after its rich view failed, still collapsible.
-const readableOnly = ({
-  readable,
-  withoutQuotedHistory,
-}: MessagePresentation): MessagePresentation => ({
-  readable,
-  ...(withoutQuotedHistory === undefined
-    ? {}
-    : { withoutQuotedHistory: { readable: withoutQuotedHistory.readable } }),
-});
 
 const bodyFailure = (kind: SyncFailure['kind']): MessageBodyState => {
   let reason: Extract<MessageBodyState, { kind: 'unavailable' }>['reason'] =

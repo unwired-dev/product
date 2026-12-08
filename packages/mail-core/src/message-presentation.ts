@@ -30,6 +30,17 @@ export interface MessagePresentation {
   readonly withoutQuotedHistory?: MessagePresentation;
 }
 
+// A presentation's plain-text fallback after its rich view failed, still collapsible.
+export const readableOnly = ({
+  readable,
+  withoutQuotedHistory,
+}: MessagePresentation): MessagePresentation => ({
+  readable,
+  ...(withoutQuotedHistory === undefined
+    ? {}
+    : { withoutQuotedHistory: { readable: withoutQuotedHistory.readable } }),
+});
+
 // Decode the patched WebKit view's native measurement at the shared boundary.
 const decodeContentSize = Schema.decodeUnknownOption(
   Schema.Struct({

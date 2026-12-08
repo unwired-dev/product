@@ -1,11 +1,15 @@
+import assert from 'node:assert/strict';
+
 import type {
   GmailInbox,
   MessageBodyState,
   NativeGmailMailbox,
 } from '../src/inbox-store.ts';
 
+import { createImapInbox } from '../src/imap-inbox.ts';
 import { createBodyLoads, createInboxStore } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
+import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
 
 const bodyRequests = (gmail: ReturnType<typeof createSyntheticGmail>) =>
   gmail.requests.filter(({ query }) => query.get('format') === 'full');
@@ -326,6 +330,49 @@ describe('reading Gmail message bodies', () => {
     const withAlternative = ready(await read(inbox, alternative));
     inbox.discardRichMessage(alternative, withAlternative);
     expect(text(inbox.messageBody(alternative))).toBe('OK.');
+  });
+
+  it('keeps an IMAP reply collapsible after its rich view fails, as Gmail does', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.deliver('INBOX', {
+      subject: 'Plans',
+      raw: [
+        'From: Synthetic Sender <sender@example.invalid>',
+        'Subject: Plans',
+        'MIME-Version: 1.0',
+        'Content-Type: text/html; charset=utf-8',
+        '',
+        '<p>Sounds good.</p><blockquote type="cite"><p>Apple Mail quote</p></blockquote>',
+      ].join('\r\n'),
+    });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const state = inbox.getSnapshot();
+    assert.equal(state.kind, 'ready');
+    const id = state.messages[0]?.id ?? '';
+    const window = Symbol('window');
+    const close = inbox.retainMessage(id, window);
+    await inbox.readMessage(id);
+    const shown = (reader?: symbol) => {
+      const body = inbox.messageBody(id, reader);
+      assert.equal(body?.kind, 'ready');
+      return body.presentation;
+    };
+    const collapsed = (reader?: symbol) =>
+      shown(reader)
+        .withoutQuotedHistory?.readable.paragraphs.map((spans) =>
+          spans.map((span) => span.text).join(''),
+        )
+        .join('\n\n');
+    // Both the shared body and a window's own fall back to text that still collapses the quote.
+    for (const reader of [undefined, window]) {
+      expect(shown(reader).rich).toBeDefined();
+      inbox.discardRichMessage(id, shown(reader), reader);
+      expect(shown(reader).rich).toBeUndefined();
+      expect(collapsed(reader)).toBe('Sounds good.');
+    }
+    close();
   });
 
   it('reports bodies it cannot download and downloads them once Gmail allows it', async () => {

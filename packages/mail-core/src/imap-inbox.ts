@@ -132,6 +132,7 @@ import {
   inlineImageParts,
   partText,
   presentation,
+  readableOnly,
   receivedAttachments,
   recentWorkingSet,
   responseHeadersOf,
@@ -4342,7 +4343,7 @@ export function createImapInbox(
       if (shown?.kind === 'ready' && shown.presentation === failed) {
         const next = {
           ...shown,
-          presentation: { readable: failed.readable },
+          presentation: readableOnly(failed),
         };
         if (reader === undefined) {
           bodies.set(id, next);
