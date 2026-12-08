@@ -3627,17 +3627,19 @@ describe('composing Drafts', () => {
     // focus.
     const measured: Array<(...values: number[]) => void> = [];
     /* oxlint-disable typescript/no-unsafe-type-assertion -- Untyped Jest native method stubs. */
-    jest
-      .spyOn(ScrollView.prototype as never, 'getInnerViewRef')
-      .mockReturnValue({} as never);
-    jest.spyOn(View.prototype as never, 'measureLayout').mockImplementation(((
-      _relative: unknown,
-      success: (...values: number[]) => void,
-    ) => {
-      measured.push(success);
-    }) as never);
+    const spies = [
+      jest
+        .spyOn(ScrollView.prototype as never, 'getInnerViewRef')
+        .mockReturnValue({} as never),
+      jest.spyOn(View.prototype as never, 'measureLayout').mockImplementation(((
+        _relative: unknown,
+        success: (...values: number[]) => void,
+      ) => {
+        measured.push(success);
+      }) as never),
+      jest.spyOn(TextInput.prototype, 'isFocused').mockReturnValue(true),
+    ];
     /* oxlint-enable typescript/no-unsafe-type-assertion */
-    jest.spyOn(TextInput.prototype, 'isFocused').mockReturnValue(true);
     // Each field and its block measure 620pt down the content.
     const measure = () => {
       while (measured.length > 0) {
@@ -3660,7 +3662,8 @@ describe('composing Drafts', () => {
       await press('New Message');
       const to = await screen.findByLabelText('To');
       const content = scrollingContent(to);
-      await fireEvent(content, 'layout', {
+      ok(content.parent);
+      await fireEvent(content.parent, 'layout', {
         nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 300 } },
       });
       await fireEvent(content, 'contentSizeChange', 390, 1200);
@@ -3709,6 +3712,9 @@ describe('composing Drafts', () => {
       }
     } finally {
       outbox.dispose();
+      for (const spy of spies) {
+        spy.mockRestore();
+      }
     }
   });
 
