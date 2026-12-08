@@ -904,13 +904,21 @@ export function createInboxPreferences(
     },
     // Leaves `address` out of `profile`'s Recent Recipient Suggestions, as `setListDensity` chooses;
     // a Draft admitted here before it no longer suggests the address again.
-    hideSuggestion: (profile: string, address: string) => {
+    hideSuggestion: async (profile: string, address: string) => {
+      const account = signedIn();
       const lowercase = address.toLowerCase();
-      restoring = restoring.filter(
+      const superseded = restoring.filter(
         (restore) =>
-          restore.profile !== profile || restore.address !== lowercase,
+          restore.account === account &&
+          restore.profile === profile &&
+          restore.address === lowercase,
       );
-      return choose([profile], hiddenField(address), true);
+      restoring = restoring.filter((restore) => !superseded.includes(restore));
+      const stored = await choose([profile], hiddenField(address), true);
+      if (!stored) {
+        restoring = [...restoring, ...superseded];
+      }
+      return stored;
     },
     // Suggests again each of `addresses` that `profile` hid before a Draft to them was admitted to
     // the Outbox now, in one write that it then publishes; once a pass has pulled the Profile's
@@ -925,6 +933,10 @@ export function createInboxPreferences(
         return;
       }
       const at = Date.now();
+      // The hides shown at admission, read first after a relaunch.
+      if (shown.account !== account) {
+        await load();
+      }
       const fields =
         shown.account === account ? fieldsOf(shown.profiles, profile) : {};
       const due = Arr.dedupe(

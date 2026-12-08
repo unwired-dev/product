@@ -1242,6 +1242,46 @@ describe('synchronized Inbox preferences', () => {
     }
   });
 
+  it('suggests a hidden address again after a relaunch, another account or a failed hide', async () => {
+    expect.hasAssertions();
+    // A Draft admitted before anything read storage since a relaunch, the clock gone back since
+    // the hide.
+    const device = storage();
+    vi.setSystemTime(november8 + 5000);
+    await device.store.hideSuggestion('work', 'ana@example.invalid');
+    const relaunched = device.relaunch();
+    vi.setSystemTime(november8 + 4000);
+    await relaunched.restoreSuggestions('work', ['ana@example.invalid']);
+    expect(relaunched.hiddenSuggestions('work')).toStrictEqual(new Set());
+
+    // Offline, the phone admits a Draft to Lee before hearing that the Mac hid him. A hide in
+    // another account, and one storage refuses, leave that admission waiting.
+    const { server, mac, phone } = devices();
+    vi.setSystemTime(november8 + 3000);
+    await mac.store.hideSuggestion('work', 'lee@example.invalid');
+    await mac.store.synchronize();
+    server.setReachable(false);
+    vi.setSystemTime(november8 + 5000);
+    await phone.store.restoreSuggestions('work', ['lee@example.invalid']);
+    phone.state.account = 'account-2';
+    await phone.store.hideSuggestion('work', 'lee@example.invalid');
+    phone.state.account = 'account-1';
+    phone.state.locked = true;
+    const refused = await phone.store.hideSuggestion(
+      'work',
+      'lee@example.invalid',
+    );
+    phone.state.locked = false;
+    server.setReachable(true);
+    await phone.store.synchronize();
+    await mac.store.synchronize();
+    expect({
+      refused,
+      phone: phone.store.hiddenSuggestions('work'),
+      mac: mac.store.hiddenSuggestions('work'),
+    }).toStrictEqual({ refused: false, phone: new Set(), mac: new Set() });
+  });
+
   it('changes nothing for a record that does not open or names another Profile, and keeps it', async () => {
     expect.hasAssertions();
     const { server, mac, phone } = devices();
