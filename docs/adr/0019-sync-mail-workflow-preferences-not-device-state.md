@@ -52,12 +52,13 @@ preference records; the compose fields listed above join it as they ship.
 A hidden address returns once Send, Send Now or a typed notification reply admits
 a Draft to the Outbox with it in To, Cc or Bcc, on any device; an Undo Send does
 not hide it again. The device suggests those recipients again at once, also
-offline, by writing `false` over each hide it shows at that admission, stamped
-like any choice: with the admission time, or just after that hide when it is
-stamped at or after the admission. Once it has pulled the Profile's latest record it does the same,
-stamped with the admission time, for a hide another device made before the
-admission. A hide made since stands, on the sending device whatever its stamp,
-and ordinary sends write nothing. As for every preference, choices that two
+offline, by writing `false` over every hide it has stored before that admission,
+in storage's order rather than by clock, stamped with the admission time or just
+after that hide when the hide's stamp is later. Once it has pulled the Profile's
+latest record it does the same, stamped with the admission time, for a hide
+another device made before the admission. A hide made here since is stamped
+after each admission it follows, so it stands whatever the clock says, and
+ordinary sends write nothing. As for every preference, choices that two
 devices make before either hears of the other's go by their stamps. Recipients
 waiting for that pull are held in memory for the account that sent, so a
 relaunch before it forgets them. Contacts suggestions and the address book are

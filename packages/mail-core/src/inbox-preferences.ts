@@ -350,17 +350,10 @@ export function createInboxPreferences(
   // The Profiles the last pass asked Private Sync about for `account`, and those whose records it
   // could not read, once a pass merged what it pulled and no other device's write overtook it;
   // none since a pass failed or was overtaken.
-  // Recipients of Drafts admitted to the Outbox, by account, Profile, lowercase address, when, and
-  // the stamp of the hide shown here then, waiting for a pass that has pulled their Profile's latest
-  // choices to suggest them again.
+  // Recipients of Drafts admitted to the Outbox, by account, Profile, lowercase address and when,
+  // waiting for a pass that has pulled their Profile's latest choices to suggest them again.
   let restoring: ReadonlyArray<
-    Readonly<{
-      account: string;
-      profile: string;
-      address: string;
-      at: number;
-      held: number | undefined;
-    }>
+    Readonly<{ account: string; profile: string; address: string; at: number }>
   > = [];
   let pulled:
     | Readonly<{
@@ -526,17 +519,18 @@ export function createInboxPreferences(
   });
 
   // `profiles` with each address hidden before a Draft to it was admitted, by `due`, shown again as of
-  // that admission, so a hide made since stands. The hide shown here at admission was made before it
-  // even when stamped later, so it is replaced after its stamp, as `choose` does.
+  // that admission, so a hide made since stands. At admission, every hide stored here was made
+  // before it even when stamped later, so it is replaced after its stamp, as `choose` does.
   const restored = (
     profiles: readonly ProfilePreferences[],
     due: typeof restoring,
+    admitting = false,
   ) =>
-    due.reduce((all, { profile, address, at, held }) => {
+    due.reduce((all, { profile, address, at }) => {
       const fields = fieldsOf(all, profile);
       const name = hiddenField(address);
       const field = fields[name];
-      return field?.value === true && (field.at < at || field.at === held)
+      return field?.value === true && (admitting || field.at < at)
         ? withFields(all, profile, {
             ...fields,
             [name]: {
@@ -587,8 +581,7 @@ export function createInboxPreferences(
             ? all
             : withFields(all, id, adopted);
         }, profiles),
-        // Less any a hide made here since has superseded.
-        due.filter((restore) => restoring.includes(restore)),
+        due,
       );
       return next
         .filter((kept) => sendable(kept) && unsent(kept.fields))
@@ -654,8 +647,8 @@ export function createInboxPreferences(
   );
 
   // Sets field `name` of each of `profiles` to `value`, or to what `value` makes of the stored
-  // value, after the value it replaces even when the clock went back. Resolves whether storage
-  // holds it, and then publishes it.
+  // value, after the value it replaces and any admission it follows even when the clock went back.
+  // Resolves whether storage holds it, and then publishes it.
   const choose = async (
     profiles: readonly string[],
     name: string,
@@ -666,13 +659,22 @@ export function createInboxPreferences(
       | boolean
       | ((stored: unknown) => FavoriteEntries | SectionFolders | undefined),
   ) => {
+    const account = signedIn();
     const scopes = profiles.filter((profile) => profile !== '');
     if (scopes.length === 0) {
       return false;
     }
     const stored = await runLogged(
-      changed(signedIn(), (kept) =>
+      changed(account, (kept) =>
         scopes.reduce((next, profile) => {
+          const admitted = restoring
+            .filter(
+              (restore) =>
+                restore.account === account &&
+                restore.profile === profile &&
+                hiddenField(restore.address) === name,
+            )
+            .map(({ at }) => at + 1);
           const fields = fieldsOf(next, profile);
           const field = fields[name];
           const chosen =
@@ -687,7 +689,7 @@ export function createInboxPreferences(
             ...fields,
             [name]: {
               value: chosen,
-              at: Math.max(Date.now(), (field?.at ?? 0) + 1),
+              at: Math.max(Date.now(), (field?.at ?? 0) + 1, ...admitted),
               ...(typeof value === 'function' ? madeFrom(field) : {}),
               ...(sync === undefined ? {} : { unpublished: true as const }),
             },
@@ -902,24 +904,10 @@ export function createInboxPreferences(
       hiddenRead.set(fields, hidden);
       return hidden.size === 0 ? noAddresses : hidden;
     },
-    // Leaves `address` out of `profile`'s Recent Recipient Suggestions, as `setListDensity` chooses;
-    // a Draft admitted here before it no longer suggests the address again.
-    hideSuggestion: async (profile: string, address: string) => {
-      const account = signedIn();
-      const lowercase = address.toLowerCase();
-      const superseded = restoring.filter(
-        (restore) =>
-          restore.account === account &&
-          restore.profile === profile &&
-          restore.address === lowercase,
-      );
-      restoring = restoring.filter((restore) => !superseded.includes(restore));
-      const stored = await choose([profile], hiddenField(address), true);
-      if (!stored) {
-        restoring = [...restoring, ...superseded];
-      }
-      return stored;
-    },
+    // Leaves `address` out of `profile`'s Recent Recipient Suggestions, as `setListDensity` chooses,
+    // after each Draft admitted here before it, so none suggests the address again.
+    hideSuggestion: (profile: string, address: string) =>
+      choose([profile], hiddenField(address), true),
     // Suggests again each of `addresses` that `profile` hid before a Draft to them was admitted to
     // the Outbox now, in one write that it then publishes; once a pass has pulled the Profile's
     // latest choices, so a hide another device made first is undone too and one made since stands.
@@ -933,30 +921,16 @@ export function createInboxPreferences(
         return;
       }
       const at = Date.now();
-      // The hides shown at admission, read first after a relaunch.
-      if (shown.account !== account) {
-        await load();
-      }
-      const fields =
-        shown.account === account ? fieldsOf(shown.profiles, profile) : {};
       const due = Arr.dedupe(
         addresses.map((address) => address.toLowerCase()),
-      ).map((address) => {
-        const field = fields[hiddenField(address)];
-        return {
-          account,
-          profile,
-          address,
-          at,
-          held: field?.value === true ? field.at : undefined,
-        };
-      });
+      ).map((address) => ({ account, profile, address, at }));
       // Shown here at once, and again once a pass pulls a hide other devices made first.
       if (sync !== undefined) {
         restoring = [...restoring, ...due];
       }
       await runLogged(
-        changed(account, (profiles) => restored(profiles, due)).pipe(
+        // In storage's order: every hide stored before this admission, and none stored after it.
+        changed(account, (profiles) => restored(profiles, due, true)).pipe(
           Effect.asVoid,
           Effect.catchTag('DraftStorageFailure', report),
         ),

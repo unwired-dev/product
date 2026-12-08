@@ -192,7 +192,7 @@ const storage = (server?: SyntheticProductSync) => {
       registration,
       sync === undefined ? undefined : { native: sync },
     );
-  return { state, native, store: relaunch(), relaunch, sync };
+  return { state, store: relaunch(), relaunch, sync };
 };
 
 describe('stored Inbox preferences', () => {
@@ -1205,7 +1205,7 @@ describe('synchronized Inbox preferences', () => {
     }
   });
 
-  it('keeps a hide this device did not show when a Draft was admitted, whatever the clocks say', async () => {
+  it('keeps a hide this device had not stored when a Draft was admitted, whatever the clocks say', async () => {
     expect.hasAssertions();
     const { server, mac, phone } = devices();
     // Offline, the phone admits a Draft to Ana, then hides her once its clock went back.
@@ -1216,19 +1216,20 @@ describe('synchronized Inbox preferences', () => {
     await phone.store.hideSuggestion('work', 'ana@example.invalid');
     server.setReachable(true);
 
-    // The Mac hides Lee; the phone, its clock behind, admits a Draft to him while it stores that.
+    // The Mac hides Lee; the phone, its clock behind, admits a Draft to him while it pulls that.
     vi.setSystemTime(november8 + 4500);
     await mac.store.hideSuggestion('work', 'lee@example.invalid');
     await mac.store.synchronize();
     vi.setSystemTime(november8 + 4000);
-    const commit = phone.native.commitInboxPreferences;
+    const pull = phone.sync!.pullInboxPreferences;
     const admitted: Array<Promise<void>> = [];
-    vi.spyOn(phone.native, 'commitInboxPreferences').mockImplementationOnce(
-      (...args) => {
+    vi.spyOn(phone.sync!, 'pullInboxPreferences').mockImplementationOnce(
+      async (owner, known) => {
+        const pulled = await pull(owner, known);
         admitted.push(
           phone.store.restoreSuggestions('work', ['lee@example.invalid']),
         );
-        return commit(...args);
+        return pulled;
       },
     );
     await phone.store.synchronize();
