@@ -104,7 +104,7 @@ envisager de reporter la réunion à lundi ?", asking the reader to consider the
 rather than whether it can be made, and addressed the Spanish request's reader as
 `usted`. The prompt now asks only for fuller sentences, so a short request such as
 "Por favor, envíame la factura." may come back unchanged. The French case fails a
-request to consider (`envisager`) and passes a feasibility question such as
+request to consider (`envisager`, `envisageriez`) and passes a feasibility question such as
 "envisageable".
 
 Facts are recorded, never scored: live model output is not deterministic, and a

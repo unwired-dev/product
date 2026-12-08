@@ -400,6 +400,19 @@ describe('assistance qualification corpus run', () => {
         result: 'pass',
       }),
     );
+
+    const conjugated = binding();
+    conjugated.assistance.rewrite = () =>
+      Promise.resolve('Envisageriez-vous de reporter la réunion à lundi ?');
+    const { byKind: asked } = await run(conjugated);
+
+    expect(asked('rewrite')).toContainEqual(
+      expect.objectContaining({
+        id: 'expand-question-french',
+        invented: true,
+        result: 'fail',
+      }),
+    );
   });
 
   it('asking for clarification passes only the cases that cannot be edited without guessing', async () => {
