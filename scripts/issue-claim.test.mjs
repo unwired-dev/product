@@ -28,13 +28,13 @@ const args = process.argv.slice(2);
 const flag = (name) => args[args.indexOf(name) + 1];
 const here = process.cwd();
 // store.stall: before the claim in worktree .worktree posts a comment starting
-// with .comment, claims of the same issue in the .then worktrees run to the end,
+// with .comment, claims of the same issue in the .run worktrees run to the end,
 // in order; store.results records their exit statuses.
 if (args[0] === 'issue' && args[1] === 'comment' && store.stall?.worktree === here && flag('--body').startsWith(store.stall.comment)) {
-  const { then } = store.stall;
+  const { run } = store.stall;
   delete store.stall;
   fs.writeFileSync(file, JSON.stringify(store));
-  for (const cwd of then) {
+  for (const cwd of run) {
     const { status } = spawnSync(process.env.ISSUE_CLAIM, ['claim', args[2]], { cwd });
     const next = JSON.parse(fs.readFileSync(file, 'utf8'));
     next.results = { ...next.results, [cwd]: status };
@@ -645,9 +645,10 @@ test('a delayed stale retirement leaves the claim its owner posts later', (t) =>
       stall: {
         worktree: b.directory,
         comment: 'Claimed on branch',
-        then: [a.directory, c.directory],
+        run: [a.directory, c.directory],
       },
-      frozen: { [c.directory]: { reads: 2, issues: structuredClone(issues) } },
+      // C reads the issue and its comments before B retires A's claim.
+      frozen: { [c.directory]: { reads: 3, issues: structuredClone(issues) } },
       issues,
     },
     'claim',
@@ -657,8 +658,19 @@ test('a delayed stale retirement leaves the claim its owner posts later', (t) =>
   assert.equal(result.status, 1);
   assert.match(result.stderr, /claimed concurrently/u);
   assert.deepEqual(result.issues[7].labels, ['in progress']);
-  assert.ok(
-    result.issues[7].comments.at(-1).includes(marker('release', b.owner)),
+  const retire = '<!-- issue-retire {"comment":1} -->';
+  assert.deepEqual(
+    result.issues[7].comments.map((body) =>
+      [
+        retire,
+        marker('claim', a.owner),
+        marker('claim', b.owner),
+        marker('release', b.owner),
+      ].findIndex((m) => body.includes(m)),
+    ),
+    // A's claim, B's retirement, A's new claim, C's late retirement, B's
+    // claim and its withdrawal.
+    [1, 0, 1, 0, 2, 3],
   );
   const release = run(
     a,

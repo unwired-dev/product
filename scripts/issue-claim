@@ -73,7 +73,8 @@ active_claims() {
 # occurrence of its opposite marker $4, so each claim cycle posts it once.
 post_once() {
   local existing
-  existing=$(bodies "$(comments "$1")")
+  existing=$(comments "$1")
+  existing=$(bodies "$existing")
   awk -v m="$3" -v o="$4" 'index($0, m) {last = "m"} o != "" && index($0, o) {last = "o"} END {exit last != "m"}' <<<"$existing" &&
     return 0
   gh issue comment "${1##*#}" --repo "${1%#*}" --body "$2
