@@ -37,7 +37,7 @@ else if (args[0] === 'api' && args[1] === 'graphql') {
 } else if (args[0] === 'api') {
   const [, , , , number, kind] = args[1].split('/');
   const it = store.issues[number];
-  if (kind === 'comments') pages(it.comments);
+  if (kind === 'comments') pages(it.comments.map((comment, index) => ({ id: index + 1, ...comment })));
   else if (kind === 'events') pages(it.events ?? []);
   else process.exit(1);
 } else if (args[0] === 'issue' && args[1] === 'comment')
@@ -168,6 +168,43 @@ test('a released claim falls back to the label date', (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /#7: active since/u);
   assert.match(result.stdout, /#8: flagged/u);
+});
+
+test('a retirement cancels only the claim comment it names', (t) => {
+  const retire = (comment, days) => ({
+    body: `<!-- issue-retire ${JSON.stringify({ comment })} -->`,
+    created_at: daysAgo(days),
+  });
+  const labelled = {
+    event: 'labeled',
+    label: { name: 'in progress' },
+    created_at: daysAgo(5),
+  };
+  const store = {
+    issues: {
+      // A retired claim's pull request no longer keeps the issue active.
+      7: claimed({
+        comments: [claim('t3/old', 9), retire(1, 8)],
+        events: [labelled],
+      }),
+      // A claim its owner posts after the retirement stays.
+      8: claimed({
+        comments: [claim('t3/old', 9), retire(1, 8), claim('t3/old', 6)],
+        events: [labelled],
+      }),
+      // So does a second claim comment the retirement did not name.
+      9: claimed({
+        comments: [claim('t3/old', 9), claim('t3/old', 7), retire(1, 6)],
+        events: [labelled],
+      }),
+    },
+    prs: [{ headRefName: 't3/old', closingIssuesReferences: [] }],
+  };
+  const result = run(t, store);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /#7: flagged/u);
+  assert.match(result.stdout, /#8: open pull request/u);
+  assert.match(result.stdout, /#9: open pull request/u);
 });
 
 test('--days sets the threshold', (t) => {

@@ -36,5 +36,6 @@ when that work ends, delivered or not. Skip issues claimed by other work unless
 asked to take one over (`--takeover`). Of two claims made at once, the later
 withdraws and fails unless it is `--parallel`; rerun a parallel claim with
 `--parallel` too. Without `--takeover`, a claim retires an unlabelled earlier
-claim only once that claim is 10 minutes old. Partial delivery claims only the
-sub-issue it implements.
+claim only once that claim is 10 minutes old. A retirement or takeover names
+the claim comment it read, so a claim its owner posts afterwards stays. Partial
+delivery claims only the sub-issue it implements.
