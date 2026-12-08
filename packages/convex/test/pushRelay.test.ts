@@ -3394,7 +3394,7 @@ describe('gmail push relay', () => {
   });
 
   it('rejects mailbox ownership for another Google subject or a malformed proof', async () => {
-    expect.assertions(4);
+    expect.assertions(5);
 
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_784_000_000_000);
     const t = convexTest(schema, modules);
@@ -3437,21 +3437,16 @@ describe('gmail push relay', () => {
     const [victimHeader, victimClaims, victimSignature] = victimProof({}).split(
       '.',
     );
-    // Only the unknown key identifier refreshes the signing keys, which arrive malformed.
-    googleSigningKeyFetch.mockResolvedValueOnce(
-      Response.json({ keys: 'not-a-key-set' }),
-    );
     const malformedProofOutcomes = await Promise.allSettled(
       [
         victimProof({ claims: { email_verified: false } }),
         victimProof({ claims: { exp: 1_783_999_999 } }),
         `${Buffer.from('not-json').toString('base64url')}.${victimClaims}.${victimSignature}`,
         `${victimHeader}.${victimClaims}.not!base64url`,
-        victimProof({ keyId: 'rotated-google-key' }),
       ].map(verifyVictimWatch),
     );
     expect(malformedProofOutcomes).toStrictEqual(
-      Array.from({ length: 5 }, () => ({
+      Array.from({ length: 4 }, () => ({
         reason: expect.objectContaining({
           message: expect.stringContaining(
             'Gmail mailbox ownership proof rejected',
@@ -3460,6 +3455,15 @@ describe('gmail push relay', () => {
         status: 'rejected',
       })),
     );
+    // Once the cached signing keys expire, an unknown key identifier refreshes
+    // them, and they arrive malformed.
+    nowSpy.mockReturnValue(4_000_000_000_000);
+    googleSigningKeyFetch.mockResolvedValueOnce(
+      Response.json({ keys: 'not-a-key-set' }),
+    );
+    await expect(
+      verifyVictimWatch(victimProof({ keyId: 'rotated-google-key' })),
+    ).rejects.toThrow('Gmail mailbox ownership proof rejected');
     nowSpy.mockReturnValue(1_784_000_600_001);
 
     await expect(

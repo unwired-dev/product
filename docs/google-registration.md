@@ -194,9 +194,10 @@ token without losing deliveries:
    accepts while `GMAIL_PUSH_VERIFICATION_TOKEN` is set and the push has no
    `Authorization` header.
 
-3. Once the subscription's deliveries succeed, unset
-   `GMAIL_PUSH_VERIFICATION_TOKEN`. A push without a valid OIDC token is then
-   refused.
+3. Once the deployment logs show `/gmail/push` succeeding without `?token=`,
+   and the subscription's `num_undelivered_messages` metric shows no push left
+   from before step 2, unset `GMAIL_PUSH_VERIFICATION_TOKEN`. A push without a
+   valid OIDC token is then refused.
 
 ## Production authorization
 
