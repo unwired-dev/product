@@ -44,6 +44,8 @@ type Env = {
   readonly APPLE_TEAM_ID: string | undefined;
   readonly GMAIL_IDENTITY_BINDING_KEY: string | undefined;
   readonly GMAIL_OAUTH_CLIENT_ID: string | undefined;
+  readonly GMAIL_PUSH_AUDIENCE: string | undefined;
+  readonly GMAIL_PUSH_SERVICE_ACCOUNT: string | undefined;
   readonly GMAIL_PUSH_VERIFICATION_TOKEN: string | undefined;
   readonly GMAIL_ROUTING_KEY: string | undefined;
   readonly GMAIL_ROUTING_KEY_VERSION: string | undefined;

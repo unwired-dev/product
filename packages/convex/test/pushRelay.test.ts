@@ -3394,7 +3394,7 @@ describe('gmail push relay', () => {
   });
 
   it('rejects mailbox ownership for another Google subject or a malformed proof', async () => {
-    expect.assertions(4);
+    expect.assertions(5);
 
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_784_000_000_000);
     const t = convexTest(schema, modules);
@@ -3437,21 +3437,16 @@ describe('gmail push relay', () => {
     const [victimHeader, victimClaims, victimSignature] = victimProof({}).split(
       '.',
     );
-    // Only the unknown key identifier refreshes the signing keys, which arrive malformed.
-    googleSigningKeyFetch.mockResolvedValueOnce(
-      Response.json({ keys: 'not-a-key-set' }),
-    );
     const malformedProofOutcomes = await Promise.allSettled(
       [
         victimProof({ claims: { email_verified: false } }),
         victimProof({ claims: { exp: 1_783_999_999 } }),
         `${Buffer.from('not-json').toString('base64url')}.${victimClaims}.${victimSignature}`,
         `${victimHeader}.${victimClaims}.not!base64url`,
-        victimProof({ keyId: 'rotated-google-key' }),
       ].map(verifyVictimWatch),
     );
     expect(malformedProofOutcomes).toStrictEqual(
-      Array.from({ length: 5 }, () => ({
+      Array.from({ length: 4 }, () => ({
         reason: expect.objectContaining({
           message: expect.stringContaining(
             'Gmail mailbox ownership proof rejected',
@@ -3460,6 +3455,15 @@ describe('gmail push relay', () => {
         status: 'rejected',
       })),
     );
+    // Once the cached signing keys expire, an unknown key identifier refreshes
+    // them, and they arrive malformed.
+    nowSpy.mockReturnValue(4_000_000_000_000);
+    googleSigningKeyFetch.mockResolvedValueOnce(
+      Response.json({ keys: 'not-a-key-set' }),
+    );
+    await expect(
+      verifyVictimWatch(victimProof({ keyId: 'rotated-google-key' })),
+    ).rejects.toThrow('Gmail mailbox ownership proof rejected');
     nowSpy.mockReturnValue(1_784_000_600_001);
 
     await expect(
@@ -3643,6 +3647,99 @@ describe('gmail push relay', () => {
         }),
       );
       expect(statuses).toStrictEqual([401, 401]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('authenticates a Gmail push by its Pub/Sub OIDC token', async () => {
+    expect.assertions(5);
+
+    const audience = 'https://deployment.convex.site/gmail/push';
+    const serviceAccount = 'gmail-push@project.iam.gserviceaccount.com';
+    const pushToken = (
+      overrides: Parameters<typeof createGoogleIdentityToken>[2] = {},
+    ): string =>
+      createGoogleIdentityToken(serviceAccount, '111111111111111111111', {
+        ...overrides,
+        claims: { aud: audience, ...overrides.claims },
+      });
+    const body = JSON.stringify({
+      message: {
+        data: btoa(
+          JSON.stringify({
+            emailAddress: 'matching@example.com',
+            historyId: 'history-123',
+          }),
+        ),
+      },
+    });
+    vi.stubEnv('GMAIL_PUSH_AUDIENCE', audience);
+    vi.stubEnv('GMAIL_PUSH_SERVICE_ACCOUNT', serviceAccount);
+    vi.stubEnv('GMAIL_PUSH_VERIFICATION_TOKEN', '');
+    vi.stubEnv('GMAIL_ROUTING_KEY', 'gmail-routing-test-key');
+    try {
+      const t = convexTest(schema, modules);
+      const push = async (
+        headers: Readonly<Record<string, string>>,
+        path = '/gmail/push',
+      ): Promise<number> => {
+        const response = await t.fetch(path, { body, headers, method: 'POST' });
+        return response.status;
+      };
+
+      await expect(
+        push({ authorization: `Bearer ${pushToken()}` }),
+      ).resolves.toBe(204);
+      // An unknown key id within a minute of the last fetch is refused unfetched.
+      const fetches = googleSigningKeyFetch.mock.calls.length;
+
+      const tampered = pushToken().replace(/\.(?<signature>[^.]+)$/u, '.AAAA');
+      await expect(
+        Promise.all(
+          [
+            {},
+            ...[
+              'Bearer',
+              `Basic ${pushToken()}`,
+              `Bearer ${pushToken()} extra`,
+              `Bearer ${tampered}`,
+              `Bearer ${pushToken({ keyId: 'unknown-key' })}`,
+              `Bearer ${pushToken({ claims: { exp: 1 } })}`,
+              `Bearer ${pushToken({ claims: { aud: 'gmail-client-id' } })}`,
+              `Bearer ${pushToken({ claims: { iss: 'https://issuer.example' } })}`,
+              `Bearer ${pushToken({ claims: { email: 'other@project.iam.gserviceaccount.com' } })}`,
+              `Bearer ${pushToken({ claims: { email_verified: false } })}`,
+            ].map((authorization) => ({ authorization })),
+          ].map(async (headers) => push(headers)),
+        ),
+      ).resolves.toStrictEqual(Array.from({ length: 11 }, () => 401));
+      expect(googleSigningKeyFetch).toHaveBeenCalledTimes(fetches);
+
+      // During the rollout the query-string token still admits a push without a
+      // bearer token, but never one whose bearer token fails.
+      vi.stubEnv('GMAIL_PUSH_VERIFICATION_TOKEN', 'push-secret');
+      const errors = vi.spyOn(console, 'error').mockReturnValue();
+      const statuses = await Promise.all([
+        push({}, '/gmail/push?token=push-secret'),
+        push(
+          { authorization: `Bearer ${pushToken({ claims: { exp: 1 } })}` },
+          '/gmail/push?token=push-secret',
+        ),
+      ]);
+      const logs = errors.mock.calls.map(String);
+      errors.mockRestore();
+      expect({ logs, statuses }).toStrictEqual({
+        logs: [
+          expect.stringContaining('Gmail push used the query-string token'),
+        ],
+        statuses: [204, 401],
+      });
+
+      vi.stubEnv('GMAIL_PUSH_SERVICE_ACCOUNT', '');
+      await expect(
+        push({ authorization: `Bearer ${pushToken()}` }),
+      ).resolves.toBe(401);
     } finally {
       vi.unstubAllEnvs();
     }

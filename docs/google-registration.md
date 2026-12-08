@@ -142,8 +142,9 @@ Use the corresponding environment values with
 `UNWIRED_GMAIL_PUBSUB_TOPIC` to the fully qualified Cloud Pub/Sub topic, such as
 `projects/<project>/topics/gmail-push`, when generating each host. Grant
 `gmail-api-push@system.gserviceaccount.com` permission to publish to it, and push
-its subscription to `https://<deployment>.convex.site/gmail/push?token=<token>`
-with the deployment's `GMAIL_PUSH_VERIFICATION_TOKEN`. The deployment's
+its subscription to `https://<deployment>.convex.site/gmail/push` with
+[authentication](#authenticated-gmail-push): set the deployment's
+`GMAIL_PUSH_SERVICE_ACCOUNT` and `GMAIL_PUSH_AUDIENCE`. The deployment's
 `GMAIL_OAUTH_CLIENT_ID` must be the native client ID, because the relay verifies
 each mailbox's identity token for that audience. The deployment also needs its
 `GMAIL_ROUTING_*` keys and `APNS_*` credentials, with `APNS_TOPIC` set to
@@ -160,6 +161,45 @@ profile even in Debug. An ad-hoc build can show onboarding but Google's SDK cann
 store its credential. Its `com.google.GIDSignIn` error code `-2` identifies this
 Keychain failure. The native adapter retains the SDK error for the private OS log;
 JavaScript still receives only the stable registration failure code.
+
+### Authenticated Gmail push
+
+Pub/Sub signs each push with a Google OIDC token in its `Authorization` header.
+The relay accepts a push only when Google's current keys verify that token's
+signature, its issuer is Google, it has not expired, its audience is
+`GMAIL_PUSH_AUDIENCE` and its verified `email` is `GMAIL_PUSH_SERVICE_ACCOUNT`.
+Any other `Authorization` header is refused, as is every push with one while
+either setting is missing.
+
+Deployments that still push to `/gmail/push?token=<token>` move off that shared
+token without losing deliveries:
+
+1. Deploy this relay with `GMAIL_PUSH_VERIFICATION_TOKEN` still set. Set
+   `GMAIL_PUSH_SERVICE_ACCOUNT` to the service account Pub/Sub signs as, in the
+   subscription's project, and `GMAIL_PUSH_AUDIENCE` to the endpoint without its
+   query string, `https://<deployment>.convex.site/gmail/push`. The Pub/Sub
+   service agent needs `iam.serviceAccounts.getOpenIdToken` on that account, and
+   whoever runs step 2 needs `iam.serviceAccounts.actAs` on it; see Google's
+   [prerequisites](https://docs.cloud.google.com/pubsub/docs/create-push-subscription#prerequisites_for_enabling_authentication).
+2. Point the subscription at the authenticated endpoint:
+
+   ```sh
+   gcloud pubsub subscriptions modify-push-config <subscription> \
+     --push-endpoint='https://<deployment>.convex.site/gmail/push' \
+     --push-auth-service-account='<service account>' \
+     --push-auth-token-audience='https://<deployment>.convex.site/gmail/push'
+   ```
+
+   Pushes already in flight still carry the query-string token, which the relay
+   accepts while `GMAIL_PUSH_VERIFICATION_TOKEN` is set and the push has no
+   `Authorization` header.
+
+3. Each push the query-string token admits logs the warning
+   `Gmail push used the query-string token`. Once pushes keep succeeding and
+   the deployment has logged no such warning for the subscription's message
+   retention duration (7 days by default), unset
+   `GMAIL_PUSH_VERIFICATION_TOKEN`. A push without a valid OIDC token is then
+   refused.
 
 ## Production authorization
 
