@@ -1169,25 +1169,33 @@ describe('synchronized Inbox preferences', () => {
     expect(mac.store.hiddenSuggestions('work')).toStrictEqual(new Set());
   });
 
-  it('suggests a hidden address again here at once when a Draft to it is admitted offline, even after the clock went back, while a hide made since stands', async () => {
+  it('suggests a hidden address again here at once when a Draft to it is admitted after the clock went back, and keeps a hide made here since', async () => {
     expect.hasAssertions();
     const { server, mac, phone } = devices();
-    server.setReachable(false);
+    // The Mac hides Lee, then suggests him again, then hides Ana; the phone hears of all three.
+    vi.setSystemTime(november8 + 1000);
+    await mac.store.hideSuggestion('work', 'lee@example.invalid');
+    vi.setSystemTime(november8 + 4500);
+    await mac.store.restoreSuggestions('work', ['lee@example.invalid']);
     vi.setSystemTime(november8 + 5000);
-    await phone.store.hideSuggestion('work', 'ana@example.invalid');
+    await mac.store.hideSuggestion('work', 'ana@example.invalid');
+    await mac.store.synchronize();
+    await phone.store.synchronize();
+
+    // Offline, the phone hides Lee again.
+    server.setReachable(false);
     await phone.store.hideSuggestion('work', 'lee@example.invalid');
+
+    // With its clock gone back, the phone admits a Draft to both, then hides Lee once more.
     vi.setSystemTime(november8 + 4000);
     await phone.store.restoreSuggestions('work', [
       'ana@example.invalid',
       'lee@example.invalid',
     ]);
     expect(phone.store.hiddenSuggestions('work')).toStrictEqual(new Set());
-
-    // The Mac hides Lee after that admission, by the phone's clock.
+    vi.setSystemTime(november8 + 4100);
+    await phone.store.hideSuggestion('work', 'lee@example.invalid');
     server.setReachable(true);
-    vi.setSystemTime(november8 + 4500);
-    await mac.store.hideSuggestion('work', 'lee@example.invalid');
-    await mac.store.synchronize();
     await phone.store.synchronize();
     await mac.store.synchronize();
     for (const device of [mac, phone]) {
