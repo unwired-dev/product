@@ -312,12 +312,13 @@ final class WindowTests: XCTestCase {
     XCTAssertFalse(nextAvailable())
     // #3745: Down and Up in the search field open the next and previous result, and the field keeps
     // its focus, text and caret: the next character lands after the text.
-    let opened = try XCTUnwrap(selectedLabel())
     app.typeKey("a", modifierFlags: .command)
     app.typeText("update")
     waitUntil { search.value as? String == "update" }
     waitUntil { selected.count <= 1 && window.buttons.matching(
       NSPredicate(format: "label CONTAINS %@", "update")).count > 2 }
+    // The earlier selection shows only if the new results list it.
+    let opened = selected.count == 1 ? selected.firstMatch.label : nil
     app.typeKey(.downArrow, modifierFlags: [])
     waitUntil { selected.count == 1 && selected.firstMatch.label != opened }
     let held = try XCTUnwrap(selectedLabel())
