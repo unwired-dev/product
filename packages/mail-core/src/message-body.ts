@@ -590,6 +590,10 @@ const calendarLimit = 256 * 1024;
 // carries, as Graph does.
 export const messageCalendar = '$value';
 
+// Whether a leaf's type can make it a meeting invitation's calendar.
+export const calendarType = (part: GmailPart) =>
+  ['text/calendar', 'application/ics'].includes(mimeType(part));
+
 // The message's meeting invitation part outside attached messages: a provider's message calendar,
 // else its first `text/calendar` leaf, or else an `application/ics` attachment, when it fits the
 // limit.
