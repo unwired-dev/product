@@ -4843,7 +4843,7 @@ final class WindowTests: XCTestCase {
         let image = try XCTUnwrap(screen.cgImage(forProposedRect: nil, context: nil, hints: nil))
         let scale = CGFloat(image.width) / screen.size.width
         let region = app.menuBars.menuBarItems["Help"].frame.union(item.frame)
-          .insetBy(dx: -12, dy: -8).intersection(CGRect(origin: .zero, size: screen.size))
+          .insetBy(dx: -12, dy: -2).intersection(CGRect(origin: .zero, size: screen.size))
         let crop = try XCTUnwrap(
           image.cropping(
             to: CGRect(
