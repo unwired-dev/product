@@ -137,6 +137,7 @@ import {
   responseHeadersOf,
   singleReadablePart,
 } from './message-body.ts';
+import { readableOnly } from './message-presentation.ts';
 import { parseMime } from './mime.ts';
 import { withoutBcc } from './outgoing-message.ts';
 import {
@@ -4342,7 +4343,7 @@ export function createImapInbox(
       if (shown?.kind === 'ready' && shown.presentation === failed) {
         const next = {
           ...shown,
-          presentation: { readable: failed.readable },
+          presentation: readableOnly(failed),
         };
         if (reader === undefined) {
           bodies.set(id, next);
