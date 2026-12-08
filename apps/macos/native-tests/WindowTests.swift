@@ -4359,8 +4359,8 @@ final class WindowTests: XCTestCase {
 
   // #626: the core mail loop by keyboard where the Mac app offers a keyboard path, over the
   // registration-performance build's Gmail and Microsoft mailboxes, with XCTest's accessibility
-  // audit of each screen. Opening a row, placing the caret in a new reply, sending and moving
-  // between controls with Tab still need the pointer (#849).
+  // audit of each screen. Opening a row, sending and moving between controls with Tab still need
+  // the pointer (#849); testComposerOpeningFocus answers by keyboard (#3734).
   // Every audit issue is printed, and one outside knownAccessibilityGap fails the journey.
   // The journey sets its appearance, so the desktop's does not change what the audits measure.
   func testKeyboardAndAccessibility() throws {
