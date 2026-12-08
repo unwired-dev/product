@@ -599,7 +599,7 @@ export function createSyntheticGraph({
           parentFolderId: folderId(found.folder),
         });
   };
-  // Where a message is, as organizing reads it back.
+  // Where a message is, as organizing reads it back, with the other fields asked for.
   const placementRead = (url: URL) => {
     if (url.searchParams.get('$select')?.includes('parentFolderId') !== true) {
       return undefined;
@@ -607,7 +607,9 @@ export function createSyntheticGraph({
     const found = messages.get(
       decodeURIComponent(url.pathname.split('/').at(-1) ?? ''),
     );
-    return found === undefined ? notFound() : respond(placement(found));
+    return found === undefined
+      ? notFound()
+      : respond({ ...selected(url, found), ...placement(found) });
   };
   // Graph's search of every folder: each quoted word must appear in the sender, subject or preview.
   const searchPage = (url: URL) => {

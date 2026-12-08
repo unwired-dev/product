@@ -150,6 +150,7 @@ import {
 } from './message-body.ts';
 import { readableOnly } from './message-presentation.ts';
 import { messageIdOf } from './outgoing-message.ts';
+import { pinnedThread } from './pins.ts';
 import {
   createRemoteContentLoader,
   shownRemote,
@@ -157,7 +158,7 @@ import {
 import { savedBodyTexts } from './saved-body-search.ts';
 import { answerFromSaved } from './saved-mail.ts';
 import { latestSentTo, savedSent } from './sent-history.ts';
-import { savedThreads, threadMail } from './thread-mail.ts';
+import { savedThreads, threadMail, withHeldThreads } from './thread-mail.ts';
 
 export type { GmailMessage } from './mailbox-document.ts';
 export type { RemoteResource } from './remote-content-loader.ts';
@@ -1397,6 +1398,10 @@ export function createInboxStore(
   // never committed to the cache, and their bodies are read from Gmail without being saved.
   // ponytail: grows only with the result pages the person asks for; evict when that matters.
   const found = new Map<string, GmailMessage>();
+  // The messages each pinned Thread none of whose messages this device saved last answered when
+  // read from its provider; those still held list with the saved mail of pinned Threads until the
+  // open Inbox closes.
+  const pinnedReads = new Map<string, readonly string[]>();
 
   // Views a reader asked to open, in request order, until the saved document lists each first;
   // and views whose read failed during this synchronization, which wait for the next one.
@@ -3251,6 +3256,7 @@ export function createInboxStore(
     opened = undefined;
     attachments.discard();
     found.clear();
+    pinnedReads.clear();
     requestedViews.clear();
     failedViews.clear();
     activeViews.clear();
@@ -4283,6 +4289,53 @@ export function createInboxStore(
     );
   }
 
+  // Reads a Thread from its provider and holds its messages for the reader, as search results are
+  // held: the provider's answer, none when it has no such Thread, or undefined when the mailbox
+  // closed or changed meanwhile. `answered` hears the IDs of the Thread's messages the provider
+  // answered, none when it has no such Thread, before the windows do.
+  const holdProviderThread = (
+    scope: MailboxScope,
+    reading: number,
+    {
+      answered,
+      ...thread
+    }: Readonly<{
+      id?: string;
+      threadId: string;
+      answered?: (ids: readonly string[]) => void;
+    }>,
+  ) =>
+    foreground.withPermit(providerReader.thread(scope, thread)).pipe(
+      Effect.map((read) => {
+        if (owner !== reading || state.kind !== 'ready') {
+          return undefined;
+        }
+        if (Option.isSome(read)) {
+          // A message no longer held or listed releases its body and files, as settling does.
+          for (const dropped of holdThread(
+            found,
+            thread.threadId,
+            read.value,
+          )) {
+            if (!listed(dropped)) {
+              releaseBody(dropped);
+            }
+          }
+        }
+        answered?.(
+          Option.match(read, {
+            onNone: () => [],
+            onSome: ({ messages }) =>
+              messages
+                .filter(({ threadId }) => threadId === thread.threadId)
+                .map(({ id }) => id),
+          }),
+        );
+        publish(render());
+        return read;
+      }),
+    );
+
   function searchFailed(
     { kind, diagnostic }: Readonly<Pick<SyncFailure, 'kind' | 'diagnostic'>>,
     reading: number,
@@ -4854,32 +4907,52 @@ export function createInboxStore(
         return Promise.resolve(undefined);
       }
       return runLogged(
-        foreground
-          .withPermit(providerReader.thread(scope, { id, threadId }))
-          .pipe(
-            Effect.map((read) => {
-              if (
-                Option.isNone(read) ||
-                owner !== reading ||
-                state.kind !== 'ready'
-              ) {
-                return undefined;
-              }
-              // A message no longer held or listed releases its body and files, as settling does.
-              for (const dropped of holdThread(found, threadId, read.value)) {
-                if (!listed(dropped)) {
-                  releaseBody(dropped);
-                }
-              }
-              publish(render());
-              return read.value.complete ? 'complete' : 'incomplete';
-            }),
-            Effect.catchTags({
-              SyncFailure: (failure) =>
-                searchFailed(failure, reading).pipe(Effect.as(undefined)),
-              GmailInvalidPage: () => Effect.undefined,
+        holdProviderThread(scope, reading, { id, threadId }).pipe(
+          Effect.map((read) =>
+            Option.match(read ?? Option.none(), {
+              onNone: () => undefined,
+              onSome: ({ complete }) =>
+                complete ? ('complete' as const) : ('incomplete' as const),
             }),
           ),
+          Effect.catchTags({
+            SyncFailure: (failure) =>
+              searchFailed(failure, reading).pipe(Effect.as(undefined)),
+            GmailInvalidPage: () => Effect.undefined,
+          }),
+        ),
+      );
+    },
+    // Reads a pinned Thread none of whose messages this device saved from its provider, as
+    // `findThread` does, so `savedThreadMail` lists the messages it holds. Resolves `read` once the
+    // provider answered, also when it has no such Thread, `failed` when it could not be read, or
+    // undefined when the mailbox closed or changed meanwhile.
+    readPinnedThread: (
+      thread: string,
+    ): Promise<'read' | 'failed' | undefined> => {
+      const scope = opened;
+      const reading = owner;
+      if (scope === undefined || forgotten) {
+        return Promise.resolve(undefined);
+      }
+      const answered = (answer: 'read' | 'failed') =>
+        owner === reading && state.kind === 'ready' ? answer : undefined;
+      return runLogged(
+        holdProviderThread(scope, reading, {
+          threadId: thread,
+          answered: (ids) => {
+            pinnedReads.set(thread, ids);
+          },
+        }).pipe(
+          Effect.map(() => answered('read')),
+          Effect.catchTags({
+            SyncFailure: (failure) =>
+              searchFailed(failure, reading).pipe(
+                Effect.map(() => answered('failed')),
+              ),
+            GmailInvalidPage: () => Effect.sync(() => answered('failed')),
+          }),
+        ),
       );
     },
     recordResponse: (
@@ -4927,9 +5000,10 @@ export function createInboxStore(
       runLogged(
         fromSaved(savedSent, latestSentTo(address), 'The latest Sent message'),
       ),
-    // Every saved message of these Threads, without asking the provider; undefined when the Inbox
-    // has no saved mail to read, or closed or changed meanwhile. Each message is the store's own, so
-    // it opens and its actions apply.
+    // Every saved message of these Threads, and of those `readPinnedThread` read with none saved
+    // the messages it holds, without asking the provider; undefined when the Inbox has no saved mail
+    // to read, or closed or changed meanwhile. Each message is the store's own, so it opens and its
+    // actions apply.
     savedThreadMail: (
       threads: readonly string[],
     ): Promise<ThreadMail<GmailMessage> | undefined> =>
@@ -4939,11 +5013,29 @@ export function createInboxStore(
           threadMail,
           'Thread mail',
         ).pipe(
-          Effect.map((answer) =>
-            answer?.kind === 'read'
-              ? { ...answer, messages: ownSaved(answer.messages) }
-              : answer,
-          ),
+          Effect.map((answer) => {
+            if (answer?.kind !== 'read') {
+              return answer;
+            }
+            // A Thread with saved mail lists it from then on, never again what a read held.
+            for (const message of answer.messages) {
+              pinnedReads.delete(pinnedThread(message));
+            }
+            return {
+              ...answer,
+              messages: ownSaved(
+                withHeldThreads(
+                  answer.messages,
+                  [...new Set(threads)].flatMap((thread) =>
+                    (pinnedReads.get(thread) ?? []).flatMap((id) => {
+                      const message = found.get(id);
+                      return message === undefined ? [] : [message];
+                    }),
+                  ),
+                ),
+              ),
+            };
+          }),
         ),
       ),
     // Searches this mailbox at its provider; undefined when the Inbox closed or changed meanwhile.

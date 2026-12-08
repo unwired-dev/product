@@ -87,6 +87,7 @@ import {
   decodeGraphInbox,
   decodeGraphListed,
   decodeGraphPlacement,
+  decodeGraphListedMessage,
   decodeGraphSearch,
   decodeGraphTotal,
   decodeSavedAutomaticReplies,
@@ -114,6 +115,7 @@ import {
   graphPlacement,
   graphSearch,
   graphSentCopies,
+  graphListedMessage,
   graphThread,
   graphUnavailableActions,
   graphAutomaticReplies,
@@ -1009,12 +1011,36 @@ export function createGraphReader(
     };
   });
 
+  // A Thread named by the ID of its one message, which Graph named no conversation for: that
+  // message; none when Graph has no such message, refuses the ID, or names a conversation for it.
+  const loneMessage = Effect.fnUntraced(function* (
+    scope: MailboxScope,
+    id: string,
+  ) {
+    const listed = yield* graphGet(scope)(
+      graphListedMessage(id),
+      decodeGraphListedMessage,
+    ).pipe(
+      Effect.asSome,
+      Effect.catchTag('SyncFailure', (failure) =>
+        failure.cause === 400 ? Effect.succeedNone : Effect.fail(failure),
+      ),
+    );
+    if (Option.isNone(listed)) {
+      return Option.none<ThreadRead>();
+    }
+    const message = placedMessage(listed.value, yield* folderRoles(scope));
+    return message.id === id && message.threadId === id
+      ? Option.some<ThreadRead>({ messages: [message], complete: true })
+      : Option.none<ThreadRead>();
+  });
+
   // A Thread's messages in every folder, labeled as search results are; none when Graph names no
   // conversation for the message or finds none. Graph orders no filtered read of a conversation, so
   // a Thread longer than one read is incomplete.
   const thread = Effect.fnUntraced(function* (
     scope: MailboxScope,
-    { id, threadId }: Readonly<{ id: string; threadId: string }>,
+    { id, threadId }: Readonly<{ id?: string; threadId: string }>,
   ) {
     // A message Graph named no conversation for is its own Thread.
     if (threadId === id || !isGraphId(threadId)) {
@@ -1026,7 +1052,9 @@ export function createGraphReader(
     );
     const next = page['@odata.nextLink'];
     if (page.value.length === 0 && next === undefined) {
-      return Option.none<ThreadRead>();
+      return id === undefined
+        ? yield* loneMessage(scope, threadId)
+        : Option.none<ThreadRead>();
     }
     const roles = yield* folderRoles(scope);
     return Option.some<ThreadRead>({
@@ -1583,7 +1611,7 @@ export function createGraphReader(
     search,
     thread: (
       scope: MailboxScope,
-      message: Readonly<{ id: string; threadId: string }>,
+      message: Readonly<{ id?: string; threadId: string }>,
     ) =>
       thread(scope, message).pipe(
         Effect.catchTag('GmailNotFound', () => Effect.succeedNone),

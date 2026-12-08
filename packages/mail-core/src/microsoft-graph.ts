@@ -63,6 +63,10 @@ export const graphAttachment = (id: string, attachment: string) =>
   `${graphRoot}/me/messages/${id}/attachments/${attachment}`;
 
 // Where a message is, whether it was read and its categories, which organizing reads back.
+// A message's listed fields and folder, as a Thread's messages are read.
+export const graphListedMessage = (id: string) =>
+  `${graphRoot}/me/messages/${id}?$select=${addressed},parentFolderId`;
+
 export const graphPlacement = (id: string) =>
   `${graphRoot}/me/messages/${id}?$select=id,parentFolderId,isRead,categories`;
 
@@ -525,14 +529,14 @@ export const decodeGraphCopies = json(
     '@odata.nextLink': Schema.optionalKey(Schema.String),
   }),
 );
+const GraphPlacedSchema = Schema.Struct({
+  ...GraphListedSchema.fields,
+  parentFolderId: Schema.optionalKey(GraphId),
+});
+export const decodeGraphListedMessage = json(GraphPlacedSchema);
 export const decodeGraphSearch = json(
   Schema.Struct({
-    value: Schema.Array(
-      Schema.Struct({
-        ...GraphListedSchema.fields,
-        parentFolderId: Schema.optionalKey(GraphId),
-      }),
-    ),
+    value: Schema.Array(GraphPlacedSchema),
     '@odata.nextLink': Schema.optionalKey(GraphSearchLink),
   }),
 );
