@@ -194,10 +194,12 @@ token without losing deliveries:
    accepts while `GMAIL_PUSH_VERIFICATION_TOKEN` is set and the push has no
    `Authorization` header.
 
-3. Once the deployment logs show `/gmail/push` succeeding without `?token=`,
-   and the subscription's `num_undelivered_messages` metric shows no push left
-   from before step 2, unset `GMAIL_PUSH_VERIFICATION_TOKEN`. A push without a
-   valid OIDC token is then refused.
+3. Each push the query-string token admits logs the warning
+   `Gmail push used the query-string token`. Once pushes keep succeeding and
+   the deployment has logged no such warning for the subscription's message
+   retention duration (7 days by default), unset
+   `GMAIL_PUSH_VERIFICATION_TOKEN`. A push without a valid OIDC token is then
+   refused.
 
 ## Production authorization
 

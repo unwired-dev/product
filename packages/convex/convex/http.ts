@@ -432,10 +432,17 @@ async function hasValidVerificationToken(request: Request): Promise<boolean> {
 
 // A push with an Authorization header must carry a valid Pub/Sub OIDC token. Until
 // GMAIL_PUSH_VERIFICATION_TOKEN is removed after the rollout, a push without one
-// may still authenticate with the query-string token.
+// may still authenticate with the query-string token, and logs that it did.
 async function isAuthenticatedGmailPush(request: Request): Promise<boolean> {
   if (request.headers.get('authorization') === null) {
-    return hasValidVerificationToken(request);
+    const accepted = await hasValidVerificationToken(request);
+    if (accepted) {
+      await runConvexProgram(
+        Effect.logWarning('Gmail push used the query-string token'),
+        () => undefined,
+      );
+    }
+    return accepted;
   }
   const token = bearerToken(request);
   return token !== null && gmailPushTokenVerified(token);
