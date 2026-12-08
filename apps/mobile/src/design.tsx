@@ -625,6 +625,10 @@ const NativeArrowKeys = requireNativeComponent<
     readonly onUndo: (event: NativeSyntheticEvent<{ redo: boolean }>) => void;
     readonly palette: boolean;
     readonly onPalette?: (() => void) | undefined;
+    readonly messages: boolean;
+    readonly onMessage: (
+      event: NativeSyntheticEvent<{ next: boolean }>,
+    ) => void;
   }
 >('UnwiredArrowKeys');
 
@@ -635,6 +639,8 @@ const NativeArrowKeys = requireNativeComponent<
 // `onBack` is given, Command-[. While `down`, Down Arrow from the text field's last line, and
 // while `onUndo` is given, Command-Z and Shift-Command-Z, as `redo`. While `onPalette` is given,
 // Command-K from anywhere inside, which this view takes itself while nothing else takes the keys.
+// While `onMessage` is given, J and K from anywhere in the window with no field focused and nothing
+// presented over it, as `next` for J.
 export function ArrowKeys({
   enabled = false,
   onArrow,
@@ -647,6 +653,7 @@ export function ArrowKeys({
   onDown,
   onUndo,
   onPalette,
+  onMessage,
   contentStyle,
   children,
   ...props
@@ -659,6 +666,7 @@ export function ArrowKeys({
   readonly onDown?: () => void;
   readonly onUndo?: (redo: boolean) => void;
   readonly onPalette?: () => void;
+  readonly onMessage?: ((next: boolean) => void) | undefined;
   readonly contentStyle?: ViewProps['style'];
   // Both Tab and Shift-Tab, or only one of them.
   readonly tabs?: boolean | 'forward' | 'back';
@@ -682,6 +690,10 @@ export function ArrowKeys({
       undo={onUndo !== undefined}
       palette={onPalette !== undefined}
       onPalette={onPalette}
+      messages={onMessage !== undefined}
+      onMessage={({ nativeEvent }) => {
+        onMessage?.(nativeEvent.next);
+      }}
       onUndo={({ nativeEvent }) => {
         onUndo?.(nativeEvent.redo);
       }}

@@ -72,7 +72,7 @@ import {
   DraftRow,
   useOpenDraft,
 } from './composer.tsx';
-import { Button, Notice, SFSymbol } from './design.tsx';
+import { ArrowKeys, Button, Notice, SFSymbol } from './design.tsx';
 import { ErrorReportingContext } from './error-reporting.tsx';
 import { FolderChoice } from './folder-choice.tsx';
 import {
@@ -1496,6 +1496,12 @@ export function Inbox({
           : [],
     };
   };
+  const beside = besideReader({
+    inWindow,
+    composing,
+    sidebar: use(SidebarToggleContext),
+    selected,
+  });
   // iPhone, and iPad's list beside the reader, select listed messages, not Drafts or the Outbox
   // (#3528, #3547).
   const selection = useInboxSelection({
@@ -1507,17 +1513,80 @@ export function Inbox({
     scope: JSON.stringify([profile, scope, folder, view, searching]),
     searching,
     toolbar,
-    ...besideReader({
-      inWindow,
-      composing,
-      sidebar: use(SidebarToggleContext),
-      selected,
-    }),
+    ...beside,
     onClose,
     rowOf: selectedRowOf,
     pinned,
   });
   useSelectionPane(selection.pane);
+  // The message row last opened, by section and row, as a search can list a message twice: saved
+  // and on the server.
+  const opened = useRef('');
+  // Opens a message row as tapping it does; a server result names no folder.
+  const openRow = (
+    item: Readonly<{ mailbox: InboxMailbox; message: { id: string } }>,
+    section: string,
+  ) => {
+    opened.current = `${section}\n${rowKey(item)}`;
+    motion.interrupt();
+    void select({
+      mailbox: item.mailbox.id,
+      id: item.message.id,
+      ...(section === 'gmail'
+        ? {}
+        : selectionOf(item.mailbox.id, item.message.id)),
+    });
+  };
+  // On iPad beside the reader, a hardware keyboard's J and K open the message row below or above the
+  // open one, as on the Mac (#3436), and scroll it to the list's middle. With none open, J opens the
+  // first.
+  const moveSelection = (next: boolean) => {
+    const step = next ? 1 : -1;
+    const messageRows = sections.flatMap(({ key, data }) =>
+      data.flatMap((item) =>
+        'outbox' in item || 'draft' in item ? [] : [{ item, section: key }],
+      ),
+    );
+    const isOpen = (index: number) => {
+      const row = messageRows[index];
+      return (
+        row !== undefined &&
+        selected?.mailbox === row.item.mailbox.id &&
+        selected.id === row.item.message.id
+      );
+    };
+    const last = messageRows.findIndex(
+      (row, index) =>
+        `${row.section}\n${rowKey(row.item)}` === opened.current &&
+        isOpen(index),
+    );
+    const at =
+      last === -1 ? messageRows.findIndex((_, index) => isOpen(index)) : last;
+    if (at === -1 && !next) {
+      return;
+    }
+    // A message listed twice opens once.
+    let to = at === -1 ? 0 : at + step;
+    while (isOpen(to)) {
+      to += step;
+    }
+    const target = messageRows[to];
+    if (target === undefined) {
+      return;
+    }
+    openRow(target.item, target.section);
+    const sectionIndex = placed.findIndex(({ key }) => key === target.section);
+    const itemIndex =
+      placed[sectionIndex]?.data.findIndex(
+        (row) => rowKey(row) === rowKey(target.item),
+      ) ?? -1;
+    // A section's header takes its first index.
+    list.current?.scrollToLocation({
+      sectionIndex,
+      itemIndex: itemIndex + 1,
+      viewPosition: 0.5,
+    });
+  };
   const empty = (
     <EmptyInbox
       unconnected={unconnected}
@@ -1612,6 +1681,12 @@ export function Inbox({
           </InboxHeading>
           <SectionList
             ref={list}
+            // A far row is not measured yet: scroll near it by the average row height instead.
+            onScrollToIndexFailed={({ averageItemLength, index }) => {
+              list.current
+                ?.getScrollResponder()
+                ?.scrollTo({ y: averageItemLength * index });
+            }}
             accessibilityLabel={t('inbox.messages')}
             automaticallyAdjustKeyboardInsets
             // One tap on a result or a mail server search action acts while the search field has focus (#2549).
@@ -1841,17 +1916,9 @@ export function Inbox({
                     checked={selection.checked(item)}
                     joined={selection.joined(item, section.data[index + 1])}
                     onSelect={() => {
-                      if (selection.toggled(item)) {
-                        return;
+                      if (!selection.toggled(item)) {
+                        openRow(item, section.key);
                       }
-                      motion.interrupt();
-                      void select({
-                        mailbox: item.mailbox.id,
-                        id: item.message.id,
-                        ...(section.key === 'gmail'
-                          ? {}
-                          : selectionOf(item.mailbox.id, item.message.id)),
-                      });
                     }}
                     selected={
                       selected?.mailbox === item.mailbox.id &&
@@ -1910,6 +1977,12 @@ export function Inbox({
             selection={selection.toolbar}
           />
         </View>
+        <MessageKeys
+          beside={beside.beside}
+          visible={visible}
+          selecting={selection.selecting}
+          onMessage={moveSelection}
+        />
       </SafeAreaView>
     </View>
   );
@@ -1959,6 +2032,26 @@ function besideReader({
     beside: ipad && inWindow && composing === undefined && !mailboxesInList,
     opened: selected === undefined ? '' : `${selected.mailbox}\n${selected.id}`,
   };
+}
+
+// J and K while the list shows beside iPad's reader, outside selecting.
+function MessageKeys({
+  beside,
+  visible,
+  selecting,
+  onMessage,
+}: Readonly<{
+  beside: boolean;
+  visible: boolean | undefined;
+  selecting: boolean;
+  onMessage: (next: boolean) => void;
+}>) {
+  return beside && visible !== false && !selecting ? (
+    <ArrowKeys
+      testID="message-keys"
+      onMessage={onMessage}
+    />
+  ) : null;
 }
 
 // The system toolbar holds New Message, so it needs onCompose (#1534).
