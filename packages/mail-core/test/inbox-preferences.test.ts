@@ -1283,6 +1283,33 @@ describe('synchronized Inbox preferences', () => {
     }).toStrictEqual({ refused: false, phone: new Set(), mac: new Set() });
   });
 
+  it('suggests an address again when another device’s earlier hide overtakes the pass that admitted it', async () => {
+    expect.hasAssertions();
+    const { server, mac, phone } = devices();
+    server.setReachable(false);
+    vi.setSystemTime(november8 + 1000);
+    await mac.store.hideSuggestion('work', 'lee@example.invalid');
+    vi.setSystemTime(november8 + 2000);
+    await phone.store.setListDensity('work', 'compact');
+    await phone.store.restoreSuggestions('work', ['lee@example.invalid']);
+    server.setReachable(true);
+    // The Mac publishes its hide after the phone pulled, so the phone's write conflicts.
+    const pull = phone.sync!.pullInboxPreferences;
+    vi.spyOn(phone.sync!, 'pullInboxPreferences').mockImplementationOnce(
+      async (owner, known) => {
+        const pulled = await pull(owner, known);
+        await mac.store.synchronize();
+        return pulled;
+      },
+    );
+    await phone.store.synchronize();
+    await phone.store.synchronize();
+    await mac.store.synchronize();
+    for (const device of [mac, phone]) {
+      expect(device.store.hiddenSuggestions('work')).toStrictEqual(new Set());
+    }
+  });
+
   it('keeps a hide chosen after an admission when another device’s earlier hide arrived first', async () => {
     expect.hasAssertions();
     const { server, mac, phone } = devices();

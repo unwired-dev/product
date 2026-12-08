@@ -591,10 +591,6 @@ export function createInboxPreferences(
           next,
         );
     });
-    // Kept for a Profile whose record did not open, until a pass reads it.
-    restoring = restoring.filter(
-      (restore) => !due.includes(restore) || unreadable.has(restore.profile),
-    );
     let conflicted = false;
     for (const { profile, fields } of stored.filter(sendable)) {
       conflicted =
@@ -605,6 +601,13 @@ export function createInboxPreferences(
         })) || conflicted;
     }
     pulled = conflicted ? undefined : { account, known, unreadable };
+    // Kept when another device's write won, or for a Profile whose record did not open, until a
+    // pass reads it.
+    if (!conflicted) {
+      restoring = restoring.filter(
+        (restore) => !due.includes(restore) || unreadable.has(restore.profile),
+      );
+    }
     if (
       !conflicted &&
       stored.some(({ fields }) =>
