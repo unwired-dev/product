@@ -3962,22 +3962,23 @@ describe('composing Drafts', () => {
     });
   });
 
-  it('inserts a template of the Draft’s Profile at the caret as one Undo step', async () => {
+  it('inserts a template of the Draft’s Profile at the caret, its variables filled, as one Undo step', async () => {
     expect.hasAssertions();
     const lease = {
       id: 'lease',
       name: 'Lease confirmation',
-      subject: 'Lease signing on Thursday',
+      subject: 'Lease signing with {First Name}',
       body: [
         {
           kind: 'paragraph',
-          spans: [{ text: 'Thursday works', marks: ['bold'] }],
+          spans: [{ text: 'Thursday works, {Full Name}', marks: ['bold'] }],
         },
       ],
     } as const;
     await composeWithTemplates(
       (draft) => ({
         ...draft,
+        to: [{ name: 'Tomáš Král', address: 'tomas@example.invalid' }],
         body: [{ kind: 'paragraph', spans: [{ text: 'Hi Tomáš, ' }] }],
       }),
       async (store) => {
@@ -4008,7 +4009,7 @@ describe('composing Drafts', () => {
           {
             id: 'template-lease',
             title: 'Lease confirmation',
-            subtitle: 'Subject: Lease signing on Thursday',
+            subtitle: 'Subject: Lease signing with {First Name}',
           },
           {
             id: 'template-address',
@@ -4021,18 +4022,21 @@ describe('composing Drafts', () => {
     ]);
     await chooseMenuItem('Lease confirmation');
     expect(shownBody()).toStrictEqual([
-      [{ text: 'Hi Tomáš, ' }, { text: 'Thursday works', marks: ['bold'] }],
+      [
+        { text: 'Hi Tomáš, ' },
+        { text: 'Thursday works, Tomáš Král', marks: ['bold'] },
+      ],
     ]);
     expect(screen.getByLabelText('Subject')).toHaveProp(
       'value',
-      'Lease signing on Thursday',
+      'Lease signing with Tomáš',
     );
     // An authored subject stays.
     await press('Templates');
     await chooseMenuItem('Shipping address');
     expect(screen.getByLabelText('Subject')).toHaveProp(
       'value',
-      'Lease signing on Thursday',
+      'Lease signing with Tomáš',
     );
     await press('Undo');
     await press('Undo');

@@ -5156,7 +5156,7 @@ function Editor({
   const askingLeftOut = useRef(false);
   const state = useDrafts();
   const colors = usePalette();
-  const { t } = useLocalization();
+  const { t, settings } = useLocalization();
   const [history, setHistory] = useState(() => historyOf(opening));
   // The latest history, ahead of rendering, so consecutive events each build on the last one.
   const historyNow = useRef(history);
@@ -5851,7 +5851,7 @@ function Editor({
     }
     const latest = authored.current;
     const applied = applyTemplate(
-      { ...latest, body: textOf(latest.body) },
+      { ...latest, body: textOf(latest.body), locale: settings.locale },
       selectionNow.current,
       template,
     );

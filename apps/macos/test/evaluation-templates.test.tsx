@@ -146,6 +146,44 @@ describe('the Tiptap evaluation composer’s Templates', () => {
     expect(subject()).toHaveProp('value', 'Lease signing on Thursday');
   });
 
+  it('clears the Subject a template gave on the page’s Undo of its insertion, gives it again on Redo, and keeps a Subject edited by hand since', async () => {
+    expect.hasAssertions();
+    injectedScripts.length = 0;
+    const { report, revision } = await compose();
+    await report({
+      document: [greeting],
+      selection: { start: 10, end: 10 },
+    });
+    await press('Templates');
+    await chooseMenuItem('Lease confirmation');
+    const insertion = revision();
+    await report({
+      document: [inserted],
+      selection: { start: 24, end: 24 },
+      replaced: insertion,
+    });
+    expect(subject()).toHaveProp('value', 'Lease signing on Thursday');
+    await report({ document: [greeting], restored: true, replacements: [] });
+    expect(subject()).toHaveProp('value', '');
+    await report({
+      document: [inserted],
+      restored: true,
+      replacements: [insertion],
+    });
+    expect(subject()).toHaveProp('value', 'Lease signing on Thursday');
+    // A Subject cleared by hand stays empty through the next Undo and Redo.
+    await act(async () => {
+      fireEvent.changeText(subject(), '');
+    });
+    await report({ document: [greeting], restored: true, replacements: [] });
+    await report({
+      document: [inserted],
+      restored: true,
+      replacements: [insertion],
+    });
+    expect(subject()).toHaveProp('value', '');
+  });
+
   it('keeps the Subject a Draft has', async () => {
     expect.hasAssertions();
     injectedScripts.length = 0;

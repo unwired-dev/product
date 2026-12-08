@@ -1,8 +1,11 @@
+import * as Arr from 'effect/Array';
 import * as Effect from 'effect/Effect';
+import * as Function from 'effect/Function';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
+import type { Recipient } from './draft-model.ts';
 import type { Registration } from './registration.ts';
 import type { SemanticDocument, Selection } from './semantic-document.ts';
 
@@ -15,13 +18,14 @@ import {
 } from './draft-sync.ts';
 import { ownerOf } from './drafts.ts';
 import {
+  imageCharacter,
   imagesOf,
   insertDocument,
   SemanticDocumentSchema,
 } from './semantic-document.ts';
 
-// A Mail Template: a reusable name, subject and body. It never carries recipients, attachments,
-// Inline Images, signatures or placeholders, and never sends anything.
+// A Mail Template: a reusable name, subject and body, whose variables are text such as {First Name}.
+// It never carries recipients, attachments, Inline Images or signatures, and never sends anything.
 export const MailTemplateSchema = Schema.Struct({
   name: Schema.String.check(Schema.makeFilter((name) => name.trim() !== '')),
   subject: Schema.String,
@@ -31,17 +35,123 @@ export const MailTemplateSchema = Schema.Struct({
 });
 export type MailTemplate = typeof MailTemplateSchema.Type;
 
-// Applies a template to a Draft as one edit: its body goes after the selection without replacing
-// authored text, and its subject fills only a Draft without one. Applied to an empty Draft, it
-// gives the template's subject and body.
+// The built-in variables a Draft fills, each written in a template as its name in braces, such as
+// {First Name}. My Name has no source yet and stays as written, as does a name in doubled braces.
+const variable =
+  /\{(?<name>First Name|Full Name|Profile Email|Today[’']s Date)\}/gu;
+type TemplateValues = ReadonlyMap<string, string | undefined>;
+
+// The values a Draft gives the built-in variables: its first To recipient's name, whose first word
+// is First Name ("Family, Given" gives the first word after the comma), its From address, and
+// today written in full in `locale`.
+const templateValues = (
+  draft: Readonly<{ from: string; to: readonly Recipient[] }>,
+  locale: string,
+): TemplateValues => {
+  const name = draft.to[0]?.name;
+  return new Map([
+    [
+      'First Name',
+      name
+        ?.slice(name.indexOf(',') + 1)
+        .split(/\s+/u)
+        .find((word) => word !== ''),
+    ],
+    ['Full Name', name],
+    ['Profile Email', draft.from],
+    [
+      'Today’s Date',
+      new Intl.DateTimeFormat(locale, { dateStyle: 'long' }).format(Date.now()),
+    ],
+  ]);
+};
+
+// The value of the variable `name`, kept within one line; none for a variable without a value.
+const valueOf = (name: string, values: TemplateValues) => {
+  const value = values
+    .get(name.replace("'", '’'))
+    ?.replaceAll(/\r\n?|[\n\u2028\u2029]/gu, ' ')
+    .replaceAll(imageCharacter, ' ');
+  return value?.trim() === '' ? undefined : value;
+};
+
+// `spans` with each built-in variable that has a value replaced by it, as literal text: a value is
+// never read as another variable. A variable split between spans takes the formatting of its
+// first character.
+const fill = <S extends Readonly<{ text: string }>>(
+  spans: readonly S[],
+  values: TemplateValues,
+): S[] => {
+  const text = spans.map((span) => span.text).join('');
+  const filled = [...text.matchAll(variable)].flatMap((match) => {
+    const start = match.index;
+    const end = start + match[0].length;
+    // A name in doubled braces is not a variable.
+    const value =
+      text[start - 1] === '{' || text[end] === '}'
+        ? undefined
+        : valueOf(match[1] ?? '', values);
+    return value === undefined ? [] : [{ start, end, value }];
+  });
+  // The spans and the variables in them, each walked once in order.
+  let from = 0;
+  let next = 0;
+  return spans.flatMap((span) => {
+    const start = from;
+    const end = start + span.text.length;
+    from = end;
+    let result = '';
+    let at = start;
+    for (
+      let each = filled[next];
+      each !== undefined && each.start < end;
+      each = filled[next]
+    ) {
+      result += text.slice(at, Math.max(at, each.start));
+      result += each.start >= start ? each.value : '';
+      at = Math.min(each.end, end);
+      // A variable that runs on into the next span is finished there.
+      if (each.end > end) {
+        break;
+      }
+      next += 1;
+    }
+    result += text.slice(at, end);
+    return result === '' ? [] : [{ ...span, text: result }];
+  });
+};
+
+// Applies a template to a Draft as one edit, its built-in variables filled from the Draft, with
+// today's date written in `locale`: its body goes after the selection without replacing authored
+// text, and its subject fills only a Draft without one. Applied to an empty Draft, it gives the
+// template's subject and body.
 export const applyTemplate = (
-  draft: Readonly<{ subject: string; body: SemanticDocument }>,
+  draft: Readonly<{
+    subject: string;
+    body: SemanticDocument;
+    from: string;
+    to: readonly Recipient[];
+    locale: string;
+  }>,
   selection: Selection,
   template: MailTemplate,
-) => ({
-  subject: draft.subject.trim() === '' ? template.subject : draft.subject,
-  edit: insertDocument(draft.body, selection, template.body),
-});
+) => {
+  const values = templateValues(draft, draft.locale);
+  return {
+    subject:
+      draft.subject.trim() === ''
+        ? (fill([{ text: template.subject }], values)[0]?.text ?? '')
+        : draft.subject,
+    edit: insertDocument(
+      draft.body,
+      selection,
+      Function.pipe(
+        template.body,
+        Arr.map((block) => ({ ...block, spans: fill(block.spans, values) })),
+      ),
+    ),
+  };
+};
 
 // A stored Mail Template: its identifier and the Mail Profile that owns it. A conflict copy keeps
 // this device's edit of a template another device changed first.
