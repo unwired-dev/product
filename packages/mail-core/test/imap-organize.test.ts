@@ -2209,6 +2209,44 @@ describe('searching IMAP mail at the server', () => {
     }
   });
 
+  it('keeps a result moved during a search out of that search', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Trash', ['trash']);
+    imap.deliver('INBOX', { subject: 'Invoice to trash' });
+    const reading = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    let holding = false;
+    const inbox = createImapInbox({
+      ...imap.native,
+      imapEnvelopes: async (...args) => {
+        const envelopes = await imap.native.imapEnvelopes(...args);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the second search waits.
+        if (holding) {
+          holding = false;
+          reading.resolve(undefined);
+          await release.promise;
+        }
+        return envelopes;
+      },
+    });
+    try {
+      await inbox.load();
+      const [result] = foundMessages(await inbox.searchGmail('invoice'));
+      assert.ok(result);
+      holding = true;
+      const searching = inbox.searchGmail('invoice');
+      await reading.promise;
+      await inbox.organize(result, { kind: 'trash', destination: 'Trash' });
+      release.resolve(undefined);
+      expect(foundMessages(await searching)).toStrictEqual([]);
+      expect(ready(inbox.getSnapshot()).found).toBeUndefined();
+    } finally {
+      release.resolve(undefined);
+      inbox.forget();
+    }
+  });
+
   it('drops a result the server no longer has from the open search, keeping the rest', async () => {
     expect.hasAssertions();
     const imap = organizedServer();

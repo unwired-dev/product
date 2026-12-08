@@ -660,6 +660,115 @@ describe('synchronizing a Gmail Inbox', () => {
     expect(generations).toStrictEqual(['0', '1']);
   });
 
+  it('answers a search while a change waits behind mailbox verification, leaving its result out', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const archived = gmail.deliver({ subject: 'Invoice to archive' });
+    const kept = gmail.deliver({ subject: 'Invoice to keep' });
+    const read = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    let verifying = false;
+    let searching = false;
+    const inbox = createInboxStore({
+      ...gmail.native,
+      gmailRequest: async (path, query, scope) => {
+        const answer = await gmail.native.gmailRequest(path, query, scope);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the search's read waits.
+        if (searching && path === `messages/${archived}`) {
+          read.resolve(undefined);
+          await release.promise;
+        }
+        return answer;
+      },
+      openMailbox: async () => {
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Verification is under way.
+        if (verifying) {
+          throw Object.assign(new Error('Verification under way'), {
+            code: 'mailbox-invalidated',
+          });
+        }
+        return gmail.native.openMailbox();
+      },
+    });
+    await inbox.load();
+    const message = ready(inbox.getSnapshot()).messages.find(
+      ({ id }) => id === archived,
+    );
+    assert.ok(message);
+    searching = true;
+    const answer = inbox.searchGmail('Invoice');
+    await read.promise;
+    verifying = true;
+    await inbox.organize(message, gmailAction.archive);
+    expect(ready(inbox.getSnapshot()).saving).toBe(1);
+    release.resolve(undefined);
+    const page = await answer;
+    assert.ok(page?.kind === 'found');
+    expect(page.messages.map(({ id }) => id)).toStrictEqual([kept]);
+  });
+
+  it('asks Gmail again for a search result whose change another Inbox settled, once this Inbox adopts it', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const id = gmail.deliver({ subject: 'Invoice to trash' });
+    const dispatching = Promise.withResolvers<undefined>();
+    const write = Promise.withResolvers<undefined>();
+    const opening = Promise.withResolvers<undefined>();
+    const open = Promise.withResolvers<undefined>();
+    const read = Promise.withResolvers<undefined>();
+    let gated = false;
+    const writer = createInboxStore({
+      ...gmail.native,
+      gmailModify: async (change, scope) => {
+        dispatching.resolve(undefined);
+        await write.promise;
+        return gmail.native.gmailModify(change, scope);
+      },
+    });
+    const reader = createInboxStore({
+      ...gmail.native,
+      openMailbox: async () => {
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the reload waits.
+        if (gated) {
+          opening.resolve(undefined);
+          await open.promise;
+        }
+        return gmail.native.openMailbox();
+      },
+      gmailRequest: async (path, query, scope) => {
+        const answer = await gmail.native.gmailRequest(path, query, scope);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Resolves once the search reads it.
+        if (path === `messages/${id}`) {
+          read.resolve(undefined);
+        }
+        return answer;
+      },
+    });
+    await writer.load();
+    const [message] = ready(writer.getSnapshot()).messages;
+    assert.ok(message);
+    const change = writer.organize(message, gmailAction.trash);
+    await dispatching.promise;
+    await reader.load();
+    expect(ready(reader.getSnapshot()).pending).toBe(1);
+
+    // The reader reloads while its search waits; the writer's Delete lands meanwhile.
+    gated = true;
+    const reload = reader.load();
+    await opening.promise;
+    const searching = reader.searchGmail('Invoice');
+    await read.promise;
+    write.resolve(undefined);
+    await change;
+    open.resolve(undefined);
+    await reload;
+    expect(ready(reader.getSnapshot()).pending).toBe(0);
+    await expect(searching).resolves.toMatchObject({
+      kind: 'found',
+      messages: [],
+    });
+  });
+
   it('keeps a result Gmail confirmed deleted out when a search answer read before the deletion arrives afterwards', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();

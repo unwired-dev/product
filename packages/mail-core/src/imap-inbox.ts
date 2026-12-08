@@ -1191,6 +1191,10 @@ export function createImapInbox(
     | undefined = undefined;
   // Online search results, by message ID, held for the reader until the Inbox closes.
   const found = new Map<string, ImapMessage>();
+  // Messages a confirmed change moved or removed. A server never reuses a UID within its
+  // UIDVALIDITY, so a search answer that still lists one was read before the change.
+  // ponytail: grows with the moves confirmed while the Inbox is open.
+  const gone = new Set<string>();
   // Saved and queued changes not withdrawn, the same array while none of them changes.
   let changeList: Readonly<{
     durable: readonly ImapPending[] | undefined;
@@ -2137,6 +2141,7 @@ export function createImapInbox(
       document = undefined;
       folderViews.clear();
       found.clear();
+      gone.clear();
       selectionReference = undefined;
       discardAttachments();
       remoteContent.releaseAll();
@@ -2392,6 +2397,9 @@ export function createImapInbox(
         ...view,
         messages: settledMessages(view.messages, change, answer),
       });
+    }
+    if (settledMessages([change.message], change, answer).length === 0) {
+      gone.add(change.message.id);
     }
     const searched = found.get(change.message.id);
     if (searched !== undefined) {
@@ -3814,7 +3822,8 @@ export function createImapInbox(
               addressed(folder, matches).map((match) =>
                 listedMessage(folder, uidValidity, match),
               ),
-            ),
+            )
+            .filter(({ id }) => !gone.has(id)),
         );
         for (const message of messages) {
           found.set(message.id, message);
@@ -4360,6 +4369,7 @@ export function createImapInbox(
       reservations.clear();
       limited.clear();
       found.clear();
+      gone.clear();
       selectionReference = undefined;
       queued = [];
       withdrawals = new Set();

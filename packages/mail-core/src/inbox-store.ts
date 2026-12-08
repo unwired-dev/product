@@ -4391,29 +4391,36 @@ export function createInboxStore(
     if (!stillShows(mailbox, reading)) {
       return undefined;
     }
-    const uncertain = () =>
-      page.messages.filter(({ id }) => unsure(id, since)).map(({ id }) => id);
-    if (uncertain().length > 0) {
+    // Every result found uncertain while this answer waits, however its change later leaves.
+    const uncertain = new Set<string>();
+    const recheck = () => {
+      for (const { id } of page.messages) {
+        if (unsure(id, since)) {
+          uncertain.add(id);
+        }
+      }
+      return [...uncertain];
+    };
+    if (recheck().length > 0) {
       // Waits while local work may still send the changes on their way.
       yield* until(
         () =>
           !stillShows(mailbox, reading) ||
-          !uncertain().some(onItsWay) ||
-          (advancing === 0 && queued.length === 0),
+          !recheck().some(onItsWay) ||
+          advancing === 0,
       );
       const current = opened;
       if (!stillShows(mailbox, reading) || current === undefined) {
         return undefined;
       }
-      if (uncertain().some((id) => !onItsWay(id))) {
+      if (recheck().some((id) => !onItsWay(id))) {
         return yield* readResults((next) =>
           answerPage(current, request, { reading, since: next }),
         );
       }
     }
     // What is left uncertain waits for changes that cannot reach the provider for now.
-    const left = new Set(uncertain());
-    const messages = page.messages.filter(({ id }) => !left.has(id));
+    const messages = page.messages.filter(({ id }) => !uncertain.has(id));
     for (const message of messages) {
       hold(message, since);
     }
@@ -4579,17 +4586,24 @@ export function createInboxStore(
         ...(undoing === undefined ? {} : { undoing }),
       };
     }
+    // Counts as work that may send these changes from before they show until their load ends.
+    advancing += 1;
     publish(render());
     // Resolves false when a change rolled back unsaved.
     const send = async () => {
-      const saved = await runLogged(persistence.withPermit(save));
-      // During a usage limit's pause the saved change waits for the next synchronization.
-      if (saved && requestedFor === ownership && pause === undefined) {
-        await load();
+      try {
+        const saved = await runLogged(persistence.withPermit(save));
+        // During a usage limit's pause the saved change waits for the next synchronization.
+        if (saved && requestedFor === ownership && pause === undefined) {
+          await load();
+        }
+        return !requests.some((request) => rolledBack.has(request));
+      } finally {
+        advancing -= 1;
+        wake();
       }
-      return !requests.some((request) => rolledBack.has(request));
     };
-    return advance(send());
+    return send();
   };
 
   // A failed creation that changed access recovers the Inbox, unless its owner already left. Gmail
