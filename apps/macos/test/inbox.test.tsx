@@ -451,17 +451,26 @@ describe('message list', () => {
         );
       // Up opens nothing, Down the first result, then the next; other keys and modified
       // arrows open nothing.
-      await key('ArrowUp');
-      expect(opened()).toBeUndefined();
-      await key('ArrowDown', { shiftKey: true });
-      await key('a');
-      expect(opened()).toBeUndefined();
-      await key('ArrowDown');
-      expect(opened()).toBe('Found second');
-      await key('ArrowDown');
-      expect(opened()).toBe('Found first');
-      await key('ArrowUp');
-      expect(opened()).toBe('Found second');
+      const seen: Array<string | undefined> = [];
+      for (const [name, modifiers] of [
+        ['ArrowUp', {}],
+        ['ArrowDown', { shiftKey: true }],
+        ['a', {}],
+        ['ArrowDown', {}],
+        ['ArrowDown', {}],
+        ['ArrowUp', {}],
+      ] as const) {
+        await key(name, modifiers);
+        seen.push(opened());
+      }
+      expect(seen).toStrictEqual([
+        undefined,
+        undefined,
+        undefined,
+        'Found second',
+        'Found first',
+        'Found second',
+      ]);
       expect(field.props.value).toBe('Found');
     } finally {
       await cleanup();
