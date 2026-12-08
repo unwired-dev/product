@@ -4835,6 +4835,8 @@ final class WindowTests: XCTestCase {
     func open(capturing: Bool = false) throws {
       app.menuBars.menuBarItems["Help"].click()
       XCTAssertTrue(item.waitForExistence(timeout: 10))
+      // AppKit's Help Search field stays out: Keyboard Shortcuts is Help's only item.
+      XCTAssertEqual(app.menuBars.menuBarItems["Help"].menuItems.count, 1)
       if capturing {
         // Only the Help title and its open menu: the rest of the screen shows other apps.
         let screen = XCUIScreen.main.screenshot().image
