@@ -614,6 +614,58 @@ describe('the Pins mailbox of a window', () => {
     await expect(window.listed()).resolves.toStrictEqual([]);
   });
 
+  it('lists in no window a pinned Thread another window found its provider no longer has', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const inbox = await gmailInbox(gmail.native);
+    const gone = gmail.deliver({ at: day(1), thread: 'plan' });
+    const { pins } = pinStorage();
+    await pins.pin('gmail', 'plan');
+    const first = pinsWindow(pins, [{ id: 'gmail', provider: 'gmail', inbox }]);
+    await expect(first.listed()).resolves.toStrictEqual([`gmail ${gone}`]);
+    gmail.remove(gone);
+    // Another window's read of the Thread.
+    await expect(inbox.readPinnedThread('plan')).resolves.toBe('read');
+    await vi.waitFor(() => {
+      expect(first.mailbox.listed().entries).toStrictEqual([]);
+    });
+  });
+
+  it('lists a pinned Microsoft message Graph named no conversation for', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const inbox = await gmailInbox(
+      {
+        ...graph.native,
+        graphRequest: async (url, scope) => {
+          const reply = await graph.native.graphRequest(url, scope);
+          return {
+            ...reply,
+            body: reply.body.replaceAll(
+              '"conversationId":"unnamed"',
+              '"conversationId":""',
+            ),
+          };
+        },
+      },
+      'microsoft-graph',
+    );
+    const lone = graph.deliver({
+      at: day(1),
+      conversation: 'unnamed',
+      folder: 'archive',
+    });
+    const { pins } = pinStorage();
+    await pins.pin('outlook', lone);
+    const window = pinsWindow(pins, [
+      { id: 'outlook', provider: 'microsoft-graph', inbox },
+    ]);
+    await vi.waitFor(() => {
+      expect(window.mailbox.listed().entries).toHaveLength(1);
+    });
+    await expect(window.listed()).resolves.toStrictEqual([`outlook ${lone}`]);
+  });
+
   it('has not listed while a pinned Thread is read from its provider, and asks again after a failed read only once the mailbox synchronized', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();

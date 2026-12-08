@@ -34,6 +34,11 @@ type Asked =
   | Readonly<{ failedAfter: string | undefined }>;
 const underWay = (asked: Asked | undefined) =>
   asked === 'asking' || asked === 'answered';
+// Whether a pinned Thread is asked of its provider: never yet, or after a failed read once the
+// mailbox synchronized again.
+const askable = (asked: Asked | undefined, synchronized: string | undefined) =>
+  asked === undefined ||
+  (!underWay(asked) && asked !== 'asked' && asked.failedAfter !== synchronized);
 
 // The folder or view a pinned message is listed in, whose actions it has: an IMAP message's folder,
 // a Microsoft message's folder, which its one label other than Unread or a category names; for Gmail, Spam, Trash or the Inbox by
@@ -154,16 +159,11 @@ export function createPinsMailbox<
     const synchronized =
       state.kind === 'ready' ? state.synchronizedAt : undefined;
     const saved = new Set(answer.messages.map(pinnedThread));
-    const thread = threadsOf(id).find((pinnedOne) => {
-      const asked = each.provider.get(pinnedOne);
-      return (
+    const thread = threadsOf(id).find(
+      (pinnedOne) =>
         !saved.has(pinnedOne) &&
-        (asked === undefined ||
-          (!underWay(asked) &&
-            asked !== 'asked' &&
-            asked.failedAfter !== synchronized))
-      );
-    });
+        askable(each.provider.get(pinnedOne), synchronized),
+    );
     if (thread === undefined) {
       return;
     }

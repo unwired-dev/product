@@ -449,6 +449,8 @@ window has revealed them. Each message counts once, in its latest saved state, n
 `readPinnedThread` reads a pinned Gmail or Microsoft Thread none of whose messages is saved from its
 provider, as [`findThread`](catch-up.md#thread-view) reads the rest of a Thread, and holds its
 messages for the reader until the Inbox closes ([#3713](https://github.com/unwired-dev/product/issues/3713)).
+A Microsoft message Graph named no conversation for is pinned by its own ID, so Graph is asked for
+that message once no conversation has the ID.
 `savedThreadMail` then answers those the provider last answered for that Thread, but Drafts,
 still without asking the provider, until a message of the Thread is saved; the saved copies list
 from then on. It resolves `read` once the
