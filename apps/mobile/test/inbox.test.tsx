@@ -3793,46 +3793,6 @@ describe('command palette', () => {
     ).toBeSelected();
   });
 
-  it('leaves the reader before Go To Pins shows it, listed after Inbox and before Sent', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
-    gmail.deliver({
-      from: 'Oliver Park <oliver@example.invalid>',
-      subject: 'Saturday, by the river?',
-    });
-    await renderConnected(gmail.native);
-    await fireEvent.press(
-      await screen.findByRole('button', {
-        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
-      }),
-    );
-    await openPalette(
-      await screen.findByRole('header', { name: 'Saturday, by the river?' }),
-    );
-    const commands = openedPalette()
-      .getAllByRole('button')
-      .map((item) => String(item.props.accessibilityLabel));
-    const inbox = commands.indexOf('Inbox');
-    expect(commands.slice(inbox, inbox + 3)).toStrictEqual([
-      'Inbox',
-      'Pins',
-      'Sent',
-    ]);
-    await fireEvent.changeText(
-      screen.getByPlaceholderText('Type a command'),
-      'pinned',
-    );
-    await act(async () => {
-      await fireEvent.press(
-        openedPalette().getByRole('button', { name: 'Pins' }),
-      );
-    });
-    expect(screen.queryByText('oliver@example.invalid')).toBeNull();
-    expect(
-      screen.getByRole('button', { name: 'Pins. In All Mailboxes' }),
-    ).toBeSelected();
-  });
-
   it('keeps the reader beside the list when Go To shows a Unified Mailbox in a regular-width window', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
@@ -4115,7 +4075,9 @@ describe('pinning', () => {
   }
 
   // A Thread of two Gmail messages, its first open in the reader, with `devicePins` storage.
-  async function openThread() {
+  async function openThread(
+    options: Omit<Parameters<typeof renderConnected>[2], 'pinsFor'> = {},
+  ) {
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
     const first = gmail.deliver({
       from: 'Oliver Park <oliver@example.invalid>',
@@ -4130,7 +4092,7 @@ describe('pinning', () => {
       thread: first,
     });
     const { storage, pinsFor, opened } = devicePins();
-    await renderConnected(gmail.native, 'gmail', { pinsFor });
+    await renderConnected(gmail.native, 'gmail', { ...options, pinsFor });
     const { pins, another } = opened;
     ok(pins !== undefined && another !== undefined);
     await fireEvent.press(await screen.findByRole('button', { name: row }));
@@ -4175,6 +4137,58 @@ describe('pinning', () => {
       screen.findByRole('button', { name: `${row}. Pinned` }),
     ).resolves.toBeVisible();
   });
+
+  // Go To Pins, listed after Inbox and before Sent as Favorites lists them, shows Pins as its row
+  // does: on iPhone it leaves the reader first; beside the list on iPad, the reader stays.
+  it.each([
+    { width: 'compact', options: {}, readerStays: false },
+    {
+      width: 'regular',
+      options: { windowBar: createWindowBar() },
+      readerStays: true,
+    },
+  ])(
+    'goes to Pins from the Command Palette in a $width window',
+    async ({ options, readerStays }) => {
+      expect.hasAssertions();
+      const { first, pins } = await openThread(options);
+      await act(async () => {
+        await pins.pin(alex, first);
+      });
+      await openPalette(
+        await screen.findByRole('header', { name: 'Saturday, by the river?' }),
+      );
+      const commands = openedPalette()
+        .getAllByRole('button')
+        .map((item) => String(item.props.accessibilityLabel));
+      const inbox = commands.indexOf('Inbox');
+      expect(commands.slice(inbox, inbox + 3)).toStrictEqual([
+        'Inbox',
+        'Pins',
+        'Sent',
+      ]);
+      await fireEvent.changeText(
+        screen.getByPlaceholderText('Type a command'),
+        'pinned',
+      );
+      await act(async () => {
+        await fireEvent.press(
+          openedPalette().getByRole('button', { name: 'Pins' }),
+        );
+      });
+      expect(
+        screen.getByRole('button', { name: 'Pins. In All Mailboxes' }),
+      ).toBeSelected();
+      await expect(
+        screen.findByRole('button', {
+          name: `${replyRow}. Pinned. In alex@example.invalid`,
+        }),
+      ).resolves.toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Folders' }) !== null).toBe(
+        readerStays,
+      );
+    },
+  );
 
   it('lists a Thread pinned while Pins is open, until it is unpinned', async () => {
     expect.hasAssertions();

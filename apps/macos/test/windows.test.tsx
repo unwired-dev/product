@@ -2042,39 +2042,6 @@ describe('mac window selection with the shared mock mailbox', () => {
     expect(app.queryByTestId('palette-outside-click')).toBeNull();
   });
 
-  it('goes to Pins from the Command Palette while Favorites does not show its row', async () => {
-    expect.hasAssertions();
-    const app = await render(
-      <Windows
-        first
-        second={false}
-      />,
-    );
-    await app.findByRole('button', { name: 'All Inboxes' });
-    await fireEvent.press(app.getByRole('button', { name: 'Favorites' }));
-    expect(
-      app.queryByRole('button', { name: 'Pins. In All Mailboxes' }),
-    ).toBeNull();
-    await fireEvent.press(
-      app.getByRole('button', { name: 'Open Command Palette' }),
-    );
-    const palette = within(app.getByTestId('command-palette'));
-    // Go To lists Pins after Inbox and before Sent, as Favorites does.
-    const goTo = palette
-      .getAllByRole('button')
-      .map((item) => String(item.props.accessibilityLabel));
-    expect(
-      goTo.slice(goTo.indexOf('Inbox'), goTo.indexOf('Inbox') + 3),
-    ).toStrictEqual(['Inbox', 'Pins', 'Sent']);
-    await fireEvent.changeText(
-      app.getByPlaceholderText('Type a command'),
-      'pinned',
-    );
-    await fireEvent.press(palette.getByRole('button', { name: 'Pins' }));
-    expect(app.queryByPlaceholderText('Type a command')).toBeNull();
-    expect(app.getByRole('header', { name: 'Pins' })).toBeVisible();
-  });
-
   it('keeps a closing Command Palette out of reach while it fades and reopens it empty', async () => {
     expect.hasAssertions();
     // The exit never finishes here, so the closed panel is still leaving when the palette reopens.
@@ -2367,6 +2334,62 @@ describe('mac windows over a connected Gmail mailbox', () => {
           first.queryByRole('button', { name: /Lunch on Friday/u }),
         ).toBeNull();
       });
+    } finally {
+      await app.unmount();
+    }
+  });
+
+  it('goes to Pins from the Command Palette while Favorites does not show its row', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const lunch = gmail.deliver({ subject: 'Lunch on Friday', unread: false });
+    gmail.deliver({ subject: 'Trip plans', unread: false });
+    const { registration } = await connectedRegistration();
+    const { pins } = pinStorage(registration);
+    showMailboxes(singleMailbox(createInboxStore(gmail.native), alex));
+    const app = await render(
+      <PinsContext value={pins}>
+        <Windows
+          first
+          second={false}
+        />
+      </PinsContext>,
+    );
+    try {
+      const first = within(app.getByTestId('inbox-window-first'));
+      await first.findByRole('button', { name: /Trip plans/u });
+      await act(async () => {
+        await pins.pin(alex, lunch);
+      });
+      await fireEvent.press(first.getByRole('button', { name: 'Favorites' }));
+      expect(
+        first.queryByRole('button', { name: 'Pins. In All Mailboxes' }),
+      ).toBeNull();
+      await fireEvent.press(
+        first.getByRole('button', { name: 'Open Command Palette' }),
+      );
+      const palette = within(first.getByTestId('command-palette'));
+      // Go To lists Pins after Inbox and before Sent, as Favorites does.
+      const commands = palette
+        .getAllByRole('button')
+        .map((item) => String(item.props.accessibilityLabel));
+      const inbox = commands.indexOf('Inbox');
+      expect(commands.slice(inbox, inbox + 3)).toStrictEqual([
+        'Inbox',
+        'Pins',
+        'Sent',
+      ]);
+      await fireEvent.changeText(
+        first.getByPlaceholderText('Type a command'),
+        'pinned',
+      );
+      await fireEvent.press(palette.getByRole('button', { name: 'Pins' }));
+      expect(first.queryByPlaceholderText('Type a command')).toBeNull();
+      expect(first.getByRole('header', { name: 'Pins' })).toBeVisible();
+      await expect(
+        first.findByRole('button', { name: /Lunch on Friday/u }),
+      ).resolves.toBeVisible();
+      expect(first.queryByRole('button', { name: /Trip plans/u })).toBeNull();
     } finally {
       await app.unmount();
     }
