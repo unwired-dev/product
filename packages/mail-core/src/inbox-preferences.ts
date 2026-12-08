@@ -682,9 +682,11 @@ export function createInboxPreferences(
           const field = fields[name];
           const chosen =
             typeof value === 'function' ? value(field?.value) : value;
+          // The same value is chosen again when a queued admission would replace it.
           if (
             chosen === undefined ||
-            JSON.stringify(field?.value) === JSON.stringify(chosen)
+            (JSON.stringify(field?.value) === JSON.stringify(chosen) &&
+              !admitted.some((after) => after > (field?.at ?? 0)))
           ) {
             return next;
           }

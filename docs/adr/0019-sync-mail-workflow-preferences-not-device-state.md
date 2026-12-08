@@ -54,7 +54,7 @@ a Draft to the Outbox with it in To, Cc or Bcc, on any device; an Undo Send does
 not hide it again. The device suggests those recipients again at once, also
 offline, by writing `false` over every hide it has stored before that admission,
 in storage's order rather than by clock, stamped with the admission time or just
-after that hide when the hide's stamp is later. Once it has pulled the Profile's
+after that hide when the hide's stamp is at or after it. Once it has pulled the Profile's
 latest record it does the same, stamped with the admission time, for a hide
 another device made before the admission. A hide made here since is stamped
 after each admission it follows, so it stands whatever the clock says, and

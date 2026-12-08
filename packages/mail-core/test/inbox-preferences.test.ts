@@ -1283,6 +1283,41 @@ describe('synchronized Inbox preferences', () => {
     }).toStrictEqual({ refused: false, phone: new Set(), mac: new Set() });
   });
 
+  it('keeps a hide chosen after an admission when another device’s earlier hide arrived first', async () => {
+    expect.hasAssertions();
+    const { server, mac, phone } = devices();
+    vi.setSystemTime(november8 + 3000);
+    await mac.store.hideSuggestion('work', 'lee@example.invalid');
+    await mac.store.synchronize();
+    // The phone admits a Draft to Lee while it pulls the Mac's hide, then hides him itself.
+    vi.setSystemTime(november8 + 5000);
+    const pull = phone.sync!.pullInboxPreferences;
+    const admitted: Array<Promise<void>> = [];
+    vi.spyOn(phone.sync!, 'pullInboxPreferences').mockImplementationOnce(
+      async (owner, known) => {
+        const pulled = await pull(owner, known);
+        admitted.push(
+          phone.store.restoreSuggestions('work', ['lee@example.invalid']),
+        );
+        // Offline before the next pass.
+        server.setReachable(false);
+        return pulled;
+      },
+    );
+    await phone.store.synchronize();
+    await Promise.all(admitted);
+    vi.setSystemTime(november8 + 6000);
+    await phone.store.hideSuggestion('work', 'lee@example.invalid');
+    server.setReachable(true);
+    await phone.store.synchronize();
+    await mac.store.synchronize();
+    for (const device of [mac, phone]) {
+      expect(device.store.hiddenSuggestions('work')).toStrictEqual(
+        new Set(['lee@example.invalid']),
+      );
+    }
+  });
+
   it('suggests an address again once its Profile reads, when a Draft to it was admitted while the record did not open', async () => {
     expect.hasAssertions();
     const { mac, phone } = devices();
