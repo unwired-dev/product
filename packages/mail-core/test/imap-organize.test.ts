@@ -1845,6 +1845,7 @@ describe('searching IMAP mail at the server', () => {
     await before.organize(result, { kind: 'read' });
     expect(imap.server.changes).toStrictEqual([]);
   });
+
   it('drops a result the server no longer has from the open search, keeping the rest', async () => {
     expect.hasAssertions();
     const imap = organizedServer();

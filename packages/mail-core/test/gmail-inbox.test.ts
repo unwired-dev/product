@@ -798,6 +798,54 @@ describe('synchronizing a Gmail Inbox', () => {
     expect(gmail.labelsOf(id)).not.toContain('TRASH');
     expect(held()?.labels).not.toContain('TRASH');
   });
+
+  it('rolls back a change to a search result a pinned Thread listed when the change cannot be saved', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const id = gmail.deliver({ subject: 'Invoice archived', thread: 'plan' });
+    gmail.archive(id);
+    let holding = false;
+    const opening = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    const inbox = createInboxStore({
+      ...gmail.native,
+      openMailbox: async () => {
+        const cache = await gmail.native.openMailbox();
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the save's reopen waits.
+        if (!holding) {
+          return cache;
+        }
+        opening.resolve(undefined);
+        await release.promise;
+        return { ...cache, availability: 'retry' };
+      },
+    });
+    try {
+      await inbox.load();
+      await vi.waitFor(() => {
+        expect(ready(inbox.getSnapshot()).history?.complete).toBe(true);
+      });
+      await inbox.searchGmail('Invoice');
+      const held = () =>
+        ready(inbox.getSnapshot()).found?.find((message) => message.id === id);
+      const result = held();
+      assert.ok(result);
+      holding = true;
+      const starring = inbox.organize(result, gmailAction.star);
+      await opening.promise;
+      // Pins lists the starred result while its change waits to be saved.
+      await inbox.savedThreadMail(['plan']);
+      release.resolve(undefined);
+      await starring;
+      expect(ready(inbox.getSnapshot()).notice?.kind).toBe('unsaved');
+      expect(gmail.labelsOf(id)).not.toContain('STARRED');
+      expect(held()?.labels).not.toContain('STARRED');
+    } finally {
+      release.resolve(undefined);
+      inbox.forget();
+    }
+  });
+
   it('keeps cached mail through authentication and retry states, and hides it when storage fails', async () => {
     expect.hasAssertions();
     const logged: unknown[] = [];

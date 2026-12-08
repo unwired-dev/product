@@ -4416,28 +4416,32 @@ export function createInboxStore(
           changed.id === saved.id ? relabeled(current, action) : current,
         { message: saved, labels: labelsOf(saved) },
       );
-      return (
-        [
-          listedMessage(shownState, message.id),
-          found.get(message.id)?.message,
-        ].find((copy) => JSON.stringify(copy) === JSON.stringify(message)) ??
-        message
-      );
+      return {
+        saved,
+        message:
+          [
+            listedMessage(shownState, message.id),
+            shownState.found?.find(({ id }) => id === message.id),
+          ].find((copy) => JSON.stringify(copy) === JSON.stringify(message)) ??
+          message,
+      };
     });
     const unlisted = owned.filter(
-      (message) => listedMessage(shownState, message.id) !== message,
+      ({ message }) => listedMessage(shownState, message.id) !== message,
     );
+    // Held as saved: rendering applies the changes still waiting, and a refusal rolls them back.
     const newly = unlisted.filter(
-      (message) => found.get(message.id)?.message !== message,
+      ({ saved }) =>
+        JSON.stringify(found.get(saved.id)?.message) !== JSON.stringify(saved),
     );
-    for (const message of newly) {
-      found.set(message.id, { message, at: stamp() });
+    for (const { saved } of newly) {
+      found.set(saved.id, { message: saved, at: stamp() });
     }
-    claim(unlisted);
+    claim(unlisted.map(({ message }) => message));
     if (newly.length > 0) {
       publish(render());
     }
-    return owned;
+    return owned.map(({ message }) => message);
   };
 
   // One page of the provider's search of this mailbox: Gmail's, or Graph's across every folder.
@@ -4555,11 +4559,12 @@ export function createInboxStore(
   const holdProviderThread = (
     scope: MailboxScope,
     reading: number,
-    mailbox: MailboxScope | undefined,
     {
+      mailbox,
       answered,
       ...thread
     }: Readonly<{
+      mailbox: MailboxScope | undefined;
       id?: string;
       threadId: string;
       answered?: (ids: readonly string[]) => void;
@@ -5189,7 +5194,7 @@ export function createInboxStore(
         return Promise.resolve(undefined);
       }
       return runLogged(
-        holdProviderThread(scope, reading, mailbox, { id, threadId }).pipe(
+        holdProviderThread(scope, reading, { mailbox, id, threadId }).pipe(
           Effect.map((read) =>
             Option.match(read ?? Option.none(), {
               onNone: () => undefined,
@@ -5221,7 +5226,8 @@ export function createInboxStore(
       const answered = (answer: 'read' | 'failed') =>
         owner === reading && state.kind === 'ready' ? answer : undefined;
       return runLogged(
-        holdProviderThread(scope, reading, mailbox, {
+        holdProviderThread(scope, reading, {
+          mailbox,
           threadId: thread,
           answered: (ids) => {
             pinnedReads.set(thread, ids);
