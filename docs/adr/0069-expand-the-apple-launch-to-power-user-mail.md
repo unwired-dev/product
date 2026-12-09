@@ -11,8 +11,10 @@ The owner accepted the existing personal Outlook.com evidence for public release
 checks that need a real Outlook.com account, including the Mac mail loop,
 authorization recovery and uncertain delivery. The unrun scenarios stay qualification
 limitations, listed in the [certification status](../microsoft-mail.md#certification-status);
-deterministic, mocked-provider and native checks continue. This supersedes the
-2026-11-30 live-evidence requirement below for personal Outlook.com.
+deterministic, mocked-provider and native checks continue. For personal Outlook.com
+this supersedes the 2026-11-30 live-evidence requirement below and the decision's
+requirement of real evidence on all three maintained Apple hosts, including the Mac
+mail loop.
 
 ## Personal Outlook.com certification acceptance, 2026-11-30
 
