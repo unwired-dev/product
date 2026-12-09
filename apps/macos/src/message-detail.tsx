@@ -888,18 +888,11 @@ function ThreadMessages({
   // Scrolls to an older opened message once a layout shows the content a viewport beyond it, so
   // AppKit does not stop short of it, and keeps the content reaching that far as it moves.
   const place = useCallback(() => {
-    if (viewport === undefined || section.current === null) {
+    // Until the Thread is first read, which may move it, the opened message is not placed.
+    if (viewport === undefined || section.current === null || !settled) {
       return;
     }
-    const { height, floor, offset: read } = viewport.get();
-    // Until the Thread is first read, which may move it, the opened message is not placed; if the
-    // person reads on meanwhile, AppKit keeps what they read in place as the Thread arrives.
-    if (!settled) {
-      if (read > 0) {
-        placed.current = opened;
-      }
-      return;
-    }
+    const { floor } = viewport.get();
     // The newest stays at the top, where the reader opens; a newer message arriving later moves
     // nothing.
     if (index === 0) {
@@ -910,11 +903,12 @@ function ThreadMessages({
       }
       return;
     }
-    // Measured in the layout committed last, with the content around it: a layout event may
-    // report an earlier one.
+    // Measured in the layout committed last, with the content and the reader around it: a layout
+    // event may report an earlier one.
     const offset = section.current.offsetTop;
-    const extent =
-      section.current.offsetParent?.getBoundingClientRect().height ?? 0;
+    const content = section.current.offsetParent;
+    const extent = content?.getBoundingClientRect().height ?? 0;
+    const height = content?.parentElement?.getBoundingClientRect().height ?? 0;
     at.current = offset;
     if (floor !== offset) {
       viewport.reserve(offset);
@@ -941,11 +935,19 @@ function ThreadMessages({
   useEffect(
     () =>
       viewport?.subscribe(() => {
-        if (placed.current !== opened) {
+        // Read on before the Thread is first read, it keeps its place once the reader is past its
+        // top, where AppKit keeps it as newer messages join above.
+        if (!settled) {
+          const start = section.current?.offsetTop;
+          placed.current =
+            start !== undefined && viewport.get().offset >= start
+              ? opened
+              : undefined;
+        } else if (placed.current !== opened) {
           settle();
         }
       }),
-    [opened, settle, viewport],
+    [opened, settle, settled, viewport],
   );
   useEffect(
     () => () => {

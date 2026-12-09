@@ -164,7 +164,7 @@ const sectionAt = async (
 };
 
 // AppKit's report of the reader's content height, which may come late; the reader measures the
-// content's height in the layout committed last, `current`.
+// content's height in the layout committed last, `current`, in its 700 pt viewport.
 const contentOf = async (
   reader: ReturnType<typeof openedIn>['reader'],
   extent: number,
@@ -172,7 +172,10 @@ const contentOf = async (
 ) => {
   Object.defineProperty(View.prototype, 'offsetParent', {
     configurable: true,
-    value: { getBoundingClientRect: () => ({ height: current }) },
+    value: {
+      getBoundingClientRect: () => ({ height: current }),
+      parentElement: { getBoundingClientRect: () => ({ height: 700 }) },
+    },
   });
   await fireEvent(reader, 'contentSizeChange', 600, extent);
 };
@@ -578,62 +581,69 @@ describe('mac IMAP thread reader', () => {
     jest.restoreAllMocks();
   });
 
-  it('leaves the reader where the person read on before the saved Thread is read', async () => {
-    expect.hasAssertions();
-    const scrollTo = jest
-      .spyOn(ScrollView.prototype, 'scrollTo')
-      .mockReturnValue(undefined);
-    scrollTo.mockClear();
-    const { open, inbox, opened } = await imapThread();
-    const { savedThread } = inbox;
-    let release = (): void => undefined;
-    // oxlint-disable-next-line promise/avoid-new -- Hold the saved Thread until the test gives it.
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    jest.spyOn(inbox, 'savedThread').mockImplementation(async (id) => {
-      await held;
-      return savedThread(id);
-    });
-    await open(opened);
-    const { reader, section } = openedIn('Synthetic Sender');
-    const report = async (extent: number, y: number) => {
-      await act(async () => {
-        await fireEvent(reader, 'layout', {
-          nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
+  it.each([
+    [900, []],
+    // Short of the opened message, AppKit keeps the subject above it in place instead.
+    [20, [[{ y: 400, animated: false }]]],
+  ])(
+    'places an older message read on to %d before its saved Thread is read as AppKit keeps it',
+    async (read, scrolls) => {
+      expect.hasAssertions();
+      const scrollTo = jest
+        .spyOn(ScrollView.prototype, 'scrollTo')
+        .mockReturnValue(undefined);
+      scrollTo.mockClear();
+      const { open, inbox, opened } = await imapThread();
+      const { savedThread } = inbox;
+      let release = (): void => undefined;
+      // oxlint-disable-next-line promise/avoid-new -- Hold the saved Thread until the test gives it.
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      jest.spyOn(inbox, 'savedThread').mockImplementation(async (id) => {
+        await held;
+        return savedThread(id);
+      });
+      await open(opened);
+      const { reader, section } = openedIn('Synthetic Sender');
+      const report = async (extent: number, y: number) => {
+        await act(async () => {
+          await fireEvent(reader, 'layout', {
+            nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
+          });
+          await contentOf(reader, extent);
+          await sectionAt(section, y);
+          // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the reports.
+          await new Promise((resolve) => {
+            setTimeout(resolve, 0);
+          });
         });
-        await contentOf(reader, extent);
-        await sectionAt(section, y);
-        // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the reports.
+      };
+      await report(2060, 60);
+      await act(async () => {
+        await fireEvent.scroll(reader, {
+          nativeEvent: {
+            contentOffset: { x: 0, y: read },
+            layoutMeasurement: { width: 600, height: 700 },
+          },
+        });
+        // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the report.
         await new Promise((resolve) => {
           setTimeout(resolve, 0);
         });
       });
-    };
-    await report(2060, 60);
-    await act(async () => {
-      await fireEvent.scroll(reader, {
-        nativeEvent: {
-          contentOffset: { x: 0, y: 900 },
-          layoutMeasurement: { width: 600, height: 700 },
-        },
+      await act(async () => {
+        release();
+        await held;
       });
-      // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the report.
-      await new Promise((resolve) => {
-        setTimeout(resolve, 0);
-      });
-    });
-    await act(async () => {
-      release();
-      await held;
-    });
-    await expect(
-      screen.findByText('In mara@example.invalid · 2 messages'),
-    ).resolves.toBeOnTheScreen();
-    await report(2400, 400);
-    expect(scrollTo).not.toHaveBeenCalled();
-    jest.restoreAllMocks();
-  });
+      await expect(
+        screen.findByText('In mara@example.invalid · 2 messages'),
+      ).resolves.toBeOnTheScreen();
+      await report(2400, 400);
+      expect(scrollTo.mock.calls).toStrictEqual(scrolls);
+      jest.restoreAllMocks();
+    },
+  );
 
   it('keeps the opened message in place as a reply joins its Thread', async () => {
     expect.hasAssertions();
