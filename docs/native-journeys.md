@@ -335,9 +335,10 @@ Quit. Clearing it permits Command-W and the Inbox retains the Draft. Reopening
 that Draft and expanding again permits Quit from the new guarded window, stopping
 the app. This checks the regular editor's recipient guard
 and successful save/close; failed or locked native saves and multiple guarded
-windows remain deferred. Opening a message, placing the
-caret in the new reply and Send still use the pointer (see
-[#849](https://github.com/unwired-dev/product/issues/849)). The journey never
+windows remain deferred. The reply's body takes keyboard focus as it opens, so
+the journey types into it without a click; opening the message still uses the
+pointer here, and the [composer focus journey](#mac-composer-focus-journey)
+opens, answers and sends one from the keyboard. The journey never
 sends. Cut and Copy use
 the desktop pasteboard. The journey restores its earlier contents only if
 nothing has written to it since the journey's last Cut or Copy.
@@ -1030,7 +1031,10 @@ Outlook update 001 between them. Command-A selects every listed message, so
 Select All leaves the subtitle, and Done ends selecting. Selecting the same
 three again and choosing the toolbar's Archive asks both mailboxes for their
 parts: Archived 3 Messages shows, the rows leave the list, and Command-Z returns
-all three. The captures "Bulk Selection", with three selected, and "Bulk Undo"
+all three. With the same three selected again, Shift-L pins their Threads and ends
+selecting, and pressed on them again unpins them; E archives them and Delete moves
+them to Trash, each with its one toast that Command-Z undoes
+([#3746](https://github.com/unwired-dev/product/issues/3746)). The captures "Bulk Selection", with three selected, and "Bulk Undo"
 are taken in the frames' 1280×800 window and named with the appearance. The Mac
 window suite covers the toast's Undo button, the count and Undo another window
 shows, a mailbox leaving the Profile withdrawing that Undo, and Pin and Unpin
@@ -1130,6 +1134,25 @@ With a message open, R opens a Reply whose Subject starts with "Re: ". Then
 R, Shift-R and F pressed one by one in the search field type `rRf` there and
 start no other response.
 
+## Mac composer focus journey
+
+The `testComposerOpeningFocus` journey uses the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3734](https://github.com/unwired-dev/product/issues/3734)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testComposerOpeningFocus
+```
+
+New Message gives **To** keyboard focus. J, R, typing and Command-Return then
+answer the first message without the pointer, sending the reply to the
+**Outbox**. F gives the Forward's **To** focus, and a Reply from the Command
+Palette focuses its body; after Close and Save, the reopened Draft focuses its
+body again.
+
 ## Mac Next Message journey
 
 The `testNextAndPreviousMessage` journey uses the same `registration-performance`
@@ -1146,7 +1169,10 @@ With no selection, View's **Next Message** and **Previous Message** are availabl
 selects nothing and J selects one message row. J selects another, K the first again,
 and the menu's Next Message the second. Twelve more presses of J each leave the selected
 row above the floating search bar. After a click into the Inbox search field,
-typing j and k enters "jk" there and both items are unavailable. The list's ends
+typing j and k enters "jk" there and both items are unavailable. With "update"
+typed there, Down opens a result and Down again the next, Up returns to the first,
+and the field keeps its text and caret: the next character lands after it
+([#3745](https://github.com/unwired-dev/product/issues/3745)). The list's ends
 and events for another window are covered by Jest.
 
 ## Mac Extend Selection journey

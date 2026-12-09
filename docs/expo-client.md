@@ -109,7 +109,7 @@ native peers (gesture handler, Reanimated and Worklets) are explicitly installed
 for reproducible autolinking. `react-dom` is a development peer requirement and
 must not appear in the iOS production bundle.
 
-The selected baseline is Expo SDK 58 (`expo` 58.1.1, React Native 0.88.1,
+The selected baseline is Expo SDK 58 (`expo` 58.1.2, React Native 0.88.1,
 React 19.3.0), the SDK the [Expo Duo guide](https://expo.dev/blog/supporting-iphone-duo) names
 for Duo development, with every native peer at its SDK 58 bundled version. The
 Mac host keeps its separate `catalogs.macos` renderer (react-native-macos 0.83.0)
@@ -151,8 +151,8 @@ exceptions for the same packages, then verify a frozen install and
 
 ### Navigation
 
-The shell uses the navigation React Native Screens 4.30.1 and Expo Router 58.0.34
-provide on Expo 58.1.1 and React Native 0.88.1:
+The shell uses the navigation React Native Screens 4.31.0 and Expo Router 58.0.35
+provide on Expo 58.1.2 and React Native 0.88.1:
 
 - `Split.Host` with Mailboxes, Inbox and reader `Split.Column`s in
   [`app/_layout.tsx`](../apps/mobile/app/_layout.tsx). The split API is experimental
@@ -208,7 +208,7 @@ the list and reader columns. The owner chose to keep that placement
 ([#1055](https://github.com/unwired-dev/product/issues/1055#issuecomment-6531549529)).
 No provided API places search there:
 
-- React Native Screens 4.30.1 configures search only in a `ScreenStack` header
+- React Native Screens 4.31.0 configures search only in a `ScreenStack` header
   (`RNSScreenStackHeaderConfig`, `RNSSearchBar`). A `Split.Column` takes only
   children and appearance events (`SplitScreen.types.ts`).
 - Expo Router's `Stack.SearchBar` and `Stack.Toolbar` need a stack, and React

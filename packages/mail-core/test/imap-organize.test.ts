@@ -1726,6 +1726,47 @@ describe('searching IMAP mail at the server', () => {
     }
   });
 
+  it('keeps another client’s flag change made after a confirmed one, before a search read the folder', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Cases', ['archive']);
+    imap.deliver('Cases', { subject: 'Invoice to mark read' });
+    const searching = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    let holding = false;
+    const inbox = createImapInbox({
+      ...imap.native,
+      imapSearch: async (...args) => {
+        const answer = await imap.native.imapSearch(...args);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the second search waits.
+        if (holding) {
+          holding = false;
+          searching.resolve(undefined);
+          await release.promise;
+        }
+        return answer;
+      },
+    });
+    try {
+      await inbox.load();
+      const [result] = foundMessages(await inbox.searchGmail('invoice'));
+      assert.ok(result);
+      holding = true;
+      const again = inbox.searchGmail('invoice');
+      await searching.promise;
+      await inbox.organize(result, { kind: 'read' });
+      // Another client marks it unread before the search reads the folder's envelopes.
+      imap.setFlags('Cases', result.uid, []);
+      release.resolve(undefined);
+      expect(
+        foundMessages(await again).map(({ unread }) => unread),
+      ).toStrictEqual([true]);
+    } finally {
+      release.resolve(undefined);
+      inbox.forget();
+    }
+  });
+
   it('shows a flag change to a search result at once, before the server confirms it', async () => {
     expect.hasAssertions();
     const imap = organizedServer();

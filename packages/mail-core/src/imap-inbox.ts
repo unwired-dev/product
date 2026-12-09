@@ -1197,7 +1197,8 @@ export function createImapInbox(
   // ponytail: grows with the moves confirmed while the Inbox is open.
   const gone = new Set<string>();
   // Searches under way, and each flag change the server confirmed meanwhile, by message, with
-  // when it was confirmed; a search that began before applies the later ones to its answer.
+  // when it was confirmed; a search applies those confirmed after it asked for a folder's
+  // envelopes to that folder's answer.
   let searches = 0;
   let confirmations = 0;
   const confirmed = new Map<
@@ -3828,6 +3829,8 @@ export function createImapInbox(
           decodeSearch(reply).pipe(Effect.mapError(malformed)),
         ),
       );
+      // A flag change confirmed before the envelopes are asked for is in them already.
+      const since = confirmations;
       const { messages } =
         uids.length === 0
           ? { messages: [] }
@@ -3843,6 +3846,7 @@ export function createImapInbox(
         uidValidity,
         messages,
         more: total > uids.length,
+        since,
       };
     }).pipe(
       Effect.asSome,
@@ -3862,7 +3866,6 @@ export function createImapInbox(
           return { kind: 'unavailable', reason: 'failed' } as const;
         }
         searches += 1;
-        const since = confirmations;
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             searches -= 1;
@@ -3892,20 +3895,18 @@ export function createImapInbox(
         const messages = newestFirst(
           searched
             .filter(({ folder }) => eligible.has(folder))
-            .flatMap(({ folder, uidValidity, messages: matches }) =>
-              addressed(folder, matches).map((match) =>
-                listedMessage(folder, uidValidity, match),
-              ),
+            .flatMap(({ folder, uidValidity, messages: matches, since }) =>
+              addressed(folder, matches).map((match) => {
+                const message = listedMessage(folder, uidValidity, match);
+                return (confirmed.get(message.id) ?? [])
+                  .filter(({ at }) => at > since)
+                  .reduce(
+                    (shown, { action }) => withFlag(shown, action),
+                    message,
+                  );
+              }),
             )
-            .filter(({ id }) => !gone.has(id))
-            .map((message) =>
-              (confirmed.get(message.id) ?? [])
-                .filter(({ at }) => at > since)
-                .reduce(
-                  (shown, { action }) => withFlag(shown, action),
-                  message,
-                ),
-            ),
+            .filter(({ id }) => !gone.has(id)),
         );
         for (const message of messages) {
           found.set(message.id, message);
