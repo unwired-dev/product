@@ -65,12 +65,14 @@ export function useSearchedHistory(
   views: readonly HistoryView[],
   bodiesSearched: boolean,
 ) {
+  // Each query asks again, so a view whose saved list arrived meanwhile reveals its history too.
   const key =
     query === ''
       ? undefined
-      : views
-          .map(({ mailbox, label }) => `${mailbox?.id}\n${label}`)
-          .join('\n');
+      : [
+          query,
+          ...views.map(({ mailbox, label }) => `${mailbox?.id}\t${label}`),
+        ].join('\n');
   const [read, setRead] = useState<string>();
   const reveal = useEffectEvent(() => revealHistory(views, Infinity));
   useEffect(() => {
