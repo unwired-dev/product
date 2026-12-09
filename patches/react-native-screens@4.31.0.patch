@@ -1,8 +1,8 @@
 diff --git a/ios/RNSScreen.mm b/ios/RNSScreen.mm
-index 049fd2242..e2a9c449d 100644
+index 088fb68..e70cb4c 100644
 --- a/ios/RNSScreen.mm
 +++ b/ios/RNSScreen.mm
-@@ -1966,7 +1966,12 @@ - (UIViewController *)childViewControllerForStatusBarStyle
+@@ -2095,7 +2095,12 @@ - (UIViewController *)childViewControllerForStatusBarStyle
  
  - (UIStatusBarStyle)preferredStatusBarStyle
  {
@@ -17,7 +17,7 @@ index 049fd2242..e2a9c449d 100644
  
  - (UIStatusBarAnimation)preferredStatusBarUpdateAnimation
 diff --git a/ios/gamma/split/RNSSplitAppearanceApplicator.mm b/ios/gamma/split/RNSSplitAppearanceApplicator.mm
-index e33c804f7..f0488773a 100644
+index e33c804..f048877 100644
 --- a/ios/gamma/split/RNSSplitAppearanceApplicator.mm
 +++ b/ios/gamma/split/RNSSplitAppearanceApplicator.mm
 @@ -167,7 +167,7 @@ - (void)updateSplitViewConfigurationFor:(RNSSplitHostComponentView *)splitHost
@@ -30,7 +30,7 @@ index e33c804f7..f0488773a 100644
  
  - (void)validateColumnConstraintsWithMinWidth:(CGFloat)minWidth maxWidth:(CGFloat)maxWidth
 diff --git a/ios/gamma/split/RNSSplitHostController.h b/ios/gamma/split/RNSSplitHostController.h
-index 6162b5378..831d93938 100644
+index f830307..59e718a 100644
 --- a/ios/gamma/split/RNSSplitHostController.h
 +++ b/ios/gamma/split/RNSSplitHostController.h
 @@ -37,6 +37,9 @@ NS_ASSUME_NONNULL_BEGIN
@@ -44,7 +44,7 @@ index 6162b5378..831d93938 100644
  
  - (void)setNeedsOrientationUpdate;
 diff --git a/ios/gamma/split/RNSSplitHostController.mm b/ios/gamma/split/RNSSplitHostController.mm
-index c7d2db759..14253b8f4 100644
+index 412c83f..a9781da 100644
 --- a/ios/gamma/split/RNSSplitHostController.mm
 +++ b/ios/gamma/split/RNSSplitHostController.mm
 @@ -41,6 +41,9 @@ @implementation RNSSplitHostController {
@@ -98,7 +98,7 @@ index c7d2db759..14253b8f4 100644
  
  #pragma mark - Helpers
 diff --git a/ios/gamma/split/RNSSplitNavigationController.h b/ios/gamma/split/RNSSplitNavigationController.h
-index 06c34c761..6dc8a1d9d 100644
+index 06c34c7..6dc8a1d 100644
 --- a/ios/gamma/split/RNSSplitNavigationController.h
 +++ b/ios/gamma/split/RNSSplitNavigationController.h
 @@ -26,6 +26,11 @@ NS_ASSUME_NONNULL_BEGIN
@@ -114,7 +114,7 @@ index 06c34c761..6dc8a1d9d 100644
  
  NS_ASSUME_NONNULL_END
 diff --git a/ios/gamma/split/RNSSplitNavigationController.mm b/ios/gamma/split/RNSSplitNavigationController.mm
-index 612a1c037..ac4bb20ec 100644
+index 612a1c0..ac4bb20 100644
 --- a/ios/gamma/split/RNSSplitNavigationController.mm
 +++ b/ios/gamma/split/RNSSplitNavigationController.mm
 @@ -5,6 +5,7 @@

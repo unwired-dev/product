@@ -1483,6 +1483,8 @@ export function createInboxStore(
   // When a pending change to a message left the shown document while a read was under way,
   // however it left, as when an adopted cache no longer has it.
   const leftResults = new Map<string, number>();
+  // When a complete Thread read found a held message gone while other reads were under way.
+  const droppedResults = new Map<string, number>();
   const stamp = () => {
     observations += 1;
     return observations;
@@ -1509,7 +1511,10 @@ export function createInboxStore(
   // longer has it.
   const hold = (message: GmailMessage, since: number) => {
     const latest = settledResults.get(message.id)?.at(-1);
-    if ((found.get(message.id)?.at ?? 0) > since) {
+    if (
+      (found.get(message.id)?.at ?? 0) > since ||
+      (droppedResults.get(message.id) ?? 0) > since
+    ) {
       return;
     }
     if (latest === undefined || latest.at < since) {
@@ -1536,6 +1541,7 @@ export function createInboxStore(
           if (asking === 0) {
             settledResults.clear();
             leftResults.clear();
+            droppedResults.clear();
           }
         }),
       ),
@@ -1977,6 +1983,7 @@ export function createInboxStore(
       found.clear();
       settledResults.clear();
       leftResults.clear();
+      droppedResults.clear();
     }
     const before = shown?.document?.pending ?? [];
     shown = {
@@ -3439,6 +3446,7 @@ export function createInboxStore(
     found.clear();
     settledResults.clear();
     leftResults.clear();
+    droppedResults.clear();
     pinnedReads.clear();
     requestedViews.clear();
     failedViews.clear();
@@ -4413,11 +4421,12 @@ export function createInboxStore(
         wakers.delete(check);
       });
     });
-  // The saved `messages` as this store owns them, with the changes still waiting for the provider
-  // applied, so their actions apply: a message a view lists as saved is the listed one, and any
-  // other, such as one a stale view lists in another folder, is held for the reader, as search
-  // results are, and claimed. The windows hear only when that changes what is held.
-  const ownSaved = (messages: readonly GmailMessage[]) => {
+  // The saved `messages`, read from a lookup that began at `since`, as this store owns them, with
+  // the changes still waiting for the provider applied, so their actions apply: a message a view
+  // lists as saved is the listed one, and any other, such as one a stale view lists in another
+  // folder, is held for the reader, as search results are, unless a newer observation stands, and
+  // claimed. The windows hear only when that changes what is held.
+  const ownSaved = (messages: readonly GmailMessage[], since: number) => {
     if (state.kind !== 'ready') {
       return messages;
     }
@@ -4446,13 +4455,15 @@ export function createInboxStore(
       ({ message }) => listedMessage(shownState, message.id) !== message,
     );
     // Held as saved: rendering applies the changes still waiting, and a refusal rolls them back.
-    const newly = unlisted.filter(
-      ({ saved }) =>
-        JSON.stringify(found.get(saved.id)?.message) !== JSON.stringify(saved),
-    );
-    for (const { saved } of newly) {
-      found.set(saved.id, { message: saved, at: stamp() });
-    }
+    // An unchanged row keeps its observation, so it never outranks a read that began before.
+    const newly = unlisted.filter(({ saved }) => {
+      const before = JSON.stringify(found.get(saved.id)?.message);
+      if (before === JSON.stringify(saved)) {
+        return false;
+      }
+      hold(saved, since);
+      return JSON.stringify(found.get(saved.id)?.message) !== before;
+    });
     claim(unlisted.map(({ message }) => message));
     if (newly.length > 0) {
       publish(render());
@@ -4594,12 +4605,14 @@ export function createInboxStore(
               return undefined;
             }
             if (Option.isSome(read)) {
-              // A message no longer held or listed releases its body and files, as settling does.
+              // A message the provider no longer has is not held again by a read that began before;
+              // one no longer held or listed releases its body and files, as settling does.
               for (const dropped of holdThread(
                 found,
                 { threadId: thread.threadId, read: read.value, since },
                 hold,
               )) {
+                droppedResults.set(dropped, stamp());
                 if (!listed(dropped)) {
                   releaseBody(dropped);
                 }
@@ -5313,34 +5326,37 @@ export function createInboxStore(
       threads: readonly string[],
     ): Promise<ThreadMail<GmailMessage> | undefined> =>
       runLogged(
-        fromSaved(
-          (document) => savedThreads(document, new Set(threads)),
-          threadMail,
-          'Thread mail',
-        ).pipe(
-          Effect.map((answer) => {
-            if (answer?.kind !== 'read') {
-              return answer;
-            }
-            // A Thread with saved mail lists it from then on, never again what a read held.
-            for (const message of answer.messages) {
-              pinnedReads.delete(pinnedThread(message));
-            }
-            return {
-              ...answer,
-              messages: ownSaved(
-                withHeldThreads(
-                  answer.messages,
-                  [...new Set(threads)].flatMap((thread) =>
-                    (pinnedReads.get(thread) ?? []).flatMap((id) => {
-                      const message = found.get(id)?.message;
-                      return message === undefined ? [] : [message];
-                    }),
+        readResults((since) =>
+          fromSaved(
+            (document) => savedThreads(document, new Set(threads)),
+            threadMail,
+            'Thread mail',
+          ).pipe(
+            Effect.map((answer) => {
+              if (answer?.kind !== 'read') {
+                return answer;
+              }
+              // A Thread with saved mail lists it from then on, never again what a read held.
+              for (const message of answer.messages) {
+                pinnedReads.delete(pinnedThread(message));
+              }
+              return {
+                ...answer,
+                messages: ownSaved(
+                  withHeldThreads(
+                    answer.messages,
+                    [...new Set(threads)].flatMap((thread) =>
+                      (pinnedReads.get(thread) ?? []).flatMap((id) => {
+                        const message = found.get(id)?.message;
+                        return message === undefined ? [] : [message];
+                      }),
+                    ),
                   ),
+                  since,
                 ),
-              ),
-            };
-          }),
+              };
+            }),
+          ),
         ),
       ),
     // Searches this mailbox at its provider; undefined when the Inbox closed or changed meanwhile.

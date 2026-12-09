@@ -577,7 +577,8 @@ result before or after a change still on its way or settled after the request be
 listing such a result is asked again, of the open generation, once one of those changes settles;
 a result whose change no local synchronization can send now, as offline, paused, behind a blocked
 change or sent by another Inbox of the mailbox, is left out of the page. A change this Inbox
-never had pending, as one another client made, shows only from the next search. A Thread read keeps a held result that went to Spam or
+never had pending, as one another client made, shows from the next search or a later provider
+read of the result, such as its Thread. A Thread read keeps a held result that went to Spam or
 Trash, out of the Thread, so Undo still finds it.
 Search neither persists a body index nor calls Convex.
 Controlled TypeScript pagination/failure journeys and native

@@ -357,12 +357,23 @@ export function useReaderToast(
   return showToast === undefined ? toast : null;
 }
 
+// The search field takes Down and Up with no modifier, so Shift, Option, Command and Control
+// arrows still move the caret.
+const moveKeys = ['ArrowDown', 'ArrowUp'].map((key) => ({
+  key,
+  shiftKey: false,
+  altKey: false,
+  ctrlKey: false,
+  metaKey: false,
+}));
+
 // The floating glass bar over the panes: search on the mail saved on this device, and New Message.
 export function FloatingBar({
   hidden = false,
   ready,
   query,
   onQuery,
+  onMove,
   onCompose,
   scope,
   search,
@@ -374,6 +385,8 @@ export function FloatingBar({
   readonly ready: boolean;
   readonly query: string;
   readonly onQuery: (query: string) => void;
+  // Down and Up in the search field open the next and previous result.
+  readonly onMove: (direction: 'next' | 'previous') => void;
   readonly onCompose: ((id: string) => void) | undefined;
   readonly scope: string | undefined;
   // The search field, which the Command Palette's Search Mail focuses.
@@ -434,12 +447,27 @@ export function FloatingBar({
                 autoComplete="off"
                 autoCorrect={false}
                 enableFocusRing={false}
+                keyDownEvents={moveKeys}
                 onBlur={() => {
                   setSearching(false);
                 }}
                 onChangeText={onQuery}
                 onFocus={() => {
                   setSearching(true);
+                }}
+                // keyDownEvents lets the native side consume a key but does not limit this
+                // handler, so it picks out the plain arrows itself.
+                onKeyDown={({ nativeEvent }) => {
+                  const { key, shiftKey, altKey, ctrlKey, metaKey } =
+                    nativeEvent;
+                  if (shiftKey || altKey || ctrlKey || metaKey) {
+                    return;
+                  }
+                  if (key === 'ArrowDown') {
+                    onMove('next');
+                  } else if (key === 'ArrowUp') {
+                    onMove('previous');
+                  }
                 }}
                 ref={search}
                 placeholder={t('search.placeholder')}

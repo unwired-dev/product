@@ -34,9 +34,7 @@ results never appear in the palette. The vocabulary lives in the
   can act, and none while Save or Send is pending. A New Message window lists only
   its Draft commands, with no Selected Message section; an Inbox window lists them
   above the open message's commands. Command-Return runs Send
-  ([#3440](https://github.com/unwired-dev/product/issues/3440)), but the palette
-  shows no keyboard shortcuts beside the commands yet
-  ([#849](https://github.com/unwired-dev/product/issues/849)).
+  ([#3440](https://github.com/unwired-dev/product/issues/3440)).
 - **App commands:** New Message (while a mailbox can send; on iPhone and iPad,
   search must also be closed) and Search Mail, which opens search and focuses the
   Inbox search field. On iPhone and iPad, where a reader or
@@ -89,7 +87,11 @@ results never appear in the palette. The vocabulary lives in the
 - Running a command closes the palette. Cancel, a tap or click outside, or
   Escape closes it too and hands focus back to the control that had it. On
   iPhone and iPad, a hardware keyboard's Escape or Command-period does this
-  ([#3726](https://github.com/unwired-dev/product/issues/3726)). On the
+  ([#3726](https://github.com/unwired-dev/product/issues/3726)), and its Up
+  and Down Arrow move the highlight through the commands or choices that can
+  run, scrolling it into view, as on the Mac: Return runs the highlighted row,
+  and a new query, the picker or Back highlights the first again
+  ([#3755](https://github.com/unwired-dev/product/issues/3755)). On the
   Mac, AppKit keeps the window's focused control, so focus returns to an Inbox
   row or a button as well as a text field, and to the command input when it was
   focused. Each opening starts with an empty query.
@@ -108,8 +110,12 @@ results never appear in the palette. The vocabulary lives in the
   beneath it without shifting the window's layout, with the query focused. Up and
   Down select a command and scroll it into view, Return runs it, Escape closes the palette or leaves the
   picker; the footer names these keys. The bar shows the Command-K shortcut.
-  Per-command shortcuts appear only once the keyboard shortcuts of
-  [#849](https://github.com/unwired-dev/product/issues/849) exist.
+  A command with a working shortcut shows it at the end of its row while it can run, which
+  VoiceOver reads after its name: Send (⌘ Return), Reply (R), Reply All (⇧R),
+  Forward (F), Archive (E), Delete (⌫), Move to… (V), Pin and Unpin (⇧L), the
+  zoom commands (⌘+, ⌘−, ⌘0), New Message (⌘N) and Search Mail (⌘F). A command
+  that cannot run shows its reason there instead
+  ([#3754](https://github.com/unwired-dev/product/issues/3754)).
   While a link confirmation sheet is open, answer it before opening the palette in
   that window; command entry in other windows remains available.
 - **iPhone:** a downward swipe that starts on a screen header (the Inbox title in
@@ -218,7 +224,8 @@ The [Expo native journey](expo-client.md#validate) opens the palette over a
 reader with larger text and the software keyboard shown, scrolls its last
 command above the keyboard and runs it. The
 [iPhone and iPad keyboard journey](native-journeys.md#iphone-and-ipad-keyboard-and-accessibility-journey)
-narrows the list with a hardware keyboard and runs the command with Return;
+narrows the list with a hardware keyboard and runs the command with Return,
+also one the arrow keys highlight;
 Command-period, standing in for Escape, leaves Move to… and then closes the
 palette, also over iPhone's composer sheet
 ([#3726](https://github.com/unwired-dev/product/issues/3726)). Keyboard changes

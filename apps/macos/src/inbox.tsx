@@ -1393,9 +1393,10 @@ export function Inbox({
         });
     });
   };
-  // View › Next Message (J) and Previous Message (K) open the message row below or above the
-  // selected one and scroll it into view. Without a listed selection, Next Message opens the first.
-  useMenuCommand('moveSelection', (direction) => {
+  // View › Next Message (J) and Previous Message (K), and Down and Up in the search field, open the
+  // message row below or above the selected one and scroll it into view. Without a listed
+  // selection, Next Message opens the first.
+  const moveSelection = (direction: string | undefined) => {
     if (selection.selecting) {
       return;
     }
@@ -1415,7 +1416,8 @@ export function Inbox({
     }
     openRow(target, target.section);
     reveal(target, at === -1 || step === -1);
-  });
+  };
+  useMenuCommand('moveSelection', moveSelection);
   // Shift-Down and Shift-Up, View's hidden Extend Selection, select the message row below or above
   // the last one selected, starting from the open message outside selecting.
   useMenuCommand('extendSelection', (direction) => {
@@ -1945,6 +1947,7 @@ export function Inbox({
       </ReaderToastContext>
       <FloatingBar
         hidden={composeSearch.hidden}
+        onMove={moveSelection}
         search={search}
         onCompose={onCompose}
         onQuery={(text) => {

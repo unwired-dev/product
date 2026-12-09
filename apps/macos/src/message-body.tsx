@@ -397,12 +397,11 @@ function ReadableText({
 // What the reader's scroll view shows, so Remote Message Content loads only near it.
 interface ReaderViewport {
   readonly subscribe: (listener: () => void) => () => void;
-  // `extent` is the content's height; `floor` an offset the content reaches at least a viewport
-  // beyond, so the reader can scroll it to the top.
+  // `floor` is an offset the content reaches at least a viewport beyond, so the reader can scroll
+  // it to the top.
   readonly get: () => Readonly<{
     offset: number;
     height: number;
-    extent: number;
     floor?: number | undefined;
   }>;
   readonly content: () =>
@@ -460,7 +459,6 @@ export function ReaderScrollView({
     let visible: ReturnType<ReaderViewport['get']> = {
       offset: 0,
       height: 0,
-      extent: 0,
     };
     const update = (next: Partial<typeof visible>) => {
       visible = { ...visible, ...next };
@@ -507,8 +505,9 @@ export function ReaderScrollView({
           keepsPosition ? keptPosition : undefined
         }
         scrollEventThrottle={100}
-        onContentSizeChange={(_width, extent) => {
-          viewport.update({ extent });
+        // The reader measures the content itself as it changes.
+        onContentSizeChange={() => {
+          viewport.update({});
         }}
         onLayout={({ nativeEvent }) => {
           viewport.update({ height: nativeEvent.layout.height });

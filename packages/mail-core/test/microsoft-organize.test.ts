@@ -74,12 +74,17 @@ const heldSearch = (graph: Graph) => {
 };
 
 // Graph as `graph` answers it, except that a change, applied at once, is confirmed only after
-// `release`; `applied` settles once Graph has it.
+// `release`; `applied` settles once Graph has it, and `searches` counts search requests.
 const heldChange = (graph: Graph) => {
   const held = Promise.withResolvers<undefined>();
   const applied = Promise.withResolvers<undefined>();
+  let searches = 0;
   const native: Graph['native'] = {
     ...graph.native,
+    graphRequest: (url, owner) => {
+      searches += Number(new URL(url).searchParams.has('$search'));
+      return graph.native.graphRequest(url, owner);
+    },
     graphModify: async (request) => {
       const answer = await graph.native.graphModify(request);
       applied.resolve(undefined);
@@ -91,6 +96,7 @@ const heldChange = (graph: Graph) => {
     native,
     applied: applied.promise,
     release: () => held.resolve(undefined),
+    searches: () => searches,
   };
 };
 
@@ -740,13 +746,48 @@ describe('organizing Microsoft mail through Graph', () => {
     await change.applied;
     // The later search is asked again once Graph confirms the move.
     const later = searching.searchGmail('quarterly');
+    await vi.waitFor(() => {
+      expect(change.searches()).toBe(2);
+    });
     change.release();
     await trashing;
     await later;
+    expect(change.searches()).toBe(3);
     expect(
       ready(searching.getSnapshot()).found?.find(({ id }) => id === archived)
         ?.labels,
     ).toContain('TRASH');
+  });
+
+  it('leaves a Thread message a later Thread read no longer found out of an older search', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const kept = graph.deliver({
+      subject: 'Quarterly review',
+      folder: 'archive',
+      conversation: 'plan',
+    });
+    const removed = graph.deliver({
+      subject: 'Quarterly review notes',
+      folder: 'archive',
+      conversation: 'plan',
+    });
+    const held = heldSearch(graph);
+    const inbox = createInboxStore(held.native, {
+      provider: 'microsoft-graph',
+    });
+    await inbox.load();
+    const searching = inbox.searchGmail('quarterly');
+    await inbox.searchGmail('quarterly');
+    // The first search answered both archived messages; before its answer arrives, another
+    // client deletes one and a complete Thread read no longer finds it.
+    graph.purge(removed);
+    await expect(inbox.findThread(kept)).resolves.toBe('complete');
+    held.release();
+    await searching;
+    expect(ready(inbox.getSnapshot()).found?.map(({ id }) => id)).toStrictEqual(
+      [kept],
+    );
   });
 
   it('sends each change only to the connection that showed the message', async () => {
