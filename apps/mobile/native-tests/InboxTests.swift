@@ -5227,32 +5227,47 @@ final class InboxTests: XCTestCase {
     attachScreen("Labels with Travel applied", of: app, to: self)
     travel.tap()
     waitUntil({ !travel.isSelected }, timeout: 10)
-    newLabel.tap()
-    let name = app.textFields["Label name"]
-    XCTAssertTrue(name.waitForExistence(timeout: 10))
-    XCTAssertTrue(app.buttons["Travel"].firstMatch.waitForExistence(timeout: 10))
-    XCTAssertFalse(app.buttons["Apply"].isEnabled)
-    attachScreen("Labels", of: app, to: self)
-    type("Travel/Spain", into: name)
-    // #2891: the software keyboard's own keys type the name, which stays in view above it with
-    // Cancel and Apply.
-    let keyboard = app.keyboards.firstMatch
-    XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
-    keyboard.keys["delete"].tap()
-    waitUntil { name.value as? String == "Travel/Spai" }
-    keyboard.keys.matching(NSPredicate(format: "label ==[c] %@", "n")).firstMatch.tap()
-    waitUntil { name.value as? String == "Travel/Spain" }
-    for control in [name, app.buttons["Cancel"], app.buttons["Apply"]] {
-      XCTAssertTrue(control.isHittable, "\(control) is out of reach")
-      XCTAssertLessThanOrEqual(control.frame.maxY, keyboardTop(app))
+    // #3578: iPad checks the form in both orientations; landscape leaves it the least room.
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    let orientations: [(UIDeviceOrientation, String)] =
+      pad ? [(.portrait, ""), (.landscapeLeft, " in landscape")] : [(.portrait, "")]
+    // An app screenshot clips the landscape iPad window to its portrait bounds.
+    let screen: any XCUIScreenshotProviding = pad ? XCUIScreen.main : app
+    for (orientation, suffix) in orientations {
+      if orientation.isLandscape {
+        rotate(app, to: orientation)
+        app.buttons["Labels"].tap()
+        XCTAssertTrue(newLabel.waitForExistence(timeout: 10))
+      }
+      newLabel.tap()
+      let name = app.textFields["Label name"]
+      XCTAssertTrue(name.waitForExistence(timeout: 10))
+      XCTAssertTrue(app.buttons["Travel"].firstMatch.waitForExistence(timeout: 10))
+      XCTAssertFalse(app.buttons["Apply"].isEnabled)
+      attachScreen("Labels\(suffix)", of: screen, to: self)
+      type("Travel/Spain", into: name)
+      // #2891: the software keyboard's own keys type the name, which stays in view above it with
+      // Cancel and Apply.
+      let keyboard = app.keyboards.firstMatch
+      XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+      keyboard.keys["delete"].tap()
+      waitUntil { name.value as? String == "Travel/Spai" }
+      keyboard.keys.matching(NSPredicate(format: "label ==[c] %@", "n")).firstMatch.tap()
+      waitUntil { name.value as? String == "Travel/Spain" }
+      for control in [name, app.buttons["Cancel"], app.buttons["Apply"]] {
+        _ = settledFrame(of: control)
+        XCTAssertTrue(control.isHittable, "\(control) is out of reach")
+        XCTAssertLessThanOrEqual(control.frame.maxY, keyboardTop(app))
+      }
+      XCTAssertTrue(
+        app.buttons["Create “Spain” inside “Travel”, Created in Gmail, then applied"]
+          .waitForExistence(timeout: 10))
+      XCTAssertTrue(app.buttons["Apply"].isEnabled)
+      attachScreen("Labels with a nested name\(suffix)", of: screen, to: self)
+      app.buttons["Cancel"].tap()
+      XCTAssertTrue(name.waitForNonExistence(timeout: 10))
     }
-    XCTAssertTrue(
-      app.buttons["Create “Spain” inside “Travel”, Created in Gmail, then applied"]
-        .waitForExistence(timeout: 10))
-    XCTAssertTrue(app.buttons["Apply"].isEnabled)
-    attachScreen("Labels with a nested name", of: app, to: self)
-    app.buttons["Cancel"].tap()
-    XCTAssertTrue(name.waitForNonExistence(timeout: 10))
+    if pad { rotate(app, to: .portrait) }
   }
 
   // #2898: on iPhone a Gmail reader's Reply, Labels, New Label and Move sheets each stay in place
