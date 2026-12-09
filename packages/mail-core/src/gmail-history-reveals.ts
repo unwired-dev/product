@@ -231,14 +231,16 @@ export function createHistoryReveals<E>({
         return undefined;
       }
       const document = snapshot()?.document;
-      const view = document?.views?.find((entry) => entry.label === label);
-      const cached = label === 'INBOX' ? document?.messages : view?.messages;
+      if (document?.history === undefined) {
+        return undefined;
+      }
+      const view = document.views?.find((entry) => entry.label === label);
+      const cached = label === 'INBOX' ? document.messages : view?.messages;
       const listing =
         label === 'INBOX'
-          ? document?.checkpoint.kind === 'backfill'
+          ? document.checkpoint.kind === 'backfill'
           : view?.listing !== undefined;
       if (
-        document?.history === undefined ||
         cached === undefined ||
         (cached.length < cacheLimit && !listing && !reveals.has(label))
       ) {

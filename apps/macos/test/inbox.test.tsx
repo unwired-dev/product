@@ -429,6 +429,56 @@ describe('message list', () => {
     }
   });
 
+  it('searches the downloaded history that starts arriving after the query is typed (#3787)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ subject: 'Café by the river' });
+    for (const index of Array.from({ length: 220 }, (_, at) => at)) {
+      gmail.deliver({ subject: `Message ${index}` });
+    }
+    // Historical Metadata Backfill asks for All Mail only once released.
+    const held = Deferred.makeUnsafe<undefined>();
+    const { gmailRequest } = gmail.native;
+    gmail.native.gmailRequest = async (path, query, owner) => {
+      const history =
+        path === 'messages' &&
+        !query.some(([key]) => key === 'q' || key === 'labelIds');
+      if (history) {
+        await Effect.runPromise(Deferred.await(held));
+      }
+      return gmailRequest(path, query, owner);
+    };
+    const inbox = createInboxStore(gmail.native);
+    try {
+      await inbox.load();
+      await render(
+        <InboxProvider mailboxes={singleMailbox(inbox, 'work-mailbox')}>
+          <Inbox
+            onSelect={() => undefined}
+            selected={undefined}
+          />
+        </InboxProvider>,
+      );
+      await screen.findByText('Message 219');
+      // The synthetic mail servers ignore accents, so only saved mail can match.
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'cafe river',
+      );
+      await act(async () => {
+        Effect.runSync(Deferred.succeed(held, undefined));
+      });
+      // Older than the 200 listed messages, it is found once the history downloads.
+      await expect(
+        screen.findByText('Café by the river', undefined, { timeout: 10_000 }),
+      ).resolves.toBeVisible();
+    } finally {
+      Effect.runSync(Deferred.succeed(held, undefined));
+      await cleanup();
+      inbox.forget();
+    }
+  });
+
   it('finishes a leaving row when its owner selects another message directly', async () => {
     expect.hasAssertions();
     const frames = jest

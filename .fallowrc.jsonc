@@ -61,7 +61,7 @@
       "dup:12db739e:2",
       "dup:4ab1f51f:2",
       // The list hooks' reveal of the searched views' downloaded history (#3787).
-      "dup:e0583ee8:2",
+      "dup:3cdf3b13:2",
     ],
   },
   "ignoreUnresolvedImports": ["**/_generated/**", "./_generated/dataModel.js"],

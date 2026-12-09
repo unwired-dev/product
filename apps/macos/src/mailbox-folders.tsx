@@ -49,6 +49,17 @@ const revealHistory = (views: readonly HistoryView[], count?: number) =>
     }),
   );
 
+// A searched view, whether it has listed and whether its mailbox has stored history.
+const historyState = ({ mailbox, label }: HistoryView) =>
+  mailbox === undefined
+    ? label
+    : [
+        mailbox.id,
+        label,
+        folderUnlisted(mailbox, label),
+        gmailMailbox(mailbox)?.state.history !== undefined,
+      ].join('\t');
+
 /**
  * Whether saved search has answered `query`: its saved bodies, as
  * `bodiesSearched` says, and the downloaded history of the views searched.
@@ -66,17 +77,12 @@ export function useSearchedHistory(
   views: readonly HistoryView[],
   bodiesSearched: boolean,
 ) {
-  // Asks again as a searched view first lists, since a view not yet listed reveals nothing.
+  // Asks again as a searched view first lists or its mailbox first stores history, since
+  // neither reveals anything before.
   const key =
     query === ''
       ? undefined
-      : [
-          query,
-          ...views.map(
-            ({ mailbox, label }) =>
-              `${mailbox?.id}\t${label}\t${mailbox !== undefined && folderUnlisted(mailbox, label)}`,
-          ),
-        ].join('\n');
+      : [query, ...views.map((view) => historyState(view))].join('\n');
   const [read, setRead] = useState<string>();
   const reveal = useEffectEvent(() => revealHistory(views, Infinity));
   useEffect(() => {
