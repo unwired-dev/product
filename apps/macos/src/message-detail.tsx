@@ -888,13 +888,20 @@ function ThreadMessages({
   // Scrolls to an older opened message once a layout shows the content a viewport beyond it, so
   // AppKit does not stop short of it, and keeps the content reaching that far as it moves.
   const place = useCallback(() => {
-    // Until the Thread is first read, which may move it, the opened message is not placed.
-    if (viewport === undefined || section.current === null || !settled) {
+    if (viewport === undefined || section.current === null) {
+      return;
+    }
+    const { height, floor, offset: read } = viewport.get();
+    // Until the Thread is first read, which may move it, the opened message is not placed; if the
+    // person reads on meanwhile, AppKit keeps what they read in place as the Thread arrives.
+    if (!settled) {
+      if (read > 0) {
+        placed.current = opened;
+      }
       return;
     }
     // The newest stays at the top, where the reader opens; a newer message arriving later moves
     // nothing.
-    const { height, floor } = viewport.get();
     if (index === 0) {
       placed.current = opened;
       // Newer messages gone from the Thread leave no reservation behind.
