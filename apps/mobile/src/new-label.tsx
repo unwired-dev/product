@@ -65,8 +65,7 @@ const styles = StyleSheet.create({
   form: { flex: 1, gap: 10, padding: 20, paddingBottom: 32 },
   // The iPad popover's width and the space its list may take beneath the toolbar.
   panel: { width: 400, padding: 20, gap: 10 },
-  // Above the software keyboard the list gives up height before the rest of the form.
-  panelList: { maxHeight: 300, flexGrow: 0, flexShrink: 1 },
+  panelList: { maxHeight: 300, flexGrow: 0 },
   list: { flexShrink: 1 },
   listContent: { gap: 10 },
   // The frames leave 10pt between the title and the account.
