@@ -592,6 +592,10 @@ describe('message list', () => {
       await expect(
         screen.findByText('Café by the river'),
       ).resolves.toBeVisible();
+      // The search's history read finishes before later reads are held: this request waits for it.
+      await act(async () => {
+        await inbox.showOlder('INBOX', Infinity);
+      });
       const read = gmail.native.openMailboxSegment;
       jest
         .spyOn(gmail.native, 'openMailboxSegment')

@@ -123,6 +123,12 @@ export function createHistoryReveals<E>({
     const ids = new Set(cached.map(({ id }) => id));
     // A later change can admit a message this view skipped when its segment was read, but only
     // within the frontier: older restored mail waits until the mail between is read.
+    // Search shows every stored message the view holds, even one dated among the cached rows that
+    // its next synchronization has yet to list; a scroll only extends the list below them.
+    const below = (message: GmailMessage) =>
+      entry.target === Infinity ||
+      oldest === undefined ||
+      message.receivedAt <= oldest;
     const older = overlaid(history.changes, [
       ...(samePrefix(entry.names, shownPass(history)) ? entry.messages : []),
       ...history.changes.flatMap(({ message }) =>
@@ -135,7 +141,7 @@ export function createHistoryReveals<E>({
     ]).filter((message) => {
       const kept =
         !ids.has(message.id) &&
-        (oldest === undefined || message.receivedAt <= oldest) &&
+        below(message) &&
         inView(label, labelsOf(message));
       ids.add(message.id);
       return kept;

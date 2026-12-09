@@ -845,28 +845,50 @@ describe('gmail history backfill', () => {
   it('searches history the backfill stored after a short Inbox last synchronized', async () => {
     expect.hasAssertions();
     const gmail = createGmail();
-    const everything = mailbox(gmail, 300, 295);
-    const history = holdingHistory(gmail, '200');
+    const everything = mailbox(gmail, 300, 291);
+    // Archived between the Inbox's own messages, then restored with the oldest message.
+    const between = at(everything, 3);
+    const oldest = at(everything, -1);
+    gmail.archive(between);
+    const history = holdingHistory(gmail);
     history.hold();
     const inbox = createInbox(history.native);
     try {
       await inbox.load();
       await history.reached;
-      const restored = at(everything, -1);
-      gmail.setLabel(restored, 'INBOX', true);
+      gmail.setLabel(between, 'INBOX', true);
+      gmail.setLabel(oldest, 'INBOX', true);
       history.release();
       await backfilled(inbox);
-      expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(everything.slice(0, 5));
+      expect(shown(inbox, 'INBOX').map(({ id }) => id)).not.toContain(between);
 
       await inbox.showOlder('INBOX', Infinity);
 
       expect(ids(shown(inbox, 'INBOX'))).toStrictEqual([
-        ...everything.slice(0, 5),
-        restored,
+        ...everything.slice(0, 9),
+        oldest,
       ]);
     } finally {
       history.release();
     }
+  });
+
+  it('leaves mail archived after its history was stored out of a search', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 300, 291);
+    const inbox = createInbox(gmail.native);
+    await inbox.load();
+    await backfilled(inbox);
+    gmail.archive(at(everything, 1));
+    await inbox.load();
+
+    await inbox.showOlder('INBOX', Infinity);
+
+    expect(ids(shown(inbox, 'INBOX'))).toStrictEqual([
+      at(everything, 0),
+      ...everything.slice(2, 9),
+    ]);
   });
 
   it('fulfils a pending scroll as backfill commits new pages', async () => {
