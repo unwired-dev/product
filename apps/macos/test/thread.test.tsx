@@ -611,6 +611,14 @@ describe('mac IMAP thread reader', () => {
     // The reader's position may be committed late: AppKit, already at 300, keeps the opened
     // message in place.
     { at: 21, reported: 21, kept: 640, scrolls: [] },
+    // Short of the subject, it moved, or was committed late, before the reader weighed it.
+    {
+      at: 20,
+      reported: 20,
+      kept: 30,
+      scrolls: [[{ y: 400, animated: false }]],
+    },
+    { at: 0, reported: 0, kept: 20, scrolls: [[{ y: 400, animated: false }]] },
   ])(
     'places an older message read on to $at, reported at $reported, before its saved Thread is read as AppKit keeps it, at $kept',
     async ({ at, reported, kept, scrolls }) => {

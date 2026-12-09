@@ -878,8 +878,8 @@ function ThreadMessages({
   // Before the Thread is first read, the bottom of what lies above the opened message: AppKit
   // keeps the opened message in place as newer messages join above it once the reader is past it.
   const kept = useRef<number | undefined>(undefined);
-  // Where the reader was as the Thread was first read, with the opened message not yet placed.
-  const from = useRef<number | undefined>(undefined);
+  // Whether the Thread was first read here, which AppKit may have kept the opened message through.
+  const first = useRef(false);
   const index = messages.findIndex(({ id }) => id === opened);
   // Notices beneath the opened message's header bring it back into view: the reader's top when
   // it is the newest.
@@ -920,10 +920,10 @@ function ThreadMessages({
     }
     if (placed.current !== opened && height > 0 && extent >= offset + height) {
       placed.current = opened;
-      // Moved since, by the person or by AppKit keeping the opened message in place, it stays.
+      // Reached since, by the person or by AppKit keeping it in place, the opened message stays.
       if (
-        from.current === undefined ||
-        content?.parentElement?.scrollTop === from.current
+        !first.current ||
+        (content?.parentElement?.scrollTop ?? 0) < above(section.current)
       ) {
         viewport.scrollTo(offset);
       }
@@ -937,14 +937,8 @@ function ThreadMessages({
     timer.current = setTimeout(place, 0);
   }, [place]);
   const laid = useCallback(() => {
-    const above = section.current?.previousElementSibling ?? undefined;
-    const content = section.current?.offsetParent ?? undefined;
-    if (!settled && content !== undefined) {
-      kept.current =
-        above === undefined
-          ? 0
-          : above.getBoundingClientRect().bottom -
-            content.getBoundingClientRect().top;
+    if (!settled && section.current !== null) {
+      kept.current = above(section.current);
     }
     settle();
   }, [settle, settled]);
@@ -964,7 +958,7 @@ function ThreadMessages({
         offset >= kept.current
           ? opened
           : undefined;
-      from.current = offset;
+      first.current = true;
     }
     read.current = settled;
   }, [index, opened, settled]);
@@ -1038,6 +1032,17 @@ function ThreadMessages({
       )}
     </LinkConfirmationProvider>
   );
+}
+
+// The bottom of what lies above a Thread section in the reader's content, which AppKit keeps the
+// section in place below once the reader is past it.
+function above(section: View) {
+  const before = section.previousElementSibling;
+  const content = section.offsetParent;
+  return before === null || content === null
+    ? 0
+    : before.getBoundingClientRect().bottom -
+        content.getBoundingClientRect().top;
 }
 
 // A Thread message besides the opened one: its compact header and its body.
