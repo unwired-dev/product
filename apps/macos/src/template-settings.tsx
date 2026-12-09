@@ -133,10 +133,12 @@ function TemplateEditor({
   const { t } = useLocalization();
   const store = useMailTemplates();
   const leaveRef = use(SettingsLeave);
-  // The stored version the changes are made from; null after a refused save found it removed.
-  // Starts from the latest read, so the editor Don't Save starts again shows what is stored.
+  // The version the changes are made from, and the stored version a save replaces: after a
+  // refused save, the one it found, or null when it found the template removed. Both start from the
+  // latest read, so the editor Don't Save starts again shows what is stored.
   const opening = latest ?? template;
-  const [base, setBase] = useState<MailTemplate | null>(opening);
+  const [base, setBase] = useState<MailTemplate>(opening);
+  const [expected, setExpected] = useState<MailTemplate | null>(opening);
   const [subject, setSubject] = useState(opening.subject);
   const [body, setBody] = useState<SemanticDocument>(opening.body);
   const [selection, setSelection] = useState<Selection>({ start: 0, end: 0 });
@@ -169,15 +171,17 @@ function TemplateEditor({
   useLayoutEffect(() => {
     bodyNow.current = body;
   });
-  const edited =
-    base === null || !sameContent(base, { ...base, subject, body });
+  const edited = !sameContent(base, { ...base, subject, body });
   const name = latest?.name ?? template.name;
   // Another device's version shows while there are no changes, or once they are undone, and its
   // removal closes the editor.
   const [read, setRead] = useState(latest);
   if (read !== latest && !edited) {
     setRead(latest);
-    if (base !== null && latest !== null && !sameContent(latest, base)) {
+    if (latest !== null) {
+      setExpected(latest);
+    }
+    if (latest !== null && !sameContent(latest, base)) {
       setBase(latest);
       setSubject(latest.subject);
       setBody(latest.body);
@@ -203,13 +207,14 @@ function TemplateEditor({
     }
     const next = { id: template.id, name, subject, body: bodyNow.current };
     const saved = await store
-      .save(template.profile, next, base)
+      .save(template.profile, next, expected)
       .catch(() => false);
     if (!mounted.current) {
       return false;
     }
     if (saved) {
       setBase(next);
+      setExpected(next);
       onSaved(next);
       return true;
     }
@@ -219,14 +224,14 @@ function TemplateEditor({
       return false;
     }
     const current = list?.find(({ id }) => id === template.id);
-    if (list !== undefined && base !== null && current === undefined) {
-      setBase(null);
+    if (list !== undefined && expected !== null && current === undefined) {
+      setExpected(null);
       notSaved(t('templates.removedElsewhere'));
     } else if (
       current !== undefined &&
-      (base === null || !sameContent(current, base))
+      (expected === null || !sameContent(current, expected))
     ) {
-      setBase(current);
+      setExpected(current);
       notSaved(t('templates.changedElsewhere'));
     } else {
       notSaved(t('templates.notSavedDetail'));

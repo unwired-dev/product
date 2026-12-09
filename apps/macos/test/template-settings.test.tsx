@@ -271,6 +271,10 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     await expect(stored(pane.store)).resolves.toStrictEqual([
       { name: 'Lease follow-up', subject: 'Moved out', body: 'Hi there,' },
     ]);
+    // Undone, the changes give way to that version; made again, Save Template replaces it.
+    await fireEvent.changeText(subject(), 'Renewal');
+    expect(subject().props.value).toBe('Moved out');
+    await fireEvent.changeText(subject(), 'Renewal terms');
 
     await press('Save Template');
     await waitFor(async () => {
