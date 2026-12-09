@@ -6280,6 +6280,13 @@ function Editor({
     large,
     rowStyle: sheetParts.fromRow,
   });
+  const sendUnavailable = closing === 'saving' || blocked.blocked !== undefined;
+  // A tap on Send, as Command-Return makes it: it sends, or shows what Send waits for.
+  const pressSend = sendUnavailable
+    ? onBlockedPress
+    : () => {
+        void sendAsking();
+      };
   // Send: a tap sends, and a long press opens its menu of Send Now and Remind Me to Send….
   const sendControl = (titled: boolean) => (
     <SendMenu
@@ -6299,10 +6306,10 @@ function Editor({
       }}>
       <SendButton
         titled={titled}
-        disabled={closing === 'saving' || blocked.blocked !== undefined}
+        disabled={sendUnavailable}
         hint={blocked.reason}
         onPress={() => {
-          void sendAsking();
+          pressSend?.();
         }}
         onBlockedPress={onBlockedPress}
       />
@@ -6559,487 +6566,505 @@ function Editor({
         enabled={layout.avoidKeyboard}
         keyboardVerticalOffset={layout.top}
         style={styles.fill}>
-        {/* The header opens the Command Palette by a downward swipe, as other screens' do. */}
-        <View
-          style={[styles.header, headerStyles[presentation], sheetParts.header]}
-          {...paletteHeader.swipe}>
-          <CloseButton
-            disabled={closing === 'saving'}
-            expanded={asking}
-            anchor={closeAnchor}
-            onPress={() => {
-              if (asking) {
-                setAsking(false);
-              } else {
-                void close();
-              }
-            }}
-          />
-          {/* The title's Open Command Palette action makes it a control, so its accessible
-              element takes the header row's 44pt height rather than the text's. */}
+        {/* A hardware keyboard's Command-Return from any field presses Send. */}
+        <ArrowKeys
+          style={styles.fill}
+          contentStyle={styles.fill}
+          onSend={() => {
+            pressSend?.();
+          }}>
+          {/* The header opens the Command Palette by a downward swipe, as other screens' do. */}
           <View
-            accessible
-            accessibilityLabel={titleLabel}
-            accessibilityRole="header"
-            style={[styles.grow, styles.titleTarget]}
-            {...paletteHeader.action}>
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.title,
-                titleStyles[presentation],
-                sheetParts.title,
-                { color: colors.textPrimary },
-              ]}>
-              {title}
-            </Text>
-          </View>
-          <HeaderControls
-            presentation={presentation}
-            sender={senderPlace.header}
-            expanded={expanded}
-            onExpand={onExpand}
-            discardDisabled={lockedUnless(closing !== 'saving')}
-            onDiscard={discardAsked}
-            send={sendControl}
-          />
-        </View>
-        <CloseQuestion
-          open={asking}
-          anchor={closeAnchor}
-          onDelete={() => {
-            void discard();
-          }}
-          onSave={() => {
-            void saveDraft();
-          }}
-          onCancel={() => {
-            setAsking(false);
-          }}
-        />
-        {senderPlace.row}
-        {regular ? formatBar : null}
-        <View
-          ref={viewport}
-          onLayout={({ nativeEvent }) => {
-            below.measureVisible(nativeEvent.layout.height);
-            placeSuggestions.current?.();
-          }}
-          style={styles.fill}>
-          <ScrollView
-            ref={scrollRef}
-            onContentSizeChange={(_width, height) => {
-              below.measureContent(height);
-            }}
-            onScrollBeginDrag={() => {
-              below.stopRevealing();
-            }}
-            onScroll={() => placeSuggestions.current?.()}
-            scrollEventThrottle={16}
-            contentContainerStyle={[
-              styles.content,
-              sized.content,
-              parts.content,
-              pillShown && styles.pillInset,
-              below.content,
+            style={[
+              styles.header,
+              headerStyles[presentation],
+              sheetParts.header,
             ]}
-            keyboardDismissMode="interactive"
-            keyboardShouldPersistTaps="handled">
-            <ComposerNotices
-              closing={closing}
-              draft={draft}
-              blocked={blocked.notice}
-              refused={refused}
-              signIn={senderPlace.signInNotice}
-              onClose={() => {
-                void saveDraft();
-              }}
-              onDiscard={() => {
-                void discard();
-              }}
-              onKeepEditing={() => {
-                setClosing(undefined);
-              }}
-            />
-            <DraftReminder
-              reminder={reminder}
-              failed={draftReminder.failed}
-              popover={regular}
-              disabled={lockedUnless(closing !== 'saving')}
-              onRemind={(dueAt, timeZone) => {
-                void remind(dueAt, timeZone);
-              }}
-              onRemove={() => {
-                void removeReminder();
-              }}
-            />
-            {captured === undefined ? null : (
-              <View style={[sized.review, parts.review]}>
-                <CapturedAssistance
-                  key={captured.id}
-                  captured={captured}
-                  assistance={assistance}
-                  translation={translation}
-                  onApply={applyCaptured}
-                  onClose={closeCaptured}
-                  onPending={(pending) => {
-                    pendingNow.current = pending ? captured.id : undefined;
-                  }}
-                />
-              </View>
-            )}
-            {dropped === undefined ? null : (
-              <View style={[sized.review, parts.review]}>
-                <DroppedAssistance
-                  purpose={dropped}
-                  rewritable={canRewrite(draft.body, selection)}
-                  onRewrite={() => {
-                    rewrite(dropped);
-                  }}
-                  onClose={() => {
-                    setDropped(undefined);
-                  }}
-                />
-              </View>
-            )}
-            <ArrowKeys
-              style={[styles.bodyKeys, below.bodyKeys]}
-              enabled={menuKeys.moving}
-              onArrow={(key) => {
-                if (slashMenu.moving) {
-                  slashMenu.move(
-                    key,
-                    textOf(authored.current.body),
-                    selectionNow.current,
-                  );
+            {...paletteHeader.swipe}>
+            <CloseButton
+              disabled={closing === 'saving'}
+              expanded={asking}
+              anchor={closeAnchor}
+              onPress={() => {
+                if (asking) {
+                  setAsking(false);
                 } else {
-                  recipientMenu.move(
-                    key,
-                    authored.current,
-                    selectionNow.current,
-                  );
+                  void close();
                 }
               }}
-              tabs={bodyTabs(
-                listed,
-                menuKeys.choosing,
-                draft.signature !== undefined,
-              )}
-              onEscape={menuKeys.handleEscape}
-              down={draft.signature !== undefined}
-              onDown={() => {
-                signatureInput.current?.focus();
-              }}
-              onUndo={(again) => {
-                travel(again ? redo : undo);
-              }}
-              onTab={(shift) => {
-                if (listed) {
-                  indent(shift ? 'outdent' : 'indent');
-                } else {
-                  signatureInput.current?.focus();
-                }
-              }}
-              onLayout={({ nativeEvent }) => {
-                setBodyTop(nativeEvent.layout.y);
-              }}>
-              <TextInput
-                ref={bodyInput}
-                accessibilityLabel={t('drafts.body')}
-                editable={!sending}
-                accessibilityState={{ disabled: sending }}
-                multiline
-                onBlur={() => {
-                  recipientMenu.close();
-                  slashMenu.close();
-                }}
-                onChange={({ nativeEvent }) => {
-                  changedSelection.current = nativeEvent.selection;
-                }}
-                onChangeText={edit}
-                onKeyPress={({ nativeEvent }) => {
-                  pressed.current = nativeEvent.key;
-                }}
-                onSelectionChange={({ nativeEvent }) => {
-                  const next = nativeEvent.selection;
-                  // The field reports where its Return or Tab left the caret after a choice placed it
-                  // in the greeting; the greeting's place stands.
-                  const stale = replaced.current;
-                  replaced.current = undefined;
-                  if (stale?.start === next.start && stale.end === next.end) {
-                    return;
-                  }
-                  // Moving the caret anywhere but past typed text ends marks toggled for typing, and
-                  // closes Recipient Suggestions.
-                  if (next.start !== next.end || next.start !== caret.current) {
-                    placeTyping(undefined);
-                    commitHistory((current) => ({ ...current, typing: false }));
-                    recipientMenu.close();
-                    slashMenu.close();
-                  }
-                  caret.current = undefined;
-                  setPlaced(undefined);
-                  selectionNow.current = next;
-                  setSelection(next);
-                }}
-                placeholder={t('drafts.bodyPlaceholder')}
-                placeholderTextColor={colors.textSecondary}
-                scrollEnabled={false}
-                selection={placed}
-                style={[
-                  styles.body,
-                  sized.body,
-                  parts.body,
-                  below.body,
-                  signed ? styles.signedBody : null,
-                  { color: colors.textPrimary },
-                ]}
-                textAlignVertical="top">
-                {display.lines.map((line, index) => (
-                  <Text
-                    // oxlint-disable-next-line react/no-array-index-key -- Blocks are positional.
-                    key={index}
-                    style={[
-                      bodyLineStyle(display.lines, index, !regular),
-                      line.kind === 'quote'
-                        ? { color: colors.textSecondary }
-                        : null,
-                      line.align === undefined
-                        ? null
-                        : { textAlign: line.align },
-                    ]}>
-                    {line.marker}
-                    {line.spans.map((span, at) => (
-                      <Text
-                        // oxlint-disable-next-line react/no-array-index-key -- Spans are positional.
-                        key={at}
-                        style={[
-                          markStyle(span.marks, 'link' in span),
-                          formatStyleOf(span, appearance),
-                        ]}>
-                        {span.text}
-                      </Text>
-                    ))}
-                    {index < display.lines.length - 1 ? '\n' : ''}
-                  </Text>
-                ))}
-              </TextInput>
-            </ArrowKeys>
-            <BodyRecipientMenu
-              shown={recipientMenu.shown}
-              display={display}
-              top={bodyTop}
-              bodyStyle={[styles.body, sized.body, parts.body]}
-              viewport={viewport}
-              placeRef={placeSuggestions}
-              reserve={menuReserve}
-              onAccept={chooseRecipient}
             />
-            <BodySlashMenu
-              shown={slashMenu.shown}
-              titleOf={slashMenu.titleOf}
-              display={display}
-              top={bodyTop}
-              bodyStyle={[styles.body, sized.body, parts.body]}
-              viewport={viewport}
-              placeRef={placeSuggestions}
-              reserve={menuReserve}
-              onChoose={chooseBlock}
-            />
-            <DraftSignature
-              draft={draft}
-              getDraft={getDraft}
-              offered={offered}
-              editable={!sending}
-              size={layout.size}
-              style={sized.signature}
-              input={signatureInput}
-              onFocusChange={setInSignature}
-              onTab={() => {
-                bodyInput.current?.focus();
-              }}
-              onUndo={(again) => {
-                travel(again ? redo : undo);
-              }}
-              onChange={(next, word) => {
-                change(next, word, 'signature');
-              }}
-              onMove={() => {
-                placeTyping(undefined);
-                commitHistory((current) => ({ ...current, typing: false }));
-              }}
-              onSettle={() => {
-                offers.current.set(historyNow.current.present, undefined);
-                setOffered(undefined);
-              }}
-            />
-            <QuotedText quoted={draft.quoted} />
-            <View style={below.afterQuoted} />
-            <DraftAssets
-              draft={draft}
-              editable={!sending}
-              onCancel={(id) => {
-                if (!sendingNow.current) {
-                  void store.cancelImport(id);
-                }
-              }}
-              onRemove={removeAsset}
-              onResize={resizeAsset}
-            />
-            <View style={below.pillClear} />
+            {/* The title's Open Command Palette action makes it a control, so its accessible
+              element takes the header row's 44pt height rather than the text's. */}
             <View
-              onLayout={({ nativeEvent }) => {
-                below.measureFields(nativeEvent.layout.height);
-              }}
-              style={[styles.fields, sized.fields]}>
-              <View
+              accessible
+              accessibilityLabel={titleLabel}
+              accessibilityRole="header"
+              style={[styles.grow, styles.titleTarget]}
+              {...paletteHeader.action}>
+              <Text
+                numberOfLines={1}
                 style={[
-                  styles.field,
-                  sized.field,
-                  { borderTopColor: colors.separator },
+                  styles.title,
+                  titleStyles[presentation],
+                  sheetParts.title,
+                  { color: colors.textPrimary },
                 ]}>
-                <FieldLabel>{`${t('drafts.subject')}:`}</FieldLabel>
+                {title}
+              </Text>
+            </View>
+            <HeaderControls
+              presentation={presentation}
+              sender={senderPlace.header}
+              expanded={expanded}
+              onExpand={onExpand}
+              discardDisabled={lockedUnless(closing !== 'saving')}
+              onDiscard={discardAsked}
+              send={sendControl}
+            />
+          </View>
+          <CloseQuestion
+            open={asking}
+            anchor={closeAnchor}
+            onDelete={() => {
+              void discard();
+            }}
+            onSave={() => {
+              void saveDraft();
+            }}
+            onCancel={() => {
+              setAsking(false);
+            }}
+          />
+          {senderPlace.row}
+          {regular ? formatBar : null}
+          <View
+            ref={viewport}
+            onLayout={({ nativeEvent }) => {
+              below.measureVisible(nativeEvent.layout.height);
+              placeSuggestions.current?.();
+            }}
+            style={styles.fill}>
+            <ScrollView
+              ref={scrollRef}
+              onContentSizeChange={(_width, height) => {
+                below.measureContent(height);
+              }}
+              onScrollBeginDrag={() => {
+                below.stopRevealing();
+              }}
+              onScroll={() => placeSuggestions.current?.()}
+              scrollEventThrottle={16}
+              contentContainerStyle={[
+                styles.content,
+                sized.content,
+                parts.content,
+                pillShown && styles.pillInset,
+                below.content,
+              ]}
+              keyboardDismissMode="interactive"
+              keyboardShouldPersistTaps="handled">
+              <ComposerNotices
+                closing={closing}
+                draft={draft}
+                blocked={blocked.notice}
+                refused={refused}
+                signIn={senderPlace.signInNotice}
+                onClose={() => {
+                  void saveDraft();
+                }}
+                onDiscard={() => {
+                  void discard();
+                }}
+                onKeepEditing={() => {
+                  setClosing(undefined);
+                }}
+              />
+              <DraftReminder
+                reminder={reminder}
+                failed={draftReminder.failed}
+                popover={regular}
+                disabled={lockedUnless(closing !== 'saving')}
+                onRemind={(dueAt, timeZone) => {
+                  void remind(dueAt, timeZone);
+                }}
+                onRemove={() => {
+                  void removeReminder();
+                }}
+              />
+              {captured === undefined ? null : (
+                <View style={[sized.review, parts.review]}>
+                  <CapturedAssistance
+                    key={captured.id}
+                    captured={captured}
+                    assistance={assistance}
+                    translation={translation}
+                    onApply={applyCaptured}
+                    onClose={closeCaptured}
+                    onPending={(pending) => {
+                      pendingNow.current = pending ? captured.id : undefined;
+                    }}
+                  />
+                </View>
+              )}
+              {dropped === undefined ? null : (
+                <View style={[sized.review, parts.review]}>
+                  <DroppedAssistance
+                    purpose={dropped}
+                    rewritable={canRewrite(draft.body, selection)}
+                    onRewrite={() => {
+                      rewrite(dropped);
+                    }}
+                    onClose={() => {
+                      setDropped(undefined);
+                    }}
+                  />
+                </View>
+              )}
+              <ArrowKeys
+                style={[styles.bodyKeys, below.bodyKeys]}
+                enabled={menuKeys.moving}
+                onArrow={(key) => {
+                  if (slashMenu.moving) {
+                    slashMenu.move(
+                      key,
+                      textOf(authored.current.body),
+                      selectionNow.current,
+                    );
+                  } else {
+                    recipientMenu.move(
+                      key,
+                      authored.current,
+                      selectionNow.current,
+                    );
+                  }
+                }}
+                tabs={bodyTabs(
+                  listed,
+                  menuKeys.choosing,
+                  draft.signature !== undefined,
+                )}
+                onEscape={menuKeys.handleEscape}
+                down={draft.signature !== undefined}
+                onDown={() => {
+                  signatureInput.current?.focus();
+                }}
+                onUndo={(again) => {
+                  travel(again ? redo : undo);
+                }}
+                onTab={(shift) => {
+                  if (listed) {
+                    indent(shift ? 'outdent' : 'indent');
+                  } else {
+                    signatureInput.current?.focus();
+                  }
+                }}
+                onLayout={({ nativeEvent }) => {
+                  setBodyTop(nativeEvent.layout.y);
+                }}>
                 <TextInput
-                  accessibilityLabel={t('drafts.subject')}
+                  ref={bodyInput}
+                  accessibilityLabel={t('drafts.body')}
                   editable={!sending}
                   accessibilityState={{ disabled: sending }}
-                  onChangeText={(subject) => {
-                    const previous = authored.current.subject;
-                    subjectCaret.current =
-                      subjectSelection.current.end +
-                      subject.length -
-                      previous.length;
-                    // One character added at the caret continues a typing step until a word ends.
-                    const added =
-                      subjectSelection.current.start ===
-                        subjectSelection.current.end &&
-                      subject.length === previous.length + 1;
-                    const typed =
-                      subject[subjectSelection.current.start] ?? ' ';
-                    change(
-                      { ...authored.current, subject },
-                      added && !/\s/u.test(typed),
-                      'subject',
-                    );
+                  multiline
+                  onBlur={() => {
+                    recipientMenu.close();
+                    slashMenu.close();
+                  }}
+                  onChange={({ nativeEvent }) => {
+                    changedSelection.current = nativeEvent.selection;
+                  }}
+                  onChangeText={edit}
+                  onKeyPress={({ nativeEvent }) => {
+                    pressed.current = nativeEvent.key;
                   }}
                   onSelectionChange={({ nativeEvent }) => {
                     const next = nativeEvent.selection;
+                    // The field reports where its Return or Tab left the caret after a choice placed it
+                    // in the greeting; the greeting's place stands.
+                    const stale = replaced.current;
+                    replaced.current = undefined;
+                    if (stale?.start === next.start && stale.end === next.end) {
+                      return;
+                    }
+                    // Moving the caret anywhere but past typed text ends marks toggled for typing, and
+                    // closes Recipient Suggestions.
                     if (
                       next.start !== next.end ||
-                      next.start !== subjectCaret.current
+                      next.start !== caret.current
                     ) {
+                      placeTyping(undefined);
                       commitHistory((current) => ({
                         ...current,
                         typing: false,
                       }));
+                      recipientMenu.close();
+                      slashMenu.close();
                     }
-                    subjectCaret.current = undefined;
-                    subjectSelection.current = next;
+                    caret.current = undefined;
+                    setPlaced(undefined);
+                    selectionNow.current = next;
+                    setSelection(next);
                   }}
-                  hitSlop={fieldSlop[layout.size]}
-                  // iPad's Subject label already names the empty field.
-                  placeholder={regular ? undefined : t('drafts.subject')}
+                  placeholder={t('drafts.bodyPlaceholder')}
                   placeholderTextColor={colors.textSecondary}
+                  scrollEnabled={false}
+                  selection={placed}
                   style={[
-                    styles.input,
-                    sized.input,
+                    styles.body,
+                    sized.body,
+                    parts.body,
+                    below.body,
+                    signed ? styles.signedBody : null,
                     { color: colors.textPrimary },
                   ]}
-                  value={draft.subject}
-                />
-              </View>
-              <Recipients
+                  textAlignVertical="top">
+                  {display.lines.map((line, index) => (
+                    <Text
+                      // oxlint-disable-next-line react/no-array-index-key -- Blocks are positional.
+                      key={index}
+                      style={[
+                        bodyLineStyle(display.lines, index, !regular),
+                        line.kind === 'quote'
+                          ? { color: colors.textSecondary }
+                          : null,
+                        line.align === undefined
+                          ? null
+                          : { textAlign: line.align },
+                      ]}>
+                      {line.marker}
+                      {line.spans.map((span, at) => (
+                        <Text
+                          // oxlint-disable-next-line react/no-array-index-key -- Spans are positional.
+                          key={at}
+                          style={[
+                            markStyle(span.marks, 'link' in span),
+                            formatStyleOf(span, appearance),
+                          ]}>
+                          {span.text}
+                        </Text>
+                      ))}
+                      {index < display.lines.length - 1 ? '\n' : ''}
+                    </Text>
+                  ))}
+                </TextInput>
+              </ArrowKeys>
+              <BodyRecipientMenu
+                shown={recipientMenu.shown}
+                display={display}
+                top={bodyTop}
+                bodyStyle={[styles.body, sized.body, parts.body]}
+                viewport={viewport}
+                placeRef={placeSuggestions}
+                reserve={menuReserve}
+                onAccept={chooseRecipient}
+              />
+              <BodySlashMenu
+                shown={slashMenu.shown}
+                titleOf={slashMenu.titleOf}
+                display={display}
+                top={bodyTop}
+                bodyStyle={[styles.body, sized.body, parts.body]}
+                viewport={viewport}
+                placeRef={placeSuggestions}
+                reserve={menuReserve}
+                onChoose={chooseBlock}
+              />
+              <DraftSignature
                 draft={draft}
                 getDraft={getDraft}
+                offered={offered}
                 editable={!sending}
-                ref={toRef}
-                block={blocks.to}
-                revealed={revealed('to')}
-                field="to"
-                required={blocked.blocked === 'recipients' && !docked}
-                onChange={change}
-                onCaretMove={breakTyping}
-                trailing={
-                  copiesShown ? undefined : (
-                    <Action
-                      variant="composer"
-                      disabled={sending}
-                      accessibilityLabel={t('drafts.showCcBcc')}
-                      label={t('drafts.ccBcc')}
-                      onPress={() => {
-                        change({ ...authored.current, copies: true });
-                      }}
-                    />
-                  )
-                }
+                size={layout.size}
+                style={sized.signature}
+                input={signatureInput}
+                onFocusChange={setInSignature}
+                onTab={() => {
+                  bodyInput.current?.focus();
+                }}
+                onUndo={(again) => {
+                  travel(again ? redo : undo);
+                }}
+                onChange={(next, word) => {
+                  change(next, word, 'signature');
+                }}
+                onMove={() => {
+                  placeTyping(undefined);
+                  commitHistory((current) => ({ ...current, typing: false }));
+                }}
+                onSettle={() => {
+                  offers.current.set(historyNow.current.present, undefined);
+                  setOffered(undefined);
+                }}
               />
-              {copiesShown ? (
-                <>
-                  <Recipients
-                    draft={draft}
-                    getDraft={getDraft}
+              <QuotedText quoted={draft.quoted} />
+              <View style={below.afterQuoted} />
+              <DraftAssets
+                draft={draft}
+                editable={!sending}
+                onCancel={(id) => {
+                  if (!sendingNow.current) {
+                    void store.cancelImport(id);
+                  }
+                }}
+                onRemove={removeAsset}
+                onResize={resizeAsset}
+              />
+              <View style={below.pillClear} />
+              <View
+                onLayout={({ nativeEvent }) => {
+                  below.measureFields(nativeEvent.layout.height);
+                }}
+                style={[styles.fields, sized.fields]}>
+                <View
+                  style={[
+                    styles.field,
+                    sized.field,
+                    { borderTopColor: colors.separator },
+                  ]}>
+                  <FieldLabel>{`${t('drafts.subject')}:`}</FieldLabel>
+                  <TextInput
+                    accessibilityLabel={t('drafts.subject')}
                     editable={!sending}
-                    ref={ccRef}
-                    block={blocks.cc}
-                    revealed={revealed('cc')}
-                    field="cc"
-                    onChange={changeCopies}
-                    onCaretMove={breakTyping}
+                    accessibilityState={{ disabled: sending }}
+                    onChangeText={(subject) => {
+                      const previous = authored.current.subject;
+                      subjectCaret.current =
+                        subjectSelection.current.end +
+                        subject.length -
+                        previous.length;
+                      // One character added at the caret continues a typing step until a word ends.
+                      const added =
+                        subjectSelection.current.start ===
+                          subjectSelection.current.end &&
+                        subject.length === previous.length + 1;
+                      const typed =
+                        subject[subjectSelection.current.start] ?? ' ';
+                      change(
+                        { ...authored.current, subject },
+                        added && !/\s/u.test(typed),
+                        'subject',
+                      );
+                    }}
+                    onSelectionChange={({ nativeEvent }) => {
+                      const next = nativeEvent.selection;
+                      if (
+                        next.start !== next.end ||
+                        next.start !== subjectCaret.current
+                      ) {
+                        commitHistory((current) => ({
+                          ...current,
+                          typing: false,
+                        }));
+                      }
+                      subjectCaret.current = undefined;
+                      subjectSelection.current = next;
+                    }}
+                    hitSlop={fieldSlop[layout.size]}
+                    // iPad's Subject label already names the empty field.
+                    placeholder={regular ? undefined : t('drafts.subject')}
+                    placeholderTextColor={colors.textSecondary}
+                    style={[
+                      styles.input,
+                      sized.input,
+                      { color: colors.textPrimary },
+                    ]}
+                    value={draft.subject}
                   />
-                  <Recipients
-                    draft={draft}
-                    getDraft={getDraft}
-                    editable={!sending}
-                    ref={bccRef}
-                    block={blocks.bcc}
-                    revealed={revealed('bcc')}
-                    field="bcc"
-                    onChange={changeCopies}
-                    onCaretMove={breakTyping}
-                  />
-                </>
-              ) : null}
-            </View>
-          </ScrollView>
-          {pillShown ? pill : null}
-        </View>
-        {docked ? (
-          <ReplyFooter
-            draft={draft}
-            sender={senderPlace.header}
-            signIn={!senderPlace.signInNotice}
-            send={sendControl(true)}
-            reason={blocked.line}
-          />
-        ) : null}
-        {regular ? null : (
-          <FormatPanel
-            open={formatting}
-            active={active}
-            kind={kind}
-            link={editableLinkAt(textOf(draft.body), selection)}
-            linkEditor={linkEditor}
-            undo={history.past.length > 0}
-            redo={history.future.length > 0}
-            disabled={sending}
-            onUndo={() => {
-              travel(undo);
-            }}
-            onRedo={() => {
-              travel(redo);
-            }}
-            onBlock={block}
-            indents={indents}
-            onIndent={indent}
-            onMark={format}
-            onLink={editLink}
-            onClose={() => {
-              setFormatting(false);
-              bodyInput.current?.focus();
-            }}
-            onHide={hideFormat}
-          />
-        )}
+                </View>
+                <Recipients
+                  draft={draft}
+                  getDraft={getDraft}
+                  editable={!sending}
+                  ref={toRef}
+                  block={blocks.to}
+                  revealed={revealed('to')}
+                  field="to"
+                  required={blocked.blocked === 'recipients' && !docked}
+                  onChange={change}
+                  onCaretMove={breakTyping}
+                  trailing={
+                    copiesShown ? undefined : (
+                      <Action
+                        variant="composer"
+                        disabled={sending}
+                        accessibilityLabel={t('drafts.showCcBcc')}
+                        label={t('drafts.ccBcc')}
+                        onPress={() => {
+                          change({ ...authored.current, copies: true });
+                        }}
+                      />
+                    )
+                  }
+                />
+                {copiesShown ? (
+                  <>
+                    <Recipients
+                      draft={draft}
+                      getDraft={getDraft}
+                      editable={!sending}
+                      ref={ccRef}
+                      block={blocks.cc}
+                      revealed={revealed('cc')}
+                      field="cc"
+                      onChange={changeCopies}
+                      onCaretMove={breakTyping}
+                    />
+                    <Recipients
+                      draft={draft}
+                      getDraft={getDraft}
+                      editable={!sending}
+                      ref={bccRef}
+                      block={blocks.bcc}
+                      revealed={revealed('bcc')}
+                      field="bcc"
+                      onChange={changeCopies}
+                      onCaretMove={breakTyping}
+                    />
+                  </>
+                ) : null}
+              </View>
+            </ScrollView>
+            {pillShown ? pill : null}
+          </View>
+          {docked ? (
+            <ReplyFooter
+              draft={draft}
+              sender={senderPlace.header}
+              signIn={!senderPlace.signInNotice}
+              send={sendControl(true)}
+              reason={blocked.line}
+            />
+          ) : null}
+          {regular ? null : (
+            <FormatPanel
+              open={formatting}
+              active={active}
+              kind={kind}
+              link={editableLinkAt(textOf(draft.body), selection)}
+              linkEditor={linkEditor}
+              undo={history.past.length > 0}
+              redo={history.future.length > 0}
+              disabled={sending}
+              onUndo={() => {
+                travel(undo);
+              }}
+              onRedo={() => {
+                travel(redo);
+              }}
+              onBlock={block}
+              indents={indents}
+              onIndent={indent}
+              onMark={format}
+              onLink={editLink}
+              onClose={() => {
+                setFormatting(false);
+                bodyInput.current?.focus();
+              }}
+              onHide={hideFormat}
+            />
+          )}
+        </ArrowKeys>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );

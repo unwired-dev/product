@@ -1961,7 +1961,8 @@ RCT_EXPORT_METHOD(refresh)
 // it moves from the composer's body into its signature. Command-Z and Shift-Command-Z while `undo`,
 // ahead of the text view's own undo: they step through the composer's Draft history. Command-K
 // while `palette`, from anywhere inside, and from anywhere in its window with no field focused: it
-// opens the Command Palette.
+// opens the Command Palette. Command-Return while `send`, from anywhere inside: it sends the
+// composer's Draft.
 @interface UnwiredArrowKeysView : UIView
 @property (nonatomic) BOOL enabled;
 @property (nonatomic) BOOL tabs;
@@ -1981,6 +1982,8 @@ RCT_EXPORT_METHOD(refresh)
 @property (nonatomic, copy) RCTDirectEventBlock onUndo;
 @property (nonatomic) BOOL palette;
 @property (nonatomic, copy) RCTDirectEventBlock onPalette;
+@property (nonatomic) BOOL send;
+@property (nonatomic, copy) RCTDirectEventBlock onSend;
 @end
 
 static UITextView *UnwiredEditingTextView(UIView *view)
@@ -2132,6 +2135,11 @@ static void UnwiredAddPaletteKey(UIWindow *window)
     command.wantsPriorityOverSystemBehavior = YES;
     [commands addObject:command];
   }
+  if (self.send) {
+    UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:@"\r" modifierFlags:UIKeyModifierCommand action:@selector(sendKey:)];
+    command.wantsPriorityOverSystemBehavior = YES;
+    [commands addObject:command];
+  }
   return commands;
 }
 
@@ -2165,6 +2173,11 @@ static void UnwiredAddPaletteKey(UIWindow *window)
 - (void)paletteKey:(UIKeyCommand *)command
 {
   if (self.onPalette) self.onPalette(@{});
+}
+
+- (void)sendKey:(UIKeyCommand *)command
+{
+  if (self.onSend) self.onSend(@{});
 }
 
 - (void)returnKey:(UIKeyCommand *)command
@@ -2226,6 +2239,8 @@ RCT_EXPORT_VIEW_PROPERTY(undo, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onUndo, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(palette, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onPalette, RCTDirectEventBlock)
+RCT_EXPORT_VIEW_PROPERTY(send, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(onSend, RCTDirectEventBlock)
 - (UIView *)view { return [UnwiredArrowKeysView new]; }
 @end
 #endif
