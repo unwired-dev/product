@@ -802,9 +802,9 @@ function SenderLine({
 
 type ThreadEntry = ReturnType<typeof threadMessages>[number] | ImapMessage;
 
-// The opened IMAP message's Thread as this device saved it (`savedThread`), newest first; none
-// until it is read, nor when the message names no Thread or its saved mail cannot be read. Read
-// again as the Inbox changes, one read at a time.
+// The opened IMAP message's Thread as this device saved it (`savedThread`), newest first;
+// undefined until it is first read, none when the message names no Thread or its saved mail cannot
+// be read. Read again as the Inbox changes, one read at a time.
 function useSavedThread(inbox: InboxStore, id: string) {
   const [thread, setThread] =
     useState<Readonly<{ id: string; messages: readonly ThreadEntry[] }>>();
@@ -845,7 +845,7 @@ function useSavedThread(inbox: InboxStore, id: string) {
       unsubscribe();
     };
   }, [inbox, id]);
-  return thread?.id === id ? thread.messages : [];
+  return thread?.id === id ? thread.messages : undefined;
 }
 
 // Where `view` lies in the reader's content.
@@ -858,11 +858,14 @@ function ThreadMessages({
   inbox,
   messages,
   opened,
+  settled = true,
   children,
 }: {
   readonly inbox: GmailInbox | ImapInbox;
   readonly messages: readonly ThreadEntry[];
   readonly opened: string;
+  // Whether `messages` is the Thread as first read, which the reader places the opened message in.
+  readonly settled?: boolean;
   readonly children: ReactNode;
 }) {
   const viewport = useReaderViewport();
@@ -885,7 +888,7 @@ function ThreadMessages({
   // AppKit does not stop short of it, and keeps the content reaching that far as it moves.
   const place = useCallback(() => {
     const offset = at.current;
-    if (viewport === undefined || offset === undefined) {
+    if (viewport === undefined || offset === undefined || !settled) {
       return;
     }
     // The newest stays at the top, where the reader opens; a newer message arriving later moves
@@ -906,7 +909,7 @@ function ThreadMessages({
       placed.current = opened;
       viewport.scrollTo(offset);
     }
-  }, [index, opened, viewport]);
+  }, [index, opened, settled, viewport]);
   // AppKit reports one layout's sizes one by one, the content's before the opened section's:
   // the reader weighs them once all have arrived.
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -1074,12 +1077,16 @@ function useReaderThread(
   );
   const saved = useSavedThread(inbox, id);
   if ('rankBodies' in inbox && held.length > 0) {
-    return { thread: held, inbox };
+    return { thread: held, inbox, settled: true };
   }
   if ('savedThread' in inbox && imap?.thread !== undefined) {
-    return { thread: saved.length > 1 ? saved : [imap], inbox };
+    return {
+      thread: saved !== undefined && saved.length > 1 ? saved : [imap],
+      inbox,
+      settled: saved !== undefined,
+    };
   }
-  return { thread: held, inbox: undefined };
+  return { thread: held, inbox: undefined, settled: true };
 }
 
 function MailboxMessage({
@@ -1106,7 +1113,11 @@ function MailboxMessage({
     'openFolder' in actions ? actions.message(id) : undefined,
   );
   const message = folderMessage ?? shownMessage(state, id);
-  const { thread, inbox: threadInbox } = useReaderThread(state, actions, {
+  const {
+    thread,
+    inbox: threadInbox,
+    settled,
+  } = useReaderThread(state, actions, {
     id,
     imap: folderMessage,
   });
@@ -1258,7 +1269,8 @@ function MailboxMessage({
                     <ThreadMessages
                       inbox={threadInbox}
                       messages={thread}
-                      opened={message.id}>
+                      opened={message.id}
+                      settled={settled}>
                       {opened}
                     </ThreadMessages>
                   )}

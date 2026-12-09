@@ -484,6 +484,54 @@ describe('mac IMAP thread reader', () => {
     expect(screen.getAllByText('Synthetic Sender')).toHaveLength(1);
   });
 
+  it('scrolls to the older opened message once its saved Thread is read, after a layout', async () => {
+    expect.hasAssertions();
+    const scrollTo = jest
+      .spyOn(ScrollView.prototype, 'scrollTo')
+      .mockReturnValue(undefined);
+    scrollTo.mockClear();
+    const { open, inbox, opened } = await imapThread();
+    const { savedThread } = inbox;
+    let release: (() => void) | undefined;
+    // oxlint-disable-next-line promise/avoid-new -- Hold the saved Thread until the test gives it.
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    jest.spyOn(inbox, 'savedThread').mockImplementation(async (id) => {
+      await held;
+      return savedThread(id);
+    });
+    await open(opened);
+    const { reader, section } = openedIn('Synthetic Sender');
+    const report = async (extent: number, y: number) => {
+      await act(async () => {
+        await fireEvent(reader, 'layout', {
+          nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
+        });
+        await fireEvent(reader, 'contentSizeChange', 600, extent);
+        await fireEvent(section, 'layout', {
+          nativeEvent: { layout: { x: 0, y, width: 600, height: 300 } },
+        });
+        // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the reports.
+        await new Promise((resolve) => {
+          setTimeout(resolve, 0);
+        });
+      });
+    };
+    // The message alone lays out before its Thread is read; the newer reply then lands above it.
+    await report(900, 0);
+    await act(async () => {
+      release?.();
+      await held;
+    });
+    await expect(
+      screen.findByText('In mara@example.invalid · 2 messages'),
+    ).resolves.toBeOnTheScreen();
+    await report(1600, 400);
+    expect(scrollTo.mock.calls).toStrictEqual([[{ y: 400, animated: false }]]);
+    jest.restoreAllMocks();
+  });
+
   it('keeps the opened message in place as a reply joins its Thread', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
