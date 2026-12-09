@@ -855,8 +855,8 @@ These frame sizes differ from the device on purpose. Here the system wins:
   (owner decision, 2026-12-09,
   [#3739](https://github.com/unwired-dev/product/issues/3739)).
 - **Mac Settings › Templates separators:** the same frames draw a separator
-  above each template row and hide the last one. The app's Settings group draws
-  separators between rows, as every Mac Settings list does (owner decision,
+  above each template row and hide the last one. The app's shared Settings
+  group draws separators between the template rows instead (owner decision,
   2026-12-09, [#3739](https://github.com/unwired-dev/product/issues/3739)).
 
 These frames show a decision the app has not built yet. The frame wins, and the
