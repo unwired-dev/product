@@ -109,6 +109,7 @@ function TemplateEditor({
   onGone,
   onDiscard,
   readList,
+  profileRemoved,
 }: {
   readonly template: StoredMailTemplate;
   // The stored version as last read, or null once another device removed it.
@@ -121,6 +122,8 @@ function TemplateEditor({
   readonly onDiscard: () => void;
   // Reads the Profile's list into the page, which it also resolves; undefined when it fails.
   readonly readList: () => Promise<readonly StoredMailTemplate[] | undefined>;
+  // Its Profile was removed: the changes stay here, but nothing is saved.
+  readonly profileRemoved: boolean;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -187,7 +190,15 @@ function TemplateEditor({
   const notSaved = (detail: string) => {
     question.current = askNotSaved(anchor.current, t, detail);
   };
+  const removedNow = useRef(profileRemoved);
+  useLayoutEffect(() => {
+    removedNow.current = profileRemoved;
+  });
   const write = async () => {
+    if (removedNow.current) {
+      notSaved(t('templates.profileRemoved'));
+      return false;
+    }
     const next = { id: template.id, name, subject, body: bodyNow.current };
     const saved = await store
       .save(template.profile, next, base)
@@ -393,6 +404,11 @@ export function TemplateSettings({
   const leaveRef = use(SettingsLeave);
   const owners = [defaultProfile, ...profiles.map(({ id }) => id)];
   const ownersKey = owners.join('\n');
+  // The Profiles listed now, for answers that arrive after a Profile was removed.
+  const listed = useRef(owners);
+  useLayoutEffect(() => {
+    listed.current = owners;
+  });
   // Each Profile's last list read; undefined when its reads have all failed.
   const [lists, setLists] = useState<
     ReadonlyMap<string, readonly StoredMailTemplate[] | undefined>
@@ -426,16 +442,22 @@ export function TemplateSettings({
         ),
       );
       const newer = results.filter(
-        ([owner]) => (applied.current.get(owner) ?? 0) < at,
+        ([owner]) =>
+          listed.current.includes(owner) &&
+          (applied.current.get(owner) ?? 0) < at,
       );
       for (const [owner, list] of newer) {
         if (list !== undefined) {
           applied.current.set(owner, at);
         }
       }
-      // A failed read keeps the Profile's last templates, but says No templates only when it read none.
+      // A removed Profile's cached list goes, so it returns with a fresh read. A failed read keeps
+      // the Profile's last templates, but says No templates only when it read none.
+      const { current } = listed;
       setLists((last) => {
-        const next = new Map(last);
+        const next = new Map(
+          [...last].filter(([owner]) => current.includes(owner)),
+        );
         for (const [owner, list] of newer) {
           const kept = last.get(owner);
           next.set(owner, list ?? (kept?.length ? kept : undefined));
@@ -471,14 +493,14 @@ export function TemplateSettings({
   if (opened === undefined && first !== undefined) {
     setOpened(first);
   }
-  // A removed Profile's template closes with it.
-  if (opened !== undefined && !owners.includes(opened.profile)) {
-    setOpened(undefined);
-  }
-  const latest =
-    opened === undefined
-      ? undefined
-      : (lists.get(opened.profile)?.find(({ id }) => id === opened.id) ?? null);
+  // A removed Profile's template reads as removed: it closes, or keeps its changes unsaved.
+  const removed = opened !== undefined && !owners.includes(opened.profile);
+  const find = (template: StoredMailTemplate) =>
+    removed
+      ? null
+      : (lists.get(template.profile)?.find(({ id }) => id === template.id) ??
+        null);
+  const latest = opened === undefined ? undefined : find(opened);
   const open = async (template: StoredMailTemplate) => {
     // The open template's own row keeps its edits: there is nothing to leave.
     if (opened?.profile === template.profile && opened.id === template.id) {
@@ -511,6 +533,10 @@ export function TemplateSettings({
     const name = choice.text.trim();
     if (name === '') {
       notSaved(t('drafts.templates.needsName'));
+      return;
+    }
+    if (!listed.current.includes(profile)) {
+      notSaved(t('templates.profileRemoved'));
       return;
     }
     const template = { id: randomId(), name, subject: '', body: emptyDocument };
@@ -598,6 +624,7 @@ export function TemplateSettings({
           key={`${opened.profile}\n${opened.id}\n${generation}`}
           template={opened}
           latest={latest}
+          profileRemoved={removed}
           onSaved={() => {
             void read();
             void synchronized();

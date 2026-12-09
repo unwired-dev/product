@@ -128,8 +128,8 @@ async function templatesPane(profiles: readonly MailProfile[] = []) {
   const show = async () => {
     await render(<Window />);
   };
-  const removeProfiles = async () => {
-    await screen.rerender(<Window shown={[]} />);
+  const showProfiles = async (shown: readonly MailProfile[]) => {
+    await screen.rerender(<Window shown={shown} />);
   };
   const activate = async () => {
     await act(async () => {
@@ -151,7 +151,7 @@ async function templatesPane(profiles: readonly MailProfile[] = []) {
     store,
     other,
     show,
-    removeProfiles,
+    showProfiles,
     activate,
     close,
     destinations,
@@ -340,18 +340,76 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     await screen.findByText('Edit “Pilot follow-up”');
   });
 
-  it('closes the open template when its Profile is removed', async () => {
+  it('keeps unsaved changes of a removed Profile’s template without saving them', async () => {
     expect.hasAssertions();
-    const pane = await templatesPane([
-      { id: 'work', name: 'Work' } as MailProfile,
-    ]);
+    const work = { id: 'work', name: 'Work' } as MailProfile;
+    const pane = await templatesPane([work]);
     await pane.store.save('work', lease);
     await pane.show();
     await screen.findByText('Edit “Lease follow-up”');
 
-    await pane.removeProfiles();
-    await screen.findByText('No templates');
-    expect(screen.queryByText('Edit “Lease follow-up”')).toBeNull();
+    await fireEvent.changeText(subject(), 'Renewal terms');
+    await pane.showProfiles([]);
+    await press('Save Template');
+    await waitFor(() => {
+      expect(sheetShown()).toMatchObject({
+        title: 'Template not saved',
+        detail:
+          'This template’s Profile was removed. Your changes are kept here, but they can’t be saved.',
+      });
+    });
+    await answer('OK');
+
+    // Back again, the changes save; without changes, removing it closes the template.
+    await pane.showProfiles([work]);
+    await press('Save Template');
+    await waitFor(async () => {
+      await expect(stored(pane.store, 'work')).resolves.toStrictEqual([
+        {
+          name: 'Lease follow-up',
+          subject: 'Renewal terms',
+          body: 'Hi there,',
+        },
+      ]);
+    });
+    await pane.showProfiles([]);
+    await waitFor(() => {
+      expect(screen.queryByText('Edit “Lease follow-up”')).toBeNull();
+    });
+  });
+
+  it('writes nothing to a removed Profile and reads it afresh when it returns', async () => {
+    expect.hasAssertions();
+    const work = { id: 'work', name: 'Work' } as MailProfile;
+    const pane = await templatesPane([work]);
+    await pane.store.save('work', lease);
+    await pane.show();
+    await screen.findByText('Edit “Lease follow-up”');
+
+    // The open Work template's New Template.
+    const newTemplate = screen
+      .getAllByRole('button', { name: 'New Template' })
+      .at(-1);
+    ok(newTemplate);
+    await fireEvent.press(newTemplate);
+    await pane.showProfiles([]);
+    await act(async () => {
+      chooseSheetButton('Save Template', 'Welcome');
+    });
+    await waitFor(() => {
+      expect(sheetShown()).toMatchObject({ title: 'Template not saved' });
+    });
+    await answer('OK');
+    await expect(stored(pane.store, 'work')).resolves.toHaveLength(1);
+
+    await pane.other.remove('work', lease.id);
+    pane.storage.state.unreadable = true;
+    await pane.showProfiles([work]);
+    // Neither Profile can be read, and Work shows no template it read before.
+    await waitFor(() => {
+      expect(screen.getAllByText('Templates unavailable')).toHaveLength(2);
+    });
+    expect(screen.queryByText('Lease follow-up')).toBeNull();
   });
 
   it('keeps each Profile apart, starts a named empty template in it and says when none can be read', async () => {

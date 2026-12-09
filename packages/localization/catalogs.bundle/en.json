@@ -1983,7 +1983,8 @@
     "saveQuestionDetail": "If you don’t save, your changes are lost.",
     "notSavedDetail": "Your changes are kept here. Choose Save Template to try again.",
     "changedElsewhere": "This template changed on another device. Your changes are kept here; choose Save Template to replace that version with them.",
-    "removedElsewhere": "This template was deleted on another device. Your changes are kept here; choose Save Template to save it again."
+    "removedElsewhere": "This template was deleted on another device. Your changes are kept here; choose Save Template to save it again.",
+    "profileRemoved": "This template’s Profile was removed. Your changes are kept here, but they can’t be saved."
   },
   "notifications": {
     "newMail": "New mail",
