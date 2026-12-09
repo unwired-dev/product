@@ -1561,8 +1561,8 @@ const nearestFirst = (
     : left.distance - right.distance;
 
 // Gmail and Microsoft bodies load the opened message first, then the visible ones, then the rest
-// by distance from the viewport, whether or not their views are mounted; an IMAP body loads as its
-// view mounts. Only bodies within one viewport of it are mounted; the others keep their measured
+// by distance from the viewport, whether or not their views are mounted; IMAP keeps no body its
+// reader does not hold, so only the bodies about to mount load, in the same order. Only bodies within one viewport of it are mounted; the others keep their measured
 // height.
 function ThreadMessageList({
   inbox,
@@ -1581,6 +1581,7 @@ function ThreadMessageList({
     new Map<string, Readonly<{ top: number; bottom: number }>>(),
   );
   const requested = useRef(new Set<string>());
+  const holding = useRef(new Map<string, () => void>());
   const relayout = useRef<() => void>(undefined);
   const [near, setNear] = useState<ReadonlySet<string>>(
     () => new Set([opened]),
@@ -1588,6 +1589,7 @@ function ThreadMessageList({
   useEffect(() => {
     let ranked: readonly string[] = [];
     let release: (() => void) | undefined = undefined;
+    const held = holding.current;
     const openedIndex = messages.findIndex(({ id }) => id === opened);
     const refresh = () => {
       const { offset, height } = viewport?.get() ?? { offset: 0, height: 0 };
@@ -1606,7 +1608,6 @@ function ThreadMessageList({
         // oxlint-disable-next-line unicorn/no-array-sort -- Hermes lacks toSorted; map creates an owned array.
         .sort(nearestFirst);
       const ids = order.map(({ id }) => id);
-      // IMAP keeps no body its reader does not hold, so each loads as its message mounts.
       if ('rankBodies' in inbox) {
         if (ids.join('\n') !== ranked.join('\n')) {
           release?.();
@@ -1623,6 +1624,22 @@ function ThreadMessageList({
       const next = order.filter(
         (entry) => entry.id === opened || entry.distance <= height,
       );
+      if (!('rankBodies' in inbox)) {
+        // Bodies about to mount download nearest first; each is held until it leaves the range.
+        const mounting = new Set(next.map(({ id }) => id));
+        for (const [id, drop] of held) {
+          if (!mounting.has(id)) {
+            drop();
+            held.delete(id);
+          }
+        }
+        for (const { id } of next) {
+          if (!held.has(id)) {
+            held.set(id, inbox.retainMessage(id, Symbol(id)));
+            void inbox.readMessage(id);
+          }
+        }
+      }
       setNear((previous) =>
         next.length === previous.size &&
         next.every(({ id }) => previous.has(id))
@@ -1638,6 +1655,17 @@ function ThreadMessageList({
       release?.();
     };
   }, [inbox, viewport, messages, opened, pinned]);
+  // Held across refreshes, since holding a body notifies the inbox and so relists the Thread;
+  // released as they leave the range and when the Thread closes.
+  useEffect(() => {
+    const held = holding.current;
+    return () => {
+      for (const drop of held.values()) {
+        drop();
+      }
+      held.clear();
+    };
+  }, []);
   return messages.map((message) => (
     <ThreadMessage
       key={message.id}

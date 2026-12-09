@@ -649,6 +649,13 @@ async function imapThread() {
     inReplyTo: root,
     body: 'Never mind.',
   })}.Trash`;
+  const newest = `7.${imap.deliver('INBOX', {
+    subject: 'Re: Lisbon weekend',
+    received: at(3),
+    address: 'ines@example.invalid',
+    inReplyTo: root,
+    body: 'I will bring snacks.',
+  })}.INBOX`;
   const lone = `7.${imap.deliver('INBOX', {
     subject: 'Elsewhere',
     received: at(4),
@@ -668,21 +675,27 @@ async function imapThread() {
         />
       </InboxProvider>,
     );
-  return { inbox, open, opened, reply, trashed, lone };
+  return { inbox, open, opened, reply, newest, trashed, lone };
 }
+
+const senders = [
+  'ines@example.invalid',
+  'mara@example.invalid',
+  'ana@example.invalid',
+];
 
 describe('imap thread view', () => {
   it('lists the Thread this device saved, newest first, in Sent too but not in Trash', async () => {
     expect.hasAssertions();
     const { open, opened } = await imapThread();
     await open(opened);
-    await expect(screen.findByText('2 Messages')).resolves.toBeVisible();
+    await expect(screen.findByText('3 Messages')).resolves.toBeVisible();
     expect(
       screen
-        .getAllByText(/^(?:ana|mara|deleted)@example\.invalid$/u)
+        .getAllByText(/^(?:ana|mara|ines|deleted)@example\.invalid$/u)
         .map((address) => address.props.children),
-    ).toStrictEqual(['mara@example.invalid', 'ana@example.invalid']);
-    await layOut(['mara@example.invalid', 'ana@example.invalid']);
+    ).toStrictEqual(senders);
+    await layOut(senders);
     await expect(
       screen.findByText('See you at the station.'),
     ).resolves.toBeVisible();
@@ -692,12 +705,29 @@ describe('imap thread view', () => {
     expect(screen.queryByText('Never mind.')).toBeNull();
   });
 
+  it('downloads the bodies coming into view nearest the opened message first', async () => {
+    expect.hasAssertions();
+    const { inbox, open, opened, reply, newest } = await imapThread();
+    const read = jest.spyOn(inbox, 'readMessage');
+    await open(opened);
+    await expect(screen.findByText('3 Messages')).resolves.toBeVisible();
+    await layOut(senders);
+    await expect(
+      screen.findByText('I will bring snacks.'),
+    ).resolves.toBeVisible();
+    expect([...new Set(read.mock.calls.map(([id]) => id))]).toStrictEqual([
+      opened,
+      reply,
+      newest,
+    ]);
+  });
+
   it('marks only the opened message read', async () => {
     expect.hasAssertions();
     const { inbox, open, opened, reply } = await imapThread();
     const read = jest.spyOn(inbox, 'readOpened');
     await open(opened);
-    await expect(screen.findByText('2 Messages')).resolves.toBeVisible();
+    await expect(screen.findByText('3 Messages')).resolves.toBeVisible();
     expect(read.mock.calls.map(([message]) => message.id)).toStrictEqual([
       opened,
     ]);

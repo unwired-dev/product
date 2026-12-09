@@ -169,7 +169,9 @@ provide on Expo 58.1.2 and React Native 0.88.1:
   collapses them into one navigation stack, which opens on the reader when a message
   is selected and on the Inbox otherwise.
 - Expo Router routes in the reader column: `message/[id]`, `thread/[id]` and
-  `compose/[draft]` select a message, a Thread and a Draft. The `(reader)` group's
+  `compose/[draft]` select a message, a Thread and a Draft. An IMAP message's Thread
+  lists the messages this device saved for it
+  ([Thread view](catch-up.md#thread-view)). The `(reader)` group's
   layout draws the reader for `message/[id]` and beneath `compose/[draft]`, so a
   composer opening or closing over a message leaves that reader mounted.
 - `ScreenStack` for iPhone Settings

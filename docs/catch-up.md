@@ -107,8 +107,9 @@ Mailbox Connection's two body loads and the device-wide four, so other
 connections keep their own loads. After dragging, visible messages take priority
 over the opened message too. Leaving a Thread lowers its pending background reads
 below the current Thread's work. Every cached message's body is brought onto the
-device whether or not its view is mounted. An IMAP body loads when its view mounts:
-the opened message's first, then the others as they come within a viewport of it.
+device whether or not its view is mounted. An IMAP body loads as its view is about to mount:
+the opened message's first, then the others as they come within a viewport of it, in
+the same order.
 
 Every message header stays mounted, but a body view and its rich document mount
 only while the message lies within one viewport of the visible range (the opened
