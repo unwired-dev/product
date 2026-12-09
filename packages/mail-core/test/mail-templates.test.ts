@@ -65,9 +65,57 @@ const draft: Parameters<typeof applyTemplate>[0] = {
     { name: 'Novak, Anna Marie', address: 'anna@example.invalid' },
     { name: 'Ben', address: 'ben@example.invalid' },
   ],
+  cc: [],
+  bcc: [],
 };
 
 describe('the Mail Template model', () => {
+  it('adds only the recipients a Draft does not hold yet and reports each one', () => {
+    expect.hasAssertions();
+    const billing = { address: 'billing@kestrel.invalid' };
+    const accounts = { name: 'Accounts', address: 'accounts@kestrel.invalid' };
+    const petra = { name: 'Petra Dvořák', address: 'petra@kestrel.invalid' };
+    const applied = applyTemplate(
+      { ...draft, cc: [petra] },
+      { start: 0, end: 0 },
+      {
+        ...template,
+        to: [billing, { name: 'Petra', address: 'PETRA@kestrel.invalid' }],
+        cc: [{ address: 'Billing@Kestrel.invalid' }],
+        bcc: [accounts, { address: 'ben@example.invalid' }],
+      },
+    );
+    expect(applied.recipients).toStrictEqual([
+      { recipient: billing, field: 'to' },
+      {
+        recipient: { name: 'Petra', address: 'PETRA@kestrel.invalid' },
+        field: 'to',
+        held: 'cc',
+      },
+      { recipient: accounts, field: 'bcc' },
+      {
+        recipient: { address: 'ben@example.invalid' },
+        field: 'bcc',
+        held: 'to',
+      },
+    ]);
+    expect(applied.to).toStrictEqual([...draft.to, billing]);
+    expect(applied.cc).toStrictEqual([petra]);
+    expect(applied.bcc).toStrictEqual([accounts]);
+    expect(applied.subject).toBe('Invoice due');
+  });
+
+  it('keeps the Draft recipients for a template without any', () => {
+    expect.hasAssertions();
+    const applied = applyTemplate(draft, { start: 0, end: 0 }, template);
+    expect(applied.recipients).toStrictEqual([]);
+    expect([applied.to, applied.cc, applied.bcc]).toStrictEqual([
+      draft.to,
+      [],
+      [],
+    ]);
+  });
+
   it('gives an empty Draft the template subject and exactly its body', () => {
     expect.hasAssertions();
     const { subject, edit } = applyTemplate(
@@ -447,6 +495,9 @@ describe('stored Mail Templates', () => {
     await expect(store.save('work', { ...invoice, id: '' })).resolves.toBe(
       false,
     );
+    await expect(
+      store.save('work', { ...invoice, bcc: [{ address: 'not an address' }] }),
+    ).resolves.toBe(false);
     expect(state.commits + error.mock.calls.length).toBe(0);
   });
 
@@ -562,6 +613,37 @@ describe('synchronized Mail Templates', () => {
     await mac.synchronize();
     await phone.synchronize();
     await expect(phone.templates('work')).resolves.toStrictEqual([]);
+  });
+
+  it("carries a template's recipients and guards an edit of only them", async () => {
+    expect.hasAssertions();
+    const { mac, phone } = devices();
+    const addressed = {
+      ...invoice,
+      to: [{ name: 'Billing', address: 'billing@kestrel.invalid' }],
+      bcc: [{ address: 'accounts@kestrel.invalid' }],
+    };
+    await mac.save('work', addressed);
+    await mac.synchronize();
+    await phone.synchronize();
+    await expect(phone.templates('work')).resolves.toStrictEqual([
+      { ...addressed, profile: 'work', pending: false },
+    ]);
+
+    const moved = { ...addressed, cc: addressed.bcc, bcc: [] };
+    await expect(phone.save('work', moved, addressed)).resolves.toBe(true);
+    await expect(phone.templates('work')).resolves.toStrictEqual([
+      { ...moved, profile: 'work', pending: true },
+    ]);
+    await phone.synchronize();
+    await mac.synchronize();
+    await expect(mac.templates('work')).resolves.toStrictEqual([
+      { ...moved, profile: 'work', pending: false },
+    ]);
+    // An edit started from the version before the recipients moved is refused.
+    await expect(
+      mac.save('work', { ...addressed, subject: 'Overdue' }, addressed),
+    ).resolves.toBe(false);
   });
 
   it('refuses an edit of a version another device changed or removed since, and a restore once it is back', async () => {
