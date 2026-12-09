@@ -157,10 +157,6 @@ const sectionAt = async (
 ) => {
   Object.defineProperties(View.prototype, {
     offsetTop: { configurable: true, value: current },
-    getBoundingClientRect: {
-      configurable: true,
-      value: () => ({ top: current }),
-    },
     previousElementSibling: {
       configurable: true,
       value: { getBoundingClientRect: () => ({ bottom: current - 16 }) },
@@ -182,7 +178,7 @@ const contentOf = async (
   Object.defineProperty(View.prototype, 'offsetParent', {
     configurable: true,
     value: {
-      getBoundingClientRect: () => ({ height: current }),
+      getBoundingClientRect: () => ({ top: 0, height: current }),
       parentElement: {
         getBoundingClientRect: () => ({ height: 700 }),
         scrollTop,
@@ -594,17 +590,30 @@ describe('mac IMAP thread reader', () => {
   });
 
   it.each([
-    [900, 900, []],
+    { at: 900, reported: 900, kept: 1240, scrolls: [] },
     // Past the subject, AppKit keeps the opened message below it in place.
-    [52, 52, []],
+    { at: 52, reported: 52, kept: 392, scrolls: [] },
     // Short of it, AppKit keeps the subject in place instead.
-    [20, 20, [[{ y: 400, animated: false }]]],
+    {
+      at: 20,
+      reported: 20,
+      kept: 20,
+      scrolls: [[{ y: 400, animated: false }]],
+    },
     // AppKit reports a scroll at most every 100 ms: the reader is where it is.
-    [300, 21, []],
-    [20, 90, [[{ y: 400, animated: false }]]],
+    { at: 300, reported: 21, kept: 640, scrolls: [] },
+    {
+      at: 20,
+      reported: 90,
+      kept: 20,
+      scrolls: [[{ y: 400, animated: false }]],
+    },
+    // The reader's position may be committed late: AppKit, already at 300, keeps the opened
+    // message in place.
+    { at: 21, reported: 21, kept: 640, scrolls: [] },
   ])(
-    'places an older message read on to %d, reported at %d, before its saved Thread is read as AppKit keeps it',
-    async (at, reported, scrolls) => {
+    'places an older message read on to $at, reported at $reported, before its saved Thread is read as AppKit keeps it, at $kept',
+    async ({ at, reported, kept, scrolls }) => {
       expect.hasAssertions();
       const scrollTo = jest
         .spyOn(ScrollView.prototype, 'scrollTo')
@@ -623,12 +632,12 @@ describe('mac IMAP thread reader', () => {
       });
       await open(opened);
       const { reader, section } = openedIn('Synthetic Sender');
-      const report = async (extent: number, y: number) => {
+      const report = async (extent: number, y: number, scrollTop = 0) => {
         await act(async () => {
           await fireEvent(reader, 'layout', {
             nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
           });
-          await contentOf(reader, extent);
+          await contentOf(reader, extent, { scrollTop });
           await sectionAt(section, y);
           // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the reports.
           await new Promise((resolve) => {
@@ -652,7 +661,7 @@ describe('mac IMAP thread reader', () => {
       await expect(
         screen.findByText('In mara@example.invalid · 2 messages'),
       ).resolves.toBeOnTheScreen();
-      await report(2400, 400);
+      await report(2400, 400, kept);
       expect(scrollTo.mock.calls).toStrictEqual(scrolls);
       jest.restoreAllMocks();
     },

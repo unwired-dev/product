@@ -878,6 +878,8 @@ function ThreadMessages({
   // Before the Thread is first read, the bottom of what lies above the opened message: AppKit
   // keeps the opened message in place as newer messages join above it once the reader is past it.
   const kept = useRef<number | undefined>(undefined);
+  // Where the reader was as the Thread was first read, with the opened message not yet placed.
+  const from = useRef<number | undefined>(undefined);
   const index = messages.findIndex(({ id }) => id === opened);
   // Notices beneath the opened message's header bring it back into view: the reader's top when
   // it is the newest.
@@ -918,7 +920,13 @@ function ThreadMessages({
     }
     if (placed.current !== opened && height > 0 && extent >= offset + height) {
       placed.current = opened;
-      viewport.scrollTo(offset);
+      // Moved since, by the person or by AppKit keeping the opened message in place, it stays.
+      if (
+        from.current === undefined ||
+        content?.parentElement?.scrollTop === from.current
+      ) {
+        viewport.scrollTo(offset);
+      }
     }
   }, [index, opened, settled, viewport]);
   // AppKit reports one layout's sizes one by one, the content's before the opened section's:
@@ -930,13 +938,13 @@ function ThreadMessages({
   }, [place]);
   const laid = useCallback(() => {
     const above = section.current?.previousElementSibling ?? undefined;
-    if (!settled && section.current !== null) {
+    const content = section.current?.offsetParent ?? undefined;
+    if (!settled && content !== undefined) {
       kept.current =
         above === undefined
           ? 0
-          : section.current.offsetTop -
-            section.current.getBoundingClientRect().top +
-            above.getBoundingClientRect().bottom;
+          : above.getBoundingClientRect().bottom -
+            content.getBoundingClientRect().top;
     }
     settle();
   }, [settle, settled]);
@@ -956,6 +964,7 @@ function ThreadMessages({
         offset >= kept.current
           ? opened
           : undefined;
+      from.current = offset;
     }
     read.current = settled;
   }, [index, opened, settled]);
