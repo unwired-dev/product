@@ -227,8 +227,9 @@ transport and known native exit gaps.
   ([#1733](https://github.com/unwired-dev/product/issues/1733)).
 - On the Mac, Control-clicking or right-clicking a recipient token in To, Cc or
   Bcc of an editable Draft opens a menu with **Remove “kestrel.studio”
-  Recipients…**, naming the domain of that token's address; VoiceOver offers it
-  as the token's action. It asks in a sheet first, listing every address on the
+  Recipients…**, naming the domain of that token's address; the token takes the
+  accent fill while its menu is open, and VoiceOver offers the item as the
+  token's action. It asks in a sheet first, listing every address on the
   Draft at that domain (compared without case) with its field, in To, Cc and Bcc
   order. **Remove 3** is the default button and takes exactly those addresses
   out of every field as one edit, which one Undo restores; Cancel and Escape

@@ -874,14 +874,16 @@ const toSignature = (
 // A row's menu of `actions`, each item keyed `key\nid`. VoiceOver reaches the actions as the
 // row's own, each named by its title, which the Mac reads as the action's name.
 const rowMenu = (
-  actions: readonly Readonly<{ key: string; title: string; run: () => void }>[],
+  actions: ReadonlyArray<
+    Readonly<{ key: string; title: string; run: () => void }>
+  >,
   id: string,
 ) => ({
   sections: actions.map(({ key, title, run }) => ({
     items: [{ key: `${key}\n${id}`, title, symbol: '', run }],
   })),
   accessibilityActions: actions.map(({ title }) => ({ name: title })),
-  onAccessibilityAction: ({ nativeEvent }: AccessibilityActionEvent) => {
+  handleAccessibilityAction: ({ nativeEvent }: AccessibilityActionEvent) => {
     actions.find(({ title }) => title === nativeEvent.actionName)?.run();
   },
 });
@@ -998,7 +1000,7 @@ function SuggestionMenu({
                   sections={menu.sections}>
                   <Pressable
                     accessibilityActions={menu.accessibilityActions}
-                    onAccessibilityAction={menu.onAccessibilityAction}
+                    onAccessibilityAction={menu.handleAccessibilityAction}
                     accessibilityLabel={
                       role === undefined
                         ? label
@@ -1221,6 +1223,8 @@ export function Recipients({
   const selection = useRef<Selection>({ start: 0, end: 0 });
   const caret = useRef<number | undefined>(undefined);
   const [focused, setFocused] = useState<string>();
+  // The token whose context menu is open, which takes the accent fill until it closes.
+  const [menuFor, setMenuFor] = useState<string>();
   // Recipient Suggestions show while the field is being typed in, until Escape dismisses them;
   // typing again shows them again.
   const [entering, setEntering] = useState(false);
@@ -1375,13 +1379,17 @@ export function Recipients({
         <View style={styles.entries}>
           {draft[field].map((recipient) => {
             const menu = rowMenu(tokenActions(recipient), recipient.address);
+            const targeted = menuFor === recipient.address;
             return (
               <ContextMenu
                 key={recipient.address}
-                sections={menu.sections}>
+                sections={menu.sections}
+                onOpen={(open) => {
+                  setMenuFor(open ? recipient.address : undefined);
+                }}>
                 <Pressable
                   accessibilityActions={menu.accessibilityActions}
-                  onAccessibilityAction={menu.onAccessibilityAction}
+                  onAccessibilityAction={menu.handleAccessibilityAction}
                   accessibilityHint={t('drafts.removeRecipient')}
                   accessibilityLabel={t('drafts.recipientLabel', {
                     field: name,
@@ -1427,18 +1435,25 @@ export function Recipients({
                               ? colors.accentInk
                               : 'transparent',
                         },
+                        targeted && { backgroundColor: colors.accentFill },
                       ]}>
                       <Text
                         style={[
                           styles.tokenText,
-                          { color: colors.textPrimary },
+                          {
+                            color: targeted
+                              ? colors.accentOnFill
+                              : colors.textPrimary,
+                          },
                         ]}>
                         {recipient.name ?? recipient.address}
                       </Text>
                       <SFSymbol
                         name="xmark"
                         size={10}
-                        color={colors.textSecondary}
+                        color={
+                          targeted ? colors.accentOnFill : colors.textSecondary
+                        }
                       />
                     </View>
                   )}

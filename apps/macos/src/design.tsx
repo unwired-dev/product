@@ -282,16 +282,21 @@ const NativeContextMenu = requireNativeComponent<
       }>
     >;
     readonly onSelect: (event: NativeSyntheticEvent<{ id: string }>) => void;
+    readonly onOpen: (event: NativeSyntheticEvent<{ open: boolean }>) => void;
   }
 >('UnwiredContextMenu');
 
 // The system context menu for its children: long-press on iPhone and iPad, secondary click with
-// a pointer or on the Mac. Empty sections are left out.
+// a pointer or on the Mac. Empty sections are left out. `onOpen` hears the menu open and close.
 export function ContextMenu({
   sections,
+  onOpen,
   children,
   ...props
-}: ViewProps & { readonly sections: readonly MenuSection[] }) {
+}: ViewProps & {
+  readonly sections: readonly MenuSection[];
+  readonly onOpen?: (open: boolean) => void;
+}) {
   const colors = usePalette();
   const menu = menuState(sections);
   return (
@@ -301,6 +306,9 @@ export function ContextMenu({
       sections={menu.sections}
       onSelect={({ nativeEvent }) => {
         void menu.runs.get(nativeEvent.id)?.();
+      }}
+      onOpen={({ nativeEvent }) => {
+        onOpen?.(nativeEvent.open);
       }}>
       {/* React Native's legacy view interop mounts a nested menu without its offset, so another
           menu never becomes this one's direct native child. */}
