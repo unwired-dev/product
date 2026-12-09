@@ -27,6 +27,10 @@ interface Reveal {
   target: number;
   // The older messages last rendered, kept while a fold's renamed segments are read again.
   shown: readonly GmailMessage[];
+  // The pass `names` was last checked against; a new one is checked again before reading on.
+  pass?: HistoryPass;
+  // Search asked while the cache covered the view; nothing is read until it no longer does.
+  waits?: true;
 }
 
 // Mail is in chronological order down to the read segments' frontier; once every segment of a
@@ -58,6 +62,21 @@ const evicted = (document: MailboxDocument | undefined, label: string) =>
   label !== 'INBOX' &&
   document?.views?.some((view) => view.label === label) !== true;
 
+// Whether a view's cache holds all of its mail: it is short and no listing is refilling it.
+// Undefined for a view the document does not keep.
+const covered = (document: MailboxDocument | undefined, label: string) => {
+  const view = document?.views?.find((entry) => entry.label === label);
+  const cached = label === 'INBOX' ? document?.messages : view?.messages;
+  if (document === undefined || cached === undefined) {
+    return undefined;
+  }
+  const listing =
+    label === 'INBOX'
+      ? document.checkpoint.kind === 'backfill'
+      : view?.listing !== undefined;
+  return cached.length < cacheLimit && !listing;
+};
+
 // Owns only the device-memory cursors. The Inbox supplies its current snapshot, decoded segment
 // reads and publication, retaining mailbox fencing and failure recovery at that boundary.
 export function createHistoryReveals<E>({
@@ -75,6 +94,17 @@ export function createHistoryReveals<E>({
   publish: () => void;
 }>) {
   const reveals = new Map<string, Reveal>();
+  // Views whose new cursor can show saved changes before any segment is read.
+  const unpublished = new Set<string>();
+  // Drops the cursors of views the saved document no longer keeps.
+  const prune = () => {
+    const document = snapshot()?.document;
+    for (const label of reveals.keys()) {
+      if (evicted(document, label)) {
+        reveals.delete(label);
+      }
+    }
+  };
   const revealing = Semaphore.makeUnsafe(1);
   // A view's cached messages, then the older stored ones it revealed.
   const withRevealed = (
@@ -196,7 +226,7 @@ export function createHistoryReveals<E>({
     revealing.withPermit(
       // fallow-ignore-next-line complexity -- Each guard decides whether one more stored segment can still serve the view.
       Effect.gen(function* () {
-        let changed = false;
+        let changed = unpublished.delete(label);
         for (;;) {
           const current = snapshot();
           const history = current?.document?.history;
@@ -211,14 +241,23 @@ export function createHistoryReveals<E>({
           ) {
             return;
           }
-          const names = shownPass(history).segments.map(({ name }) => name);
-          if (!samePrefix(entry.names, shownPass(history))) {
-            entry.names = [];
-            entry.messages = [];
-            entry.frontier = undefined;
-            changed = true;
+          if (entry.waits === true) {
+            if (covered(current.document, label) === true) {
+              break;
+            }
+            delete entry.waits;
           }
-          const name = names[entry.names.length];
+          const pass = shownPass(history);
+          if (pass !== entry.pass) {
+            if (!samePrefix(entry.names, pass)) {
+              entry.names = [];
+              entry.messages = [];
+              entry.frontier = undefined;
+              changed = true;
+            }
+            entry.pass = pass;
+          }
+          const name = pass.segments[entry.names.length]?.name;
           if (
             name === undefined ||
             satisfied(label, current.document, history)
@@ -240,13 +279,15 @@ export function createHistoryReveals<E>({
         }
       }),
     );
-  const revealAll = Effect.suspend(() =>
-    Effect.forEach([...reveals.keys()], reveal, { discard: true }),
-  );
+  const revealAll = Effect.suspend(() => {
+    prune();
+    return Effect.forEach([...reveals.keys()], reveal, { discard: true });
+  });
 
   return {
     clear: () => {
       reveals.clear();
+      unpublished.clear();
     },
     withRevealed,
     revealedAll,
@@ -257,39 +298,35 @@ export function createHistoryReveals<E>({
         return undefined;
       }
       const document = snapshot()?.document;
-      if (document?.history === undefined) {
-        return undefined;
-      }
-      const view = document.views?.find((entry) => entry.label === label);
-      const cached = label === 'INBOX' ? document.messages : view?.messages;
-      const listing =
-        label === 'INBOX'
-          ? document.checkpoint.kind === 'backfill'
-          : view?.listing !== undefined;
-      // Search keeps its request for a short cache, so the history is read for it once arrivals
-      // fill the cache and push older mail out.
+      const covers = covered(document, label);
+      const existing = reveals.get(label);
+      // Search keeps its request for a covered view, to read the history once arrivals fill the
+      // cache and push older mail out.
       if (
-        cached === undefined ||
-        (cached.length < cacheLimit &&
-          !listing &&
-          !reveals.has(label) &&
-          count !== Infinity)
+        document?.history === undefined ||
+        covers === undefined ||
+        (covers && existing === undefined && count !== Infinity)
       ) {
         return undefined;
       }
-      const entry = reveals.get(label) ?? {
+      const entry = existing ?? {
         names: [],
         messages: [],
         target: 0,
         shown: [],
+        ...(covers ? { waits: true as const } : {}),
       };
       // A pending scroll keeps its target, but search's unlimited request outgrows it.
       const visible =
         count === Infinity
           ? 0
-          : withRevealed(label, cached, document.history).length;
+          : withRevealed(label, cachedOf(document, label), document.history)
+              .length;
       if (count === Infinity || visible >= entry.target) {
         entry.target = visible + count;
+      }
+      if (existing === undefined) {
+        unpublished.add(label);
       }
       reveals.set(label, entry);
       return reveal(label);

@@ -156,6 +156,27 @@ const holdingHistory = (gmail: Gmail, pageToken?: string) => {
   };
 };
 
+// Holds commits that write history segments, as a fold does, once `hold` is called.
+const holdingSegmentWrites = (gmail: Gmail) => {
+  const release = Promise.withResolvers<undefined>();
+  let holding = false;
+  return {
+    hold: () => {
+      holding = true;
+    },
+    release: () => release.resolve(undefined),
+    native: {
+      ...gmail.native,
+      commitMailbox: async (...args) => {
+        if (holding && Object.keys(args[3]?.segments ?? {}).length > 0) {
+          await release.promise;
+        }
+        return gmail.native.commitMailbox(...args);
+      },
+    } satisfies Gmail['native'],
+  };
+};
+
 // Refuses reveal reads only after the fold's metadata and segments are durable.
 const refusingFoldReveals = (gmail: Gmail, code: string) => {
   let armed = false;
@@ -791,6 +812,55 @@ describe('gmail history backfill', () => {
     await inbox.openView(travel);
     expect(ids(shown(inbox, travel))).toStrictEqual(trips.slice(0, 200));
   }, 30_000);
+
+  it('reveals saved arrivals no segment holds yet while their fold waits', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const folding = holdingSegmentWrites(gmail);
+    const inbox = createInbox(folding.native);
+    try {
+      await inbox.load();
+      await backfilled(inbox);
+      folding.hold();
+      const arrived = Array.from({ length: 205 }, (_, index) =>
+        gmail.deliver({ subject: `Arrived ${index}` }),
+      ).toReversed();
+      void inbox.load();
+      await vi.waitFor(
+        () => {
+          expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(
+            arrived.slice(0, 200),
+          );
+        },
+        { interval: 1 },
+      );
+      await inbox.showOlder('INBOX', Infinity);
+
+      expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(arrived);
+    } finally {
+      folding.release();
+    }
+  });
+
+  it('reads no history for a search in a view its cache holds whole', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    mailbox(gmail, 300, 0);
+    const travel = gmail.createLabel('Travel');
+    const trip = gmail.deliver({ subject: 'Trip' });
+    gmail.setLabel(trip, travel, true);
+    const read = vi
+      .fn<Gmail['native']['openMailboxSegment']>()
+      .mockImplementation(gmail.native.openMailboxSegment);
+    const inbox = createInbox({ ...gmail.native, openMailboxSegment: read });
+    await inbox.load();
+    await backfilled(inbox);
+    await inbox.openView(travel);
+    await inbox.showOlder(travel, Infinity);
+
+    expect(ids(shown(inbox, travel))).toStrictEqual([trip]);
+    expect(read).not.toHaveBeenCalled();
+  });
 
   it('fulfils a pending scroll as backfill commits new pages', async () => {
     expect.hasAssertions();

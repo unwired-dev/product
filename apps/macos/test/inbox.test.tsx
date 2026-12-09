@@ -407,6 +407,7 @@ describe('message list', () => {
         screen.findByText('Café by the river'),
       ).resolves.toBeVisible();
     } finally {
+      Effect.runSync(Deferred.succeed(held, undefined));
       await cleanup();
       inbox.forget();
     }
@@ -507,6 +508,8 @@ describe('message list', () => {
     }
     // The backfill's last All Mail page holds the oldest message.
     const lastPage = holdHistoryPage(gmail, '300');
+    // Segment reads answer only once released.
+    const segment = Deferred.makeUnsafe<undefined>();
     const inbox = createInboxStore(gmail.native);
     try {
       await inbox.load();
@@ -527,7 +530,6 @@ describe('message list', () => {
       );
       await expect(screen.findByText('No Results')).resolves.toBeVisible();
 
-      const segment = Deferred.makeUnsafe<undefined>();
       const read = gmail.native.openMailboxSegment;
       jest
         .spyOn(gmail.native, 'openMailboxSegment')
@@ -550,6 +552,7 @@ describe('message list', () => {
       ).resolves.toBeVisible();
     } finally {
       lastPage.release();
+      Effect.runSync(Deferred.succeed(segment, undefined));
       await cleanup();
       inbox.forget();
     }
