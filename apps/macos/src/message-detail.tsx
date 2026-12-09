@@ -894,7 +894,7 @@ function ThreadMessages({
     }
     // The newest stays at the top, where the reader opens; a newer message arriving later moves
     // nothing.
-    const { height, extent, floor } = viewport.get();
+    const { height, floor } = viewport.get();
     if (index === 0) {
       placed.current = opened;
       // Newer messages gone from the Thread leave no reservation behind.
@@ -903,8 +903,11 @@ function ThreadMessages({
       }
       return;
     }
-    // Measured in the layout committed last: a layout event may report an earlier one.
+    // Measured in the layout committed last, with the content around it: a layout event may
+    // report an earlier one.
     const offset = section.current.offsetTop;
+    const extent =
+      section.current.offsetParent?.getBoundingClientRect().height ?? 0;
     at.current = offset;
     if (floor !== offset) {
       viewport.reserve(offset);
@@ -921,8 +924,13 @@ function ThreadMessages({
     clearTimeout(timer.current);
     timer.current = setTimeout(place, 0);
   }, [place]);
-  // Once the Thread is read or changes, though the opened message's frame may not.
-  useEffect(settle, [settle]);
+  // First read as the newest, it stays where the reader opens though its frame does not change,
+  // whatever arrives before the reader weighs its layout.
+  useLayoutEffect(() => {
+    if (settled && index === 0) {
+      placed.current = opened;
+    }
+  }, [index, opened, settled]);
   useEffect(
     () =>
       viewport?.subscribe(() => {

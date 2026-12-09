@@ -163,6 +163,20 @@ const sectionAt = async (
   });
 };
 
+// AppKit's report of the reader's content height, which may come late; the reader measures the
+// content's height in the layout committed last, `current`.
+const contentOf = async (
+  reader: ReturnType<typeof openedIn>['reader'],
+  extent: number,
+  current = extent,
+) => {
+  Object.defineProperty(View.prototype, 'offsetParent', {
+    configurable: true,
+    value: { getBoundingClientRect: () => ({ height: current }) },
+  });
+  await fireEvent(reader, 'contentSizeChange', 600, extent);
+};
+
 // The reader, and the opened message's section in it: the outermost view under the reader's
 // content that lays out and holds the opened sender.
 const openedIn = (sender: string) => {
@@ -261,8 +275,7 @@ describe('mac thread reader', () => {
       fireEvent(reader, 'layout', {
         nativeEvent: { layout: { x: 0, y: 0, width: 600, height: value } },
       });
-    const extent = async (value: number) =>
-      fireEvent(reader, 'contentSizeChange', 600, value);
+    const extent = async (value: number) => contentOf(reader, value);
     const at = async (y: number) => sectionAt(section, y);
     const report = async (
       ...reports: ReadonlyArray<() => Promise<unknown>>
@@ -319,7 +332,7 @@ describe('mac thread reader', () => {
         await fireEvent(reader, 'layout', {
           nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
         });
-        await fireEvent(reader, 'contentSizeChange', 600, 5000);
+        await contentOf(reader, 5000);
         await sectionAt(section, y);
         // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the reports.
         await new Promise((resolve) => {
@@ -514,12 +527,18 @@ describe('mac IMAP thread reader', () => {
     });
     await open(opened);
     const { reader, section } = openedIn('Synthetic Sender');
-    const report = async (extent: number, y: number, current = y) => {
+    // `committed` is the layout the reader measures, when the reports come late.
+    const report = async (
+      extent: number,
+      y: number,
+      committed: Readonly<{ y?: number; extent?: number }> = {},
+    ) => {
+      const { y: current = y, extent: content = extent } = committed;
       await act(async () => {
         await fireEvent(reader, 'layout', {
           nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
         });
-        await fireEvent(reader, 'contentSizeChange', 600, extent);
+        await contentOf(reader, extent, content);
         await sectionAt(section, y, current);
         // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the reports.
         await new Promise((resolve) => {
@@ -550,9 +569,11 @@ describe('mac IMAP thread reader', () => {
         setTimeout(resolve, 0);
       });
     });
-    // A layout reported late, from before the reply joined, places it where it lies now.
-    await report(1600, 460, 400);
-    await report(1600, 400);
+    // Layouts reported late, from before the reply joined, place it where it lies now, once the
+    // content reaches a viewport beyond it there.
+    await report(1600, 460, { y: 400, extent: 900 });
+    expect(scrollTo).not.toHaveBeenCalled();
+    await report(1600, 460, { y: 400 });
     expect(scrollTo.mock.calls).toStrictEqual([[{ y: 400, animated: false }]]);
     jest.restoreAllMocks();
   });
@@ -600,31 +621,47 @@ describe('mac IMAP thread reader', () => {
     imap.addFolder('Sent', ['sent']);
     imap.addFolder('Archive', ['archive']);
     const root = '<porto@example.invalid>';
-    const uid = imap.deliver('Archive', {
+    const id = `3.${imap.deliver('Archive', {
       subject: 'Porto trip',
       received: Date.UTC(2026, 10, 1),
       messageId: root,
+    })}.Archive`;
+    imap.deliver('Sent', {
+      subject: 'Re: Porto trip',
+      received: Date.UTC(2026, 10, 2),
+      inReplyTo: root,
+      body: 'May works.',
     });
     const inbox = await downloadedImap(imap);
+    await inbox.openFolder('Sent');
     await inbox.searchGmail('Porto trip');
-    const { savedThread } = inbox;
+    // The first read finds the message alone; the reply joins at the next.
+    const thread = await inbox.savedThread(id);
+    expect(thread).toMatchObject({ kind: 'read', messages: [{}, { id }] });
+    const answer: { current: typeof thread } = { current: undefined };
     let release = (): void => undefined;
     // oxlint-disable-next-line promise/avoid-new -- Hold the first saved read until the test gives it.
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    jest.spyOn(inbox, 'savedThread').mockImplementation(async (id) => {
+    jest.spyOn(inbox, 'savedThread').mockImplementation(async () => {
       await held;
-      return savedThread(id);
+      return answer.current;
     });
-    await imapReader(inbox)(`3.${uid}.Archive`);
+    const listeners: Array<() => void> = [];
+    const { subscribe } = inbox;
+    jest.spyOn(inbox, 'subscribe').mockImplementation((listener) => {
+      listeners.push(listener);
+      return subscribe(listener);
+    });
+    await imapReader(inbox)(id);
     const { reader, section } = openedIn('Synthetic Sender');
     const report = async (extent: number, y: number) => {
       await act(async () => {
         await fireEvent(reader, 'layout', {
           nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
         });
-        await fireEvent(reader, 'contentSizeChange', 600, extent);
+        await contentOf(reader, extent);
         await sectionAt(section, y);
         // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the reports.
         await new Promise((resolve) => {
@@ -632,19 +669,20 @@ describe('mac IMAP thread reader', () => {
         });
       });
     };
-    // The message lays out before its first read, which finds it alone and leaves its frame be.
+    // The message lays out before its first read, which finds it alone and leaves its frame be;
+    // the reply joins before the reader weighs that.
     await report(900, 60);
     await act(async () => {
       release();
       await held;
     });
-    imap.deliver('Sent', {
-      subject: 'Re: Porto trip',
-      received: Date.UTC(2026, 10, 2),
-      inReplyTo: root,
-      body: 'May works.',
+    await act(async () => {
+      answer.current = thread;
+      for (const listener of listeners) {
+        listener();
+      }
+      await Promise.resolve();
     });
-    await act(() => inbox.openFolder('Sent'));
     await expect(screen.findByText('May works.')).resolves.toBeOnTheScreen();
     await report(1600, 400);
     expect(scrollTo).not.toHaveBeenCalled();
