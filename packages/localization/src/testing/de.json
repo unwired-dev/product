@@ -134,7 +134,8 @@
       "moveTo": "Bewegen nach …",
       "undo": "Widerrufen",
       "newMessage": "Neue Nachricht",
-      "send": "Senden"
+      "send": "Senden",
+      "writingTools": "Schreibwerkzeuge"
     },
     "key": {
       "command": "Befehlstaste",
@@ -142,7 +143,8 @@
       "delete": "Löschen",
       "return": "Zeilenschalter",
       "down": "Pfeil nach unten",
-      "escape": "Escape-Taste"
+      "escape": "Escape-Taste",
+      "slash": "Schrägstrich"
     }
   },
   "settings": {

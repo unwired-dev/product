@@ -338,8 +338,11 @@ arrows still move the caret
 Help › Keyboard Shortcuts opens the approved Keyboard Shortcuts sheet on the key
 Inbox window, as an AppKit sheet that Done or Escape ends; it is offered only in
 an Inbox window with no open sheet. It lists only shortcuts that work: the
-frames' Open Thread (Return), Snooze (S) and Writing Tools (/) rows wait for
-their behavior ([#3694](https://github.com/unwired-dev/product/issues/3694)).
+frames' Open Thread (Return) and Snooze (S) rows wait for their behavior
+([#3694](https://github.com/unwired-dev/product/issues/3694)). Its Writing Tools
+(/) row is the composer's Slash Command Menu: `/` typed first in a body block
+outside code opens it, and it lists the Writing tools that apply while Mail
+Assistance is on ([#3750](https://github.com/unwired-dev/product/issues/3750)).
 Format › Increase Indent (Command-]) and Decrease Indent (Command-[) nest the
 focused composer body's or Draft editor page's selected list items, as its
 Indent and Outdent buttons do; each is available only while those buttons are.
