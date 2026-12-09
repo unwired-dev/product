@@ -303,9 +303,12 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     await pane.show();
     await screen.findByText('Edit “Lease follow-up”');
 
-    await fireEvent(body('Lease follow-up'), 'selectionChange', {
-      nativeEvent: { selection: { start: 9, end: 9 } },
-    });
+    const select = async (at: number, text: string) => {
+      await fireEvent(body('Lease follow-up'), 'selectionChange', {
+        nativeEvent: { selection: { start: at, end: at }, text },
+      });
+    };
+    await select(9, 'Hi there,');
     await pane.other.save(defaultProfile, {
       ...lease,
       body: paragraph('Hello there,'),
@@ -317,20 +320,17 @@ describe('the Settings window’s Templates pane (#3739)', () => {
         end: 12,
       });
     });
-    // A typed change undone takes the next version; its selection event follows it there.
+    // A typed change undone takes the next version; its selection event, measured in the text
+    // before, follows the caret there.
     await fireEvent.changeText(body('Lease follow-up'), 'Hello there,X');
-    await fireEvent(body('Lease follow-up'), 'selectionChange', {
-      nativeEvent: { selection: { start: 13, end: 13 } },
-    });
+    await select(13, 'Hello there,X');
     await pane.other.save(defaultProfile, {
       ...lease,
       body: paragraph('Hello there, all'),
     });
     await pane.activate();
     await fireEvent.changeText(body('Lease follow-up'), 'Hello there,');
-    await fireEvent(body('Lease follow-up'), 'selectionChange', {
-      nativeEvent: { selection: { start: 12, end: 12 } },
-    });
+    await select(12, 'Hello there,');
     await press('Insert Variable');
     await chooseMenuItem('First Name');
     await press('Save Template');
@@ -340,6 +340,35 @@ describe('the Settings window’s Templates pane (#3739)', () => {
           name: 'Lease follow-up',
           subject: 'Your lease',
           body: 'Hello there, all{First Name}',
+        },
+      ]);
+    });
+
+    // Forward Delete leaves the caret, so the next event is a click in the version taken.
+    await fireEvent.changeText(
+      body('Lease follow-up'),
+      'XHello there, all{First Name}',
+    );
+    await select(0, 'XHello there, all{First Name}');
+    await pane.other.save(defaultProfile, {
+      ...lease,
+      body: paragraph('Hello there, all{First Name}!'),
+    });
+    await pane.activate();
+    await fireEvent.changeText(
+      body('Lease follow-up'),
+      'Hello there, all{First Name}',
+    );
+    await select(5, 'Hello there, all{First Name}!');
+    await press('Insert Variable');
+    await chooseMenuItem('Full Name');
+    await press('Save Template');
+    await waitFor(async () => {
+      await expect(stored(pane.store)).resolves.toStrictEqual([
+        {
+          name: 'Lease follow-up',
+          subject: 'Your lease',
+          body: 'Hello{Full Name} there, all{First Name}!',
         },
       ]);
     });
