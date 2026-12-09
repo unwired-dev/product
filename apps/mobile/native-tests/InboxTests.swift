@@ -6450,6 +6450,53 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(draft.exists)
   }
 
+  // #3758: a hardware keyboard's Command-Return in a composer field presses Send. Without a
+  // recipient it sends nothing and types no line break; iPhone's Send then focuses To, as a tap
+  // does. Once the Draft has a recipient it sends from the focused body.
+  func testComposerCommandReturn() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    app.buttons["New Message"].tap()
+    let composer = app.otherElements["composer-overlay"]
+    let to = app.textFields["To"]
+    let body = app.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "Message body"))
+      .firstMatch
+    XCTAssertTrue(to.waitForExistence(timeout: 15))
+    focus(body) { self.hasFocus(body) }
+    press("seats", in: app)
+    waitUntil { (body.value as? String)?.lowercased().hasPrefix("seats") == true }
+    let typed = body.value as? String
+    app.typeKey("\n", modifierFlags: .command)
+    if UIDevice.current.userInterfaceIdiom == .phone {
+      waitForFocus(to)
+      XCTAssertTrue(app.staticTexts["Add a recipient to send."].firstMatch.exists)
+    } else {
+      sleep(2)
+    }
+    XCTAssertTrue(composer.exists, "Command-Return sent a Draft without a recipient")
+    XCTAssertEqual(body.value as? String, typed, "Command-Return typed into the body")
+    attachScreen("Command-Return without a recipient", of: app, to: self)
+    focus(to) { self.hasFocus(to) }
+    type("maya@example.invalid", into: to)
+    focus(body) { self.hasFocus(body) }
+    app.typeKey("\n", modifierFlags: .command)
+    XCTAssertTrue(composer.waitForNonExistence(timeout: 15), "Command-Return did not send")
+    openOutbox(app)
+    XCTAssertTrue(
+      app.descendants(matching: .any).matching(
+        NSPredicate(format: "label ENDSWITH %@", ". Sending soon")
+      ).firstMatch.waitForExistence(timeout: 10))
+    attachScreen("Outbox after Command-Return", of: app, to: self)
+  }
+
   // #2891: in a regular-width iPad window New Message's card rises above the software keyboard, with
   // the field being typed in view. Expand takes the same Draft over the whole window, and Collapse
   // returns the card.

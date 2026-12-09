@@ -6548,11 +6548,20 @@ function Editor({
     <SafeAreaView
       edges={{ top: true, bottom: true, left: true, right: true }}
       style={[styles.fill, { backgroundColor: colors.surfaceContent }]}>
-      <KeyboardAvoidingView
+      <SendKeys
         behavior="padding"
         enabled={layout.avoidKeyboard}
         keyboardVerticalOffset={layout.top}
-        style={styles.fill}>
+        style={styles.fill}
+        paused={asking}
+        onSend={() => {
+          // As a tap on Send: it sends, or while Send is unavailable shows what it waits for.
+          if (closing === 'saving' || blocked.blocked !== undefined) {
+            onBlockedPress?.();
+          } else {
+            void sendAsking();
+          }
+        }}>
         {/* The header opens the Command Palette by a downward swipe, as other screens' do. */}
         <View
           style={[styles.header, headerStyles[presentation], sheetParts.header]}
@@ -7034,8 +7043,36 @@ function Editor({
             onHide={hideFormat}
           />
         )}
-      </KeyboardAvoidingView>
+      </SendKeys>
     </SafeAreaView>
+  );
+}
+
+// The composer's keyboard-avoiding layout, where a hardware keyboard's Command-Return from any of
+// its fields runs `onSend`. While `paused`, as while the Close question covers Send, the key does
+// nothing.
+function SendKeys({
+  paused,
+  onSend,
+  children,
+  ...props
+}: ComponentProps<typeof KeyboardAvoidingView> & {
+  readonly paused: boolean;
+  readonly onSend: () => void;
+}) {
+  return (
+    <KeyboardAvoidingView {...props}>
+      <ArrowKeys
+        style={styles.fill}
+        contentStyle={styles.fill}
+        onSend={() => {
+          if (!paused) {
+            onSend();
+          }
+        }}>
+        {children}
+      </ArrowKeys>
+    </KeyboardAvoidingView>
   );
 }
 

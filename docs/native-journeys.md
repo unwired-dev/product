@@ -1681,6 +1681,18 @@ then asks, and **Delete Draft** closes it. The captures "Composer card above the
 "Composer card body above the keyboard", "Expanded composer keeps the Draft" and "Collapsed card
 keeps the Draft" are named with the appearance.
 
+## iPhone and iPad composer Command-Return journey
+
+`testComposerCommandReturn` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testComposerCommandReturn` on iPhone and iPad
+([#3758](https://github.com/unwired-dev/product/issues/3758)). It connects the synthetic Gmail
+mailbox, opens New Message and types into the focused body with hardware key presses. Command-Return
+without a recipient keeps the composer open and the body unchanged, with no line break typed; on
+iPhone it focuses To and shows **Add a recipient to send.**, as a tap on Send does. With
+`maya@example.invalid` typed into To and the body focused again, Command-Return closes the composer,
+and the Outbox lists the message as sending soon. The captures "Command-Return without a recipient"
+and "Outbox after Command-Return" are named with the appearance.
+
 ## iPad expanded composer keyboard journey
 
 `testExpandedComposerKeyboard` runs on a `registration-declined` Release build with
