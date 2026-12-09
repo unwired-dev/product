@@ -1474,11 +1474,11 @@ describe('composing Drafts', () => {
       // While Send waits for a recipient, the key shows what it waits for, as a tap does.
       focus.mockClear();
       await commandReturn(body);
-      expect(focus.mock.contexts).toHaveLength(1);
       expect(
-        (focus.mock.contexts[0] as Component<TextInputProps>).props
-          .accessibilityLabel,
-      ).toBe('To');
+        focus.mock.contexts.map(
+          (input: Component<TextInputProps>) => input.props.accessibilityLabel,
+        ),
+      ).toStrictEqual(['To']);
       expect(screen.getByText('Add a recipient to send.')).toBeOnTheScreen();
       expect(send).not.toHaveBeenCalled();
       await fireEvent.changeText(
@@ -1494,7 +1494,10 @@ describe('composing Drafts', () => {
       expect(send).not.toHaveBeenCalled();
       await press('Keep Editing');
       await commandReturn(screen.getByLabelText('Subject'));
-      expect(send).toHaveBeenCalledTimes(1);
+      // Once, as Send with its Undo Send Window rather than Send Now.
+      expect(send.mock.calls).toStrictEqual([
+        [expect.any(Function), undefined, undefined],
+      ]);
       await waitFor(() => {
         expect(screen.queryByLabelText('To')).toBeNull();
       });
