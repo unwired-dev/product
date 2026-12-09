@@ -210,7 +210,8 @@ transport and known native exit gaps.
   Cc or Bcc that is not already on the Draft opens a menu with **Don’t Suggest
   This Address** and **Copy Address**; VoiceOver offers both as the row's
   actions. On iPhone and iPad, touching and holding such a suggestion opens the
-  system context menu with the same two items
+  system context menu with the same two items, which VoiceOver opens with its
+  Show Context Menu action
   ([#3774](https://github.com/unwired-dev/product/issues/3774)), and a tap still
   adds the person. Don’t Suggest This Address leaves the address out of that Mail
   Profile's Recent suggestions, in recipient fields and under a body @, on every

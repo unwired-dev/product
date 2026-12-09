@@ -6766,6 +6766,8 @@ final class InboxTests: XCTestCase {
     attachScreen("Don’t Suggest This Address menu", of: app, to: self)
     hide.tap()
     XCTAssertTrue(rowan.waitForNonExistence(timeout: 10))
+    // The row went because it was hidden, not because the field lost focus.
+    XCTAssertTrue(hasFocus(to))
     XCTAssertEqual(to.value as? String, "ro")
     XCTAssertFalse(
       app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "To: Rowan Hale")).firstMatch

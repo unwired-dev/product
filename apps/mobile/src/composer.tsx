@@ -1197,24 +1197,23 @@ function FieldLabel({ children }: { readonly children: string }) {
   );
 }
 
-// A Recipient Suggestion row's system button, which touch and hold on a Recent one not on the
-// Draft opens a context menu on: Don't Suggest This Address, which `onHide` answers, and Copy
-// Address. Contacts and people on the Draft cannot be hidden, and without `onHide` none can.
+// A Recipient Suggestion row's system button, which touch and hold on a Recent one opens a context
+// menu on: Don't Suggest This Address, which `onHide` answers, and Copy Address. VoiceOver reaches
+// them through the menu's Show Context Menu action. Contacts cannot be hidden, and without
+// `onHide` none can.
 function SuggestionActions({
   recipient,
   recent,
-  onDraft,
   onHide,
   children,
 }: {
   readonly recipient: Recipient;
   readonly recent: boolean;
-  readonly onDraft: boolean;
   readonly onHide: ((recipient: Recipient) => void) | undefined;
   readonly children: ReactNode;
 }) {
   const { t } = useLocalization();
-  if (!recent || onDraft || onHide === undefined) {
+  if (!recent || onHide === undefined) {
     return children;
   }
   return (
@@ -1240,8 +1239,8 @@ function SuggestionActions({
 }
 
 // Recipient Suggestions in a glass menu, Recent then Contacts, with the active one highlighted;
-// `empty` shows when none matches, and `note` beneath them. Touching and holding a Recent one not
-// on the Draft offers Don't Suggest This Address, which `onHide` answers, and Copy Address; with
+// `empty` shows when none matches, and `note` beneath them. Touching and holding a Recent one
+// offers Don't Suggest This Address, which `onHide` answers, and Copy Address; with
 // no `onHide`, as under a body @, none does. The iPhone body's menu leads each row with a
 // monogram, as its frames draw it.
 function SuggestionMenu({
@@ -1405,7 +1404,6 @@ function SuggestionMenu({
                       <SuggestionActions
                         recipient={recipient}
                         recent={section === 'recent'}
-                        onDraft={role !== undefined}
                         onHide={onHide}>
                         <SwiftUIButton
                           onPress={() => {
