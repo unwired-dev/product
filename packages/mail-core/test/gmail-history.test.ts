@@ -715,6 +715,82 @@ describe('gmail history backfill', () => {
     }
   });
 
+  it("keeps search's request for a short Inbox, revealing the mail that arrivals push out", async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    // 199 messages in the Inbox, one short of a full cache.
+    const everything = mailbox(gmail, 300, 101);
+    const inbox = createInbox(gmail.native);
+    await inbox.load();
+    await backfilled(inbox);
+    await inbox.showOlder('INBOX', Infinity);
+    const arrived = [
+      gmail.deliver({ subject: 'Arrived first' }),
+      gmail.deliver({ subject: 'Arrived second' }),
+    ].toReversed();
+    await inbox.load();
+
+    await vi.waitFor(
+      () => {
+        expect(ids(shown(inbox, 'INBOX'))).toStrictEqual([
+          ...arrived,
+          ...everything.slice(0, 199),
+        ]);
+      },
+      { interval: 1 },
+    );
+  });
+
+  it('answers a repeated search that has read every segment without publishing again', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 500, 0);
+    const inbox = createInbox(gmail.native);
+    await inbox.load();
+    await backfilled(inbox);
+    await inbox.showOlder('INBOX', Infinity);
+    expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(everything);
+    const published = vi.fn<() => void>();
+    const unsubscribe = inbox.subscribe(published);
+    await inbox.showOlder('INBOX', Infinity);
+    await inbox.showOlder('INBOX', Infinity);
+    unsubscribe();
+
+    expect(published).not.toHaveBeenCalled();
+  });
+
+  it('forgets what a view revealed once the saved views leave it out', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const travel = gmail.createLabel('Travel');
+    const trips = Array.from({ length: 220 }, (_, index) => {
+      const id = gmail.deliver({ subject: `Trip ${index}` });
+      gmail.setLabel(id, travel, true);
+      return id;
+    }).toReversed();
+    const others = Array.from({ length: 8 }, (_, index) => {
+      const label = gmail.createLabel(`Other ${index}`);
+      gmail.setLabel(gmail.deliver({ subject: `Other ${index}` }), label, true);
+      return label;
+    });
+    const inbox = createInbox(gmail.native);
+    await inbox.load();
+    await backfilled(inbox);
+    await inbox.openView(travel);
+    await inbox.showOlder(travel, Infinity);
+    expect(ids(shown(inbox, travel))).toStrictEqual(trips);
+    // Eight more recently opened views leave Travel out of the saved views.
+    for (const label of others) {
+      await inbox.openView(label);
+    }
+    expect(
+      ready(inbox.getSnapshot()).views?.some(({ label }) => label === travel),
+    ).toBe(false);
+
+    await inbox.openView(travel);
+    expect(ids(shown(inbox, travel))).toStrictEqual(trips.slice(0, 200));
+  });
+
   it('fulfils a pending scroll as backfill commits new pages', async () => {
     expect.hasAssertions();
     const gmail = createGmail();

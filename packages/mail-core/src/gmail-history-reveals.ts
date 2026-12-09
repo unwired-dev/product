@@ -53,6 +53,11 @@ const cachedOf = (document: MailboxDocument | undefined, label: string) =>
     ? (document?.messages ?? [])
     : (document?.views?.find((view) => view.label === label)?.messages ?? []);
 
+// A view the saved document no longer keeps, whose cursor and read rows are dropped.
+const evicted = (document: MailboxDocument | undefined, label: string) =>
+  label !== 'INBOX' &&
+  document?.views?.some((view) => view.label === label) !== true;
+
 // Owns only the device-memory cursors. The Inbox supplies its current snapshot, decoded segment
 // reads and publication, retaining mailbox fencing and failure recovery at that boundary.
 export function createHistoryReveals<E>({
@@ -185,14 +190,19 @@ export function createHistoryReveals<E>({
     );
   };
   // Reads further segments until the view has the messages it asked for or the pass runs out; a
-  // fold or a completed pass rewrote the segments, so the view reads them again.
+  // fold or a completed pass rewrote the segments, so the view reads them again. Publishes only
+  // when the view's revealed rows changed.
   const reveal = (label: string) =>
     revealing.withPermit(
       // fallow-ignore-next-line complexity -- Each guard decides whether one more stored segment can still serve the view.
       Effect.gen(function* () {
+        let changed = false;
         for (;;) {
           const current = snapshot();
           const history = current?.document?.history;
+          if (evicted(current?.document, label)) {
+            reveals.delete(label);
+          }
           const entry = reveals.get(label);
           if (
             current === undefined ||
@@ -206,6 +216,7 @@ export function createHistoryReveals<E>({
             entry.names = [];
             entry.messages = [];
             entry.frontier = undefined;
+            changed = true;
           }
           const name = names[entry.names.length];
           if (
@@ -221,9 +232,12 @@ export function createHistoryReveals<E>({
               break;
             }
             advance({ label, name, segment: segment.value, history });
+            changed = true;
           }
         }
-        publish();
+        if (changed) {
+          publish();
+        }
       }),
     );
   const revealAll = Effect.suspend(() =>
@@ -252,9 +266,14 @@ export function createHistoryReveals<E>({
         label === 'INBOX'
           ? document.checkpoint.kind === 'backfill'
           : view?.listing !== undefined;
+      // Search keeps its request for a short cache, so the history is read for it once arrivals
+      // fill the cache and push older mail out.
       if (
         cached === undefined ||
-        (cached.length < cacheLimit && !listing && !reveals.has(label))
+        (cached.length < cacheLimit &&
+          !listing &&
+          !reveals.has(label) &&
+          count !== Infinity)
       ) {
         return undefined;
       }
@@ -264,9 +283,12 @@ export function createHistoryReveals<E>({
         target: 0,
         shown: [],
       };
-      const visible = withRevealed(label, cached, document.history).length;
       // A pending scroll keeps its target, but search's unlimited request outgrows it.
-      if (visible >= entry.target || count === Infinity) {
+      const visible =
+        count === Infinity
+          ? 0
+          : withRevealed(label, cached, document.history).length;
+      if (count === Infinity || visible >= entry.target) {
         entry.target = visible + count;
       }
       reveals.set(label, entry);
