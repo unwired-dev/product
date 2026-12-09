@@ -875,6 +875,9 @@ function ThreadMessages({
   const at = useRef<number | undefined>(undefined);
   // The opened message the reader has placed, once.
   const placed = useRef<string | undefined>(undefined);
+  // Before the Thread is first read, the bottom of what lies above the opened message: AppKit
+  // keeps the opened message in place as newer messages join above it once the reader is past it.
+  const kept = useRef<number | undefined>(undefined);
   const index = messages.findIndex(({ id }) => id === opened);
   // Notices beneath the opened message's header bring it back into view: the reader's top when
   // it is the newest.
@@ -925,25 +928,41 @@ function ThreadMessages({
     clearTimeout(timer.current);
     timer.current = setTimeout(place, 0);
   }, [place]);
+  const laid = useCallback(() => {
+    const above = section.current?.previousElementSibling ?? undefined;
+    if (!settled && section.current !== null) {
+      kept.current =
+        above === undefined
+          ? 0
+          : section.current.offsetTop -
+            section.current.getBoundingClientRect().top +
+            above.getBoundingClientRect().bottom;
+    }
+    settle();
+  }, [settle, settled]);
   // First read as the newest, it stays where the reader opens though its frame does not change,
-  // whatever arrives before the reader weighs its layout.
+  // whatever arrives before the reader weighs its layout. Read on past what lay above it before
+  // the Thread is first read, it stays where AppKit keeps it: measured where the reader is, as a
+  // scroll may not have been reported.
+  const read = useRef(settled);
   useLayoutEffect(() => {
     if (settled && index === 0) {
       placed.current = opened;
+    } else if (settled && !read.current) {
+      const offset = section.current?.offsetParent?.parentElement?.scrollTop;
+      placed.current =
+        offset !== undefined &&
+        kept.current !== undefined &&
+        offset >= kept.current
+          ? opened
+          : undefined;
     }
+    read.current = settled;
   }, [index, opened, settled]);
   useEffect(
     () =>
       viewport?.subscribe(() => {
-        // Read on before the Thread is first read, it keeps its place once the reader is past its
-        // top, where AppKit keeps it as newer messages join above.
-        if (!settled) {
-          const start = section.current?.offsetTop;
-          placed.current =
-            start !== undefined && viewport.get().offset >= start
-              ? opened
-              : undefined;
-        } else if (placed.current !== opened) {
+        if (settled && placed.current !== opened) {
           settle();
         }
       }),
@@ -989,7 +1008,7 @@ function ThreadMessages({
             key={message.id}
             ref={section}
             collapsable={false}
-            onLayout={settle}
+            onLayout={laid}
             style={[
               styles.threadOpened,
               position > 0 && [

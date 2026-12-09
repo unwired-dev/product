@@ -148,15 +148,23 @@ function failBody(
 }
 
 // AppKit's report of the opened section's layout, which may come late, from an earlier layout;
-// the reader measures where it lies in the layout committed last, `current`.
+// the reader measures where it lies in the layout committed last, `current`, 16 pt below what
+// lies above it.
 const sectionAt = async (
   section: ReturnType<typeof openedIn>['section'],
   y: number,
   current = y,
 ) => {
-  Object.defineProperty(View.prototype, 'offsetTop', {
-    configurable: true,
-    value: current,
+  Object.defineProperties(View.prototype, {
+    offsetTop: { configurable: true, value: current },
+    getBoundingClientRect: {
+      configurable: true,
+      value: () => ({ top: current }),
+    },
+    previousElementSibling: {
+      configurable: true,
+      value: { getBoundingClientRect: () => ({ bottom: current - 16 }) },
+    },
   });
   await fireEvent(section, 'layout', {
     nativeEvent: { layout: { x: 0, y, width: 600, height: 300 } },
@@ -164,17 +172,21 @@ const sectionAt = async (
 };
 
 // AppKit's report of the reader's content height, which may come late; the reader measures the
-// content's height in the layout committed last, `current`, in its 700 pt viewport.
+// content's height in the layout committed last, `current`, in its 700 pt viewport scrolled to
+// `scrollTop`.
 const contentOf = async (
   reader: ReturnType<typeof openedIn>['reader'],
   extent: number,
-  current = extent,
+  { current = extent, scrollTop = 0 } = {},
 ) => {
   Object.defineProperty(View.prototype, 'offsetParent', {
     configurable: true,
     value: {
       getBoundingClientRect: () => ({ height: current }),
-      parentElement: { getBoundingClientRect: () => ({ height: 700 }) },
+      parentElement: {
+        getBoundingClientRect: () => ({ height: 700 }),
+        scrollTop,
+      },
     },
   });
   await fireEvent(reader, 'contentSizeChange', 600, extent);
@@ -541,7 +553,7 @@ describe('mac IMAP thread reader', () => {
         await fireEvent(reader, 'layout', {
           nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
         });
-        await contentOf(reader, extent, content);
+        await contentOf(reader, extent, { current: content });
         await sectionAt(section, y, current);
         // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the reports.
         await new Promise((resolve) => {
@@ -582,12 +594,17 @@ describe('mac IMAP thread reader', () => {
   });
 
   it.each([
-    [900, []],
-    // Short of the opened message, AppKit keeps the subject above it in place instead.
-    [20, [[{ y: 400, animated: false }]]],
+    [900, 900, []],
+    // Past the subject, AppKit keeps the opened message below it in place.
+    [52, 52, []],
+    // Short of it, AppKit keeps the subject in place instead.
+    [20, 20, [[{ y: 400, animated: false }]]],
+    // AppKit reports a scroll at most every 100 ms: the reader is where it is.
+    [300, 21, []],
+    [20, 90, [[{ y: 400, animated: false }]]],
   ])(
-    'places an older message read on to %d before its saved Thread is read as AppKit keeps it',
-    async (read, scrolls) => {
+    'places an older message read on to %d, reported at %d, before its saved Thread is read as AppKit keeps it',
+    async (at, reported, scrolls) => {
       expect.hasAssertions();
       const scrollTo = jest
         .spyOn(ScrollView.prototype, 'scrollTo')
@@ -620,19 +637,15 @@ describe('mac IMAP thread reader', () => {
         });
       };
       await report(2060, 60);
+      // The Thread is read as the reader scrolls, before the reader weighs anything.
       await act(async () => {
         await fireEvent.scroll(reader, {
           nativeEvent: {
-            contentOffset: { x: 0, y: read },
+            contentOffset: { x: 0, y: reported },
             layoutMeasurement: { width: 600, height: 700 },
           },
         });
-        // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the report.
-        await new Promise((resolve) => {
-          setTimeout(resolve, 0);
-        });
-      });
-      await act(async () => {
+        await contentOf(reader, 2060, { scrollTop: at });
         release();
         await held;
       });
