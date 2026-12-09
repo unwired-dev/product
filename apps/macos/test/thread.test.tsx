@@ -459,6 +459,22 @@ describe('mac IMAP thread reader', () => {
     expect(screen.queryByText(/deleted@example\.invalid/u)).toBeNull();
   });
 
+  it('shows the message alone when its saved mail cannot be read', async () => {
+    expect.hasAssertions();
+    const { open, inbox } = await imapThread();
+    const read = jest
+      .spyOn(inbox, 'savedThread')
+      .mockResolvedValue({ kind: 'failed' });
+    await open('opened');
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledWith(expect.any(String));
+    });
+    await expect(
+      screen.findByText('In mara@example.invalid'),
+    ).resolves.toBeOnTheScreen();
+    expect(screen.getAllByText('Synthetic Sender')).toHaveLength(1);
+  });
+
   it('shows a message of no Thread alone', async () => {
     expect.hasAssertions();
     const { open, inbox, lone } = await imapThread();
