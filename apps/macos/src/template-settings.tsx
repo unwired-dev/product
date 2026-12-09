@@ -108,6 +108,7 @@ function TemplateEditor({
   onNew,
   onGone,
   onDiscard,
+  onRead,
 }: {
   readonly template: StoredMailTemplate;
   // The stored version as last read, or null once another device removed it.
@@ -118,15 +119,19 @@ function TemplateEditor({
   readonly onGone: () => void;
   // Reopens the template as stored, without the changes.
   readonly onDiscard: () => void;
+  // Takes the Profile's list a refused save read.
+  readonly onRead: (list: readonly StoredMailTemplate[]) => void;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
   const store = useMailTemplates();
   const leaveRef = use(SettingsLeave);
   // The stored version the changes are made from; null after a refused save found it removed.
-  const [base, setBase] = useState<MailTemplate | null>(template);
-  const [subject, setSubject] = useState(template.subject);
-  const [body, setBody] = useState<SemanticDocument>(template.body);
+  // Starts from the latest read, so the editor Don't Save starts again shows what is stored.
+  const opening = latest ?? template;
+  const [base, setBase] = useState<MailTemplate | null>(opening);
+  const [subject, setSubject] = useState(opening.subject);
+  const [body, setBody] = useState<SemanticDocument>(opening.body);
   const [selection, setSelection] = useState<Selection>({ start: 0, end: 0 });
   const [placed, setPlaced] = useState<Selection>();
   const [saving, setSaving] = useState(false);
@@ -199,6 +204,9 @@ function TemplateEditor({
     const list = await store.templates(template.profile).catch(() => undefined);
     if (!mounted.current) {
       return false;
+    }
+    if (list !== undefined) {
+      onRead(list);
     }
     const current = list?.find(({ id }) => id === template.id);
     if (list !== undefined && base !== null && current === undefined) {
@@ -434,6 +442,11 @@ export function TemplateSettings({
       );
     }
   }, [ownersKey, store]);
+  // A list read elsewhere replaces older reads still in flight.
+  const adopt = (profile: string, list: readonly StoredMailTemplate[]) => {
+    reads.current += 1;
+    setLists((all) => new Map(all).set(profile, list));
+  };
   // Reads again once a synchronize, such as the one each change starts, has landed.
   const synchronized = useCallback(async () => {
     await store.synchronize();
@@ -589,9 +602,11 @@ export function TemplateSettings({
           onGone={() => {
             setOpened(undefined);
           }}
+          onRead={(list) => {
+            adopt(opened.profile, list);
+          }}
           onDiscard={() => {
             // A fresh editor, then a fresh read: it shows what is stored, or closes once removed.
-            setOpened(latest ?? undefined);
             setGeneration((last) => last + 1);
             void read();
           }}

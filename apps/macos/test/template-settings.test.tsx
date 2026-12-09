@@ -295,6 +295,8 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     await press('New Template');
     await pane.other.save(defaultProfile, { ...lease, subject: 'Renewal 2' });
     await pane.activate();
+    // Even when the read after Don't Save fails.
+    pane.storage.state.unreadable = true;
     await answer('Don’t Save');
     await answer('Cancel');
     await waitFor(() => {
@@ -323,6 +325,7 @@ describe('the Settings window’s Templates pane (#3739)', () => {
       expect(sheetShown()).toMatchObject({ title: 'Template not saved' });
     });
     await answer('OK');
+    pane.storage.state.unreadable = true;
     await press('New Template');
     await answer('Don’t Save');
     await answer('Cancel');
