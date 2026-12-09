@@ -492,7 +492,7 @@ describe('mac IMAP thread reader', () => {
     scrollTo.mockClear();
     const { open, inbox, opened } = await imapThread();
     const { savedThread } = inbox;
-    let release: (() => void) | undefined;
+    let release = (): void => undefined;
     // oxlint-disable-next-line promise/avoid-new -- Hold the saved Thread until the test gives it.
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -521,7 +521,7 @@ describe('mac IMAP thread reader', () => {
     // The message alone lays out before its Thread is read; the newer reply then lands above it.
     await report(900, 0);
     await act(async () => {
-      release?.();
+      release();
       await held;
     });
     await expect(
