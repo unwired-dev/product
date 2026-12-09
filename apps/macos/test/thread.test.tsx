@@ -540,6 +540,8 @@ describe('mac IMAP thread reader', () => {
         setTimeout(resolve, 0);
       });
     });
+    // Nor does a layout from before the reply joined, delivered late.
+    await report(900, 60);
     await report(1600, 400);
     expect(scrollTo.mock.calls).toStrictEqual([[{ y: 400, animated: false }]]);
     jest.restoreAllMocks();

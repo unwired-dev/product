@@ -872,6 +872,8 @@ function ThreadMessages({
   const colors = usePalette();
   // The opened message's offset in the reader's content, its section being the content's child.
   const at = useRef<number | undefined>(undefined);
+  // Its last layout's offset and place in the Thread.
+  const laid = useRef<Readonly<{ y: number; position: number }>>(undefined);
   // The opened message the reader has placed, once.
   const placed = useRef<string | undefined>(undefined);
   const index = messages.findIndex(({ id }) => id === opened);
@@ -972,8 +974,20 @@ function ThreadMessages({
             key={message.id}
             collapsable={false}
             onLayout={({ nativeEvent }) => {
+              const { y } = nativeEvent.layout;
+              // Newer messages joining above move it down: a layout from before they joined,
+              // delivered late, is stale.
+              const last = laid.current;
+              if (
+                last !== undefined &&
+                position > last.position &&
+                y <= last.y
+              ) {
+                return;
+              }
+              laid.current = { y, position };
               // A layout before the Thread is first read places nothing: the Thread may move it.
-              at.current = settled ? nativeEvent.layout.y : undefined;
+              at.current = settled ? y : undefined;
               settle();
             }}
             style={[
