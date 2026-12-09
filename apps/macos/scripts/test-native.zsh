@@ -53,7 +53,7 @@ journey=${2:-testIndependentWindowsCloseReopenAndQuit}
 # screens; the composer recovery journey relaunches three
 # times and waits out each journal write; the typing response journey connects the performance
 # mailboxes first; the composer signature journey types two signatures and opens Settings four
-# times.
+# times; the template settings journey starts three templates and types one.
 allowance=120
 [[ "$journey" == testWarmCachePerformance ]] && allowance=1200
 [[ "$journey" == testTypingResponse ]] && allowance=600
@@ -69,6 +69,7 @@ allowance=120
 [[ "$journey" == testComposerRecoveryAfterForceQuit ]] && allowance=300
 [[ "$journey" == testSlashCommandMenu* ]] && allowance=300
 [[ "$journey" == testComposerSignature* ]] && allowance=600
+[[ "$journey" == testTemplateSettings* ]] && allowance=600
 [[ "$journey" == testComposerOpening ]] && allowance=600
 [[ "$journey" == testLaunchAndFirstComposer ]] && allowance=600
 [[ "$journey" == testSelectionChangeLatency ]] && allowance=600
