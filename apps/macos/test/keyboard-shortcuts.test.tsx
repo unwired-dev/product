@@ -17,10 +17,15 @@ describe('the Keyboard Shortcuts sheet (#3694)', () => {
         <KeyboardShortcutsSheet window="inbox-window-1-shortcuts" />,
       );
       expect(sheet.getByLabelText('Reply All, Shift R')).toBeVisible();
-      expect(sheet.getByLabelText('Send, Command Return')).toBeVisible();
       expect(sheet.getByLabelText('Clear Selection, Escape')).toBeVisible();
+      // The Compose group, with Writing Tools: the composer's Slash Command Menu (#3750).
       expect(
-        ['Open Thread', 'Snooze', 'Writing Tools'].filter(
+        ['Send, Command Return', 'Writing Tools, Slash'].filter(
+          (row) => sheet.queryByLabelText(row) === null,
+        ),
+      ).toStrictEqual([]);
+      expect(
+        ['Open Thread', 'Snooze'].filter(
           (row) => sheet.queryByText(row) !== null,
         ),
       ).toStrictEqual([]);

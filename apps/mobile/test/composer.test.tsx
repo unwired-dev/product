@@ -540,6 +540,24 @@ const arrowKeysAround = (element: Parameters<typeof fireEvent.press>[0]) => {
   return node;
 };
 
+// A hardware keyboard's Command-Return in the field, which the composer's key view around it takes.
+const commandReturn = async (
+  element: Parameters<typeof fireEvent.press>[0],
+) => {
+  let node = element.parent;
+  while (
+    node !== null &&
+    !(node.type === 'UnwiredArrowKeys' && node.props.send === true)
+  ) {
+    node = node.parent;
+  }
+  ok(node !== null);
+  const { onSend } = node.props;
+  await act(async () => {
+    onSend();
+  });
+};
+
 const closeFormat = async () => {
   if (screen.queryByRole('button', { name: 'Close Format' }) !== null) {
     await press('Close Format');
@@ -1416,6 +1434,73 @@ describe('composing Drafts', () => {
       });
       expect(focused()).toStrictEqual(['Cc']);
       expect(screen.getByText(incomplete)).toBeOnTheScreen();
+    } finally {
+      focus.mockRestore();
+      outbox.dispose();
+    }
+  });
+
+  it('presses Send for a hardware keyboard’s Command-Return from a composer field', async () => {
+    expect.hasAssertions();
+    const focus = jest.spyOn(TextInput.prototype, 'focus');
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    const mailboxes = createMailboxes(
+      syntheticConnections({ [alex]: createSyntheticGmail({ messages: 1 }) }),
+      registration,
+    );
+    const outbox = createOutbox({
+      drafts,
+      mailboxes,
+      registration,
+      claims: undefined,
+    });
+    const send = jest.spyOn(outbox, 'send');
+    try {
+      await render(
+        <ComposerLayoutContext
+          value={{ size: 'compact', avoidKeyboard: true, top: 0 }}>
+          <App
+            drafts={drafts}
+            mailboxes={mailboxes}
+            outbox={outbox}
+            registration={registration}
+          />
+        </ComposerLayoutContext>,
+      );
+      await press('New Message');
+      const body = await screen.findByLabelText('Message body');
+      // While Send waits for a recipient, the key shows what it waits for, as a tap does.
+      focus.mockClear();
+      await commandReturn(body);
+      expect(
+        focus.mock.contexts.map(
+          (input: Component<TextInputProps>) => input.props.accessibilityLabel,
+        ),
+      ).toStrictEqual(['To']);
+      expect(screen.getByText('Add a recipient to send.')).toBeOnTheScreen();
+      expect(send).not.toHaveBeenCalled();
+      await fireEvent.changeText(
+        screen.getByLabelText('To'),
+        'sam@example.invalid',
+      );
+      await fireEvent(screen.getByLabelText('To'), 'submitEditing');
+      const subject = screen.getByLabelText('Subject');
+      await fireEvent.changeText(subject, 'Seats');
+      // The Close question covers Send, and the key waits for its answer as a tap must.
+      await press('Close');
+      await commandReturn(subject);
+      expect(send).not.toHaveBeenCalled();
+      await press('Keep Editing');
+      await commandReturn(screen.getByLabelText('Subject'));
+      // Once, as Send with its Undo Send Window rather than Send Now.
+      expect(send.mock.calls).toStrictEqual([
+        [expect.any(Function), undefined, undefined],
+      ]);
+      await waitFor(() => {
+        expect(screen.queryByLabelText('To')).toBeNull();
+      });
     } finally {
       focus.mockRestore();
       outbox.dispose();

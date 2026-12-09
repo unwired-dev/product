@@ -280,6 +280,82 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
   }
 
+  // #3734: an opened Draft takes keyboard focus, To until it has a recipient and then the body, so
+  // J, R, typing and Command-Return answer a message without the pointer.
+  func testComposerOpeningFocus() throws {
+    continueAfterFailure = false
+    let env = ProcessInfo.processInfo.environment
+    XCTAssertEqual(env["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let appURL = URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"]))
+    let app = XCUIApplication(url: appURL)
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    let subject = window.textFields["Subject"]
+    let to = window.textFields["To"]
+    // New Message has no recipient, so To takes focus; closing the empty Draft asks nothing.
+    window.buttons["New Message"].click()
+    waitForFocus(to)
+    window.buttons["Close"].click()
+    XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
+    // A reply has its recipient, so J, R, typing and Command-Return answer the message without the
+    // pointer.
+    app.typeKey("j", modifierFlags: [])
+    let reply = window.buttons["Reply"]
+    XCTAssertTrue(reply.waitForExistence(timeout: 30))
+    waitUntil { reply.isEnabled }
+    app.typeKey("r", modifierFlags: [])
+    XCTAssertTrue(subject.waitForExistence(timeout: 30))
+    XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
+    let focusedBody = window.textViews.matching(
+      NSPredicate(format: "hasKeyboardFocus == true AND label CONTAINS %@", "Message")
+    ).firstMatch
+    XCTAssertTrue(focusedBody.waitForExistence(timeout: 15))
+    app.typeText("Keyboard reply")
+    XCTAssertTrue(
+      window.textViews.matching(NSPredicate(format: "value CONTAINS %@", "Keyboard reply"))
+        .firstMatch.waitForExistence(timeout: 10))
+    app.typeKey(.return, modifierFlags: .command)
+    XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
+    // The message waits out its Undo Send Window in the Outbox.
+    XCTAssertTrue(window.buttons["Outbox"].waitForExistence(timeout: 5))
+    // Forward has no recipient, so To takes focus.
+    waitUntil { reply.isEnabled }
+    app.typeKey("f", modifierFlags: [])
+    XCTAssertTrue(subject.waitForExistence(timeout: 30))
+    XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Fwd: "))
+    waitForFocus(to)
+    let dontSave = window.sheets.firstMatch.buttons["Don’t Save"]
+    func closeUnsaved() {
+      window.buttons["Close"].click()
+      if dontSave.waitForExistence(timeout: 5) { dontSave.click() }
+      XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
+    }
+    closeUnsaved()
+    // A reply the Command Palette starts takes focus in its body too, and so does the saved reply
+    // when it reopens.
+    waitUntil { reply.isEnabled }
+    runCommand("Reply", in: app)
+    XCTAssertTrue(focusedBody.waitForExistence(timeout: 15))
+    app.typeText("Saved reply")
+    let typed = window.textViews.matching(NSPredicate(format: "value CONTAINS %@", "Saved reply"))
+      .firstMatch
+    XCTAssertTrue(typed.waitForExistence(timeout: 10))
+    window.buttons["Close"].click()
+    let save = window.sheets.firstMatch.buttons["Save"]
+    XCTAssertTrue(save.waitForExistence(timeout: 10))
+    save.click()
+    XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
+    let draft = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Draft. Re: "))
+      .firstMatch
+    XCTAssertTrue(draft.waitForExistence(timeout: 10))
+    draft.click()
+    XCTAssertTrue(typed.waitForExistence(timeout: 30))
+    waitForFocus(typed)
+  }
+
   // #3436: View › Next Message (J) and Previous Message (K) step through the list's messages, and
   // J and K still type into a focused text field, where both items are unavailable.
   func testNextAndPreviousMessage() throws {
@@ -340,6 +416,27 @@ final class WindowTests: XCTestCase {
     app.typeText("jk")
     XCTAssertEqual(search.value as? String, "jk")
     XCTAssertFalse(nextAvailable())
+    // #3745: Down and Up in the search field open the next and previous result, and the field keeps
+    // its focus, text and caret: the next character lands after the text.
+    app.typeKey("a", modifierFlags: .command)
+    app.typeText("update")
+    waitUntil { search.value as? String == "update" }
+    waitUntil { selected.count <= 1 && window.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "update")).count > 2 }
+    // The earlier selection shows only if the new results list it.
+    let opened = selected.count == 1 ? selected.firstMatch.label : nil
+    app.typeKey(.downArrow, modifierFlags: [])
+    waitUntil { selected.count == 1 && selected.firstMatch.label != opened }
+    let held = try XCTUnwrap(selectedLabel())
+    app.typeKey(.downArrow, modifierFlags: [])
+    waitUntil { selected.count == 1 && selected.firstMatch.label != held }
+    let below = try XCTUnwrap(selectedLabel())
+    app.typeKey(.upArrow, modifierFlags: [])
+    waitUntil { selected.count == 1 && selected.firstMatch.label == held }
+    XCTAssertNotEqual(below, held)
+    XCTAssertEqual(search.value as? String, "update")
+    app.typeText("s")
+    waitUntil { search.value as? String == "updates" }
   }
 
   // #3576: Shift-Down and Shift-Up (Extend Selection) start selecting from the open message and add
@@ -1238,6 +1335,94 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(
       app.textFields.matching(NSPredicate(format: "value == %@", "Cold start")).firstMatch
         .waitForExistence(timeout: 60))
+  }
+
+  // #3739: Settings › Templates starts three templates by name, writes the M1 frame's Pilot
+  // follow-up with a variable from Insert Variable, saves it and asks before leaving a change.
+  // The captures are named after the #1714 frames.
+  func testTemplateSettings() throws {
+    try templateSettings(appearance: "Light")
+  }
+
+  func testTemplateSettingsDark() throws {
+    try templateSettings(appearance: "Dark")
+  }
+
+  private func templateSettings(appearance: String) throws {
+    continueAfterFailure = false
+    executionTimeAllowance = 600
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    performanceSignIn(app.windows["Inbox 1"])
+    app.typeKey(",", modifierFlags: .command)
+    let settings = app.windows["settings-window"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 15))
+    func attach(_ name: String, _ screenshot: XCUIScreenshot? = nil) {
+      let attachment = XCTAttachment(screenshot: screenshot ?? settings.screenshot())
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    settings.buttons["Templates"].click()
+    XCTAssertTrue(text("No templates", in: settings).waitForExistence(timeout: 15))
+    attach("No templates")
+    let sheet = settings.sheets.firstMatch
+    for name in ["Lease follow-up", "Pilot follow-up", "Out of office"] {
+      settings.buttons["New Template"].firstMatch.click()
+      XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+      if name == "Lease follow-up" { attach("New Template") }
+      sheet.textFields.firstMatch.typeText(name)
+      sheet.buttons["Save Template"].click()
+      XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
+      XCTAssertTrue(text("Edit “\(name)”", in: settings).waitForExistence(timeout: 15))
+    }
+    settings.buttons["Pilot follow-up"].click()
+    XCTAssertTrue(text("Edit “Pilot follow-up”", in: settings).waitForExistence(timeout: 15))
+    let subject = settings.textFields["Subject"]
+    subject.click()
+    subject.typeText("Next steps for the Northwind pilot")
+    // A multiline text input's label is on its wrapper, around an unlabelled text view.
+    let body = settings.otherElements["Body of Pilot follow-up"].textViews.firstMatch
+    body.click()
+    body.typeText(
+      "Hi {First Name},\nThanks for your time. We can start the Northwind pilot on {Start date}"
+        + " with 20 seats.\nBest, ")
+    let insert = settings.menuButtons["Insert Variable"]
+    insert.click()
+    let myName = app.menuItems["My Name"]
+    XCTAssertTrue(myName.waitForExistence(timeout: 5))
+    attach("M1 Insert Variable", XCUIScreen.main.screenshot())
+    myName.click()
+    waitUntil { (body.value as? String)?.hasSuffix("Best, {My Name}") == true }
+    // Leaving for another page asks first; Cancel stays with the change, then Save Template stores it.
+    settings.buttons["Signatures"].click()
+    XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+    XCTAssertTrue(sheet.buttons["Don’t Save"].exists)
+    attach("Save changes question")
+    sheet.buttons["Cancel"].click()
+    XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
+    settings.buttons["Save Template"].click()
+    settings.buttons["Lease follow-up"].click()
+    XCTAssertTrue(text("Edit “Lease follow-up”", in: settings).waitForExistence(timeout: 15))
+    XCTAssertFalse(sheet.exists)
+    settings.buttons["Pilot follow-up"].click()
+    XCTAssertTrue(text("Edit “Pilot follow-up”", in: settings).waitForExistence(timeout: 15))
+    XCTAssertEqual(subject.value as? String, "Next steps for the Northwind pilot")
+    attach("M1 Templates")
+    // Quit asks about a change too, and Don't Save lets it finish.
+    subject.click()
+    subject.typeText(" today")
+    app.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+    sheet.buttons["Don’t Save"].click()
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 30))
   }
 
   // #3366: a New Message starts with its From identity's signature, which From changes swap,
@@ -2271,7 +2456,7 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(query.waitForNonExistence(timeout: 10))
     window.buttons["Open Command Palette"].click()
     XCTAssertTrue(query.waitForExistence(timeout: 10))
-    window.buttons["Search Mail"].click()
+    window.buttons["Search Mail, Command F"].click()
     XCTAssertTrue(query.waitForNonExistence(timeout: 10))
     XCTAssertTrue(window.textFields["Search senders and subjects"].exists)
   }
@@ -4362,8 +4547,8 @@ final class WindowTests: XCTestCase {
 
   // #626: the core mail loop by keyboard where the Mac app offers a keyboard path, over the
   // registration-performance build's Gmail and Microsoft mailboxes, with XCTest's accessibility
-  // audit of each screen. Opening a row, placing the caret in a new reply, sending and moving
-  // between controls with Tab still need the pointer (#849).
+  // audit of each screen. Opening a row, sending and moving between controls with Tab still need
+  // the pointer (#849); testComposerOpeningFocus answers by keyboard (#3734).
   // Every audit issue is printed, and one outside knownAccessibilityGap fails the journey.
   // The journey sets its appearance, so the desktop's does not change what the audits measure.
   func testKeyboardAndAccessibility() throws {
@@ -6533,11 +6718,13 @@ final class WindowTests: XCTestCase {
     waitUntil { row("Outlook update 003").isSelected }
     try audit(app, "Reader")
     runCommand("Reply", in: app)
-    // The empty body is labelled with its placeholder; once typed into, it is found by its text.
-    let message = window.textViews.matching(NSPredicate(format: "label == %@", "Message")).firstMatch
+    // The reply has its recipient, so its body takes keyboard focus (#3734); once typed into, it
+    // is found by its text.
+    let message = window.textViews.matching(
+      NSPredicate(format: "hasKeyboardFocus == true AND label CONTAINS %@", "Message")
+    ).firstMatch
     XCTAssertTrue(message.waitForExistence(timeout: 15))
-    message.click()
-    message.typeText("Keyboard reply")
+    app.typeText("Keyboard reply")
     let typed = window.textViews.matching(NSPredicate(format: "value CONTAINS %@", "Keyboard reply"))
       .firstMatch
     XCTAssertTrue(typed.waitForExistence(timeout: 10))
@@ -7103,9 +7290,8 @@ final class WindowTests: XCTestCase {
     }
   }
 
-  // Signs in with Apple and connects the synthetic Microsoft mailbox, confirms the Recovery Key,
-  // which opens the Inbox, then adds the synthetic Gmail mailbox in Settings.
-  private func performanceSetup(_ app: XCUIApplication, window: XCUIElement) {
+  // Signs in with Apple and connects the Microsoft mailbox, casey@example.invalid.
+  private func performanceSignIn(_ window: XCUIElement) {
     XCTAssertTrue(window.buttons["Continue"].waitForExistence(timeout: 30))
     window.buttons["Continue"].click()
     XCTAssertTrue(window.buttons["Sign in with Apple"].waitForExistence(timeout: 20))
@@ -7120,6 +7306,12 @@ final class WindowTests: XCTestCase {
     entry.typeText(String(presented.suffix(4)))
     window.buttons["Confirm Recovery Key"].click()
     XCTAssertTrue(window.buttons["Inbox. In casey@example.invalid"].waitForExistence(timeout: 15))
+  }
+
+  // Signs in with Apple and connects the synthetic Microsoft mailbox, confirms the Recovery Key,
+  // which opens the Inbox, then adds the synthetic Gmail mailbox in Settings.
+  private func performanceSetup(_ app: XCUIApplication, window: XCUIElement) {
+    performanceSignIn(window)
     app.typeKey(",", modifierFlags: .command)
     let settings = app.windows["settings-window"]
     XCTAssertTrue(settings.waitForExistence(timeout: 15))

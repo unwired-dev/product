@@ -426,9 +426,9 @@ an Outlook draft instead
 
 Drafts saved from MIME, upload sessions and a refused large message passed against real Graph
 on iPhone in the [2026-11-23 run](#protected-outlookcom-runs) and on iPad in the
-2026-11-27 run, where Outlook's **Drafts** folder was not checked; on Mac, and **Drafts**
-on iPad, they remain a release check in
-[#637](https://github.com/unwired-dev/product/issues/637).
+2026-11-27 run, where Outlook's **Drafts** folder was not checked. The owner waived the
+Mac run and the iPad **Drafts** check on 8 December 2026; see
+[Certification status](#certification-status).
 
 ## Credentials
 
@@ -520,7 +520,7 @@ the **Move to…** sheet, checks that the search field and explanation stay abov
 the software keyboard, dismisses the sheet and reads the message after relaunch.
 
 These are deterministic and mocked checks. See [Certification status](#certification-status)
-for the live coverage on packaged hosts and the remaining release checks.
+for the live coverage on packaged hosts and the live checks the owner waived.
 
 ## Certification status
 
@@ -530,8 +530,11 @@ on iPhone and iPad simulators exercised Outlook.com connection, receipt and read
 organizing and search, sending and replying, and small and large attachments. The
 [protected runs](#protected-outlookcom-runs) record each build, result and limitation.
 
-The outstanding checks remain open for public release under
-[#855](https://github.com/unwired-dev/product/issues/855):
+On 8 December 2026 the owner accepted that evidence for public release under
+[#855](https://github.com/unwired-dev/product/issues/855) and waived the remaining
+checks that need a real Outlook.com account. These live scenarios stay unrun and are
+qualification limitations; the deterministic, mocked-provider and native checks
+above still cover them where they can:
 
 - The live Mac mail loop, including connect, read, send and reply in
   [#3072](https://github.com/unwired-dev/product/issues/3072), then organizing, search,
@@ -539,17 +542,22 @@ The outstanding checks remain open for public release under
 - Token renewal after confirmed expiry on iPhone, iPad and Mac, plus revocation and
   reauthorization on iPad and Mac. The iPhone run observed revocation and reauthorization.
 - Live **Delivery unknown** recovery, including whether Graph preserves the submitted
-  Message-ID in Sent Items and whether recovery avoids duplicate delivery. Verify remaining
-  Bcc and reply threading coverage in the native send journeys.
+  Message-ID in Sent Items and whether recovery avoids duplicate delivery, and the
+  remaining live send, Bcc and reply threading coverage.
 - The full **Undo Send** window for an iPad send with a small file and an inline image.
   The [attachment run in #3049](https://github.com/unwired-dev/product/issues/3049)
   did not establish when the message left the Outbox.
 - Credential handling for the iPad organize, search and small-attachment runs with
   incomplete screenshot evidence.
 - Large-send interruptions and Outlook Drafts cleanup, including the unobserved iPad
-  Drafts check, under
-  [#917](https://github.com/unwired-dev/product/issues/917) and
-  [#1282](https://github.com/unwired-dev/product/issues/1282).
+  Drafts check
+  ([#917](https://github.com/unwired-dev/product/issues/917),
+  [#1282](https://github.com/unwired-dev/product/issues/1282)).
+  `microsoft-send.test.ts` covers a send interrupted after part of its files were
+  attached, interrupted preparation cleanup through offline Edit and relaunch, orphan
+  draft cleanup and a lost answer to the final send, and the hosted native suite's
+  `largeMicrosoftMessagesBecomeDraftsWithVerifiedFiles` the Outlook draft and upload
+  sessions.
 
 Live qualification covers personal accounts. Work/school accounts and tenant policy
 have mocked coverage under the [launch scope](product/power-user-launch.md).

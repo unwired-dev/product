@@ -335,9 +335,10 @@ Quit. Clearing it permits Command-W and the Inbox retains the Draft. Reopening
 that Draft and expanding again permits Quit from the new guarded window, stopping
 the app. This checks the regular editor's recipient guard
 and successful save/close; failed or locked native saves and multiple guarded
-windows remain deferred. Opening a message, placing the
-caret in the new reply and Send still use the pointer (see
-[#849](https://github.com/unwired-dev/product/issues/849)). The journey never
+windows remain deferred. The reply's body takes keyboard focus as it opens, so
+the journey types into it without a click; opening the message still uses the
+pointer here, and the [composer focus journey](#mac-composer-focus-journey)
+opens, answers and sends one from the keyboard. The journey never
 sends. Cut and Copy use
 the desktop pasteboard. The journey restores its earlier contents only if
 nothing has written to it since the journey's last Cut or Copy.
@@ -1133,6 +1134,25 @@ With a message open, R opens a Reply whose Subject starts with "Re: ". Then
 R, Shift-R and F pressed one by one in the search field type `rRf` there and
 start no other response.
 
+## Mac composer focus journey
+
+The `testComposerOpeningFocus` journey uses the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3734](https://github.com/unwired-dev/product/issues/3734)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testComposerOpeningFocus
+```
+
+New Message gives **To** keyboard focus. J, R, typing and Command-Return then
+answer the first message without the pointer, sending the reply to the
+**Outbox**. F gives the Forward's **To** focus, and a Reply from the Command
+Palette focuses its body; after Close and Save, the reopened Draft focuses its
+body again.
+
 ## Mac Next Message journey
 
 The `testNextAndPreviousMessage` journey uses the same `registration-performance`
@@ -1149,7 +1169,10 @@ With no selection, View's **Next Message** and **Previous Message** are availabl
 selects nothing and J selects one message row. J selects another, K the first again,
 and the menu's Next Message the second. Twelve more presses of J each leave the selected
 row above the floating search bar. After a click into the Inbox search field,
-typing j and k enters "jk" there and both items are unavailable. The list's ends
+typing j and k enters "jk" there and both items are unavailable. With "update"
+typed there, Down opens a result and Down again the next, Up returns to the first,
+and the field keeps its text and caret: the next character lands after it
+([#3745](https://github.com/unwired-dev/product/issues/3745)). The list's ends
 and events for another window are covered by Jest.
 
 ## Mac Extend Selection journey
@@ -1221,6 +1244,29 @@ the editor, which shrinks back to that height. The captures "S1 Signature insert
 "S3 Edited signature kept" and "S4 Identity without signature" are named with the
 appearance, after the #850 frames. The unreadable signature (S5) has no mock
 session, so Jest covers it.
+
+## Mac template settings journey
+
+The `testTemplateSettings` journey and its `Dark` variant use the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey), without its Gmail mailbox
+([#3739](https://github.com/unwired-dev/product/issues/3739)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testTemplateSettings
+```
+
+Settings › Templates first says No templates. New Template names Lease follow-up,
+Pilot follow-up and Out of office in its sheet, and each opens once stored. The
+journey writes the Pilot follow-up of the #1714 M1 frame into its subject and body
+and ends the body with My Name from Insert Variable. Choosing Signatures then asks
+whether to save the changes, and Cancel stays. After Save Template, choosing another
+template leaves without asking, and the Pilot follow-up opens again with its saved
+subject. A further change then meets Quit, which asks too; Don't Save closes Settings
+and the app quits. The captures "No templates", "New Template", "M1 Insert Variable", "Save
+changes question" and "M1 Templates" are named with the appearance.
 
 ## Mac Draft editor page journey
 
@@ -1651,6 +1697,18 @@ then asks, and **Delete Draft** closes it. The captures "Composer card above the
 "Composer card body above the keyboard", "Expanded composer keeps the Draft" and "Collapsed card
 keeps the Draft" are named with the appearance.
 
+## iPhone and iPad composer Command-Return journey
+
+`testComposerCommandReturn` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testComposerCommandReturn` on iPhone and iPad
+([#3758](https://github.com/unwired-dev/product/issues/3758)). It connects the synthetic Gmail
+mailbox, opens New Message and types into the focused body with hardware key presses. Command-Return
+without a recipient keeps the composer open and the body unchanged, with no line break typed; on
+iPhone it focuses To and shows **Add a recipient to send.**, as a tap on Send does. With
+`maya@example.invalid` typed into To and the body focused again, Command-Return closes the composer,
+and the Outbox lists the message as sending soon. The captures "Command-Return without a recipient"
+and "Outbox after Command-Return" are named with the appearance.
+
 ## iPad expanded composer keyboard journey
 
 `testExpandedComposerKeyboard` runs on a `registration-declined` Release build with
@@ -1817,7 +1875,10 @@ under it, so its Composer audit permits that finding. In the reader, Command-K w
 returns to the commands, and **Cancel** closes the palette
 ([#3149](https://github.com/unwired-dev/product/issues/3149)); on iPad that is the
 **esc** key cap, a system button too ([#3198](https://github.com/unwired-dev/product/issues/3198)).
-Reopened with Command-K, Move to… again, then Command-period returns to the commands
+Reopened with Command-K, `file` lists Archive first and Move to… second;
+Down Arrow highlights Move to…, which Return opens
+([#3755](https://github.com/unwired-dev/product/issues/3755)), and the journey keeps a screenshot
+of that highlight. Command-period then returns to the commands
 and a second Command-period closes the palette
 ([#3726](https://github.com/unwired-dev/product/issues/3726)).
 The command rows are system buttons as well

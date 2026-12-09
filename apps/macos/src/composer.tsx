@@ -99,7 +99,10 @@ import {
   withAsset,
   withSignedSender,
 } from '@private-email/mail-core/drafts';
-import { applyTemplate } from '@private-email/mail-core/mail-templates';
+import {
+  applyTemplate,
+  randomId,
+} from '@private-email/mail-core/mail-templates';
 import { inboxMessages } from '@private-email/mail-core/mailboxes';
 import { createRecoveryJournal } from '@private-email/mail-core/recovery-journal';
 import {
@@ -207,6 +210,7 @@ import {
   useMailAssistanceLifetime,
   useReportDraftSender,
 } from './mail-assistance-lifetime.ts';
+import { useMailTemplates } from './mail-templates-context.ts';
 import { MailboxesContext, useAllMailboxes } from './mailbox-list.ts';
 import {
   useComposerNavigation,
@@ -214,7 +218,6 @@ import {
   useDraftStore,
   useLeaveComposer,
   useLeaveGuard,
-  useMailTemplates,
   useOutbox,
   useProfile,
   useSendReminders,
@@ -1189,12 +1192,15 @@ export function Recipients({
   onCaretMove,
   editable,
   required = false,
+  focusOnOpen = false,
   trailing,
 }: {
   readonly draft: Draft;
   readonly getDraft: () => Draft;
   readonly field: RecipientField;
   readonly editable: boolean;
+  // Whether the field takes keyboard focus when it opens.
+  readonly focusOnOpen?: boolean;
   // Whether Send waits for a recipient, which this field then asks for.
   readonly required?: boolean;
   // A typing step when only the unfinished entry changed.
@@ -1369,6 +1375,8 @@ export function Recipients({
           <TextInput
             accessibilityLabel={name}
             accessibilityHint={incomplete ? reason : undefined}
+            // oxlint-disable-next-line jsx-a11y/no-autofocus -- The opened Draft has no recipient yet, so typing starts here (#3734).
+            autoFocus={focusOnOpen}
             editable={editable}
             accessibilityState={{ disabled: !editable }}
             autoCapitalize="none"
@@ -2735,15 +2743,6 @@ export type OpenDraft = Readonly<{
   save: () => Promise<boolean>;
 }>;
 
-// A new Mail Template's identifier: random lowercase letters and digits.
-const templateId = () => {
-  let id = '';
-  while (id.length < 24) {
-    id += Math.random().toString(36).slice(2);
-  }
-  return id.slice(0, 24);
-};
-
 // The format bar's Templates control: the Mail Profile's templates for the Draft from `connection`,
 // read when it opens, after it saves one and on Try Again, and saving the Draft as `getDraft` gives
 // it, when chosen, as a new template under the name asked for. The Draft itself does not change.
@@ -2837,7 +2836,7 @@ export function DraftTemplates({
       return;
     }
     const saved = await store
-      .save(owner, { id: templateId(), name, subject, body })
+      .save(owner, { id: randomId(), name, subject, body })
       .catch(() => false);
     if (anchor.current === null) {
       return;
@@ -4256,6 +4255,10 @@ function Editor({
   const colors = usePalette();
   const { t, settings } = useLocalization();
   const [history, setHistory] = useState(() => historyOf(opening));
+  // The field that takes keyboard focus when the Draft opens: To until it has a recipient, then
+  // the body, so a reply is typed at once (#3734).
+  const addressing =
+    opening.to.length + opening.cc.length + opening.bcc.length === 0;
   const bodyID = `composer-body${useId()}`;
   // The body shows marks for typing before JavaScript renders them (ComposerFormatting.m); a
   // control or Undo that edits the body or toggles those marks ends that until its render shows,
@@ -5818,6 +5821,8 @@ function Editor({
           accessibilityLabel={t('drafts.body')}
           // As in the frames, the body draws no focus ring, which would cross its menus.
           enableFocusRing={false}
+          // oxlint-disable-next-line jsx-a11y/no-autofocus -- The opened Draft has its recipients, so typing starts in the body (#3734).
+          autoFocus={!addressing}
           editable={!paused}
           accessibilityState={{ disabled: paused }}
           // Pasted images go inline at the caret; other pasted files are attached. Text pastes as
@@ -5997,6 +6002,7 @@ function Editor({
             getDraft={getDraft}
             editable={!paused}
             field="to"
+            focusOnOpen={addressing}
             required={blocked === 'recipients'}
             onChange={change}
             onCaretMove={breakTyping}

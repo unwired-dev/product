@@ -629,6 +629,8 @@ const NativeArrowKeys = requireNativeComponent<
     readonly onInboxKey: (
       event: NativeSyntheticEvent<{ key: InboxKey }>,
     ) => void;
+    readonly send: boolean;
+    readonly onSend?: (() => void) | undefined;
   }
 >('UnwiredArrowKeys');
 
@@ -644,6 +646,7 @@ export type InboxKey = 'search' | 'allInboxes';
 // Command-K from anywhere inside, which this view takes itself while nothing else takes the keys.
 // While `onInboxKey` is given, Command-F and Command-1 from anywhere in the window with nothing
 // presented over it.
+// While `onSend` is given, Command-Return from anywhere inside.
 export function ArrowKeys({
   enabled = false,
   onArrow,
@@ -657,6 +660,7 @@ export function ArrowKeys({
   onUndo,
   onPalette,
   onInboxKey,
+  onSend,
   contentStyle,
   children,
   ...props
@@ -670,6 +674,7 @@ export function ArrowKeys({
   readonly onUndo?: (redo: boolean) => void;
   readonly onPalette?: () => void;
   readonly onInboxKey?: ((key: InboxKey) => void) | undefined;
+  readonly onSend?: () => void;
   readonly contentStyle?: ViewProps['style'];
   // Both Tab and Shift-Tab, or only one of them.
   readonly tabs?: boolean | 'forward' | 'back';
@@ -697,6 +702,8 @@ export function ArrowKeys({
       onInboxKey={({ nativeEvent }) => {
         onInboxKey?.(nativeEvent.key);
       }}
+      send={onSend !== undefined}
+      onSend={onSend}
       onUndo={({ nativeEvent }) => {
         onUndo?.(nativeEvent.redo);
       }}

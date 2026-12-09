@@ -106,7 +106,10 @@ import {
   withAsset,
   withSignedSender,
 } from '@private-email/mail-core/drafts';
-import { applyTemplate } from '@private-email/mail-core/mail-templates';
+import {
+  applyTemplate,
+  randomId,
+} from '@private-email/mail-core/mail-templates';
 import { inboxMessages } from '@private-email/mail-core/mailboxes';
 import { createRecoveryJournal } from '@private-email/mail-core/recovery-journal';
 import {
@@ -3174,15 +3177,6 @@ export function WritingTools({
   );
 }
 
-// A new Mail Template's identifier: random lowercase letters and digits.
-const templateId = () => {
-  let id = '';
-  while (id.length < 24) {
-    id += Math.random().toString(36).slice(2);
-  }
-  return id.slice(0, 24);
-};
-
 // The Templates menu's items: the Mail Profile's templates for the Draft from `connection`, read
 // when the composer opens, after it saves one and on Try Again when they could not be, and saving
 // the Draft as `getDraft` gives it, when chosen, as a new template under the name asked for. The
@@ -3263,7 +3257,7 @@ export function useTemplateItems({
         return;
       }
       const saved = await store
-        .save(owner, { id: templateId(), name, subject, body })
+        .save(owner, { id: randomId(), name, subject, body })
         .catch(() => false);
       if (!mounted.current) {
         return;
@@ -6554,11 +6548,20 @@ function Editor({
     <SafeAreaView
       edges={{ top: true, bottom: true, left: true, right: true }}
       style={[styles.fill, { backgroundColor: colors.surfaceContent }]}>
-      <KeyboardAvoidingView
+      <SendKeys
         behavior="padding"
         enabled={layout.avoidKeyboard}
         keyboardVerticalOffset={layout.top}
-        style={styles.fill}>
+        style={styles.fill}
+        paused={asking}
+        onSend={() => {
+          // As a tap on Send: it sends, or while Send is unavailable shows what it waits for.
+          if (closing === 'saving' || blocked.blocked !== undefined) {
+            onBlockedPress?.();
+          } else {
+            void sendAsking();
+          }
+        }}>
         {/* The header opens the Command Palette by a downward swipe, as other screens' do. */}
         <View
           style={[styles.header, headerStyles[presentation], sheetParts.header]}
@@ -7040,8 +7043,36 @@ function Editor({
             onHide={hideFormat}
           />
         )}
-      </KeyboardAvoidingView>
+      </SendKeys>
     </SafeAreaView>
+  );
+}
+
+// The composer's keyboard-avoiding layout, where a hardware keyboard's Command-Return from any of
+// its fields runs `onSend`. While `paused`, as while the Close question covers Send, the key does
+// nothing.
+function SendKeys({
+  paused,
+  onSend,
+  children,
+  ...props
+}: ComponentProps<typeof KeyboardAvoidingView> & {
+  readonly paused: boolean;
+  readonly onSend: () => void;
+}) {
+  return (
+    <KeyboardAvoidingView {...props}>
+      <ArrowKeys
+        style={styles.fill}
+        contentStyle={styles.fill}
+        onSend={() => {
+          if (!paused) {
+            onSend();
+          }
+        }}>
+        {children}
+      </ArrowKeys>
+    </KeyboardAvoidingView>
   );
 }
 

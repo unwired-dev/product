@@ -11,7 +11,7 @@ import { textStyles, usePalette } from './theme.ts';
 // A key cap's symbol and the name VoiceOver reads for it; a letter key reads as itself.
 const modifiers = new Map<
   string,
-  'command' | 'shift' | 'delete' | 'return' | 'down' | 'escape'
+  'command' | 'shift' | 'delete' | 'return' | 'down' | 'escape' | 'slash'
 >([
   ['⌘', 'command'],
   ['⇧', 'shift'],
@@ -19,11 +19,21 @@ const modifiers = new Map<
   ['↩', 'return'],
   ['↓', 'down'],
   ['esc', 'escape'],
+  ['/', 'slash'],
 ]);
 
+// The keys as VoiceOver reads them, such as "Shift R".
+export const spokenKeys = (keys: readonly string[], t: Translate) =>
+  keys
+    .map((key) => {
+      const name = modifiers.get(key);
+      return name === undefined ? key : t(`shortcuts.key.${name}`);
+    })
+    .join(' ');
+
 // The approved Keyboard Shortcuts sheet's groups, in its order. Only shortcuts that work are
-// listed: its Open Thread (Return), Snooze (S) and Writing Tools (/) rows wait for their
-// behavior.
+// listed: its Open Thread (Return) and Snooze (S) rows wait for their behavior. Writing Tools (/)
+// is the composer's Slash Command Menu, which lists them while Mail Assistance is on.
 const groups = [
   {
     column: 0,
@@ -65,6 +75,7 @@ const groups = [
     rows: [
       ['newMessage', ['⌘', 'N']],
       ['send', ['⌘', '↩']],
+      ['writingTools', ['/']],
     ],
   },
 ] as const;
@@ -112,16 +123,12 @@ function Row({
   readonly t: Translate;
 }) {
   const colors = usePalette();
-  const spoken = keys.map((key) => {
-    const name = modifiers.get(key);
-    return name === undefined ? key : t(`shortcuts.key.${name}`);
-  });
   return (
     // One text element VoiceOver reads as the label and its keys.
     <View
       accessible
       accessibilityRole="text"
-      accessibilityLabel={`${label}, ${spoken.join(' ')}`}
+      accessibilityLabel={`${label}, ${spokenKeys(keys, t)}`}
       style={styles.row}>
       <Text style={[styles.label, { color: colors.textPrimary }]}>{label}</Text>
       <View style={styles.keys}>

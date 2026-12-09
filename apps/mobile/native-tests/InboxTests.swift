@@ -4266,12 +4266,17 @@ final class InboxTests: XCTestCase {
     waitForFocus(query)
     app.buttons["Cancel"].tap()
     XCTAssertTrue(query.waitForNonExistence(timeout: 10))
+    // #3755: Down moves the highlight that Return runs. "file" lists Archive first and Move to…
+    // second: Down reaches Move to…, and Return opens its picker, where Return alone would have
+    // archived the message.
     // #3726: a hardware Escape leaves the picker, then closes the palette. The simulator delivers
     // no Escape key to the app, so Command-period, which UIKit sends as Escape, stands in for it.
     app.typeKey("k", modifierFlags: .command)
     waitForFocus(query)
-    pressText("Move to", into: query, in: app)
-    move.tap()
+    pressText("file", into: query, in: app)
+    app.typeKey(.downArrow, modifierFlags: [])
+    attachScreen("Command Palette highlight moved by the arrow keys", of: app, to: self)
+    press("\n", in: app)
     waitForFocus(app.textFields["Choose a folder"])
     app.typeKey(".", modifierFlags: .command)
     waitForFocus(query)
@@ -6535,6 +6540,53 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(composer.waitForNonExistence(timeout: 10))
     XCTAssertFalse(question.exists)
     XCTAssertTrue(draft.exists)
+  }
+
+  // #3758: a hardware keyboard's Command-Return in a composer field presses Send. Without a
+  // recipient it sends nothing and types no line break; iPhone's Send then focuses To, as a tap
+  // does. Once the Draft has a recipient it sends from the focused body.
+  func testComposerCommandReturn() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    app.buttons["New Message"].tap()
+    let composer = app.otherElements["composer-overlay"]
+    let to = app.textFields["To"]
+    let body = app.textViews.matching(NSPredicate(format: "label BEGINSWITH %@", "Message body"))
+      .firstMatch
+    XCTAssertTrue(to.waitForExistence(timeout: 15))
+    focus(body) { self.hasFocus(body) }
+    press("seats", in: app)
+    waitUntil { (body.value as? String)?.lowercased().hasPrefix("seats") == true }
+    let typed = body.value as? String
+    app.typeKey("\n", modifierFlags: .command)
+    if UIDevice.current.userInterfaceIdiom == .phone {
+      waitForFocus(to)
+      XCTAssertTrue(app.staticTexts["Add a recipient to send."].firstMatch.exists)
+    } else {
+      sleep(2)
+    }
+    XCTAssertTrue(composer.exists, "Command-Return sent a Draft without a recipient")
+    XCTAssertEqual(body.value as? String, typed, "Command-Return typed into the body")
+    attachScreen("Command-Return without a recipient", of: app, to: self)
+    focus(to) { self.hasFocus(to) }
+    type("maya@example.invalid", into: to)
+    focus(body) { self.hasFocus(body) }
+    app.typeKey("\n", modifierFlags: .command)
+    XCTAssertTrue(composer.waitForNonExistence(timeout: 15), "Command-Return did not send")
+    openOutbox(app)
+    XCTAssertTrue(
+      app.descendants(matching: .any).matching(
+        NSPredicate(format: "label ENDSWITH %@", ". Sending soon")
+      ).firstMatch.waitForExistence(timeout: 10))
+    attachScreen("Outbox after Command-Return", of: app, to: self)
   }
 
   // #2891: in a regular-width iPad window New Message's card rises above the software keyboard, with
