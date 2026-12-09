@@ -678,7 +678,10 @@ const PlaceContext = createContext<
 // Up and Down move the highlight through the enabled rows, which Return runs or chooses, and
 // scroll it into view, as on the Mac. `restart`, for a new query, the picker or the way back,
 // highlights the first enabled row at the top of the list again.
-function useHighlight(rows: ReadonlyArray<Command | CommandChoice>) {
+function useHighlight(
+  commands: readonly Command[],
+  choices: readonly CommandChoice[] | undefined,
+) {
   const [highlighted, setHighlighted] = useState(0);
   // The query keeps focus, so the list scrolls its highlighted row into view itself: each row's
   // place in the list, and the list's visible part.
@@ -686,9 +689,10 @@ function useHighlight(rows: ReadonlyArray<Command | CommandChoice>) {
   const folders = useRef<FlatList<CommandChoice>>(null);
   const places = useRef(new Map<string, LayoutRectangle>());
   const visible = useRef({ offset: 0, height: 0 });
-  const enabled = rows
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => item.disabled === undefined);
+  const rows: ReadonlyArray<Command | CommandChoice> = choices ?? commands;
+  const enabled = rows.flatMap((item, index) =>
+    item.disabled === undefined ? [{ item, index }] : [],
+  );
   const current = Math.min(highlighted, enabled.length - 1);
   // The scroll event arrives later, so a quickly repeated key already sees the new offset.
   const scroll = (y: number) => {
@@ -884,7 +888,7 @@ function Palette({
     arrow,
     place,
     scrolling: listScrolling,
-  } = useHighlight(choices ?? listed);
+  } = useHighlight(listed, choices);
   const back = () => {
     setChoosing(undefined);
     restart();
@@ -897,9 +901,9 @@ function Palette({
       return;
     }
     if (found.choices !== undefined) {
+      restart();
       setChoosing(found);
       setChoiceQuery('');
-      restart();
       return;
     }
     perform(() => offeredCommand(registry.getSnapshot(), found)?.run);
