@@ -1961,7 +1961,8 @@ RCT_EXPORT_METHOD(refresh)
 // it moves from the composer's body into its signature. Command-Z and Shift-Command-Z while `undo`,
 // ahead of the text view's own undo: they step through the composer's Draft history. Command-K
 // while `palette`, from anywhere inside, and from anywhere in its window with no field focused: it
-// opens the Command Palette.
+// opens the Command Palette. Command-F and Command-1 while `inboxKeys`, from anywhere in its window
+// with nothing presented over it: they open search and show All Inboxes.
 @interface UnwiredArrowKeysView : UIView
 @property (nonatomic) BOOL enabled;
 @property (nonatomic) BOOL tabs;
@@ -1981,6 +1982,8 @@ RCT_EXPORT_METHOD(refresh)
 @property (nonatomic, copy) RCTDirectEventBlock onUndo;
 @property (nonatomic) BOOL palette;
 @property (nonatomic, copy) RCTDirectEventBlock onPalette;
+@property (nonatomic) BOOL inboxKeys;
+@property (nonatomic, copy) RCTDirectEventBlock onInboxKey;
 @end
 
 static UITextView *UnwiredEditingTextView(UIView *view)
@@ -1995,22 +1998,27 @@ static UITextView *UnwiredEditingTextView(UIView *view)
 
 @interface UIViewController (UnwiredPaletteKey)
 - (void)unwiredPaletteKey:(UIKeyCommand *)command;
+- (void)unwiredInboxKey:(UIKeyCommand *)command;
 @end
 
 // The views in a window with `palette` set, the window's own and any sheet's.
 static NSHashTable<UnwiredArrowKeysView *> *UnwiredPaletteViews;
+// The views in a window with `inboxKeys` set.
+static NSHashTable<UnwiredArrowKeysView *> *UnwiredInboxKeyViews;
 
 // Command-K with no field focused reaches no view, yet every view, sheet and popover in a window
 // passes the keys it does not take up to the window's root view controller. That controller hands
-// Command-K to a `palette` view in its window, without taking the keys from a popover's Escape.
-static void UnwiredAddPaletteKey(UIWindow *window)
+// Command-K to a `palette` view in its window, without taking the keys from a popover's Escape, and
+// Command-F and Command-1 to an `inboxKeys` view.
+static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFlags flags, SEL action)
 {
   UIViewController *root = window.rootViewController;
   for (UIKeyCommand *command in root.keyCommands) {
-    if (command.action == @selector(unwiredPaletteKey:)) return;
+    if (command.action == action && [command.input isEqualToString:input]) return;
   }
-  UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:@"k" modifierFlags:UIKeyModifierCommand action:@selector(unwiredPaletteKey:)];
-  command.wantsPriorityOverSystemBehavior = YES;
+  UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:input modifierFlags:flags action:action];
+  // A letter without a modifier leaves typing to a focused field.
+  command.wantsPriorityOverSystemBehavior = flags != 0;
   [root addKeyCommand:command];
 }
 
@@ -2034,15 +2042,30 @@ static void UnwiredAddPaletteKey(UIWindow *window)
   if (!UnwiredPaletteViews) UnwiredPaletteViews = [NSHashTable weakObjectsHashTable];
   if (self.palette && self.window) {
     [UnwiredPaletteViews addObject:self];
-    UnwiredAddPaletteKey(self.window);
+    UnwiredAddRootKey(self.window, @"k", UIKeyModifierCommand, @selector(unwiredPaletteKey:));
   } else {
     [UnwiredPaletteViews removeObject:self];
+  }
+  if (!UnwiredInboxKeyViews) UnwiredInboxKeyViews = [NSHashTable weakObjectsHashTable];
+  if (self.inboxKeys && self.window) {
+    [UnwiredInboxKeyViews addObject:self];
+    for (NSString *input in @[@"f", @"1"]) {
+      UnwiredAddRootKey(self.window, input, UIKeyModifierCommand, @selector(unwiredInboxKey:));
+    }
+  } else {
+    [UnwiredInboxKeyViews removeObject:self];
   }
 }
 
 - (void)setPalette:(BOOL)palette
 {
   _palette = palette;
+  [self updatePalette];
+}
+
+- (void)setInboxKeys:(BOOL)inboxKeys
+{
+  _inboxKeys = inboxKeys;
   [self updatePalette];
 }
 
@@ -2201,6 +2224,18 @@ static void UnwiredAddPaletteKey(UIWindow *window)
     }
   }
 }
+
+- (void)unwiredInboxKey:(UIKeyCommand *)command
+{
+  UIWindow *window = self.viewIfLoaded.window;
+  if (self.presentedViewController) return;
+  for (UnwiredArrowKeysView *view in UnwiredInboxKeyViews) {
+    if (view.inboxKeys && view.window == window) {
+      if (view.onInboxKey) view.onInboxKey(@{@"key": [command.input isEqualToString:@"f"] ? @"search" : @"allInboxes"});
+      return;
+    }
+  }
+}
 @end
 
 @interface UnwiredArrowKeysManager : RCTViewManager
@@ -2226,6 +2261,8 @@ RCT_EXPORT_VIEW_PROPERTY(undo, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onUndo, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(palette, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onPalette, RCTDirectEventBlock)
+RCT_EXPORT_VIEW_PROPERTY(inboxKeys, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(onInboxKey, RCTDirectEventBlock)
 - (UIView *)view { return [UnwiredArrowKeysView new]; }
 @end
 #endif

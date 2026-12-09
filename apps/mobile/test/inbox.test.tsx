@@ -3959,6 +3959,62 @@ describe('command palette', () => {
     ).toBeSelected();
   });
 
+  it('shows All Inboxes with a hardware keyboard’s Command-1 and runs Search Mail with its Command-F', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Saturday, by the river?',
+    });
+    await renderConnected(gmail.native);
+    const row = await screen.findByRole('button', {
+      name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
+    });
+    const key = async (name: 'search' | 'allInboxes') => {
+      await act(async () => {
+        await screen
+          .getByTestId('inbox-keys', { includeHiddenElements: true })
+          .props.onInboxKey({ nativeEvent: { key: name } });
+      });
+    };
+    await fireEvent.press(row);
+    await openPalette(
+      await screen.findByRole('header', { name: 'Saturday, by the river?' }),
+    );
+    // The open palette takes neither key.
+    expect(
+      screen.queryByTestId('inbox-keys', { includeHiddenElements: true }),
+    ).toBeNull();
+    await act(async () => {
+      await fireEvent.press(
+        openedPalette().getByRole('button', { name: 'Sent' }),
+      );
+    });
+    expect(
+      screen.getByRole('button', { name: 'Sent. In All Mailboxes' }),
+    ).toBeSelected();
+    await key('allInboxes');
+    expect(screen.getByRole('button', { name: 'All Inboxes' })).toBeSelected();
+    await fireEvent.press(
+      await screen.findByRole('button', {
+        name: 'Oliver Park. Saturday, by the river?. Attachment',
+      }),
+    );
+    await screen.findByText('oliver@example.invalid');
+    // Command-F leaves the reader through the same checks as Search Mail, then opens search.
+    await key('search');
+    expect(screen.queryByText('oliver@example.invalid')).toBeNull();
+    expect(screen.getByRole('search')).toBeVisible();
+    // Settings over the Inbox takes neither key.
+    await act(async () => {
+      await fireEvent.press(screen.getByRole('button', { name: 'Account' }));
+    });
+    await screen.findByRole('header', { name: 'Settings' });
+    expect(
+      screen.queryByTestId('inbox-keys', { includeHiddenElements: true }),
+    ).toBeNull();
+  });
+
   it('navigates Settings from the account page, keeps the palette there and returns to the Inbox from it', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });

@@ -5945,6 +5945,45 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 10))
   }
 
+  // #3765: on iPad a hardware keyboard's Command-1 shows All Inboxes, as its sidebar row does, also
+  // with a text field focused, and Command-F focuses the search field, as Search Mail does.
+  func testIPadSearchAndAllInboxesKeys() throws {
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "Journeyed on iPad")
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock {
+      XCUIDevice.shared.orientation = .portrait
+      if app.state != .notRunning { app.terminate() }
+    }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    let rowan = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
+    XCTAssertTrue(rowan.waitForExistence(timeout: 30))
+    rotate(app, to: .landscapeLeft)
+    let screen = XCUIScreen.main
+    let allInboxes = app.buttons["All Inboxes"]
+    let sent = app.buttons["Sent. In All Mailboxes"]
+    XCTAssertTrue(allInboxes.waitForExistence(timeout: 10))
+    sent.tap()
+    waitUntil({ sent.isSelected && !allInboxes.isSelected }, timeout: 10)
+    // Command-1 with no field focused.
+    app.typeKey("1", modifierFlags: .command)
+    waitUntil({ allInboxes.isSelected && !sent.isSelected }, timeout: 10)
+    attachScreen("iPad All Inboxes (Command-1)", of: screen, to: self)
+    // Command-F focuses the search field, and with it focused Command-1 still reaches the window.
+    sent.tap()
+    waitUntil({ sent.isSelected }, timeout: 10)
+    app.typeKey("f", modifierFlags: .command)
+    let search = app.searchFields["Search senders and subjects"]
+    waitForFocus(search)
+    attachScreen("iPad Search (Command-F)", of: screen, to: self)
+    app.typeKey("1", modifierFlags: .command)
+    waitUntil({ allInboxes.isSelected && !sent.isSelected }, timeout: 10)
+  }
+
   // #2783: iPhone Settings and the composer in the iOS text styles #2088 lists. Captures Settings,
   // Account & Devices, Notifications (switch rows and a push-button row) and New Message in the
   // runner's appearance, for comparison with the Light and Dark frames.

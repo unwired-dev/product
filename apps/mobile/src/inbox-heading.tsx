@@ -18,7 +18,7 @@ import {
   inboxCommands,
   sidebarCommands,
 } from '@private-email/mail-core/commands';
-import { favoriteView } from '@private-email/mail-core/mailboxes';
+import { allInboxes, favoriteView } from '@private-email/mail-core/mailboxes';
 import { use } from 'react';
 import { Text, useWindowDimensions, View } from 'react-native';
 
@@ -27,12 +27,14 @@ import type { MailboxView } from './sidebar.tsx';
 import {
   CommandInput,
   RegisterCommands,
+  useCommandPalette,
   usePaletteHeader,
 } from './command-palette.tsx';
-import { NavigationChrome } from './design.tsx';
+import { ArrowKeys, NavigationChrome } from './design.tsx';
 import { WindowBarContext } from './inbox-bar.tsx';
 import { barMenuInset, ipad, styles } from './inbox-styles.ts';
 import { useLocalization } from './localization.ts';
+import { SettingsCoveredContext } from './registration-gate.tsx';
 import { SidebarToggle, SidebarToggleContext } from './sidebar-toggle.tsx';
 import { useLargeText, usePalette } from './theme.ts';
 
@@ -184,6 +186,27 @@ export function SearchScope({
   );
 }
 
+// A hardware keyboard's Command-F runs Search Mail and Command-1 shows All Inboxes, as on the Mac
+// (#3437), outside the Command Palette and Settings.
+function InboxKeys({
+  search,
+  show,
+}: Readonly<{
+  search: (() => Promise<void>) | undefined;
+  show: (view: MailboxView) => Promise<void>;
+}>) {
+  const palette = useCommandPalette();
+  const settingsCovered = use(SettingsCoveredContext);
+  return palette.isOpen || settingsCovered ? null : (
+    <ArrowKeys
+      testID="inbox-keys"
+      onInboxKey={(key) => {
+        void (key === 'search' ? search?.() : show(favoriteView(allInboxes)));
+      }}
+    />
+  );
+}
+
 // The Inbox heading, which opens the Command Palette by a downward swipe, its accessibility
 // action or, on iPad, its command input; and the app-wide and navigation commands the Inbox offers
 // while each of their controls is available.
@@ -236,25 +259,42 @@ export function InboxHeading({
   const colors = usePalette();
   const header = usePaletteHeader();
   const inBar = bar === true && !searching;
+  const search =
+    onSearch === undefined
+      ? undefined
+      : async () => {
+          // Closing also brings the list forward when Mailboxes covers it on iPhone.
+          if (onClose !== undefined) {
+            if (detail && !(await onLeave())) {
+              return;
+            }
+            onClose();
+          }
+          sidebar?.showList?.();
+          onSearch();
+        };
+  // Where a reader or composer covers the list, leaves it first; beside them, shows the mailbox, as
+  // its row does.
+  const show = async (view: MailboxView) => {
+    if ((!regular || covered === true) && onClose !== undefined) {
+      if (detail && !(await onLeave())) {
+        return;
+      }
+      onClose();
+    }
+    sidebar?.showList?.();
+    onView(view);
+  };
   return (
     <>
+      <InboxKeys
+        search={search}
+        show={show}
+      />
       <RegisterCommands
         offer={() =>
           inboxCommands(t, {
-            search:
-              onSearch === undefined
-                ? undefined
-                : async () => {
-                    // Closing also brings the list forward when Mailboxes covers it on iPhone.
-                    if (onClose !== undefined) {
-                      if (detail && !(await onLeave())) {
-                        return;
-                      }
-                      onClose();
-                    }
-                    sidebar?.showList?.();
-                    onSearch();
-                  },
+            search,
             inbox:
               onClose === undefined
                 ? undefined
@@ -273,22 +313,11 @@ export function InboxHeading({
           })
         }
       />
-      {/* Go To Pins and each Unified Mailbox, which stay reachable here when Favorites hides them. Where a
-        reader or composer covers the list, it leaves it first, as Search Mail does; beside them it
-        shows the mailbox, as its row does. */}
+      {/* Go To Pins and each Unified Mailbox, which stay reachable here when Favorites hides them. */}
       <RegisterCommands
         offer={() =>
           sidebarCommands(t, {
-            unified: async (row) => {
-              if ((!regular || covered === true) && onClose !== undefined) {
-                if (detail && !(await onLeave())) {
-                  return;
-                }
-                onClose();
-              }
-              sidebar?.showList?.();
-              onView(favoriteView(row));
-            },
+            unified: (row) => show(favoriteView(row)),
           })
         }
       />

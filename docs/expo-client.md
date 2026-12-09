@@ -22,6 +22,14 @@ Production mailboxes use [Gmail synchronization](gmail-inbox.md), the
 connections send. The existing Convex backend
 remains available. The [native Mac host](macos-client.md) consumes the same mock mailbox.
 
+With a hardware keyboard on iPhone and iPad, Command-F runs the Command Palette's
+**Search Mail** and Command-1 shows **All Inboxes**, as its Favorites row does, even while
+Favorites hides it; where a reader or composer covers the list, each leaves it first through the
+same checks as closing it, as on the Mac
+([#3765](https://github.com/unwired-dev/product/issues/3765)). Both reach the Inbox with or
+without a field focused. Command-F does nothing until the Inbox can search, and neither key acts
+while Settings, a sheet or the Command Palette is open.
+
 Production launches offer [Apple](apple-registration.md) or [Google](google-registration.md)
 registration; the first mailbox is chosen separately: Gmail, [Microsoft mail](microsoft-mail.md) when configured for this build, or an IMAP login. Either sign-in can later be [linked](linked-sign-in.md)
 as the other sign-in method. A new account [initializes Private Sync](private-product-sync.md):

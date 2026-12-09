@@ -1479,6 +1479,14 @@ selected again, both pinned, the pane offers **Unpin**, which unpins them. The c
 with Select", "iPad Bulk Selection", "iPad Bulk Undo" and "iPad Bulk Selection Unpin" are named with
 the appearance.
 
+`testIPadSearchAndAllInboxesKeys` runs on iPad on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testIPadSearchAndAllInboxesKeys`
+([#3765](https://github.com/unwired-dev/product/issues/3765)); iPhone skips it. In landscape it
+connects the synthetic Gmail mailbox and shows Sent from the sidebar. Command-1, with no field
+focused, selects **All Inboxes** again. From Sent once more, Command-F focuses the search field,
+and Command-1 with that field focused selects All Inboxes. The captures "iPad All Inboxes
+(Command-1)" and "iPad Search (Command-F)" are named with the appearance.
+
 `testMailLink` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testMailLink` ([#3493](https://github.com/unwired-dev/product/issues/3493)).
 It connects the synthetic Gmail mailbox, then opens a `mailto:` link with `XCUIApplication.open`

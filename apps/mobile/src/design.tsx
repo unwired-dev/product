@@ -625,8 +625,15 @@ const NativeArrowKeys = requireNativeComponent<
     readonly onUndo: (event: NativeSyntheticEvent<{ redo: boolean }>) => void;
     readonly palette: boolean;
     readonly onPalette?: (() => void) | undefined;
+    readonly inboxKeys: boolean;
+    readonly onInboxKey: (
+      event: NativeSyntheticEvent<{ key: InboxKey }>,
+    ) => void;
   }
 >('UnwiredArrowKeys');
+
+// Command-F and Command-1.
+export type InboxKey = 'search' | 'allInboxes';
 
 // A hardware keyboard's Up and Down Arrow, as `ArrowUp` and `ArrowDown`, while `enabled`, its
 // Tab and Shift-Tab while `tabs`, and its Escape or Command-period while `onEscape` is given:
@@ -635,6 +642,8 @@ const NativeArrowKeys = requireNativeComponent<
 // `onBack` is given, Command-[. While `down`, Down Arrow from the text field's last line, and
 // while `onUndo` is given, Command-Z and Shift-Command-Z, as `redo`. While `onPalette` is given,
 // Command-K from anywhere inside, which this view takes itself while nothing else takes the keys.
+// While `onInboxKey` is given, Command-F and Command-1 from anywhere in the window with nothing
+// presented over it.
 export function ArrowKeys({
   enabled = false,
   onArrow,
@@ -647,6 +656,7 @@ export function ArrowKeys({
   onDown,
   onUndo,
   onPalette,
+  onInboxKey,
   contentStyle,
   children,
   ...props
@@ -659,6 +669,7 @@ export function ArrowKeys({
   readonly onDown?: () => void;
   readonly onUndo?: (redo: boolean) => void;
   readonly onPalette?: () => void;
+  readonly onInboxKey?: ((key: InboxKey) => void) | undefined;
   readonly contentStyle?: ViewProps['style'];
   // Both Tab and Shift-Tab, or only one of them.
   readonly tabs?: boolean | 'forward' | 'back';
@@ -682,6 +693,10 @@ export function ArrowKeys({
       undo={onUndo !== undefined}
       palette={onPalette !== undefined}
       onPalette={onPalette}
+      inboxKeys={onInboxKey !== undefined}
+      onInboxKey={({ nativeEvent }) => {
+        onInboxKey?.(nativeEvent.key);
+      }}
       onUndo={({ nativeEvent }) => {
         onUndo?.(nativeEvent.redo);
       }}
