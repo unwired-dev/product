@@ -317,6 +317,20 @@ describe('the Settings window’s Templates pane (#3739)', () => {
         end: 12,
       });
     });
+    // A typed change undone takes the next version; its selection event follows it there.
+    await fireEvent.changeText(body('Lease follow-up'), 'Hello there,X');
+    await fireEvent(body('Lease follow-up'), 'selectionChange', {
+      nativeEvent: { selection: { start: 13, end: 13 } },
+    });
+    await pane.other.save(defaultProfile, {
+      ...lease,
+      body: paragraph('Hello there, all'),
+    });
+    await pane.activate();
+    await fireEvent.changeText(body('Lease follow-up'), 'Hello there,');
+    await fireEvent(body('Lease follow-up'), 'selectionChange', {
+      nativeEvent: { selection: { start: 12, end: 12 } },
+    });
     await press('Insert Variable');
     await chooseMenuItem('First Name');
     await press('Save Template');
@@ -325,7 +339,7 @@ describe('the Settings window’s Templates pane (#3739)', () => {
         {
           name: 'Lease follow-up',
           subject: 'Your lease',
-          body: 'Hello there,{First Name}',
+          body: 'Hello there, all{First Name}',
         },
       ]);
     });

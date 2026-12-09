@@ -179,6 +179,11 @@ function TemplateEditor({
   useLayoutEffect(() => {
     selectionNow.current = selection;
   }, [selection]);
+  // The text lengths a typed change's selection event moves between, when the change takes a
+  // synced version.
+  const rebase = useRef<{ readonly before: number; readonly after: number }>(
+    undefined,
+  );
   const edited = !sameContent(base, { ...base, subject, body });
   const name = latest?.name ?? template.name;
   // Another device's version shows while there are no changes, or once they are undone, and its
@@ -342,11 +347,32 @@ function TemplateEditor({
             const result = applyText(bodyNow.current, text, {
               selection: selectionNow.current,
             });
+            // Undoing the changes takes a version synced meanwhile, which the selection event that
+            // follows does not know yet.
+            rebase.current =
+              latest !== null &&
+              read !== latest &&
+              !sameContent(latest, base) &&
+              sameContent(base, { ...base, subject, body: result.document })
+                ? {
+                    before: displayOf(result.document).text.length,
+                    after: displayOf(latest.body).text.length,
+                  }
+                : undefined;
             show(result.document, result.selection);
           }}
           onSelectionChange={({ nativeEvent }) => {
-            selectionNow.current = nativeEvent.selection;
-            setSelection(nativeEvent.selection);
+            const at =
+              rebase.current === undefined
+                ? nativeEvent.selection
+                : keptByTextView(
+                    nativeEvent.selection,
+                    rebase.current.before,
+                    rebase.current.after,
+                  );
+            rebase.current = undefined;
+            selectionNow.current = at;
+            setSelection(at);
             setPlaced(undefined);
           }}
           scrollEnabled={false}
