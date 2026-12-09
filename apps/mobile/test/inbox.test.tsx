@@ -3838,24 +3838,51 @@ describe('command palette', () => {
           keys.props.onArrow({ nativeEvent: { key } });
         });
       }
+    };
+    const enter = async (field: string) => {
       await act(async () => {
         await fireEvent(screen.getByPlaceholderText(field), 'submitEditing');
       });
     };
-    // Reply and Forward are unavailable, so Archive is first: Up stays there, and two Downs reach
-    // Move to…, past Delete.
-    await press('Type a command', 'ArrowUp', 'ArrowDown', 'ArrowDown');
+    // Reply and Forward are unavailable, so Archive is first: Up stays there, three Downs pass
+    // Delete and Move to…, and Up comes back to Move to….
+    await press(
+      'Type a command',
+      'ArrowUp',
+      'ArrowDown',
+      'ArrowDown',
+      'ArrowDown',
+      'ArrowUp',
+    );
+    await enter('Type a command');
     expect(screen.getByPlaceholderText('Choose a folder')).toBeVisible();
-    // Going back highlights the first command again.
+    // Going back highlights the first command again, wherever the picker's highlight was.
+    await press('Choose a folder', 'ArrowDown');
     await act(() => {
       arrowKeysAround(
         screen.getByPlaceholderText('Choose a folder'),
       ).props.onEscape();
     });
     await press('Type a command', 'ArrowDown', 'ArrowDown');
+    await enter('Type a command');
+    expect(screen.getByPlaceholderText('Choose a folder')).toBeVisible();
+    // Typing highlights the first match again: "file" finds Archive, Move to… and Search.
+    await act(() => {
+      arrowKeysAround(
+        screen.getByPlaceholderText('Choose a folder'),
+      ).props.onEscape();
+    });
+    await press('Type a command', 'ArrowDown', 'ArrowDown', 'ArrowDown');
+    await fireEvent.changeText(
+      screen.getByPlaceholderText('Type a command'),
+      'file',
+    );
+    await press('Type a command', 'ArrowDown');
+    await enter('Type a command');
     expect(gmail.labelsOf(oliver)).toContain('INBOX');
     // Travel, then Work, where Down stops at the last folder.
     await press('Choose a folder', 'ArrowDown', 'ArrowDown');
+    await enter('Choose a folder');
     expect(gmail.labelsOf(oliver)).toContain(work);
     expect(gmail.labelsOf(oliver)).not.toContain('INBOX');
   });

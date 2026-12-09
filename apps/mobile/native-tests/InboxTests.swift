@@ -4266,17 +4266,15 @@ final class InboxTests: XCTestCase {
     waitForFocus(query)
     app.buttons["Cancel"].tap()
     XCTAssertTrue(query.waitForNonExistence(timeout: 10))
-    // #3755: Up and Down move the highlight that Return runs. "ve" narrows the commands to
-    // Archive, Move to… and Move to Spam: Down twice reaches Move to Spam, Up returns to Move to…,
-    // and Return opens its picker, where Return alone would have archived the message.
+    // #3755: Down moves the highlight that Return runs. "file" lists Archive first and Move to…
+    // second: Down reaches Move to…, and Return opens its picker, where Return alone would have
+    // archived the message.
     // #3726: a hardware Escape leaves the picker, then closes the palette. The simulator delivers
     // no Escape key to the app, so Command-period, which UIKit sends as Escape, stands in for it.
     app.typeKey("k", modifierFlags: .command)
     waitForFocus(query)
-    pressText("ve", into: query, in: app)
+    pressText("file", into: query, in: app)
     app.typeKey(.downArrow, modifierFlags: [])
-    app.typeKey(.downArrow, modifierFlags: [])
-    app.typeKey(.upArrow, modifierFlags: [])
     attachScreen("Command Palette highlight moved by the arrow keys", of: app, to: self)
     press("\n", in: app)
     waitForFocus(app.textFields["Choose a folder"])
