@@ -54,11 +54,11 @@ type DraftRecipients = Readonly<Record<RecipientField, readonly Recipient[]>>;
 // adds to, or with `held`, the Draft field already holding its address, which skips it.
 const proposedRecipients = (draft: DraftRecipients, template: MailTemplate) => {
   const fields = new Map<string, RecipientField>();
-  const proposed: {
+  const proposed: Array<{
     recipient: Recipient;
     field: RecipientField;
     held?: RecipientField;
-  }[] = [];
+  }> = [];
   for (const field of recipientFields) {
     for (const { address } of draft[field]) {
       const key = address.toLowerCase();
