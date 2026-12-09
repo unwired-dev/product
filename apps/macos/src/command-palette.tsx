@@ -333,6 +333,8 @@ const styles = StyleSheet.create({
   dimmed: { opacity: 0.35 },
   detail: { ...textStyles.subheadline },
   shortcut: { ...textStyles.body },
+  // On the highlight the frames draw the shortcut at 85% opacity.
+  highlightedShortcut: { opacity: 0.85 },
   empty: { ...textStyles.body, padding: spacing.m },
   hints: {
     flexDirection: 'row',
@@ -1327,16 +1329,23 @@ function CommandList({
 function Shortcut({
   keys,
   color,
+  highlighted,
 }: {
   readonly keys: readonly string[] | undefined;
   readonly color: string;
+  readonly highlighted: boolean;
 }) {
   const { t } = useLocalization();
   if (keys === undefined) {
     return null;
   }
   return (
-    <Text style={[styles.shortcut, { color }]}>
+    <Text
+      style={[
+        styles.shortcut,
+        { color },
+        highlighted ? styles.highlightedShortcut : null,
+      ]}>
       {keys
         .map((key) => (key === '↩' ? ` ${t('shortcuts.key.return')}` : key))
         .join('')}
@@ -1405,14 +1414,18 @@ function CommandRow({
       )}
       <Shortcut
         color={secondary}
+        highlighted={highlighted}
         keys={shortcut}
       />
       {more ? (
-        <SFSymbol
-          name="chevron.right"
-          color={secondary}
-          size={12}
-        />
+        // The frames center the chevron in an 18pt slot, as the row's icon.
+        <View style={styles.rowIcon}>
+          <SFSymbol
+            name="chevron.right"
+            color={secondary}
+            size={12}
+          />
+        </View>
       ) : null}
     </Pressable>
   );
