@@ -778,6 +778,11 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   // Windows still open at Quit keep these, so the windows macOS restores keep their Profile and place.
   UnwiredRecordWindowProfile(window.identifier, nil);
   [self.windowPlaces removeObjectForKey:window.identifier];
+  if ([self.quittingWindow isEqualToString:window.identifier]) {
+    self.quittingWindow = nil;
+    // The original termination request must finish returning Cancel before retrying.
+    dispatch_async(dispatch_get_main_queue(), ^{ [NSApp terminate:self]; });
+  }
   if (window == self.settingsWindow.window) {
     NSNumber *closedRequestSerial = self.settingsRequestSerial;
     self.settingsWindow = nil;
@@ -798,11 +803,6 @@ static BOOL UnwiredTypingFocus(NSWindow *window)
   // Destroy this React surface while the application factory and JS runtime remain alive.
   window.contentViewController = nil;
   [self recordLifecycle:@"window-close"];
-  if ([self.quittingWindow isEqualToString:window.identifier]) {
-    self.quittingWindow = nil;
-    // The original termination request must finish returning Cancel before retrying.
-    dispatch_async(dispatch_get_main_queue(), ^{ [NSApp terminate:self]; });
-  }
 }
 
 - (void)windowDidBecomeKey:(NSNotification *)notification

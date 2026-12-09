@@ -99,7 +99,10 @@ import {
   withAsset,
   withSignedSender,
 } from '@private-email/mail-core/drafts';
-import { applyTemplate } from '@private-email/mail-core/mail-templates';
+import {
+  applyTemplate,
+  randomId,
+} from '@private-email/mail-core/mail-templates';
 import { inboxMessages } from '@private-email/mail-core/mailboxes';
 import { createRecoveryJournal } from '@private-email/mail-core/recovery-journal';
 import {
@@ -207,6 +210,7 @@ import {
   useMailAssistanceLifetime,
   useReportDraftSender,
 } from './mail-assistance-lifetime.ts';
+import { useMailTemplates } from './mail-templates-context.ts';
 import { MailboxesContext, useAllMailboxes } from './mailbox-list.ts';
 import {
   useComposerNavigation,
@@ -214,7 +218,6 @@ import {
   useDraftStore,
   useLeaveComposer,
   useLeaveGuard,
-  useMailTemplates,
   useOutbox,
   useProfile,
   useSendReminders,
@@ -2740,15 +2743,6 @@ export type OpenDraft = Readonly<{
   save: () => Promise<boolean>;
 }>;
 
-// A new Mail Template's identifier: random lowercase letters and digits.
-const templateId = () => {
-  let id = '';
-  while (id.length < 24) {
-    id += Math.random().toString(36).slice(2);
-  }
-  return id.slice(0, 24);
-};
-
 // The format bar's Templates control: the Mail Profile's templates for the Draft from `connection`,
 // read when it opens, after it saves one and on Try Again, and saving the Draft as `getDraft` gives
 // it, when chosen, as a new template under the name asked for. The Draft itself does not change.
@@ -2842,7 +2836,7 @@ export function DraftTemplates({
       return;
     }
     const saved = await store
-      .save(owner, { id: templateId(), name, subject, body })
+      .save(owner, { id: randomId(), name, subject, body })
       .catch(() => false);
     if (anchor.current === null) {
       return;

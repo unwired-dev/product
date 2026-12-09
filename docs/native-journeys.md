@@ -538,6 +538,13 @@ Opening Crew 3 shows its header in view below Crew 4's, and it stays in place
 when the journey releases Crew 4's held body above it. All three readers are
 kept as attachments. It sets Light; `testThreadReaderDark` runs it in Dark.
 
+`testImapThreadReader`, on the same build
+([#3768](https://github.com/unwired-dev/product/issues/3768)), also connects the
+synthetic IMAP server in Settings › Email Accounts. Opening Lisbon weekend in its
+Inbox shows the Thread from the saved mail: the Sent reply above the opened
+message, both with their bodies, and the capture shows the mailbox line counting
+two messages. It sets Light; `testImapThreadReaderDark` runs it in Dark.
+
 On iPhone and iPad, the default Gmail registration journey
 ([#2166](https://github.com/unwired-dev/product/issues/2166)) long-presses the
 open message's sender, chooses **Block Sender…**, and confirms
@@ -1245,6 +1252,29 @@ the editor, which shrinks back to that height. The captures "S1 Signature insert
 appearance, after the #850 frames. The unreadable signature (S5) has no mock
 session, so Jest covers it.
 
+## Mac template settings journey
+
+The `testTemplateSettings` journey and its `Dark` variant use the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey), without its Gmail mailbox
+([#3739](https://github.com/unwired-dev/product/issues/3739)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testTemplateSettings
+```
+
+Settings › Templates first says No templates. New Template names Lease follow-up,
+Pilot follow-up and Out of office in its sheet, and each opens once stored. The
+journey writes the Pilot follow-up of the #1714 M1 frame into its subject and body
+and ends the body with My Name from Insert Variable. Choosing Signatures then asks
+whether to save the changes, and Cancel stays. After Save Template, choosing another
+template leaves without asking, and the Pilot follow-up opens again with its saved
+subject. A further change then meets Quit, which asks too; Don't Save closes Settings
+and the app quits. The captures "No templates", "New Template", "M1 Insert Variable", "Save
+changes question" and "M1 Templates" are named with the appearance.
+
 ## Mac Draft editor page journey
 
 In the `registration-draft-editor` `Testing` build, `testIndependentWindowsCloseReopenAndQuit`
@@ -1555,6 +1585,14 @@ target at least 44pt tall: a short drag that starts on it keeps Rowan,
 and a tap removes Rowan; the journey then adds him again. The captures "Recipient Suggestions", "Recipient Suggestion added", "Body
 Recipient Suggestions" and "Recipient token" are named with the appearance.
 
+`testDontSuggestAddress` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testDontSuggestAddress` on iPhone and iPad
+([#3774](https://github.com/unwired-dev/product/issues/3774)). In a New Message, `ro` typed in To
+lists Rowan Hale from recent mail. Touching and holding the row opens the system context menu with
+**Don’t Suggest This Address** and **Copy Address**; choosing the first removes the row, adds
+nobody and leaves `ro` in To. The captures "Don’t Suggest This Address menu" and "Don’t Suggest
+This Address hidden" are named with the appearance.
+
 `testDraftEditorListIndent` runs on a `registration-draft-editor` Release build with
 `UNWIRED_JOURNEY=testDraftEditorListIndent` and checks the Draft editor page
 ([#3261](https://github.com/unwired-dev/product/issues/3261)). After signing in, a New Message body
@@ -1660,6 +1698,18 @@ being typed in view. **Expand** takes the same Draft over the whole window, and 
 then asks, and **Delete Draft** closes it. The captures "Composer card above the keyboard",
 "Composer card body above the keyboard", "Expanded composer keeps the Draft" and "Collapsed card
 keeps the Draft" are named with the appearance.
+
+## iPhone and iPad composer Command-Return journey
+
+`testComposerCommandReturn` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testComposerCommandReturn` on iPhone and iPad
+([#3758](https://github.com/unwired-dev/product/issues/3758)). It connects the synthetic Gmail
+mailbox, opens New Message and types into the focused body with hardware key presses. Command-Return
+without a recipient keeps the composer open and the body unchanged, with no line break typed; on
+iPhone it focuses To and shows **Add a recipient to send.**, as a tap on Send does. With
+`maya@example.invalid` typed into To and the body focused again, Command-Return closes the composer,
+and the Outbox lists the message as sending soon. The captures "Command-Return without a recipient"
+and "Outbox after Command-Return" are named with the appearance.
 
 ## iPad expanded composer keyboard journey
 

@@ -214,8 +214,12 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   or listed before Threads were kept,
   stays a Thread of its own until it is listed again. A Thread never spans
   connections, and a subject never groups messages. Only the
-  [Thread rows](gmail-inbox.md#gmail-mailboxes) use it; Pins stay on their message, and the
-  reader still opens one message.
+  [Thread rows](gmail-inbox.md#gmail-mailboxes) and the Mac reader
+  ([#3768](https://github.com/unwired-dev/product/issues/3768)) use it; Pins stay on their
+  message, and the iPhone and iPad reader still opens one message. `savedThread` lists an
+  opened message's Thread from the mail saved in every folder but Drafts, without asking the
+  server: outside Spam and Trash it leaves out their messages; opened from Spam or Trash it
+  lists only that folder's.
 - On iPhone and iPad, pulling down the list synchronizes the shown folder, or the
   Inbox of each shown connection, as described for the
   [Gmail Inbox](gmail-inbox.md#gmail-inbox-synchronization). With another folder
@@ -625,9 +629,10 @@ reader offers each one that applies:
   Address, Open Link and Copy Link, the received-attachment actions, Remote Message
   Content, on-device summaries and translation.
 - **Not offered, deliberately:** **Labels** and label checkboxes, because IMAP organizes
-  mail in folders, which Move to covers; the **Thread** view, because IMAP has no
-  conversation identifier like Gmail's thread ID and the reader does not open the
-  [Threads](#synchronization) its Message-IDs name yet; and Gmail's view-based Move to,
+  mail in folders, which Move to covers; on iPhone and iPad the **Thread** view, because
+  IMAP has no conversation identifier like Gmail's thread ID and that reader does not open
+  the [Threads](#synchronization) its Message-IDs name yet (the Mac reader does, from the
+  saved mail, as [the Mac client](macos-client.md) describes); and Gmail's view-based Move to,
   which removes only the shown label, because an IMAP message is in exactly one folder.
 - **Offered with sending:** Reply, Reply All and Forward, from a connection with
   verified SMTP, as [Reading](#reading) describes.

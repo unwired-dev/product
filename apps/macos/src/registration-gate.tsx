@@ -13,7 +13,7 @@ import type {
 } from '@private-email/mail-core/registration';
 import type { RemoteContentSettingsStore } from '@private-email/mail-core/remote-content';
 import type { NativeTranslation } from '@private-email/mail-core/translation';
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 
 import {
   defaultProfile,
@@ -27,13 +27,14 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
 import { ActivityIndicator, AppState, ScrollView, View } from 'react-native';
 
 import type { SettingsRequest } from './settings-window.ts';
-import type { SettingsDestination } from './settings.tsx';
+import type { Leave, SettingsDestination } from './settings.tsx';
 
 import { AccountPage } from './account-page.tsx';
 import { AccountActions, AccountSettings } from './account-settings.tsx';
@@ -71,6 +72,7 @@ import {
   AccountCard,
   CoveredScrollView,
   DetailTitle,
+  mayLeave,
   SettingsBlock,
   SettingsGroup,
   SettingsWindow,
@@ -371,6 +373,8 @@ function SettingsGateContent({
     snapshot.kind === 'signed-out' &&
     request.account === undefined &&
     request.destination === 'errorReporting';
+  // Error Reporting asks nothing before leaving.
+  const leave = useRef<Leave>(undefined);
   const open =
     privacyAccess ||
     (screen.destination !== 'locked' &&
@@ -391,7 +395,8 @@ function SettingsGateContent({
           account=""
           destination="errorReporting"
           onDestination={() => undefined}
-          onWelcome={onClose}>
+          onWelcome={onClose}
+          leave={leave}>
           <ErrorReportingSettings signedOut />
         </SettingsWindow>
       </AccountPage>
@@ -432,6 +437,15 @@ const blockedSendersList = (
     <BlockedSenderSettings profiles={profilesOf(snapshot)} />
   ) : undefined;
 
+// `then`, once the open Settings page lets itself be left.
+function useLeaveThen(leave: RefObject<Leave | undefined>, then: () => void) {
+  return async () => {
+    if (await mayLeave(leave)) {
+      then();
+    }
+  };
+}
+
 function SettingsPage({
   assistance,
   microsoft,
@@ -464,14 +478,38 @@ function SettingsPage({
   const [repair, setRepair] = useState(request);
   // A later request names its destination; one without keeps the person's place.
   const [followed, setFollowed] = useState(request);
+  // That destination, until the page it replaces lets it go, as the sidebar asks it.
+  const [requested, setRequested] = useState<SettingsDestination>();
   if (followed !== request) {
     setFollowed(request);
     setRepair(request);
     if (request?.destination !== undefined) {
-      setDestination(request.destination);
+      setRequested(request.destination);
       trustedDevice.forget();
     }
   }
+  const leave = useRef<Leave>(undefined);
+  // The account page's Open Inbox replaces the page, so unsaved edits are asked about first; the
+  // Settings window's only brings an Inbox window forward.
+  const leaving = useLeaveThen(leave, onInbox);
+  useEffect(() => {
+    if (requested === undefined) {
+      return undefined;
+    }
+    let current = true;
+    void (async () => {
+      const left = await mayLeave(leave);
+      if (current) {
+        setRequested(undefined);
+        if (left) {
+          setDestination(requested);
+        }
+      }
+    })();
+    return () => {
+      current = false;
+    };
+  }, [requested]);
   const navigate = (next: typeof destination) => {
     setRepair(undefined);
     trustedDevice.forget();
@@ -488,12 +526,14 @@ function SettingsPage({
   ));
   const name = identity.name ?? t('settings.productAccount');
   return (
-    <AccountPage onInbox={onInbox}>
+    <AccountPage
+      onInbox={request === undefined ? () => void leaving() : onInbox}>
       <SettingsWindow
         account={name}
         destination={destination}
         detail={trustedDevice.shown}
         onDestination={navigate}
+        leave={leave}
         list={blockedSendersList(destination, actions.settings, snapshot)}
         accessory={
           <>
@@ -505,10 +545,7 @@ function SettingsPage({
             ) : null}
             <View style={styles.grow} />
             {request === undefined
-              ? button(t('registration.openInbox'), () => {
-                  onInbox();
-                  return Promise.resolve();
-                })
+              ? button(t('registration.openInbox'), leaving)
               : null}
           </>
         }>

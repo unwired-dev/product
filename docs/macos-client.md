@@ -171,8 +171,13 @@ other message has a compact sender-and-date header above its body, with a separa
 between messages. The toolbar, Commands, Message Zoom and marking read still act on the opened
 message; the others draw at the stored Message zoom.
 Its body loads first, then the others by distance from it, and while bodies above it lay
-out, or a newer message arrives, the reader keeps in place whatever it shows. IMAP mail and a
-Thread of one show the single message.
+out, or a newer message arrives, the reader keeps in place whatever it shows. A Thread of one
+shows the single message. An IMAP message shows its Thread once this Mac saved another message
+of it in the connection's folders, Sent included, read from the saved mail without asking the
+server and again as the Inbox changes; one opened outside Spam and Trash leaves out the Thread's
+messages there, and one opened from Spam or Trash lists only that folder's
+([#3768](https://github.com/unwired-dev/product/issues/3768)). An IMAP message of no Thread, a
+Draft, or one whose saved mail cannot be read shows alone.
 A window's one composer overlays the reader as described in
 [composing](drafts.md#composing); opening a Draft keeps the selected message
 behind it, whose toolbar stays usable above the overlay, selecting another

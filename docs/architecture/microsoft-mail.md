@@ -274,8 +274,9 @@ changes, incomplete replies, refused grants and missing folder roles. Native hos
 real local storage and a controlled HTTP boundary through `GraphMailProvider`;
 packaged Microsoft-first registration uses synthetic providers. Neither proves
 live OAuth, real Graph shapes, physical lock enforcement or Mac
-native compatibility. Those remain explicit release qualification prerequisites
-on a personal Microsoft account; work/school tenants are not qualified live.
+native compatibility. The [certification status](../microsoft-mail.md#certification-status)
+records the live personal-account evidence and the checks the owner waived on
+8 December 2026; work/school tenants are not qualified live.
 
 Sending journeys parse the frozen reply, inline image, attachment and Bcc with an
 independent MIME parser, exercise safe refusals and retain unknown across relaunch
@@ -284,4 +285,4 @@ MIME size/segment rejection, text/plain transport and interrupted handoff. These
 controlled boundaries do not establish real Graph delivery, Outlook threading or
 Bcc handling, Message-ID preservation, or packaged iPhone/iPad/Mac send journeys.
 The [certification status](../microsoft-mail.md#certification-status) records the
-protected iPhone and iPad evidence accepted for #637 and the release checks in #855.
+protected iPhone and iPad evidence accepted for #637 and the live checks waived under #855.

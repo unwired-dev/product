@@ -47,19 +47,21 @@ journey=${2:-testIndependentWindowsCloseReopenAndQuit}
 # The performance journey relaunches the app for each of its many samples; the keyboard journey
 # runs accessibility audits; the Draft editor journey relaunches for each assistance round trip;
 # the Mail Profile journey moves a mailbox twice through Private Sync; the IMAP folder and sidebar
-# problem journeys connect a third mailbox and run accessibility audits; the Gmail pause journey
+# problem journeys connect a third mailbox and run accessibility audits; the IMAP Thread journey
+# connects one after registering; the Gmail pause journey
 # runs accessibility audits; the Edit Favorites journey
 # audits and relaunches; the German strings journey relaunches after signing in and opens four
 # screens; the composer recovery journey relaunches three
 # times and waits out each journal write; the typing response journey connects the performance
 # mailboxes first; the composer signature journey types two signatures and opens Settings four
-# times.
+# times; the template settings journey starts three templates and types one.
 allowance=120
 [[ "$journey" == testWarmCachePerformance ]] && allowance=1200
 [[ "$journey" == testTypingResponse ]] && allowance=600
 [[ "$journey" == testKeyboardAndAccessibility* ]] && allowance=600
 [[ "$journey" == testMailProfileIsolation ]] && allowance=600
 [[ "$journey" == testImapSpamAndTrashFolders* ]] && allowance=600
+[[ "$journey" == testImapThreadReader* ]] && allowance=600
 [[ "$journey" == testSidebarConnectionProblem* ]] && allowance=600
 [[ "$journey" == testEditFavorites* ]] && allowance=600
 [[ "$journey" == testGmailPaused* ]] && allowance=600
@@ -69,6 +71,7 @@ allowance=120
 [[ "$journey" == testComposerRecoveryAfterForceQuit ]] && allowance=300
 [[ "$journey" == testSlashCommandMenu* ]] && allowance=300
 [[ "$journey" == testComposerSignature* ]] && allowance=600
+[[ "$journey" == testTemplateSettings* ]] && allowance=600
 [[ "$journey" == testComposerOpening ]] && allowance=600
 [[ "$journey" == testLaunchAndFirstComposer ]] && allowance=600
 [[ "$journey" == testSelectionChangeLatency ]] && allowance=600

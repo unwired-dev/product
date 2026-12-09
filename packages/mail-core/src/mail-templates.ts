@@ -41,6 +41,15 @@ const variable =
   /\{(?<name>First Name|Full Name|Profile Email|Today[’']s Date)\}/gu;
 type TemplateValues = ReadonlyMap<string, string | undefined>;
 
+// The built-in variables in the order a template editor offers them.
+export const templateVariables = [
+  'First Name',
+  'Full Name',
+  'My Name',
+  'Profile Email',
+  'Today’s Date',
+] as const;
+
 // The values a Draft gives the built-in variables: its first To recipient's name, whose first word
 // is First Name ("Family, Given" gives the first word after the comma), its From address, and
 // today written in full in `locale`.
@@ -224,6 +233,10 @@ const isStored = Schema.is(StoredMailTemplateSchema);
 // Native code accepts a Private Sync record identifier of at most 200 characters.
 const publishable = (id: string) => id.length <= 200;
 const sameTemplate = Schema.toEquivalence(NullableTemplate);
+const sameBody = Schema.toEquivalence(SemanticDocumentSchema);
+// Whether two templates have the same name, subject and body.
+export const sameContent = (a: MailTemplate, b: MailTemplate) =>
+  a.name === b.name && a.subject === b.subject && sameBody(a.body, b.body);
 const sameDocument = Schema.toEquivalence(StoredDocumentSchema);
 
 // The signed-in Product Account's Mail Templates on this device: one document native code keeps
@@ -336,8 +349,9 @@ const pendingOf = ({ templates, synced }: Templates) => {
   });
 };
 
-// A random identifier for one write, as Draft assets are named.
-const writeId = () => {
+// A random identifier of 24 lowercase letters and digits, as Draft assets are named: for one
+// write, or a new template.
+export const randomId = () => {
   let id = '';
   while (id.length < 24) {
     id += Math.random().toString(36).slice(2);
@@ -555,7 +569,7 @@ export function createMailTemplates(
         base?.version ?? 0,
         ...sent.filter((item) => item.id === id).map((item) => item.version),
       ) + 1;
-    const write = writeId();
+    const write = randomId();
     const json = yield* Schema.encodeEffect(RecordJsonSchema)({
       template,
       write,
@@ -661,16 +675,30 @@ export function createMailTemplates(
       ),
     // Adds a template to `profile`, or replaces its template with the same id. Resolves whether
     // storage holds it; a template the model refuses, or whose id native code could not publish,
-    // is never stored.
+    // is never stored. With `expected`, it replaces only a stored template still holding that
+    // name, subject and body, so an edit never overwrites, or brings back, a newer version; with
+    // `null`, it stores the template only while none has its id.
     save: (
       profile: string,
       template: MailTemplate & Readonly<{ id: string }>,
+      expected?: MailTemplate | null,
     ) => {
       const stored = { ...template, profile };
       return isStored(stored) && publishable(stored.id)
-        ? changingThenPublishing((document) =>
-            withTemplates(document, withTemplate(document.templates, stored)),
-          )
+        ? changingThenPublishing((document) => {
+            const current = document.templates.find(
+              ({ id }) => id === stored.id,
+            );
+            return expected !== undefined &&
+              (expected === null
+                ? current !== undefined
+                : current === undefined || !sameContent(current, expected))
+              ? undefined
+              : withTemplates(
+                  document,
+                  withTemplate(document.templates, stored),
+                );
+          })
         : Promise.resolve(false);
     },
     // Removes `profile`'s template `id`. Resolves whether storage no longer holds it.
