@@ -1365,7 +1365,10 @@ applied", and the next tap removes it. It then opens **New Label…** and captur
 **Create “Spain” inside “Travel”** row, each named with the appearance for comparison with the
 approved frames, then closes it with **Cancel**. The name is typed on the software keyboard, whose
 own delete and letter keys then edit it, and the name, **Cancel** and **Apply** stay in reach above
-it ([#2891](https://github.com/unwired-dev/product/issues/2891)). Creating the label is covered by
+it ([#2891](https://github.com/unwired-dev/product/issues/2891)). On iPad the journey then rotates
+to landscape, opens **New Label…** again and repeats the typing and reach checks, captured with
+"in landscape" in their names, then returns to portrait
+([#3578](https://github.com/unwired-dev/product/issues/3578)). Creating the label is covered by
 Jest; the synthetic Gmail layer does not create labels.
 
 ## iPhone sheet swipes journey
