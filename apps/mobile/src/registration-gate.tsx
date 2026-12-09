@@ -99,6 +99,9 @@ import {
   useTrustedDeviceDetail,
 } from './trusted-devices.tsx';
 
+// Whether Settings covers the mail beneath it, which then takes no keys of its own.
+export const SettingsCoveredContext = createContext(false);
+
 // The connected Inbox opens Settings and asks a mailbox's provider for permission again through
 // this.
 export const AccountContext = createContext<
@@ -415,7 +418,11 @@ function SettingsCover({
             style={styles.page}>
             {/* react-native-screens 4.26 gives a split view its columns only when it mounts inside the
                 window, which this screen joins after its own first mount (#1111). */}
-            {mailShown ? children : null}
+            {mailShown ? (
+              <SettingsCoveredContext value={covered}>
+                {children}
+              </SettingsCoveredContext>
+            ) : null}
           </View>
         </ScreenStackItem>
         {covered ? (
@@ -438,7 +445,9 @@ function SettingsCover({
         accessibilityElementsHidden={covered}
         importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'}
         style={styles.page}>
-        {children}
+        <SettingsCoveredContext value={covered}>
+          {children}
+        </SettingsCoveredContext>
       </View>
       {covered ? (
         <View

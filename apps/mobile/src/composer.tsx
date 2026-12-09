@@ -1583,10 +1583,14 @@ export function Recipients({
   revealed,
   ref,
   block,
+  onFocus,
+  onBlur,
 }: {
   readonly draft: Draft;
   readonly getDraft: () => Draft;
   readonly field: RecipientField;
+  readonly onFocus?: (field: RecipientField) => void;
+  readonly onBlur?: (field: RecipientField) => void;
   // The field's entry, which Send focuses when it waits for this field.
   readonly ref?: Ref<TextInputInstance>;
   // The field with its reason, which a blocked Send scrolls into view.
@@ -1790,7 +1794,11 @@ export function Recipients({
               autoCorrect={false}
               submitBehavior="submit"
               inputMode="email"
+              onFocus={() => {
+                onFocus?.(field);
+              }}
               onBlur={() => {
+                onBlur?.(field);
                 setEntering(false);
                 add(entryOf(getDraft(), field), true);
               }}
@@ -5125,24 +5133,35 @@ function useFieldsBelowBody({
     readonly entry: string;
   }>();
   const visible = useRef(0);
+  // How far the editor is scrolled.
+  const offset = useRef(0);
   const toBlock = useRef<ViewInstance>(null);
   const ccBlock = useRef<ViewInstance>(null);
   const bccBlock = useRef<ViewInstance>(null);
-  // The field a blocked Send revealed, scrolled to again as its reason and the keyboard resize the
-  // editor, while the Draft is unchanged, the field keeps focus and the person has not scrolled.
+  // The field a blocked Send or its focus revealed, scrolled to again as its reason and the keyboard
+  // resize the editor, while the Draft is unchanged, the field keeps focus and the person has not
+  // scrolled.
   const pending = useRef<{
     readonly field: RecipientField;
     readonly draft: Draft;
+    readonly blocked: boolean;
   }>(undefined);
   const stopRevealing = useCallback(() => {
     pending.current = undefined;
   }, []);
   const inputs = { to: toRef, cc: ccRef, bcc: bccRef };
   const blocks = { to: toBlock, cc: ccBlock, bcc: bccBlock };
-  // Focus alone leaves a field that already has it where it is: scroll its entry to the top with
-  // one 44pt row above it, or further while its reason would end under the floating pill, as far
-  // as the content goes.
-  const reveal = (field: RecipientField) => {
+  // Focus alone leaves a field that already has it where it is: a blocked Send scrolls its entry to
+  // the top with one 44pt row above it, or further while its reason would end under the floating
+  // pill, as far as the content goes. Any other focus, which finds the keyboard already up once
+  // the body takes focus (#3748), scrolls only as far as it must to show the field's entry and then,
+  // as space allows, the rest of its block above the keyboard and the pill.
+  const reveal = () => {
+    const request = pending.current;
+    if (request === undefined) {
+      return;
+    }
+    const { field } = request;
     const input = inputs[field].current;
     const block = blocks[field].current;
     const content = scrollRef.current?.getInnerViewRef();
@@ -5156,14 +5175,15 @@ function useFieldsBelowBody({
     }
     input.measureLayout(content, (_x, entryTop) => {
       block.measureLayout(content, (...[, blockTop, , height]) => {
-        // A notice shown or a drag since then ended the reveal.
-        if (pending.current?.field !== field) {
+        // A notice shown, a drag, a blur or another reveal since then ended this one.
+        if (pending.current !== request) {
           return;
         }
         const shownEnd = visible.current - (pillShown ? pillReserve : 0);
+        const ended = blockTop + height - shownEnd;
         const y = Math.min(
           entryTop,
-          Math.max(entryTop - 44, blockTop + height - shownEnd),
+          Math.max(request.blocked ? entryTop - 44 : offset.current, ended),
         );
         scrollRef.current?.scrollTo({
           y: Math.max(0, Math.min(y, contentHeight.current - visible.current)),
@@ -5188,7 +5208,7 @@ function useFieldsBelowBody({
     if (pending.current?.draft !== shown) {
       pending.current = undefined;
     } else if (inputs[pending.current.field].current?.isFocused() === true) {
-      reveal(pending.current.field);
+      reveal();
     }
   };
   return {
@@ -5201,8 +5221,8 @@ function useFieldsBelowBody({
       waiting === undefined
         ? undefined
         : () => {
-            pending.current = { field: waiting, draft: shown };
-            reveal(waiting);
+            pending.current = { field: waiting, draft: shown, blocked: true };
+            reveal();
             inputs[waiting].current?.focus();
             setRevealed({ field: waiting, entry: entryOf(shown, waiting) });
           },
@@ -5219,6 +5239,24 @@ function useFieldsBelowBody({
       revealAgain();
     },
     stopRevealing,
+    // A blocked Send's own reveal keeps its place when it focuses the field.
+    handleFieldFocus: (field: RecipientField) => {
+      if (
+        phone &&
+        !(pending.current?.blocked === true && pending.current.field === field)
+      ) {
+        pending.current = { field, draft: shown, blocked: false };
+        reveal();
+      }
+    },
+    handleFieldBlur: (field: RecipientField) => {
+      if (pending.current?.field === field) {
+        pending.current = undefined;
+      }
+    },
+    measureScroll: (y: number) => {
+      offset.current = y;
+    },
     content: filled && {
       minHeight:
         visibleHeight + fieldsHeight + (pillShown ? pillReserve : spacing.s),
@@ -6709,7 +6747,10 @@ function Editor({
             onScrollBeginDrag={() => {
               below.stopRevealing();
             }}
-            onScroll={() => placeSuggestions.current?.()}
+            onScroll={({ nativeEvent }) => {
+              below.measureScroll(nativeEvent.contentOffset.y);
+              placeSuggestions.current?.();
+            }}
             scrollEventThrottle={16}
             contentContainerStyle={[
               styles.content,
@@ -6821,6 +6862,8 @@ function Editor({
               <TextInput
                 ref={bodyInput}
                 accessibilityLabel={t('drafts.body')}
+                // oxlint-disable-next-line jsx-a11y/no-autofocus -- The opened Draft is typed at once; the body comes first here (#3748).
+                autoFocus
                 editable={!sending}
                 accessibilityState={{ disabled: sending }}
                 multiline
@@ -7030,6 +7073,8 @@ function Editor({
                 ref={toRef}
                 block={blocks.to}
                 revealed={revealed('to')}
+                onFocus={below.handleFieldFocus}
+                onBlur={below.handleFieldBlur}
                 field="to"
                 required={blocked.blocked === 'recipients' && !docked}
                 onChange={change}
@@ -7057,6 +7102,8 @@ function Editor({
                     ref={ccRef}
                     block={blocks.cc}
                     revealed={revealed('cc')}
+                    onFocus={below.handleFieldFocus}
+                    onBlur={below.handleFieldBlur}
                     field="cc"
                     onChange={changeCopies}
                     onCaretMove={breakTyping}
@@ -7068,6 +7115,8 @@ function Editor({
                     ref={bccRef}
                     block={blocks.bcc}
                     revealed={revealed('bcc')}
+                    onFocus={below.handleFieldFocus}
+                    onBlur={below.handleFieldBlur}
                     field="bcc"
                     onChange={changeCopies}
                     onCaretMove={breakTyping}

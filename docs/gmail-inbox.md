@@ -807,7 +807,9 @@ a group of its own. In Light, the sheet and popover keep the system's glass; in 
 glass panel surface, as the Reply sheet does. On iPhone and iPad, **New Label…** after the label checkboxes
 ([#2441](https://github.com/unwired-dev/product/issues/2441)) opens **Labels**: a native sheet
 on iPhone, once the label checkboxes' sheet has closed, and on iPad the popover the checkboxes
-were in. It names the Gmail account, starts in a
+were in. On iPad the popover fits above the software keyboard: in landscape its list of matching labels
+gives up its height while the keyboard is up, so the name field, **Cancel** and **Apply** stay in reach ([#3578](https://github.com/unwired-dev/product/issues/3578)).
+It names the Gmail account, starts in a
 label name field and lists the account's labels, under **Matching labels** once a name is typed.
 A name no label has offers **Create “Acme” inside “Clients”** (a slash
 nests the label, as in Gmail) or **Create “Acme”**; that row, **Apply** or Return creates the

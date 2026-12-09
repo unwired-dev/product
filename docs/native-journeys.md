@@ -1395,7 +1395,10 @@ applied", and the next tap removes it. It then opens **New Label…** and captur
 **Create “Spain” inside “Travel”** row, each named with the appearance for comparison with the
 approved frames, then closes it with **Cancel**. The name is typed on the software keyboard, whose
 own delete and letter keys then edit it, and the name, **Cancel** and **Apply** stay in reach above
-it ([#2891](https://github.com/unwired-dev/product/issues/2891)). Creating the label is covered by
+it ([#2891](https://github.com/unwired-dev/product/issues/2891)). On iPad the journey then rotates
+to landscape, opens **New Label…** again and repeats the typing and reach checks, captured with
+"in landscape" in their names, then returns to portrait
+([#3578](https://github.com/unwired-dev/product/issues/3578)). Creating the label is covered by
 Jest; the synthetic Gmail layer does not create labels.
 
 ## iPhone sheet swipes journey
@@ -1531,6 +1534,22 @@ to add or remove it", and its toolbar's Archive stays dimmed. Tapping two rows s
 selected again, both pinned, the pane offers **Unpin**, which unpins them. The captures "iPad Inbox
 with Select", "iPad Bulk Selection", "iPad Bulk Undo" and "iPad Bulk Selection Unpin" are named with
 the appearance.
+
+`testIPadSearchAndAllInboxesKeys` runs on iPad on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testIPadSearchAndAllInboxesKeys`
+([#3765](https://github.com/unwired-dev/product/issues/3765)); iPhone skips it. In landscape it
+connects the synthetic Gmail mailbox and shows Sent from the sidebar. Command-1, with no field
+focused, selects **All Inboxes** again. From Sent once more, Command-F focuses the search field,
+and Command-1 with that field focused selects All Inboxes. The captures "iPad All Inboxes
+(Command-1)" and "iPad Search (Command-F)" are named with the appearance.
+
+`testIPhoneSearchAndAllInboxesKeys` runs on iPhone the same way, with
+`UNWIRED_JOURNEY=testIPhoneSearchAndAllInboxesKeys`; iPad skips it. Both keys leave the New
+Message sheet open. From a message's reader,
+which covers the Inbox, Command-1 does nothing while the Command Palette is open over it and,
+once the palette is cancelled, returns to the Inbox; from the reader again Command-F returns to it
+with the toolbar's search field focused. The captures "iPhone All Inboxes (Command-1)" and
+"iPhone Search (Command-F)" are named with the appearance.
 
 `testMailLink` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testMailLink` ([#3493](https://github.com/unwired-dev/product/issues/3493)).
@@ -1695,6 +1714,18 @@ being typed in view. **Expand** takes the same Draft over the whole window, and 
 then asks, and **Delete Draft** closes it. The captures "Composer card above the keyboard",
 "Composer card body above the keyboard", "Expanded composer keeps the Draft" and "Collapsed card
 keeps the Draft" are named with the appearance.
+
+## iPhone and iPad composer opening focus journey
+
+`testComposerOpeningFocus` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testComposerOpeningFocus` on iPhone and iPad
+([#3748](https://github.com/unwired-dev/product/issues/3748)). It connects the synthetic Gmail
+mailbox and opens New Message, whose `Message body` takes keyboard focus with the keyboard up, and
+closes the empty Draft. It then opens a message and starts a reply, from iPhone's Reply sheet:
+the reply's body takes focus too, and hardware key presses type into it with no tap. **Save
+Draft** closes it, and the reopened saved Draft keeps its text and takes focus in its body again.
+The captures "New Message with its body focused" and "Reply with its body focused" are named with
+the appearance.
 
 ## iPhone and iPad composer Command-Return journey
 
@@ -1921,8 +1952,8 @@ These steps still use touch on iPhone and iPad:
 - Opening the palette, by the header swipe or the iPad command input. iOS
   offers no Command-K without native key commands.
 - Opening a row.
-- Placing the caret in the reply. Reply focuses no field, and Tab does not
-  reach one from there, and placing it again in the reopened Draft.
+- Returning the caret to the reply's body after Tab moves it to To, and
+  placing it after the link in the reopened Draft for Edit Link.
 - The Format panel and format bar controls, including Add Link, Edit Link,
   Undo and Redo, and dismissing the Link Editor.
 

@@ -199,6 +199,14 @@ interface InboxProps {
 
 const allInboxes: MailboxView = {};
 const keepView = () => undefined;
+// The open composer, or else the open reader, which the Inbox heading leaves for Search Mail.
+const detailOf = (
+  selected: object | undefined,
+  composing: string | undefined,
+) =>
+  composing === undefined
+    ? selected && ('reader' as const)
+    : ('composer' as const);
 // While the list is scrolled, synchronization keeps its topmost visible row in place; at the top,
 // new mail, Drafts and the Outbox appear above what was shown.
 const keepTopRow = { minIndexForVisible: 0 };
@@ -1592,7 +1600,7 @@ export function Inbox({
         <View style={styles.fill}>
           <InboxHeading
             account={account}
-            detail={selected !== undefined || composing !== undefined}
+            detail={detailOf(selected, composing)}
             onClose={onClose}
             bar={bar}
             searching={searching}
