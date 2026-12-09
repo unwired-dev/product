@@ -1824,7 +1824,10 @@ under it, so its Composer audit permits that finding. In the reader, Command-K w
 returns to the commands, and **Cancel** closes the palette
 ([#3149](https://github.com/unwired-dev/product/issues/3149)); on iPad that is the
 **esc** key cap, a system button too ([#3198](https://github.com/unwired-dev/product/issues/3198)).
-Reopened with Command-K, Move to… again, then Command-period returns to the commands
+Reopened with Command-K, `file` lists Archive first and Move to… second;
+Down Arrow highlights Move to…, which Return opens
+([#3755](https://github.com/unwired-dev/product/issues/3755)), and the journey keeps a screenshot
+of that highlight. Command-period then returns to the commands
 and a second Command-period closes the palette
 ([#3726](https://github.com/unwired-dev/product/issues/3726)).
 The command rows are system buttons as well
