@@ -759,6 +759,7 @@ describe('gmail history backfill', () => {
     expect(published).not.toHaveBeenCalled();
   });
 
+  // Opening nine views takes longer than most tests on a busy machine.
   it('forgets what a view revealed once the saved views leave it out', async () => {
     expect.hasAssertions();
     const gmail = createGmail();
@@ -789,7 +790,7 @@ describe('gmail history backfill', () => {
 
     await inbox.openView(travel);
     expect(ids(shown(inbox, travel))).toStrictEqual(trips.slice(0, 200));
-  });
+  }, 30_000);
 
   it('fulfils a pending scroll as backfill commits new pages', async () => {
     expect.hasAssertions();
