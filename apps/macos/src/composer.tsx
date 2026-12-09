@@ -45,6 +45,7 @@ import type {
 } from '@private-email/mail-core/translation';
 import type { ComponentProps, ReactNode, Ref, RefObject } from 'react';
 import type {
+  AccessibilityActionEvent,
   KeyEvent,
   StyleProp,
   TextInputMacOSProps,
@@ -870,6 +871,21 @@ const toSignature = (
     ? []
     : [{ key: 'Tab', ...plainKey }];
 
+// A row's menu of `actions`, each item keyed `key\nid`. VoiceOver reaches the actions as the
+// row's own, each named by its title, which the Mac reads as the action's name.
+const rowMenu = (
+  actions: readonly Readonly<{ key: string; title: string; run: () => void }>[],
+  id: string,
+) => ({
+  sections: actions.map(({ key, title, run }) => ({
+    items: [{ key: `${key}\n${id}`, title, symbol: '', run }],
+  })),
+  accessibilityActions: actions.map(({ title }) => ({ name: title })),
+  onAccessibilityAction: ({ nativeEvent }: AccessibilityActionEvent) => {
+    actions.find(({ title }) => title === nativeEvent.actionName)?.run();
+  },
+});
+
 // A hideable Recipient Suggestion's actions: Don't Suggest This Address, which `onHide` answers,
 // and Copy Address; none for another, or without `onHide`.
 const suggestionActions = (
@@ -965,38 +981,24 @@ function SuggestionMenu({
                       name: recipient.name,
                       address: recipient.address,
                     });
-              const actions = suggestionActions(
-                // Only a suggestion from recent mail can be hidden; Contacts and people on the
-                // Draft cannot.
-                section === 'recent' && role === undefined,
-                recipient,
-                { onHide, t },
+              const menu = rowMenu(
+                suggestionActions(
+                  // Only a suggestion from recent mail can be hidden; Contacts and people on the
+                  // Draft cannot.
+                  section === 'recent' && role === undefined,
+                  recipient,
+                  { onHide, t },
+                ),
+                recipient.address,
               );
               // A row with no actions offers no menu.
               return (
                 <ContextMenu
                   key={recipient.address}
-                  sections={actions.map(({ key, title, run }) => ({
-                    items: [
-                      {
-                        key: `${key}\n${recipient.address}`,
-                        title,
-                        symbol: '',
-                        run,
-                      },
-                    ],
-                  }))}>
+                  sections={menu.sections}>
                   <Pressable
-                    // VoiceOver reaches the menu's actions as the row's own, each named by its
-                    // title, which the Mac reads as the action's name.
-                    accessibilityActions={actions.map(({ title }) => ({
-                      name: title,
-                    }))}
-                    onAccessibilityAction={({ nativeEvent }) => {
-                      actions
-                        .find(({ title }) => title === nativeEvent.actionName)
-                        ?.run();
-                    }}
+                    accessibilityActions={menu.accessibilityActions}
+                    onAccessibilityAction={menu.onAccessibilityAction}
                     accessibilityLabel={
                       role === undefined
                         ? label
@@ -1318,7 +1320,11 @@ export function Recipients({
       cancel: t('common.cancel'),
       action: t('drafts.removeDomain.action', { count }),
       destructive: false,
-      symbol: { name: 'tag', color: colors.textSecondary },
+      symbol: {
+        name: 'tag',
+        color: colors.textSecondary,
+        tile: colors.fillQuiet,
+      },
     });
     if (removing) {
       const current = getDraft();
@@ -1340,7 +1346,7 @@ export function Recipients({
     return editable
       ? [
           {
-            key: `removeDomain\n${address}`,
+            key: 'removeDomain',
             title: t('drafts.removeDomain.menu', { domain }),
             run: () => {
               void removeDomain(domain);
@@ -1368,23 +1374,14 @@ export function Recipients({
         </Text>
         <View style={styles.entries}>
           {draft[field].map((recipient) => {
-            const actions = tokenActions(recipient);
+            const menu = rowMenu(tokenActions(recipient), recipient.address);
             return (
               <ContextMenu
                 key={recipient.address}
-                sections={actions.map(({ key, title, run }) => ({
-                  items: [{ key, title, symbol: '', run }],
-                }))}>
+                sections={menu.sections}>
                 <Pressable
-                  // VoiceOver reaches the menu's actions as the token's own.
-                  accessibilityActions={actions.map(({ title }) => ({
-                    name: title,
-                  }))}
-                  onAccessibilityAction={({ nativeEvent }) => {
-                    actions
-                      .find(({ title }) => title === nativeEvent.actionName)
-                      ?.run();
-                  }}
+                  accessibilityActions={menu.accessibilityActions}
+                  onAccessibilityAction={menu.onAccessibilityAction}
                   accessibilityHint={t('drafts.removeRecipient')}
                   accessibilityLabel={t('drafts.recipientLabel', {
                     field: name,

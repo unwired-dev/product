@@ -357,12 +357,14 @@ export const recipientDomain = (address: string) =>
 
 // The Draft's recipients at `domain`, compared without case, each with its field, in To, Cc and
 // Bcc order.
-export const domainRecipients = (draft: Draft, domain: string) =>
-  (['to', 'cc', 'bcc'] as const).flatMap((field) =>
+export const domainRecipients = (draft: Draft, domain: string) => {
+  const lowercase = domain.toLowerCase();
+  return (['to', 'cc', 'bcc'] as const).flatMap((field) =>
     draft[field]
-      .filter(({ address }) => recipientDomain(address) === domain)
+      .filter(({ address }) => recipientDomain(address) === lowercase)
       .map((recipient) => ({ field, recipient })),
   );
+};
 
 // The Draft without `removed` recipients, compared without case, in any field.
 export const withoutRecipients = (

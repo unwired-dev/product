@@ -1812,6 +1812,10 @@ final class WindowTests: XCTestCase {
     item.click()
     let sheet = window.sheets.firstMatch
     XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+    XCTAssertEqual(
+      sheet.textViews.firstMatch.value as? String,
+      "anna@kestrel.studio · Cc\nmilan@kestrel.studio · Cc"
+    )
     attach(window.screenshot(), "Remove domain recipients review")
     sheet.buttons["Remove 2"].click()
     for token in tokens {

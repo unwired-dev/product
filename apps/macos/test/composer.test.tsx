@@ -1006,7 +1006,11 @@ describe('composing Drafts', () => {
         'anna@kestrel.studio · To\nmilan@Kestrel.Studio · Cc\nops@kestrel.studio · Bcc',
       buttons: ['Remove 3', 'Cancel'],
       cancel: 1,
-      symbol: { name: 'tag', color: expect.anything() },
+      symbol: {
+        name: 'tag',
+        color: expect.anything(),
+        tile: expect.anything(),
+      },
     });
     await act(async () => {
       chooseSheetButton('Cancel');
@@ -1027,6 +1031,52 @@ describe('composing Drafts', () => {
     await press('Undo');
     for (const name of kestrel) {
       expect(shown(name)).toBeOnTheScreen();
+    }
+  });
+
+  it('keeps a Reply All’s Cc and Bcc shown when a To token’s domain removal empties them', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const gmail = createSyntheticGmail({ messages: 0 });
+    const message = gmail.deliver({
+      subject: 'Plans',
+      content: { text: 'Shall we meet on Friday?' },
+      headers: { To: 'alex@example.invalid', Cc: 'carol@example.invalid' },
+    });
+    await render(
+      <ReaderApp
+        drafts={createDrafts(storage.native, registration)}
+        gmail={gmail}
+        message={message}
+        registration={registration}
+      />,
+    );
+    // Reply All fills Cc without showing Cc and Bcc for the Draft.
+    await press('Reply All');
+    const tokens = [
+      'To: Maya Chen <maya@example.invalid>',
+      'Cc: carol@example.invalid',
+    ];
+    const [maya] = await Promise.all(
+      tokens.map(async (name) => screen.findByRole('button', { name })),
+    );
+    await act(async () => {
+      assetMenuOf(maya!).onSelect({
+        nativeEvent: { id: 'removeDomain\nmaya@example.invalid' },
+      });
+    });
+    await act(async () => {
+      chooseSheetButton('Remove 2');
+    });
+    for (const name of tokens) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+    expect(screen.getByLabelText('Cc')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Bcc')).toBeOnTheScreen();
+    await press('Undo');
+    for (const name of tokens) {
+      expect(screen.getByRole('button', { name })).toBeOnTheScreen();
     }
   });
 
