@@ -6534,6 +6534,13 @@ final class InboxTests: XCTestCase {
     let row = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
     XCTAssertTrue(row.waitForExistence(timeout: 30))
     let phone = UIDevice.current.userInterfaceIdiom == .phone
+    if !phone {
+      // The iPad Compose Editing frames are Landscape.
+      XCUIDevice.shared.orientation = .landscapeLeft
+      waitUntil { app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height }
+    }
+    // The app's own screenshot draws a Landscape iPad sideways.
+    let screen: any XCUIScreenshotProviding = phone ? app : XCUIScreen.main
     let composer = app.otherElements["composer-overlay"]
     // iPhone's sheet does not list the body under the overlay.
     let body = app.textViews
@@ -6543,7 +6550,7 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(body.waitForExistence(timeout: 15))
     waitForFocus(body)
     XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
-    attachScreen("New Message with its body focused", of: app, to: self)
+    attachScreen("New Message with its body focused", of: screen, to: self)
     // The empty Draft closes without asking.
     app.buttons["Close"].tap()
     XCTAssertTrue(composer.waitForNonExistence(timeout: 10))
@@ -6558,7 +6565,7 @@ final class InboxTests: XCTestCase {
     }
     XCTAssertTrue(body.waitForExistence(timeout: 15))
     waitForFocus(body)
-    attachScreen("Reply with its body focused", of: app, to: self)
+    attachScreen("Reply with its body focused", of: screen, to: self)
     // Hardware keys type into the reply; a key the field drops while it re-renders is pressed once
     // more (#1510). Digits, since the body capitalizes its first letter.
     for typed in ["1", "12"] {
@@ -6588,6 +6595,7 @@ final class InboxTests: XCTestCase {
     waitForFocus(body)
     app.buttons["Close"].tap()
     XCTAssertTrue(composer.waitForNonExistence(timeout: 10))
+    if !phone { XCUIDevice.shared.orientation = .portrait }
   }
 
   // #2885: the expanded iPad composer keeps its body and fields laid out while the software
