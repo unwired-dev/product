@@ -725,7 +725,6 @@ const answerBodies = (
   };
 };
 
-// With the compact Reply picker open, its choice shares the toolbar button's name and renders last.
 // The system context menu around a row, opened by touch and hold; null for a row without one.
 const menuOf = (row: ReturnType<typeof screen.getByRole>) => {
   const opens = (node: NonNullable<typeof row.parent>) =>
@@ -750,6 +749,7 @@ const chooseInMenu = async (
   });
   await fireEvent.press(within(menu).getByRole('button', { name }));
 };
+// With the compact Reply picker open, its choice shares the toolbar button's name and renders last.
 const pressLast = async (name: string) => {
   const button = screen.getAllByRole('button', { name }).at(-1);
   if (button === undefined) {

@@ -1510,6 +1510,7 @@ function SuggestionMenu({
   );
 }
 
+// fallow-ignore-start code-duplication -- The Mac composer keeps its own copy: the apps share no UI package.
 // Each Mail Profile's compose preferences, which tests replace.
 export const ComposePreferencesContext = createContext(composePreferences);
 
@@ -1565,6 +1566,7 @@ function correspondentsFor(
     ),
   };
 }
+// fallow-ignore-end code-duplication
 
 export function Recipients({
   draft,
@@ -1610,6 +1612,7 @@ export function Recipients({
   const caret = useRef<number | undefined>(undefined);
   // Recipient Suggestions show while the field is being typed in.
   const [entering, setEntering] = useState(false);
+  // fallow-ignore-start code-duplication -- The Mac composer keeps its own copy: the apps share no UI package.
   const account = use(AccountContext);
   const held = useAllMailboxes();
   const suggesting = entering && editable;
@@ -1617,6 +1620,7 @@ export function Recipients({
   const { hidden, hide } = useHiddenSuggestions(draft, suggesting);
   const name = t(`drafts.fields.${field}`);
   // Recent correspondents of the Draft's Mail Profile, then Apple Contacts not already suggested.
+  // fallow-ignore-end code-duplication
   const suggestions = useMemo(() => {
     if (!entering || !editable) {
       return { recent: [], contacts: [] };
@@ -4175,6 +4179,7 @@ export function useBodyRecipients(
     chosenNow.current = undefined;
     setChosen(undefined);
   }, []);
+  // fallow-ignore-start code-duplication -- The Mac composer keeps its own copy: the apps share no UI package.
   const close = useCallback(() => {
     arm(undefined);
   }, [arm]);
@@ -4201,6 +4206,7 @@ export function useBodyRecipients(
         : undefined,
     [open, draft, query, connections, held, unsuggested, contacts.addresses],
   );
+  // fallow-ignore-end code-duplication
   const suggestions =
     sections === undefined ? [] : [...sections.recent, ...sections.contacts];
   const active =
