@@ -117,14 +117,14 @@ export function createHistoryReveals<E>({
     }
     const oldest = cached.at(-1)?.receivedAt;
     const frontier = frontierOf(entry, history, oldest);
-    // Search shows every stored message the view holds: one dated among the cached rows that its
-    // next synchronization has yet to list, and a saved change older than the mail read so far. A
-    // scroll only extends the list below the cached rows, in date order.
-    const unlimited = entry.target === Infinity;
     const within = (message: GmailMessage) =>
-      unlimited || frontier === undefined || message.receivedAt >= frontier;
+      frontier === undefined || message.receivedAt >= frontier;
+    // Search shows every stored message the view holds, even one dated among the cached rows that
+    // its next synchronization has yet to list; a scroll only extends the list below them.
     const below = (message: GmailMessage) =>
-      unlimited || oldest === undefined || message.receivedAt <= oldest;
+      entry.target === Infinity ||
+      oldest === undefined ||
+      message.receivedAt <= oldest;
     // Mail arriving while a pass lists can move a message onto the next page as well.
     const ids = new Set(cached.map(({ id }) => id));
     // A later change can admit a message this view skipped when its segment was read, but only

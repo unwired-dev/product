@@ -900,40 +900,6 @@ describe('gmail history backfill', () => {
     }
   });
 
-  it('searches mail restored below the history read so far while the backfill pauses', async () => {
-    expect.hasAssertions();
-    const gmail = createGmail();
-    const everything = mailbox(gmail, 400, 100);
-    const oldest = at(everything, -1);
-    gmail.failPage('200', { code: 'unavailable' });
-    const inbox = createInbox(gmail.native);
-    await inbox.load();
-    await vi.waitFor(
-      () => {
-        expect(ready(inbox.getSnapshot()).history).toMatchObject({
-          paused: true,
-        });
-      },
-      { timeout: 30_000, interval: 1 },
-    );
-    gmail.setLabel(oldest, 'INBOX', true);
-    // The synchronization saves the restored message; the backfill it restarts pauses again.
-    gmail.failPage('200', { code: 'unavailable' });
-    await inbox.load();
-    await vi.waitFor(
-      () => {
-        expect(ready(inbox.getSnapshot()).history).toMatchObject({
-          paused: true,
-        });
-      },
-      { timeout: 30_000, interval: 1 },
-    );
-
-    await inbox.showOlder('INBOX', Infinity);
-
-    expect(ids(shown(inbox, 'INBOX'))).toContain(oldest);
-  });
-
   it('leaves mail archived after its history was stored out of a search', async () => {
     expect.hasAssertions();
     const gmail = createGmail();
