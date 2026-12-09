@@ -2,6 +2,7 @@ import {
   composeCommand,
   draftCommands,
   expectedCommands,
+  organizeCommands,
   responseCommands,
 } from '@private-email/mail-core/commands';
 import { fireEvent, render, within } from '@testing-library/react-native';
@@ -32,6 +33,14 @@ describe('the Mac Command Palette’s shortcuts (#3754)', () => {
             ...expectedCommands(t, { disabled: 'Select a Thread' }).filter(
               ({ id }) => id === 'archive',
             ),
+            ...organizeCommands(t, {
+              target,
+              actions: [],
+              act: () => undefined,
+              destinations: [
+                { id: 'work', title: 'Work', run: () => undefined },
+              ],
+            }),
             composeCommand(t, () => undefined),
           ]}
         />
@@ -51,6 +60,8 @@ describe('the Mac Command Palette’s shortcuts (#3754)', () => {
     expect(row('Send').props.accessibilityHint).toBe('Command Return');
     expect(within(row('New Message')).getByText('⌘N')).toBeVisible();
     expect(row('New Message').props.accessibilityHint).toBe('Command N');
+    // Move to… chooses its folder first, so its shortcut sits before the chevron.
+    expect(within(row('Move to…')).getByText('V')).toBeVisible();
     // Archive cannot run, so its row gives the reason and no shortcut.
     const archive = row('Archive. Select a Thread');
     expect(within(archive).queryByText('E')).toBeNull();
