@@ -11,15 +11,15 @@ The owner accepted the existing personal Outlook.com evidence for public release
 checks that need a real Outlook.com account, including the Mac mail loop,
 authorization recovery and uncertain delivery. The unrun scenarios stay qualification
 limitations, listed in the [certification status](../microsoft-mail.md#certification-status);
-deterministic, mocked-provider and native checks continue. This narrows the
-2026-11-30 acceptance below.
+deterministic, mocked-provider and native checks continue. This supersedes the
+2026-11-30 live-evidence requirement below for personal Outlook.com.
 
 ## Personal Outlook.com certification acceptance, 2026-11-30
 
 The owner accepted the recorded personal Outlook.com evidence as completing
 [#637](https://github.com/unwired-dev/product/issues/637). The
 [certification status](../microsoft-mail.md#certification-status) lists the covered
-scenarios and the remaining checks. Public release still requires live evidence for
+scenarios and the remaining checks. Public release then required live evidence for
 those checks in [#855](https://github.com/unwired-dev/product/issues/855), including
 the Mac mail loop, authorization recovery and uncertain delivery.
 
