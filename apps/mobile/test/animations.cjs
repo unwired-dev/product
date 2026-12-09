@@ -218,6 +218,42 @@ jest.mock('@expo/ui/swift-ui', () => {
       label === undefined ? children : React.createElement(Text, null, label),
     );
   }
+  // A context menu shows its items once its trigger is long-pressed, and closes when one is chosen.
+  function ContextMenu({ children }) {
+    const [open, setOpen] = React.useState(false);
+    const parts = React.Children.toArray(children);
+    const items = parts.find((child) => child.type === ContextMenu.Items);
+    return React.createElement(
+      View,
+      {
+        accessibilityActions: [{ name: 'longpress' }],
+        onAccessibilityAction: ({ nativeEvent }) => {
+          if (nativeEvent.actionName === 'longpress') {
+            setOpen(true);
+          }
+        },
+      },
+      parts.find((child) => child.type === ContextMenu.Trigger),
+      open
+        ? React.Children.map(items?.props.children, (item) =>
+            item?.props.onPress === undefined
+              ? item
+              : React.cloneElement(item, {
+                  onPress: () => {
+                    setOpen(false);
+                    item.props.onPress();
+                  },
+                }),
+          )
+        : null,
+    );
+  }
+  ContextMenu.Trigger = function Trigger({ children }) {
+    return React.createElement(React.Fragment, null, children);
+  };
+  ContextMenu.Items = function Items({ children }) {
+    return React.createElement(React.Fragment, null, children);
+  };
   // A menu picker lists its options as radios; each option's tag modifier is its value.
   function Picker({
     label,
@@ -322,6 +358,7 @@ jest.mock('@expo/ui/swift-ui', () => {
     Alert,
     BottomSheet,
     Button,
+    ContextMenu,
     DatePicker,
     Divider: () => null,
     Form: Passthrough,

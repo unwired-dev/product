@@ -633,6 +633,8 @@ const NativeArrowKeys = requireNativeComponent<
     readonly onResponse: (
       event: NativeSyntheticEvent<{ kind: ResponseKey }>,
     ) => void;
+    readonly send: boolean;
+    readonly onSend?: (() => void) | undefined;
   }
 >('UnwiredArrowKeys');
 
@@ -648,6 +650,7 @@ type ResponseKey = 'reply' | 'replyAll' | 'forward';
 // While `onMessage` is given, J and K from anywhere in the window with no field focused and nothing
 // presented over it, as `next` for J. While `onResponse` is given, R, Shift-R and F the same way, as
 // `reply`, `replyAll` and `forward`.
+// While `onSend` is given, Command-Return from anywhere inside.
 export function ArrowKeys({
   enabled = false,
   onArrow,
@@ -662,6 +665,7 @@ export function ArrowKeys({
   onPalette,
   onMessage,
   onResponse,
+  onSend,
   contentStyle,
   children,
   ...props
@@ -676,6 +680,7 @@ export function ArrowKeys({
   readonly onPalette?: () => void;
   readonly onMessage?: ((next: boolean) => void) | undefined;
   readonly onResponse?: ((kind: ResponseKey) => void) | undefined;
+  readonly onSend?: () => void;
   readonly contentStyle?: ViewProps['style'];
   // Both Tab and Shift-Tab, or only one of them.
   readonly tabs?: boolean | 'forward' | 'back';
@@ -707,6 +712,8 @@ export function ArrowKeys({
       onResponse={({ nativeEvent }) => {
         onResponse?.(nativeEvent.kind);
       }}
+      send={onSend !== undefined}
+      onSend={onSend}
       onUndo={({ nativeEvent }) => {
         onUndo?.(nativeEvent.redo);
       }}

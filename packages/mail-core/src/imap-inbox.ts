@@ -147,7 +147,12 @@ import {
 import { savedBodyTexts } from './saved-body-search.ts';
 import { answerFromSaved } from './saved-mail.ts';
 import { latestSentTo, savedImapSent } from './sent-history.ts';
-import { savedImapThreads, threadMail } from './thread-mail.ts';
+import {
+  including,
+  savedImapThread,
+  savedImapThreads,
+  threadMail,
+} from './thread-mail.ts';
 
 export { applyFolderRead, inboxFolder } from './imap-model.ts';
 export type {
@@ -1197,7 +1202,8 @@ export function createImapInbox(
   // ponytail: grows with the moves confirmed while the Inbox is open.
   const gone = new Set<string>();
   // Searches under way, and each flag change the server confirmed meanwhile, by message, with
-  // when it was confirmed; a search that began before applies the later ones to its answer.
+  // when it was confirmed; a search applies those confirmed after it asked for a folder's
+  // envelopes to that folder's answer.
   let searches = 0;
   let confirmations = 0;
   const confirmed = new Map<
@@ -3828,6 +3834,8 @@ export function createImapInbox(
           decodeSearch(reply).pipe(Effect.mapError(malformed)),
         ),
       );
+      // A flag change confirmed before the envelopes are asked for is in them already.
+      const since = confirmations;
       const { messages } =
         uids.length === 0
           ? { messages: [] }
@@ -3843,6 +3851,7 @@ export function createImapInbox(
         uidValidity,
         messages,
         more: total > uids.length,
+        since,
       };
     }).pipe(
       Effect.asSome,
@@ -3862,7 +3871,6 @@ export function createImapInbox(
           return { kind: 'unavailable', reason: 'failed' } as const;
         }
         searches += 1;
-        const since = confirmations;
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             searches -= 1;
@@ -3892,20 +3900,18 @@ export function createImapInbox(
         const messages = newestFirst(
           searched
             .filter(({ folder }) => eligible.has(folder))
-            .flatMap(({ folder, uidValidity, messages: matches }) =>
-              addressed(folder, matches).map((match) =>
-                listedMessage(folder, uidValidity, match),
-              ),
+            .flatMap(({ folder, uidValidity, messages: matches, since }) =>
+              addressed(folder, matches).map((match) => {
+                const message = listedMessage(folder, uidValidity, match);
+                return (confirmed.get(message.id) ?? [])
+                  .filter(({ at }) => at > since)
+                  .reduce(
+                    (shown, { action }) => withFlag(shown, action),
+                    message,
+                  );
+              }),
             )
-            .filter(({ id }) => !gone.has(id))
-            .map((message) =>
-              (confirmed.get(message.id) ?? [])
-                .filter(({ at }) => at > since)
-                .reduce(
-                  (shown, { action }) => withFlag(shown, action),
-                  message,
-                ),
-            ),
+            .filter(({ id }) => !gone.has(id)),
         );
         for (const message of messages) {
           found.set(message.id, message);
@@ -4308,6 +4314,50 @@ export function createImapInbox(
           'The latest Sent message',
         ),
       ),
+    // The saved messages of the Thread the held message `id` names, the message among them, newest
+    // first, in this connection's folders on the side it was opened from (`savedImapThread`),
+    // without asking the server; undefined when the message is not held here, names no Thread or is
+    // a Draft, or the Inbox has no saved mail, or closed or changed meanwhile. Each opens, as
+    // `savedThreadMail` holds them.
+    savedThread: (id: string): Promise<ThreadMail<ImapMessage> | undefined> => {
+      const shown = messageOf(id);
+      const thread = shown?.thread;
+      const folders = roleFolders(document?.folders ?? []);
+      const named = (role: string) =>
+        folders
+          .filter(({ roles }) => roles.some((each) => each === role))
+          .map(({ name }) => name);
+      if (
+        shown === undefined ||
+        thread === undefined ||
+        shown.draft === true ||
+        named('drafts').includes(shown.folder)
+      ) {
+        return Promise.resolve(undefined);
+      }
+      const spamAndTrash = new Set([...named('junk'), ...named('trash')]);
+      return runLogged(
+        fromSaved(
+          (stored) =>
+            savedImapThread(
+              stored,
+              { folder: shown.folder, thread },
+              spamAndTrash,
+            ),
+          threadMail,
+          'Thread mail',
+        ).pipe(
+          Effect.map((answer) =>
+            answer?.kind === 'read'
+              ? {
+                  ...answer,
+                  messages: holdSaved(including(answer.messages, shown)),
+                }
+              : answer,
+          ),
+        ),
+      );
+    },
     // Every saved message of these Threads in every folder, without asking the server; undefined
     // when the Inbox has no saved mail, or closed or changed meanwhile. The messages no folder
     // shows are held for the reader, as search results are, so each one opens.

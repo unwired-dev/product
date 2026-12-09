@@ -171,8 +171,13 @@ other message has a compact sender-and-date header above its body, with a separa
 between messages. The toolbar, Commands, Message Zoom and marking read still act on the opened
 message; the others draw at the stored Message zoom.
 Its body loads first, then the others by distance from it, and while bodies above it lay
-out, or a newer message arrives, the reader keeps in place whatever it shows. IMAP mail and a
-Thread of one show the single message.
+out, or a newer message arrives, the reader keeps in place whatever it shows. A Thread of one
+shows the single message. An IMAP message shows its Thread once this Mac saved another message
+of it in the connection's folders, Sent included, read from the saved mail without asking the
+server and again as the Inbox changes; one opened outside Spam and Trash leaves out the Thread's
+messages there, and one opened from Spam or Trash lists only that folder's
+([#3768](https://github.com/unwired-dev/product/issues/3768)). An IMAP message of no Thread, a
+Draft, or one whose saved mail cannot be read shows alone.
 A window's one composer overlays the reader as described in
 [composing](drafts.md#composing); opening a Draft keeps the selected message
 behind it, whose toolbar stays usable above the overlay, selecting another
@@ -330,11 +335,19 @@ nothing while the reader offers no Move to…
 is hidden, as the approved menu frames draw none. It is unavailable outside Inbox
 windows, while a sheet is open and while a text field, text view or web view has
 focus, so the key still types there.
+Down and Up in the Inbox search field, without a modifier, open the next and previous
+message row exactly as J and K do, across the saved and server results the search
+lists, and the field keeps focus and its text; Shift, Option, Command and Control
+arrows still move the caret
+([#3745](https://github.com/unwired-dev/product/issues/3745)).
 Help › Keyboard Shortcuts opens the approved Keyboard Shortcuts sheet on the key
 Inbox window, as an AppKit sheet that Done or Escape ends; it is offered only in
 an Inbox window with no open sheet. It lists only shortcuts that work: the
-frames' Open Thread (Return), Snooze (S) and Writing Tools (/) rows wait for
-their behavior ([#3694](https://github.com/unwired-dev/product/issues/3694)).
+frames' Open Thread (Return) and Snooze (S) rows wait for their behavior
+([#3694](https://github.com/unwired-dev/product/issues/3694)). Its Writing Tools
+(/) row is the composer's Slash Command Menu: `/` typed first in a body block
+outside code opens it, and it lists the Writing tools that apply while Mail
+Assistance is on ([#3750](https://github.com/unwired-dev/product/issues/3750)).
 Format › Increase Indent (Command-]) and Decrease Indent (Command-[) nest the
 focused composer body's or Draft editor page's selected list items, as its
 Indent and Outdent buttons do; each is available only while those buttons are.
@@ -397,10 +410,12 @@ Return and Escape, VoiceOver and the return of focus to the window.
 
 The [keyboard and accessibility journey](native-journeys.md#mac-keyboard-and-accessibility-journey)
 covers what the keyboard reaches today: Command Palette commands, Search Mail,
-editing, window commands and Settings. Tab only cycles the focused text field,
-so opening a message, placing the caret in a new reply and Send still need the
-pointer; [#849](https://github.com/unwired-dev/product/issues/849) owns keyboard
-navigation of the list, reader and composer. VoiceOver behavior remains an
+editing, window commands and Settings. Tab only cycles the focused text field.
+J opens a message, R answers it, and Command-Return sends: a Draft the composer
+opens takes keyboard focus, **To** until it has a recipient and otherwise the
+body ([#3734](https://github.com/unwired-dev/product/issues/3734)).
+[#849](https://github.com/unwired-dev/product/issues/849) owns the rest of the
+keyboard navigation of the list, reader and composer. VoiceOver behavior remains an
 accessibility qualification gap.
 
 ## Build and run

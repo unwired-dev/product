@@ -54,7 +54,13 @@ import type {
   ViewStyle,
 } from 'react-native';
 
-import { Host, RNHostView, Button as SwiftUIButton } from '@expo/ui/swift-ui';
+import {
+  Divider,
+  Host,
+  RNHostView,
+  Button as SwiftUIButton,
+  ContextMenu as SwiftUIContextMenu,
+} from '@expo/ui/swift-ui';
 import {
   accessibilityAddTraits,
   buttonStyle,
@@ -106,7 +112,10 @@ import {
   withAsset,
   withSignedSender,
 } from '@private-email/mail-core/drafts';
-import { applyTemplate } from '@private-email/mail-core/mail-templates';
+import {
+  applyTemplate,
+  randomId,
+} from '@private-email/mail-core/mail-templates';
 import { inboxMessages } from '@private-email/mail-core/mailboxes';
 import { createRecoveryJournal } from '@private-email/mail-core/recovery-journal';
 import {
@@ -149,6 +158,7 @@ import {
   hasTranslatableText,
   translationInputLimit,
 } from '@private-email/mail-core/translation';
+import { setStringAsync } from 'expo-clipboard';
 import {
   createContext,
   Fragment,
@@ -1190,13 +1200,57 @@ function FieldLabel({ children }: { readonly children: string }) {
   );
 }
 
+// A Recipient Suggestion row's system button, which touch and hold on a Recent one opens a context
+// menu on: Don't Suggest This Address, which `onHide` answers, and Copy Address. VoiceOver opens
+// the menu with its touch-and-hold gesture (double-tap and hold). Contacts cannot be hidden, and
+// without `onHide` none can.
+function SuggestionActions({
+  recipient,
+  recent,
+  onHide,
+  children,
+}: {
+  readonly recipient: Recipient;
+  readonly recent: boolean;
+  readonly onHide: ((recipient: Recipient) => void) | undefined;
+  readonly children: ReactNode;
+}) {
+  const { t } = useLocalization();
+  if (!recent || onHide === undefined) {
+    return children;
+  }
+  return (
+    <SwiftUIContextMenu>
+      <SwiftUIContextMenu.Trigger>{children}</SwiftUIContextMenu.Trigger>
+      <SwiftUIContextMenu.Items>
+        <SwiftUIButton
+          label={t('contextMenu.dontSuggest')}
+          onPress={() => {
+            onHide(recipient);
+          }}
+        />
+        <Divider />
+        <SwiftUIButton
+          label={t('contextMenu.copyAddress')}
+          onPress={() => {
+            void setStringAsync(recipient.address);
+          }}
+        />
+      </SwiftUIContextMenu.Items>
+    </SwiftUIContextMenu>
+  );
+}
+
 // Recipient Suggestions in a glass menu, Recent then Contacts, with the active one highlighted;
-// `empty` shows when none matches, and `note` beneath them. The iPhone body's menu leads each row
-// with a monogram, as its frames draw it.
+// `empty` shows when none matches, and `note` beneath them. Touching and holding a Recent one
+// offers Don't Suggest This Address, which `onHide` answers, and Copy Address; with
+// no `onHide`, as under a body @, none does. The iPhone body's menu leads each row with a
+// monogram, as its frames draw it.
 function SuggestionMenu({
   sections,
   active,
   onAccept,
+  onHide,
   origin,
   style,
   empty,
@@ -1211,6 +1265,7 @@ function SuggestionMenu({
   }>;
   readonly active: Recipient | undefined;
   readonly onAccept: (recipient: Recipient) => void;
+  readonly onHide?: ((recipient: Recipient) => void) | undefined;
   readonly origin: string;
   readonly style: StyleProp<ViewStyle>;
   readonly empty?: string | undefined;
@@ -1349,85 +1404,93 @@ function SuggestionMenu({
                       // The host's own safe area inset would narrow the button inside the row.
                       ignoreSafeArea="all"
                       matchContents={{ vertical: true }}>
-                      <SwiftUIButton
-                        onPress={() => {
-                          onAccept(recipient);
-                        }}
-                        modifiers={[
-                          buttonStyle('plain'),
-                          spokenLabel(
-                            role === undefined
-                              ? label
-                              : t('drafts.suggestions.inRole', { label, role }),
-                          ),
-                          ...(chosen
-                            ? [accessibilityAddTraits(['isSelected'])]
-                            : []),
-                        ]}>
-                        <RNHostView
-                          boundedByHost
-                          matchContents={{ vertical: true }}>
-                          <View
-                            accessibilityElementsHidden
-                            style={[
-                              styles.suggestion,
-                              sized.suggestion,
-                              monograms && styles.monogramSuggestion,
-                              highlight,
-                            ]}>
-                            {monograms ? (
-                              <Monogram
-                                name={recipient.name ?? recipient.address}
-                              />
-                            ) : (
-                              <SFSymbol
-                                name="person.fill"
-                                color={secondary}
-                                size={
-                                  size === 'regular' ? 11 * ipadListScale : 13
-                                }
-                              />
-                            )}
-                            <View style={styles.suggestionText}>
-                              <Text
-                                numberOfLines={1}
-                                style={[
-                                  styles.suggestionName,
-                                  sized.suggestionName,
-                                  { color: primary },
-                                ]}>
-                                {recipient.name ?? recipient.address}
-                              </Text>
-                              {recipient.name === undefined ? null : (
+                      <SuggestionActions
+                        recipient={recipient}
+                        recent={section === 'recent'}
+                        onHide={onHide}>
+                        <SwiftUIButton
+                          onPress={() => {
+                            onAccept(recipient);
+                          }}
+                          modifiers={[
+                            buttonStyle('plain'),
+                            spokenLabel(
+                              role === undefined
+                                ? label
+                                : t('drafts.suggestions.inRole', {
+                                    label,
+                                    role,
+                                  }),
+                            ),
+                            ...(chosen
+                              ? [accessibilityAddTraits(['isSelected'])]
+                              : []),
+                          ]}>
+                          <RNHostView
+                            boundedByHost
+                            matchContents={{ vertical: true }}>
+                            <View
+                              accessibilityElementsHidden
+                              style={[
+                                styles.suggestion,
+                                sized.suggestion,
+                                monograms && styles.monogramSuggestion,
+                                highlight,
+                              ]}>
+                              {monograms ? (
+                                <Monogram
+                                  name={recipient.name ?? recipient.address}
+                                />
+                              ) : (
+                                <SFSymbol
+                                  name="person.fill"
+                                  color={secondary}
+                                  size={
+                                    size === 'regular' ? 11 * ipadListScale : 13
+                                  }
+                                />
+                              )}
+                              <View style={styles.suggestionText}>
                                 <Text
                                   numberOfLines={1}
                                   style={[
-                                    styles.suggestionAddress,
-                                    sized.suggestionAddress,
-                                    monograms && styles.monogramAddress,
+                                    styles.suggestionName,
+                                    sized.suggestionName,
+                                    { color: primary },
+                                  ]}>
+                                  {recipient.name ?? recipient.address}
+                                </Text>
+                                {recipient.name === undefined ? null : (
+                                  <Text
+                                    numberOfLines={1}
+                                    style={[
+                                      styles.suggestionAddress,
+                                      sized.suggestionAddress,
+                                      monograms && styles.monogramAddress,
+                                      { color: secondary },
+                                    ]}>
+                                    {recipient.address}
+                                  </Text>
+                                )}
+                              </View>
+                              {role === undefined ? null : (
+                                <Text
+                                  style={[
+                                    monograms
+                                      ? styles.monogramAddress
+                                      : [
+                                          styles.suggestionName,
+                                          sized.suggestionName,
+                                        ],
                                     { color: secondary },
                                   ]}>
-                                  {recipient.address}
+                                  {role}
                                 </Text>
                               )}
                             </View>
-                            {role === undefined ? null : (
-                              <Text
-                                style={[
-                                  monograms
-                                    ? styles.monogramAddress
-                                    : [
-                                        styles.suggestionName,
-                                        sized.suggestionName,
-                                      ],
-                                  { color: secondary },
-                                ]}>
-                                {role}
-                              </Text>
-                            )}
-                          </View>
-                        </RNHostView>
-                      </SwiftUIButton>
+                          </RNHostView>
+                        </SwiftUIButton>
+                      </SuggestionActions>
                     </Host>
                   </View>
                 );
@@ -1450,11 +1513,12 @@ function SuggestionMenu({
   );
 }
 
+// fallow-ignore-start code-duplication -- The Mac composer keeps its own copy: the apps share no UI package.
 // Each Mail Profile's compose preferences, which tests replace.
 export const ComposePreferencesContext = createContext(composePreferences);
 
-// The lowercase addresses the Mac hid from the Recent Recipient Suggestions of the Draft's Mail
-// Profile, read again each time `reading` starts.
+// The lowercase addresses the Recent Recipient Suggestions of the Draft's Mail Profile leave out,
+// read again each time `reading` starts, and what hides one there.
 function useHiddenSuggestions(draft: Draft, reading: boolean) {
   const store = use(ComposePreferencesContext);
   const profile = profileOf(
@@ -1469,7 +1533,12 @@ function useHiddenSuggestions(draft: Draft, reading: boolean) {
       void store.load();
     }
   }, [reading, store]);
-  return hidden;
+  return {
+    hidden,
+    hide: ({ address }: Recipient) => {
+      void store.hideSuggestion(profile, address);
+    },
+  };
 }
 
 // Senders of the mail held on this device for the Draft's Mail Profile, never another Profile's,
@@ -1500,6 +1569,7 @@ function correspondentsFor(
     ),
   };
 }
+// fallow-ignore-end code-duplication
 
 export function Recipients({
   draft,
@@ -1545,13 +1615,15 @@ export function Recipients({
   const caret = useRef<number | undefined>(undefined);
   // Recipient Suggestions show while the field is being typed in.
   const [entering, setEntering] = useState(false);
+  // fallow-ignore-start code-duplication -- The Mac composer keeps its own copy: the apps share no UI package.
   const account = use(AccountContext);
   const held = useAllMailboxes();
   const suggesting = entering && editable;
   const contacts = useContactAddresses(suggesting).addresses;
-  const hidden = useHiddenSuggestions(draft, suggesting);
+  const { hidden, hide } = useHiddenSuggestions(draft, suggesting);
   const name = t(`drafts.fields.${field}`);
   // Recent correspondents of the Draft's Mail Profile, then Apple Contacts not already suggested.
+  // fallow-ignore-end code-duplication
   const suggestions = useMemo(() => {
     if (!entering || !editable) {
       return { recent: [], contacts: [] };
@@ -1623,6 +1695,7 @@ export function Recipients({
           sections={suggestions}
           active={first}
           onAccept={accept}
+          onHide={hide}
           origin="bottom left"
           style={[styles.suggestions, sized.suggestions]}
         />
@@ -3174,15 +3247,6 @@ export function WritingTools({
   );
 }
 
-// A new Mail Template's identifier: random lowercase letters and digits.
-const templateId = () => {
-  let id = '';
-  while (id.length < 24) {
-    id += Math.random().toString(36).slice(2);
-  }
-  return id.slice(0, 24);
-};
-
 // The Templates menu's items: the Mail Profile's templates for the Draft from `connection`, read
 // when the composer opens, after it saves one and on Try Again when they could not be, and saving
 // the Draft as `getDraft` gives it, when chosen, as a new template under the name asked for. The
@@ -3263,7 +3327,7 @@ export function useTemplateItems({
         return;
       }
       const saved = await store
-        .save(owner, { id: templateId(), name, subject, body })
+        .save(owner, { id: randomId(), name, subject, body })
         .catch(() => false);
       if (!mounted.current) {
         return;
@@ -4109,6 +4173,7 @@ export function useBodyRecipients(
     chosenNow.current = undefined;
     setChosen(undefined);
   }, []);
+  // fallow-ignore-start code-duplication -- The Mac composer keeps its own copy: the apps share no UI package.
   const close = useCallback(() => {
     arm(undefined);
   }, [arm]);
@@ -4122,7 +4187,7 @@ export function useBodyRecipients(
   const contacts = useContactAddresses(suggesting, false);
   const connections = use(AccountContext)?.mailboxes;
   const held = useAllMailboxes();
-  const unsuggested = useHiddenSuggestions(draft, suggesting);
+  const unsuggested = useHiddenSuggestions(draft, suggesting).hidden;
   const sections = useMemo(
     () =>
       open && query !== undefined
@@ -4135,6 +4200,7 @@ export function useBodyRecipients(
         : undefined,
     [open, draft, query, connections, held, unsuggested, contacts.addresses],
   );
+  // fallow-ignore-end code-duplication
   const suggestions =
     sections === undefined ? [] : [...sections.recent, ...sections.contacts];
   const active =
@@ -6554,11 +6620,20 @@ function Editor({
     <SafeAreaView
       edges={{ top: true, bottom: true, left: true, right: true }}
       style={[styles.fill, { backgroundColor: colors.surfaceContent }]}>
-      <KeyboardAvoidingView
+      <SendKeys
         behavior="padding"
         enabled={layout.avoidKeyboard}
         keyboardVerticalOffset={layout.top}
-        style={styles.fill}>
+        style={styles.fill}
+        paused={asking}
+        onSend={() => {
+          // As a tap on Send: it sends, or while Send is unavailable shows what it waits for.
+          if (closing === 'saving' || blocked.blocked !== undefined) {
+            onBlockedPress?.();
+          } else {
+            void sendAsking();
+          }
+        }}>
         {/* The header opens the Command Palette by a downward swipe, as other screens' do. */}
         <View
           style={[styles.header, headerStyles[presentation], sheetParts.header]}
@@ -7040,8 +7115,36 @@ function Editor({
             onHide={hideFormat}
           />
         )}
-      </KeyboardAvoidingView>
+      </SendKeys>
     </SafeAreaView>
+  );
+}
+
+// The composer's keyboard-avoiding layout, where a hardware keyboard's Command-Return from any of
+// its fields runs `onSend`. While `paused`, as while the Close question covers Send, the key does
+// nothing.
+function SendKeys({
+  paused,
+  onSend,
+  children,
+  ...props
+}: ComponentProps<typeof KeyboardAvoidingView> & {
+  readonly paused: boolean;
+  readonly onSend: () => void;
+}) {
+  return (
+    <KeyboardAvoidingView {...props}>
+      <ArrowKeys
+        style={styles.fill}
+        contentStyle={styles.fill}
+        onSend={() => {
+          if (!paused) {
+            onSend();
+          }
+        }}>
+        {children}
+      </ArrowKeys>
+    </KeyboardAvoidingView>
   );
 }
 

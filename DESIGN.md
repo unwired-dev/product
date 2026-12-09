@@ -848,6 +848,16 @@ These frame sizes differ from the device on purpose. Here the system wins:
   iPad. Its bottom follows the frames within 1.5pt, so its top sits up to 2.5pt
   higher and the gap above it from the line before is that much shorter
   ([#3540](https://github.com/unwired-dev/product/issues/3540)).
+- **Mac template editor paragraphs:** the #1714 M1 frames (Light 1235:1643,
+  Dark 1235:1911) draw the template body's 16pt lines with 8pt between
+  paragraphs. The body is the native text view that Signatures and the composer
+  use too, and it has no paragraph spacing, so paragraphs sit 16pt apart
+  (owner decision, 2026-12-09,
+  [#3739](https://github.com/unwired-dev/product/issues/3739)).
+- **Mac Settings › Templates separators:** the same frames draw a separator
+  above each template row and hide the last one. The app's shared Settings
+  group draws separators between the template rows instead (owner decision,
+  2026-12-09, [#3739](https://github.com/unwired-dev/product/issues/3739)).
 
 These frames show a decision the app has not built yet. The frame wins, and the
 app follows under the issue named:

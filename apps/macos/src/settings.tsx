@@ -32,6 +32,7 @@ export type SettingsDestination =
   | 'profiles'
   | 'reading'
   | 'signatures'
+  | 'templates'
   | 'notifications'
   | 'blockedSenders'
   | 'appearance'
@@ -49,7 +50,13 @@ const sections = [
     ],
   },
   { title: 'mail', items: [{ id: 'reading', icon: 'text.book.closed' }] },
-  { title: 'composing', items: [{ id: 'signatures', icon: 'signature' }] },
+  {
+    title: 'composing',
+    items: [
+      { id: 'signatures', icon: 'signature' },
+      { id: 'templates', icon: 'doc.on.doc' },
+    ],
+  },
   {
     title: 'automation',
     items: [
@@ -349,6 +356,16 @@ export const RevealRow = createContext<((row: View) => void) | undefined>(
   undefined,
 );
 
+// Asks about a page's unsaved changes and resolves whether to leave the page.
+export type Leave = () => Promise<boolean>;
+// The shown page's Leave, which the sidebar awaits before moving to another destination.
+export const SettingsLeave = createContext<RefObject<Leave | undefined>>({
+  current: undefined,
+});
+// Whether the shown page lets the window leave it, once it asked about its unsaved changes.
+export const mayLeave = async (leave: RefObject<Leave | undefined>) =>
+  (await leave.current?.()) ?? true;
+
 // A page's scroll view, which keeps its place and its content's state while a detail covers it.
 // Hidden, it lays out empty, so it returns to the offset it had.
 export function CoveredScrollView({
@@ -441,6 +458,7 @@ export function SettingsWindow({
   detail,
   onWelcome,
   list,
+  leave,
   children,
 }: {
   // The Product Account the account item names.
@@ -455,6 +473,8 @@ export function SettingsWindow({
   // A destination's SettingsList, which scrolls the page with the title and children above its
   // items, so a long list mounts only the items near its visible part.
   readonly list?: ReactNode;
+  // Asks the shown page about its unsaved changes, for the sidebar and for the owner.
+  readonly leave: RefObject<Leave | undefined>;
   readonly children: ReactNode;
 }) {
   const colors = usePalette();
@@ -463,6 +483,13 @@ export function SettingsWindow({
   const selected = destination === 'account';
   const scroll = useRef<ScrollView>(null);
   const content = useRef<View>(null);
+  const go = async (next: SettingsDestination) => {
+    // The shown destination's own item leaves nothing.
+    if (next === destination || (await mayLeave(leave))) {
+      onDestination(next);
+    }
+  };
+  const page = <SettingsLeave value={leave}>{children}</SettingsLeave>;
   const title = (
     <View style={styles.titleRow}>
       <Label
@@ -512,7 +539,7 @@ export function SettingsWindow({
                   setAccountFocused(true);
                 }}
                 onPress={() => {
-                  onDestination('account');
+                  void go('account');
                 }}
                 style={({ pressed }) => [
                   styles.account,
@@ -569,7 +596,7 @@ export function SettingsWindow({
                           item.id === 'privacy')
                       }
                       onPress={() => {
-                        onDestination(item.id);
+                        void go(item.id);
                       }}
                     />
                   ))}
@@ -604,7 +631,7 @@ export function SettingsWindow({
             <View
               ref={content}
               style={styles.content}>
-              {children}
+              {page}
             </View>
           </CoveredScrollView>
         </SettingsScroll>
@@ -616,7 +643,7 @@ export function SettingsWindow({
               {/* The empty view ends the column, so content above the list keeps the gap before
                   it and no content leaves none. */}
               <View style={styles.listHeader}>
-                {children}
+                {page}
                 <View />
               </View>
             </>

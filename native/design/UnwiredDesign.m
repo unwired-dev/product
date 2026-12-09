@@ -1963,7 +1963,8 @@ RCT_EXPORT_METHOD(refresh)
 // while `palette`, from anywhere inside, and from anywhere in its window with no field focused: it
 // opens the Command Palette. J and K while `messages`, from anywhere in its window with no field
 // focused and nothing presented over it: they open the next and previous message. R, Shift-R and F
-// while `responses`, the same way: they start a Reply, Reply All or Forward.
+// while `responses`, the same way: they start a Reply, Reply All or Forward. Command-Return while
+// `send`, from anywhere inside: it sends the composer's Draft.
 @interface UnwiredArrowKeysView : UIView
 @property (nonatomic) BOOL enabled;
 @property (nonatomic) BOOL tabs;
@@ -1987,6 +1988,8 @@ RCT_EXPORT_METHOD(refresh)
 @property (nonatomic, copy) RCTDirectEventBlock onMessage;
 @property (nonatomic) BOOL responses;
 @property (nonatomic, copy) RCTDirectEventBlock onResponse;
+@property (nonatomic) BOOL send;
+@property (nonatomic, copy) RCTDirectEventBlock onSend;
 @end
 
 static UITextView *UnwiredEditingTextView(UIView *view)
@@ -2176,12 +2179,20 @@ static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFl
     command.wantsPriorityOverSystemBehavior = YES;
     [commands addObject:command];
   }
+  if (self.send) {
+    UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:@"\r" modifierFlags:UIKeyModifierCommand action:@selector(sendKey:)];
+    command.wantsPriorityOverSystemBehavior = YES;
+    [commands addObject:command];
+  }
   return commands;
 }
 
-// Down Arrow on any other line moves the caret, as the text view does.
+// Down Arrow on any other line moves the caret, as the text view does. Command-Return and Command-K
+// go past a view inside without `send` or `palette` to the one that takes them.
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender
 {
+  if (action == @selector(sendKey:)) return self.send;
+  if (action == @selector(paletteKey:)) return self.palette;
   if (action != @selector(downKey:)) return [super canPerformAction:action withSender:sender];
   UITextView *text = UnwiredEditingTextView(self);
   UITextRange *selected = text.selectedTextRange;
@@ -2209,6 +2220,11 @@ static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFl
 - (void)paletteKey:(UIKeyCommand *)command
 {
   if (self.onPalette) self.onPalette(@{});
+}
+
+- (void)sendKey:(UIKeyCommand *)command
+{
+  if (self.onSend) self.onSend(@{});
 }
 
 - (void)returnKey:(UIKeyCommand *)command
@@ -2300,6 +2316,8 @@ RCT_EXPORT_VIEW_PROPERTY(messages, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onMessage, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(responses, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onResponse, RCTDirectEventBlock)
+RCT_EXPORT_VIEW_PROPERTY(send, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(onSend, RCTDirectEventBlock)
 - (UIView *)view { return [UnwiredArrowKeysView new]; }
 @end
 #endif

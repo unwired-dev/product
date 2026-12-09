@@ -564,6 +564,31 @@ describe('synchronized Mail Templates', () => {
     await expect(phone.templates('work')).resolves.toStrictEqual([]);
   });
 
+  it('refuses an edit of a version another device changed or removed since, and a restore once it is back', async () => {
+    expect.hasAssertions();
+    const { mac, phone } = devices();
+    await mac.save('work', invoice);
+    await mac.synchronize();
+    await phone.synchronize();
+    await phone.save('work', { ...invoice, subject: 'Overdue' });
+    await phone.synchronize();
+    await mac.synchronize();
+
+    const edit = { ...invoice, body: emptyDocument };
+    await expect(mac.save('work', edit, invoice)).resolves.toBe(false);
+    const newer = { ...invoice, subject: 'Overdue' };
+    await expect(mac.save('work', edit, newer)).resolves.toBe(true);
+
+    await phone.synchronize();
+    await phone.remove('work', 'invoice');
+    await phone.synchronize();
+    await mac.synchronize();
+    await expect(mac.save('work', edit, edit)).resolves.toBe(false);
+    // `null` stores it again only while it is still removed.
+    await expect(mac.save('work', edit, null)).resolves.toBe(true);
+    await expect(mac.save('work', edit, null)).resolves.toBe(false);
+  });
+
   it('keeps an offline edit pending and publishes it once Product Sync is back', async () => {
     expect.hasAssertions();
     const { server, mac, phone } = devices();
