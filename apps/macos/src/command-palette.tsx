@@ -1313,12 +1313,35 @@ function CommandList({
           onPress={() => {
             onRun(command);
           }}
-          shortcut={shortcuts[command.id]}
+          shortcut={
+            command.disabled === undefined ? shortcuts[command.id] : undefined
+          }
           title={command.title}
         />
       </View>
     );
   });
+}
+
+// The frames write Return out, after a space.
+function Shortcut({
+  keys,
+  color,
+}: {
+  readonly keys: readonly string[] | undefined;
+  readonly color: string;
+}) {
+  const { t } = useLocalization();
+  if (keys === undefined) {
+    return null;
+  }
+  return (
+    <Text style={[styles.shortcut, { color }]}>
+      {keys
+        .map((key) => (key === '↩' ? ` ${t('shortcuts.key.return')}` : key))
+        .join('')}
+    </Text>
+  );
 }
 
 function CommandRow({
@@ -1345,7 +1368,6 @@ function CommandRow({
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
-  const keys = detail === undefined ? shortcut : undefined;
   const resting = destructive ? colors.statusDestructive : colors.textPrimary;
   const color = highlighted ? colors.accentOnFill : resting;
   const secondary = highlighted ? colors.accentOnFill : colors.textSecondary;
@@ -1354,7 +1376,9 @@ function CommandRow({
     <Pressable
       accessibilityLabel={detail === undefined ? title : `${title}. ${detail}`}
       // VoiceOver reads the shortcut after the name, as it does a menu item's.
-      accessibilityHint={keys === undefined ? undefined : spokenKeys(keys, t)}
+      accessibilityHint={
+        shortcut === undefined ? undefined : spokenKeys(shortcut, t)
+      }
       accessibilityRole="button"
       accessibilityState={{ disabled, selected: highlighted }}
       disabled={disabled}
@@ -1379,14 +1403,10 @@ function CommandRow({
       {detail === undefined ? null : (
         <Text style={[styles.detail, { color: secondary }]}>{detail}</Text>
       )}
-      {keys === undefined ? null : (
-        // The frames write Return out, after a space.
-        <Text style={[styles.shortcut, { color: secondary }]}>
-          {keys
-            .map((key) => (key === '↩' ? ` ${t('shortcuts.key.return')}` : key))
-            .join('')}
-        </Text>
-      )}
+      <Shortcut
+        color={secondary}
+        keys={shortcut}
+      />
       {more ? (
         <SFSymbol
           name="chevron.right"
