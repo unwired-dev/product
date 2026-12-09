@@ -1148,7 +1148,7 @@ describe('iPad reader', () => {
   /* oxlint-enable vitest/max-expects */
 
   // A reader whose responses open the composer in the compact window's sheet, or the regular
-  // window's card, with its Reply's composer open.
+  // window's card, with the composer `respond` opens, Reply's by default.
   const replyFromReader = async (
     sheet: boolean,
     {
@@ -1157,12 +1157,18 @@ describe('iPad reader', () => {
       onInbox = ignore,
       reopen = false,
       onOpen = ignore,
+      respond = async () => {
+        await fireEvent.press(
+          await screen.findByRole('button', { name: 'Reply' }),
+        );
+      },
     }: Readonly<{
       onLeave?: (leave: ReturnType<typeof useLeaveComposer>) => void;
       onAccount?: () => void;
       onInbox?: () => void;
       reopen?: boolean;
       onOpen?: (open: (draft: string | undefined) => void) => void;
+      respond?: () => Promise<void>;
     }> = {},
   ) => {
     const snapshot: RegistrationSnapshot = {
@@ -1211,7 +1217,7 @@ describe('iPad reader', () => {
       </AccountContext>,
     );
     await act(inbox.load);
-    await fireEvent.press(await screen.findByRole('button', { name: 'Reply' }));
+    await respond();
     await screen.findByLabelText('Subject');
     return drafts;
   };
@@ -1299,6 +1305,36 @@ describe('iPad reader', () => {
       } finally {
         measure.mockRestore();
       }
+    },
+  );
+
+  it.each([
+    { kind: 'reply', subject: 'Re: iPad plans' },
+    { kind: 'replyAll', subject: 'Re: iPad plans' },
+    { kind: 'forward', subject: 'Fwd: iPad plans' },
+  ] as const)(
+    'starts a $kind from a hardware keyboard’s key as its toolbar button does, unless the palette covers the reader',
+    async ({ kind, subject: expected }) => {
+      expect.hasAssertions();
+      const drafts = await replyFromReader(false, {
+        respond: async () => {
+          await screen.findByRole('button', { name: 'Reply' });
+          // The native view taking R, Shift-R and F, which the reader shows only while they work.
+          await fireEvent.press(
+            screen.getByRole('button', { name: 'Open Command Palette' }),
+          );
+          expect(screen.queryByTestId('response-keys')).toBeNull();
+          await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+          const keys = await screen.findByTestId('response-keys');
+          await act(() => {
+            keys.props.onResponse({ nativeEvent: { kind } });
+          });
+        },
+      });
+      expect(subject()).toHaveProp('value', expected);
+      expect(draftsOf(drafts.getSnapshot())).toMatchObject([
+        { response: { kind } },
+      ]);
     },
   );
 

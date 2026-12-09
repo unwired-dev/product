@@ -65,6 +65,7 @@ import {
   usePaletteHeader,
 } from './command-palette.tsx';
 import {
+  ArrowKeys,
   ContextMenu,
   GlassGroup,
   scaledToolbarHeight,
@@ -115,7 +116,10 @@ import {
   ReaderHeader,
 } from './reader-chrome.tsx';
 import { closeMessageZoom } from './reading.ts';
-import { AccountContext } from './registration-gate.tsx';
+import {
+  AccountContext,
+  SettingsCoveredContext,
+} from './registration-gate.tsx';
 import { ReplySheet } from './reply-sheet.tsx';
 import { SidebarToggleContext } from './sidebar-toggle.tsx';
 import { textStyles, usePalette } from './theme.ts';
@@ -159,6 +163,8 @@ const clearsBottom = (bar: boolean, inset: number) => ({
       : (bar ? 52 + 2 * spacing.l : spacing.s) + (compact ? inset : 0),
 });
 const styles = StyleSheet.create({
+  // Takes keys only; it lays out nothing beside the toolbar's buttons.
+  responseKeys: { position: 'absolute' },
   fill: { flex: 1 },
   barTitle: { position: 'absolute' },
   // The regular-width toolbar: glass groups at the pane's trailing edge. Groups that wrap in a
@@ -708,6 +714,13 @@ function ResponseActions({
         />
       ) : (
         <>
+          {disabled ? null : (
+            <ResponseKeys
+              onResponse={(kind) => {
+                void start(kind);
+              }}
+            />
+          )}
           <ToolbarButton
             icon="arrowshape.turn.up.left"
             label={t('message.reply')}
@@ -745,6 +758,24 @@ function ResponseActions({
         />
       ) : null}
     </>
+  );
+}
+
+// On iPad a hardware keyboard's R, Shift-R and F press the reader's Reply, Reply All and Forward,
+// as on the Mac (#3442), while no palette or Settings covers the reader.
+function ResponseKeys({
+  onResponse,
+}: {
+  readonly onResponse: (kind: ResponseKind) => void;
+}) {
+  const palette = useCommandPalette();
+  const covered = use(SettingsCoveredContext);
+  return palette.isOpen || covered ? null : (
+    <ArrowKeys
+      testID="response-keys"
+      style={styles.responseKeys}
+      onResponse={onResponse}
+    />
   );
 }
 

@@ -1962,7 +1962,8 @@ RCT_EXPORT_METHOD(refresh)
 // ahead of the text view's own undo: they step through the composer's Draft history. Command-K
 // while `palette`, from anywhere inside, and from anywhere in its window with no field focused: it
 // opens the Command Palette. J and K while `messages`, from anywhere in its window with no field
-// focused and nothing presented over it: they open the next and previous message.
+// focused and nothing presented over it: they open the next and previous message. R, Shift-R and F
+// while `responses`, the same way: they start a Reply, Reply All or Forward.
 @interface UnwiredArrowKeysView : UIView
 @property (nonatomic) BOOL enabled;
 @property (nonatomic) BOOL tabs;
@@ -1984,6 +1985,8 @@ RCT_EXPORT_METHOD(refresh)
 @property (nonatomic, copy) RCTDirectEventBlock onPalette;
 @property (nonatomic) BOOL messages;
 @property (nonatomic, copy) RCTDirectEventBlock onMessage;
+@property (nonatomic) BOOL responses;
+@property (nonatomic, copy) RCTDirectEventBlock onResponse;
 @end
 
 static UITextView *UnwiredEditingTextView(UIView *view)
@@ -1999,26 +2002,29 @@ static UITextView *UnwiredEditingTextView(UIView *view)
 @interface UIViewController (UnwiredPaletteKey)
 - (void)unwiredPaletteKey:(UIKeyCommand *)command;
 - (void)unwiredMessageKey:(UIKeyCommand *)command;
+- (void)unwiredResponseKey:(UIKeyCommand *)command;
 @end
 
 // The views in a window with `palette` set, the window's own and any sheet's.
 static NSHashTable<UnwiredArrowKeysView *> *UnwiredPaletteViews;
 // The views in a window with `messages` set.
 static NSHashTable<UnwiredArrowKeysView *> *UnwiredMessageViews;
+// The views in a window with `responses` set.
+static NSHashTable<UnwiredArrowKeysView *> *UnwiredResponseViews;
 
 // Command-K with no field focused reaches no view, yet every view, sheet and popover in a window
 // passes the keys it does not take up to the window's root view controller. That controller hands
 // Command-K to a `palette` view in its window, without taking the keys from a popover's Escape, and
-// J and K to a `messages` view.
+// J and K to a `messages` view, and R, Shift-R and F to a `responses` view.
 static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFlags flags, SEL action)
 {
   UIViewController *root = window.rootViewController;
   for (UIKeyCommand *command in root.keyCommands) {
-    if (command.action == action && [command.input isEqualToString:input]) return;
+    if (command.action == action && [command.input isEqualToString:input] && command.modifierFlags == flags) return;
   }
   UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:input modifierFlags:flags action:action];
-  // A letter without a modifier leaves typing to a focused field.
-  command.wantsPriorityOverSystemBehavior = flags != 0;
+  // A letter without Command, Shift-R included, leaves typing to a focused field.
+  command.wantsPriorityOverSystemBehavior = (flags & UIKeyModifierCommand) != 0;
   [root addKeyCommand:command];
 }
 
@@ -2055,6 +2061,15 @@ static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFl
   } else {
     [UnwiredMessageViews removeObject:self];
   }
+  if (!UnwiredResponseViews) UnwiredResponseViews = [NSHashTable weakObjectsHashTable];
+  if (self.responses && self.window) {
+    [UnwiredResponseViews addObject:self];
+    UnwiredAddRootKey(self.window, @"r", 0, @selector(unwiredResponseKey:));
+    UnwiredAddRootKey(self.window, @"r", UIKeyModifierShift, @selector(unwiredResponseKey:));
+    UnwiredAddRootKey(self.window, @"f", 0, @selector(unwiredResponseKey:));
+  } else {
+    [UnwiredResponseViews removeObject:self];
+  }
 }
 
 - (void)setPalette:(BOOL)palette
@@ -2066,6 +2081,12 @@ static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFl
 - (void)setMessages:(BOOL)messages
 {
   _messages = messages;
+  [self updatePalette];
+}
+
+- (void)setResponses:(BOOL)responses
+{
+  _responses = responses;
   [self updatePalette];
 }
 
@@ -2236,6 +2257,20 @@ static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFl
     }
   }
 }
+
+- (void)unwiredResponseKey:(UIKeyCommand *)command
+{
+  UIWindow *window = self.viewIfLoaded.window;
+  if (self.presentedViewController) return;
+  NSString *kind = [command.input isEqualToString:@"f"] ? @"forward"
+    : (command.modifierFlags & UIKeyModifierShift) ? @"replyAll" : @"reply";
+  for (UnwiredArrowKeysView *view in UnwiredResponseViews) {
+    if (view.responses && view.window == window) {
+      if (view.onResponse) view.onResponse(@{@"kind": kind});
+      return;
+    }
+  }
+}
 @end
 
 @interface UnwiredArrowKeysManager : RCTViewManager
@@ -2263,6 +2298,8 @@ RCT_EXPORT_VIEW_PROPERTY(palette, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onPalette, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(messages, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onMessage, RCTDirectEventBlock)
+RCT_EXPORT_VIEW_PROPERTY(responses, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(onResponse, RCTDirectEventBlock)
 - (UIView *)view { return [UnwiredArrowKeysView new]; }
 @end
 #endif
