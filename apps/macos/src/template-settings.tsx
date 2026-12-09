@@ -447,13 +447,15 @@ export function TemplateSettings({
       requests.current += 1;
       const at = requests.current;
       const results = await Promise.all(
-        profilesRead.map(
-          async (owner) =>
-            [
-              owner,
-              await store.templates(owner).catch(() => undefined),
-            ] as const,
-        ),
+        profilesRead
+          .filter((owner) => listed.current.includes(owner))
+          .map(
+            async (owner) =>
+              [
+                owner,
+                await store.templates(owner).catch(() => undefined),
+              ] as const,
+          ),
       );
       const newer = results.filter(
         ([owner]) =>
