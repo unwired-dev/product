@@ -105,25 +105,17 @@ describe('the Mail Template model', () => {
     expect(applied.subject).toBe('Invoice due');
   });
 
-  it('keeps the Draft recipients for a template without any', () => {
-    expect.hasAssertions();
-    const applied = applyTemplate(draft, { start: 0, end: 0 }, template);
-    expect(applied.recipients).toStrictEqual([]);
-    expect([applied.to, applied.cc, applied.bcc]).toStrictEqual([
-      draft.to,
-      [],
-      [],
-    ]);
-  });
-
   it('gives an empty Draft the template subject and exactly its body', () => {
     expect.hasAssertions();
-    const { subject, edit } = applyTemplate(
+    const { subject, edit, recipients, to, cc, bcc } = applyTemplate(
       draft,
       { start: 0, end: 0 },
       template,
     );
     expect(subject).toBe('Invoice due');
+    // A template without recipients keeps the Draft's.
+    expect(recipients).toStrictEqual([]);
+    expect([to, cc, bcc]).toStrictEqual([draft.to, [], []]);
     expect(edit.document).toStrictEqual(template.body);
     const end = displayOf(edit.document).text.length;
     expect(edit.selection).toStrictEqual({ start: end, end });

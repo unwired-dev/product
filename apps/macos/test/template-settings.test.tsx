@@ -256,7 +256,12 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     });
 
     await fireEvent.changeText(subject(), 'Renewal terms');
-    await pane.other.save(defaultProfile, { ...lease, subject: 'Moved out' });
+    const bcc = [{ address: 'landlord@example.invalid' }];
+    await pane.other.save(defaultProfile, {
+      ...lease,
+      subject: 'Moved out',
+      bcc,
+    });
     await pane.activate();
     expect(subject().props.value).toBe('Renewal terms');
     await press('Save Template');
@@ -287,6 +292,10 @@ describe('the Settings window’s Templates pane (#3739)', () => {
       ]);
     });
     expect(sheetShown()).toBeUndefined();
+    // The version it replaced keeps its recipients, which Settings does not edit.
+    await expect(pane.store.templates(defaultProfile)).resolves.toMatchObject([
+      { bcc },
+    ]);
 
     // Changes undone show the version that arrived meanwhile.
     await fireEvent.changeText(subject(), 'Renewal terms, signed');
