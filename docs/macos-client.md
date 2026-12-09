@@ -176,8 +176,8 @@ shows the single message. An IMAP message shows its Thread once this Mac saved a
 of it in the connection's folders, Sent included, read from the saved mail without asking the
 server and again as the Inbox changes; one opened outside Spam and Trash leaves out the Thread's
 messages there, and one opened from Spam or Trash lists only that folder's
-([#3768](https://github.com/unwired-dev/product/issues/3768)). An IMAP message of no Thread, or
-whose saved mail cannot be read, shows alone.
+([#3768](https://github.com/unwired-dev/product/issues/3768)). An IMAP message of no Thread, a
+Draft, or one whose saved mail cannot be read shows alone.
 A window's one composer overlays the reader as described in
 [composing](drafts.md#composing); opening a Draft keeps the selected message
 behind it, whose toolbar stays usable above the overlay, selecting another

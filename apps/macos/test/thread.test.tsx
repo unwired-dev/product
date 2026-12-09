@@ -395,6 +395,7 @@ async function imapThread() {
     received: at(2),
     address: 'mara@example.invalid',
     inReplyTo: root,
+    body: 'See you at the station.',
   });
   imap.deliver('Trash', {
     subject: 'Re: Lisbon weekend',
@@ -452,6 +453,9 @@ describe('mac IMAP thread reader', () => {
     ).resolves.toBeOnTheScreen();
     expect(screen.getAllByText('Synthetic Sender')).toHaveLength(2);
     expect(screen.getByText(/mara@example\.invalid$/u)).toBeOnTheScreen();
+    await expect(
+      screen.findByText('See you at the station.'),
+    ).resolves.toBeOnTheScreen();
     expect(screen.queryByText(/deleted@example\.invalid/u)).toBeNull();
   });
 

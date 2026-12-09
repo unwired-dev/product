@@ -820,6 +820,25 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
     expect(ids(await inbox.savedThread(first))).toStrictEqual([second, first]);
   });
 
+  it('answers nothing for a Draft, which opens alone', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Sent', ['sent']);
+    imap.deliver('Sent', {
+      subject: 'Plans',
+      received: day(1),
+      messageId: root,
+    });
+    const draft = `7.${imap.deliver('INBOX', {
+      subject: 'Re: Plans',
+      received: day(2),
+      inReplyTo: root,
+      flags: [String.raw`\Draft`],
+    })}.INBOX`;
+    const inbox = await downloaded(imap);
+    await expect(inbox.savedThread(draft)).resolves.toBeUndefined();
+  });
+
   it('answers nothing for a message naming no Thread or not held here', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();

@@ -4316,22 +4316,26 @@ export function createImapInbox(
       ),
     // The saved messages of the Thread the held message `id` names, the message among them, newest
     // first, in this connection's folders on the side it was opened from (`savedImapThread`),
-    // without asking the server; undefined when the message is not held here or names no Thread, or
-    // the Inbox has no saved mail, or closed or changed meanwhile. Each opens, as `savedThreadMail`
-    // holds them.
+    // without asking the server; undefined when the message is not held here, names no Thread or is
+    // a Draft, or the Inbox has no saved mail, or closed or changed meanwhile. Each opens, as
+    // `savedThreadMail` holds them.
     savedThread: (id: string): Promise<ThreadMail<ImapMessage> | undefined> => {
       const shown = messageOf(id);
       const thread = shown?.thread;
-      if (shown === undefined || thread === undefined) {
+      const folders = roleFolders(document?.folders ?? []);
+      const named = (role: string) =>
+        folders
+          .filter(({ roles }) => roles.some((each) => each === role))
+          .map(({ name }) => name);
+      if (
+        shown === undefined ||
+        thread === undefined ||
+        shown.draft === true ||
+        named('drafts').includes(shown.folder)
+      ) {
         return Promise.resolve(undefined);
       }
-      const spamAndTrash = new Set(
-        roleFolders(document?.folders ?? [])
-          .filter(({ roles }) =>
-            roles.some((role) => role === 'junk' || role === 'trash'),
-          )
-          .map(({ name }) => name),
-      );
+      const spamAndTrash = new Set([...named('junk'), ...named('trash')]);
       return runLogged(
         fromSaved(
           (stored) =>
