@@ -249,7 +249,8 @@
       "moveTo": "Move to…",
       "undo": "Undo",
       "newMessage": "New Message",
-      "send": "Send"
+      "send": "Send",
+      "writingTools": "Writing Tools"
     },
     "key": {
       "command": "Command",
@@ -257,7 +258,8 @@
       "delete": "Delete",
       "return": "Return",
       "down": "Down Arrow",
-      "escape": "Escape"
+      "escape": "Escape",
+      "slash": "Slash"
     }
   },
   "providers": {
