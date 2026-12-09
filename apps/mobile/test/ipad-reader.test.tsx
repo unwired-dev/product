@@ -1168,7 +1168,7 @@ describe('iPad reader', () => {
       onInbox?: () => void;
       reopen?: boolean;
       onOpen?: (open: (draft: string | undefined) => void) => void;
-      respond?: () => Promise<void>;
+      respond?: (drafts: ReturnType<typeof createDrafts>) => Promise<void>;
     }> = {},
   ) => {
     const snapshot: RegistrationSnapshot = {
@@ -1217,7 +1217,7 @@ describe('iPad reader', () => {
       </AccountContext>,
     );
     await act(inbox.load);
-    await respond();
+    await respond(drafts);
     await screen.findByLabelText('Subject');
     return drafts;
   };
@@ -1313,12 +1313,27 @@ describe('iPad reader', () => {
     { kind: 'replyAll', subject: 'Re: iPad plans' },
     { kind: 'forward', subject: 'Fwd: iPad plans' },
   ] as const)(
-    'starts a $kind from a hardware keyboard’s key as its toolbar button does, unless the palette covers the reader',
+    'starts a $kind from a hardware keyboard’s key as its toolbar button does, unless the palette covers the reader or a response is starting',
     async ({ kind, subject: expected }) => {
       expect.hasAssertions();
       const drafts = await replyFromReader(false, {
-        respond: async () => {
+        respond: async (store) => {
           await screen.findByRole('button', { name: 'Reply' });
+          // While a response starts, the buttons are disabled and the keys are not offered.
+          const { promise: held, reject } = Promise.withResolvers<string>();
+          const create = jest.spyOn(store, 'create').mockReturnValueOnce(held);
+          await fireEvent.press(screen.getByRole('button', { name: 'Reply' }));
+          expect(screen.getByRole('button', { name: 'Reply' })).toBeDisabled();
+          expect(screen.queryByTestId('response-keys')).toBeNull();
+          // A start that fails leaves the buttons, and the keys, usable again.
+          await act(async () => {
+            reject(new TypeError('Synthetic host failure'));
+            await held.catch(ignore);
+          });
+          create.mockRestore();
+          await waitFor(() => {
+            expect(screen.getByRole('button', { name: 'Reply' })).toBeEnabled();
+          });
           // The native view taking R, Shift-R and F, which the reader shows only while they work.
           await fireEvent.press(
             screen.getByRole('button', { name: 'Open Command Palette' }),
