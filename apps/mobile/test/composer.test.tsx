@@ -1486,6 +1486,13 @@ describe('composing Drafts', () => {
         'sam@example.invalid',
       );
       await fireEvent(screen.getByLabelText('To'), 'submitEditing');
+      const subject = screen.getByLabelText('Subject');
+      await fireEvent.changeText(subject, 'Seats');
+      // The Close question covers Send, and the key waits for its answer as a tap must.
+      await press('Close');
+      await commandReturn(subject);
+      expect(send).not.toHaveBeenCalled();
+      await press('Keep Editing');
       await commandReturn(screen.getByLabelText('Subject'));
       expect(send).toHaveBeenCalledTimes(1);
       await waitFor(() => {

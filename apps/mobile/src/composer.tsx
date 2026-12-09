@@ -6571,7 +6571,10 @@ function Editor({
           style={styles.fill}
           contentStyle={styles.fill}
           onSend={() => {
-            pressSend?.();
+            // The Close question covers Send, so the key waits for its answer too.
+            if (!asking) {
+              pressSend?.();
+            }
           }}>
           {/* The header opens the Command Palette by a downward swipe, as other screens' do. */}
           <View
