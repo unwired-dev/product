@@ -1030,7 +1030,10 @@ Outlook update 001 between them. Command-A selects every listed message, so
 Select All leaves the subtitle, and Done ends selecting. Selecting the same
 three again and choosing the toolbar's Archive asks both mailboxes for their
 parts: Archived 3 Messages shows, the rows leave the list, and Command-Z returns
-all three. The captures "Bulk Selection", with three selected, and "Bulk Undo"
+all three. With the same three selected again, Shift-L pins their Threads and ends
+selecting, and pressed on them again unpins them; E archives them and Delete moves
+them to Trash, each with its one toast that Command-Z undoes
+([#3746](https://github.com/unwired-dev/product/issues/3746)). The captures "Bulk Selection", with three selected, and "Bulk Undo"
 are taken in the frames' 1280×800 window and named with the appearance. The Mac
 window suite covers the toast's Undo button, the count and Undo another window
 shows, a mailbox leaving the Profile withdrawing that Undo, and Pin and Unpin
