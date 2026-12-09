@@ -170,6 +170,36 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(row("Outlook update 001").waitForExistence(timeout: 15))
     XCTAssertTrue(row("Gmail update 002").waitForExistence(timeout: 15))
     assertProviderActionsSettled(window)
+
+    // #3746: while selecting, Shift-L, E and Delete press the pane's Pin, Archive and Delete.
+    func selectThree() {
+      window.buttons["Select"].click()
+      row("Gmail update 001").click()
+      XCUIElement.perform(withKeyModifiers: .shift) { row("Gmail update 002").click() }
+      XCTAssertTrue(text("3 Messages Selected", in: window).waitForExistence(timeout: 10))
+    }
+    selectThree()
+    app.typeKey("l", modifierFlags: .shift)
+    XCTAssertTrue(window.buttons["Select"].waitForExistence(timeout: 10))
+    selectThree()
+    XCTAssertTrue(window.buttons["Unpin"].waitForExistence(timeout: 10))
+    app.typeKey("l", modifierFlags: .shift)
+    XCTAssertTrue(window.buttons["Select"].waitForExistence(timeout: 10))
+    selectThree()
+    XCTAssertTrue(window.buttons["Pin"].waitForExistence(timeout: 10))
+    app.typeKey("e", modifierFlags: [])
+    XCTAssertTrue(text("Archived 3 Messages", in: window).waitForExistence(timeout: 15))
+    XCTAssertTrue(row("Gmail update 001").waitForNonExistence(timeout: 10))
+    app.typeKey("z", modifierFlags: .command)
+    XCTAssertTrue(row("Gmail update 002").waitForExistence(timeout: 15))
+    selectThree()
+    app.typeKey(.delete, modifierFlags: [])
+    XCTAssertTrue(text("Moved 3 Messages to Trash", in: window).waitForExistence(timeout: 15))
+    XCTAssertTrue(row("Gmail update 001").waitForNonExistence(timeout: 10))
+    app.typeKey("z", modifierFlags: .command)
+    XCTAssertTrue(row("Gmail update 001").waitForExistence(timeout: 15))
+    XCTAssertTrue(row("Outlook update 001").waitForExistence(timeout: 15))
+    assertProviderActionsSettled(window)
   }
 
   // #3446: V opens the Command Palette at Move to…'s folder choice for the open message, Escape
