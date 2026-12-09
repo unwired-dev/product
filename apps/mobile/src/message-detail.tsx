@@ -1560,10 +1560,44 @@ const nearestFirst = (
     ? left.index - right.index
     : left.distance - right.distance;
 
+// One reader per IMAP message, which the list holds its body with and its view presents it to.
+const readerOf = (readers: Map<string, symbol>, id: string) => {
+  const reader = readers.get(id) ?? Symbol(id);
+  readers.set(id, reader);
+  return reader;
+};
+
+// IMAP keeps no body its reader does not hold, so the list holds the bodies about to mount, each
+// until it leaves the range, and downloads them in the order given.
+const holdMounting = (
+  inbox: ImapInbox,
+  ids: readonly string[],
+  {
+    held,
+    readers,
+  }: Readonly<{
+    held: Map<string, () => void>;
+    readers: Map<string, symbol>;
+  }>,
+) => {
+  for (const [id, drop] of held) {
+    if (!ids.includes(id)) {
+      drop();
+      held.delete(id);
+    }
+  }
+  for (const id of ids) {
+    if (!held.has(id)) {
+      held.set(id, inbox.retainMessage(id, readerOf(readers, id)));
+      void inbox.readMessage(id);
+    }
+  }
+};
+
 // Gmail and Microsoft bodies load the opened message first, then the visible ones, then the rest
-// by distance from the viewport, whether or not their views are mounted; IMAP keeps no body its
-// reader does not hold, so only the bodies about to mount load, in the same order. Only bodies within one viewport of it are mounted; the others keep their measured
-// height.
+// by distance from the viewport, whether or not their views are mounted; IMAP bodies load only as
+// they are about to mount, in the same order. Only bodies within one viewport of it are mounted;
+// the others keep their measured height.
 function ThreadMessageList({
   inbox,
   messages,
@@ -1582,6 +1616,8 @@ function ThreadMessageList({
   );
   const requested = useRef(new Set<string>());
   const holding = useRef(new Map<string, () => void>());
+  // oxlint-disable-next-line react/hook-use-state -- These immutable reader identities have no setter.
+  const [readers] = useState(() => new Map<string, symbol>());
   const relayout = useRef<() => void>(undefined);
   const [near, setNear] = useState<ReadonlySet<string>>(
     () => new Set([opened]),
@@ -1608,6 +1644,9 @@ function ThreadMessageList({
         // oxlint-disable-next-line unicorn/no-array-sort -- Hermes lacks toSorted; map creates an owned array.
         .sort(nearestFirst);
       const ids = order.map(({ id }) => id);
+      const next = order.filter(
+        (entry) => entry.id === opened || entry.distance <= height,
+      );
       if ('rankBodies' in inbox) {
         if (ids.join('\n') !== ranked.join('\n')) {
           release?.();
@@ -1620,25 +1659,12 @@ function ThreadMessageList({
             void inbox.readMessage(id, { background: true });
           }
         }
-      }
-      const next = order.filter(
-        (entry) => entry.id === opened || entry.distance <= height,
-      );
-      if (!('rankBodies' in inbox)) {
-        // Bodies about to mount download nearest first; each is held until it leaves the range.
-        const mounting = new Set(next.map(({ id }) => id));
-        for (const [id, drop] of held) {
-          if (!mounting.has(id)) {
-            drop();
-            held.delete(id);
-          }
-        }
-        for (const { id } of next) {
-          if (!held.has(id)) {
-            held.set(id, inbox.retainMessage(id, Symbol(id)));
-            void inbox.readMessage(id);
-          }
-        }
+      } else {
+        holdMounting(
+          inbox,
+          next.map(({ id }) => id),
+          { held, readers },
+        );
       }
       setNear((previous) =>
         next.length === previous.size &&
@@ -1654,7 +1680,7 @@ function ThreadMessageList({
       unsubscribe?.();
       release?.();
     };
-  }, [inbox, viewport, messages, opened, pinned]);
+  }, [inbox, viewport, messages, opened, pinned, readers]);
   // Held across refreshes, since holding a body notifies the inbox and so relists the Thread;
   // released as they leave the range and when the Thread closes.
   useEffect(() => {
@@ -1673,6 +1699,7 @@ function ThreadMessageList({
       message={message}
       highlighted={message.id === opened}
       mounted={near.has(message.id)}
+      reader={readerOf(readers, message.id)}
       onLayout={({ y, height }) => {
         layouts.current.set(message.id, { top: y, bottom: y + height });
         if (message.id === opened && pinned.current) {
@@ -1689,6 +1716,7 @@ function ThreadMessage({
   message,
   highlighted,
   mounted,
+  reader,
   onLayout,
 }: {
   readonly inbox: GmailInbox | ImapInbox;
@@ -1697,6 +1725,8 @@ function ThreadMessage({
   readonly highlighted: boolean;
   // Whether the body is near enough to the viewport to be shown.
   readonly mounted: boolean;
+  // The reader the list holds an IMAP body with.
+  readonly reader: symbol;
   readonly onLayout: (layout: LayoutRectangle) => void;
 }) {
   const mailbox = useMailbox();
@@ -1742,6 +1772,7 @@ function ThreadMessage({
                 id={message.id}
                 subject={message.subject}
                 connection={mailbox?.id}
+                reader={reader}
               />
             ) : (
               <GmailMessageBody
