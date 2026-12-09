@@ -2143,11 +2143,12 @@ static void UnwiredAddPaletteKey(UIWindow *window)
   return commands;
 }
 
-// Down Arrow on any other line moves the caret, as the text view does. Command-Return goes past a
-// view inside without `send` to the one that sends.
+// Down Arrow on any other line moves the caret, as the text view does. Command-Return and Command-K
+// go past a view inside without `send` or `palette` to the one that takes them.
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender
 {
   if (action == @selector(sendKey:)) return self.send;
+  if (action == @selector(paletteKey:)) return self.palette;
   if (action != @selector(downKey:)) return [super canPerformAction:action withSender:sender];
   UITextView *text = UnwiredEditingTextView(self);
   UITextRange *selected = text.selectedTextRange;
