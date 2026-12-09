@@ -397,10 +397,12 @@ Return and Escape, VoiceOver and the return of focus to the window.
 
 The [keyboard and accessibility journey](native-journeys.md#mac-keyboard-and-accessibility-journey)
 covers what the keyboard reaches today: Command Palette commands, Search Mail,
-editing, window commands and Settings. Tab only cycles the focused text field,
-so opening a message, placing the caret in a new reply and Send still need the
-pointer; [#849](https://github.com/unwired-dev/product/issues/849) owns keyboard
-navigation of the list, reader and composer. VoiceOver behavior remains an
+editing, window commands and Settings. Tab only cycles the focused text field.
+J opens a message, R answers it, and Command-Return sends: a Draft the composer
+opens takes keyboard focus, **To** until it has a recipient and otherwise the
+body ([#3734](https://github.com/unwired-dev/product/issues/3734)).
+[#849](https://github.com/unwired-dev/product/issues/849) owns the rest of the
+keyboard navigation of the list, reader and composer. VoiceOver behavior remains an
 accessibility qualification gap.
 
 ## Build and run
