@@ -13,7 +13,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
-import { ScrollView, TurboModuleRegistry } from 'react-native';
+import { ScrollView, TurboModuleRegistry, View } from 'react-native';
 
 import { errorReporting } from '../src/host.ts';
 import { InboxProvider } from '../src/mailbox.tsx';
@@ -147,6 +147,22 @@ function failBody(
   };
 }
 
+// AppKit's report of the opened section's layout, which may come late, from an earlier layout;
+// the reader measures where it lies in the layout committed last, `current`.
+const sectionAt = async (
+  section: ReturnType<typeof openedIn>['section'],
+  y: number,
+  current = y,
+) => {
+  Object.defineProperty(View.prototype, 'offsetTop', {
+    configurable: true,
+    value: current,
+  });
+  await fireEvent(section, 'layout', {
+    nativeEvent: { layout: { x: 0, y, width: 600, height: 300 } },
+  });
+};
+
 // The reader, and the opened message's section in it: the outermost view under the reader's
 // content that lays out and holds the opened sender.
 const openedIn = (sender: string) => {
@@ -247,10 +263,7 @@ describe('mac thread reader', () => {
       });
     const extent = async (value: number) =>
       fireEvent(reader, 'contentSizeChange', 600, value);
-    const at = async (y: number) =>
-      fireEvent(section, 'layout', {
-        nativeEvent: { layout: { x: 0, y, width: 600, height: 300 } },
-      });
+    const at = async (y: number) => sectionAt(section, y);
     const report = async (
       ...reports: ReadonlyArray<() => Promise<unknown>>
     ) => {
@@ -307,9 +320,7 @@ describe('mac thread reader', () => {
           nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
         });
         await fireEvent(reader, 'contentSizeChange', 600, 5000);
-        await fireEvent(section, 'layout', {
-          nativeEvent: { layout: { x: 0, y, width: 600, height: 300 } },
-        });
+        await sectionAt(section, y);
         // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the reports.
         await new Promise((resolve) => {
           setTimeout(resolve, 0);
@@ -503,23 +514,22 @@ describe('mac IMAP thread reader', () => {
     });
     await open(opened);
     const { reader, section } = openedIn('Synthetic Sender');
-    const report = async (extent: number, y: number) => {
+    const report = async (extent: number, y: number, current = y) => {
       await act(async () => {
         await fireEvent(reader, 'layout', {
           nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
         });
         await fireEvent(reader, 'contentSizeChange', 600, extent);
-        await fireEvent(section, 'layout', {
-          nativeEvent: { layout: { x: 0, y, width: 600, height: 300 } },
-        });
+        await sectionAt(section, y, current);
         // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the reports.
         await new Promise((resolve) => {
           setTimeout(resolve, 0);
         });
       });
     };
-    // The message alone lays out before its Thread is read; the newer reply then lands above it.
-    await report(900, 60);
+    // The message alone lays out before its Thread is read; the newer reply then lands above it,
+    // as a wider reader unwraps the subject above both by more.
+    await report(900, 460);
     await act(async () => {
       release();
       await held;
@@ -540,8 +550,8 @@ describe('mac IMAP thread reader', () => {
         setTimeout(resolve, 0);
       });
     });
-    // Nor does a layout from before the reply joined, delivered late.
-    await report(900, 60);
+    // A layout reported late, from before the reply joined, places it where it lies now.
+    await report(1600, 460, 400);
     await report(1600, 400);
     expect(scrollTo.mock.calls).toStrictEqual([[{ y: 400, animated: false }]]);
     jest.restoreAllMocks();
@@ -615,9 +625,7 @@ describe('mac IMAP thread reader', () => {
           nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
         });
         await fireEvent(reader, 'contentSizeChange', 600, extent);
-        await fireEvent(section, 'layout', {
-          nativeEvent: { layout: { x: 0, y, width: 600, height: 300 } },
-        });
+        await sectionAt(section, y);
         // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the reports.
         await new Promise((resolve) => {
           setTimeout(resolve, 0);

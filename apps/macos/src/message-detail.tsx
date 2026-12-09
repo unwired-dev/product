@@ -870,10 +870,9 @@ function ThreadMessages({
 }) {
   const viewport = useReaderViewport();
   const colors = usePalette();
-  // The opened message's offset in the reader's content, its section being the content's child.
+  // The opened message's section, the content's child, and its offset there as last placed.
+  const section = useRef<View>(null);
   const at = useRef<number | undefined>(undefined);
-  // Its last layout's offset and place in the Thread.
-  const laid = useRef<Readonly<{ y: number; position: number }>>(undefined);
   // The opened message the reader has placed, once.
   const placed = useRef<string | undefined>(undefined);
   const index = messages.findIndex(({ id }) => id === opened);
@@ -889,8 +888,8 @@ function ThreadMessages({
   // Scrolls to an older opened message once a layout shows the content a viewport beyond it, so
   // AppKit does not stop short of it, and keeps the content reaching that far as it moves.
   const place = useCallback(() => {
-    const offset = at.current;
-    if (viewport === undefined || offset === undefined) {
+    // Until the Thread is first read, which may move it, the opened message is not placed.
+    if (viewport === undefined || section.current === null || !settled) {
       return;
     }
     // The newest stays at the top, where the reader opens; a newer message arriving later moves
@@ -904,6 +903,9 @@ function ThreadMessages({
       }
       return;
     }
+    // Measured in the layout committed last: a layout event may report an earlier one.
+    const offset = section.current.offsetTop;
+    at.current = offset;
     if (floor !== offset) {
       viewport.reserve(offset);
     }
@@ -911,13 +913,7 @@ function ThreadMessages({
       placed.current = opened;
       viewport.scrollTo(offset);
     }
-  }, [index, opened, viewport]);
-  // First read as the newest, it stays where the reader opens though its frame does not change.
-  useEffect(() => {
-    if (settled && index === 0) {
-      placed.current = opened;
-    }
-  }, [index, opened, settled]);
+  }, [index, opened, settled, viewport]);
   // AppKit reports one layout's sizes one by one, the content's before the opened section's:
   // the reader weighs them once all have arrived.
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -925,6 +921,8 @@ function ThreadMessages({
     clearTimeout(timer.current);
     timer.current = setTimeout(place, 0);
   }, [place]);
+  // Once the Thread is read or changes, though the opened message's frame may not.
+  useEffect(settle, [settle]);
   useEffect(
     () =>
       viewport?.subscribe(() => {
@@ -972,24 +970,9 @@ function ThreadMessages({
         message.id === opened ? (
           <View
             key={message.id}
+            ref={section}
             collapsable={false}
-            onLayout={({ nativeEvent }) => {
-              const { y } = nativeEvent.layout;
-              // Newer messages joining above move it down: a layout from before they joined,
-              // delivered late, is stale.
-              const last = laid.current;
-              if (
-                last !== undefined &&
-                position > last.position &&
-                y <= last.y
-              ) {
-                return;
-              }
-              laid.current = { y, position };
-              // A layout before the Thread is first read places nothing: the Thread may move it.
-              at.current = settled ? y : undefined;
-              settle();
-            }}
+            onLayout={settle}
             style={[
               styles.threadOpened,
               position > 0 && [
