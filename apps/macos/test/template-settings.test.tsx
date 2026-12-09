@@ -309,6 +309,34 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     expect(subject().props.value).toBe('Signed');
   });
 
+  it('keeps the recipients of another device’s version when Save Template retries over it', async () => {
+    expect.hasAssertions();
+    const pane = await templatesPane();
+    await pane.store.save(defaultProfile, lease);
+    await pane.show();
+    await screen.findByText('Edit “Lease follow-up”');
+    await fireEvent.changeText(subject(), 'Renewal terms');
+    const bcc = [{ address: 'landlord@example.invalid' }];
+    await pane.other.save(defaultProfile, { ...lease, bcc });
+
+    await press('Save Template');
+    await waitFor(() => {
+      expect(sheetShown()).toMatchObject({ title: 'Template not saved' });
+    });
+    await answer('OK');
+    await press('Save Template');
+    await waitFor(async () => {
+      await expect(stored(pane.store)).resolves.toStrictEqual([
+        {
+          name: 'Lease follow-up',
+          subject: 'Renewal terms',
+          body: 'Hi there,',
+          bcc,
+        },
+      ]);
+    });
+  });
+
   it('writes a variable where the caret stays when another device changes the body', async () => {
     expect.hasAssertions();
     const pane = await templatesPane();
