@@ -110,6 +110,7 @@ function TemplateEditor({
   onDiscard,
   readList,
   profileRemoved,
+  locked,
 }: {
   readonly template: StoredMailTemplate;
   // The stored version as last read, or null once another device removed it.
@@ -125,6 +126,8 @@ function TemplateEditor({
   readonly readList: () => Promise<readonly StoredMailTemplate[] | undefined>;
   // Its Profile was removed: the changes stay here, but nothing is saved.
   readonly profileRemoved: boolean;
+  // A new template is being stored, which replaces this editor.
+  readonly locked: boolean;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -139,6 +142,8 @@ function TemplateEditor({
   const [selection, setSelection] = useState<Selection>({ start: 0, end: 0 });
   const [placed, setPlaced] = useState<Selection>();
   const [saving, setSaving] = useState(false);
+  // Nothing changes while this template saves or a new one is being stored.
+  const busy = saving || locked;
   // The latest body and selection, ahead of rendering; opening a menu takes the body's focus.
   const bodyNow = useRef(body);
   const selectionNow = useRef(selection);
@@ -306,7 +311,7 @@ function TemplateEditor({
           </Text>
           <TextInput
             accessibilityLabel={t('templates.subject')}
-            editable={!saving}
+            editable={!busy}
             onChangeText={setSubject}
             style={[styles.subjectInput, { color: colors.textPrimary }]}
             value={subject}
@@ -314,7 +319,7 @@ function TemplateEditor({
         </View>
         <TextInput
           accessibilityLabel={t('templates.body', { name })}
-          editable={!saving}
+          editable={!busy}
           multiline
           onChangeText={(text) => {
             const result = applyText(bodyNow.current, text, {
@@ -345,11 +350,12 @@ function TemplateEditor({
         <View style={styles.actions}>
           <Button
             label={t('templates.new')}
+            disabled={busy}
             onPress={onNew}
           />
           <LinkEditor
             title={t('templates.addLink')}
-            disabled={saving}
+            disabled={busy}
             link={editableLinkAt(body, selection)}
             source={body}
             onChange={(link, text, href) => {
@@ -360,7 +366,7 @@ function TemplateEditor({
           <PopUp
             label={t('templates.insertVariable')}
             accessibilityLabel={t('templates.insertVariable')}
-            disabled={saving}
+            disabled={busy}
             pullsDown
             items={templateVariables.map((variable) => ({
               key: variable,
@@ -378,7 +384,7 @@ function TemplateEditor({
           <View style={styles.spacer} />
           <Button
             fill="accent"
-            disabled={saving}
+            disabled={busy}
             label={t('drafts.templates.save')}
             onPress={() => {
               void save();
@@ -423,6 +429,8 @@ export function TemplateSettings({
   const [opened, setOpened] = useState<StoredMailTemplate>();
   // Changes when Don't Save discards, so the editor starts again.
   const [generation, setGeneration] = useState(0);
+  // While New Template stores its template, the open one stays as it is.
+  const [creating, setCreating] = useState(false);
   const anchor = useRef<View>(null);
   const question = useRef<{ readonly retire: () => void }>(undefined);
   useLayoutEffect(
@@ -536,6 +544,9 @@ export function TemplateSettings({
         null);
   const latest = opened === undefined ? undefined : find(opened);
   const open = async (template: StoredMailTemplate) => {
+    if (creating) {
+      return;
+    }
     // The open template's own row keeps its edits: there is nothing to leave.
     if (opened?.profile === template.profile && opened.id === template.id) {
       return;
@@ -549,7 +560,7 @@ export function TemplateSettings({
   };
   // Names a new empty template of `profile`, as New Template from This Message… does, and opens it.
   const create = async (profile: string) => {
-    if (!(await mayLeave(leaveRef))) {
+    if (creating || !(await mayLeave(leaveRef))) {
       return;
     }
     question.current?.retire();
@@ -574,12 +585,18 @@ export function TemplateSettings({
       return;
     }
     const template = { id: randomId(), name, subject: '', body: emptyDocument };
+    setCreating(true);
     const saved = await store.save(profile, template).catch(() => false);
     if (anchor.current === null) {
       return;
     }
+    setCreating(false);
     if (!saved) {
       notSaved(t('templates.newNotSaved'));
+      return;
+    }
+    // A Profile removed meanwhile keeps the editor that is open.
+    if (!listed.current.includes(profile)) {
       return;
     }
     // The row and its editor appear together; the refresh follows.
@@ -660,6 +677,7 @@ export function TemplateSettings({
           template={opened}
           latest={latest}
           profileRemoved={removed}
+          locked={creating}
           onSaved={(template) => {
             stored(opened.profile, template);
             void read();
