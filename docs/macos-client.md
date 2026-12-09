@@ -330,6 +330,11 @@ nothing while the reader offers no Move to…
 is hidden, as the approved menu frames draw none. It is unavailable outside Inbox
 windows, while a sheet is open and while a text field, text view or web view has
 focus, so the key still types there.
+Down and Up in the Inbox search field, without a modifier, open the next and previous
+message row exactly as J and K do, across the saved and server results the search
+lists, and the field keeps focus and its text; Shift, Option, Command and Control
+arrows still move the caret
+([#3745](https://github.com/unwired-dev/product/issues/3745)).
 Help › Keyboard Shortcuts opens the approved Keyboard Shortcuts sheet on the key
 Inbox window, as an AppKit sheet that Done or Escape ends; it is offered only in
 an Inbox window with no open sheet. It lists only shortcuts that work: the
@@ -397,10 +402,12 @@ Return and Escape, VoiceOver and the return of focus to the window.
 
 The [keyboard and accessibility journey](native-journeys.md#mac-keyboard-and-accessibility-journey)
 covers what the keyboard reaches today: Command Palette commands, Search Mail,
-editing, window commands and Settings. Tab only cycles the focused text field,
-so opening a message, placing the caret in a new reply and Send still need the
-pointer; [#849](https://github.com/unwired-dev/product/issues/849) owns keyboard
-navigation of the list, reader and composer. VoiceOver behavior remains an
+editing, window commands and Settings. Tab only cycles the focused text field.
+J opens a message, R answers it, and Command-Return sends: a Draft the composer
+opens takes keyboard focus, **To** until it has a recipient and otherwise the
+body ([#3734](https://github.com/unwired-dev/product/issues/3734)).
+[#849](https://github.com/unwired-dev/product/issues/849) owns the rest of the
+keyboard navigation of the list, reader and composer. VoiceOver behavior remains an
 accessibility qualification gap.
 
 ## Build and run

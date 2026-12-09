@@ -1189,12 +1189,15 @@ export function Recipients({
   onCaretMove,
   editable,
   required = false,
+  focusOnOpen = false,
   trailing,
 }: {
   readonly draft: Draft;
   readonly getDraft: () => Draft;
   readonly field: RecipientField;
   readonly editable: boolean;
+  // Whether the field takes keyboard focus when it opens.
+  readonly focusOnOpen?: boolean;
   // Whether Send waits for a recipient, which this field then asks for.
   readonly required?: boolean;
   // A typing step when only the unfinished entry changed.
@@ -1369,6 +1372,8 @@ export function Recipients({
           <TextInput
             accessibilityLabel={name}
             accessibilityHint={incomplete ? reason : undefined}
+            // oxlint-disable-next-line jsx-a11y/no-autofocus -- The opened Draft has no recipient yet, so typing starts here (#3734).
+            autoFocus={focusOnOpen}
             editable={editable}
             accessibilityState={{ disabled: !editable }}
             autoCapitalize="none"
@@ -4256,6 +4261,10 @@ function Editor({
   const colors = usePalette();
   const { t, settings } = useLocalization();
   const [history, setHistory] = useState(() => historyOf(opening));
+  // The field that takes keyboard focus when the Draft opens: To until it has a recipient, then
+  // the body, so a reply is typed at once (#3734).
+  const addressing =
+    opening.to.length + opening.cc.length + opening.bcc.length === 0;
   const bodyID = `composer-body${useId()}`;
   // The body shows marks for typing before JavaScript renders them (ComposerFormatting.m); a
   // control or Undo that edits the body or toggles those marks ends that until its render shows,
@@ -5818,6 +5827,8 @@ function Editor({
           accessibilityLabel={t('drafts.body')}
           // As in the frames, the body draws no focus ring, which would cross its menus.
           enableFocusRing={false}
+          // oxlint-disable-next-line jsx-a11y/no-autofocus -- The opened Draft has its recipients, so typing starts in the body (#3734).
+          autoFocus={!addressing}
           editable={!paused}
           accessibilityState={{ disabled: paused }}
           // Pasted images go inline at the caret; other pasted files are attached. Text pastes as
@@ -5997,6 +6008,7 @@ function Editor({
             getDraft={getDraft}
             editable={!paused}
             field="to"
+            focusOnOpen={addressing}
             required={blocked === 'recipients'}
             onChange={change}
             onCaretMove={breakTyping}
