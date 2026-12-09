@@ -7,6 +7,7 @@ import {
   favoriteRow,
   folderListing,
   gmailMailbox,
+  folderUnlisted,
   inboxUnlisted,
   listedFolder,
   notIncludedDetail,
@@ -65,13 +66,16 @@ export function useSearchedHistory(
   views: readonly HistoryView[],
   bodiesSearched: boolean,
 ) {
-  // Each query asks again, so a view whose saved list arrived meanwhile reveals its history too.
+  // Asks again as a searched view first lists, since a view not yet listed reveals nothing.
   const key =
     query === ''
       ? undefined
       : [
           query,
-          ...views.map(({ mailbox, label }) => `${mailbox?.id}\t${label}`),
+          ...views.map(
+            ({ mailbox, label }) =>
+              `${mailbox?.id}\t${label}\t${mailbox !== undefined && folderUnlisted(mailbox, label)}`,
+          ),
         ].join('\n');
   const [read, setRead] = useState<string>();
   const reveal = useEffectEvent(() => revealHistory(views, Infinity));

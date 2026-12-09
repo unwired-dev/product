@@ -686,6 +686,35 @@ describe('gmail history backfill', () => {
     expect(read).toHaveBeenCalledTimes(reads);
   });
 
+  it('reveals all downloaded history when search asks during a pending scroll', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 500, 0);
+    const reached = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    const inbox = createInbox({
+      ...gmail.native,
+      openMailboxSegment: async (...request) => {
+        reached.resolve(undefined);
+        await release.promise;
+        return gmail.native.openMailboxSegment(...request);
+      },
+    });
+    try {
+      await inbox.load();
+      await backfilled(inbox);
+      const scroll = inbox.showOlder('INBOX');
+      await reached.promise;
+      const search = inbox.showOlder('INBOX', Infinity);
+      release.resolve(undefined);
+      await Promise.all([scroll, search]);
+
+      expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(everything);
+    } finally {
+      release.resolve(undefined);
+    }
+  });
+
   it('fulfils a pending scroll as backfill commits new pages', async () => {
     expect.hasAssertions();
     const gmail = createGmail();

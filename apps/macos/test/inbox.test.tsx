@@ -382,6 +382,53 @@ describe('message list', () => {
     }
   });
 
+  it('searches the downloaded history of a view chosen during a search (#3787)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const travel = gmail.createLabel('Travel');
+    for (const subject of [
+      'Café by the river',
+      ...Array.from({ length: 220 }, (_, index) => `Trip ${index}`),
+    ]) {
+      gmail.setLabel(gmail.deliver({ subject }), travel, true);
+    }
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await waitFor(() => {
+      expect(inbox.getSnapshot()).toMatchObject({
+        history: { complete: true },
+      });
+    });
+    const mailboxes = singleMailbox(inbox, 'work-mailbox');
+    const show = (view: MailboxView) => (
+      <InboxProvider mailboxes={mailboxes}>
+        <Inbox
+          onSelect={() => undefined}
+          selected={undefined}
+          view={view}
+        />
+      </InboxProvider>
+    );
+    try {
+      const app = await render(show({}));
+      await screen.findByText('Trip 219');
+      // The synthetic mail servers ignore accents, so only saved mail can match.
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'cafe river',
+      );
+      // The view asks for its history before it has listed.
+      await app.rerender(show({ mailbox: 'work-mailbox', folder: travel }));
+      // Older than the 200 messages the view lists, it is found in the downloaded history.
+      await expect(
+        screen.findByText('Café by the river'),
+      ).resolves.toBeVisible();
+    } finally {
+      await cleanup();
+      inbox.forget();
+    }
+  });
+
   it('finishes a leaving row when its owner selects another message directly', async () => {
     expect.hasAssertions();
     const frames = jest

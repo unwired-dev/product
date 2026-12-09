@@ -251,7 +251,8 @@ export function createHistoryReveals<E>({
         shown: [],
       };
       const visible = withRevealed(label, cached, document.history).length;
-      if (visible >= entry.target) {
+      // A pending scroll keeps its target, but search's unlimited request outgrows it.
+      if (visible >= entry.target || count === Infinity) {
         entry.target = visible + count;
       }
       reveals.set(label, entry);
