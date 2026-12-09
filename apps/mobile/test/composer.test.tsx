@@ -52,6 +52,7 @@ import {
 } from '@testing-library/react-native';
 import * as Predicate from 'effect/Predicate';
 import * as Schema from 'effect/Schema';
+import { setStringAsync } from 'expo-clipboard';
 import { StrictMode, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   AccessibilityInfo,
@@ -113,6 +114,9 @@ const parseJson = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
 jest.mock('react-native-screens/experimental', () => ({
   SafeAreaView: jest.requireActual('react-native').View,
 }));
+
+// oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest requires a module name, not a dynamic import.
+jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }));
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- The palette sheet clears the status bar itself; the host has no inset here.
 jest.mock('react-native-safe-area-context', () => ({
@@ -739,6 +743,30 @@ const answerBodies = (
   };
 };
 
+// The system context menu around a row, opened by touch and hold; null for a row without one.
+const menuOf = (row: ReturnType<typeof screen.getByRole>) => {
+  const opens = (node: NonNullable<typeof row.parent>) =>
+    (node.props.accessibilityActions ?? []).some(
+      ({ name }: { name: string }) => name === 'longpress',
+    );
+  let node = row.parent;
+  while (node !== null && !opens(node)) {
+    node = node.parent;
+  }
+  return node;
+};
+// Touches and holds `row`, then chooses `name` in its context menu.
+const chooseInMenu = async (
+  row: ReturnType<typeof screen.getByRole>,
+  name: string,
+) => {
+  const menu = menuOf(row);
+  ok(menu !== null);
+  await fireEvent(menu, 'accessibilityAction', {
+    nativeEvent: { actionName: 'longpress' },
+  });
+  await fireEvent.press(within(menu).getByRole('button', { name }));
+};
 // With the compact Reply picker open, its choice shares the toolbar button's name and renders last.
 const pressLast = async (name: string) => {
   const button = screen.getAllByRole('button', { name }).at(-1);
@@ -2321,6 +2349,90 @@ describe('composing Drafts', () => {
         'Ana Kovač, ana@example.invalid',
         'Anders Berg, anders@example.invalid',
       ]);
+    } finally {
+      Object.assign(appleContacts, { granted: false, contacts: [], reads: 0 });
+    }
+  });
+
+  it('hides a recent suggestion in its Profile from its touch-and-hold menu, which also copies it', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const personal = createSyntheticGmail();
+    personal.deliver({ from: 'Ana Kovač <ana@example.invalid>' });
+    personal.deliver({ from: 'Anders Berg <anders@example.invalid>' });
+    appleContacts.contacts = [
+      {
+        id: 'andrea',
+        fullName: 'Andrea Novak',
+        emails: [{ id: 'andrea-work', address: 'andrea@northwind.invalid' }],
+      },
+    ];
+    appleContacts.granted = true;
+    const kept = { revision: 0, document: null as string | null };
+    const preferences = createInboxPreferences(
+      {
+        openInboxPreferences: async () => ({
+          owner: 'synthetic-product-account',
+          ...kept,
+        }),
+        commitInboxPreferences: async (owner, revision, document) => {
+          Object.assign(kept, { revision: revision + 1, document });
+          return { owner, revision: kept.revision };
+        },
+      },
+      registration,
+    );
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    try {
+      await render(
+        <ComposePreferencesContext value={preferences}>
+          <App
+            drafts={createDrafts(storage.native, registration)}
+            registration={registration}
+            mailboxes={createMailboxes(
+              syntheticConnections({ [alex]: personal }),
+              registration,
+            )}
+          />
+        </ComposePreferencesContext>,
+      );
+      await press('New Message');
+      const to = screen.getByLabelText('To');
+      await fireEvent.changeText(to, 'an');
+      const anders = await screen.findByRole('button', {
+        name: 'Anders Berg, anders@example.invalid',
+      });
+      // A contact's row has no menu: only suggestions from recent mail can be hidden.
+      expect(
+        menuOf(
+          await screen.findByRole('button', {
+            name: 'Andrea Novak, andrea@northwind.invalid',
+          }),
+        ),
+      ).toBeNull();
+
+      await chooseInMenu(anders, 'Copy Address');
+      expect(setStringAsync).toHaveBeenCalledWith('anders@example.invalid');
+      expect(anders).toBeOnTheScreen();
+
+      // Hidden, the address is no longer suggested in this Profile; the others stay, and the
+      // field keeps its text.
+      await chooseInMenu(anders, 'Don’t Suggest This Address');
+      await waitFor(() => {
+        expect(
+          screen.queryByRole('button', {
+            name: 'Anders Berg, anders@example.invalid',
+          }),
+        ).toBeNull();
+      });
+      expect(
+        screen.getByRole('button', { name: 'Ana Kovač, ana@example.invalid' }),
+      ).toBeOnTheScreen();
+      expect(to).toHaveProp('value', 'an');
+      expect(preferences.hiddenSuggestions(defaultProfile)).toStrictEqual(
+        new Set(['anders@example.invalid']),
+      );
+      expect(screen.queryByRole('button', { name: /^To: Anders/u })).toBeNull();
     } finally {
       Object.assign(appleContacts, { granted: false, contacts: [], reads: 0 });
     }

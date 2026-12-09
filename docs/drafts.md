@@ -209,9 +209,13 @@ transport and known native exit gaps.
 - On the Mac, Control-clicking or right-clicking a **Recent** suggestion in To,
   Cc or Bcc that is not already on the Draft opens a menu with **Don’t Suggest
   This Address** and **Copy Address**; VoiceOver offers both as the row's
-  actions. Don’t Suggest This Address leaves the address out of that Mail
+  actions. On iPhone and iPad, touching and holding such a suggestion opens the
+  system context menu with the same two items, which VoiceOver opens with a
+  double-tap and hold
+  ([#3774](https://github.com/unwired-dev/product/issues/3774)), and a tap still
+  adds the person. Don’t Suggest This Address leaves the address out of that Mail
   Profile's Recent suggestions, in recipient fields and under a body @, on every
-  Trusted Device, iPhone and iPad included; the field keeps its text and focus.
+  Trusted Device; the field keeps its text and focus.
   Contacts suggestions cannot be hidden, and Mail and Contacts are not changed:
   the address can still be typed, and Contacts may still suggest it. Once Send
   (or Send Now, or a reply typed into a notification) admits a Draft to the
@@ -222,8 +226,8 @@ transport and known native exit gaps.
   addresses are
   compose preferences of the Profile (ADR 0019's
   `mail-workflow-preferences:compose`), kept encrypted on the device and
-  synchronized through Private Sync. Body @ rows, iPhone and iPad offer no menu
-  yet, and Settings › Composing does not list hidden addresses yet
+  synchronized through Private Sync. Body @ rows offer no menu, and Settings ›
+  Composing does not list hidden addresses yet
   ([#1733](https://github.com/unwired-dev/product/issues/1733)).
 - The **Body Recipient Shortcut** adds a person from the body: typing
   @ at a paragraph start or after whitespace in the authored body, also in
