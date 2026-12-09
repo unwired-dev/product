@@ -1552,6 +1552,14 @@ target at least 44pt tall: a short drag that starts on it keeps Rowan,
 and a tap removes Rowan; the journey then adds him again. The captures "Recipient Suggestions", "Recipient Suggestion added", "Body
 Recipient Suggestions" and "Recipient token" are named with the appearance.
 
+`testDontSuggestAddress` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testDontSuggestAddress` on iPhone and iPad
+([#3774](https://github.com/unwired-dev/product/issues/3774)). In a New Message, `ro` typed in To
+lists Rowan Hale from recent mail. Touching and holding the row opens the system context menu with
+**Don’t Suggest This Address** and **Copy Address**; choosing the first removes the row, adds
+nobody and leaves `ro` in To. The captures "Don’t Suggest This Address menu" and "Don’t Suggest
+This Address hidden" are named with the appearance.
+
 `testDraftEditorListIndent` runs on a `registration-draft-editor` Release build with
 `UNWIRED_JOURNEY=testDraftEditorListIndent` and checks the Draft editor page
 ([#3261](https://github.com/unwired-dev/product/issues/3261)). After signing in, a New Message body

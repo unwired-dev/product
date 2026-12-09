@@ -54,7 +54,13 @@ import type {
   ViewStyle,
 } from 'react-native';
 
-import { Host, RNHostView, Button as SwiftUIButton } from '@expo/ui/swift-ui';
+import {
+  Divider,
+  Host,
+  RNHostView,
+  Button as SwiftUIButton,
+  ContextMenu as SwiftUIContextMenu,
+} from '@expo/ui/swift-ui';
 import {
   accessibilityAddTraits,
   buttonStyle,
@@ -149,6 +155,7 @@ import {
   hasTranslatableText,
   translationInputLimit,
 } from '@private-email/mail-core/translation';
+import { setStringAsync } from 'expo-clipboard';
 import {
   createContext,
   Fragment,
@@ -1190,13 +1197,58 @@ function FieldLabel({ children }: { readonly children: string }) {
   );
 }
 
+// A Recipient Suggestion row's system button, which touch and hold on a Recent one not on the
+// Draft opens a context menu on: Don't Suggest This Address, which `onHide` answers, and Copy
+// Address. Contacts and people on the Draft cannot be hidden, and without `onHide` none can.
+function SuggestionActions({
+  recipient,
+  recent,
+  onDraft,
+  onHide,
+  children,
+}: {
+  readonly recipient: Recipient;
+  readonly recent: boolean;
+  readonly onDraft: boolean;
+  readonly onHide: ((recipient: Recipient) => void) | undefined;
+  readonly children: ReactNode;
+}) {
+  const { t } = useLocalization();
+  if (!recent || onDraft || onHide === undefined) {
+    return children;
+  }
+  return (
+    <SwiftUIContextMenu>
+      <SwiftUIContextMenu.Trigger>{children}</SwiftUIContextMenu.Trigger>
+      <SwiftUIContextMenu.Items>
+        <SwiftUIButton
+          label={t('contextMenu.dontSuggest')}
+          onPress={() => {
+            onHide(recipient);
+          }}
+        />
+        <Divider />
+        <SwiftUIButton
+          label={t('contextMenu.copyAddress')}
+          onPress={() => {
+            void setStringAsync(recipient.address);
+          }}
+        />
+      </SwiftUIContextMenu.Items>
+    </SwiftUIContextMenu>
+  );
+}
+
 // Recipient Suggestions in a glass menu, Recent then Contacts, with the active one highlighted;
-// `empty` shows when none matches, and `note` beneath them. The iPhone body's menu leads each row
-// with a monogram, as its frames draw it.
+// `empty` shows when none matches, and `note` beneath them. Touching and holding a Recent one not
+// on the Draft offers Don't Suggest This Address, which `onHide` answers, and Copy Address; with
+// no `onHide`, as under a body @, none does. The iPhone body's menu leads each row with a
+// monogram, as its frames draw it.
 function SuggestionMenu({
   sections,
   active,
   onAccept,
+  onHide,
   origin,
   style,
   empty,
@@ -1211,6 +1263,7 @@ function SuggestionMenu({
   }>;
   readonly active: Recipient | undefined;
   readonly onAccept: (recipient: Recipient) => void;
+  readonly onHide?: ((recipient: Recipient) => void) | undefined;
   readonly origin: string;
   readonly style: StyleProp<ViewStyle>;
   readonly empty?: string | undefined;
@@ -1349,85 +1402,94 @@ function SuggestionMenu({
                       // The host's own safe area inset would narrow the button inside the row.
                       ignoreSafeArea="all"
                       matchContents={{ vertical: true }}>
-                      <SwiftUIButton
-                        onPress={() => {
-                          onAccept(recipient);
-                        }}
-                        modifiers={[
-                          buttonStyle('plain'),
-                          spokenLabel(
-                            role === undefined
-                              ? label
-                              : t('drafts.suggestions.inRole', { label, role }),
-                          ),
-                          ...(chosen
-                            ? [accessibilityAddTraits(['isSelected'])]
-                            : []),
-                        ]}>
-                        <RNHostView
-                          boundedByHost
-                          matchContents={{ vertical: true }}>
-                          <View
-                            accessibilityElementsHidden
-                            style={[
-                              styles.suggestion,
-                              sized.suggestion,
-                              monograms && styles.monogramSuggestion,
-                              highlight,
-                            ]}>
-                            {monograms ? (
-                              <Monogram
-                                name={recipient.name ?? recipient.address}
-                              />
-                            ) : (
-                              <SFSymbol
-                                name="person.fill"
-                                color={secondary}
-                                size={
-                                  size === 'regular' ? 11 * ipadListScale : 13
-                                }
-                              />
-                            )}
-                            <View style={styles.suggestionText}>
-                              <Text
-                                numberOfLines={1}
-                                style={[
-                                  styles.suggestionName,
-                                  sized.suggestionName,
-                                  { color: primary },
-                                ]}>
-                                {recipient.name ?? recipient.address}
-                              </Text>
-                              {recipient.name === undefined ? null : (
+                      <SuggestionActions
+                        recipient={recipient}
+                        recent={section === 'recent'}
+                        onDraft={role !== undefined}
+                        onHide={onHide}>
+                        <SwiftUIButton
+                          onPress={() => {
+                            onAccept(recipient);
+                          }}
+                          modifiers={[
+                            buttonStyle('plain'),
+                            spokenLabel(
+                              role === undefined
+                                ? label
+                                : t('drafts.suggestions.inRole', {
+                                    label,
+                                    role,
+                                  }),
+                            ),
+                            ...(chosen
+                              ? [accessibilityAddTraits(['isSelected'])]
+                              : []),
+                          ]}>
+                          <RNHostView
+                            boundedByHost
+                            matchContents={{ vertical: true }}>
+                            <View
+                              accessibilityElementsHidden
+                              style={[
+                                styles.suggestion,
+                                sized.suggestion,
+                                monograms && styles.monogramSuggestion,
+                                highlight,
+                              ]}>
+                              {monograms ? (
+                                <Monogram
+                                  name={recipient.name ?? recipient.address}
+                                />
+                              ) : (
+                                <SFSymbol
+                                  name="person.fill"
+                                  color={secondary}
+                                  size={
+                                    size === 'regular' ? 11 * ipadListScale : 13
+                                  }
+                                />
+                              )}
+                              <View style={styles.suggestionText}>
                                 <Text
                                   numberOfLines={1}
                                   style={[
-                                    styles.suggestionAddress,
-                                    sized.suggestionAddress,
-                                    monograms && styles.monogramAddress,
+                                    styles.suggestionName,
+                                    sized.suggestionName,
+                                    { color: primary },
+                                  ]}>
+                                  {recipient.name ?? recipient.address}
+                                </Text>
+                                {recipient.name === undefined ? null : (
+                                  <Text
+                                    numberOfLines={1}
+                                    style={[
+                                      styles.suggestionAddress,
+                                      sized.suggestionAddress,
+                                      monograms && styles.monogramAddress,
+                                      { color: secondary },
+                                    ]}>
+                                    {recipient.address}
+                                  </Text>
+                                )}
+                              </View>
+                              {role === undefined ? null : (
+                                <Text
+                                  style={[
+                                    monograms
+                                      ? styles.monogramAddress
+                                      : [
+                                          styles.suggestionName,
+                                          sized.suggestionName,
+                                        ],
                                     { color: secondary },
                                   ]}>
-                                  {recipient.address}
+                                  {role}
                                 </Text>
                               )}
                             </View>
-                            {role === undefined ? null : (
-                              <Text
-                                style={[
-                                  monograms
-                                    ? styles.monogramAddress
-                                    : [
-                                        styles.suggestionName,
-                                        sized.suggestionName,
-                                      ],
-                                  { color: secondary },
-                                ]}>
-                                {role}
-                              </Text>
-                            )}
-                          </View>
-                        </RNHostView>
-                      </SwiftUIButton>
+                          </RNHostView>
+                        </SwiftUIButton>
+                      </SuggestionActions>
                     </Host>
                   </View>
                 );
@@ -1453,8 +1515,8 @@ function SuggestionMenu({
 // Each Mail Profile's compose preferences, which tests replace.
 export const ComposePreferencesContext = createContext(composePreferences);
 
-// The lowercase addresses the Mac hid from the Recent Recipient Suggestions of the Draft's Mail
-// Profile, read again each time `reading` starts.
+// The lowercase addresses the Recent Recipient Suggestions of the Draft's Mail Profile leave out,
+// read again each time `reading` starts, and what hides one there.
 function useHiddenSuggestions(draft: Draft, reading: boolean) {
   const store = use(ComposePreferencesContext);
   const profile = profileOf(
@@ -1469,7 +1531,12 @@ function useHiddenSuggestions(draft: Draft, reading: boolean) {
       void store.load();
     }
   }, [reading, store]);
-  return hidden;
+  return {
+    hidden,
+    hide: ({ address }: Recipient) => {
+      void store.hideSuggestion(profile, address);
+    },
+  };
 }
 
 // Senders of the mail held on this device for the Draft's Mail Profile, never another Profile's,
@@ -1549,7 +1616,7 @@ export function Recipients({
   const held = useAllMailboxes();
   const suggesting = entering && editable;
   const contacts = useContactAddresses(suggesting).addresses;
-  const hidden = useHiddenSuggestions(draft, suggesting);
+  const { hidden, hide } = useHiddenSuggestions(draft, suggesting);
   const name = t(`drafts.fields.${field}`);
   // Recent correspondents of the Draft's Mail Profile, then Apple Contacts not already suggested.
   const suggestions = useMemo(() => {
@@ -1623,6 +1690,7 @@ export function Recipients({
           sections={suggestions}
           active={first}
           onAccept={accept}
+          onHide={hide}
           origin="bottom left"
           style={[styles.suggestions, sized.suggestions]}
         />
@@ -4122,7 +4190,7 @@ export function useBodyRecipients(
   const contacts = useContactAddresses(suggesting, false);
   const connections = use(AccountContext)?.mailboxes;
   const held = useAllMailboxes();
-  const unsuggested = useHiddenSuggestions(draft, suggesting);
+  const unsuggested = useHiddenSuggestions(draft, suggesting).hidden;
   const sections = useMemo(
     () =>
       open && query !== undefined

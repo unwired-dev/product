@@ -6738,6 +6738,41 @@ final class InboxTests: XCTestCase {
     waitUntil({ !mention.exists && body.value as? String == "Hi Rowan Hale" }, timeout: 30)
   }
 
+  // #3774: touching and holding a Recent suggestion opens the system context menu with Don't
+  // Suggest This Address and Copy Address; the first hides it from the Profile's suggestions and
+  // keeps the typed text.
+  func testDontSuggestAddress() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    app.buttons["New Message"].tap()
+    let to = app.textFields["To"]
+    XCTAssertTrue(to.waitForExistence(timeout: 15))
+    focus(to) { self.hasFocus(to) }
+    type("ro", into: to)
+    let rowan = app.buttons["Rowan Hale, rowan@example.invalid"]
+    XCTAssertTrue(rowan.waitForExistence(timeout: 30))
+    rowan.press(forDuration: 1.2)
+    let hide = app.buttons["Don’t Suggest This Address"]
+    XCTAssertTrue(hide.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Copy Address"].exists)
+    attachScreen("Don’t Suggest This Address menu", of: app, to: self)
+    hide.tap()
+    XCTAssertTrue(rowan.waitForNonExistence(timeout: 10))
+    XCTAssertEqual(to.value as? String, "ro")
+    XCTAssertFalse(
+      app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "To: Rowan Hale")).firstMatch
+        .exists)
+    attachScreen("Don’t Suggest This Address hidden", of: app, to: self)
+  }
+
   // #2656: a / first in a body block opens the Slash Command Menu's Basic Blocks; Escape closes it,
   // typing filters them, Down and Return apply a heading and one Undo restores the typed text.
   func testSlashMenu() throws {
