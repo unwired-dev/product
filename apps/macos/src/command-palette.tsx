@@ -1368,16 +1368,16 @@ function CommandRow({
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
+  const spoken = shortcut === undefined ? '' : `, ${spokenKeys(shortcut, t)}`;
   const resting = destructive ? colors.statusDestructive : colors.textPrimary;
   const color = highlighted ? colors.accentOnFill : resting;
   const secondary = highlighted ? colors.accentOnFill : colors.textSecondary;
   const dimmed = disabled ? styles.dimmed : null;
   return (
     <Pressable
-      accessibilityLabel={detail === undefined ? title : `${title}. ${detail}`}
-      // VoiceOver reads the shortcut after the name, as it does a menu item's.
-      accessibilityHint={
-        shortcut === undefined ? undefined : spokenKeys(shortcut, t)
+      // VoiceOver reads the shortcut after the name, as the Keyboard Shortcuts sheet's rows do.
+      accessibilityLabel={
+        detail === undefined ? `${title}${spoken}` : `${title}. ${detail}`
       }
       accessibilityRole="button"
       accessibilityState={{ disabled, selected: highlighted }}

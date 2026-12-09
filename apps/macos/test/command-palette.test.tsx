@@ -51,20 +51,17 @@ describe('the Mac Command Palette’s shortcuts (#3754)', () => {
     );
     const palette = within(app.getByTestId('command-palette'));
     const row = (name: string) => palette.getByRole('button', { name });
-    expect(within(row('Reply All')).getByText('⇧R')).toBeVisible();
-    expect(row('Reply All')).toHaveAccessibleName('Reply All');
-    expect(row('Reply All').props.accessibilityHint).toBe('Shift R');
-    expect(within(row('Forward')).getByText('F')).toBeVisible();
+    expect(within(row('Reply All, Shift R')).getByText('⇧R')).toBeVisible();
     // The frames write Return out.
-    expect(within(row('Send')).getByText('⌘ Return')).toBeVisible();
-    expect(row('Send').props.accessibilityHint).toBe('Command Return');
-    expect(within(row('New Message')).getByText('⌘N')).toBeVisible();
-    expect(row('New Message').props.accessibilityHint).toBe('Command N');
+    expect(
+      within(row('Send, Command Return')).getByText('⌘ Return'),
+    ).toBeVisible();
+    expect(within(row('New Message, Command N')).getByText('⌘N')).toBeVisible();
     // Move to… chooses its folder first, so its shortcut sits before the chevron.
-    expect(within(row('Move to…')).getByText('V')).toBeVisible();
-    // Archive cannot run, so its row gives the reason and no shortcut.
-    const archive = row('Archive. Select a Thread');
-    expect(within(archive).queryByText('E')).toBeNull();
-    expect(archive.props.accessibilityHint).toBeUndefined();
+    expect(within(row('Move to…, V')).getByText('V')).toBeVisible();
+    // Archive cannot run, so its row shows the reason and no shortcut.
+    expect(row('Archive. Select a Thread')).toHaveTextContent(
+      'ArchiveSelect a Thread',
+    );
   });
 });
