@@ -1058,13 +1058,13 @@ function MailboxLine({
 }
 
 // The opened message's Thread, newest first, and the Inbox its reader reads it from. A Gmail or
-// Microsoft message shows its Thread as this device holds it: alone until another message joins
-// it, its section staying in place as one does. An IMAP message shows its Thread as this device
-// saved it, once it has other messages.
+// Microsoft message, or an IMAP message naming a Thread, shows its Thread as this device holds or
+// saved it: alone until another message joins it, its section staying in place as one does.
 function useReaderThread(
   state: ReturnType<typeof useInbox>,
   inbox: InboxStore,
   id: string,
+  imap: ImapMessage | undefined,
 ) {
   const held = useMemo(
     () =>
@@ -1077,8 +1077,8 @@ function useReaderThread(
   if ('rankBodies' in inbox && held.length > 0) {
     return { thread: held, inbox };
   }
-  if ('savedThread' in inbox && saved.length > 1) {
-    return { thread: saved, inbox };
+  if ('savedThread' in inbox && imap?.thread !== undefined) {
+    return { thread: saved.length > 1 ? saved : [imap], inbox };
   }
   return { thread: held, inbox: undefined };
 }
@@ -1107,7 +1107,12 @@ function MailboxMessage({
     'openFolder' in actions ? actions.message(id) : undefined,
   );
   const message = folderMessage ?? shownMessage(state, id);
-  const { thread, inbox: threadInbox } = useReaderThread(state, actions, id);
+  const { thread, inbox: threadInbox } = useReaderThread(
+    state,
+    actions,
+    id,
+    folderMessage,
+  );
   const threaded = threadInbox !== undefined;
   const connection = mailbox?.id;
   const saving = useSaveOutcome(id, readable(state, message));

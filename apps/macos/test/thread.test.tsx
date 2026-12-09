@@ -407,12 +407,22 @@ async function imapThread() {
     'INBOX',
     imap.deliver('INBOX', { subject: 'Elsewhere', received: at(4) }),
   );
+  const inbox = await downloadedImap(imap);
+  return { open: imapReader(inbox), inbox, opened, lone };
+}
+
+async function downloadedImap(imap: ReturnType<typeof createSyntheticImap>) {
   const inbox = createImapInbox(imap.native);
   await inbox.load();
   await waitFor(() => {
     const state = inbox.getSnapshot();
     expect(state.kind === 'ready' && state.history?.complete).toBe(true);
   });
+  return inbox;
+}
+
+// Opens a message of this IMAP Inbox in the Mac reader.
+function imapReader(inbox: ReturnType<typeof createImapInbox>) {
   const single = singleMailbox(inbox, 'mailbox');
   let listed = single.getSnapshot();
   let shown = listed;
@@ -431,23 +441,22 @@ async function imapThread() {
       return shown;
     },
   };
-  const open = async (which: 'opened' | 'lone') =>
+  return async (id: string) =>
     render(
       <InboxProvider mailboxes={mailboxes}>
         <MessageDetail
           mailbox="mailbox"
-          id={which === 'opened' ? opened : lone}
+          id={id}
         />
       </InboxProvider>,
     );
-  return { open, inbox, lone };
 }
 
 describe('mac IMAP thread reader', () => {
   it('shows the Thread this device saved, in Sent too, but not its message in Trash', async () => {
     expect.hasAssertions();
-    const { open } = await imapThread();
-    await open('opened');
+    const { open, opened } = await imapThread();
+    await open(opened);
     await expect(
       screen.findByText('In mara@example.invalid · 2 messages'),
     ).resolves.toBeOnTheScreen();
@@ -461,11 +470,11 @@ describe('mac IMAP thread reader', () => {
 
   it('shows the message alone when its saved mail cannot be read', async () => {
     expect.hasAssertions();
-    const { open, inbox } = await imapThread();
+    const { open, inbox, opened } = await imapThread();
     const read = jest
       .spyOn(inbox, 'savedThread')
       .mockResolvedValue({ kind: 'failed' });
-    await open('opened');
+    await open(opened);
     await waitFor(() => {
       expect(read).toHaveBeenCalledWith(expect.any(String));
     });
@@ -475,11 +484,44 @@ describe('mac IMAP thread reader', () => {
     expect(screen.getAllByText('Synthetic Sender')).toHaveLength(1);
   });
 
+  it('keeps the opened message in place as a reply joins its Thread', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Sent', ['sent']);
+    imap.addFolder('Archive', ['archive']);
+    const root = '<porto@example.invalid>';
+    const uid = imap.deliver('Archive', {
+      subject: 'Porto trip',
+      received: Date.UTC(2026, 10, 1),
+      messageId: root,
+      body: 'Shall we go in May?',
+    });
+    const inbox = await downloadedImap(imap);
+    // A search result outside the listed folders, whose body this device keeps only in memory.
+    await inbox.searchGmail('Porto trip');
+    const downloads = () =>
+      imap.server.reads.filter((read) => read === `message Archive ${uid}`);
+    await imapReader(inbox)(`3.${uid}.Archive`);
+    await expect(
+      screen.findByText('Shall we go in May?'),
+    ).resolves.toBeOnTheScreen();
+    imap.deliver('Sent', {
+      subject: 'Re: Porto trip',
+      received: Date.UTC(2026, 10, 2),
+      inReplyTo: root,
+      body: 'May works.',
+    });
+    await act(() => inbox.openFolder('Sent'));
+    await expect(screen.findByText('May works.')).resolves.toBeOnTheScreen();
+    expect(screen.getByText('Shall we go in May?')).toBeOnTheScreen();
+    expect(downloads()).toHaveLength(1);
+  });
+
   it('shows a message of no Thread alone', async () => {
     expect.hasAssertions();
     const { open, inbox, lone } = await imapThread();
     const read = jest.spyOn(inbox, 'savedThread');
-    await open('lone');
+    await open(lone);
     await waitFor(() => {
       expect(read).toHaveBeenCalledWith(lone);
     });
