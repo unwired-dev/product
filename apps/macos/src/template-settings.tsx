@@ -406,13 +406,18 @@ export function TemplateSettings({
   const ownersKey = owners.join('\n');
   // The Profiles listed now, for answers that arrive after a Profile was removed.
   const listed = useRef(owners);
-  useLayoutEffect(() => {
-    listed.current = owners;
-  });
   // Each Profile's last list read; undefined when its reads have all failed.
   const [lists, setLists] = useState<
     ReadonlyMap<string, readonly StoredMailTemplate[] | undefined>
   >(new Map());
+  // A removed Profile's list goes at once, so it returns with a fresh read.
+  const [listedKey, setListedKey] = useState(ownersKey);
+  if (listedKey !== ownersKey) {
+    setListedKey(ownersKey);
+    setLists(
+      (last) => new Map([...last].filter(([owner]) => owners.includes(owner))),
+    );
+  }
   // The open template as it was opened, so an edit outlives another device removing it.
   const [opened, setOpened] = useState<StoredMailTemplate>();
   // Changes when Don't Save discards, so the editor starts again.
@@ -428,6 +433,15 @@ export function TemplateSettings({
   // Each read is numbered as it starts; a Profile's list takes only a read newer than it shows.
   const requests = useRef(0);
   const applied = useRef(new Map<string, number>());
+  // Reads started before a Profile was removed never apply to it.
+  useLayoutEffect(() => {
+    for (const owner of listed.current) {
+      if (!owners.includes(owner)) {
+        applied.current.set(owner, requests.current);
+      }
+    }
+    listed.current = owners;
+  });
   const readLists = useCallback(
     async (profilesRead: readonly string[]) => {
       requests.current += 1;
@@ -451,13 +465,9 @@ export function TemplateSettings({
           applied.current.set(owner, at);
         }
       }
-      // A removed Profile's cached list goes, so it returns with a fresh read. A failed read keeps
-      // the Profile's last templates, but says No templates only when it read none.
-      const { current } = listed;
+      // A failed read keeps the Profile's last templates, but says No templates only when it read none.
       setLists((last) => {
-        const next = new Map(
-          [...last].filter(([owner]) => current.includes(owner)),
-        );
+        const next = new Map(last);
         for (const [owner, list] of newer) {
           const kept = last.get(owner);
           next.set(owner, list ?? (kept?.length ? kept : undefined));
