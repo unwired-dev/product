@@ -301,7 +301,7 @@ substitute for equivalent evidence for IMAP/SMTP and Microsoft mail. For IMAP/SM
 the [certification status](../imap-mailboxes.md#certification-status) lists the
 scenarios the owner accepted without that evidence. The
 [Outlook.com certification status](../microsoft-mail.md#certification-status) lists
-the remaining Microsoft checks for public release.
+the accepted evidence and the live-account checks the owner waived.
 
 Implementation, deterministic tests and real provider/native qualification are
 separate statuses. Prototype features and closed prototype tickets do not prove

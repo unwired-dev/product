@@ -543,7 +543,7 @@ above still cover them where they can:
   reauthorization on iPad and Mac. The iPhone run observed revocation and reauthorization.
 - Live **Delivery unknown** recovery, including whether Graph preserves the submitted
   Message-ID in Sent Items and whether recovery avoids duplicate delivery, and the
-  remaining live Bcc and reply threading coverage.
+  remaining live send, Bcc and reply threading coverage.
 - The full **Undo Send** window for an iPad send with a small file and an inline image.
   The [attachment run in #3049](https://github.com/unwired-dev/product/issues/3049)
   did not establish when the message left the Outbox.
@@ -553,8 +553,9 @@ above still cover them where they can:
   Drafts check
   ([#917](https://github.com/unwired-dev/product/issues/917),
   [#1282](https://github.com/unwired-dev/product/issues/1282)).
-  `microsoft-send.test.ts` covers each interrupted step through relaunch, orphan
-  cleanup and the uncertain final send, and the hosted native suite's
+  `microsoft-send.test.ts` covers a send interrupted after part of its files were
+  attached, interrupted preparation cleanup through offline Edit and relaunch, orphan
+  draft cleanup and a lost answer to the final send, and the hosted native suite's
   `largeMicrosoftMessagesBecomeDraftsWithVerifiedFiles` the Outlook draft and upload
   sessions.
 

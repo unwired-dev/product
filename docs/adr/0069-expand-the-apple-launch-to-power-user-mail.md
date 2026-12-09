@@ -4,6 +4,16 @@ status: accepted
 
 # Expand the Apple launch to power-user mail
 
+## Personal Outlook.com release waiver, 2026-12-08
+
+The owner accepted the existing personal Outlook.com evidence for public release in
+[#855](https://github.com/unwired-dev/product/issues/855) and waived the remaining
+checks that need a real Outlook.com account, including the Mac mail loop,
+authorization recovery and uncertain delivery. The unrun scenarios stay qualification
+limitations, listed in the [certification status](../microsoft-mail.md#certification-status);
+deterministic, mocked-provider and native checks continue. This narrows the
+2026-11-30 acceptance below.
+
 ## Personal Outlook.com certification acceptance, 2026-11-30
 
 The owner accepted the recorded personal Outlook.com evidence as completing
