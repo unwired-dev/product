@@ -296,6 +296,41 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     expect(subject().props.value).toBe('Signed');
   });
 
+  it('writes a variable where the caret stays when another device changes the body', async () => {
+    expect.hasAssertions();
+    const pane = await templatesPane();
+    await pane.store.save(defaultProfile, lease);
+    await pane.show();
+    await screen.findByText('Edit “Lease follow-up”');
+
+    await fireEvent(body('Lease follow-up'), 'selectionChange', {
+      nativeEvent: { selection: { start: 9, end: 9 } },
+    });
+    await pane.other.save(defaultProfile, {
+      ...lease,
+      body: paragraph('Hello there,'),
+    });
+    await pane.activate();
+    await waitFor(() => {
+      expect(body('Lease follow-up').props.selection).toStrictEqual({
+        start: 12,
+        end: 12,
+      });
+    });
+    await press('Insert Variable');
+    await chooseMenuItem('First Name');
+    await press('Save Template');
+    await waitFor(async () => {
+      await expect(stored(pane.store)).resolves.toStrictEqual([
+        {
+          name: 'Lease follow-up',
+          subject: 'Your lease',
+          body: 'Hello there,{First Name}',
+        },
+      ]);
+    });
+  });
+
   it('discards the changes on Don’t Save for the latest version, even when the editor stays open', async () => {
     expect.hasAssertions();
     const pane = await templatesPane();

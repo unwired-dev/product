@@ -35,7 +35,12 @@ import {
 import { AppState, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { useCloseGuard } from './command-palette.tsx';
-import { DisplayLines, LinkEditor, PopUp } from './composer-controls.tsx';
+import {
+  DisplayLines,
+  keptByTextView,
+  LinkEditor,
+  PopUp,
+} from './composer-controls.tsx';
 import { askForText, askInSheet, Button, SFSymbol } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { useMailTemplates } from './mail-templates-context.ts';
@@ -171,6 +176,9 @@ function TemplateEditor({
   useLayoutEffect(() => {
     bodyNow.current = body;
   });
+  useLayoutEffect(() => {
+    selectionNow.current = selection;
+  }, [selection]);
   const edited = !sameContent(base, { ...base, subject, body });
   const name = latest?.name ?? template.name;
   // Another device's version shows while there are no changes, or once they are undone, and its
@@ -185,6 +193,14 @@ function TemplateEditor({
       setBase(latest);
       setSubject(latest.subject);
       setBody(latest.body);
+      // The text view moves the caret without reporting it; Insert Variable writes where it is.
+      const kept = keptByTextView(
+        selection,
+        displayOf(body).text.length,
+        displayOf(latest.body).text.length,
+      );
+      setSelection(kept);
+      setPlaced(kept);
     }
   }
   const gone = !edited && latest === null;
