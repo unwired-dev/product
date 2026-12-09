@@ -1,8 +1,10 @@
 import type { TurboModule } from 'react-native';
 
+import { createImapInbox } from '@private-email/mail-core/imap-inbox';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { singleMailbox } from '@private-email/mail-core/mailboxes';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
+import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import { syntheticMailboxes } from '@private-email/mail-core/testing/registration-vault';
 import {
   act,
@@ -366,5 +368,104 @@ describe('mac thread reader', () => {
       title: 'Open this link in your browser?',
       passage: 'https://example.invalid/map',
     });
+  });
+});
+
+// An IMAP Inbox message whose Thread has a reply in Sent and one in Trash, beside a message of no
+// Thread, with every folder's history downloaded; opened in the Mac reader.
+async function imapThread() {
+  const imap = createSyntheticImap();
+  imap.addFolder('Sent', ['sent']);
+  imap.addFolder('Trash', ['trash']);
+  const root = '<lisbon@example.invalid>';
+  const id = (folder: string, uid: number) =>
+    `${folder === 'INBOX' ? 7 : 3}.${uid}.${folder}`;
+  const at = (day: number) => Date.UTC(2026, 10, day);
+  const opened = id(
+    'INBOX',
+    imap.deliver('INBOX', {
+      subject: 'Lisbon weekend',
+      received: at(1),
+      address: 'ana@example.invalid',
+      messageId: root,
+    }),
+  );
+  imap.deliver('Sent', {
+    subject: 'Re: Lisbon weekend',
+    received: at(2),
+    address: 'mara@example.invalid',
+    inReplyTo: root,
+  });
+  imap.deliver('Trash', {
+    subject: 'Re: Lisbon weekend',
+    received: at(3),
+    address: 'deleted@example.invalid',
+    inReplyTo: root,
+  });
+  const lone = id(
+    'INBOX',
+    imap.deliver('INBOX', { subject: 'Elsewhere', received: at(4) }),
+  );
+  const inbox = createImapInbox(imap.native);
+  await inbox.load();
+  await waitFor(() => {
+    const state = inbox.getSnapshot();
+    expect(state.kind === 'ready' && state.history?.complete).toBe(true);
+  });
+  const single = singleMailbox(inbox, 'mailbox');
+  let listed = single.getSnapshot();
+  let shown = listed;
+  const mailboxes = {
+    ...single,
+    getSnapshot: () => {
+      const next = single.getSnapshot();
+      if (next !== listed) {
+        listed = next;
+        shown = next.map((each) => ({
+          ...each,
+          provider: 'imap' as const,
+          address: 'mara@example.invalid',
+        }));
+      }
+      return shown;
+    },
+  };
+  const open = async (which: 'opened' | 'lone') =>
+    render(
+      <InboxProvider mailboxes={mailboxes}>
+        <MessageDetail
+          mailbox="mailbox"
+          id={which === 'opened' ? opened : lone}
+        />
+      </InboxProvider>,
+    );
+  return { open, inbox };
+}
+
+describe('mac IMAP thread reader', () => {
+  it('shows the Thread this device saved, in Sent too, but not its message in Trash', async () => {
+    expect.hasAssertions();
+    const { open } = await imapThread();
+    await open('opened');
+    await expect(
+      screen.findByText('In mara@example.invalid · 2 messages'),
+    ).resolves.toBeOnTheScreen();
+    expect(screen.getAllByText('Synthetic Sender')).toHaveLength(2);
+    expect(screen.getByText(/mara@example\.invalid$/u)).toBeOnTheScreen();
+    expect(screen.queryByText(/deleted@example\.invalid/u)).toBeNull();
+  });
+
+  it('shows a message of no Thread alone', async () => {
+    expect.hasAssertions();
+    const { open, inbox } = await imapThread();
+    const read = jest.spyOn(inbox, 'savedThread');
+    await open('lone');
+    await waitFor(() => {
+      expect(read).toHaveBeenCalled();
+    });
+    expect(
+      await screen.findByText('In mara@example.invalid'),
+    ).toBeOnTheScreen();
+    expect(screen.getAllByText('Synthetic Sender')).toHaveLength(1);
   });
 });

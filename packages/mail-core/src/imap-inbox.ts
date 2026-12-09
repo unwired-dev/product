@@ -147,7 +147,12 @@ import {
 import { savedBodyTexts } from './saved-body-search.ts';
 import { answerFromSaved } from './saved-mail.ts';
 import { latestSentTo, savedImapSent } from './sent-history.ts';
-import { savedImapThreads, threadMail } from './thread-mail.ts';
+import {
+  including,
+  savedImapThread,
+  savedImapThreads,
+  threadMail,
+} from './thread-mail.ts';
 
 export { applyFolderRead, inboxFolder } from './imap-model.ts';
 export type {
@@ -4309,6 +4314,46 @@ export function createImapInbox(
           'The latest Sent message',
         ),
       ),
+    // The saved messages of the Thread the held message `id` names, the message among them, newest
+    // first, in this connection's folders on the side it was opened from (`savedImapThread`),
+    // without asking the server; undefined when the message is not held here or names no Thread, or
+    // the Inbox has no saved mail, or closed or changed meanwhile. Each opens, as `savedThreadMail`
+    // holds them.
+    savedThread: (id: string): Promise<ThreadMail<ImapMessage> | undefined> => {
+      const shown = messageOf(id);
+      const thread = shown?.thread;
+      if (shown === undefined || thread === undefined) {
+        return Promise.resolve(undefined);
+      }
+      const spamAndTrash = new Set(
+        roleFolders(document?.folders ?? [])
+          .filter(({ roles }) =>
+            roles.some((role) => role === 'junk' || role === 'trash'),
+          )
+          .map(({ name }) => name),
+      );
+      return runLogged(
+        fromSaved(
+          (stored) =>
+            savedImapThread(
+              stored,
+              { folder: shown.folder, thread },
+              spamAndTrash,
+            ),
+          threadMail,
+          'Thread mail',
+        ).pipe(
+          Effect.map((answer) =>
+            answer?.kind === 'read'
+              ? {
+                  ...answer,
+                  messages: holdSaved(including(answer.messages, shown)),
+                }
+              : answer,
+          ),
+        ),
+      );
+    },
     // Every saved message of these Threads in every folder, without asking the server; undefined
     // when the Inbox has no saved mail, or closed or changed meanwhile. The messages no folder
     // shows are held for the reader, as search results are, so each one opens.

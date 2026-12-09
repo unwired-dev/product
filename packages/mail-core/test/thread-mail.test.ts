@@ -761,3 +761,73 @@ describe('the saved IMAP mail of some Threads', () => {
     expect(answers).toStrictEqual([[], []]);
   });
 });
+
+describe("the saved IMAP mail of an opened message's Thread", () => {
+  const root = '<plans@example.invalid>';
+
+  it('lists the Thread in every folder but Drafts, Spam and Trash, and asks the server nothing', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Sent', ['sent']);
+    imap.addFolder('Drafts', ['drafts']);
+    imap.addFolder('Junk', ['junk']);
+    imap.addFolder('Trash', ['trash']);
+    const opened = `7.${imap.deliver('INBOX', { subject: 'Plans', received: day(1), messageId: root })}.INBOX`;
+    const reply = `3.${imap.deliver('Sent', { subject: 'Re: Plans', received: day(2), inReplyTo: root })}.Sent`;
+    imap.deliver('Drafts', {
+      subject: 'Re: Plans',
+      received: day(3),
+      inReplyTo: root,
+      flags: [String.raw`\Draft`],
+    });
+    imap.deliver('Junk', {
+      subject: 'Re: Plans',
+      received: day(4),
+      inReplyTo: root,
+    });
+    imap.deliver('Trash', {
+      subject: 'Re: Plans',
+      received: day(5),
+      inReplyTo: root,
+    });
+    imap.deliver('INBOX', { subject: 'Plans', received: day(6) });
+    const inbox = await downloaded(imap);
+    const reads = imap.server.reads.length;
+    imap.server.failure = 'offline';
+    expect(ids(await inbox.savedThread(opened))).toStrictEqual([reply, opened]);
+    expect(imap.server.reads).toHaveLength(reads);
+  });
+
+  it('lists only the folder of a message opened from Spam or Trash', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Junk', ['junk']);
+    imap.addFolder('Trash', ['trash']);
+    imap.deliver('INBOX', {
+      subject: 'Plans',
+      received: day(1),
+      messageId: root,
+    });
+    const first = `3.${imap.deliver('Trash', { subject: 'Re: Plans', received: day(2), inReplyTo: root })}.Trash`;
+    imap.deliver('Junk', {
+      subject: 'Re: Plans',
+      received: day(3),
+      inReplyTo: root,
+    });
+    const second = `3.${imap.deliver('Trash', { subject: 'Re: Plans', received: day(4), inReplyTo: root })}.Trash`;
+    const inbox = await downloaded(imap);
+    await inbox.openFolder('Trash');
+    expect(ids(await inbox.savedThread(first))).toStrictEqual([second, first]);
+  });
+
+  it('answers nothing for a message naming no Thread or not held here', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    const lone = `7.${imap.deliver('INBOX', { subject: 'Lone', received: day(1) })}.INBOX`;
+    const inbox = await downloaded(imap);
+    expect([
+      await inbox.savedThread(lone),
+      await inbox.savedThread('7.99.INBOX'),
+    ]).toStrictEqual([undefined, undefined]);
+  });
+});

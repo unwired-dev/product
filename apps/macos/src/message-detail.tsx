@@ -1,6 +1,10 @@
 import type { CommandTarget } from '@private-email/mail-core/commands';
 import type { MenuItem } from '@private-email/mail-core/context-menu';
 import type { ErrorReporting } from '@private-email/mail-core/error-reporting';
+import type {
+  ImapInbox,
+  ImapMessage,
+} from '@private-email/mail-core/imap-inbox';
 import type { GmailInbox } from '@private-email/mail-core/inbox-store';
 import type { ResponseKind } from '@private-email/mail-core/responses';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
@@ -796,7 +800,53 @@ function SenderLine({
   );
 }
 
-type ThreadEntry = ReturnType<typeof threadMessages>[number];
+type ThreadEntry = ReturnType<typeof threadMessages>[number] | ImapMessage;
+
+// The opened IMAP message's Thread as this device saved it (`savedThread`), newest first; none
+// until it is read, nor when the message names no Thread or its saved mail cannot be read. Read
+// again as the Inbox changes, one read at a time.
+function useSavedThread(inbox: InboxStore, id: string) {
+  const [thread, setThread] =
+    useState<Readonly<{ id: string; messages: readonly ThreadEntry[] }>>();
+  useEffect(() => {
+    if (!('savedThread' in inbox)) {
+      return undefined;
+    }
+    let current = true;
+    let reading = false;
+    let again = false;
+    const read = async () => {
+      if (reading) {
+        again = true;
+        return;
+      }
+      reading = true;
+      const answer = await inbox.savedThread(id).catch(() => undefined);
+      reading = false;
+      if (!current) {
+        return;
+      }
+      if (again) {
+        again = false;
+        void read();
+        return;
+      }
+      setThread({
+        id,
+        messages: answer?.kind === 'read' ? answer.messages : [],
+      });
+    };
+    void read();
+    const unsubscribe = inbox.subscribe(() => {
+      void read();
+    });
+    return () => {
+      current = false;
+      unsubscribe();
+    };
+  }, [inbox, id]);
+  return thread?.id === id ? thread.messages : [];
+}
 
 // Where `view` lies in the reader's content.
 // The opened message's Thread in one flat scroll, newest first: the opened message as `children`,
@@ -810,7 +860,7 @@ function ThreadMessages({
   opened,
   children,
 }: {
-  readonly inbox: GmailInbox;
+  readonly inbox: GmailInbox | ImapInbox;
   readonly messages: readonly ThreadEntry[];
   readonly opened: string;
   readonly children: ReactNode;
@@ -894,7 +944,9 @@ function ThreadMessages({
         distance === 0 ? undefined : order[index + distance],
       ])
       .filter((id) => id !== undefined);
-    const release = inbox.rankBodies(ranked);
+    // IMAP reads bodies in the order asked, with no ranking to release.
+    const release =
+      'rankBodies' in inbox ? inbox.rankBodies(ranked) : undefined;
     for (const id of ranked) {
       void inbox.readMessage(id);
     }
@@ -942,7 +994,7 @@ function ThreadMessage({
   message,
   next,
 }: {
-  readonly inbox: GmailInbox;
+  readonly inbox: GmailInbox | ImapInbox;
   readonly message: ThreadEntry;
   // Below another message, after a separator.
   readonly next: boolean;
@@ -1005,6 +1057,32 @@ function MailboxLine({
   );
 }
 
+// The opened message's Thread, newest first, and the Inbox its reader reads it from. A Gmail or
+// Microsoft message shows its Thread as this device holds it: alone until another message joins
+// it, its section staying in place as one does. An IMAP message shows its Thread as this device
+// saved it, once it has other messages.
+function useReaderThread(
+  state: ReturnType<typeof useInbox>,
+  inbox: InboxStore,
+  id: string,
+) {
+  const held = useMemo(
+    () =>
+      state.kind === 'ready' && 'labels' in state
+        ? threadMessages(state, id)
+        : [],
+    [state, id],
+  );
+  const saved = useSavedThread(inbox, id);
+  if ('rankBodies' in inbox && held.length > 0) {
+    return { thread: held, inbox };
+  }
+  if ('savedThread' in inbox && saved.length > 1) {
+    return { thread: saved, inbox };
+  }
+  return { thread: held, inbox: undefined };
+}
+
 function MailboxMessage({
   id,
   folder,
@@ -1029,17 +1107,8 @@ function MailboxMessage({
     'openFolder' in actions ? actions.message(id) : undefined,
   );
   const message = folderMessage ?? shownMessage(state, id);
-  // The opened Gmail message's Thread as this device holds it, newest first.
-  const thread = useMemo(
-    () =>
-      state.kind === 'ready' && 'labels' in state
-        ? threadMessages(state, id)
-        : [],
-    [state, id],
-  );
-  // A message of a Gmail or Microsoft mailbox shows its Thread: alone until another message
-  // joins it, its section staying in place as one does.
-  const threaded = thread.length > 0 && 'rankBodies' in actions;
+  const { thread, inbox: threadInbox } = useReaderThread(state, actions, id);
+  const threaded = threadInbox !== undefined;
   const connection = mailbox?.id;
   const saving = useSaveOutcome(id, readable(state, message));
   const downloads = useRememberedDownloads(use(AccountContext), useProfile());
@@ -1181,15 +1250,15 @@ function MailboxMessage({
               </Text>
               <SaveOutcomeContext value={saving.start}>
                 <DownloadsContext value={downloads}>
-                  {threaded ? (
+                  {threadInbox === undefined ? (
+                    opened
+                  ) : (
                     <ThreadMessages
-                      inbox={actions}
+                      inbox={threadInbox}
                       messages={thread}
                       opened={message.id}>
                       {opened}
                     </ThreadMessages>
-                  ) : (
-                    opened
                   )}
                 </DownloadsContext>
               </SaveOutcomeContext>
