@@ -385,6 +385,7 @@ function TemplateEditor({
     // Why it was refused: another device's change keeps these changes, which the next try stores.
     const list = await readList();
     if (!mounted.current) {
+      notSaved(t, t('templates.notSavedDetail'));
       return false;
     }
     const current = list?.find(({ id }) => id === template.id);
@@ -474,6 +475,10 @@ function TemplateEditor({
   // Leaving Settings with changes stores them; a refused save says so. Another Product Account
   // signed in meanwhile receives nothing.
   const leaveSettings = () => {
+    // Changes undone back to the stored version leave nothing kept.
+    if (!edited && !pending.current) {
+      kept.delete(keyOf(template));
+    }
     if (
       !edited ||
       discarded.current ||
