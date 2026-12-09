@@ -303,12 +303,9 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     await pane.show();
     await screen.findByText('Edit “Lease follow-up”');
 
-    const select = async (at: number, text: string) => {
-      await fireEvent(body('Lease follow-up'), 'selectionChange', {
-        nativeEvent: { selection: { start: at, end: at }, text },
-      });
-    };
-    await select(9, 'Hi there,');
+    await fireEvent(body('Lease follow-up'), 'selectionChange', {
+      nativeEvent: { selection: { start: 9, end: 9 } },
+    });
     await pane.other.save(defaultProfile, {
       ...lease,
       body: paragraph('Hello there,'),
@@ -320,17 +317,6 @@ describe('the Settings window’s Templates pane (#3739)', () => {
         end: 12,
       });
     });
-    // A typed change undone takes the next version; its selection event, measured in the text
-    // before, follows the caret there.
-    await fireEvent.changeText(body('Lease follow-up'), 'Hello there,X');
-    await select(13, 'Hello there,X');
-    await pane.other.save(defaultProfile, {
-      ...lease,
-      body: paragraph('Hello there, all'),
-    });
-    await pane.activate();
-    await fireEvent.changeText(body('Lease follow-up'), 'Hello there,');
-    await select(12, 'Hello there,');
     await press('Insert Variable');
     await chooseMenuItem('First Name');
     await press('Save Template');
@@ -339,42 +325,13 @@ describe('the Settings window’s Templates pane (#3739)', () => {
         {
           name: 'Lease follow-up',
           subject: 'Your lease',
-          body: 'Hello there, all{First Name}',
-        },
-      ]);
-    });
-
-    // Forward Delete leaves the caret, so the next event is a click in the version taken.
-    await fireEvent.changeText(
-      body('Lease follow-up'),
-      'XHello there, all{First Name}',
-    );
-    await select(0, 'XHello there, all{First Name}');
-    await pane.other.save(defaultProfile, {
-      ...lease,
-      body: paragraph('Hello there, all{First Name}!'),
-    });
-    await pane.activate();
-    await fireEvent.changeText(
-      body('Lease follow-up'),
-      'Hello there, all{First Name}',
-    );
-    await select(5, 'Hello there, all{First Name}!');
-    await press('Insert Variable');
-    await chooseMenuItem('Full Name');
-    await press('Save Template');
-    await waitFor(async () => {
-      await expect(stored(pane.store)).resolves.toStrictEqual([
-        {
-          name: 'Lease follow-up',
-          subject: 'Your lease',
-          body: 'Hello{Full Name} there, all{First Name}!',
+          body: 'Hello there,{First Name}',
         },
       ]);
     });
   });
 
-  it('keeps a synced body that typing reaches first, and Forward Delete removes what follows', async () => {
+  it('removes what follows on Forward Delete, and shows a synced version once no field is edited', async () => {
     expect.hasAssertions();
     const pane = await templatesPane();
     await pane.store.save(defaultProfile, {
@@ -411,21 +368,13 @@ describe('the Settings window’s Templates pane (#3739)', () => {
       );
     });
 
-    // Undoing a change takes the synced body, which the field has not shown when X arrives.
-    await fireEvent.changeText(field, 'xQ');
-    await pane.other.save(defaultProfile, {
-      ...lease,
-      body: paragraph('x all'),
-    });
+    // While a field is being edited, a synced version waits, so no keystroke races it.
+    await fireEvent(subject(), 'focus');
+    await pane.other.save(defaultProfile, { ...lease, subject: 'Moved out' });
     await pane.activate();
-    await fireEvent.changeText(field, 'x');
-    await fireEvent.changeText(field, 'xX');
-    await press('Save Template');
-    await waitFor(async () => {
-      await expect(stored(pane.store)).resolves.toStrictEqual([
-        { name: 'Lease follow-up', subject: 'Your lease', body: 'x allX' },
-      ]);
-    });
+    expect(subject().props.value).toBe('Your lease');
+    await fireEvent(subject(), 'blur');
+    expect(subject().props.value).toBe('Moved out');
   });
 
   it('discards the changes on Don’t Save for the latest version, even when the editor stays open', async () => {

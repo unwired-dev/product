@@ -181,15 +181,22 @@ function TemplateEditor({
   }, [selection]);
   // The key a deletion came from: where both read alike, Forward Delete removes what follows.
   const deletion = useRef<'backward' | 'forward'>(undefined);
-  // The body text the field reported last, until the editor changes the body itself. The field
-  // keeps showing it when a synced body reaches it after further typing.
-  const reported = useRef<string>(undefined);
+  // A field being edited; a synced version waits until none is, so no keystroke races it.
+  const [focused, setFocused] = useState(false);
+  const focus = {
+    onBlur: () => {
+      setFocused(false);
+    },
+    onFocus: () => {
+      setFocused(true);
+    },
+  };
   const edited = !sameContent(base, { ...base, subject, body });
   const name = latest?.name ?? template.name;
-  // Another device's version shows while there are no changes, or once they are undone, and its
-  // removal closes the editor.
+  // Another device's version shows while there are no changes, or once they are undone, outside
+  // the fields; its removal closes the editor.
   const [read, setRead] = useState(latest);
-  if (read !== latest && !edited) {
+  if (read !== latest && !edited && !focused) {
     setRead(latest);
     if (latest !== null) {
       setExpected(latest);
@@ -333,6 +340,7 @@ function TemplateEditor({
           </Text>
           <TextInput
             accessibilityLabel={t('templates.subject')}
+            {...focus}
             editable={!busy}
             onChangeText={setSubject}
             style={[styles.subjectInput, { color: colors.textPrimary }]}
@@ -341,16 +349,15 @@ function TemplateEditor({
         </View>
         <TextInput
           accessibilityLabel={t('templates.body', { name })}
+          {...focus}
           editable={!busy}
           multiline
           onChangeText={(text) => {
             const result = applyText(bodyNow.current, text, {
               selection: selectionNow.current,
               deletion: deletion.current,
-              shown: reported.current,
             });
             deletion.current = undefined;
-            reported.current = text;
             show(result.document, result.selection);
           }}
           onKeyDown={({ nativeEvent }) => {
@@ -362,19 +369,8 @@ function TemplateEditor({
             }
           }}
           onSelectionChange={({ nativeEvent }) => {
-            // Fabric's event carries the text it measured; one from before a synced body was
-            // taken moves as the text view moved its caret.
-            const text =
-              'text' in nativeEvent && typeof nativeEvent.text === 'string'
-                ? nativeEvent.text
-                : undefined;
-            const shown = displayOf(bodyNow.current).text.length;
-            const at =
-              text === undefined
-                ? nativeEvent.selection
-                : keptByTextView(nativeEvent.selection, text.length, shown);
-            selectionNow.current = at;
-            setSelection(at);
+            selectionNow.current = nativeEvent.selection;
+            setSelection(nativeEvent.selection);
             setPlaced(undefined);
           }}
           scrollEnabled={false}
@@ -405,7 +401,6 @@ function TemplateEditor({
             source={body}
             onChange={(link, text, href) => {
               const result = setLink(body, link, { text, href });
-              reported.current = undefined;
               show(result.document, result.selection);
             }}
           />
@@ -423,7 +418,6 @@ function TemplateEditor({
                   selectionNow.current,
                   `{${variable}}`,
                 );
-                reported.current = undefined;
                 show(result.document, result.selection);
               },
             }))}
