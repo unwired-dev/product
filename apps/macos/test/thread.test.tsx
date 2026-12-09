@@ -578,6 +578,69 @@ describe('mac IMAP thread reader', () => {
     expect(downloads()).toHaveLength(1);
   });
 
+  it('leaves the reader where it is as a newer reply joins a message first read alone', async () => {
+    expect.hasAssertions();
+    const scrollTo = jest
+      .spyOn(ScrollView.prototype, 'scrollTo')
+      .mockReturnValue(undefined);
+    scrollTo.mockClear();
+    const imap = createSyntheticImap();
+    imap.addFolder('Sent', ['sent']);
+    imap.addFolder('Archive', ['archive']);
+    const root = '<porto@example.invalid>';
+    const uid = imap.deliver('Archive', {
+      subject: 'Porto trip',
+      received: Date.UTC(2026, 10, 1),
+      messageId: root,
+    });
+    const inbox = await downloadedImap(imap);
+    await inbox.searchGmail('Porto trip');
+    const { savedThread } = inbox;
+    let release = (): void => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- Hold the first saved read until the test gives it.
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    jest.spyOn(inbox, 'savedThread').mockImplementation(async (id) => {
+      await held;
+      return savedThread(id);
+    });
+    await imapReader(inbox)(`3.${uid}.Archive`);
+    const { reader, section } = openedIn('Synthetic Sender');
+    const report = async (extent: number, y: number) => {
+      await act(async () => {
+        await fireEvent(reader, 'layout', {
+          nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
+        });
+        await fireEvent(reader, 'contentSizeChange', 600, extent);
+        await fireEvent(section, 'layout', {
+          nativeEvent: { layout: { x: 0, y, width: 600, height: 300 } },
+        });
+        // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the reports.
+        await new Promise((resolve) => {
+          setTimeout(resolve, 0);
+        });
+      });
+    };
+    // The message lays out before its first read, which finds it alone and leaves its frame be.
+    await report(900, 60);
+    await act(async () => {
+      release();
+      await held;
+    });
+    imap.deliver('Sent', {
+      subject: 'Re: Porto trip',
+      received: Date.UTC(2026, 10, 2),
+      inReplyTo: root,
+      body: 'May works.',
+    });
+    await act(() => inbox.openFolder('Sent'));
+    await expect(screen.findByText('May works.')).resolves.toBeOnTheScreen();
+    await report(1600, 400);
+    expect(scrollTo).not.toHaveBeenCalled();
+    jest.restoreAllMocks();
+  });
+
   it('shows a message of no Thread alone', async () => {
     expect.hasAssertions();
     const { open, inbox, lone } = await imapThread();

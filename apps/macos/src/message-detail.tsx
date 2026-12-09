@@ -910,6 +910,12 @@ function ThreadMessages({
       viewport.scrollTo(offset);
     }
   }, [index, opened, viewport]);
+  // First read as the newest, it stays where the reader opens though its frame does not change.
+  useEffect(() => {
+    if (settled && index === 0) {
+      placed.current = opened;
+    }
+  }, [index, opened, settled]);
   // AppKit reports one layout's sizes one by one, the content's before the opened section's:
   // the reader weighs them once all have arrived.
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
