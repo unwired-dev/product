@@ -1802,7 +1802,9 @@ final class WindowTests: XCTestCase {
     let tokens = ["Cc: anna@kestrel.studio", "Cc: milan@kestrel.studio"].map { window.buttons[$0] }
     let anna = try XCTUnwrap(tokens.first)
     XCTAssertTrue(anna.waitForExistence(timeout: 10))
-    anna.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
+    XCUIElement.perform(withKeyModifiers: .control) {
+      anna.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+    }
     let item = app.menuItems["Remove “kestrel.studio” Recipients…"]
     XCTAssertTrue(item.waitForExistence(timeout: 5))
     // The menu is its own window, so the screen holds it.

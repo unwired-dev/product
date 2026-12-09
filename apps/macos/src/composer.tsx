@@ -1305,7 +1305,9 @@ export function Recipients({
     const count = listed.length;
     const removing = await confirm({
       title: t('drafts.removeDomain.title', { count, domain }),
-      detail: listed
+      detail: '',
+      // Scrolls, so a long list stays reviewable within the sheet.
+      passage: listed
         .map(({ field: each, recipient }) =>
           t('drafts.removeDomain.entry', {
             address: recipient.address,
@@ -1319,11 +1321,14 @@ export function Recipients({
       symbol: { name: 'tag', color: colors.textSecondary },
     });
     if (removing) {
+      const current = getDraft();
+      const next = withoutRecipients(
+        current,
+        listed.map(({ recipient }) => recipient),
+      );
+      // Cc and Bcc stay shown even once the removal empties them.
       onChange(
-        withoutRecipients(
-          getDraft(),
-          listed.map(({ recipient }) => recipient),
-        ),
+        showsCopies(current) ? { ...next, copies: true } : next,
         false,
         field,
       );

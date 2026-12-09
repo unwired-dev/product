@@ -567,6 +567,7 @@ export function useConfirmation() {
       action: string;
       destructive?: boolean;
       symbol?: SheetQuestion['symbol'];
+      passage?: string;
     }>,
   ) => {
     asked.current?.retire();
@@ -575,6 +576,7 @@ export function useConfirmation() {
       title: question.title,
       detail: question.detail,
       ...(question.symbol === undefined ? {} : { symbol: question.symbol }),
+      ...(question.passage === undefined ? {} : { passage: question.passage }),
       ...(destructive
         ? {
             buttons: [question.cancel, question.action],

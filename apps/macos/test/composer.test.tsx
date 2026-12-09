@@ -1001,7 +1001,8 @@ describe('composing Drafts', () => {
     await ask();
     expect(sheetShown()).toStrictEqual({
       title: 'Remove 3 “kestrel.studio” recipients?',
-      detail:
+      detail: '',
+      passage:
         'anna@kestrel.studio · To\nmilan@Kestrel.Studio · Cc\nops@kestrel.studio · Bcc',
       buttons: ['Remove 3', 'Cancel'],
       cancel: 1,
