@@ -283,6 +283,13 @@ describe('the Settings window’s Templates pane (#3739)', () => {
       ]);
     });
     expect(sheetShown()).toBeUndefined();
+
+    // Changes undone show the version that arrived meanwhile.
+    await fireEvent.changeText(subject(), 'Renewal terms, signed');
+    await pane.other.save(defaultProfile, { ...lease, subject: 'Signed' });
+    await pane.activate();
+    await fireEvent.changeText(subject(), 'Renewal terms');
+    expect(subject().props.value).toBe('Signed');
   });
 
   it('discards the changes on Don’t Save for the latest version, even when the editor stays open', async () => {

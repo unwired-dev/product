@@ -172,16 +172,12 @@ function TemplateEditor({
   const edited =
     base === null || !sameContent(base, { ...base, subject, body });
   const name = latest?.name ?? template.name;
-  // Another device's version shows while there are no changes, and its removal closes the editor.
+  // Another device's version shows while there are no changes, or once they are undone, and its
+  // removal closes the editor.
   const [read, setRead] = useState(latest);
-  if (read !== latest) {
+  if (read !== latest && !edited) {
     setRead(latest);
-    if (
-      !edited &&
-      base !== null &&
-      latest !== null &&
-      !sameContent(latest, base)
-    ) {
+    if (base !== null && latest !== null && !sameContent(latest, base)) {
       setBase(latest);
       setSubject(latest.subject);
       setBody(latest.body);
