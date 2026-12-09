@@ -330,6 +330,11 @@ nothing while the reader offers no Move to…
 is hidden, as the approved menu frames draw none. It is unavailable outside Inbox
 windows, while a sheet is open and while a text field, text view or web view has
 focus, so the key still types there.
+Down and Up in the Inbox search field, without a modifier, open the next and previous
+message row exactly as J and K do, across the saved and server results the search
+lists, and the field keeps focus and its text; Shift, Option, Command and Control
+arrows still move the caret
+([#3745](https://github.com/unwired-dev/product/issues/3745)).
 Help › Keyboard Shortcuts opens the approved Keyboard Shortcuts sheet on the key
 Inbox window, as an AppKit sheet that Done or Escape ends; it is offered only in
 an Inbox window with no open sheet. It lists only shortcuts that work: the

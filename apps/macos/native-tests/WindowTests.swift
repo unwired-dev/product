@@ -416,6 +416,27 @@ final class WindowTests: XCTestCase {
     app.typeText("jk")
     XCTAssertEqual(search.value as? String, "jk")
     XCTAssertFalse(nextAvailable())
+    // #3745: Down and Up in the search field open the next and previous result, and the field keeps
+    // its focus, text and caret: the next character lands after the text.
+    app.typeKey("a", modifierFlags: .command)
+    app.typeText("update")
+    waitUntil { search.value as? String == "update" }
+    waitUntil { selected.count <= 1 && window.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "update")).count > 2 }
+    // The earlier selection shows only if the new results list it.
+    let opened = selected.count == 1 ? selected.firstMatch.label : nil
+    app.typeKey(.downArrow, modifierFlags: [])
+    waitUntil { selected.count == 1 && selected.firstMatch.label != opened }
+    let held = try XCTUnwrap(selectedLabel())
+    app.typeKey(.downArrow, modifierFlags: [])
+    waitUntil { selected.count == 1 && selected.firstMatch.label != held }
+    let below = try XCTUnwrap(selectedLabel())
+    app.typeKey(.upArrow, modifierFlags: [])
+    waitUntil { selected.count == 1 && selected.firstMatch.label == held }
+    XCTAssertNotEqual(below, held)
+    XCTAssertEqual(search.value as? String, "update")
+    app.typeText("s")
+    waitUntil { search.value as? String == "updates" }
   }
 
   // #3576: Shift-Down and Shift-Up (Extend Selection) start selecting from the open message and add
