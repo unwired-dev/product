@@ -108,7 +108,7 @@ function TemplateEditor({
   onNew,
   onGone,
   onDiscard,
-  onRead,
+  readList,
 }: {
   readonly template: StoredMailTemplate;
   // The stored version as last read, or null once another device removed it.
@@ -119,8 +119,8 @@ function TemplateEditor({
   readonly onGone: () => void;
   // Reopens the template as stored, without the changes.
   readonly onDiscard: () => void;
-  // Takes the Profile's list a refused save read.
-  readonly onRead: (list: readonly StoredMailTemplate[]) => void;
+  // Reads the Profile's list into the page, which it also resolves; undefined when it fails.
+  readonly readList: () => Promise<readonly StoredMailTemplate[] | undefined>;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -201,12 +201,9 @@ function TemplateEditor({
       return true;
     }
     // Why it was refused: another device's change keeps these changes, which the next try stores.
-    const list = await store.templates(template.profile).catch(() => undefined);
+    const list = await readList();
     if (!mounted.current) {
       return false;
-    }
-    if (list !== undefined) {
-      onRead(list);
     }
     const current = list?.find(({ id }) => id === template.id);
     if (list !== undefined && base !== null && current === undefined) {
@@ -406,52 +403,52 @@ export function TemplateSettings({
   const [generation, setGeneration] = useState(0);
   const anchor = useRef<View>(null);
   const question = useRef<{ readonly retire: () => void }>(undefined);
-  // Only the latest read shows, and none once unmounted.
-  const reads = useRef(0);
-  // Per Profile, the read a list taken elsewhere (a refused save's) is newer than.
-  const adopted = useRef(new Map<string, number>());
   useLayoutEffect(
     () => () => {
-      reads.current += 1;
       question.current?.retire();
     },
     [],
   );
-  const read = useCallback(async () => {
-    reads.current += 1;
-    const at = reads.current;
-    const results = await Promise.all(
-      ownersKey
-        .split('\n')
-        .map(
+  // Each read is numbered as it starts; a Profile's list takes only a read newer than it shows.
+  const requests = useRef(0);
+  const applied = useRef(new Map<string, number>());
+  const readLists = useCallback(
+    async (profilesRead: readonly string[]) => {
+      requests.current += 1;
+      const at = requests.current;
+      const results = await Promise.all(
+        profilesRead.map(
           async (owner) =>
             [
               owner,
               await store.templates(owner).catch(() => undefined),
             ] as const,
         ),
-    );
-    if (at === reads.current) {
-      // A failed read keeps the Profile's last templates, but says No templates only when it read none.
-      setLists(
-        (last) =>
-          new Map(
-            results.map(([owner, list]) => {
-              const kept = last.get(owner);
-              if ((adopted.current.get(owner) ?? 0) >= at) {
-                return [owner, kept];
-              }
-              return [owner, list ?? (kept?.length ? kept : undefined)];
-            }),
-          ),
       );
-    }
-  }, [ownersKey, store]);
-  // A list read elsewhere replaces the Profile's part of reads already in flight.
-  const adopt = (profile: string, list: readonly StoredMailTemplate[]) => {
-    adopted.current.set(profile, reads.current);
-    setLists((all) => new Map(all).set(profile, list));
-  };
+      const newer = results.filter(
+        ([owner]) => (applied.current.get(owner) ?? 0) < at,
+      );
+      for (const [owner, list] of newer) {
+        if (list !== undefined) {
+          applied.current.set(owner, at);
+        }
+      }
+      // A failed read keeps the Profile's last templates, but says No templates only when it read none.
+      setLists((last) => {
+        const next = new Map(last);
+        for (const [owner, list] of newer) {
+          const kept = last.get(owner);
+          next.set(owner, list ?? (kept?.length ? kept : undefined));
+        }
+        return next;
+      });
+      return results;
+    },
+    [store],
+  );
+  const read = useCallback(async () => {
+    await readLists(ownersKey.split('\n'));
+  }, [ownersKey, readLists]);
   // Reads again once a synchronize, such as the one each change starts, has landed.
   const synchronized = useCallback(async () => {
     await store.synchronize();
@@ -607,8 +604,9 @@ export function TemplateSettings({
           onGone={() => {
             setOpened(undefined);
           }}
-          onRead={(list) => {
-            adopt(opened.profile, list);
+          readList={async () => {
+            const [result] = await readLists([opened.profile]);
+            return result?.[1];
           }}
           onDiscard={() => {
             // A fresh editor, then a fresh read: it shows what is stored, or closes once removed.
