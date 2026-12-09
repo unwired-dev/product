@@ -1880,6 +1880,8 @@ These steps still use touch on iPhone and iPad:
 - Opening the palette, by the header swipe or the iPad command input. iOS
   offers no Command-K without native key commands.
 - Opening a row.
+- Returning the caret to the reply's body after Tab moves it to To, and
+  placing it after the link in the reopened Draft for Edit Link.
 - The Format panel and format bar controls, including Add Link, Edit Link,
   Undo and Redo, and dismissing the Link Editor.
 
