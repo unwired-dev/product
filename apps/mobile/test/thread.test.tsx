@@ -640,7 +640,7 @@ async function imapThread() {
     received: at(2),
     address: 'mara@example.invalid',
     inReplyTo: root,
-    body: 'See you at the station.\n\nOn Sunday, Ana wrote:\n> Earlier plans',
+    body: 'See you at the station.',
   })}.Sent`;
   const trashed = `3.${imap.deliver('Trash', {
     subject: 'Re: Lisbon weekend',
@@ -671,14 +671,12 @@ async function imapThread() {
   return { inbox, open, opened, reply, trashed, lone };
 }
 
-describe('IMAP thread view', () => {
-  it('lists the Thread this device saved, in Sent too, and marks only the opened message read', async () => {
+describe('imap thread view', () => {
+  it('lists the Thread this device saved, newest first, in Sent too but not in Trash', async () => {
     expect.hasAssertions();
-    const { inbox, open, opened, reply } = await imapThread();
-    const read = jest.spyOn(inbox, 'readOpened');
+    const { open, opened } = await imapThread();
     await open(opened);
     await expect(screen.findByText('2 Messages')).resolves.toBeVisible();
-    // Newest first: the Sent reply above the opened message.
     expect(
       screen
         .getAllByText(/^(?:ana|mara|deleted)@example\.invalid$/u)
@@ -692,21 +690,14 @@ describe('IMAP thread view', () => {
       screen.findByText('Shall we take the early train?'),
     ).resolves.toBeVisible();
     expect(screen.queryByText('Never mind.')).toBeNull();
-    // Quoted history starts collapsed, as in a Gmail Thread.
-    expect(screen.queryByText(/Earlier plans/u)).toBeNull();
-    expect(
-      within(messageBy('mara@example.invalid')).getByRole('button', {
-        name: 'Show Quoted Text',
-      }),
-    ).toBeVisible();
-    await act(async () => {
-      await fireEvent.press(
-        within(messageBy('mara@example.invalid')).getByRole('button', {
-          name: 'Show Quoted Text',
-        }),
-      );
-    });
-    expect(screen.getByText(/Earlier plans/u)).toBeVisible();
+  });
+
+  it('marks only the opened message read', async () => {
+    expect.hasAssertions();
+    const { inbox, open, opened, reply } = await imapThread();
+    const read = jest.spyOn(inbox, 'readOpened');
+    await open(opened);
+    await expect(screen.findByText('2 Messages')).resolves.toBeVisible();
     expect(read.mock.calls.map(([message]) => message.id)).toStrictEqual([
       opened,
     ]);
@@ -726,19 +717,26 @@ describe('IMAP thread view', () => {
     expect(screen.queryByText('See you at the station.')).toBeNull();
   });
 
-  it.each([
-    { name: 'names no Thread', failed: false },
-    { name: 'has saved mail that cannot be read', failed: true },
-  ])('shows a message that $name alone', async ({ failed }) => {
+  it('shows a message that names no Thread alone', async () => {
     expect.hasAssertions();
-    const { inbox, open, opened, lone } = await imapThread();
-    const saved = failed
-      ? jest.spyOn(inbox, 'savedThread').mockResolvedValue({ kind: 'failed' })
-      : jest.spyOn(inbox, 'savedThread');
-    const id = failed ? opened : lone;
-    await open(id);
+    const { inbox, open, lone } = await imapThread();
+    const saved = jest.spyOn(inbox, 'savedThread');
+    await open(lone);
     await waitFor(() => {
-      expect(saved).toHaveBeenCalledWith(id);
+      expect(saved).toHaveBeenCalledWith(lone);
+    });
+    await expect(screen.findByText('1 Message')).resolves.toBeVisible();
+  });
+
+  it('shows a message whose saved mail cannot be read alone', async () => {
+    expect.hasAssertions();
+    const { inbox, open, opened } = await imapThread();
+    const saved = jest
+      .spyOn(inbox, 'savedThread')
+      .mockResolvedValue({ kind: 'failed' });
+    await open(opened);
+    await waitFor(() => {
+      expect(saved).toHaveBeenCalledWith(opened);
     });
     await expect(screen.findByText('1 Message')).resolves.toBeVisible();
     expect(screen.queryByText('See you at the station.')).toBeNull();

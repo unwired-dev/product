@@ -18,8 +18,6 @@ import {
   BodyUnavailable,
   LinkConfirmationContext,
   Presentation,
-  QuotedHistoryContext,
-  QuotedToggle,
   ReceivedAttachments,
   withoutLinkFrom,
 } from './message-body.tsx';
@@ -44,9 +42,6 @@ export function ImapMessageBody({
   readonly connection?: string | undefined;
 }) {
   const confirm = use(LinkConfirmationContext);
-  const quotes = use(QuotedHistoryContext);
-  const [quotedRevision, setQuotedRevision] = useState(0);
-  const quotedShown = quotedRevision % 2 === 1;
   // oxlint-disable-next-line react/hook-use-state -- This immutable reader identity has no setter.
   const [reader] = useState(() => Symbol('IMAP reader'));
   const remoteImages = useRemoteImages({
@@ -62,15 +57,14 @@ export function ImapMessageBody({
   const showing = useRef<{
     readonly inbox: ImapInbox;
     readonly id: string;
-    readonly quotedRevision: number;
   }>(undefined);
   useOffersPrint(body, current);
   useLayoutEffect(() => {
-    showing.current = { inbox, id, quotedRevision };
+    showing.current = { inbox, id };
     return () => {
       showing.current = undefined;
     };
-  }, [inbox, id, quotedRevision]);
+  }, [inbox, id]);
   useEffect(() => {
     const release = inbox.retainMessage(id, reader);
     void inbox.readMessage(id);
@@ -104,13 +98,9 @@ export function ImapMessageBody({
     return (
       showing.current?.inbox === inbox &&
       showing.current.id === id &&
-      showing.current.quotedRevision === quotedRevision &&
       inbox.messageBody(id, reader) === body
     );
   }
-  const { withoutQuotedHistory } = body.presentation;
-  const collapsible =
-    quotes === 'collapsible' && withoutQuotedHistory !== undefined;
   return (
     <View style={styles.body}>
       <View style={styles.assistance}>
@@ -139,9 +129,7 @@ export function ImapMessageBody({
             void setStringAsync(link.href);
           }
         }}
-        presentation={
-          collapsible && !quotedShown ? withoutQuotedHistory : body.presentation
-        }
+        presentation={body.presentation}
         onNear={remoteImages.handleNear}
         onLoadImages={remoteImages.handleLoadImages}
         onFailure={() => {
@@ -155,19 +143,6 @@ export function ImapMessageBody({
           }
         }}
       />
-      {collapsible ? (
-        <QuotedToggle
-          shown={quotedShown}
-          onPress={() => {
-            if (current() && showing.current !== undefined) {
-              confirm?.(withoutLinkFrom(inbox, id));
-              const next = quotedRevision + 1;
-              showing.current = { ...showing.current, quotedRevision: next };
-              setQuotedRevision(next);
-            }
-          }}
-        />
-      ) : null}
       <ReceivedAttachments
         inbox={inbox}
         id={id}

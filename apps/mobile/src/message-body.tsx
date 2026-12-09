@@ -1519,47 +1519,32 @@ export function GmailMessageBody({
         }}
       />
       {collapsible ? (
-        <QuotedToggle
-          shown={quotedShown}
-          onPress={() => {
-            if (current() && showing.current !== undefined) {
-              confirm?.(withoutLinkFrom(inbox, id));
-              const next = quotedRevision + 1;
-              showing.current = { ...showing.current, quotedRevision: next };
-              setQuotedRevision(next);
+        <View style={styles.quoted}>
+          <Action
+            expanded={quotedShown}
+            textStyle={styles.quotedToggle}
+            targetStyle={styles.quotedTarget}
+            label={
+              quotedShown
+                ? t('messageBody.hideQuoted')
+                : t('messageBody.showQuoted')
             }
-          }}
-        />
+            onPress={() => {
+              if (current() && showing.current !== undefined) {
+                confirm?.(withoutLinkFrom(inbox, id));
+                const next = quotedRevision + 1;
+                showing.current = { ...showing.current, quotedRevision: next };
+                setQuotedRevision(next);
+              }
+            }}
+          />
+        </View>
       ) : null}
       <ReceivedAttachments
         inbox={inbox}
         id={id}
         current={current}
         provider={provider}
-      />
-    </View>
-  );
-}
-
-// Show Quoted Text, or Hide Quoted Text while `shown`, under a body whose quoted history collapses.
-export function QuotedToggle({
-  shown,
-  onPress,
-}: {
-  readonly shown: boolean;
-  readonly onPress: () => void;
-}) {
-  const { t } = useLocalization();
-  return (
-    <View style={styles.quoted}>
-      <Action
-        expanded={shown}
-        textStyle={styles.quotedToggle}
-        targetStyle={styles.quotedTarget}
-        label={
-          shown ? t('messageBody.hideQuoted') : t('messageBody.showQuoted')
-        }
-        onPress={onPress}
       />
     </View>
   );

@@ -1358,23 +1358,8 @@ function ThreadMessages({ id }: { readonly id: string }) {
   if (state.kind === 'locked' || state.kind === 'failed') {
     return <StorageProblem kind={state.kind} />;
   }
-  const gmail = shownMessage(state, id);
-  // An IMAP message shows alone until its saved Thread is read with another message in it.
-  const thread =
-    imap !== undefined && 'openFolder' in inbox
-      ? {
-          kind: 'imap' as const,
-          inbox,
-          opened: imap,
-          messages: saved !== undefined && saved.length > 1 ? saved : [imap],
-        }
-      : gmail !== undefined &&
-          'threadId' in gmail &&
-          'responseSource' in inbox &&
-          !('openFolder' in inbox)
-        ? { kind: 'gmail' as const, inbox, opened: gmail, messages: held }
-        : undefined;
-  if (state.kind !== 'ready' || thread === undefined) {
+  const thread = readerThread(state, inbox, { id, imap, held, saved });
+  if (thread === undefined) {
     return <EmptyDetail id={id} />;
   }
   const { opened, messages } = thread;
@@ -1388,26 +1373,10 @@ function ThreadMessages({ id }: { readonly id: string }) {
             <LinkConfirmationProvider
               inbox={inbox}
               ids={messages.map((message) => message.id)}>
-              {/* Opening reads only the opened message, never the rest of its Thread. */}
-              {thread.kind === 'imap' ? (
-                'imap' in state ? (
-                  <ReadWhenOpened
-                    markedRef={markedRef}
-                    store={thread.inbox}
-                    message={thread.opened}
-                    read={thread.inbox.readOpened}
-                  />
-                ) : null
-              ) : 'organize' in state &&
-                state.organize &&
-                canOrganize(thread.opened) ? (
-                <ReadWhenOpened
-                  markedRef={markedRef}
-                  store={thread.inbox}
-                  message={thread.opened}
-                  read={thread.inbox.readOpened}
-                />
-              ) : null}
+              <ReadThreadOpened
+                thread={thread}
+                markedRef={markedRef}
+              />
               <RegisterCommands
                 offer={() =>
                   expectedCommands(t, {
@@ -1454,6 +1423,85 @@ function ThreadMessages({ id }: { readonly id: string }) {
 }
 
 type ThreadEntry = ReturnType<typeof threadMessages>[number] | ImapMessage;
+
+// The opened message's Thread and the Inbox it reads it from: a Gmail or Microsoft message's as
+// this device holds it, an IMAP message's as it saved it, alone until that read finds another
+// message. `reads` says whether opening marks the opened message read, as its reader does.
+function readerThread(
+  state: ReturnType<typeof useInbox>,
+  inbox: InboxStore,
+  {
+    id,
+    imap,
+    held,
+    saved,
+  }: Readonly<{
+    id: string;
+    imap: ImapMessage | undefined;
+    held: ReturnType<typeof threadMessages>;
+    saved: readonly ImapMessage[] | undefined;
+  }>,
+) {
+  if (state.kind !== 'ready') {
+    return undefined;
+  }
+  if (imap !== undefined && 'openFolder' in inbox) {
+    return {
+      kind: 'imap' as const,
+      inbox,
+      opened: imap,
+      messages: saved !== undefined && saved.length > 1 ? saved : [imap],
+      reads: 'imap' in state,
+    };
+  }
+  const opened = shownMessage(state, id);
+  if (
+    opened === undefined ||
+    !('threadId' in opened) ||
+    !('responseSource' in inbox) ||
+    'openFolder' in inbox
+  ) {
+    return undefined;
+  }
+  return {
+    kind: 'gmail' as const,
+    inbox,
+    opened,
+    messages: held,
+    reads: 'organize' in state && state.organize && canOrganize(opened),
+  };
+}
+
+// Opening reads only the opened message, never the rest of its Thread.
+function ReadThreadOpened({
+  thread,
+  markedRef,
+}: {
+  readonly thread: NonNullable<ReturnType<typeof readerThread>>;
+  readonly markedRef: Marked;
+}) {
+  if (!thread.reads) {
+    return null;
+  }
+  if (thread.kind === 'imap') {
+    return (
+      <ReadWhenOpened
+        markedRef={markedRef}
+        store={thread.inbox}
+        message={thread.opened}
+        read={thread.inbox.readOpened}
+      />
+    );
+  }
+  return (
+    <ReadWhenOpened
+      markedRef={markedRef}
+      store={thread.inbox}
+      message={thread.opened}
+      read={thread.inbox.readOpened}
+    />
+  );
+}
 
 // fallow-ignore-start code-duplication -- The apps share no UI package; the Mac reader reads an IMAP message's saved Thread the same way.
 // The opened IMAP message's Thread as this device saved it (`savedThread`), newest first;
@@ -1512,9 +1560,10 @@ const nearestFirst = (
     ? left.index - right.index
     : left.distance - right.distance;
 
-// Bodies load the opened message first, then the visible ones, then the rest by distance from
-// the viewport, whether or not their views are mounted. Only bodies within one viewport of it
-// are mounted; the others keep their measured height.
+// Gmail and Microsoft bodies load the opened message first, then the visible ones, then the rest
+// by distance from the viewport, whether or not their views are mounted; an IMAP body loads as its
+// view mounts. Only bodies within one viewport of it are mounted; the others keep their measured
+// height.
 function ThreadMessageList({
   inbox,
   messages,
@@ -1557,18 +1606,18 @@ function ThreadMessageList({
         // oxlint-disable-next-line unicorn/no-array-sort -- Hermes lacks toSorted; map creates an owned array.
         .sort(nearestFirst);
       const ids = order.map(({ id }) => id);
-      if (ids.join('\n') !== ranked.join('\n')) {
-        release?.();
-        ranked = ids;
-        // IMAP reads bodies in the order asked, with no ranking to release.
-        release = 'rankBodies' in inbox ? inbox.rankBodies(ids) : undefined;
-      }
-      for (const id of ids) {
-        if (!requested.current.has(id)) {
-          requested.current.add(id);
-          void ('openFolder' in inbox
-            ? inbox.readMessage(id)
-            : inbox.readMessage(id, { background: true }));
+      // IMAP keeps no body its reader does not hold, so each loads as its message mounts.
+      if ('rankBodies' in inbox) {
+        if (ids.join('\n') !== ranked.join('\n')) {
+          release?.();
+          ranked = ids;
+          release = inbox.rankBodies(ids);
+        }
+        for (const id of ids) {
+          if (!requested.current.has(id)) {
+            requested.current.add(id);
+            void inbox.readMessage(id, { background: true });
+          }
         }
       }
       const next = order.filter(
