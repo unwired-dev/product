@@ -3811,6 +3811,55 @@ describe('command palette', () => {
     expect(gmail.labelsOf(oliver)).toContain('INBOX');
   });
 
+  it('moves the highlight with a hardware Up and Down Arrow, and Return runs or chooses the highlighted row', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.createLabel('Travel');
+    const work = gmail.createLabel('Work');
+    const oliver = gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Saturday, by the river?',
+    });
+    await renderConnected(gmail.native);
+    await fireEvent.press(
+      await screen.findByRole('button', {
+        name: 'Unread. Oliver Park. Saturday, by the river?. Attachment',
+      }),
+    );
+    await screen.findByRole('button', { name: 'Folders' });
+    await openPalette(
+      await screen.findByRole('header', { name: 'Saturday, by the river?' }),
+    );
+    const press = async (field: string, ...arrows: readonly string[]) => {
+      const keys = arrowKeysAround(screen.getByPlaceholderText(field));
+      expect(keys.props.enabled).toBe(true);
+      for (const key of arrows) {
+        await act(() => {
+          keys.props.onArrow({ nativeEvent: { key } });
+        });
+      }
+      await act(async () => {
+        await fireEvent(screen.getByPlaceholderText(field), 'submitEditing');
+      });
+    };
+    // Reply and Forward are unavailable, so Archive is first: Up stays there, and two Downs reach
+    // Move to…, past Delete.
+    await press('Type a command', 'ArrowUp', 'ArrowDown', 'ArrowDown');
+    expect(screen.getByPlaceholderText('Choose a folder')).toBeVisible();
+    // Going back highlights the first command again.
+    await act(() => {
+      arrowKeysAround(
+        screen.getByPlaceholderText('Choose a folder'),
+      ).props.onEscape();
+    });
+    await press('Type a command', 'ArrowDown', 'ArrowDown');
+    expect(gmail.labelsOf(oliver)).toContain('INBOX');
+    // Travel, then Work, where Down stops at the last folder.
+    await press('Choose a folder', 'ArrowDown', 'ArrowDown');
+    expect(gmail.labelsOf(oliver)).toContain(work);
+    expect(gmail.labelsOf(oliver)).not.toContain('INBOX');
+  });
+
   it('never runs a command on a message that left the reader after the palette opened', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });

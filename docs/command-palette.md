@@ -89,7 +89,11 @@ results never appear in the palette. The vocabulary lives in the
 - Running a command closes the palette. Cancel, a tap or click outside, or
   Escape closes it too and hands focus back to the control that had it. On
   iPhone and iPad, a hardware keyboard's Escape or Command-period does this
-  ([#3726](https://github.com/unwired-dev/product/issues/3726)). On the
+  ([#3726](https://github.com/unwired-dev/product/issues/3726)), and its Up
+  and Down Arrow move the highlight through the commands or choices that can
+  run, scrolling it into view, as on the Mac: Return runs the highlighted row,
+  and a new query, the picker or Back highlights the first again
+  ([#3755](https://github.com/unwired-dev/product/issues/3755)). On the
   Mac, AppKit keeps the window's focused control, so focus returns to an Inbox
   row or a button as well as a text field, and to the command input when it was
   focused. Each opening starts with an empty query.
@@ -218,7 +222,8 @@ The [Expo native journey](expo-client.md#validate) opens the palette over a
 reader with larger text and the software keyboard shown, scrolls its last
 command above the keyboard and runs it. The
 [iPhone and iPad keyboard journey](native-journeys.md#iphone-and-ipad-keyboard-and-accessibility-journey)
-narrows the list with a hardware keyboard and runs the command with Return;
+narrows the list with a hardware keyboard and runs the command with Return,
+also one the arrow keys highlight;
 Command-period, standing in for Escape, leaves Move to… and then closes the
 palette, also over iPhone's composer sheet
 ([#3726](https://github.com/unwired-dev/product/issues/3726)). Keyboard changes
