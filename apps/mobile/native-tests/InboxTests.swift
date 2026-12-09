@@ -6003,6 +6003,17 @@ final class InboxTests: XCTestCase {
     // The Inbox's Back to Mailboxes, which the reader covers.
     let back = app.buttons["Back to Mailboxes"]
     XCTAssertTrue(back.waitForExistence(timeout: 10))
+    // The New Message sheet takes neither key.
+    app.buttons["New Message"].tap()
+    let subject = app.textFields["Subject"]
+    XCTAssertTrue(subject.waitForExistence(timeout: 15))
+    app.typeKey("f", modifierFlags: .command)
+    app.typeKey("1", modifierFlags: .command)
+    XCTAssertFalse(subject.waitForNonExistence(timeout: 2))
+    app.buttons["Close"].tap()
+    let discard = app.buttons["Delete Draft"]
+    if discard.waitForExistence(timeout: 2) { discard.tap() }
+    XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
     row.tap()
     XCTAssertTrue(back.waitForNonExistence(timeout: 10))
     // The Command Palette over the reader takes neither key, and closing it keeps both.

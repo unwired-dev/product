@@ -1488,7 +1488,8 @@ and Command-1 with that field focused selects All Inboxes. The captures "iPad Al
 (Command-1)" and "iPad Search (Command-F)" are named with the appearance.
 
 `testIPhoneSearchAndAllInboxesKeys` runs on iPhone the same way, with
-`UNWIRED_JOURNEY=testIPhoneSearchAndAllInboxesKeys`; iPad skips it. From a message's reader,
+`UNWIRED_JOURNEY=testIPhoneSearchAndAllInboxesKeys`; iPad skips it. Both keys leave the New
+Message sheet open. From a message's reader,
 which covers the Inbox, Command-1 does nothing while the Command Palette is open over it and,
 once the palette is cancelled, returns to the Inbox; from the reader again Command-F returns to it
 with the toolbar's search field focused. The captures "iPhone All Inboxes (Command-1)" and

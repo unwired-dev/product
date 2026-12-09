@@ -187,22 +187,28 @@ export function SearchScope({
 }
 
 // A hardware keyboard's Command-F runs Search Mail and Command-1 shows All Inboxes, as on the Mac
-// (#3437), outside the Command Palette and Settings. The receiver stays mounted under them: one
-// mounted while iPhone's reader covers the Inbox would be out of the window, which takes no keys.
+// (#3437), outside the Command Palette, Settings and a compact window's New Message sheet. The
+// receiver stays mounted under them: one mounted while iPhone's reader covers the Inbox would be
+// out of the window, which takes no keys.
 function InboxKeys({
   search,
   show,
+  composing,
 }: Readonly<{
   search: (() => Promise<void>) | undefined;
   show: (view: MailboxView) => Promise<void>;
+  composing: boolean;
 }>) {
   const palette = useCommandPalette();
   const settingsCovered = use(SettingsCoveredContext);
+  // The compact window, whose composer is a sheet.
+  const compact = use(WindowBarContext) === undefined;
+  const covered = palette.isOpen || settingsCovered || (composing && compact);
   return (
     <ArrowKeys
       testID="inbox-keys"
       onInboxKey={(key) => {
-        if (palette.isOpen || settingsCovered) {
+        if (covered) {
           return;
         }
         void (key === 'search' ? search?.() : show(favoriteView(allInboxes)));
@@ -234,9 +240,9 @@ export function InboxHeading({
   // Mailboxes and its edge swipe; searching hides it.
   readonly bar: boolean | undefined;
   readonly searching: boolean;
-  // Whether a reader or composer is open; Search Mail leaves it first, since on iPhone and in
-  // compact iPad layouts it covers the Inbox.
-  readonly detail: boolean;
+  // The open reader or composer; Search Mail leaves it first, since on iPhone and in compact iPad
+  // layouts it covers the Inbox. There the composer is a sheet.
+  readonly detail: 'reader' | 'composer' | undefined;
   readonly account: Readonly<{ openAccount: () => void }> | undefined;
   readonly onClose: (() => void) | undefined;
   readonly onLeave: () => Promise<boolean>;
@@ -294,6 +300,7 @@ export function InboxHeading({
       <InboxKeys
         search={search}
         show={show}
+        composing={detail === 'composer'}
       />
       <RegisterCommands
         offer={() =>

@@ -3990,9 +3990,22 @@ describe('command palette', () => {
         openedPalette().getByRole('button', { name: 'Sent' }),
       );
     });
-    expect(
-      screen.getByRole('button', { name: 'Sent. In All Mailboxes' }),
-    ).toBeSelected();
+    const sent = () =>
+      screen.getByRole('button', { name: 'Sent. In All Mailboxes' });
+    expect(sent()).toBeSelected();
+    // Settings over the Inbox takes neither key: Sent stays shown behind it, with search closed.
+    await act(async () => {
+      await fireEvent.press(screen.getByRole('button', { name: 'Account' }));
+    });
+    await screen.findByRole('header', { name: 'Settings' });
+    await key('allInboxes');
+    await key('search');
+    await act(async () => {
+      await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+    });
+    expect(screen.queryByRole('header', { name: 'Settings' })).toBeNull();
+    expect(sent()).toBeSelected();
+    expect(screen.queryByRole('button', { name: 'Close Search' })).toBeNull();
     await key('allInboxes');
     expect(screen.getByRole('button', { name: 'All Inboxes' })).toBeSelected();
     await fireEvent.press(
@@ -4005,14 +4018,6 @@ describe('command palette', () => {
     await key('search');
     expect(screen.queryByText('oliver@example.invalid')).toBeNull();
     expect(screen.getByRole('search')).toBeVisible();
-    // Settings over the Inbox takes neither key.
-    await act(async () => {
-      await fireEvent.press(screen.getByRole('button', { name: 'Account' }));
-    });
-    await screen.findByRole('header', { name: 'Settings' });
-    await key('allInboxes');
-    await key('search');
-    expect(screen.getByRole('header', { name: 'Settings' })).toBeVisible();
   });
 
   it('navigates Settings from the account page, keeps the palette there and returns to the Inbox from it', async () => {
