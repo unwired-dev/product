@@ -1,6 +1,7 @@
 import type {
   Command,
   CommandChoice,
+  CommandId,
   CommandRegistry,
   CommandTarget,
 } from '@private-email/mail-core/commands';
@@ -50,6 +51,7 @@ import {
 } from 'react-native';
 
 import { AnimatedPanel, Glass, SFSymbol, useMenuMotion } from './design.tsx';
+import { spokenKeys } from './keyboard-shortcuts.tsx';
 import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
 import { textStyles, usePalette } from './theme.ts';
@@ -156,6 +158,25 @@ const handledKeys = [
   { key: 'ArrowDown' },
   { key: 'Escape' },
 ];
+
+// The keys that run a command from the window, which its row shows while it can run, as the
+// approved frames draw them. Only keys that work are listed: Help › Keyboard Shortcuts' and View's.
+const shortcuts: Partial<Record<CommandId, readonly string[]>> = {
+  send: ['⌘', '↩'],
+  reply: ['R'],
+  replyAll: ['⇧', 'R'],
+  forward: ['F'],
+  archive: ['E'],
+  trash: ['⌫'],
+  move: ['V'],
+  pin: ['⇧', 'L'],
+  unpin: ['⇧', 'L'],
+  zoomIn: ['⌘', '+'],
+  zoomOut: ['⌘', '−'],
+  actualSize: ['⌘', '0'],
+  compose: ['⌘', 'N'],
+  search: ['⌘', 'F'],
+};
 
 // The Inbox window's input also keeps this size when only its symbol fits.
 export const inputHeight = 36;
@@ -311,6 +332,9 @@ const styles = StyleSheet.create({
   // A command that cannot run keeps its name legible but recedes behind its reason.
   dimmed: { opacity: 0.35 },
   detail: { ...textStyles.subheadline },
+  shortcut: { ...textStyles.body },
+  // On the highlight the frames draw the shortcut at 85% opacity.
+  highlightedShortcut: { opacity: 0.85 },
   empty: { ...textStyles.body, padding: spacing.m },
   hints: {
     flexDirection: 'row',
@@ -1291,11 +1315,42 @@ function CommandList({
           onPress={() => {
             onRun(command);
           }}
+          shortcut={
+            command.disabled === undefined ? shortcuts[command.id] : undefined
+          }
           title={command.title}
         />
       </View>
     );
   });
+}
+
+// The frames write Return out, after a space.
+function Shortcut({
+  keys,
+  color,
+  highlighted,
+}: {
+  readonly keys: readonly string[] | undefined;
+  readonly color: string;
+  readonly highlighted: boolean;
+}) {
+  const { t } = useLocalization();
+  if (keys === undefined) {
+    return null;
+  }
+  return (
+    <Text
+      style={[
+        styles.shortcut,
+        { color },
+        highlighted ? styles.highlightedShortcut : null,
+      ]}>
+      {keys
+        .map((key) => (key === '↩' ? ` ${t('shortcuts.key.return')}` : key))
+        .join('')}
+    </Text>
+  );
 }
 
 function CommandRow({
@@ -1306,11 +1361,14 @@ function CommandRow({
   highlighted,
   more = false,
   destructive = false,
+  shortcut,
   onPress,
 }: {
   readonly icon: string;
   readonly title: string;
+  // Why it cannot run, shown in place of its shortcut.
   readonly detail: string | undefined;
+  readonly shortcut?: readonly string[] | undefined;
   readonly disabled: boolean;
   readonly highlighted: boolean;
   readonly more?: boolean;
@@ -1318,13 +1376,18 @@ function CommandRow({
   readonly onPress: () => void;
 }) {
   const colors = usePalette();
+  const { t } = useLocalization();
+  const spoken = shortcut === undefined ? '' : `, ${spokenKeys(shortcut, t)}`;
   const resting = destructive ? colors.statusDestructive : colors.textPrimary;
   const color = highlighted ? colors.accentOnFill : resting;
   const secondary = highlighted ? colors.accentOnFill : colors.textSecondary;
   const dimmed = disabled ? styles.dimmed : null;
   return (
     <Pressable
-      accessibilityLabel={detail === undefined ? title : `${title}. ${detail}`}
+      // VoiceOver reads the shortcut after the name, as the Keyboard Shortcuts sheet's rows do.
+      accessibilityLabel={
+        detail === undefined ? `${title}${spoken}` : `${title}. ${detail}`
+      }
       accessibilityRole="button"
       accessibilityState={{ disabled, selected: highlighted }}
       disabled={disabled}
@@ -1349,12 +1412,20 @@ function CommandRow({
       {detail === undefined ? null : (
         <Text style={[styles.detail, { color: secondary }]}>{detail}</Text>
       )}
+      <Shortcut
+        color={secondary}
+        highlighted={highlighted}
+        keys={shortcut}
+      />
       {more ? (
-        <SFSymbol
-          name="chevron.right"
-          color={secondary}
-          size={12}
-        />
+        // The frames center the chevron in an 18pt slot, as the row's icon.
+        <View style={styles.rowIcon}>
+          <SFSymbol
+            name="chevron.right"
+            color={secondary}
+            size={12}
+          />
+        </View>
       ) : null}
     </Pressable>
   );

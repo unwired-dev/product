@@ -477,7 +477,7 @@ describe('mac window selection with the shared mock mailbox', () => {
       ]);
       await fireEvent.press(
         within(app.getByTestId('command-palette')).getByRole('button', {
-          name: 'New Message',
+          name: 'New Message, Command N',
         }),
       );
       await act(async () => {
@@ -1928,7 +1928,7 @@ describe('mac window selection with the shared mock mailbox', () => {
         'Archive. Not available for this message',
         'Move to…. Not available for this message',
         'Mark as Unread',
-        'Search Mail',
+        'Search Mail, Command F',
         'Edit Favorites',
         'Inbox',
       ];
@@ -2005,7 +2005,9 @@ describe('mac window selection with the shared mock mailbox', () => {
     );
     expect(headers.indexOf('App')).toBeLessThan(headers.indexOf('Go To'));
     await fireEvent.changeText(input, 'se');
-    expect(app.getByRole('button', { name: 'Search Mail' })).toBeOnTheScreen();
+    expect(
+      app.getByRole('button', { name: 'Search Mail, Command F' }),
+    ).toBeOnTheScreen();
     expect(app.queryByRole('button', { name: 'Inbox' })).toBeNull();
     await fireEvent.changeText(input, '');
     // Down selects the next command that can run; Return runs it and closes the palette.
@@ -2068,7 +2070,9 @@ describe('mac window selection with the shared mock mailbox', () => {
       expect(
         app.getByTestId('command-palette', { includeHiddenElements: true }),
       ).toHaveProp('pointerEvents', 'none');
-      expect(app.queryByRole('button', { name: 'Search Mail' })).toBeNull();
+      expect(
+        app.queryByRole('button', { name: 'Search Mail, Command F' }),
+      ).toBeNull();
       await fireEvent.press(
         app.getByRole('button', { name: 'Open Command Palette' }),
       );
@@ -4378,7 +4382,7 @@ describe('mac windows over a connected Gmail mailbox', () => {
       await act(async () => {
         await fireEvent.press(
           within(window.getByTestId('command-palette')).getByRole('button', {
-            name: 'Pin',
+            name: 'Pin, Shift L',
           }),
         );
       });
@@ -4596,7 +4600,9 @@ describe('mac windows over a connected Gmail mailbox', () => {
         palette.getByRole('button', { name: /^Mark as Unread/u }),
       ).toBeEnabled();
       await act(async () => {
-        await fireEvent.press(palette.getByRole('button', { name: 'Pin' }));
+        await fireEvent.press(
+          palette.getByRole('button', { name: 'Pin, Shift L' }),
+        );
       });
       await expect(
         window.findByRole('button', { name: `${result}. Pinned` }),
