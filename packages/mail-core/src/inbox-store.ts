@@ -4904,14 +4904,15 @@ export function createInboxStore(
       };
     },
     // Reveals the next stored messages below the cached ones of the Inbox or an opened view;
-    // with an incomplete history, more appear as the backfill stores them.
-    showOlder: (label: string) => {
-      const requested = reveals.request(label, pageSize);
+    // with an incomplete history, more appear as the backfill stores them. `Infinity` reveals all
+    // of them, as search does. Settles once the stored messages asked for are shown.
+    showOlder: async (label: string, count = pageSize) => {
+      const requested = reveals.request(label, count);
       if (requested === undefined) {
         return;
       }
       const reading = owner;
-      void runLogged(
+      await runLogged(
         requested.pipe(
           Effect.catchTag('SyncFailure', (failure) =>
             historyFailure(failure, reading),

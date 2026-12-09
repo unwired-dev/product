@@ -321,6 +321,67 @@ describe('message list', () => {
     }
   });
 
+  it('lists matching mail from the downloaded history, saying No Results only once it is read (#3787)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ subject: 'Café by the river' });
+    for (const index of Array.from({ length: 220 }, (_, at) => at)) {
+      gmail.deliver({ subject: `Message ${index}` });
+    }
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await waitFor(() => {
+      expect(inbox.getSnapshot()).toMatchObject({
+        history: { complete: true },
+      });
+    });
+    const read = gmail.native.openMailboxSegment;
+    // The downloaded history answers only once released.
+    const held = Deferred.makeUnsafe<undefined>();
+    jest
+      .spyOn(gmail.native, 'openMailboxSegment')
+      .mockImplementation(async (...args) => {
+        await Effect.runPromise(Deferred.await(held));
+        return read(...args);
+      });
+    try {
+      await render(
+        <InboxProvider mailboxes={singleMailbox(inbox, 'work-mailbox')}>
+          <Inbox
+            onSelect={() => undefined}
+            selected={undefined}
+          />
+        </InboxProvider>,
+      );
+      await screen.findByText('Message 219');
+      // The synthetic mail servers ignore accents, so only saved mail can match.
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'cafe lisbon',
+      );
+      await expect(
+        screen.findByText('Mail servers found no mail matching “cafe lisbon”.'),
+      ).resolves.toBeVisible();
+      expect(screen.queryByText('No Results')).toBeNull();
+      await act(async () => {
+        Effect.runSync(Deferred.succeed(held, undefined));
+      });
+      await expect(screen.findByText('No Results')).resolves.toBeVisible();
+
+      // Older than the 200 listed messages, it is found in the downloaded history.
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'cafe river',
+      );
+      await expect(
+        screen.findByText('Café by the river'),
+      ).resolves.toBeVisible();
+    } finally {
+      await cleanup();
+      inbox.forget();
+    }
+  });
+
   it('finishes a leaving row when its owner selects another message directly', async () => {
     expect.hasAssertions();
     const frames = jest

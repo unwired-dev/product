@@ -1252,6 +1252,28 @@ describe('connected Gmail Inbox', () => {
     expect(screen.queryByRole('button', { name: /Not saved/u })).toBeNull();
   });
 
+  it('lists matching mail from the downloaded history below the listed Inbox (#3787)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({ subject: 'Café by the river' });
+    for (const index of Array.from({ length: 220 }, (_, at) => at)) {
+      gmail.deliver({ subject: `Message ${index}` });
+    }
+    await renderConnected(savedOnly(gmail.native));
+    await screen.findByRole('button', { name: /Message 219/u });
+    const field = screen.getByLabelText('Search senders and subjects');
+    await fireEvent(field, 'focus');
+    await fireEvent.changeText(field, 'cafe river');
+    // Older than the 200 listed messages, it is found in the history this device downloaded.
+    await expect(
+      screen.findByRole(
+        'button',
+        { name: /Café by the river/u },
+        { timeout: 3000 },
+      ),
+    ).resolves.toBeVisible();
+  });
+
   it('never shows a delayed online answer for a query the person has since replaced', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });

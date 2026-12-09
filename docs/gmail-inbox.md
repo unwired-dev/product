@@ -166,11 +166,13 @@ message without a saved body, or with only a prefetch exclusion marker, matches 
 alone. The bodies' text is read from the cache when a query is typed and kept in memory only while
 that Inbox is open, so no plaintext body index is written ([ADR 0006](adr/0006-local-metadata-search-provider-full-text-search.md)).
 A body that cannot be read leaves the metadata matches shown, and No Results waits for the saved
-bodies' answer. Matching saved mail asks Gmail nothing and needs no network, so it also works
+bodies' answer and for the downloaded history. Matching saved mail asks Gmail nothing and needs no network, so it also works
 in a [Saved Gmail Inbox](#mailbox-sync-status) during an outage; no search index
-leaves the device or reaches Convex. It covers the Inbox messages each mailbox lists:
-the newest 200 and the older ones scrolling has revealed from
-[downloaded history](#historical-metadata-backfill). Other mail is reached by
+leaves the device or reaches Convex. It covers every message of the searched views
+that this device holds: the newest 200 each view saves and all of its
+[downloaded history](#historical-metadata-backfill), which typing a query reveals
+in the list as scrolling to its end would, without asking Gmail
+([#3787](https://github.com/unwired-dev/product/issues/3787)). Other mail is reached by
 [searching Gmail online](#searching-gmail-online), which follows once typing pauses.
 
 - **Search mode.** On iPhone and iPad, focusing the field opens search: the Inbox's
