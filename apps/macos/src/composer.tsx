@@ -81,8 +81,10 @@ import {
   isEmptyDraft,
   leftOutQuestion,
   onlyQueryIn,
+  recipientDomain,
   recipientLabel,
   recipientRole,
+  domainRecipients,
   draftSummary,
   profileOf,
   sendingMailboxes,
@@ -97,6 +99,7 @@ import {
   signatureOffer,
   signatureOffers,
   withAsset,
+  withoutRecipients,
   withSignedSender,
 } from '@private-email/mail-core/drafts';
 import {
@@ -199,6 +202,7 @@ import {
   SFSymbol,
   showMenu,
   ToolbarButton,
+  useConfirmation,
   useOutcomeAnnouncement,
 } from './design.tsx';
 import { DraftAssistance, DroppedAssistance } from './draft-assistance.tsx';
@@ -1294,8 +1298,56 @@ export function Recipients({
   const reason = incomplete
     ? t('drafts.recipient.incomplete', { address: entry })
     : requiredReason;
+  const { anchor, confirm } = useConfirmation();
+  // Removes every recipient at `domain`, in any field, once a sheet listing each one is confirmed.
+  const removeDomain = async (domain: string) => {
+    const listed = domainRecipients(getDraft(), domain);
+    const count = listed.length;
+    const removing = await confirm({
+      title: t('drafts.removeDomain.title', { count, domain }),
+      detail: listed
+        .map(({ field: each, recipient }) =>
+          t('drafts.removeDomain.entry', {
+            address: recipient.address,
+            field: t(`drafts.fields.${each}`),
+          }),
+        )
+        .join('\n'),
+      cancel: t('common.cancel'),
+      action: t('drafts.removeDomain.action', { count }),
+      destructive: false,
+      symbol: { name: 'tag', color: colors.textSecondary },
+    });
+    if (removing) {
+      onChange(
+        withoutRecipients(
+          getDraft(),
+          listed.map(({ recipient }) => recipient),
+        ),
+        false,
+        field,
+      );
+    }
+  };
+  // A token's actions: Remove “domain” Recipients… while the Draft is editable.
+  const tokenActions = ({ address }: Recipient) => {
+    const domain = recipientDomain(address);
+    return editable
+      ? [
+          {
+            key: `removeDomain\n${address}`,
+            title: t('drafts.removeDomain.menu', { domain }),
+            run: () => {
+              void removeDomain(domain);
+            },
+          },
+        ]
+      : [];
+  };
   return (
-    <View>
+    <View
+      ref={anchor}
+      collapsable={false}>
       {suggestions.length === 0 ? null : (
         <SuggestionMenu
           sections={sections}
@@ -1310,68 +1362,88 @@ export function Recipients({
           {`${name}:`}
         </Text>
         <View style={styles.entries}>
-          {draft[field].map((recipient) => (
-            <Pressable
-              key={recipient.address}
-              accessibilityHint={t('drafts.removeRecipient')}
-              accessibilityLabel={t('drafts.recipientLabel', {
-                field: name,
-                recipient: recipientLabel(recipient),
-              })}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !editable }}
-              disabled={!editable}
-              // The token's accent/ink ring replaces the system focus ring.
-              enableFocusRing={false}
-              focusable
-              onBlur={() => {
-                setFocused(undefined);
-              }}
-              onFocus={() => {
-                setFocused(recipient.address);
-              }}
-              onPress={() => {
-                const current = getDraft();
-                onChange(
-                  {
-                    ...current,
-                    [field]: current[field].filter(
-                      (each) => each.address !== recipient.address,
-                    ),
-                  },
-                  false,
-                  field,
-                );
-              }}
-              style={styles.token}>
-              {({ pressed }) => (
-                <View
-                  style={[
-                    styles.tokenFill,
-                    {
-                      backgroundColor: pressed
-                        ? colors.accentSelectionSubtle
-                        : colors.fillQuiet,
-                      opacity: editable ? 1 : 0.4,
-                      outlineColor:
-                        focused === recipient.address && editable
-                          ? colors.accentInk
-                          : 'transparent',
-                    },
-                  ]}>
-                  <Text
-                    style={[styles.tokenText, { color: colors.textPrimary }]}>
-                    {recipient.name ?? recipient.address}
-                  </Text>
-                  <SFSymbol
-                    name="xmark"
-                    size={10}
-                    color={colors.textSecondary}
-                  />
-                </View>
-              )}
-            </Pressable>
-          ))}
+          {draft[field].map((recipient) => {
+            const actions = tokenActions(recipient);
+            return (
+              <ContextMenu
+                key={recipient.address}
+                sections={actions.map(({ key, title, run }) => ({
+                  items: [{ key, title, symbol: '', run }],
+                }))}>
+                <Pressable
+                  // VoiceOver reaches the menu's actions as the token's own.
+                  accessibilityActions={actions.map(({ title }) => ({
+                    name: title,
+                  }))}
+                  onAccessibilityAction={({ nativeEvent }) => {
+                    actions
+                      .find(({ title }) => title === nativeEvent.actionName)
+                      ?.run();
+                  }}
+                  accessibilityHint={t('drafts.removeRecipient')}
+                  accessibilityLabel={t('drafts.recipientLabel', {
+                    field: name,
+                    recipient: recipientLabel(recipient),
+                  })}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: !editable }}
+                  disabled={!editable}
+                  // The token's accent/ink ring replaces the system focus ring.
+                  enableFocusRing={false}
+                  focusable
+                  onBlur={() => {
+                    setFocused(undefined);
+                  }}
+                  onFocus={() => {
+                    setFocused(recipient.address);
+                  }}
+                  onPress={() => {
+                    const current = getDraft();
+                    onChange(
+                      {
+                        ...current,
+                        [field]: current[field].filter(
+                          (each) => each.address !== recipient.address,
+                        ),
+                      },
+                      false,
+                      field,
+                    );
+                  }}
+                  style={styles.token}>
+                  {({ pressed }) => (
+                    <View
+                      style={[
+                        styles.tokenFill,
+                        {
+                          backgroundColor: pressed
+                            ? colors.accentSelectionSubtle
+                            : colors.fillQuiet,
+                          opacity: editable ? 1 : 0.4,
+                          outlineColor:
+                            focused === recipient.address && editable
+                              ? colors.accentInk
+                              : 'transparent',
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.tokenText,
+                          { color: colors.textPrimary },
+                        ]}>
+                        {recipient.name ?? recipient.address}
+                      </Text>
+                      <SFSymbol
+                        name="xmark"
+                        size={10}
+                        color={colors.textSecondary}
+                      />
+                    </View>
+                  )}
+                </Pressable>
+              </ContextMenu>
+            );
+          })}
           <TextInput
             accessibilityLabel={name}
             accessibilityHint={incomplete ? reason : undefined}

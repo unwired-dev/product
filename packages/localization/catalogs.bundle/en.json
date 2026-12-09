@@ -1357,6 +1357,13 @@
     "sendFromShortened": "Send from {{address}}, address shortened",
     "recipientLabel": "{{field}}: {{recipient}}",
     "removeRecipient": "Removes this recipient",
+    "removeDomain": {
+      "menu": "Remove “{{domain}}” Recipients…",
+      "title_one": "Remove {{count}} “{{domain}}” recipient?",
+      "title_other": "Remove {{count}} “{{domain}}” recipients?",
+      "entry": "{{address}} · {{field}}",
+      "action": "Remove {{count}}"
+    },
     "recipientPlaceholder": "Name or email address",
     "recipient": {
       "invalid": "Enter a valid email address.",

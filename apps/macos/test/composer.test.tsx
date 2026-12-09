@@ -949,6 +949,84 @@ describe('composing Drafts', () => {
     },
   );
 
+  it('removes every recipient at a token’s domain after a review, as one Undo step', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    await render(
+      <App
+        drafts={createDrafts(storage.native, registration)}
+        registration={registration}
+      />,
+    );
+    await press('New Message');
+    await fireEvent.changeText(
+      screen.getByLabelText('To'),
+      'anna@kestrel.studio, petra@example.invalid, ',
+    );
+    await press('Show Cc and Bcc');
+    await fireEvent.changeText(
+      screen.getByLabelText('Cc'),
+      'milan@Kestrel.Studio, ',
+    );
+    await fireEvent.changeText(
+      screen.getByLabelText('Bcc'),
+      'ops@kestrel.studio, ',
+    );
+    const kestrel = [
+      'To: anna@kestrel.studio',
+      'Cc: milan@Kestrel.Studio',
+      'Bcc: ops@kestrel.studio',
+    ];
+    const shown = (name: string) => screen.queryByRole('button', { name });
+    const milan = screen.getByRole('button', { name: kestrel[1] });
+    expect(milan).toHaveProp('accessibilityActions', [
+      { name: 'Remove “kestrel.studio” Recipients…' },
+    ]);
+    const menu = assetMenuOf(milan);
+    expect(
+      menu.sections.map(({ items }) => items.map(({ title }) => title)),
+    ).toStrictEqual([['Remove “kestrel.studio” Recipients…']]);
+
+    // The sheet lists every address at the domain, in any field, before anything changes.
+    const ask = async () => {
+      await act(async () => {
+        menu.onSelect({
+          nativeEvent: { id: 'removeDomain\nmilan@Kestrel.Studio' },
+        });
+      });
+    };
+    await ask();
+    expect(sheetShown()).toStrictEqual({
+      title: 'Remove 3 “kestrel.studio” recipients?',
+      detail:
+        'anna@kestrel.studio · To\nmilan@Kestrel.Studio · Cc\nops@kestrel.studio · Bcc',
+      buttons: ['Remove 3', 'Cancel'],
+      cancel: 1,
+      symbol: { name: 'tag', color: expect.anything() },
+    });
+    await act(async () => {
+      chooseSheetButton('Cancel');
+    });
+    for (const name of kestrel) {
+      expect(shown(name)).toBeOnTheScreen();
+    }
+
+    // Remove takes them out of every field; one Undo brings them all back.
+    await ask();
+    await act(async () => {
+      chooseSheetButton('Remove 3');
+    });
+    for (const name of kestrel) {
+      expect(shown(name)).toBeNull();
+    }
+    expect(shown('To: petra@example.invalid')).toBeOnTheScreen();
+    await press('Undo');
+    for (const name of kestrel) {
+      expect(shown(name)).toBeOnTheScreen();
+    }
+  });
+
   it('keeps forward and backward deletion attached to their marked characters', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
