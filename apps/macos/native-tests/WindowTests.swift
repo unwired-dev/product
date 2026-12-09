@@ -1416,6 +1416,13 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(text("Edit “Pilot follow-up”", in: settings).waitForExistence(timeout: 15))
     XCTAssertEqual(subject.value as? String, "Next steps for the Northwind pilot")
     attach("M1 Templates")
+    // Quit asks about a change too, and Don't Save lets it finish.
+    subject.click()
+    subject.typeText(" today")
+    app.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+    sheet.buttons["Don’t Save"].click()
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 30))
   }
 
   // #3366: a New Message starts with its From identity's signature, which From changes swap,

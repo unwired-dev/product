@@ -1264,7 +1264,8 @@ journey writes the Pilot follow-up of the #1714 M1 frame into its subject and bo
 and ends the body with My Name from Insert Variable. Choosing Signatures then asks
 whether to save the changes, and Cancel stays. After Save Template, choosing another
 template leaves without asking, and the Pilot follow-up opens again with its saved
-subject. The captures "No templates", "New Template", "M1 Insert Variable", "Save
+subject. A further change then meets Quit, which asks too; Don't Save closes Settings
+and the app quits. The captures "No templates", "New Template", "M1 Insert Variable", "Save
 changes question" and "M1 Templates" are named with the appearance.
 
 ## Mac Draft editor page journey

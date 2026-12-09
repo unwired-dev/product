@@ -250,13 +250,16 @@ function TemplateEditor({
     if (!mounted.current) {
       return false;
     }
-    // Don't Save discards the changes, also when the editor stays (New Template cancelled).
+    // Don't Save discards the changes for the latest stored version, also when the editor stays
+    // (New Template cancelled); a template removed elsewhere closes.
+    const stored = base === null ? null : latest;
     if (choice === 1) {
-      if (base === null) {
+      if (stored === null) {
         onGone();
       } else {
-        setSubject(base.subject);
-        show(base.body);
+        setBase(stored);
+        setSubject(stored.subject);
+        show(stored.body);
       }
     }
     return choice === 0 ? save() : choice === 1;
@@ -434,6 +437,15 @@ export function TemplateSettings({
       );
     }
   }, [ownersKey, store]);
+  // A list read before a removal still lists it; it must not open again.
+  const forget = ({ profile, id }: StoredMailTemplate) => {
+    setLists((all) =>
+      new Map(all).set(
+        profile,
+        all.get(profile)?.filter((template) => template.id !== id),
+      ),
+    );
+  };
   // Reads again once a synchronize, such as the one each change starts, has landed.
   const synchronized = useCallback(async () => {
     await store.synchronize();
@@ -587,6 +599,7 @@ export function TemplateSettings({
             void create(opened.profile);
           }}
           onGone={() => {
+            forget(opened);
             setOpened(undefined);
           }}
         />

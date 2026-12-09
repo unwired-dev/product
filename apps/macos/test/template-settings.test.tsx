@@ -280,24 +280,50 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     expect(sheetShown()).toBeUndefined();
   });
 
-  it('discards the changes on Don’t Save even when the editor stays open', async () => {
+  it('discards the changes on Don’t Save for the latest version, even when the editor stays open', async () => {
     expect.hasAssertions();
     const pane = await templatesPane();
     await pane.store.save(defaultProfile, lease);
+    await pane.store.save(defaultProfile, pilot);
     await pane.show();
     await screen.findByText('Edit “Lease follow-up”');
 
     await fireEvent.changeText(subject(), 'Renewal terms');
+    await pane.other.save(defaultProfile, { ...lease, subject: 'Renewal' });
+    await pane.activate();
     await press('New Template');
     await answer('Don’t Save');
     await answer('Cancel');
-    expect(subject().props.value).toBe('Your lease');
+    await waitFor(() => {
+      expect(subject().props.value).toBe('Renewal');
+    });
 
     // Nothing is left to ask about.
     await press('Signatures');
     await waitFor(() => {
       expect(pane.destinations).toStrictEqual(['signatures']);
     });
+  });
+
+  it('closes a template removed on another device when its changes are not saved', async () => {
+    expect.hasAssertions();
+    const pane = await templatesPane();
+    await pane.store.save(defaultProfile, lease);
+    await pane.store.save(defaultProfile, pilot);
+    await pane.show();
+    await screen.findByText('Edit “Lease follow-up”');
+
+    await fireEvent.changeText(subject(), 'Renewal terms');
+    await pane.other.remove(defaultProfile, lease.id);
+    await press('Save Template');
+    await waitFor(() => {
+      expect(sheetShown()).toMatchObject({ title: 'Template not saved' });
+    });
+    await answer('OK');
+    await press('New Template');
+    await answer('Don’t Save');
+    await answer('Cancel');
+    await screen.findByText('Edit “Pilot follow-up”');
   });
 
   it('keeps each Profile apart, starts a named empty template in it and says when none can be read', async () => {
