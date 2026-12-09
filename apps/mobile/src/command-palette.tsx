@@ -701,12 +701,13 @@ function useHighlight(
     visible.current.offset = y;
   };
   // The first enabled row shows the top of the list, as on opening: its header and any
-  // unavailable rows above it. Another row scrolls into view when it lies outside the visible part.
+  // unavailable rows above it, when the row fits there. Another row scrolls into view when it lies
+  // outside the visible part.
   const highlight = (index: number) => {
     setHighlighted(index);
     const row = places.current.get(enabled[index]?.item.id ?? '');
     const { offset, height } = visible.current;
-    if (index === 0) {
+    if (index === 0 && (row?.y ?? 0) + (row?.height ?? 0) <= height) {
       scroll(0);
     } else if (row !== undefined && row.y < offset) {
       scroll(row.y);
