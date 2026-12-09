@@ -99,9 +99,9 @@ transport and known native exit gaps.
   opens as the window's width then calls for. Each window has one composer.
   On iPhone and iPad, where the body comes before Subject, To and Cc, a Draft the
   composer opens takes keyboard focus in its body once, so a reply is typed at once
-  ([#3748](https://github.com/unwired-dev/product/issues/3748)). With the iPhone
-  keyboard already up, focusing To, Cc or Bcc scrolls to the fields, so the field
-  stays above the keyboard.
+  ([#3748](https://github.com/unwired-dev/product/issues/3748)). On iPhone, focusing
+  To, Cc or Bcc scrolls just far enough to show the field and its reason above the
+  keyboard, never past the field's entry.
   The floating search and New Message bar hides while composing. On Mac,
   **Search Mail** reveals it without closing the Draft; New Message remains
   available through the Command Palette and asks before switching the

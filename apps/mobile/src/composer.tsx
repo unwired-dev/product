@@ -1518,7 +1518,7 @@ export function Recipients({
   readonly draft: Draft;
   readonly getDraft: () => Draft;
   readonly field: RecipientField;
-  readonly onFocus?: () => void;
+  readonly onFocus?: (field: RecipientField) => void;
   // The field's entry, which Send focuses when it waits for this field.
   readonly ref?: Ref<TextInputInstance>;
   // The field with its reason, which a blocked Send scrolls into view.
@@ -1719,7 +1719,9 @@ export function Recipients({
               autoCorrect={false}
               submitBehavior="submit"
               inputMode="email"
-              onFocus={onFocus}
+              onFocus={() => {
+                onFocus?.(field);
+              }}
               onBlur={() => {
                 setEntering(false);
                 add(entryOf(getDraft(), field), true);
@@ -5065,20 +5067,24 @@ function useFieldsBelowBody({
   const toBlock = useRef<ViewInstance>(null);
   const ccBlock = useRef<ViewInstance>(null);
   const bccBlock = useRef<ViewInstance>(null);
-  // The field a blocked Send revealed, scrolled to again as its reason and the keyboard resize the
-  // editor, while the Draft is unchanged, the field keeps focus and the person has not scrolled.
+  // The field a blocked Send or its focus revealed, scrolled to again as its reason and the keyboard
+  // resize the editor, while the Draft is unchanged, the field keeps focus and the person has not
+  // scrolled.
   const pending = useRef<{
     readonly field: RecipientField;
     readonly draft: Draft;
+    readonly blocked: boolean;
   }>(undefined);
   const stopRevealing = useCallback(() => {
     pending.current = undefined;
   }, []);
   const inputs = { to: toRef, cc: ccRef, bcc: bccRef };
   const blocks = { to: toBlock, cc: ccBlock, bcc: bccBlock };
-  // Focus alone leaves a field that already has it where it is: scroll its entry to the top with
-  // one 44pt row above it, or further while its reason would end under the floating pill, as far
-  // as the content goes.
+  // Focus alone leaves a field that already has it where it is: a blocked Send scrolls its entry to
+  // the top with one 44pt row above it, or further while its reason would end under the floating
+  // pill, as far as the content goes. Any other focus, which finds the keyboard already up once
+  // the body takes focus (#3748), scrolls only until the field's block ends above the keyboard and
+  // the pill, never past its entry.
   const reveal = (field: RecipientField) => {
     const input = inputs[field].current;
     const block = blocks[field].current;
@@ -5098,9 +5104,10 @@ function useFieldsBelowBody({
           return;
         }
         const shownEnd = visible.current - (pillShown ? pillReserve : 0);
+        const ended = blockTop + height - shownEnd;
         const y = Math.min(
           entryTop,
-          Math.max(entryTop - 44, blockTop + height - shownEnd),
+          pending.current.blocked ? Math.max(entryTop - 44, ended) : ended,
         );
         scrollRef.current?.scrollTo({
           y: Math.max(0, Math.min(y, contentHeight.current - visible.current)),
@@ -5138,7 +5145,7 @@ function useFieldsBelowBody({
       waiting === undefined
         ? undefined
         : () => {
-            pending.current = { field: waiting, draft: shown };
+            pending.current = { field: waiting, draft: shown, blocked: true };
             reveal(waiting);
             inputs[waiting].current?.focus();
             setRevealed({ field: waiting, entry: entryOf(shown, waiting) });
@@ -5156,11 +5163,14 @@ function useFieldsBelowBody({
       revealAgain();
     },
     stopRevealing,
-    // The body takes focus first (#3748), so on iPhone the keyboard is already up when a recipient
-    // field is focused: scroll to the fields, which end the content, or the field stays under it.
-    handleFieldFocus: () => {
-      if (phone) {
-        scrollRef.current?.scrollToEnd();
+    // A blocked Send's own reveal keeps its place when it focuses the field.
+    handleFieldFocus: (field: RecipientField) => {
+      if (
+        phone &&
+        !(pending.current?.blocked === true && pending.current.field === field)
+      ) {
+        pending.current = { field, draft: shown, blocked: false };
+        reveal(field);
       }
     },
     content: filled && {
