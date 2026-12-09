@@ -339,6 +339,16 @@ mail server** for a reviewed provider, **The mail server** for any other.
   `METHOD:REPLY`. On iPhone, the app also answered a synthetic meeting request from a
   mailbox on the controlled standards server entered by hand, and its organizer received
   one `METHOD:REPLY`. See the [run records](imap-mailboxes.md#certification-runs-through-the-app).
+- On iPhone, a live personal Outlook.com mailbox answered real meeting requests
+  through the app, and the organizer received one `METHOD:REPLY`
+  ([run record](microsoft-mail.md#protected-outlookcom-runs)). On 8 December 2026
+  the owner accepted that evidence and waived the remaining checks that need a real
+  Outlook.com account
+  ([#855](https://github.com/unwired-dev/product/issues/855)). iPad, the Mac and
+  the run's unrun states (**Decline**, a cancelled, someone-else's or ambiguous
+  invitation, a refused or unconfirmed response and **Check Again**) stay
+  qualification limitations, covered by the synthetic Graph mailbox and the shared
+  Gmail tests above.
 - A mailbox removed while its response is sending on the Mac, iPhone and iPad,
   and a real Gmail
   organizer receiving the response remain required before release. Only revoking
