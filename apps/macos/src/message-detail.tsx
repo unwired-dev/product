@@ -868,8 +868,69 @@ function ThreadMessages({
   readonly settled?: boolean;
   readonly children: ReactNode;
 }) {
-  const viewport = useReaderViewport();
   const colors = usePalette();
+  const index = messages.findIndex(({ id }) => id === opened);
+  const { section, top, laid } = useOpenedPlace(index, opened, settled);
+  const ids = messages.map(({ id }) => id).join('\n');
+  // Requested in that order before each body's own reader asks, which then shares the read. A
+  // lone message's body its reader requests as any other, leaving other readers' rankings be.
+  useLayoutEffect(() => {
+    const order = ids.split('\n');
+    if (order.length < 2) {
+      return undefined;
+    }
+    const ranked = order
+      .flatMap((_, distance) => [
+        order[index - distance],
+        distance === 0 ? undefined : order[index + distance],
+      ])
+      .filter((id) => id !== undefined);
+    // IMAP reads bodies in the order asked, with no ranking to release.
+    const release =
+      'rankBodies' in inbox ? inbox.rankBodies(ranked) : undefined;
+    for (const id of ranked) {
+      void inbox.readMessage(id);
+    }
+    return release;
+  }, [inbox, ids, index]);
+  return (
+    <LinkConfirmationProvider
+      inbox={inbox}
+      ids={messages.map(({ id }) => id)}
+      flat>
+      {messages.map((message, position) =>
+        message.id === opened ? (
+          <View
+            key={message.id}
+            ref={section}
+            collapsable={false}
+            onLayout={laid}
+            style={[
+              styles.threadOpened,
+              position > 0 && [
+                styles.threadNext,
+                { borderTopColor: colors.separator },
+              ],
+            ]}>
+            <ReaderTop top={top}>{children}</ReaderTop>
+          </View>
+        ) : (
+          <ThreadMessage
+            key={message.id}
+            inbox={inbox}
+            message={message}
+            next={position > 0}
+          />
+        ),
+      )}
+    </LinkConfirmationProvider>
+  );
+}
+
+// The opened message's place in its Thread: its section's `ref`, its `onLayout`, and `top`, which
+// brings its header back into view.
+function useOpenedPlace(index: number, opened: string, settled: boolean) {
+  const viewport = useReaderViewport();
   // The opened message's section, the content's child, and its offset there as last placed.
   const section = useRef<View>(null);
   const at = useRef<number | undefined>(undefined);
@@ -880,7 +941,6 @@ function ThreadMessages({
   const kept = useRef<number | undefined>(undefined);
   // Whether the Thread was first read here, which AppKit may have kept the opened message through.
   const first = useRef(false);
-  const index = messages.findIndex(({ id }) => id === opened);
   // Notices beneath the opened message's header bring it back into view: the reader's top when
   // it is the newest.
   const top = useCallback(() => {
@@ -978,60 +1038,7 @@ function ThreadMessages({
     },
     [viewport],
   );
-  const ids = messages.map(({ id }) => id).join('\n');
-  // Requested in that order before each body's own reader asks, which then shares the read. A
-  // lone message's body its reader requests as any other, leaving other readers' rankings be.
-  useLayoutEffect(() => {
-    const order = ids.split('\n');
-    if (order.length < 2) {
-      return undefined;
-    }
-    const ranked = order
-      .flatMap((_, distance) => [
-        order[index - distance],
-        distance === 0 ? undefined : order[index + distance],
-      ])
-      .filter((id) => id !== undefined);
-    // IMAP reads bodies in the order asked, with no ranking to release.
-    const release =
-      'rankBodies' in inbox ? inbox.rankBodies(ranked) : undefined;
-    for (const id of ranked) {
-      void inbox.readMessage(id);
-    }
-    return release;
-  }, [inbox, ids, index]);
-  return (
-    <LinkConfirmationProvider
-      inbox={inbox}
-      ids={messages.map(({ id }) => id)}
-      flat>
-      {messages.map((message, position) =>
-        message.id === opened ? (
-          <View
-            key={message.id}
-            ref={section}
-            collapsable={false}
-            onLayout={laid}
-            style={[
-              styles.threadOpened,
-              position > 0 && [
-                styles.threadNext,
-                { borderTopColor: colors.separator },
-              ],
-            ]}>
-            <ReaderTop top={top}>{children}</ReaderTop>
-          </View>
-        ) : (
-          <ThreadMessage
-            key={message.id}
-            inbox={inbox}
-            message={message}
-            next={position > 0}
-          />
-        ),
-      )}
-    </LinkConfirmationProvider>
-  );
+  return { section, top, laid };
 }
 
 // The bottom of what lies above a Thread section in the reader's content, which AppKit keeps the
