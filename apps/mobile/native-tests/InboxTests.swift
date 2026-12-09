@@ -6005,6 +6005,16 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(back.waitForExistence(timeout: 10))
     row.tap()
     XCTAssertTrue(back.waitForNonExistence(timeout: 10))
+    // The Command Palette over the reader takes neither key, and closing it keeps both.
+    app.typeKey("k", modifierFlags: .command)
+    let query = app.textFields["Type a command"]
+    XCTAssertTrue(query.waitForExistence(timeout: 10))
+    app.typeKey("1", modifierFlags: .command)
+    XCTAssertFalse(back.waitForExistence(timeout: 2))
+    XCTAssertTrue(query.exists)
+    app.buttons["Cancel"].tap()
+    XCTAssertTrue(query.waitForNonExistence(timeout: 10))
+    XCTAssertFalse(back.exists)
     app.typeKey("1", modifierFlags: .command)
     XCTAssertTrue(back.waitForExistence(timeout: 10))
     XCTAssertTrue(app.navigationBars.staticTexts["Inbox"].firstMatch.exists)

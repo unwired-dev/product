@@ -2077,12 +2077,13 @@ static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFl
     [UnwiredPaletteViews removeObject:self];
   }
   if (!UnwiredInboxKeyViews) UnwiredInboxKeyViews = [NSHashTable weakObjectsHashTable];
-  if (self.inboxKeys && self.window) {
+  if (self.inboxKeys) {
+    // Also out of the window, where a pushed reader keeps a view it covers.
     [UnwiredInboxKeyViews addObject:self];
-    for (NSString *input in @[@"f", @"1"]) {
+    for (NSString *input in self.window ? @[@"f", @"1"] : @[]) {
       UnwiredAddRootKey(self.window, input, UIKeyModifierCommand, @selector(unwiredInboxKey:));
     }
-  } else if (!self.inboxKeys) {
+  } else {
     [UnwiredInboxKeyViews removeObject:self];
   }
 }

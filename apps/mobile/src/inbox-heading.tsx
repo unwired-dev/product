@@ -187,7 +187,8 @@ export function SearchScope({
 }
 
 // A hardware keyboard's Command-F runs Search Mail and Command-1 shows All Inboxes, as on the Mac
-// (#3437), outside the Command Palette and Settings.
+// (#3437), outside the Command Palette and Settings. The receiver stays mounted under them: one
+// mounted while iPhone's reader covers the Inbox would be out of the window, which takes no keys.
 function InboxKeys({
   search,
   show,
@@ -197,10 +198,13 @@ function InboxKeys({
 }>) {
   const palette = useCommandPalette();
   const settingsCovered = use(SettingsCoveredContext);
-  return palette.isOpen || settingsCovered ? null : (
+  return (
     <ArrowKeys
       testID="inbox-keys"
       onInboxKey={(key) => {
+        if (palette.isOpen || settingsCovered) {
+          return;
+        }
         void (key === 'search' ? search?.() : show(favoriteView(allInboxes)));
       }}
     />

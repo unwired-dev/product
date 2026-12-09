@@ -3982,9 +3982,9 @@ describe('command palette', () => {
       await screen.findByRole('header', { name: 'Saturday, by the river?' }),
     );
     // The open palette takes neither key.
-    expect(
-      screen.queryByTestId('inbox-keys', { includeHiddenElements: true }),
-    ).toBeNull();
+    await key('allInboxes');
+    await key('search');
+    expect(openedPalette().getByRole('button', { name: 'Sent' })).toBeVisible();
     await act(async () => {
       await fireEvent.press(
         openedPalette().getByRole('button', { name: 'Sent' }),
@@ -4010,9 +4010,9 @@ describe('command palette', () => {
       await fireEvent.press(screen.getByRole('button', { name: 'Account' }));
     });
     await screen.findByRole('header', { name: 'Settings' });
-    expect(
-      screen.queryByTestId('inbox-keys', { includeHiddenElements: true }),
-    ).toBeNull();
+    await key('allInboxes');
+    await key('search');
+    expect(screen.getByRole('header', { name: 'Settings' })).toBeVisible();
   });
 
   it('navigates Settings from the account page, keeps the palette there and returns to the Inbox from it', async () => {
