@@ -679,7 +679,7 @@ const PlaceContext = createContext<
 // scroll it into view, as on the Mac. `restart`, for a new query, the picker or the way back,
 // highlights the first enabled row at the top of the list again.
 function useHighlight(
-  commands: readonly Command[],
+  listed: readonly Command[],
   choices: readonly CommandChoice[] | undefined,
 ) {
   const [highlighted, setHighlighted] = useState(0);
@@ -689,7 +689,7 @@ function useHighlight(
   const folders = useRef<FlatList<CommandChoice>>(null);
   const places = useRef(new Map<string, LayoutRectangle>());
   const visible = useRef({ offset: 0, height: 0 });
-  const rows: ReadonlyArray<Command | CommandChoice> = choices ?? commands;
+  const rows: ReadonlyArray<Command | CommandChoice> = choices ?? listed;
   const enabled = rows.flatMap((item, index) =>
     item.disabled === undefined ? [{ item, index }] : [],
   );
