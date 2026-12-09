@@ -32,6 +32,7 @@ import {
 } from 'react';
 import { AppState } from 'react-native';
 
+import type { MailTemplates } from './mail-templates-context.ts';
 import type {
   InboxMailbox,
   InboxStore,
@@ -41,6 +42,7 @@ import type { SettingsDestination } from './settings.tsx';
 
 import { InboxPreferencesContext } from './list-density.tsx';
 import { useLocalization } from './localization.ts';
+import { MailTemplatesContext } from './mail-templates-context.ts';
 import {
   MailboxesContext,
   useAllMailboxes,
@@ -59,12 +61,10 @@ import {
   sendReminders as defaultSendReminders,
 } from './registration.ts';
 
-export type MailTemplates = typeof defaultMailTemplates;
 export type SendReminders = typeof defaultSendReminders;
 
 const DraftsContext = createContext<Drafts>(defaultDrafts);
 const OutboxContext = createContext<Outbox>(defaultOutbox);
-const MailTemplatesContext = createContext(defaultMailTemplates);
 const SendRemindersContext = createContext(defaultSendReminders);
 // The Mail Profile whose mail the hooks below read.
 const ProfileContext = createContext(defaultProfile);
@@ -186,10 +186,6 @@ export function InboxProvider({
       </DraftsContext>
     </MailboxesContext>
   );
-}
-
-export function useMailTemplates() {
-  return use(MailTemplatesContext);
 }
 
 export function useSendReminders() {

@@ -19,7 +19,7 @@ import {
 } from '@testing-library/react-native';
 import { Alert, AppState } from 'react-native';
 
-import { InboxProvider } from '../src/mailbox.tsx';
+import { MailTemplatesContext } from '../src/mail-templates-context.ts';
 import { TemplateSettings } from '../src/template-settings.tsx';
 import { documentStorage } from './document-storage.ts';
 
@@ -85,14 +85,14 @@ async function templatesDestination(profiles: readonly MailProfile[] = []) {
     readonly open?: boolean;
   }) {
     return (
-      <InboxProvider mailTemplates={store}>
+      <MailTemplatesContext value={store}>
         {open ? (
           <TemplateSettings
             profiles={shown}
             registration={registration}
           />
         ) : null}
-      </InboxProvider>
+      </MailTemplatesContext>
     );
   }
   const show = async () => {

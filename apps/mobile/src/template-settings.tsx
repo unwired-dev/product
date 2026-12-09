@@ -72,7 +72,7 @@ import {
 } from './composer-controls.tsx';
 import { MenuButton, SFSymbol } from './design.tsx';
 import { useLocalization } from './localization.ts';
-import { useMailTemplates } from './mailbox.tsx';
+import { useMailTemplates } from './mail-templates-context.ts';
 import {
   settingsButton,
   SettingsActionRow,
