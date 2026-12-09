@@ -489,6 +489,10 @@ export function TemplateSettings({
     profile: string,
     template: Omit<StoredMailTemplate, 'profile'>,
   ) => {
+    // A save that finished after its Profile was removed leaves the cleared list alone.
+    if (!listed.current.includes(profile)) {
+      return;
+    }
     applied.current.set(profile, requests.current);
     setLists((all) => {
       const list = all.get(profile) ?? [];
@@ -578,8 +582,8 @@ export function TemplateSettings({
       notSaved(t('templates.newNotSaved'));
       return;
     }
+    // The row and its editor appear together; the refresh follows.
     stored(profile, template);
-    await read();
     setOpened({ ...template, profile });
     void synchronized();
   };
