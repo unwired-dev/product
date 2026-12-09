@@ -842,24 +842,31 @@ describe('gmail history backfill', () => {
     }
   });
 
-  it('reads no history for a search in a view its cache holds whole', async () => {
+  it('searches history the backfill stored after a short Inbox last synchronized', async () => {
     expect.hasAssertions();
     const gmail = createGmail();
-    mailbox(gmail, 300, 0);
-    const travel = gmail.createLabel('Travel');
-    const trip = gmail.deliver({ subject: 'Trip' });
-    gmail.setLabel(trip, travel, true);
-    const read = vi
-      .fn<Gmail['native']['openMailboxSegment']>()
-      .mockImplementation(gmail.native.openMailboxSegment);
-    const inbox = createInbox({ ...gmail.native, openMailboxSegment: read });
-    await inbox.load();
-    await backfilled(inbox);
-    await inbox.openView(travel);
-    await inbox.showOlder(travel, Infinity);
+    const everything = mailbox(gmail, 300, 295);
+    const history = holdingHistory(gmail, '200');
+    history.hold();
+    const inbox = createInbox(history.native);
+    try {
+      await inbox.load();
+      await history.reached;
+      const restored = at(everything, -1);
+      gmail.setLabel(restored, 'INBOX', true);
+      history.release();
+      await backfilled(inbox);
+      expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(everything.slice(0, 5));
 
-    expect(ids(shown(inbox, travel))).toStrictEqual([trip]);
-    expect(read).not.toHaveBeenCalled();
+      await inbox.showOlder('INBOX', Infinity);
+
+      expect(ids(shown(inbox, 'INBOX'))).toStrictEqual([
+        ...everything.slice(0, 5),
+        restored,
+      ]);
+    } finally {
+      history.release();
+    }
   });
 
   it('fulfils a pending scroll as backfill commits new pages', async () => {

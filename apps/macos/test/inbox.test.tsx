@@ -558,6 +558,64 @@ describe('message list', () => {
     }
   });
 
+  it('keeps listing a match arrivals push out of the saved Inbox into the downloaded history (#3787)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ subject: 'Café by the river' });
+    // One short of the 200 messages the Inbox keeps saved.
+    for (const index of Array.from({ length: 198 }, (_, at) => at)) {
+      gmail.deliver({ subject: `Message ${index}` });
+    }
+    const inbox = createInboxStore(gmail.native);
+    // Segment reads after the search answered wait until the test ends.
+    const segment = Deferred.makeUnsafe<undefined>();
+    try {
+      await inbox.load();
+      await waitFor(() => {
+        expect(inbox.getSnapshot()).toMatchObject({
+          history: { complete: true },
+        });
+      });
+      await render(
+        <InboxProvider mailboxes={singleMailbox(inbox, 'work-mailbox')}>
+          <Inbox
+            onSelect={() => undefined}
+            selected={undefined}
+          />
+        </InboxProvider>,
+      );
+      // The synthetic mail servers ignore accents, so only saved mail can match.
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'cafe river',
+      );
+      await expect(
+        screen.findByText('Café by the river'),
+      ).resolves.toBeVisible();
+      const read = gmail.native.openMailboxSegment;
+      jest
+        .spyOn(gmail.native, 'openMailboxSegment')
+        .mockImplementation(async (...args) => {
+          await Effect.runPromise(Deferred.await(segment));
+          return read(...args);
+        });
+
+      // Two arrivals push the match out of the saved Inbox into the downloaded history.
+      gmail.deliver({ subject: 'Arrived first' });
+      gmail.deliver({ subject: 'Arrived second' });
+      await act(async () => {
+        await inbox.load();
+      });
+
+      expect(screen.getByText('Café by the river')).toBeVisible();
+      expect(screen.queryByText('No Results')).toBeNull();
+    } finally {
+      Effect.runSync(Deferred.succeed(segment, undefined));
+      await cleanup();
+      inbox.forget();
+    }
+  });
+
   it('finishes a leaving row when its owner selects another message directly', async () => {
     expect.hasAssertions();
     const frames = jest

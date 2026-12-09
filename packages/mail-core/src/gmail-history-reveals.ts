@@ -29,8 +29,6 @@ interface Reveal {
   shown: readonly GmailMessage[];
   // The pass `names` was last checked against; a new one is checked again before reading on.
   pass?: HistoryPass;
-  // Search asked while the cache covered the view; nothing is read until it no longer does.
-  waits?: true;
 }
 
 // Mail is in chronological order down to the read segments' frontier; once every segment of a
@@ -62,7 +60,8 @@ const evicted = (document: MailboxDocument | undefined, label: string) =>
   label !== 'INBOX' &&
   document?.views?.some((view) => view.label === label) !== true;
 
-// Whether a view's cache holds all of its mail: it is short and no listing is refilling it.
+// Whether a view's cache holds all the mail its listing found: it is short and no listing is
+// refilling it.
 // Undefined for a view the document does not keep.
 const covered = (document: MailboxDocument | undefined, label: string) => {
   const view = document?.views?.find((entry) => entry.label === label);
@@ -241,12 +240,6 @@ export function createHistoryReveals<E>({
           ) {
             return;
           }
-          if (entry.waits === true) {
-            if (covered(current.document, label) === true) {
-              break;
-            }
-            delete entry.waits;
-          }
           const pass = shownPass(history);
           if (pass !== entry.pass) {
             if (!samePrefix(entry.names, pass)) {
@@ -300,8 +293,8 @@ export function createHistoryReveals<E>({
       const document = snapshot()?.document;
       const covers = covered(document, label);
       const existing = reveals.get(label);
-      // Search keeps its request for a covered view, to read the history once arrivals fill the
-      // cache and push older mail out.
+      // A scroll in a view its cache covers reads nothing. Search reads the history even then: the
+      // backfill can store mail restored to the view before its next synchronization lists it.
       if (
         document?.history === undefined ||
         covers === undefined ||
@@ -314,7 +307,6 @@ export function createHistoryReveals<E>({
         messages: [],
         target: 0,
         shown: [],
-        ...(covers ? { waits: true as const } : {}),
       };
       // A pending scroll keeps its target, but search's unlimited request outgrows it.
       const visible =
