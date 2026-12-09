@@ -697,6 +697,17 @@ cannot be read says Templates unavailable with Try Again, never No templates, an
 signing in to another Product Account discards the editor. The frame's "Used N
 times" detail is not shown: templates do not count their uses.
 
+On iPhone and iPad, Settings › Templates, after Signatures under Composing, does
+the same ([#3790](https://github.com/unwired-dev/product/issues/3790)). Below the
+Profiles' lists, iPhone draws the Subject and body, then Insert Variable, Add Link
+and New Template rows and the Save Template button; iPad draws the hint and one
+row of New Template, Add Link, Insert Variable and Save Template buttons. New
+Template asks for the name in the system text prompt, and choosing another
+template or New Template with unsaved changes asks Save, Don’t Save or Cancel in
+a system alert. Leaving the destination stores the changes, as the signature
+editor does, and an alert says when that save is refused; the changes then open
+with the template again. Nothing is stored once another Product Account signed in.
+
 The [Tiptap evaluation editor](draft-editor-evaluation.md) is an opt-in test build
 of the body editor for comparison with this composer; it does not change it.
 

@@ -81,6 +81,7 @@ export type SettingsDestination =
   | 'mailboxes'
   | 'profiles'
   | 'signatures'
+  | 'templates'
   | 'notifications'
   | 'blockedSenders'
   | 'reading'
@@ -99,7 +100,13 @@ const sections = [
     ],
   },
   { title: 'mail', items: [{ id: 'reading', icon: 'text.book.closed' }] },
-  { title: 'composing', items: [{ id: 'signatures', icon: 'signature' }] },
+  {
+    title: 'composing',
+    items: [
+      { id: 'signatures', icon: 'signature' },
+      { id: 'templates', icon: 'doc.on.doc' },
+    ],
+  },
   {
     title: 'automation',
     items: [

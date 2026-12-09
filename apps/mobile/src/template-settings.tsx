@@ -1,0 +1,956 @@
+import type {
+  MailTemplate,
+  StoredMailTemplate,
+} from '@private-email/mail-core/mail-templates';
+import type {
+  MailProfile,
+  Registration,
+} from '@private-email/mail-core/registration';
+import type {
+  SemanticDocument,
+  Selection,
+} from '@private-email/mail-core/semantic-document';
+import type { ReactElement, RefObject } from 'react';
+
+import {
+  Host,
+  Button as SwiftUIButton,
+  Text as SwiftUIText,
+} from '@expo/ui/swift-ui';
+import {
+  background,
+  buttonStyle,
+  contentShape,
+  font,
+  foregroundStyle,
+  frame,
+  disabled as inactive,
+  shapes,
+} from '@expo/ui/swift-ui/modifiers';
+import {
+  randomId,
+  sameContent,
+  templateVariables,
+} from '@private-email/mail-core/mail-templates';
+import { profileName } from '@private-email/mail-core/profile-windows';
+import { defaultProfile } from '@private-email/mail-core/registration';
+import {
+  applyText,
+  displayOf,
+  editableLinkAt,
+  emptyDocument,
+  replaceSelection,
+  setLink,
+} from '@private-email/mail-core/semantic-document';
+import {
+  ipadListScale,
+  radius,
+  spacing,
+  typography,
+} from '@private-email/mail-core/theme';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import {
+  AppState,
+  Pressable,
+  StyleSheet,
+  Alert as SystemAlert,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+
+import {
+  DisplayLines,
+  LinkEditor,
+  useLinkEditor,
+} from './composer-controls.tsx';
+import { MenuButton, SFSymbol } from './design.tsx';
+import { useLocalization } from './localization.ts';
+import { useMailTemplates } from './mailbox.tsx';
+import {
+  settingsButton,
+  SettingsActionRow,
+  SettingsBlock,
+  SettingsGroup,
+  SettingsRow,
+  settingsColumns,
+} from './settings.tsx';
+import { textStyles, usePalette } from './theme.ts';
+
+// iPad scales the Mac editor by 1.15, as its Settings do.
+const scaled = (value: number) =>
+  settingsColumns ? value * ipadListScale : value;
+const fieldText = settingsColumns ? typography.ipadList.body : textStyles.body;
+
+const styles = StyleSheet.create({
+  editor: { gap: scaled(10), padding: scaled(14) },
+  subject: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: settingsColumns ? spacing.s * ipadListScale : 10,
+    paddingHorizontal: settingsColumns ? 10 * ipadListScale : spacing.l,
+    paddingVertical: settingsColumns ? 6 * ipadListScale : 15,
+  },
+  bordered: {
+    borderWidth: ipadListScale,
+    borderRadius: radius.control * ipadListScale,
+    borderCurve: 'continuous',
+  },
+  subjectInput: { ...fieldText, flex: 1, padding: 0 },
+  body: {
+    ...fieldText,
+    minHeight: scaled(90),
+    padding: settingsColumns ? spacing.m * ipadListScale : 0,
+  },
+  bodyBorder: { borderRadius: 8 * ipadListScale },
+  actions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.s * ipadListScale,
+  },
+  // The Mac push button at 1.15, as Settings' own push buttons draw it.
+  pushButton: {
+    minHeight: 28 * ipadListScale,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.m * ipadListScale,
+    borderRadius: radius.control * ipadListScale,
+    borderCurve: 'continuous',
+  },
+  pushLabel: { fontSize: 13 * ipadListScale, lineHeight: 16 * ipadListScale },
+  spacer: { flex: 1 },
+  disabled: { opacity: 0.4 },
+});
+
+// Says a template was not saved, and why.
+const notSaved = (
+  t: ReturnType<typeof useLocalization>['t'],
+  detail: string,
+) => {
+  SystemAlert.alert(t('drafts.templates.notSaved'), detail, [
+    { text: t('common.ok') },
+  ]);
+};
+
+// Changes left in an editor whose save was refused, by Profile and template: the template opens
+// with them again.
+const kept = new Map<
+  string,
+  Readonly<{
+    subject: string;
+    body: SemanticDocument;
+    expected: MailTemplate | null;
+  }>
+>();
+const keyOf = ({ profile, id }: StoredMailTemplate) => `${profile}\n${id}`;
+
+// Resolves whether the open editor may be left, asking about its changes first.
+type Leave = RefObject<(() => Promise<boolean>) | undefined>;
+
+// An action of the editor: an iPhone row with its symbol, or an iPad push button.
+function Action({
+  label,
+  icon,
+  disabled,
+  onPress,
+}: {
+  readonly label: string;
+  readonly icon: string;
+  readonly disabled: boolean;
+  readonly onPress?: (() => void) | undefined;
+}) {
+  const colors = usePalette();
+  const look: ReactElement = settingsColumns ? (
+    <View
+      style={[
+        styles.pushButton,
+        { backgroundColor: colors.fillQuiet },
+        disabled && styles.disabled,
+      ]}>
+      <Text style={[styles.pushLabel, { color: colors.textPrimary }]}>
+        {label}
+      </Text>
+    </View>
+  ) : (
+    <SettingsRow
+      icon={icon}
+      title={label}
+      titleTone="accent"
+      disabled={disabled}
+    />
+  );
+  return onPress === undefined ? (
+    look
+  ) : (
+    <Pressable
+      accessibilityLabel={label}
+      accessibilityRole="button"
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}>
+      {look}
+    </Pressable>
+  );
+}
+
+// iPhone's Save Template: the capsule below the editor.
+function SaveCapsule({
+  disabled,
+  onPress,
+}: {
+  readonly disabled: boolean;
+  readonly onPress: () => void;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  return (
+    <Host matchContents={{ vertical: true }}>
+      <SwiftUIButton
+        onPress={onPress}
+        modifiers={[buttonStyle('plain'), inactive(disabled)]}>
+        <SwiftUIText
+          modifiers={[
+            font({ textStyle: 'headline' }),
+            foregroundStyle(colors.accentOnFill),
+            frame({ maxWidth: Infinity, minHeight: 50 }),
+            background(colors.accentFill, shapes.capsule()),
+            contentShape(shapes.capsule()),
+          ]}>
+          {t('drafts.templates.save')}
+        </SwiftUIText>
+      </SwiftUIButton>
+    </Host>
+  );
+}
+
+// The open template's editor: its subject and formatted body, which Save Template stores. A
+// version another device stores shows here while there are no changes; with changes, Save Template
+// says it changed and stores them on the next try. Leaving Settings stores the changes, and a
+// refused save keeps them for the next time the template opens.
+// fallow-ignore-next-line complexity -- The template settings suite covers each save, refusal and leave.
+function TemplateEditor({
+  template,
+  latest,
+  leaveRef,
+  onSaved,
+  onNew,
+  onGone,
+  onDiscard,
+  readList,
+  profileRemoved,
+  locked,
+  signedIn,
+}: {
+  readonly template: StoredMailTemplate;
+  // The stored version as last read, or null once another device removed it.
+  readonly latest: StoredMailTemplate | null;
+  readonly leaveRef: Leave;
+  // Takes the template as stored.
+  readonly onSaved: (template: Omit<StoredMailTemplate, 'profile'>) => void;
+  readonly onNew: () => void;
+  // Closes the editor once another device removed its unchanged template.
+  readonly onGone: () => void;
+  // Reopens the template as stored, without the changes.
+  readonly onDiscard: () => void;
+  // Reads the Profile's list into the page and resolves it; undefined when it fails or is older.
+  readonly readList: () => Promise<readonly StoredMailTemplate[] | undefined>;
+  // Its Profile was removed: the changes stay here, but nothing is saved.
+  readonly profileRemoved: boolean;
+  // A new template is being stored, which replaces this editor.
+  readonly locked: boolean;
+  // Whether the Product Account the destination opened under is still signed in.
+  readonly signedIn: () => boolean;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  const store = useMailTemplates();
+  const linkEditor = useLinkEditor();
+  // The version the changes are made from, and the stored version a save replaces: after a
+  // refused save, the one it found, or null when it found the template removed.
+  const opening = latest ?? template;
+  const [restored] = useState(() => kept.get(keyOf(template)));
+  const [base, setBase] = useState<MailTemplate>(opening);
+  const [expected, setExpected] = useState<MailTemplate | null>(
+    restored === undefined ? opening : restored.expected,
+  );
+  const [subject, setSubject] = useState(restored?.subject ?? opening.subject);
+  const [body, setBody] = useState<SemanticDocument>(
+    restored?.body ?? opening.body,
+  );
+  const [selection, setSelection] = useState<Selection>({ start: 0, end: 0 });
+  const [placed, setPlaced] = useState<Selection>();
+  const [saving, setSaving] = useState(false);
+  const busy = saving || locked;
+  // The latest body and selection, ahead of rendering; opening a menu takes the body's focus.
+  const bodyNow = useRef(body);
+  const selectionNow = useRef(selection);
+  const mounted = useRef(true);
+  const show = (next: SemanticDocument, at?: Selection) => {
+    bodyNow.current = next;
+    setBody(next);
+    if (at !== undefined) {
+      selectionNow.current = at;
+      setSelection(at);
+      setPlaced(at);
+    }
+  };
+  useLayoutEffect(() => {
+    bodyNow.current = body;
+  });
+  // A field being edited; a synced version waits until none is, so no keystroke races it.
+  const [focused, setFocused] = useState(false);
+  const focus = {
+    onBlur: () => {
+      setFocused(false);
+    },
+    onFocus: () => {
+      setFocused(true);
+    },
+  };
+  const edited = !sameContent(base, { ...base, subject, body });
+  const name = latest?.name ?? template.name;
+  // Another device's version shows while there are no changes, outside the fields; its removal
+  // closes the editor.
+  const [read, setRead] = useState(latest);
+  if (read !== latest && !edited && !focused) {
+    setRead(latest);
+    if (latest !== null) {
+      setExpected(latest);
+    }
+    if (latest !== null && !sameContent(latest, base)) {
+      const end = displayOf(latest.body).text.length;
+      setBase(latest);
+      setSubject(latest.subject);
+      setBody(latest.body);
+      setSelection({ start: end, end });
+      setPlaced({ start: end, end });
+    }
+  }
+  const gone = !edited && latest === null;
+  useEffect(() => {
+    if (gone) {
+      onGone();
+    }
+  }, [gone, onGone]);
+  // Stores the changes; a refused save keeps them for the template's next opening.
+  const store_ = async (next: MailTemplate & { id: string }) => {
+    kept.set(keyOf(template), {
+      subject: next.subject,
+      body: next.body,
+      expected,
+    });
+    const saved = await store
+      .save(template.profile, next, expected)
+      .catch(() => false);
+    if (saved) {
+      kept.delete(keyOf(template));
+    }
+    return saved;
+  };
+  const write = async () => {
+    if (profileRemoved) {
+      notSaved(t, t('templates.profileRemoved'));
+      return false;
+    }
+    const next = { id: template.id, name, subject, body: bodyNow.current };
+    const saved = await store_(next);
+    if (!mounted.current) {
+      return saved;
+    }
+    if (saved) {
+      setBase(next);
+      setExpected(next);
+      onSaved(next);
+      return true;
+    }
+    // Why it was refused: another device's change keeps these changes, which the next try stores.
+    const list = await readList();
+    if (!mounted.current) {
+      return false;
+    }
+    const current = list?.find(({ id }) => id === template.id);
+    if (list !== undefined && expected !== null && current === undefined) {
+      setExpected(null);
+      notSaved(t, t('templates.removedElsewhere'));
+    } else if (
+      current !== undefined &&
+      (expected === null || !sameContent(current, expected))
+    ) {
+      setExpected(current);
+      notSaved(t, t('templates.changedElsewhere'));
+    } else {
+      notSaved(t, t('templates.notSavedDetail'));
+    }
+    return false;
+  };
+  // One save at a time: Save Template and the leave question share the one in flight.
+  const pending = useRef<Promise<boolean>>(undefined);
+  const save = async () => {
+    pending.current ??= (async () => {
+      setSaving(true);
+      const saved = await write().catch(() => false);
+      pending.current = undefined;
+      if (mounted.current) {
+        setSaving(false);
+      }
+      return saved;
+    })();
+    return pending.current;
+  };
+  // Don't Save discards the changes, so leaving stores nothing.
+  const discarded = useRef(false);
+  // Resolves whether to leave for another template: at once without changes, after a save in
+  // flight with its result, otherwise as the person answers.
+  const leave = async () => {
+    if (pending.current !== undefined) {
+      return pending.current;
+    }
+    if (!edited) {
+      return true;
+    }
+    const choice = await new Promise<number>((resolve) => {
+      SystemAlert.alert(
+        t('templates.saveQuestion', { name }),
+        t('templates.saveQuestionDetail'),
+        [
+          { text: t('drafts.saveAction'), onPress: () => resolve(0) },
+          { text: t('drafts.dontSave'), onPress: () => resolve(1) },
+          {
+            text: t('common.cancel'),
+            style: 'cancel',
+            onPress: () => resolve(2),
+          },
+        ],
+        { cancelable: true, onDismiss: () => resolve(2) },
+      );
+    });
+    if (!mounted.current) {
+      return false;
+    }
+    if (choice === 1) {
+      discarded.current = true;
+      onDiscard();
+    }
+    return choice === 0 ? save() : choice === 1;
+  };
+  // Leaving Settings with changes stores them; a refused save says so. Another Product Account
+  // signed in meanwhile receives nothing.
+  const leaveSettings = () => {
+    if (
+      !edited ||
+      discarded.current ||
+      profileRemoved ||
+      pending.current ||
+      !signedIn()
+    ) {
+      return;
+    }
+    const next = { id: template.id, name, subject, body: bodyNow.current };
+    void store_(next).then((saved) => {
+      if (saved) {
+        onSaved(next);
+      } else {
+        notSaved(t, t('templates.notSavedDetail'));
+      }
+    });
+  };
+  const leaveNow = useRef(leaveSettings);
+  useLayoutEffect(() => {
+    leaveNow.current = leaveSettings;
+    leaveRef.current = leave;
+  });
+  useLayoutEffect(
+    () => () => {
+      mounted.current = false;
+      leaveRef.current = undefined;
+      leaveNow.current();
+    },
+    [leaveRef],
+  );
+  const insertVariable = (variable: string) => {
+    const result = replaceSelection(
+      bodyNow.current,
+      selectionNow.current,
+      `{${variable}}`,
+    );
+    show(result.document, result.selection);
+  };
+  const field = settingsColumns
+    ? [
+        styles.bordered,
+        {
+          backgroundColor: colors.surfaceContent,
+          borderColor: colors.separator,
+        },
+      ]
+    : null;
+  const subjectField = (
+    <View style={[styles.subject, field]}>
+      <Text style={[fieldText, { color: colors.textSecondary }]}>
+        {t('templates.subject')}
+      </Text>
+      <TextInput
+        accessibilityLabel={t('templates.subject')}
+        {...focus}
+        editable={!busy}
+        onChangeText={setSubject}
+        style={[styles.subjectInput, { color: colors.textPrimary }]}
+        value={subject}
+      />
+    </View>
+  );
+  const bodyField = (
+    <TextInput
+      accessibilityLabel={t('templates.body', { name })}
+      {...focus}
+      editable={!busy}
+      multiline
+      onChangeText={(text) => {
+        const result = applyText(bodyNow.current, text, {
+          selection: selectionNow.current,
+        });
+        show(result.document, result.selection);
+      }}
+      onSelectionChange={({ nativeEvent }) => {
+        selectionNow.current = nativeEvent.selection;
+        setSelection(nativeEvent.selection);
+        setPlaced(undefined);
+      }}
+      scrollEnabled={false}
+      selection={placed}
+      style={[
+        styles.body,
+        field,
+        settingsColumns && styles.bodyBorder,
+        { color: colors.textPrimary },
+      ]}>
+      <DisplayLines
+        lines={displayOf(body).lines}
+        linkColor={colors.accentInk}
+      />
+    </TextInput>
+  );
+  const insert = (
+    <MenuButton
+      accessibilityLabel={t('templates.insertVariable')}
+      disabled={busy}
+      sections={[
+        {
+          items: templateVariables.map((variable) => ({
+            key: variable,
+            title: variable,
+            symbol: '',
+            run: () => {
+              insertVariable(variable);
+            },
+          })),
+        },
+      ]}>
+      <Action
+        label={t('templates.insertVariable')}
+        icon="curlybraces"
+        disabled={busy}
+      />
+    </MenuButton>
+  );
+  const link = (
+    <LinkEditor
+      state={linkEditor}
+      disabled={busy}
+      link={editableLinkAt(body, selection)}
+      popover={settingsColumns}
+      renderMenu={(item) => (
+        <Action
+          label={t('templates.addLink')}
+          icon="link"
+          disabled={item.disabled === true}
+          onPress={'run' in item ? item.run : undefined}
+        />
+      )}
+      onChange={(edited, text, href) => {
+        const result = setLink(body, edited, { text, href });
+        show(result.document, result.selection);
+      }}
+    />
+  );
+  const button = settingsButton(busy);
+  if (settingsColumns) {
+    return (
+      <SettingsGroup title={t('templates.edit', { name })}>
+        <View style={styles.editor}>
+          <Text
+            style={[
+              typography.ipadList.subheadline,
+              { color: colors.textSecondary },
+            ]}>
+            {t('templates.hint')}
+          </Text>
+          {subjectField}
+          {bodyField}
+          <View style={styles.actions}>
+            {button(t('templates.new'), async () => {
+              onNew();
+            })}
+            {link}
+            {insert}
+            <View style={styles.spacer} />
+            {button(
+              t('drafts.templates.save'),
+              async () => {
+                await save();
+              },
+              { prominent: true },
+            )}
+          </View>
+        </View>
+      </SettingsGroup>
+    );
+  }
+  return (
+    <>
+      <SettingsGroup title={t('templates.edit', { name })}>
+        {subjectField}
+        <SettingsBlock>{bodyField}</SettingsBlock>
+      </SettingsGroup>
+      <SettingsGroup>
+        {insert}
+        {link}
+        <Action
+          label={t('templates.new')}
+          icon="plus"
+          disabled={busy}
+          onPress={onNew}
+        />
+      </SettingsGroup>
+      <SaveCapsule
+        disabled={busy}
+        onPress={() => {
+          void save();
+        }}
+      />
+    </>
+  );
+}
+
+// Settings › Templates: each Mail Profile's templates, in a group of its own when there are
+// several, then the chosen template's editor, the first one until another is chosen. They are read
+// on opening, after each change, and after each synchronize on opening and returning to the app.
+// fallow-ignore-next-line complexity -- The template settings suite covers each list state, Profile and New Template.
+export function TemplateSettings({
+  profiles,
+  registration,
+}: {
+  readonly profiles: readonly MailProfile[];
+  readonly registration: Pick<Registration, 'getSnapshot'>;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  const store = useMailTemplates();
+  const leaveRef: Leave = useRef(undefined);
+  const accountOf = () => {
+    const { snapshot } = registration.getSnapshot();
+    return snapshot.kind === 'signed-out'
+      ? undefined
+      : snapshot.productAccountId;
+  };
+  const [account] = useState(accountOf);
+  const owners = [defaultProfile, ...profiles.map(({ id }) => id)];
+  const ownersKey = owners.join('\n');
+  // The Profiles listed now, for answers that arrive after a Profile was removed.
+  const listed = useRef(owners);
+  // Each Profile's last list read; undefined when its reads have all failed.
+  const [lists, setLists] = useState<
+    ReadonlyMap<string, readonly StoredMailTemplate[] | undefined>
+  >(new Map());
+  // A removed Profile's list goes at once, so it returns with a fresh read.
+  const [listedKey, setListedKey] = useState(ownersKey);
+  if (listedKey !== ownersKey) {
+    setListedKey(ownersKey);
+    setLists(
+      (last) => new Map([...last].filter(([owner]) => owners.includes(owner))),
+    );
+  }
+  // The open template as it was opened, so an edit outlives another device removing it.
+  const [opened, setOpened] = useState<StoredMailTemplate>();
+  // Changes when Don't Save discards, so the editor starts again.
+  const [generation, setGeneration] = useState(0);
+  // While New Template stores its template, the open one stays as it is.
+  const [creating, setCreating] = useState(false);
+  const mounted = useRef(true);
+  useLayoutEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
+  // Each read is numbered as it starts; a Profile's list takes only a read newer than it shows.
+  const requests = useRef(0);
+  const applied = useRef(new Map<string, number>());
+  // Reads started before a Profile was removed never apply to it.
+  useLayoutEffect(() => {
+    for (const owner of listed.current) {
+      if (!owners.includes(owner)) {
+        applied.current.set(owner, requests.current);
+      }
+    }
+    listed.current = owners;
+  });
+  // fallow-ignore-start code-duplication -- Mac Settings reads templates the same way: the apps share no UI package.
+  const readLists = useCallback(
+    async (profilesRead: readonly string[]) => {
+      requests.current += 1;
+      const at = requests.current;
+      const results = await Promise.all(
+        profilesRead
+          .filter((owner) => listed.current.includes(owner))
+          .map(
+            async (owner) =>
+              [
+                owner,
+                await store.templates(owner).catch(() => undefined),
+              ] as const,
+          ),
+      );
+      const newer = results.filter(
+        ([owner]) =>
+          listed.current.includes(owner) &&
+          (applied.current.get(owner) ?? 0) < at,
+      );
+      for (const [owner, list] of newer) {
+        if (list !== undefined) {
+          applied.current.set(owner, at);
+        }
+      }
+      // A failed read keeps the Profile's last templates, but says unavailable when it read none.
+      if (mounted.current) {
+        setLists((last) => {
+          const next = new Map(last);
+          for (const [owner, list] of newer) {
+            const kept = last.get(owner);
+            next.set(owner, list ?? (kept?.length ? kept : undefined));
+          }
+          return next;
+        });
+      }
+      return newer;
+    },
+    [store],
+  );
+  const read = useCallback(async () => {
+    await readLists(ownersKey.split('\n'));
+  }, [ownersKey, readLists]);
+  // A stored template shows at once; reads begun before it never apply to its Profile.
+  const stored = (
+    profile: string,
+    template: Omit<StoredMailTemplate, 'profile'>,
+  ) => {
+    if (!mounted.current || !listed.current.includes(profile)) {
+      return;
+    }
+    applied.current.set(profile, requests.current);
+    setLists((all) => {
+      const list = all.get(profile) ?? [];
+      const entry = { ...template, profile };
+      return new Map(all).set(
+        profile,
+        list.some(({ id }) => id === template.id)
+          ? list.map((each) => (each.id === template.id ? entry : each))
+          : [...list, entry],
+      );
+    });
+  };
+  // Reads again once a synchronize, such as the one each change starts, has landed.
+  const synchronized = useCallback(async () => {
+    await store.synchronize();
+    await read();
+  }, [read, store]);
+  useEffect(() => {
+    void read();
+    void synchronized();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void synchronized();
+      }
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, [read, synchronized]);
+  // fallow-ignore-end code-duplication
+  // Until one is chosen, the first template opens.
+  const first = owners.flatMap((profile) => lists.get(profile) ?? []).at(0);
+  if (opened === undefined && first !== undefined) {
+    setOpened(first);
+  }
+  // A removed Profile's template reads as removed: it closes, or keeps its changes unsaved.
+  const removed = opened !== undefined && !owners.includes(opened.profile);
+  const find = (template: StoredMailTemplate) =>
+    removed
+      ? null
+      : (lists.get(template.profile)?.find(({ id }) => id === template.id) ??
+        null);
+  const latest = opened === undefined ? undefined : find(opened);
+  const mayLeave = async () => (await leaveRef.current?.()) ?? true;
+  const open = async (template: StoredMailTemplate) => {
+    if (creating) {
+      return;
+    }
+    // The open template's own row keeps its edits: there is nothing to leave.
+    if (opened?.profile === template.profile && opened.id === template.id) {
+      return;
+    }
+    if (await mayLeave()) {
+      setOpened(template);
+    }
+  };
+  // Names a new empty template of `profile`, as New Template from This Message… does, and opens it.
+  const create = async (profile: string) => {
+    if (creating || !(await mayLeave())) {
+      return;
+    }
+    const entered = await new Promise<string | undefined>((resolve) => {
+      SystemAlert.prompt(
+        t('drafts.templates.nameTitle'),
+        t('templates.newDetail'),
+        [
+          {
+            text: t('common.cancel'),
+            style: 'cancel',
+            onPress: () => {
+              resolve(undefined);
+            },
+          },
+          {
+            text: t('drafts.templates.save'),
+            isPreferred: true,
+            onPress: (text?: string) => {
+              resolve(text ?? '');
+            },
+          },
+        ],
+        'plain-text',
+      );
+    });
+    if (entered === undefined || !mounted.current) {
+      return;
+    }
+    const name = entered.trim();
+    if (name === '') {
+      notSaved(t, t('drafts.templates.needsName'));
+      return;
+    }
+    if (!listed.current.includes(profile)) {
+      notSaved(t, t('templates.profileRemoved'));
+      return;
+    }
+    const template = { id: randomId(), name, subject: '', body: emptyDocument };
+    setCreating(true);
+    const saved = await store.save(profile, template).catch(() => false);
+    if (!mounted.current) {
+      return;
+    }
+    setCreating(false);
+    if (!saved) {
+      notSaved(t, t('templates.newNotSaved'));
+      return;
+    }
+    // A Profile removed meanwhile keeps the editor that is open.
+    if (!listed.current.includes(profile)) {
+      return;
+    }
+    // The row and its editor appear together; the refresh follows.
+    stored(profile, template);
+    setOpened({ ...template, profile });
+    void synchronized();
+  };
+  const button = settingsButton(false);
+  // A Profile's templates; until its first read, nothing, and when no read succeeded, Try Again.
+  const rows = (profile: string) => {
+    const list = lists.get(profile);
+    if (!lists.has(profile)) {
+      return null;
+    }
+    if (list === undefined) {
+      return (
+        <SettingsRow title={t('drafts.templates.unavailable')}>
+          {button(t('drafts.templates.tryAgain'), read)}
+        </SettingsRow>
+      );
+    }
+    if (list.length === 0) {
+      return (
+        <SettingsRow title={t('templates.none')}>
+          {button(t('templates.new'), () => create(profile))}
+        </SettingsRow>
+      );
+    }
+    return list.map((template) => (
+      <SettingsActionRow
+        key={template.id}
+        label={template.name}
+        selected={opened?.profile === profile && opened.id === template.id}
+        disabled={false}
+        onPress={() => {
+          void open(template);
+        }}>
+        <SettingsRow title={template.name}>
+          <SFSymbol
+            name="chevron.right"
+            size={settingsColumns ? 12 * ipadListScale : 14}
+            color={colors.textSecondary}
+          />
+        </SettingsRow>
+      </SettingsActionRow>
+    ));
+  };
+  return (
+    <>
+      {owners.map((profile) => (
+        <SettingsGroup
+          key={profile}
+          title={
+            owners.length === 1
+              ? t('settings.destinations.templates')
+              : profileName(t, profile, profiles)
+          }>
+          {rows(profile)}
+        </SettingsGroup>
+      ))}
+      {opened === undefined || latest === undefined ? null : (
+        <TemplateEditor
+          key={`${keyOf(opened)}\n${generation}`}
+          template={opened}
+          latest={latest}
+          leaveRef={leaveRef}
+          profileRemoved={removed}
+          locked={creating}
+          signedIn={() => accountOf() === account}
+          onSaved={(template) => {
+            stored(opened.profile, template);
+            void synchronized();
+          }}
+          onNew={() => {
+            void create(opened.profile);
+          }}
+          onGone={() => {
+            setOpened(undefined);
+          }}
+          readList={async () => {
+            const [result] = await readLists([opened.profile]);
+            return result?.[1];
+          }}
+          onDiscard={() => {
+            // A fresh editor, then a fresh read: it shows what is stored, or closes once removed.
+            setGeneration((last) => last + 1);
+            void read();
+          }}
+        />
+      )}
+    </>
+  );
+}

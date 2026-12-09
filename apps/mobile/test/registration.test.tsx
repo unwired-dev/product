@@ -4035,6 +4035,29 @@ describe('product registration', () => {
     expect(choose).not.toHaveBeenCalled();
   }); /* oxlint-enable vitest/max-expects */
 
+  it('lists Templates under Composing after Signatures and opens it (#3790)', async () => {
+    expect.hasAssertions();
+    const { synthetic } = await connectedAccount();
+    const store = createRegistration(synthetic.relaunch());
+    await render(
+      <RegistrationGate
+        store={started(store)}
+        preview={false}>
+        <ConnectedInbox />
+      </RegistrationGate>,
+    );
+    await openAccount();
+    const signatures = await screen.findByRole('button', {
+      name: 'Signatures',
+    });
+    const templates = screen.getByRole('button', { name: 'Templates' });
+    expect(signatures.parent?.parent).toBe(templates.parent?.parent);
+    await openSettings('Templates');
+    await expect(pushedSettings()).resolves.toBe('Templates');
+    // This host's device has no template storage to read.
+    await screen.findByText('Templates unavailable');
+  });
+
   // #2934: verification that starts while a signature is typed, as on activation, keeps the
   // editor's focus and keys.
   it('keeps typing a signature while the account is verified', async () => {
