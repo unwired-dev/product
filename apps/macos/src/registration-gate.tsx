@@ -13,7 +13,7 @@ import type {
 } from '@private-email/mail-core/registration';
 import type { RemoteContentSettingsStore } from '@private-email/mail-core/remote-content';
 import type { NativeTranslation } from '@private-email/mail-core/translation';
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 
 import {
   defaultProfile,
@@ -437,6 +437,15 @@ const blockedSendersList = (
     <BlockedSenderSettings profiles={profilesOf(snapshot)} />
   ) : undefined;
 
+// `then`, once the open Settings page lets itself be left.
+function useLeaveThen(leave: RefObject<Leave | undefined>, then: () => void) {
+  return async () => {
+    if (await mayLeave(leave)) {
+      then();
+    }
+  };
+}
+
 function SettingsPage({
   assistance,
   microsoft,
@@ -480,6 +489,8 @@ function SettingsPage({
     }
   }
   const leave = useRef<Leave>(undefined);
+  // Open Inbox leaves the page as the sidebar does, so unsaved edits are asked about first.
+  const toInbox = useLeaveThen(leave, onInbox);
   useEffect(() => {
     if (requested === undefined) {
       return undefined;
@@ -514,7 +525,7 @@ function SettingsPage({
   ));
   const name = identity.name ?? t('settings.productAccount');
   return (
-    <AccountPage onInbox={onInbox}>
+    <AccountPage onInbox={() => void toInbox()}>
       <SettingsWindow
         account={name}
         destination={destination}
@@ -532,10 +543,7 @@ function SettingsPage({
             ) : null}
             <View style={styles.grow} />
             {request === undefined
-              ? button(t('registration.openInbox'), () => {
-                  onInbox();
-                  return Promise.resolve();
-                })
+              ? button(t('registration.openInbox'), toInbox)
               : null}
           </>
         }>
