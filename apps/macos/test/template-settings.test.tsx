@@ -280,6 +280,26 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     expect(sheetShown()).toBeUndefined();
   });
 
+  it('discards the changes on Don’t Save even when the editor stays open', async () => {
+    expect.hasAssertions();
+    const pane = await templatesPane();
+    await pane.store.save(defaultProfile, lease);
+    await pane.show();
+    await screen.findByText('Edit “Lease follow-up”');
+
+    await fireEvent.changeText(subject(), 'Renewal terms');
+    await press('New Template');
+    await answer('Don’t Save');
+    await answer('Cancel');
+    expect(subject().props.value).toBe('Your lease');
+
+    // Nothing is left to ask about.
+    await press('Signatures');
+    await waitFor(() => {
+      expect(pane.destinations).toStrictEqual(['signatures']);
+    });
+  });
+
   it('keeps each Profile apart, starts a named empty template in it and says when none can be read', async () => {
     expect.hasAssertions();
     const pane = await templatesPane([

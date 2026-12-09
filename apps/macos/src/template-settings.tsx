@@ -250,6 +250,15 @@ function TemplateEditor({
     if (!mounted.current) {
       return false;
     }
+    // Don't Save discards the changes, also when the editor stays (New Template cancelled).
+    if (choice === 1) {
+      if (base === null) {
+        onGone();
+      } else {
+        setSubject(base.subject);
+        show(base.body);
+      }
+    }
     return choice === 0 ? save() : choice === 1;
   };
   useLayoutEffect(() => {
