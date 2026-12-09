@@ -2,4 +2,4 @@
 '@private-email/macos': patch
 ---
 
-On the Mac, each Command Palette command that can run shows its keyboard shortcut at the end of its row, and VoiceOver reads it after the name (#3754).
+On the Mac, each Command Palette command with a working keyboard shortcut shows it at the end of its row while the command can run, and VoiceOver reads it after the name (#3754).

@@ -106,7 +106,7 @@ results never appear in the palette. The vocabulary lives in the
   beneath it without shifting the window's layout, with the query focused. Up and
   Down select a command and scroll it into view, Return runs it, Escape closes the palette or leaves the
   picker; the footer names these keys. The bar shows the Command-K shortcut.
-  A command that can run shows its working shortcut at the end of its row, which
+  A command with a working shortcut shows it at the end of its row while it can run, which
   VoiceOver reads after its name: Send (⌘ Return), Reply (R), Reply All (⇧R),
   Forward (F), Archive (E), Delete (⌫), Move to… (V), Pin and Unpin (⇧L), the
   zoom commands (⌘+, ⌘−, ⌘0), New Message (⌘N) and Search Mail (⌘F). A command
