@@ -489,8 +489,9 @@ function SettingsPage({
     }
   }
   const leave = useRef<Leave>(undefined);
-  // Open Inbox leaves the page as the sidebar does, so unsaved edits are asked about first.
-  const toInbox = useLeaveThen(leave, onInbox);
+  // The account page's Open Inbox replaces the page, so unsaved edits are asked about first; the
+  // Settings window's only brings an Inbox window forward.
+  const leaving = useLeaveThen(leave, onInbox);
   useEffect(() => {
     if (requested === undefined) {
       return undefined;
@@ -525,7 +526,8 @@ function SettingsPage({
   ));
   const name = identity.name ?? t('settings.productAccount');
   return (
-    <AccountPage onInbox={() => void toInbox()}>
+    <AccountPage
+      onInbox={request === undefined ? () => void leaving() : onInbox}>
       <SettingsWindow
         account={name}
         destination={destination}
@@ -543,7 +545,7 @@ function SettingsPage({
             ) : null}
             <View style={styles.grow} />
             {request === undefined
-              ? button(t('registration.openInbox'), toInbox)
+              ? button(t('registration.openInbox'), leaving)
               : null}
           </>
         }>

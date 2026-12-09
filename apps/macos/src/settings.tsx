@@ -484,7 +484,8 @@ export function SettingsWindow({
   const scroll = useRef<ScrollView>(null);
   const content = useRef<View>(null);
   const go = async (next: SettingsDestination) => {
-    if (await mayLeave(leave)) {
+    // The shown destination's own item leaves nothing.
+    if (next === destination || (await mayLeave(leave))) {
       onDestination(next);
     }
   };

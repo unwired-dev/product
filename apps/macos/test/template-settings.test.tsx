@@ -208,8 +208,9 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     ]);
     await chooseMenuItem('My Name');
 
-    // The open template's own row keeps the changes without asking.
+    // The open template's own row and Templates itself keep the changes without asking.
     await press('Pilot follow-up');
+    await press('Templates');
     expect({
       sheet: sheetShown(),
       subject: subject().props.value,
@@ -229,7 +230,7 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     await answer('Save');
 
     await waitFor(() => {
-      expect(pane.destinations).toStrictEqual(['signatures']);
+      expect(pane.destinations).toStrictEqual(['templates', 'signatures']);
     });
     await expect(stored(pane.store)).resolves.toStrictEqual([
       { name: 'Lease follow-up', subject: 'Your lease', body: 'Hi there,' },
