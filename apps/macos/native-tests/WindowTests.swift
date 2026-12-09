@@ -5714,7 +5714,10 @@ final class WindowTests: XCTestCase {
     try threadReader(appearance: "Dark")
   }
 
-  private func threadReader(appearance: String) throws {
+  // The `registration-thread` session, registered, with its Gmail Inbox's window and path.
+  private func threadSession(appearance: String) throws -> (
+    app: XCUIApplication, window: XCUIElement, path: String
+  ) {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-thread")
@@ -5738,6 +5741,22 @@ final class WindowTests: XCTestCase {
     entry.click()
     entry.typeText(String(presented.suffix(4)))
     window.buttons["Confirm Recovery Key"].click()
+    return (app, window, path)
+  }
+
+  // The Thread frames' 1280×800 window.
+  private func frameSized(_ window: XCUIElement) {
+    let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+      .withOffset(CGVector(dx: -2, dy: -2))
+    corner.click(
+      forDuration: 0.2,
+      thenDragTo: corner.withOffset(
+        CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
+      withVelocity: .slow, thenHoldForDuration: 0.5)
+  }
+
+  private func threadReader(appearance: String) throws {
+    let (_, window, path) = try threadSession(appearance: appearance)
     func row(_ crew: Int) -> XCUIElement {
       window.buttons.matching(
         NSPredicate(
@@ -5754,14 +5773,7 @@ final class WindowTests: XCTestCase {
       add(attachment)
     }
     XCTAssertTrue(row(6).waitForExistence(timeout: 60))
-    // The frames' 1280×800 window.
-    let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
-      .withOffset(CGVector(dx: -2, dy: -2))
-    corner.click(
-      forDuration: 0.2,
-      thenDragTo: corner.withOffset(
-        CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
-      withVelocity: .slow, thenHoldForDuration: 0.5)
+    frameSized(window)
     // The newest message opens at the top, the older ones below it, newest first. The mailbox
     // line, which counts the Thread, is plain text outside the accessibility tree: see the capture.
     row(6).click()
@@ -5795,6 +5807,70 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(body("Crew 4, note 40.", in: window).waitForExistence(timeout: 20))
     waitUntil { abs(header(3).frame.minY - anchored) <= 2 }
     attach("Thread opened at an older message")
+  }
+
+  // #3768: an IMAP message opens its whole Thread from the mail this Mac saved, its Sent reply
+  // above it.
+  func testImapThreadReader() throws {
+    try imapThreadReader(appearance: "Light")
+  }
+
+  func testImapThreadReaderDark() throws {
+    try imapThreadReader(appearance: "Dark")
+  }
+
+  private func imapThreadReader(appearance: String) throws {
+    let (app, window, _) = try threadSession(appearance: appearance)
+    let settings = app.windows["settings-window"]
+    let address = "pat@example.invalid"
+    XCTAssertTrue(window.buttons["All Inboxes"].waitForExistence(timeout: 60))
+    app.typeKey(",", modifierFlags: .command)
+    XCTAssertTrue(settings.waitForExistence(timeout: 15))
+    settings.buttons["Email Accounts"].click()
+    settings.buttons["Add an IMAP Mailbox"].click()
+    settings.buttons["Other IMAP Account"].click()
+    for (label, value) in [
+      ("Email address", address), ("User name", "pat"), ("IMAP server", "imap.example.invalid"),
+      ("SMTP server", "smtp.example.invalid"), ("Password", "synthetic"),
+    ] {
+      let field = settings.descendants(matching: .any)[label].firstMatch
+      XCTAssertTrue(field.waitForExistence(timeout: 15))
+      field.click()
+      field.typeText(value)
+    }
+    XCTAssertTrue(settings.buttons["Connect"].waitForExistence(timeout: 15))
+    settings.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -600)
+    settings.buttons["Connect"].click()
+    XCTAssertTrue(settings.buttons["Choose Folders… \(address)"].waitForExistence(timeout: 60))
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(settings.waitForNonExistence(timeout: 10))
+    frameSized(window)
+    let inbox = window.buttons["Inbox. In \(address)"]
+    XCTAssertTrue(inbox.waitForExistence(timeout: 60))
+    inbox.click()
+    let row = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Lisbon weekend"))
+      .firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 60))
+    row.click()
+    // The opened message below its newer Sent reply, both with their bodies. The mailbox line,
+    // which counts the Thread, is plain text outside the accessibility tree: see the capture.
+    let opened = text("Ana Costa, ana@example.invalid", in: window)
+    let reply = text("Pat Doe, pat@example.invalid", in: window)
+    XCTAssertTrue(opened.waitForExistence(timeout: 20))
+    XCTAssertTrue(reply.waitForExistence(timeout: 60))
+    XCTAssertTrue(body("Re: Lisbon weekend.", in: window).waitForExistence(timeout: 20))
+    // The opened body, "Lisbon weekend.", is also part of the reply's.
+    let bodies = window.descendants(matching: .any).matching(
+      NSPredicate(
+        format: "(elementType == %d OR elementType == %d) AND value CONTAINS %@",
+        XCUIElement.ElementType.textView.rawValue, XCUIElement.ElementType.staticText.rawValue,
+        "Lisbon weekend."))
+    waitUntil { bodies.count == 2 }
+    XCTAssertLessThan(reply.frame.minY, opened.frame.minY)
+    let attachment = XCTAttachment(screenshot: window.screenshot())
+    attachment.name = "IMAP Thread opened at its older message (\(appearance))"
+    attachment.lifetime = .keepAlways
+    add(attachment)
   }
 
   // #2808: More › Message Zoom… is dimmed for plain text and names the formatted message's zoom,
