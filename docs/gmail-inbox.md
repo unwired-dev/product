@@ -172,7 +172,9 @@ leaves the device or reaches Convex. It covers every message of the searched vie
 that this device holds: the newest 200 each view saves and all of its
 [downloaded history](#historical-metadata-backfill), which typing a query reveals
 in the list as scrolling to its end would, without asking Gmail
-([#3787](https://github.com/unwired-dev/product/issues/3787)). Other mail is reached by
+([#3787](https://github.com/unwired-dev/product/issues/3787)); while the backfill is paused or
+being replaced, mail it saved beyond the history read so far waits until it completes
+([#3791](https://github.com/unwired-dev/product/issues/3791)). Other mail is reached by
 [searching Gmail online](#searching-gmail-online), which follows once typing pauses.
 
 - **Search mode.** On iPhone and iPad, focusing the field opens search: the Inbox's
