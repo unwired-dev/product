@@ -1198,9 +1198,9 @@ function FieldLabel({ children }: { readonly children: string }) {
 }
 
 // A Recipient Suggestion row's system button, which touch and hold on a Recent one opens a context
-// menu on: Don't Suggest This Address, which `onHide` answers, and Copy Address. VoiceOver reaches
-// them through the menu's Show Context Menu action. Contacts cannot be hidden, and without
-// `onHide` none can.
+// menu on: Don't Suggest This Address, which `onHide` answers, and Copy Address. VoiceOver opens
+// the menu with its touch-and-hold gesture (double-tap and hold). Contacts cannot be hidden, and
+// without `onHide` none can.
 function SuggestionActions({
   recipient,
   recent,
