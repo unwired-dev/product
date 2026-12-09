@@ -439,7 +439,7 @@ async function imapThread() {
         />
       </InboxProvider>,
     );
-  return { open, inbox };
+  return { open, inbox, lone };
 }
 
 describe('mac IMAP thread reader', () => {
@@ -457,15 +457,15 @@ describe('mac IMAP thread reader', () => {
 
   it('shows a message of no Thread alone', async () => {
     expect.hasAssertions();
-    const { open, inbox } = await imapThread();
+    const { open, inbox, lone } = await imapThread();
     const read = jest.spyOn(inbox, 'savedThread');
     await open('lone');
     await waitFor(() => {
-      expect(read).toHaveBeenCalled();
+      expect(read).toHaveBeenCalledWith(lone);
     });
-    expect(
-      await screen.findByText('In mara@example.invalid'),
-    ).toBeOnTheScreen();
+    await expect(
+      screen.findByText('In mara@example.invalid'),
+    ).resolves.toBeOnTheScreen();
     expect(screen.getAllByText('Synthetic Sender')).toHaveLength(1);
   });
 });
