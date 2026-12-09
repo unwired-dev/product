@@ -653,6 +653,7 @@ export type InboxKey = 'search' | 'allInboxes';
 // While `onInboxKey` is given, Command-F and Command-1 from anywhere in the window with nothing
 // presented over it.
 // While `onSend` is given, Command-Return from anywhere inside.
+// fallow-ignore-next-line complexity -- Each key prop maps to its native flag and event; the Inbox, composer and palette suites press each.
 export function ArrowKeys({
   enabled = false,
   onArrow,
