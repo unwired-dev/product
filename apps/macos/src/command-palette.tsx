@@ -1,6 +1,7 @@
 import type {
   Command,
   CommandChoice,
+  CommandId,
   CommandRegistry,
   CommandTarget,
 } from '@private-email/mail-core/commands';
@@ -50,6 +51,7 @@ import {
 } from 'react-native';
 
 import { AnimatedPanel, Glass, SFSymbol, useMenuMotion } from './design.tsx';
+import { spokenKeys } from './keyboard-shortcuts.tsx';
 import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
 import { textStyles, usePalette } from './theme.ts';
@@ -156,6 +158,25 @@ const handledKeys = [
   { key: 'ArrowDown' },
   { key: 'Escape' },
 ];
+
+// The keys that run a command from the window, which its row shows while it can run, as the
+// approved frames draw them. Only keys that work are listed: Help › Keyboard Shortcuts' and View's.
+const shortcuts: Partial<Record<CommandId, readonly string[]>> = {
+  send: ['⌘', '↩'],
+  reply: ['R'],
+  replyAll: ['⇧', 'R'],
+  forward: ['F'],
+  archive: ['E'],
+  trash: ['⌫'],
+  move: ['V'],
+  pin: ['⇧', 'L'],
+  unpin: ['⇧', 'L'],
+  zoomIn: ['⌘', '+'],
+  zoomOut: ['⌘', '−'],
+  actualSize: ['⌘', '0'],
+  compose: ['⌘', 'N'],
+  search: ['⌘', 'F'],
+};
 
 // The Inbox window's input also keeps this size when only its symbol fits.
 export const inputHeight = 36;
@@ -311,6 +332,7 @@ const styles = StyleSheet.create({
   // A command that cannot run keeps its name legible but recedes behind its reason.
   dimmed: { opacity: 0.35 },
   detail: { ...textStyles.subheadline },
+  shortcut: { ...textStyles.body },
   empty: { ...textStyles.body, padding: spacing.m },
   hints: {
     flexDirection: 'row',
@@ -1291,6 +1313,7 @@ function CommandList({
           onPress={() => {
             onRun(command);
           }}
+          shortcut={shortcuts[command.id]}
           title={command.title}
         />
       </View>
@@ -1306,11 +1329,14 @@ function CommandRow({
   highlighted,
   more = false,
   destructive = false,
+  shortcut,
   onPress,
 }: {
   readonly icon: string;
   readonly title: string;
+  // Why it cannot run, shown in place of its shortcut.
   readonly detail: string | undefined;
+  readonly shortcut?: readonly string[] | undefined;
   readonly disabled: boolean;
   readonly highlighted: boolean;
   readonly more?: boolean;
@@ -1318,6 +1344,8 @@ function CommandRow({
   readonly onPress: () => void;
 }) {
   const colors = usePalette();
+  const { t } = useLocalization();
+  const keys = detail === undefined ? shortcut : undefined;
   const resting = destructive ? colors.statusDestructive : colors.textPrimary;
   const color = highlighted ? colors.accentOnFill : resting;
   const secondary = highlighted ? colors.accentOnFill : colors.textSecondary;
@@ -1325,6 +1353,8 @@ function CommandRow({
   return (
     <Pressable
       accessibilityLabel={detail === undefined ? title : `${title}. ${detail}`}
+      // VoiceOver reads the shortcut after the name, as it does a menu item's.
+      accessibilityHint={keys === undefined ? undefined : spokenKeys(keys, t)}
       accessibilityRole="button"
       accessibilityState={{ disabled, selected: highlighted }}
       disabled={disabled}
@@ -1348,6 +1378,14 @@ function CommandRow({
       </Text>
       {detail === undefined ? null : (
         <Text style={[styles.detail, { color: secondary }]}>{detail}</Text>
+      )}
+      {keys === undefined ? null : (
+        // The frames write Return out, after a space.
+        <Text style={[styles.shortcut, { color: secondary }]}>
+          {keys
+            .map((key) => (key === '↩' ? ` ${t('shortcuts.key.return')}` : key))
+            .join('')}
+        </Text>
       )}
       {more ? (
         <SFSymbol

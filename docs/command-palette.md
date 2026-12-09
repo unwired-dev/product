@@ -34,9 +34,7 @@ results never appear in the palette. The vocabulary lives in the
   can act, and none while Save or Send is pending. A New Message window lists only
   its Draft commands, with no Selected Message section; an Inbox window lists them
   above the open message's commands. Command-Return runs Send
-  ([#3440](https://github.com/unwired-dev/product/issues/3440)), but the palette
-  shows no keyboard shortcuts beside the commands yet
-  ([#849](https://github.com/unwired-dev/product/issues/849)).
+  ([#3440](https://github.com/unwired-dev/product/issues/3440)).
 - **App commands:** New Message (while a mailbox can send; on iPhone and iPad,
   search must also be closed) and Search Mail, which opens search and focuses the
   Inbox search field. On iPhone and iPad, where a reader or
@@ -108,8 +106,12 @@ results never appear in the palette. The vocabulary lives in the
   beneath it without shifting the window's layout, with the query focused. Up and
   Down select a command and scroll it into view, Return runs it, Escape closes the palette or leaves the
   picker; the footer names these keys. The bar shows the Command-K shortcut.
-  Per-command shortcuts appear only once the keyboard shortcuts of
-  [#849](https://github.com/unwired-dev/product/issues/849) exist.
+  A command that can run shows its working shortcut at the end of its row, which
+  VoiceOver reads after its name: Send (⌘ Return), Reply (R), Reply All (⇧R),
+  Forward (F), Archive (E), Delete (⌫), Move to… (V), Pin and Unpin (⇧L), the
+  zoom commands (⌘+, ⌘−, ⌘0), New Message (⌘N) and Search Mail (⌘F). A command
+  that cannot run shows its reason there instead
+  ([#3754](https://github.com/unwired-dev/product/issues/3754)).
   While a link confirmation sheet is open, answer it before opening the palette in
   that window; command entry in other windows remains available.
 - **iPhone:** a downward swipe that starts on a screen header (the Inbox title in

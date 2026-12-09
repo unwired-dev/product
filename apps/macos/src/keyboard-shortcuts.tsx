@@ -21,6 +21,15 @@ const modifiers = new Map<
   ['esc', 'escape'],
 ]);
 
+// The keys as VoiceOver reads them, such as "Shift R".
+export const spokenKeys = (keys: readonly string[], t: Translate) =>
+  keys
+    .map((key) => {
+      const name = modifiers.get(key);
+      return name === undefined ? key : t(`shortcuts.key.${name}`);
+    })
+    .join(' ');
+
 // The approved Keyboard Shortcuts sheet's groups, in its order. Only shortcuts that work are
 // listed: its Open Thread (Return), Snooze (S) and Writing Tools (/) rows wait for their
 // behavior.
@@ -112,16 +121,12 @@ function Row({
   readonly t: Translate;
 }) {
   const colors = usePalette();
-  const spoken = keys.map((key) => {
-    const name = modifiers.get(key);
-    return name === undefined ? key : t(`shortcuts.key.${name}`);
-  });
   return (
     // One text element VoiceOver reads as the label and its keys.
     <View
       accessible
       accessibilityRole="text"
-      accessibilityLabel={`${label}, ${spoken.join(' ')}`}
+      accessibilityLabel={`${label}, ${spokenKeys(keys, t)}`}
       style={styles.row}>
       <Text style={[styles.label, { color: colors.textPrimary }]}>{label}</Text>
       <View style={styles.keys}>
