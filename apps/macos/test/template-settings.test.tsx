@@ -17,6 +17,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
+import * as Struct from 'effect/Struct';
 import { useRef, useState } from 'react';
 import {
   AppState,
@@ -174,10 +175,10 @@ const stored = async (
   profile = defaultProfile,
 ) => {
   const templates = await store.templates(profile);
-  return templates?.map(({ name, subject, body }) => ({
-    name,
-    subject,
-    body: plainText(body),
+  // Name, subject, body text and any recipients.
+  return templates?.map((template) => ({
+    ...Struct.pick(template, ['name', 'subject', 'to', 'cc', 'bcc']),
+    body: plainText(template.body),
   }));
 };
 
@@ -274,7 +275,12 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     });
     await answer('OK');
     await expect(stored(pane.store)).resolves.toStrictEqual([
-      { name: 'Lease follow-up', subject: 'Moved out', body: 'Hi there,' },
+      {
+        name: 'Lease follow-up',
+        subject: 'Moved out',
+        body: 'Hi there,',
+        bcc,
+      },
     ]);
     // Undone, the changes give way to that version; made again, Save Template replaces it.
     await fireEvent.changeText(subject(), 'Renewal');
@@ -283,19 +289,17 @@ describe('the Settings window’s Templates pane (#3739)', () => {
 
     await press('Save Template');
     await waitFor(async () => {
+      // Settings edits no recipients: the version it replaced keeps them.
       await expect(stored(pane.store)).resolves.toStrictEqual([
         {
           name: 'Lease follow-up',
           subject: 'Renewal terms',
           body: 'Hi there,',
+          bcc,
         },
       ]);
     });
     expect(sheetShown()).toBeUndefined();
-    // The version it replaced keeps its recipients, which Settings does not edit.
-    await expect(pane.store.templates(defaultProfile)).resolves.toMatchObject([
-      { bcc },
-    ]);
 
     // Changes undone show the version that arrived meanwhile.
     await fireEvent.changeText(subject(), 'Renewal terms, signed');
