@@ -2241,7 +2241,7 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(query.waitForNonExistence(timeout: 10))
     window.buttons["Open Command Palette"].click()
     XCTAssertTrue(query.waitForExistence(timeout: 10))
-    window.buttons["Search Mail"].click()
+    window.buttons["Search Mail, Command F"].click()
     XCTAssertTrue(query.waitForNonExistence(timeout: 10))
     XCTAssertTrue(window.textFields["Search senders and subjects"].exists)
   }

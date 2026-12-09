@@ -445,6 +445,7 @@ function App({
 }
 
 const press = async (name: string) => {
+  let label = name;
   if (
     name === 'New Message' &&
     screen.queryByRole('button', { name }) === null
@@ -452,8 +453,10 @@ const press = async (name: string) => {
     await fireEvent.press(
       screen.getByRole('button', { name: 'Open Command Palette' }),
     );
+    // The palette's row also reads its shortcut.
+    label = 'New Message, Command N';
   }
-  const button = await screen.findByRole('button', { name });
+  const button = await screen.findByRole('button', { name: label });
   await act(async () => {
     await fireEvent.press(button);
   });
@@ -679,7 +682,7 @@ describe('composing Drafts', () => {
     await press('New Message');
     const receiveOnly = await palette();
     expect(
-      receiveOnly.queryByRole('button', { name: 'New Message' }),
+      receiveOnly.queryByRole('button', { name: 'New Message, Command N' }),
     ).toBeNull();
     await fireEvent(screen.getByPlaceholderText('Type a command'), 'keyPress', {
       nativeEvent: { key: 'Escape' },
@@ -687,7 +690,9 @@ describe('composing Drafts', () => {
     expect(draftsOf(drafts.getSnapshot())).toHaveLength(0);
     await press('All Inboxes');
     const unified = await palette();
-    const command = unified.getByRole('button', { name: 'New Message' });
+    const command = unified.getByRole('button', {
+      name: 'New Message, Command N',
+    });
     await act(async () => {
       await fireEvent.press(command);
     });
@@ -1967,7 +1972,7 @@ describe('composing Drafts', () => {
       screen.findByRole('button', { name: draftName }),
     ).resolves.toHaveProp('accessibilityState', { selected: true });
     await press('Open Command Palette');
-    await press('Search Mail');
+    await press('Search Mail, Command F');
     const search = async (query: string) => {
       await act(async () => {
         await fireEvent.changeText(
