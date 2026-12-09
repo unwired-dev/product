@@ -297,8 +297,8 @@ Servers** and **Try Again** are system buttons
   Each result's row and reader offer **Pin** and the organizing actions of the place
   the result is in, whatever view the search started from: the Inbox's for mail in the
   Inbox, Restore for mail in Spam or Trash, All Mail's for other Gmail mail (no Archive), and its
-  folder's for Microsoft and IMAP mail. Opening a result marks it read, as opening listed mail
-  does. A change shows at once and is saved and sent like any organizing change; the
+  folder's for Microsoft and IMAP mail. Opening a result follows the Mail Profile's **Mark as Read**
+  setting, as opening listed mail does. A change shows at once and is saved and sent like any organizing change; the
   row then shows what the mail server confirmed, and a result the change takes out of the
   place it was found in, such as one deleted or reported as spam, leaves the open search
   ([#3683](https://github.com/unwired-dev/product/issues/3683)).

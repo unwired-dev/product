@@ -42,6 +42,7 @@ import { mailboxes as defaultMailboxes } from './private-storage.ts';
 import { AccountContext } from './registration-gate.tsx';
 import {
   blockedSenders,
+  composePreferences,
   drafts as defaultDrafts,
   inboxPreferences,
   readingPreferences,
@@ -133,8 +134,8 @@ export function InboxProvider({
   const refreshInbox = use(AccountContext)?.refreshInbox;
   const navigation = useMemo(() => createComposerNavigation(), []);
   useEffect(() => {
-    // Returning picks up other devices' Draft, Mail Template, Blocked Sender, Send Reminder, Inbox
-    // preference and Pin changes; leaving publishes this device's.
+    // Returning picks up other devices' Draft, Mail Template, Blocked Sender, Send Reminder, Inbox,
+    // reading and compose preference and Pin changes; leaving publishes this device's.
     const sync = () => {
       void drafts.syncInBackground();
       void mailTemplates.synchronize();
@@ -142,6 +143,7 @@ export function InboxProvider({
       void sendReminders.synchronize();
       void inboxPreferences.synchronize();
       void readingPreferences.synchronize();
+      void composePreferences.synchronize();
       void pins.synchronize();
     };
     // fallow-ignore-next-line code-duplication -- iPhone and iPad's Inbox keeps its own copy: the apps share no UI package.
@@ -152,6 +154,7 @@ export function InboxProvider({
     void inboxPreferences.load();
     void inboxPreferences.synchronize();
     void readingPreferences.synchronize();
+    void composePreferences.synchronize();
     void pins.synchronize();
     return followOnce(drafts, sync, (latest) => {
       const subscription = AppState.addEventListener('change', (state) => {

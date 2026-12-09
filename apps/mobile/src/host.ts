@@ -66,6 +66,7 @@ export const {
   unsubscribe,
   inboxPreferences,
   readingPreferences,
+  composePreferences,
   outbox,
   freshness,
   remoteContent,

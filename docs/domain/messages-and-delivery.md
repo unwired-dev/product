@@ -131,7 +131,7 @@ The global **Mail Workflow Preference** that controls whether the composer displ
 _Avoid_: Plain-text mode, formatting disablement
 
 **Recipient Suggestion**:
-An on-device autocomplete candidate derived from recent local correspondence and permissioned Apple Contacts. Accepting one creates a validated recipient token and cannot duplicate an address already present in To, Cc, or Bcc.
+An on-device autocomplete candidate derived from recent local correspondence and permissioned Apple Contacts. Accepting one creates a validated recipient token and cannot duplicate an address already present in To, Cc, or Bcc. A suggestion from recent correspondence can be hidden for its **Mail Profile** until a message to it is sent; hiding changes neither Mail nor Contacts.
 _Avoid_: Backend contact, uploaded address query
 
 **Body Recipient Shortcut**:

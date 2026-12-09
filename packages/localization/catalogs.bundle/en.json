@@ -1923,7 +1923,8 @@
     "copyLink": "Copy Link",
     "quickLook": "Quick Look",
     "share": "Share…",
-    "copyAddress": "Copy Address"
+    "copyAddress": "Copy Address",
+    "dontSuggest": "Don’t Suggest This Address"
   },
   "errorReporting": {
     "title": "Error Reporting",
