@@ -41,7 +41,7 @@ const openPalette = async () => {
   return within(screen.getByTestId('command-palette'));
 };
 const draftTitles = new Set([
-  'Send',
+  'Send, Command Return',
   'Attach File…',
   'Add Cc and Bcc',
   'Discard Draft',
@@ -99,7 +99,7 @@ describe('the Tiptap evaluation composer’s Draft commands', () => {
         .map((item) => String(item.props.accessibilityLabel))[0],
     ).toBe('Draft');
     expect(draftCommands(palette)).toStrictEqual([
-      'Send',
+      'Send, Command Return',
       'Attach File…',
       'Add Cc and Bcc',
       'Discard Draft',
@@ -109,7 +109,7 @@ describe('the Tiptap evaluation composer’s Draft commands', () => {
     expect(screen.getByLabelText('Cc')).toBeOnTheScreen();
     palette = await openPalette();
     expect(draftCommands(palette)).toStrictEqual([
-      'Send',
+      'Send, Command Return',
       'Attach File…',
       'Discard Draft',
     ]);
@@ -130,7 +130,7 @@ describe('the Tiptap evaluation composer’s Draft commands', () => {
     });
     // Send refuses without recipients, as the Send button does, and stores the shown version.
     await simulatedPage().typed('Hello');
-    await run(await openPalette(), 'Send');
+    await run(await openPalette(), 'Send, Command Return');
     await simulatedPage().report({ frozen: true, undo: false });
     await expect(
       screen.findByText('Add a recipient before sending.'),

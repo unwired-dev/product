@@ -41,7 +41,8 @@
     // Reviewed mirrors of the Mac and mobile apps, which share no React package: the list
     // hooks, a row's mailbox, the Favorites row and the status's Inbox check that Pins changed
     // in both apps (#3611), and the composer's template insertion that fills its variables and the
-    // page composer's Draft fields, whose Subject edits end a template's Undo (#3724).
+    // page composer's Draft fields, whose Subject edits end a template's Undo (#3724), and the
+    // composer's New Template from This Message…, which names and stores the template (#3739).
     "ignoredClones": [
       "dup:29f07a5f:2",
       "dup:21ae540f:2",
@@ -58,6 +59,7 @@
       "dup:fc51afcf:2",
       "dup:1f9f05ea:2",
       "dup:12db739e:2",
+      "dup:4ab1f51f:2",
     ],
   },
   "ignoreUnresolvedImports": ["**/_generated/**", "./_generated/dataModel.js"],

@@ -1337,6 +1337,94 @@ final class WindowTests: XCTestCase {
         .waitForExistence(timeout: 60))
   }
 
+  // #3739: Settings › Templates starts three templates by name, writes the M1 frame's Pilot
+  // follow-up with a variable from Insert Variable, saves it and asks before leaving a change.
+  // The captures are named after the #1714 frames.
+  func testTemplateSettings() throws {
+    try templateSettings(appearance: "Light")
+  }
+
+  func testTemplateSettingsDark() throws {
+    try templateSettings(appearance: "Dark")
+  }
+
+  private func templateSettings(appearance: String) throws {
+    continueAfterFailure = false
+    executionTimeAllowance = 600
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    performanceSignIn(app.windows["Inbox 1"])
+    app.typeKey(",", modifierFlags: .command)
+    let settings = app.windows["settings-window"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 15))
+    func attach(_ name: String, _ screenshot: XCUIScreenshot? = nil) {
+      let attachment = XCTAttachment(screenshot: screenshot ?? settings.screenshot())
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    settings.buttons["Templates"].click()
+    XCTAssertTrue(text("No templates", in: settings).waitForExistence(timeout: 15))
+    attach("No templates")
+    let sheet = settings.sheets.firstMatch
+    for name in ["Lease follow-up", "Pilot follow-up", "Out of office"] {
+      settings.buttons["New Template"].firstMatch.click()
+      XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+      if name == "Lease follow-up" { attach("New Template") }
+      sheet.textFields.firstMatch.typeText(name)
+      sheet.buttons["Save Template"].click()
+      XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
+      XCTAssertTrue(text("Edit “\(name)”", in: settings).waitForExistence(timeout: 15))
+    }
+    settings.buttons["Pilot follow-up"].click()
+    XCTAssertTrue(text("Edit “Pilot follow-up”", in: settings).waitForExistence(timeout: 15))
+    let subject = settings.textFields["Subject"]
+    subject.click()
+    subject.typeText("Next steps for the Northwind pilot")
+    // A multiline text input's label is on its wrapper, around an unlabelled text view.
+    let body = settings.otherElements["Body of Pilot follow-up"].textViews.firstMatch
+    body.click()
+    body.typeText(
+      "Hi {First Name},\nThanks for your time. We can start the Northwind pilot on {Start date}"
+        + " with 20 seats.\nBest, ")
+    let insert = settings.menuButtons["Insert Variable"]
+    insert.click()
+    let myName = app.menuItems["My Name"]
+    XCTAssertTrue(myName.waitForExistence(timeout: 5))
+    attach("M1 Insert Variable", XCUIScreen.main.screenshot())
+    myName.click()
+    waitUntil { (body.value as? String)?.hasSuffix("Best, {My Name}") == true }
+    // Leaving for another page asks first; Cancel stays with the change, then Save Template stores it.
+    settings.buttons["Signatures"].click()
+    XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+    XCTAssertTrue(sheet.buttons["Don’t Save"].exists)
+    attach("Save changes question")
+    sheet.buttons["Cancel"].click()
+    XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
+    settings.buttons["Save Template"].click()
+    settings.buttons["Lease follow-up"].click()
+    XCTAssertTrue(text("Edit “Lease follow-up”", in: settings).waitForExistence(timeout: 15))
+    XCTAssertFalse(sheet.exists)
+    settings.buttons["Pilot follow-up"].click()
+    XCTAssertTrue(text("Edit “Pilot follow-up”", in: settings).waitForExistence(timeout: 15))
+    XCTAssertEqual(subject.value as? String, "Next steps for the Northwind pilot")
+    attach("M1 Templates")
+    // Quit asks about a change too, and Don't Save lets it finish.
+    subject.click()
+    subject.typeText(" today")
+    app.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+    sheet.buttons["Don’t Save"].click()
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 30))
+  }
+
   // #3366: a New Message starts with its From identity's signature, which From changes swap,
   // remove or, once edited, offer to replace. The captures are named after the #850 frames.
   func testComposerSignature() throws {
@@ -2368,7 +2456,7 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(query.waitForNonExistence(timeout: 10))
     window.buttons["Open Command Palette"].click()
     XCTAssertTrue(query.waitForExistence(timeout: 10))
-    window.buttons["Search Mail"].click()
+    window.buttons["Search Mail, Command F"].click()
     XCTAssertTrue(query.waitForNonExistence(timeout: 10))
     XCTAssertTrue(window.textFields["Search senders and subjects"].exists)
   }
@@ -5714,7 +5802,10 @@ final class WindowTests: XCTestCase {
     try threadReader(appearance: "Dark")
   }
 
-  private func threadReader(appearance: String) throws {
+  // The `registration-thread` session, registered, with its Gmail Inbox's window and path.
+  private func threadSession(appearance: String) throws -> (
+    app: XCUIApplication, window: XCUIElement, path: String
+  ) {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-thread")
@@ -5738,6 +5829,22 @@ final class WindowTests: XCTestCase {
     entry.click()
     entry.typeText(String(presented.suffix(4)))
     window.buttons["Confirm Recovery Key"].click()
+    return (app, window, path)
+  }
+
+  // The Thread frames' 1280×800 window.
+  private func frameSized(_ window: XCUIElement) {
+    let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+      .withOffset(CGVector(dx: -2, dy: -2))
+    corner.click(
+      forDuration: 0.2,
+      thenDragTo: corner.withOffset(
+        CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
+      withVelocity: .slow, thenHoldForDuration: 0.5)
+  }
+
+  private func threadReader(appearance: String) throws {
+    let (_, window, path) = try threadSession(appearance: appearance)
     func row(_ crew: Int) -> XCUIElement {
       window.buttons.matching(
         NSPredicate(
@@ -5754,14 +5861,7 @@ final class WindowTests: XCTestCase {
       add(attachment)
     }
     XCTAssertTrue(row(6).waitForExistence(timeout: 60))
-    // The frames' 1280×800 window.
-    let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
-      .withOffset(CGVector(dx: -2, dy: -2))
-    corner.click(
-      forDuration: 0.2,
-      thenDragTo: corner.withOffset(
-        CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
-      withVelocity: .slow, thenHoldForDuration: 0.5)
+    frameSized(window)
     // The newest message opens at the top, the older ones below it, newest first. The mailbox
     // line, which counts the Thread, is plain text outside the accessibility tree: see the capture.
     row(6).click()
@@ -5795,6 +5895,70 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(body("Crew 4, note 40.", in: window).waitForExistence(timeout: 20))
     waitUntil { abs(header(3).frame.minY - anchored) <= 2 }
     attach("Thread opened at an older message")
+  }
+
+  // #3768: an IMAP message opens its whole Thread from the mail this Mac saved, its Sent reply
+  // above it.
+  func testImapThreadReader() throws {
+    try imapThreadReader(appearance: "Light")
+  }
+
+  func testImapThreadReaderDark() throws {
+    try imapThreadReader(appearance: "Dark")
+  }
+
+  private func imapThreadReader(appearance: String) throws {
+    let (app, window, _) = try threadSession(appearance: appearance)
+    let settings = app.windows["settings-window"]
+    let address = "pat@example.invalid"
+    XCTAssertTrue(window.buttons["All Inboxes"].waitForExistence(timeout: 60))
+    app.typeKey(",", modifierFlags: .command)
+    XCTAssertTrue(settings.waitForExistence(timeout: 15))
+    settings.buttons["Email Accounts"].click()
+    settings.buttons["Add an IMAP Mailbox"].click()
+    settings.buttons["Other IMAP Account"].click()
+    for (label, value) in [
+      ("Email address", address), ("User name", "pat"), ("IMAP server", "imap.example.invalid"),
+      ("SMTP server", "smtp.example.invalid"), ("Password", "synthetic"),
+    ] {
+      let field = settings.descendants(matching: .any)[label].firstMatch
+      XCTAssertTrue(field.waitForExistence(timeout: 15))
+      field.click()
+      field.typeText(value)
+    }
+    XCTAssertTrue(settings.buttons["Connect"].waitForExistence(timeout: 15))
+    settings.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -600)
+    settings.buttons["Connect"].click()
+    XCTAssertTrue(settings.buttons["Choose Folders… \(address)"].waitForExistence(timeout: 60))
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(settings.waitForNonExistence(timeout: 10))
+    frameSized(window)
+    let inbox = window.buttons["Inbox. In \(address)"]
+    XCTAssertTrue(inbox.waitForExistence(timeout: 60))
+    inbox.click()
+    let row = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Lisbon weekend"))
+      .firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 60))
+    row.click()
+    // The opened message below its newer Sent reply, both with their bodies. The mailbox line,
+    // which counts the Thread, is plain text outside the accessibility tree: see the capture.
+    let opened = text("Ana Costa, ana@example.invalid", in: window)
+    let reply = text("Pat Doe, pat@example.invalid", in: window)
+    XCTAssertTrue(opened.waitForExistence(timeout: 20))
+    XCTAssertTrue(reply.waitForExistence(timeout: 60))
+    XCTAssertTrue(body("Re: Lisbon weekend.", in: window).waitForExistence(timeout: 20))
+    // The opened body, "Lisbon weekend.", is also part of the reply's.
+    let bodies = window.descendants(matching: .any).matching(
+      NSPredicate(
+        format: "(elementType == %d OR elementType == %d) AND value CONTAINS %@",
+        XCUIElement.ElementType.textView.rawValue, XCUIElement.ElementType.staticText.rawValue,
+        "Lisbon weekend."))
+    waitUntil { bodies.count == 2 }
+    XCTAssertLessThan(reply.frame.minY, opened.frame.minY)
+    let attachment = XCTAttachment(screenshot: window.screenshot())
+    attachment.name = "IMAP Thread opened at its older message (\(appearance))"
+    attachment.lifetime = .keepAlways
+    add(attachment)
   }
 
   // #2808: More › Message Zoom… is dimmed for plain text and names the formatted message's zoom,
@@ -7202,9 +7366,8 @@ final class WindowTests: XCTestCase {
     }
   }
 
-  // Signs in with Apple and connects the synthetic Microsoft mailbox, confirms the Recovery Key,
-  // which opens the Inbox, then adds the synthetic Gmail mailbox in Settings.
-  private func performanceSetup(_ app: XCUIApplication, window: XCUIElement) {
+  // Signs in with Apple and connects the Microsoft mailbox, casey@example.invalid.
+  private func performanceSignIn(_ window: XCUIElement) {
     XCTAssertTrue(window.buttons["Continue"].waitForExistence(timeout: 30))
     window.buttons["Continue"].click()
     XCTAssertTrue(window.buttons["Sign in with Apple"].waitForExistence(timeout: 20))
@@ -7219,6 +7382,12 @@ final class WindowTests: XCTestCase {
     entry.typeText(String(presented.suffix(4)))
     window.buttons["Confirm Recovery Key"].click()
     XCTAssertTrue(window.buttons["Inbox. In casey@example.invalid"].waitForExistence(timeout: 15))
+  }
+
+  // Signs in with Apple and connects the synthetic Microsoft mailbox, confirms the Recovery Key,
+  // which opens the Inbox, then adds the synthetic Gmail mailbox in Settings.
+  private func performanceSetup(_ app: XCUIApplication, window: XCUIElement) {
+    performanceSignIn(window)
     app.typeKey(",", modifierFlags: .command)
     let settings = app.windows["settings-window"]
     XCTAssertTrue(settings.waitForExistence(timeout: 15))

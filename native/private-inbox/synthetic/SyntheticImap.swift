@@ -15,16 +15,30 @@
     // Folders as the server lists them, with their messages by UID.
     static let folders: [(folder: ImapListedFolder, messages: [ImapEnvelope])] = [
       (listed("INBOX"), inbox),
-      (listed("Sent Messages", "\\Sent"), []),
+      (listed("Sent Messages", "\\Sent"), sent),
       (listed("Bulk Mail"), [envelope(1, "Prize Desk", "prizes@example.invalid", "Unwanted offer")]),
       (listed("Deleted Messages"), [envelope(1, "Old Shop", "shop@example.invalid", "Old receipt")]),
     ]
+
+    // `registration-thread` (#3768) lists a message whose Message-ID a Sent reply answers.
+    private static let thread = "<lisbon@example.invalid>"
+    private static var scenario: String? {
+      Bundle.main.object(forInfoDictionaryKey: "UnwiredMockScenario") as? String
+    }
+    private static let sent: [ImapEnvelope] = {
+      guard scenario == "registration-thread" else { return [] }
+      // An hour after the message it answers.
+      var reply = envelope(
+        1, "Pat Doe", "pat@example.invalid", "Re: Lisbon weekend", received: 1_793_523_600_000)
+      reply.inReplyTo = thread
+      return [reply]
+    }()
 
     // `registration-imap-folders` also lists a message larger than a message read allows, so it
     // opens without its body; `registration-forward` lists one with a PNG attachment.
     private static let inbox: [ImapEnvelope] = {
       let welcome = envelope(1, "Sam Rivera", "sam@example.invalid", "Welcome to IMAP")
-      switch Bundle.main.object(forInfoDictionaryKey: "UnwiredMockScenario") as? String {
+      switch scenario {
       case "registration-imap-folders":
         let recording = envelope(
           2, "Morgan Lee", "morgan@example.invalid", "Conference recording", size: 50_000_000)
@@ -32,6 +46,10 @@
       case "registration-forward":
         let photo = envelope(2, "Jordan Park", "jordan@example.invalid", sitePhoto, size: 1_000)
         return [welcome, photo]
+      case "registration-thread":
+        var plans = envelope(2, "Ana Costa", "ana@example.invalid", "Lisbon weekend")
+        plans.messageId = thread
+        return [welcome, plans]
       default: return [welcome]
       }
     }()
@@ -44,10 +62,11 @@
       ImapListedFolder(name: name, attributes: ["\\HasNoChildren"] + attributes, delimiter: "/")
     }
     private static func envelope(
-      _ uid: UInt32, _ sender: String, _ address: String, _ subject: String, size: Int = 120
+      _ uid: UInt32, _ sender: String, _ address: String, _ subject: String, size: Int = 120,
+      received: Double = 1_793_520_000_000
     ) -> ImapEnvelope {
       ImapEnvelope(
-        uid: uid, flags: [], received: 1_793_520_000_000, size: size, sender: sender,
+        uid: uid, flags: [], received: received, size: size, sender: sender,
         address: address, subject: subject, recipients: [])
     }
     static func messages(_ folder: String) throws -> [ImapEnvelope] {

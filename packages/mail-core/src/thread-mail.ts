@@ -37,6 +37,12 @@ export const threadMail = <M extends Row>(
   messages: Arr.sort(saved.rows(segments).filter(saved.keeps), newest),
 });
 
+// `messages`, newest first, with `message` among them.
+export const including = <M extends Row>(messages: readonly M[], message: M) =>
+  messages.some(({ id }) => id === message.id)
+    ? messages
+    : Arr.sort([...messages, message], newest);
+
 // Whether a Gmail or Microsoft message is a Draft, which a Thread's mail never lists.
 const isDraft = (message: GmailMessage) =>
   labelsOf(message).includes('DRAFT') || message.draft === true;
@@ -124,11 +130,12 @@ export const savedThreads = (
   };
 };
 
-// The messages of `threads` an IMAP mailbox saved, in every folder but Drafts: each IMAP Thread is
-// one message. A history row of a message that left its folder never counts.
-export const savedImapThreads = (
+// The messages `keeps` admits that an IMAP mailbox saved in every folder `searched` admits but
+// Drafts. A history row of a message that left its folder never counts.
+const savedImapMail = (
   document: ImapDocument,
-  threads: ReadonlySet<string>,
+  keeps: (message: ImapMessage) => boolean,
+  searched: (folder: string) => boolean = () => true,
 ): SavedMail<ImapMessage> => {
   const drafts = new Set(
     document.folders
@@ -141,7 +148,7 @@ export const savedImapThreads = (
       ...(document.history ?? []).map(({ folder }) => folder),
     ]),
   ]
-    .filter((folder) => !drafts.has(folder))
+    .filter((folder) => !drafts.has(folder) && searched(folder))
     .map((folder) => imapFolderMail(document, folder));
   return {
     names: folders.flatMap(({ names }) => names),
@@ -150,6 +157,28 @@ export const savedImapThreads = (
         folders.flatMap(({ rows }) => rows(segments)),
         ({ draft, left }) => draft === true || left === true,
       ),
-    keeps: (message) => threads.has(pinnedThread(message)),
+    keeps,
   };
 };
+
+// The messages of `threads` an IMAP mailbox saved, in every folder but Drafts: each IMAP Thread is
+// one message.
+export const savedImapThreads = (
+  document: ImapDocument,
+  threads: ReadonlySet<string>,
+) => savedImapMail(document, (message) => threads.has(pinnedThread(message)));
+
+// The messages of the Thread `opened` names that an IMAP mailbox saved, on the side it was opened
+// from: outside the `removed` Spam and Trash folders, none of theirs; in one of them, only its own.
+export const savedImapThread = (
+  document: ImapDocument,
+  opened: Readonly<{ folder: string; thread: string }>,
+  removed: ReadonlySet<string>,
+) =>
+  savedImapMail(
+    document,
+    ({ thread }) => thread === opened.thread,
+    removed.has(opened.folder)
+      ? (folder) => folder === opened.folder
+      : (folder) => !removed.has(folder),
+  );

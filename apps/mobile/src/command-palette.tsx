@@ -4,10 +4,15 @@ import type {
   CommandRegistry,
   CommandTarget,
 } from '@private-email/mail-core/commands';
-import type { ReactElement, ReactNode } from 'react';
+import type { ReactElement, ReactNode, Ref } from 'react';
 import type {
   GestureResponderEvent,
+  LayoutChangeEvent,
   LayoutRectangle,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  ScrollViewInstance,
+  ScrollViewProps,
   TextInputInstance,
   StyleProp,
   ViewInstance,
@@ -665,10 +670,124 @@ const scrolling = {
 } as const;
 const choiceKey = ({ id }: CommandChoice) => id;
 
-// The first command or choice that can run, which Return runs.
-const firstEnabled = <T extends Readonly<{ disabled?: string | undefined }>>(
-  items: readonly T[],
-) => items.find(({ disabled }) => disabled === undefined);
+// Records where a command or choice row sits in its list, so Up and Down can scroll it into view.
+const PlaceContext = createContext<
+  (id: string) => (event: LayoutChangeEvent) => void
+>(() => () => undefined);
+
+// Up and Down move the highlight through the enabled rows, which Return runs or chooses, and
+// scroll it into view, as on the Mac. `restart`, for a new query, the picker or the way back,
+// highlights the first enabled row at the top of the list again.
+function useHighlight(
+  listed: readonly Command[],
+  choices: readonly CommandChoice[] | undefined,
+) {
+  const [highlighted, setHighlighted] = useState(0);
+  // The query keeps focus, so the list scrolls its highlighted row into view itself: each row's
+  // place in the list, and the list's visible part.
+  const commands = useRef<ScrollViewInstance>(null);
+  const folders = useRef<FlatList<CommandChoice>>(null);
+  const places = useRef(new Map<string, LayoutRectangle>());
+  const visible = useRef({ offset: 0, height: 0 });
+  const rows: ReadonlyArray<Command | CommandChoice> = choices ?? listed;
+  const enabled = rows.flatMap((item, index) =>
+    item.disabled === undefined ? [{ item, index }] : [],
+  );
+  const current = Math.min(highlighted, enabled.length - 1);
+  // The scroll event arrives later, so a quickly repeated key already sees the new offset.
+  const scroll = (y: number) => {
+    commands.current?.scrollTo({ y, animated: false });
+    folders.current?.scrollToOffset({ offset: y, animated: false });
+    visible.current.offset = y;
+  };
+  // The first enabled row shows the top of the list, as on opening: its header and any
+  // unavailable rows above it, when the row fits there. Another row scrolls into view when it lies
+  // outside the visible part.
+  const highlight = (index: number) => {
+    setHighlighted(index);
+    const row = places.current.get(enabled[index]?.item.id ?? '');
+    const { offset, height } = visible.current;
+    if (index === 0 && (row?.y ?? 0) + (row?.height ?? 0) <= height) {
+      scroll(0);
+    } else if (row !== undefined && row.y < offset) {
+      scroll(row.y);
+    } else if (row !== undefined && row.y + row.height > offset + height) {
+      scroll(row.y + row.height - height);
+    }
+  };
+  const selected = enabled[current];
+  return {
+    highlighted: selected?.index,
+    // Runs the highlighted command, or chooses the highlighted choice.
+    enter: (
+      run: (command: Command) => void,
+      choose: (choice: CommandChoice) => void,
+    ) => {
+      if (selected === undefined) {
+        return;
+      }
+      if ('section' in selected.item) {
+        run(selected.item);
+      } else {
+        choose(selected.item);
+      }
+    },
+    restart: () => {
+      setHighlighted(0);
+      scroll(0);
+    },
+    commands,
+    folders,
+    arrow: (key: string) => {
+      highlight(
+        key === 'ArrowDown'
+          ? Math.min(current + 1, enabled.length - 1)
+          : Math.max(current - 1, 0),
+      );
+    },
+    place: (id: string) => (event: LayoutChangeEvent) => {
+      places.current.set(id, event.nativeEvent.layout);
+    },
+    scrolling: {
+      ...scrolling,
+      onLayout: (event: LayoutChangeEvent) => {
+        visible.current.height = event.nativeEvent.layout.height;
+      },
+      onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+        visible.current.offset = event.nativeEvent.contentOffset.y;
+      },
+      scrollEventThrottle: 16,
+    },
+  };
+}
+
+// A choice's cell in its list, which places the choice: the row inside sits at the cell's origin.
+function ChoiceCell({
+  item,
+  onLayout,
+  onFocusCapture,
+  style,
+  children,
+}: {
+  readonly item: CommandChoice;
+  readonly onLayout?: ((event: LayoutChangeEvent) => void) | undefined;
+  readonly onFocusCapture?: ViewProps['onFocusCapture'];
+  readonly style: StyleProp<ViewStyle> | undefined;
+  readonly children: ReactNode;
+}) {
+  const place = use(PlaceContext);
+  return (
+    <View
+      onFocusCapture={onFocusCapture}
+      onLayout={(event) => {
+        onLayout?.(event);
+        place(item.id)(event);
+      }}
+      style={style}>
+      {children}
+    </View>
+  );
+}
 
 // A palette control as the system button, with its content as the label (#3149). A text size
 // changed while the palette is open keeps the hosted label's old size; a fresh host measures it again.
@@ -757,6 +876,24 @@ function Palette({
       ? { ...command, disabled: t('commands.gone') }
       : command;
   const listed = matchCommands(query, opened.map(vanished));
+  const choices =
+    choosing?.choices === undefined
+      ? undefined
+      : matchCommands(choiceQuery, choosing.choices);
+  const {
+    highlighted,
+    enter,
+    restart,
+    commands,
+    folders,
+    arrow,
+    place,
+    scrolling: listScrolling,
+  } = useHighlight(listed, choices);
+  const back = () => {
+    setChoosing(undefined);
+    restart();
+  };
   // Closing hands focus back first, so a command that focuses a control keeps that focus.
   const run = (command: Command) => {
     const found = offeredCommand(live, command);
@@ -765,6 +902,7 @@ function Palette({
       return;
     }
     if (found.choices !== undefined) {
+      restart();
       setChoosing(found);
       setChoiceQuery('');
       return;
@@ -783,7 +921,7 @@ function Palette({
       if (choosing !== undefined) {
         setGone([...gone, choosing.id]);
       }
-      setChoosing(undefined);
+      back();
       return;
     }
     perform(
@@ -795,31 +933,16 @@ function Palette({
   };
   const subject = opened.find(({ target }) => target !== undefined)?.target
     ?.subject;
-  const choices =
-    choosing?.choices === undefined
-      ? undefined
-      : matchCommands(choiceQuery, choosing.choices);
   const submit = () => {
-    if (!open) {
-      return;
-    }
-    if (choices === undefined) {
-      const first = firstEnabled(listed);
-      if (first !== undefined) {
-        run(first);
-      }
-      return;
-    }
-    const first = firstEnabled(choices);
-    if (first !== undefined) {
-      choose(first);
+    if (open) {
+      enter(run, choose);
     }
   };
   const escape = () => {
     if (choosing === undefined) {
       close();
     } else {
-      setChoosing(undefined);
+      back();
     }
   };
   const prompt =
@@ -840,10 +963,12 @@ function Palette({
       style={[StyleSheet.absoluteFill, styles.layer, motion.backdropStyle]}
       testID="command-palette">
       {/* A hardware Escape, or Command-period, leaves the picker, as Back does, or closes the
-          palette, as on the Mac. */}
+          palette, and Up and Down move the highlight, as on the Mac. */}
       <ArrowKeys
         style={StyleSheet.absoluteFill}
         contentStyle={StyleSheet.absoluteFill}
+        enabled={open}
+        onArrow={arrow}
         onEscape={open ? escape : undefined}>
         <Pressable
           accessibilityLabel={t('commands.close')}
@@ -882,9 +1007,10 @@ function Palette({
                 autoCorrect={false}
                 editable={open}
                 key={choosing === undefined ? 'commands' : 'choices'}
-                onChangeText={
-                  choosing === undefined ? setQuery : setChoiceQuery
-                }
+                onChangeText={(text) => {
+                  restart();
+                  (choosing === undefined ? setQuery : setChoiceQuery)(text);
+                }}
                 // The input receives focus as soon as the palette, or its picker, appears.
                 onLayout={() => {
                   input.current?.focus();
@@ -936,9 +1062,7 @@ function Palette({
               style={[styles.backRow, { borderBottomColor: colors.separator }]}>
               <PaletteButton
                 label={t('commands.backLabel')}
-                onPress={() => {
-                  setChoosing(undefined);
-                }}>
+                onPress={back}>
                 <View style={styles.back}>
                   <View
                     style={[
@@ -967,22 +1091,30 @@ function Palette({
               setPanel(event.nativeEvent.layout);
             }}
             style={frame.panel}>
-            {choices === undefined ? (
-              <ScrollView {...scrolling}>
-                <CommandList
-                  commands={listed}
-                  onRun={run}
-                  subject={subject}
+            <PlaceContext value={place}>
+              {choices === undefined ? (
+                <ScrollView
+                  {...listScrolling}
+                  ref={commands}>
+                  <CommandList
+                    commands={listed}
+                    highlighted={highlighted}
+                    onRun={run}
+                    subject={subject}
+                  />
+                  {listed.length === 0 ? empty : null}
+                </ScrollView>
+              ) : (
+                <ChoiceList
+                  choices={choices}
+                  empty={empty}
+                  highlighted={highlighted}
+                  onChoose={choose}
+                  ref={folders}
+                  scrolling={listScrolling}
                 />
-                {listed.length === 0 ? empty : null}
-              </ScrollView>
-            ) : (
-              <ChoiceList
-                choices={choices}
-                empty={empty}
-                onChoose={choose}
-              />
-            )}
+              )}
+            </PlaceContext>
           </View>
         </Animated.View>
       </ArrowKeys>
@@ -1027,25 +1159,32 @@ function PanelGlass({
 function ChoiceList({
   choices,
   empty,
+  highlighted,
   onChoose,
+  ref,
+  scrolling: listScrolling,
 }: {
   readonly choices: readonly CommandChoice[];
   readonly empty: ReactElement;
+  readonly highlighted: number | undefined;
   readonly onChoose: (choice: CommandChoice) => void;
+  readonly ref: Ref<FlatList<CommandChoice>>;
+  readonly scrolling: Partial<ScrollViewProps>;
 }) {
-  const current = firstEnabled(choices)?.id;
   return (
     <FlatList
-      {...scrolling}
+      {...listScrolling}
+      CellRendererComponent={ChoiceCell}
       data={choices}
       initialNumToRender={20}
       keyExtractor={choiceKey}
       ListEmptyComponent={empty}
-      renderItem={({ item: choice }) => (
+      ref={ref}
+      renderItem={({ item: choice, index }) => (
         <CommandRow
           detail={choice.disabled}
           disabled={choice.disabled !== undefined}
-          highlighted={choice.id === current}
+          highlighted={index === highlighted}
           icon={choice.icon ?? 'folder'}
           onPress={() => {
             onChoose(choice);
@@ -1061,21 +1200,25 @@ function ChoiceList({
 // The matching commands under their section headers, the one Return runs highlighted.
 function CommandList({
   commands,
+  highlighted,
   onRun,
   subject,
 }: {
   readonly commands: readonly Command[];
+  readonly highlighted: number | undefined;
   readonly onRun: (command: Command) => void;
   readonly subject: string | undefined;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
-  const current = firstEnabled(commands)?.id;
+  const place = use(PlaceContext);
   return commands.map((command, index) => {
     const first =
       index === 0 || commands[index - 1]?.section !== command.section;
     return (
-      <View key={command.id}>
+      <View
+        key={command.id}
+        onLayout={place(command.id)}>
         {first ? (
           <Text
             accessibilityRole="header"
@@ -1092,7 +1235,7 @@ function CommandList({
         <CommandRow
           detail={command.disabled}
           disabled={command.disabled !== undefined}
-          highlighted={command.id === current}
+          highlighted={index === highlighted}
           icon={command.icon}
           more={command.choices !== undefined}
           onPress={() => {
