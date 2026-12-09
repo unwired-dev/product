@@ -273,7 +273,8 @@ function TemplateEditor({
   // The version the changes are made from, and the stored version a save replaces: after a
   // refused save, the one it found, or null when it found the template removed.
   const opening = latest ?? template;
-  const [restored] = useState(() => kept.get(keyOf(template)));
+  // Read on every render, but only the first one's states take it.
+  const restored = kept.get(keyOf(template));
   const [base, setBase] = useState<MailTemplate>(opening);
   const [expected, setExpected] = useState<MailTemplate | null>(
     restored === undefined ? opening : restored.expected,
@@ -338,7 +339,7 @@ function TemplateEditor({
     }
   }, [gone, onGone]);
   // Stores the changes; a refused save keeps them for the template's next opening.
-  const store_ = async (next: MailTemplate & { id: string }) => {
+  const persist = async (next: MailTemplate & { id: string }) => {
     kept.set(keyOf(template), {
       subject: next.subject,
       body: next.body,
@@ -358,7 +359,7 @@ function TemplateEditor({
       return false;
     }
     const next = { id: template.id, name, subject, body: bodyNow.current };
-    const saved = await store_(next);
+    const saved = await persist(next);
     if (!mounted.current) {
       return saved;
     }
@@ -413,20 +414,38 @@ function TemplateEditor({
     if (!edited) {
       return true;
     }
+    // oxlint-disable-next-line promise/avoid-new -- The alert answers through its button callbacks.
     const choice = await new Promise<number>((resolve) => {
       SystemAlert.alert(
         t('templates.saveQuestion', { name }),
         t('templates.saveQuestionDetail'),
         [
-          { text: t('drafts.saveAction'), onPress: () => resolve(0) },
-          { text: t('drafts.dontSave'), onPress: () => resolve(1) },
+          {
+            text: t('drafts.saveAction'),
+            onPress: () => {
+              resolve(0);
+            },
+          },
+          {
+            text: t('drafts.dontSave'),
+            onPress: () => {
+              resolve(1);
+            },
+          },
           {
             text: t('common.cancel'),
             style: 'cancel',
-            onPress: () => resolve(2),
+            onPress: () => {
+              resolve(2);
+            },
           },
         ],
-        { cancelable: true, onDismiss: () => resolve(2) },
+        {
+          cancelable: true,
+          onDismiss: () => {
+            resolve(2);
+          },
+        },
       );
     });
     if (!mounted.current) {
@@ -451,13 +470,13 @@ function TemplateEditor({
       return;
     }
     const next = { id: template.id, name, subject, body: bodyNow.current };
-    void store_(next).then((saved) => {
-      if (saved) {
+    void (async () => {
+      if (await persist(next)) {
         onSaved(next);
       } else {
         notSaved(t, t('templates.notSavedDetail'));
       }
-    });
+    })();
   };
   const leaveNow = useRef(leaveSettings);
   useLayoutEffect(() => {
@@ -569,11 +588,17 @@ function TemplateEditor({
           label={t('templates.addLink')}
           icon="link"
           disabled={item.disabled === true}
-          onPress={'run' in item ? item.run : undefined}
+          onPress={
+            'run' in item
+              ? () => {
+                  void item.run();
+                }
+              : undefined
+          }
         />
       )}
-      onChange={(edited, text, href) => {
-        const result = setLink(body, edited, { text, href });
+      onChange={(target, text, href) => {
+        const result = setLink(body, target, { text, href });
         show(result.document, result.selection);
       }}
     />
@@ -601,6 +626,7 @@ function TemplateEditor({
             <View style={styles.spacer} />
             {button(
               t('drafts.templates.save'),
+              // oxlint-disable-next-line react/refs, react-hooks-js/refs -- settingsButton calls the action only from its button's onPress, never during render.
               async () => {
                 await save();
               },
@@ -658,7 +684,8 @@ export function TemplateSettings({
       ? undefined
       : snapshot.productAccountId;
   };
-  const [account] = useState(accountOf);
+  // The Product Account signed in on opening, which alone receives changes stored on leaving.
+  const account = useRef(accountOf());
   const owners = [defaultProfile, ...profiles.map(({ id }) => id)];
   const ownersKey = owners.join('\n');
   // The Profiles listed now, for answers that arrive after a Profile was removed.
@@ -731,8 +758,8 @@ export function TemplateSettings({
         setLists((last) => {
           const next = new Map(last);
           for (const [owner, list] of newer) {
-            const kept = last.get(owner);
-            next.set(owner, list ?? (kept?.length ? kept : undefined));
+            const shown = last.get(owner);
+            next.set(owner, list ?? (shown?.length ? shown : undefined));
           }
           return next;
         });
@@ -813,6 +840,7 @@ export function TemplateSettings({
     if (creating || !(await mayLeave())) {
       return;
     }
+    // oxlint-disable-next-line promise/avoid-new -- The alert answers through its button callbacks.
     const entered = await new Promise<string | undefined>((resolve) => {
       SystemAlert.prompt(
         t('drafts.templates.nameTitle'),
@@ -910,6 +938,7 @@ export function TemplateSettings({
   };
   return (
     <>
+      {/* oxlint-disable-next-line react/refs, react-hooks-js/refs -- settingsButton calls each row's action only from its button's onPress, never during render. */}
       {owners.map((profile) => (
         <SettingsGroup
           key={profile}
@@ -929,7 +958,7 @@ export function TemplateSettings({
           leaveRef={leaveRef}
           profileRemoved={removed}
           locked={creating}
-          signedIn={() => accountOf() === account}
+          signedIn={() => accountOf() === account.current}
           onSaved={(template) => {
             stored(opened.profile, template);
             void synchronized();

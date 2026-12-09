@@ -1383,6 +1383,19 @@ fires nothing, and a tap opens Email Accounts; relaunched at the largest text si
 stays within the window and is captured again
 ([#3147](https://github.com/unwired-dev/product/issues/3147)).
 
+## iPhone and iPad template settings journey
+
+`testTemplateSettings` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testTemplateSettings`
+([#3790](https://github.com/unwired-dev/product/issues/3790)). It connects the synthetic Gmail
+mailbox and opens Settings › Templates, which first says No templates; iPad shows Settings in
+landscape, as its P1 frame does. New Template names Lease follow-up, Pilot follow-up and Out of
+Office in a system alert, and each opens once stored. The journey writes the Pilot follow-up of the
+#1714 I1 and P1 frames into its subject and body and ends the body with My Name from Insert
+Variable. After Save Template, choosing another template leaves without asking, and the Pilot
+follow-up opens again with its saved subject. The captures "No templates", "New Template",
+"I1 Insert Variable" and "I1 Templates" (iPad: "P1 …") are named with the appearance.
+
 ## iPhone and iPad New Label journey
 
 `testNewLabel` runs on a `registration-declined` Release build with

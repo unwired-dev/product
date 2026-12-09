@@ -2,6 +2,7 @@ import { ok } from 'node:assert/strict';
 
 import type { NativeAssistance } from '@private-email/mail-core/assistance';
 import type { Draft } from '@private-email/mail-core/drafts';
+import type { createMailTemplates } from '@private-email/mail-core/mail-templates';
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 import type { NativeSendReminderSync } from '@private-email/mail-core/send-reminders';
 import type { NativeTranslation } from '@private-email/mail-core/translation';
@@ -11,7 +12,6 @@ import type { StyleProp, TextInputProps, TextStyle } from 'react-native';
 import { createMailAssistanceEnablement } from '@private-email/mail-core/assistance-enablement';
 import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
 import { createInboxPreferences } from '@private-email/mail-core/inbox-preferences';
-import { createMailTemplates } from '@private-email/mail-core/mail-templates';
 import { createMailboxes } from '@private-email/mail-core/mailboxes';
 import { createOutbox } from '@private-email/mail-core/outbox';
 import {

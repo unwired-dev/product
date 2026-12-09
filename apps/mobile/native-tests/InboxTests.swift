@@ -5270,6 +5270,79 @@ final class InboxTests: XCTestCase {
     if pad { rotate(app, to: .portrait) }
   }
 
+  // #3790: Settings › Templates first says No templates. New Template names three templates; the
+  // Pilot follow-up gets a subject and body, Insert Variable adds My Name at the caret and Save
+  // Template stores it, so the template opens again with its subject. iPad shows Settings in
+  // landscape, as its P1 frame does. The captures are named after the #1714 frames.
+  func testTemplateSettings() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    let frame = pad ? "P1" : "I1"
+    // An app screenshot clips the landscape iPad window to its portrait bounds.
+    let screen: any XCUIScreenshotProviding = pad ? XCUIScreen.main : app
+    if pad {
+      rotate(app, to: .landscapeLeft)
+      app.buttons["Settings"].firstMatch.tap()
+    } else {
+      app.buttons["Back to Mailboxes"].tap()
+      app.buttons["Account"].tap()
+    }
+    openSettings("Templates", in: app)
+    XCTAssertTrue(text("No templates", in: app).waitForExistence(timeout: 15))
+    attachScreen("No templates", of: screen, to: self)
+    for name in ["Lease follow-up", "Pilot follow-up", pad ? "Out of office" : "Out of Office"] {
+      app.buttons["New Template"].firstMatch.tap()
+      let alert = app.alerts.firstMatch
+      XCTAssertTrue(alert.waitForExistence(timeout: 10))
+      if name == "Lease follow-up" { attachScreen("New Template", of: screen, to: self) }
+      alert.textFields.firstMatch.typeText(name)
+      alert.buttons["Save Template"].tap()
+      XCTAssertTrue(text("Edit “\(name)”", in: app).waitForExistence(timeout: 15))
+    }
+    app.buttons["Pilot follow-up"].tap()
+    let heading = text("Edit “Pilot follow-up”", in: app)
+    XCTAssertTrue(heading.waitForExistence(timeout: 15))
+    let subject = app.textFields["Subject"]
+    focus(subject) { self.hasFocus(subject) }
+    type("Next steps for the Northwind pilot", into: subject)
+    // XCUITest never reports the multiline field as focused, so hardware keys type the body.
+    let body = app.textViews["Body of Pilot follow-up"]
+    body.tap()
+    press(
+      "Hi {First Name},\nThanks for your time. We can start the Northwind pilot on {Start date}"
+        + " with 20 seats.\nBest, ", in: app)
+    waitUntil { (body.value as? String)?.hasSuffix("Best, ") == true }
+    // Leaving the field keeps the caret where Insert Variable adds its variable.
+    heading.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
+    app.buttons["Insert Variable"].tap()
+    let myName = app.buttons["My Name"]
+    XCTAssertTrue(myName.waitForExistence(timeout: 10))
+    attachScreen("\(frame) Insert Variable", of: screen, to: self)
+    myName.tap()
+    waitUntil { (body.value as? String)?.hasSuffix("Best, {My Name}") == true }
+    app.buttons["Save Template"].firstMatch.tap()
+    // Another template opens without asking, so the changes were stored.
+    app.buttons["Lease follow-up"].tap()
+    XCTAssertTrue(text("Edit “Lease follow-up”", in: app).waitForExistence(timeout: 15))
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+    app.buttons["Pilot follow-up"].tap()
+    XCTAssertTrue(heading.waitForExistence(timeout: 15))
+    XCTAssertEqual(subject.value as? String, "Next steps for the Northwind pilot")
+    attachScreen("\(frame) Templates", of: screen, to: self)
+    try audit(app, "Templates")
+    if pad { rotate(app, to: .portrait) }
+  }
+
   // #2898: on iPhone a Gmail reader's Reply, Labels, New Label and Move sheets each stay in place
   // at a downward swipe released early, and close at a completed one, after which they open again.
   func testSheetSwipes() throws {

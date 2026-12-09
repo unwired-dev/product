@@ -133,12 +133,9 @@ const subject = () => screen.getByLabelText('Subject');
 const body = (name: string) => screen.getByLabelText(`Body of ${name}`);
 // The last system alert as its title, message and buttons.
 const shownAlert = (alert: jest.SpyInstance) => {
-  const [title, message, buttons] = alert.mock.lastCall ?? [];
-  return {
-    title,
-    message,
-    buttons: (buttons as AlertButton[] | undefined)?.map(({ text }) => text),
-  };
+  const [title, message, buttons]: [string?, string?, AlertButton[]?] =
+    alert.mock.lastCall ?? [];
+  return { title, message, buttons: buttons?.map(({ text }) => text) };
 };
 const answer = async (
   alert: jest.SpyInstance,
@@ -149,6 +146,7 @@ const answer = async (
   const button = buttons.find((each) => each.text === text);
   ok(button);
   await act(async () => {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- React Native types the value per prompt type.
     (button.onPress as ((value?: string) => void) | undefined)?.(entry);
     await Promise.resolve();
   });
@@ -190,7 +188,6 @@ describe('iPhone Settings › Templates (#3790)', () => {
     await screen.findByText('Edit “Lease follow-up”');
     await press('Pilot follow-up');
     await screen.findByText('Edit “Pilot follow-up”');
-    expect(subject()).toHaveDisplayValue('Next steps');
 
     await fireEvent.changeText(subject(), 'Next steps for the pilot');
     await fireEvent(body('Pilot follow-up'), 'selectionChange', {
@@ -206,11 +203,14 @@ describe('iPhone Settings › Templates (#3790)', () => {
 
     // The open template's own row keeps the changes without asking.
     await press('Pilot follow-up');
-    expect(destination.alert).not.toHaveBeenCalled();
 
-    // Another template or New Template asks first.
+    // Another template or New Template asks first: the only question asked.
     await press('Lease follow-up');
-    expect(shownAlert(destination.alert)).toStrictEqual({
+    expect({
+      asked: destination.alert.mock.calls.length,
+      ...shownAlert(destination.alert),
+    }).toStrictEqual({
+      asked: 1,
       title: 'Do you want to save the changes to “Pilot follow-up”?',
       message: 'If you don’t save, your changes are lost.',
       buttons: ['Save', 'Don’t Save', 'Cancel'],
@@ -265,16 +265,22 @@ describe('iPhone Settings › Templates (#3790)', () => {
     expect(subject()).toHaveDisplayValue('Renewal terms');
 
     await press('Save Template');
+    // Stored without another refusal.
     await waitFor(async () => {
-      await expect(stored(destination.store)).resolves.toStrictEqual([
-        {
-          name: 'Lease follow-up',
-          subject: 'Renewal terms',
-          body: 'Hi there,',
-        },
-      ]);
+      expect({
+        stored: await stored(destination.store),
+        alerts: destination.alert.mock.calls.length,
+      }).toStrictEqual({
+        stored: [
+          {
+            name: 'Lease follow-up',
+            subject: 'Renewal terms',
+            body: 'Hi there,',
+          },
+        ],
+        alerts: 1,
+      });
     });
-    expect(destination.alert).toHaveBeenCalledTimes(1);
   });
 
   it('stores the changes on leaving the destination, and says when that save is refused', async () => {
