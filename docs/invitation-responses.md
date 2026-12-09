@@ -295,9 +295,10 @@ mail server** for a reviewed provider, **The mail server** for any other.
   older revision's **Show Latest** opens.
 - The same suite reads an Outlook meeting request from its MIME through a
   synthetic Graph mailbox without decoding the file beside its calendar, answers
-  it and finds a lost send in Sent Items by its Message-ID; each app's
-  `test/invitation.test.tsx` answers an Outlook.com invitation in the reader and
-  names Outlook.com.
+  it and finds a lost send in Sent Items by its Message-ID;
+  `apps/mobile/test/invitation.test.tsx` answers an Outlook.com invitation in the
+  iPhone and iPad reader, names Outlook.com and asks for Microsoft's permission
+  when Outlook.com refuses the response.
 - `packages/mail-core/test/imap-invitations.test.ts` reads an IMAP invitation's
   calendar part from a synthetic IMAP server, and
   `packages/mail-core/test/imap-invitation-responses.test.ts` drives IMAP
@@ -339,16 +340,21 @@ mail server** for a reviewed provider, **The mail server** for any other.
   `METHOD:REPLY`. On iPhone, the app also answered a synthetic meeting request from a
   mailbox on the controlled standards server entered by hand, and its organizer received
   one `METHOD:REPLY`. See the [run records](imap-mailboxes.md#certification-runs-through-the-app).
-- On iPhone, a live personal Outlook.com mailbox answered real meeting requests
-  through the app, and the organizer received one `METHOD:REPLY`
+- On iPhone, a live personal Outlook.com mailbox answered a real meeting request
+  with **Maybe** through the app, and the organizer received one `METHOD:REPLY` with
+  `PARTSTAT=TENTATIVE`; two earlier **Accept** attempts, before the fix in
+  [#3024](https://github.com/unwired-dev/product/issues/3024), reached the organizer
+  with an empty calendar part
   ([run record](microsoft-mail.md#protected-outlookcom-runs)). On 8 December 2026
   the owner accepted that evidence and waived the remaining checks that need a real
   Outlook.com account
-  ([#855](https://github.com/unwired-dev/product/issues/855)). iPad, the Mac and
-  the run's unrun states (**Decline**, a cancelled, someone-else's or ambiguous
-  invitation, a refused or unconfirmed response and **Check Again**) stay
-  qualification limitations, covered by the synthetic Graph mailbox and the shared
-  Gmail tests above.
+  ([#855](https://github.com/unwired-dev/product/issues/855)). Live Outlook.com runs
+  on iPad and the Mac, and the iPhone run's unrun states (**Decline**, a cancelled,
+  someone-else's or ambiguous invitation, a refused or unconfirmed response and
+  **Check Again**), stay qualification limitations. The iPhone and iPad reader tests
+  cover Outlook.com's confirmation and refused permission, the synthetic Graph
+  mailbox test covers **Delivery unknown** and **Check Again**, and the shared Gmail
+  tests cover the other states.
 - A mailbox removed while its response is sending on the Mac, iPhone and iPad,
   and a real Gmail
   organizer receiving the response remain required before release. Only revoking
