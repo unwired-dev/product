@@ -888,7 +888,7 @@ function ThreadMessages({
   // AppKit does not stop short of it, and keeps the content reaching that far as it moves.
   const place = useCallback(() => {
     const offset = at.current;
-    if (viewport === undefined || offset === undefined || !settled) {
+    if (viewport === undefined || offset === undefined) {
       return;
     }
     // The newest stays at the top, where the reader opens; a newer message arriving later moves
@@ -909,7 +909,7 @@ function ThreadMessages({
       placed.current = opened;
       viewport.scrollTo(offset);
     }
-  }, [index, opened, settled, viewport]);
+  }, [index, opened, viewport]);
   // AppKit reports one layout's sizes one by one, the content's before the opened section's:
   // the reader weighs them once all have arrived.
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -966,7 +966,8 @@ function ThreadMessages({
             key={message.id}
             collapsable={false}
             onLayout={({ nativeEvent }) => {
-              at.current = nativeEvent.layout.y;
+              // A layout before the Thread is first read places nothing: the Thread may move it.
+              at.current = settled ? nativeEvent.layout.y : undefined;
               settle();
             }}
             style={[

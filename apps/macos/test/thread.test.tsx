@@ -519,7 +519,7 @@ describe('mac IMAP thread reader', () => {
       });
     };
     // The message alone lays out before its Thread is read; the newer reply then lands above it.
-    await report(900, 0);
+    await report(900, 60);
     await act(async () => {
       release();
       await held;
@@ -527,6 +527,19 @@ describe('mac IMAP thread reader', () => {
     await expect(
       screen.findByText('In mara@example.invalid · 2 messages'),
     ).resolves.toBeOnTheScreen();
+    // A scroll the reader reports before the opened section's new layout places nothing.
+    await act(async () => {
+      await fireEvent.scroll(reader, {
+        nativeEvent: {
+          contentOffset: { x: 0, y: 120 },
+          layoutMeasurement: { width: 600, height: 700 },
+        },
+      });
+      // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the report.
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
     await report(1600, 400);
     expect(scrollTo.mock.calls).toStrictEqual([[{ y: 400, animated: false }]]);
     jest.restoreAllMocks();
