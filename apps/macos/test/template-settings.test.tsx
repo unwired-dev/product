@@ -291,11 +291,14 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     await fireEvent.changeText(subject(), 'Renewal terms');
     await pane.other.save(defaultProfile, { ...lease, subject: 'Renewal' });
     await pane.activate();
+    // Another version also lands while the question is open.
     await press('New Template');
+    await pane.other.save(defaultProfile, { ...lease, subject: 'Renewal 2' });
+    await pane.activate();
     await answer('Don’t Save');
     await answer('Cancel');
     await waitFor(() => {
-      expect(subject().props.value).toBe('Renewal');
+      expect(subject().props.value).toBe('Renewal 2');
     });
 
     // Nothing is left to ask about.

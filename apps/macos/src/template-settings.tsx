@@ -107,6 +107,7 @@ function TemplateEditor({
   onSaved,
   onNew,
   onGone,
+  onDiscard,
 }: {
   readonly template: StoredMailTemplate;
   // The stored version as last read, or null once another device removed it.
@@ -115,6 +116,8 @@ function TemplateEditor({
   readonly onNew: () => void;
   // Closes the editor once another device removed its unchanged template.
   readonly onGone: () => void;
+  // Reopens the template as stored, without the changes.
+  readonly onDiscard: () => void;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -250,17 +253,9 @@ function TemplateEditor({
     if (!mounted.current) {
       return false;
     }
-    // Don't Save discards the changes for the latest stored version, also when the editor stays
-    // (New Template cancelled); a template removed elsewhere closes.
-    const stored = base === null ? null : latest;
+    // Don't Save discards the changes, also when the editor stays (New Template cancelled).
     if (choice === 1) {
-      if (stored === null) {
-        onGone();
-      } else {
-        setBase(stored);
-        setSubject(stored.subject);
-        show(stored.body);
-      }
+      onDiscard();
     }
     return choice === 0 ? save() : choice === 1;
   };
@@ -399,6 +394,8 @@ export function TemplateSettings({
   >(new Map());
   // The open template as it was opened, so an edit outlives another device removing it.
   const [opened, setOpened] = useState<StoredMailTemplate>();
+  // Changes when Don't Save discards, so the editor starts again.
+  const [generation, setGeneration] = useState(0);
   const anchor = useRef<View>(null);
   const question = useRef<{ readonly retire: () => void }>(undefined);
   // Only the latest read shows, and none once unmounted.
@@ -437,15 +434,6 @@ export function TemplateSettings({
       );
     }
   }, [ownersKey, store]);
-  // A list read before a removal still lists it; it must not open again.
-  const forget = ({ profile, id }: StoredMailTemplate) => {
-    setLists((all) =>
-      new Map(all).set(
-        profile,
-        all.get(profile)?.filter((template) => template.id !== id),
-      ),
-    );
-  };
   // Reads again once a synchronize, such as the one each change starts, has landed.
   const synchronized = useCallback(async () => {
     await store.synchronize();
@@ -588,7 +576,7 @@ export function TemplateSettings({
       ))}
       {opened === undefined || latest === undefined ? null : (
         <TemplateEditor
-          key={`${opened.profile}\n${opened.id}`}
+          key={`${opened.profile}\n${opened.id}\n${generation}`}
           template={opened}
           latest={latest}
           onSaved={() => {
@@ -599,8 +587,13 @@ export function TemplateSettings({
             void create(opened.profile);
           }}
           onGone={() => {
-            forget(opened);
             setOpened(undefined);
+          }}
+          onDiscard={() => {
+            // A fresh editor, then a fresh read: it shows what is stored, or closes once removed.
+            setOpened(latest ?? undefined);
+            setGeneration((last) => last + 1);
+            void read();
           }}
         />
       )}
