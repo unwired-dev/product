@@ -846,6 +846,50 @@ describe('synchronizing a Gmail Inbox', () => {
     }
   });
 
+  it('keeps a search result in Trash when a pinned Thread read its saved mail before the move', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const id = gmail.deliver({ subject: 'Invoice archived', thread: 'plan' });
+    gmail.archive(id);
+    let holding = false;
+    const reading = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    const inbox = createInboxStore({
+      ...gmail.native,
+      openMailboxSegment: async (...args) => {
+        const segment = await gmail.native.openMailboxSegment(...args);
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the Pins read waits.
+        if (holding) {
+          holding = false;
+          reading.resolve(undefined);
+          await release.promise;
+        }
+        return segment;
+      },
+    });
+    try {
+      await inbox.load();
+      await vi.waitFor(() => {
+        expect(ready(inbox.getSnapshot()).history?.complete).toBe(true);
+      });
+      await inbox.searchGmail('Invoice');
+      const held = () =>
+        ready(inbox.getSnapshot()).found?.find((message) => message.id === id);
+      const result = held();
+      assert.ok(result);
+      holding = true;
+      const pins = inbox.savedThreadMail(['plan']);
+      await reading.promise;
+      await inbox.organize(result, gmailAction.trash);
+      release.resolve(undefined);
+      await pins;
+      expect(held()?.labels).toContain('TRASH');
+    } finally {
+      release.resolve(undefined);
+      inbox.forget();
+    }
+  });
+
   it('keeps cached mail through authentication and retry states, and hides it when storage fails', async () => {
     expect.hasAssertions();
     const logged: unknown[] = [];
