@@ -293,7 +293,11 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     await pane.activate();
     // Another version also lands while the question is open.
     await press('New Template');
-    await pane.other.save(defaultProfile, { ...lease, subject: 'Renewal 2' });
+    await pane.other.save(defaultProfile, {
+      ...lease,
+      name: 'Lease renewal',
+      subject: 'Renewal 2',
+    });
     await pane.activate();
     // Even when the read after Don't Save fails.
     pane.storage.state.unreadable = true;

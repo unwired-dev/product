@@ -161,7 +161,7 @@ function TemplateEditor({
     bodyNow.current = body;
   });
   const edited =
-    base === null || !sameContent(base, { ...template, subject, body });
+    base === null || !sameContent(base, { ...base, subject, body });
   const name = latest?.name ?? template.name;
   // Another device's version shows while there are no changes, and its removal closes the editor.
   const [read, setRead] = useState(latest);
@@ -408,6 +408,8 @@ export function TemplateSettings({
   const question = useRef<{ readonly retire: () => void }>(undefined);
   // Only the latest read shows, and none once unmounted.
   const reads = useRef(0);
+  // Per Profile, the read a list taken elsewhere (a refused save's) is newer than.
+  const adopted = useRef(new Map<string, number>());
   useLayoutEffect(
     () => () => {
       reads.current += 1;
@@ -436,15 +438,18 @@ export function TemplateSettings({
           new Map(
             results.map(([owner, list]) => {
               const kept = last.get(owner);
+              if ((adopted.current.get(owner) ?? 0) >= at) {
+                return [owner, kept];
+              }
               return [owner, list ?? (kept?.length ? kept : undefined)];
             }),
           ),
       );
     }
   }, [ownersKey, store]);
-  // A list read elsewhere replaces older reads still in flight.
+  // A list read elsewhere replaces the Profile's part of reads already in flight.
   const adopt = (profile: string, list: readonly StoredMailTemplate[]) => {
-    reads.current += 1;
+    adopted.current.set(profile, reads.current);
     setLists((all) => new Map(all).set(profile, list));
   };
   // Reads again once a synchronize, such as the one each change starts, has landed.
