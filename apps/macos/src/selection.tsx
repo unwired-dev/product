@@ -339,6 +339,16 @@ function SelectedMessages({
   const reading = offers.find(
     (change) => change === 'read' || change === 'unread',
   );
+  // Edit's hidden Archive (E), Delete (Delete) and Pin (Shift-L) press the matching button while
+  // the selection offers it; Pin also unpins.
+  useMenuCommand('organize', (action) => {
+    const change = placing.find((offered) => offered === action);
+    if (change !== undefined) {
+      onChange(change);
+    } else if (action === 'pin') {
+      onPin();
+    }
+  });
   return (
     <View style={styles.fill}>
       <View style={styles.pane}>
