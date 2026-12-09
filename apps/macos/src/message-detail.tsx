@@ -1063,8 +1063,7 @@ function MailboxLine({
 function useReaderThread(
   state: ReturnType<typeof useInbox>,
   inbox: InboxStore,
-  id: string,
-  imap: ImapMessage | undefined,
+  { id, imap }: Readonly<{ id: string; imap: ImapMessage | undefined }>,
 ) {
   const held = useMemo(
     () =>
@@ -1107,12 +1106,10 @@ function MailboxMessage({
     'openFolder' in actions ? actions.message(id) : undefined,
   );
   const message = folderMessage ?? shownMessage(state, id);
-  const { thread, inbox: threadInbox } = useReaderThread(
-    state,
-    actions,
+  const { thread, inbox: threadInbox } = useReaderThread(state, actions, {
     id,
-    folderMessage,
-  );
+    imap: folderMessage,
+  });
   const threaded = threadInbox !== undefined;
   const connection = mailbox?.id;
   const saving = useSaveOutcome(id, readable(state, message));
