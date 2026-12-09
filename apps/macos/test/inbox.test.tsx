@@ -584,6 +584,12 @@ describe('message list', () => {
           />
         </InboxProvider>,
       );
+      // No Results says the search read the downloaded history, so later reads can be held.
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'lighthouse',
+      );
+      await expect(screen.findByText('No Results')).resolves.toBeVisible();
       // The synthetic mail servers ignore accents, so only saved mail can match.
       await fireEvent.changeText(
         screen.getByLabelText('Search senders and subjects'),
@@ -592,10 +598,6 @@ describe('message list', () => {
       await expect(
         screen.findByText('Café by the river'),
       ).resolves.toBeVisible();
-      // The search's history read finishes before later reads are held: this request waits for it.
-      await act(async () => {
-        await inbox.showOlder('INBOX', Infinity);
-      });
       const read = gmail.native.openMailboxSegment;
       jest
         .spyOn(gmail.native, 'openMailboxSegment')

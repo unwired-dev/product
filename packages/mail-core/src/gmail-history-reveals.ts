@@ -117,18 +117,18 @@ export function createHistoryReveals<E>({
     }
     const oldest = cached.at(-1)?.receivedAt;
     const frontier = frontierOf(entry, history, oldest);
+    // Search shows every stored message the view holds: one dated among the cached rows that its
+    // next synchronization has yet to list, and a saved change older than the mail read so far. A
+    // scroll only extends the list below the cached rows, in date order.
+    const unlimited = entry.target === Infinity;
     const within = (message: GmailMessage) =>
-      frontier === undefined || message.receivedAt >= frontier;
+      unlimited || frontier === undefined || message.receivedAt >= frontier;
+    const below = (message: GmailMessage) =>
+      unlimited || oldest === undefined || message.receivedAt <= oldest;
     // Mail arriving while a pass lists can move a message onto the next page as well.
     const ids = new Set(cached.map(({ id }) => id));
     // A later change can admit a message this view skipped when its segment was read, but only
     // within the frontier: older restored mail waits until the mail between is read.
-    // Search shows every stored message the view holds, even one dated among the cached rows that
-    // its next synchronization has yet to list; a scroll only extends the list below them.
-    const below = (message: GmailMessage) =>
-      entry.target === Infinity ||
-      oldest === undefined ||
-      message.receivedAt <= oldest;
     const older = overlaid(history.changes, [
       ...(samePrefix(entry.names, shownPass(history)) ? entry.messages : []),
       ...history.changes.flatMap(({ message }) =>
@@ -320,11 +320,15 @@ export function createHistoryReveals<E>({
           ? 0
           : withRevealed(label, cachedOf(document, label), document.history)
               .length;
+      // A new cursor, or a scroll's turning unlimited, can show rows with no segment left to read.
+      if (
+        existing === undefined ||
+        (count === Infinity && entry.target !== Infinity)
+      ) {
+        unpublished.add(label);
+      }
       if (count === Infinity || visible >= entry.target) {
         entry.target = visible + count;
-      }
-      if (existing === undefined) {
-        unpublished.add(label);
       }
       reveals.set(label, entry);
       return reveal(label);

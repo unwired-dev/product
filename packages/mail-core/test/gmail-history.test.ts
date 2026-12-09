@@ -873,6 +873,67 @@ describe('gmail history backfill', () => {
     }
   });
 
+  it('searches stored mail dated among the cached rows after a scroll read every segment', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 300, 0);
+    // Archived between the Inbox's own messages, then restored before its segment is stored.
+    const between = at(everything, 3);
+    gmail.archive(between);
+    const history = holdingHistory(gmail);
+    history.hold();
+    const inbox = createInbox(history.native);
+    try {
+      await inbox.load();
+      await history.reached;
+      gmail.setLabel(between, 'INBOX', true);
+      history.release();
+      await backfilled(inbox);
+      await scrolled(inbox, 'INBOX', everything.length - 1);
+      expect(ids(shown(inbox, 'INBOX'))).not.toContain(between);
+
+      await inbox.showOlder('INBOX', Infinity);
+
+      expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(everything);
+    } finally {
+      history.release();
+    }
+  });
+
+  it('searches mail restored below the history read so far while the backfill pauses', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 400, 100);
+    const oldest = at(everything, -1);
+    gmail.failPage('200', { code: 'unavailable' });
+    const inbox = createInbox(gmail.native);
+    await inbox.load();
+    await vi.waitFor(
+      () => {
+        expect(ready(inbox.getSnapshot()).history).toMatchObject({
+          paused: true,
+        });
+      },
+      { timeout: 30_000, interval: 1 },
+    );
+    gmail.setLabel(oldest, 'INBOX', true);
+    // The synchronization saves the restored message; the backfill it restarts pauses again.
+    gmail.failPage('200', { code: 'unavailable' });
+    await inbox.load();
+    await vi.waitFor(
+      () => {
+        expect(ready(inbox.getSnapshot()).history).toMatchObject({
+          paused: true,
+        });
+      },
+      { timeout: 30_000, interval: 1 },
+    );
+
+    await inbox.showOlder('INBOX', Infinity);
+
+    expect(ids(shown(inbox, 'INBOX'))).toContain(oldest);
+  });
+
   it('leaves mail archived after its history was stored out of a search', async () => {
     expect.hasAssertions();
     const gmail = createGmail();
