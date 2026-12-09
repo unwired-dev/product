@@ -5984,6 +5984,38 @@ final class InboxTests: XCTestCase {
     waitUntil({ allInboxes.isSelected && !sent.isSelected }, timeout: 10)
   }
 
+  // #3765: on iPhone, where the reader covers the list, Command-1 leaves the reader for All Inboxes
+  // and Command-F leaves it for search, as the Command Palette's Search Mail does.
+  func testIPhoneSearchAndAllInboxesKeys() throws {
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "Journeyed on iPhone")
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    let row = app.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Rowan Hale. Garden plans for spring")
+    ).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 30))
+    // The Inbox's Back to Mailboxes, which the reader covers.
+    let back = app.buttons["Back to Mailboxes"]
+    XCTAssertTrue(back.waitForExistence(timeout: 10))
+    row.tap()
+    XCTAssertTrue(back.waitForNonExistence(timeout: 10))
+    app.typeKey("1", modifierFlags: .command)
+    XCTAssertTrue(back.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.navigationBars.staticTexts["Inbox"].firstMatch.exists)
+    attachScreen("iPhone All Inboxes (Command-1)", of: app, to: self)
+    row.tap()
+    XCTAssertTrue(back.waitForNonExistence(timeout: 10))
+    app.typeKey("f", modifierFlags: .command)
+    waitForFocus(app.searchFields.firstMatch)
+    attachScreen("iPhone Search (Command-F)", of: app, to: self)
+  }
+
   // #2783: iPhone Settings and the composer in the iOS text styles #2088 lists. Captures Settings,
   // Account & Devices, Notifications (switch rows and a push-button row) and New Message in the
   // runner's appearance, for comparison with the Light and Dark frames.

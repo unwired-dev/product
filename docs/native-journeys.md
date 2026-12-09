@@ -1487,6 +1487,12 @@ focused, selects **All Inboxes** again. From Sent once more, Command-F focuses t
 and Command-1 with that field focused selects All Inboxes. The captures "iPad All Inboxes
 (Command-1)" and "iPad Search (Command-F)" are named with the appearance.
 
+`testIPhoneSearchAndAllInboxesKeys` runs on iPhone the same way, with
+`UNWIRED_JOURNEY=testIPhoneSearchAndAllInboxesKeys`; iPad skips it. From a message's reader,
+which covers the Inbox, Command-1 returns to the Inbox, and from the reader again Command-F returns
+to it with the toolbar's search field focused. The captures "iPhone All Inboxes (Command-1)" and
+"iPhone Search (Command-F)" are named with the appearance.
+
 `testMailLink` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testMailLink` ([#3493](https://github.com/unwired-dev/product/issues/3493)).
 It connects the synthetic Gmail mailbox, then opens a `mailto:` link with `XCUIApplication.open`

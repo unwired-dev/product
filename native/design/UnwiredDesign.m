@@ -717,6 +717,8 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
 @property (nonatomic) BOOL shownCovered;
 @property (nonatomic) BOOL shownSearching;
 @property (nonatomic) NSInteger shownFocusRequest;
+// A focus request waiting for the field to show, as a reader on iPhone returns to the Inbox.
+@property (nonatomic) BOOL focusPending;
 // The column's navigation, which shows the toolbar and moves it with the column.
 @property (nonatomic, weak) UINavigationController *navigation;
 @property (nonatomic, weak) UIViewController *screen;
@@ -813,6 +815,29 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
   dispatch_async(dispatch_get_main_queue(), ^{
     [weakSelf updateField];
   });
+  [self focusWhenShown];
+}
+
+// Focuses the field on the next turn, once it is in the window and any push or pop has ended: a
+// request that leaves iPhone's reader arrives before the Inbox returns.
+- (void)focusWhenShown
+{
+  if (!self.focusPending) return;
+  __weak UnwiredSearchToolbarView *weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    UnwiredSearchToolbarView *view = weakSelf;
+    if (view == nil || !view.focusPending || view.window == nil) return;
+    id<UIViewControllerTransitionCoordinator> transition = view.navigation.transitionCoordinator;
+    if (transition != nil) {
+      [transition animateAlongsideTransition:nil
+                                  completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+                                    [weakSelf focusWhenShown];
+                                  }];
+      return;
+    }
+    view.focusPending = NO;
+    [view.search.searchBar becomeFirstResponder];
+  });
 }
 
 - (void)didMoveToSuperview
@@ -870,7 +895,10 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
   if (self.focusRequest != self.shownFocusRequest) {
     self.shownFocusRequest = self.focusRequest;
     // The Command Palette's Search Mail focuses the field, which opens search as a tap on it does.
-    if (!mounting) [self.search.searchBar becomeFirstResponder];
+    if (!mounting) {
+      self.focusPending = YES;
+      [self focusWhenShown];
+    }
   }
   if (self.searching == self.shownSearching) return;
   self.shownSearching = self.searching;
@@ -1962,7 +1990,8 @@ RCT_EXPORT_METHOD(refresh)
 // ahead of the text view's own undo: they step through the composer's Draft history. Command-K
 // while `palette`, from anywhere inside, and from anywhere in its window with no field focused: it
 // opens the Command Palette. Command-F and Command-1 while `inboxKeys`, from anywhere in its window
-// with nothing presented over it: they open search and show All Inboxes.
+// with nothing presented over it, also while a pushed reader takes this view out of the window: they
+// open search and show All Inboxes.
 @interface UnwiredArrowKeysView : UIView
 @property (nonatomic) BOOL enabled;
 @property (nonatomic) BOOL tabs;
@@ -1984,6 +2013,7 @@ RCT_EXPORT_METHOD(refresh)
 @property (nonatomic, copy) RCTDirectEventBlock onPalette;
 @property (nonatomic) BOOL inboxKeys;
 @property (nonatomic, copy) RCTDirectEventBlock onInboxKey;
+@property (nonatomic, readonly) UIWindow *inboxKeyWindow;
 @end
 
 static UITextView *UnwiredEditingTextView(UIView *view)
@@ -2052,7 +2082,7 @@ static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFl
     for (NSString *input in @[@"f", @"1"]) {
       UnwiredAddRootKey(self.window, input, UIKeyModifierCommand, @selector(unwiredInboxKey:));
     }
-  } else {
+  } else if (!self.inboxKeys) {
     [UnwiredInboxKeyViews removeObject:self];
   }
 }
@@ -2185,6 +2215,20 @@ static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFl
   if (self.onBack) self.onBack(@{});
 }
 
+// The window whose keys this view takes: its own or, while a pushed screen such as iPhone's reader
+// takes it out of the window, that of the nearest navigation still in one, which a collapsed split
+// nests in another. An unmounted view has neither.
+- (UIWindow *)inboxKeyWindow
+{
+  if (self.window) return self.window;
+  for (UIResponder *responder = self.nextResponder; responder != nil; responder = responder.nextResponder) {
+    if (![responder isKindOfClass:[UIViewController class]]) continue;
+    UIWindow *window = ((UIViewController *)responder).navigationController.viewIfLoaded.window;
+    if (window) return window;
+  }
+  return nil;
+}
+
 - (void)paletteKey:(UIKeyCommand *)command
 {
   if (self.onPalette) self.onPalette(@{});
@@ -2230,7 +2274,7 @@ static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFl
   UIWindow *window = self.viewIfLoaded.window;
   if (self.presentedViewController) return;
   for (UnwiredArrowKeysView *view in UnwiredInboxKeyViews) {
-    if (view.inboxKeys && view.window == window) {
+    if (view.inboxKeys && view.inboxKeyWindow == window) {
       if (view.onInboxKey) view.onInboxKey(@{@"key": [command.input isEqualToString:@"f"] ? @"search" : @"allInboxes"});
       return;
     }
