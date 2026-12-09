@@ -1225,6 +1225,13 @@ export function Recipients({
   const [focused, setFocused] = useState<string>();
   // The token whose context menu is open, which takes the accent fill until it closes.
   const [menuFor, setMenuFor] = useState<string>();
+  // A token removed while its menu is open never hears it close, so it comes back plain.
+  if (
+    menuFor !== undefined &&
+    !draft[field].some(({ address }) => address === menuFor)
+  ) {
+    setMenuFor(undefined);
+  }
   // Recipient Suggestions show while the field is being typed in, until Escape dismisses them;
   // typing again shows them again.
   const [entering, setEntering] = useState(false);

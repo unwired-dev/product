@@ -482,7 +482,9 @@ const assetMenuOf = (row: ReturnType<typeof screen.getByLabelText>) => {
     node.props.sections;
   const onSelect: (event: { nativeEvent: { id: string } }) => void =
     node.props.onSelect;
-  return { sections, onSelect };
+  const onOpen: (event: { nativeEvent: { open: boolean } }) => void =
+    node.props.onOpen;
+  return { sections, onSelect, onOpen };
 };
 
 // The row menu's Image Size submenu items.
@@ -1032,6 +1034,22 @@ describe('composing Drafts', () => {
     for (const name of kestrel) {
       expect(shown(name)).toBeOnTheScreen();
     }
+
+    // The token whose menu is open takes the accent fill; removed and restored before its menu
+    // closes, it comes back plain.
+    const ink = () => screen.getByText('milan@Kestrel.Studio');
+    const plain = StyleSheet.flatten(ink().props.style).color;
+    const { onOpen } = assetMenuOf(
+      screen.getByRole('button', { name: kestrel[1]! }),
+    );
+    await act(async () => {
+      onOpen({ nativeEvent: { open: true } });
+    });
+    expect(ink()).toHaveStyle({ color: '#FFFFFF' });
+    await press(kestrel[1]!);
+    expect(shown(kestrel[1]!)).toBeNull();
+    await press('Undo');
+    expect(ink()).toHaveStyle({ color: plain });
   });
 
   it('keeps a Reply All’s Cc and Bcc shown when a To token’s domain removal empties them', async () => {
