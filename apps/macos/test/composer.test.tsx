@@ -979,7 +979,9 @@ describe('composing Drafts', () => {
       'Bcc: ops@kestrel.studio',
     ];
     const shown = (name: string) => screen.queryByRole('button', { name });
-    const milan = screen.getByRole('button', { name: kestrel[1] });
+    const milan = screen.getByRole('button', {
+      name: 'Cc: milan@Kestrel.Studio',
+    });
     expect(milan).toHaveProp('accessibilityActions', [
       { name: 'Remove “kestrel.studio” Recipients…' },
     ]);

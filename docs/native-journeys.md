@@ -1117,6 +1117,26 @@ Control-clicking that row opens a menu with **Don’t Suggest This Address** and
 This Address removes the row while To keeps `jo` and its focus: typing `r`
 continues the entry. `testDontSuggestAddressDark` runs it in Dark.
 
+## Mac Remove domain recipients journey
+
+The `testRemoveDomainRecipients` journey uses the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3779](https://github.com/unwired-dev/product/issues/3779)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testRemoveDomainRecipients
+```
+
+A New Message gets `petra@example.invalid` in To and two `kestrel.studio`
+addresses in Cc. Control-clicking the first Cc token opens a menu with
+**Remove “kestrel.studio” Recipients…**, attached as a screen capture; choosing
+it opens the review sheet, attached as a window capture. **Remove 2** takes
+both Cc tokens away and leaves Petra in To, and Undo brings them back.
+`testRemoveDomainRecipientsDark` runs it in Dark.
+
 ## Mac response shortcuts journey
 
 The `testResponseShortcuts` journey uses the same
