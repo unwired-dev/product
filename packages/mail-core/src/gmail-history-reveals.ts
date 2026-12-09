@@ -159,6 +159,31 @@ export function createHistoryReveals<E>({
       reveals.get(label)?.names.length === pass.segments.length
     );
   };
+  // Whether a view shows the messages it asked for. Rows kept from before a fold must be read
+  // again before it stops; rows its segments already returned are not waiting. A view that asked
+  // for all of them reads every segment, so its rows are assembled only once they are published.
+  const satisfied = (
+    label: string,
+    document: MailboxDocument | undefined,
+    history: MailboxHistory,
+  ) => {
+    const entry = reveals.get(label);
+    if (entry === undefined || entry.target === Infinity) {
+      return false;
+    }
+    const cached = cachedOf(document, label);
+    const frontier = frontierOf(entry, history, cached.at(-1)?.receivedAt);
+    const returned = new Set(entry.messages.map(({ id }) => id));
+    return (
+      withRevealed(label, cached, history).length >= entry.target &&
+      !entry.shown.some(
+        (message) =>
+          frontier !== undefined &&
+          message.receivedAt <= frontier &&
+          !returned.has(message.id),
+      )
+    );
+  };
   // Reads further segments until the view has the messages it asked for or the pass runs out; a
   // fold or a completed pass rewrote the segments, so the view reads them again.
   const reveal = (label: string) =>
@@ -183,23 +208,10 @@ export function createHistoryReveals<E>({
             entry.frontier = undefined;
           }
           const name = names[entry.names.length];
-          const cached = cachedOf(current.document, label);
-          const visible = withRevealed(label, cached, history).length;
-          const frontier = frontierOf(
-            entry,
-            history,
-            cached.at(-1)?.receivedAt,
-          );
-          // Rows kept from before a fold must be read again before the view stops; rows its
-          // segments already returned are not waiting.
-          const returned = new Set(entry.messages.map(({ id }) => id));
-          const carried = entry.shown.some(
-            (message) =>
-              frontier !== undefined &&
-              message.receivedAt <= frontier &&
-              !returned.has(message.id),
-          );
-          if ((visible >= entry.target && !carried) || name === undefined) {
+          if (
+            name === undefined ||
+            satisfied(label, current.document, history)
+          ) {
             break;
           }
           const segment = yield* read(current.scope, name);

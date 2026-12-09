@@ -49,7 +49,7 @@ const revealHistory = (views: readonly HistoryView[], count?: number) =>
     }),
   );
 
-// A searched view, whether it has listed and whether its mailbox has stored history.
+// A searched view, whether it has listed and how much history its mailbox has stored.
 const historyState = ({ mailbox, label }: HistoryView) =>
   mailbox === undefined
     ? label
@@ -57,7 +57,7 @@ const historyState = ({ mailbox, label }: HistoryView) =>
         mailbox.id,
         label,
         folderUnlisted(mailbox, label),
-        gmailMailbox(mailbox)?.state.history !== undefined,
+        JSON.stringify(gmailMailbox(mailbox)?.state.history),
       ].join('\t');
 
 /**
@@ -77,8 +77,8 @@ export function useSearchedHistory(
   views: readonly HistoryView[],
   bodiesSearched: boolean,
 ) {
-  // Asks again as a searched view first lists or its mailbox first stores history, since
-  // neither reveals anything before.
+  // Asks again as a searched view first lists or its mailbox stores more history, since only
+  // listed views reveal and only what is stored by then.
   const key =
     query === ''
       ? undefined
