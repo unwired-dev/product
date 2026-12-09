@@ -46,6 +46,8 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { useKeyboardState } from 'react-native-keyboard-controller';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SFSymbol } from './design.tsx';
 import { useLocalization } from './localization.ts';
@@ -599,16 +601,28 @@ function LabelForm({
   );
 }
 
+// The margins the system keeps around a popover: about 10pt below the safe area's top, and above
+// the keyboard.
+const popoverMargin = 20;
+
 // iPhone shows Labels in a system sheet; iPad in the labels' popover on the reader's toolbar.
 export function NewLabel(props: Parameters<typeof LabelForm>[0]) {
   const colors = usePalette();
   const appearance = useAppearance();
   const { height } = useWindowDimensions();
+  const { top } = useSafeAreaInsets();
+  const keyboard = useKeyboardState(({ isVisible, height: covered }) =>
+    isVisible ? covered : 0,
+  );
   if (!compact) {
+    // The system popover moves clear of the software keyboard but keeps its content's height, so
+    // in landscape the form fits itself into the room above the keyboard (#3578).
+    const room =
+      keyboard > 0 ? height - keyboard - top - popoverMargin : undefined;
     return (
       <View
         testID="new-label"
-        style={styles.panel}>
+        style={[styles.panel, room !== undefined && { maxHeight: room }]}>
         <LabelForm {...props} />
       </View>
     );

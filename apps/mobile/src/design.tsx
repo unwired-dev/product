@@ -633,12 +633,19 @@ const NativeArrowKeys = requireNativeComponent<
     readonly onResponse: (
       event: NativeSyntheticEvent<{ kind: ResponseKey }>,
     ) => void;
+    readonly inboxKeys: boolean;
+    readonly onInboxKey: (
+      event: NativeSyntheticEvent<{ key: InboxKey }>,
+    ) => void;
     readonly send: boolean;
     readonly onSend?: (() => void) | undefined;
   }
 >('UnwiredArrowKeys');
 
 type ResponseKey = 'reply' | 'replyAll' | 'forward';
+
+// Command-F and Command-1.
+export type InboxKey = 'search' | 'allInboxes';
 
 // A hardware keyboard's Up and Down Arrow, as `ArrowUp` and `ArrowDown`, while `enabled`, its
 // Tab and Shift-Tab while `tabs`, and its Escape or Command-period while `onEscape` is given:
@@ -650,6 +657,8 @@ type ResponseKey = 'reply' | 'replyAll' | 'forward';
 // While `onMessage` is given, J and K from anywhere in the window with no field focused and nothing
 // presented over it, as `next` for J. While `onResponse` is given, R, Shift-R and F the same way, as
 // `reply`, `replyAll` and `forward`.
+// While `onInboxKey` is given, Command-F and Command-1 from anywhere in the window with nothing
+// presented over it.
 // While `onSend` is given, Command-Return from anywhere inside.
 export function ArrowKeys({
   enabled = false,
@@ -665,6 +674,7 @@ export function ArrowKeys({
   onPalette,
   onMessage,
   onResponse,
+  onInboxKey,
   onSend,
   contentStyle,
   children,
@@ -680,6 +690,7 @@ export function ArrowKeys({
   readonly onPalette?: () => void;
   readonly onMessage?: ((next: boolean) => void) | undefined;
   readonly onResponse?: ((kind: ResponseKey) => void) | undefined;
+  readonly onInboxKey?: ((key: InboxKey) => void) | undefined;
   readonly onSend?: () => void;
   readonly contentStyle?: ViewProps['style'];
   // Both Tab and Shift-Tab, or only one of them.
@@ -711,6 +722,10 @@ export function ArrowKeys({
       responses={onResponse !== undefined}
       onResponse={({ nativeEvent }) => {
         onResponse?.(nativeEvent.kind);
+      }}
+      inboxKeys={onInboxKey !== undefined}
+      onInboxKey={({ nativeEvent }) => {
+        onInboxKey?.(nativeEvent.key);
       }}
       send={onSend !== undefined}
       onSend={onSend}
