@@ -303,6 +303,10 @@ function TemplateEditor({
   useLayoutEffect(() => {
     bodyNow.current = body;
   });
+  // A synced version places the caret at its end, where Insert Variable writes next.
+  useLayoutEffect(() => {
+    selectionNow.current = selection;
+  });
   // A field being edited; a synced version waits until none is, so no keystroke races it.
   const [focused, setFocused] = useState(false);
   const focus = {
@@ -330,6 +334,8 @@ function TemplateEditor({
       setBody(latest.body);
       setSelection({ start: end, end });
       setPlaced({ start: end, end });
+      // Add Link open on the replaced text would apply to other characters.
+      linkEditor.setShown(false);
     }
   }
   const gone = !edited && latest === null;
@@ -338,13 +344,16 @@ function TemplateEditor({
       onGone();
     }
   }, [gone, onGone]);
-  // Stores the changes; a refused save keeps them for the template's next opening.
-  const persist = async (next: MailTemplate & { id: string }) => {
+  const keep = (next: MailTemplate) => {
     kept.set(keyOf(template), {
       subject: next.subject,
       body: next.body,
       expected,
     });
+  };
+  // Stores the changes; a refused save keeps them for the template's next opening.
+  const persist = async (next: MailTemplate & { id: string }) => {
+    keep(next);
     const saved = await store
       .save(template.profile, next, expected)
       .catch(() => false);
@@ -361,6 +370,10 @@ function TemplateEditor({
     const next = { id: template.id, name, subject, body: bodyNow.current };
     const saved = await persist(next);
     if (!mounted.current) {
+      // Settings closed while it saved; the changes wait for the template's next opening.
+      if (!saved) {
+        notSaved(t, t('templates.notSavedDetail'));
+      }
       return saved;
     }
     if (saved) {
@@ -453,6 +466,7 @@ function TemplateEditor({
     }
     if (choice === 1) {
       discarded.current = true;
+      kept.delete(keyOf(template));
       onDiscard();
     }
     return choice === 0 ? save() : choice === 1;
@@ -470,6 +484,12 @@ function TemplateEditor({
       return;
     }
     const next = { id: template.id, name, subject, body: bodyNow.current };
+    // After a refused save only Save Template replaces the stored version, so leaving keeps them.
+    if (kept.has(keyOf(template))) {
+      keep(next);
+      notSaved(t, t('templates.notSavedDetail'));
+      return;
+    }
     void (async () => {
       if (await persist(next)) {
         onSaved(next);

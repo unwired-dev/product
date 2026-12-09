@@ -77,18 +77,12 @@ async function templatesDestination(profiles: readonly MailProfile[] = []) {
     });
   const alert = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
   const prompt = jest.spyOn(Alert, 'prompt').mockReturnValue(undefined);
-  function Destination({
-    shown = profiles,
-    open = true,
-  }: {
-    readonly shown?: readonly MailProfile[];
-    readonly open?: boolean;
-  }) {
+  function Destination({ open = true }: { readonly open?: boolean }) {
     return (
       <MailTemplatesContext value={store}>
         {open ? (
           <TemplateSettings
-            profiles={shown}
+            profiles={profiles}
             registration={registration}
           />
         ) : null}
@@ -97,9 +91,6 @@ async function templatesDestination(profiles: readonly MailProfile[] = []) {
   }
   const show = async () => {
     await render(<Destination />);
-  };
-  const showProfiles = async (shown: readonly MailProfile[]) => {
-    await screen.rerender(<Destination shown={shown} />);
   };
   // Back to the list of Settings destinations.
   const leave = async () => {
@@ -120,7 +111,6 @@ async function templatesDestination(profiles: readonly MailProfile[] = []) {
     alert,
     prompt,
     show,
-    showProfiles,
     leave,
     activate,
   };
@@ -262,7 +252,15 @@ describe('iPhone Settings › Templates (#3790)', () => {
         buttons: ['OK'],
       });
     });
-    expect(subject()).toHaveDisplayValue('Renewal terms');
+    // Back keeps the changes without replacing that version; they return with the template.
+    await destination.leave();
+    await destination.show();
+    await screen.findByText('Edit “Lease follow-up”');
+    const kept = await stored(destination.store);
+    expect({
+      stored: kept?.[0]?.subject,
+      shown: subject().props.value,
+    }).toStrictEqual({ stored: 'Moved out', shown: 'Renewal terms' });
 
     await press('Save Template');
     // Stored without another refusal.
@@ -278,7 +276,7 @@ describe('iPhone Settings › Templates (#3790)', () => {
             body: 'Hi there,',
           },
         ],
-        alerts: 1,
+        alerts: 2,
       });
     });
   });
