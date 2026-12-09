@@ -114,13 +114,14 @@ function TemplateEditor({
   readonly template: StoredMailTemplate;
   // The stored version as last read, or null once another device removed it.
   readonly latest: StoredMailTemplate | null;
-  readonly onSaved: () => void;
+  // Takes the template as stored.
+  readonly onSaved: (template: Omit<StoredMailTemplate, 'profile'>) => void;
   readonly onNew: () => void;
   // Closes the editor once another device removed its unchanged template.
   readonly onGone: () => void;
   // Reopens the template as stored, without the changes.
   readonly onDiscard: () => void;
-  // Reads the Profile's list into the page, which it also resolves; undefined when it fails.
+  // Reads the Profile's list into the page and resolves it; undefined when it fails or is older.
   readonly readList: () => Promise<readonly StoredMailTemplate[] | undefined>;
   // Its Profile was removed: the changes stay here, but nothing is saved.
   readonly profileRemoved: boolean;
@@ -208,7 +209,7 @@ function TemplateEditor({
     }
     if (saved) {
       setBase(next);
-      onSaved();
+      onSaved(next);
       return true;
     }
     // Why it was refused: another device's change keeps these changes, which the next try stores.
@@ -476,13 +477,30 @@ export function TemplateSettings({
         }
         return next;
       });
-      return results;
+      return newer;
     },
     [store],
   );
   const read = useCallback(async () => {
     await readLists(ownersKey.split('\n'));
   }, [ownersKey, readLists]);
+  // A stored template shows at once; reads begun before it never apply to its Profile.
+  const stored = (
+    profile: string,
+    template: Omit<StoredMailTemplate, 'profile'>,
+  ) => {
+    applied.current.set(profile, requests.current);
+    setLists((all) => {
+      const list = all.get(profile) ?? [];
+      const entry = { ...template, profile };
+      return new Map(all).set(
+        profile,
+        list.some(({ id }) => id === template.id)
+          ? list.map((each) => (each.id === template.id ? entry : each))
+          : [...list, entry],
+      );
+    });
+  };
   // Reads again once a synchronize, such as the one each change starts, has landed.
   const synchronized = useCallback(async () => {
     await store.synchronize();
@@ -560,6 +578,7 @@ export function TemplateSettings({
       notSaved(t('templates.newNotSaved'));
       return;
     }
+    stored(profile, template);
     await read();
     setOpened({ ...template, profile });
     void synchronized();
@@ -637,7 +656,8 @@ export function TemplateSettings({
           template={opened}
           latest={latest}
           profileRemoved={removed}
-          onSaved={() => {
+          onSaved={(template) => {
+            stored(opened.profile, template);
             void read();
             void synchronized();
           }}
