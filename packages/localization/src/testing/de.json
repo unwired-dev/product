@@ -143,7 +143,8 @@
       "delete": "Löschen",
       "return": "Zeilenschalter",
       "down": "Pfeil nach unten",
-      "escape": "Escape-Taste"
+      "escape": "Escape-Taste",
+      "slash": "Schrägstrich"
     }
   },
   "settings": {

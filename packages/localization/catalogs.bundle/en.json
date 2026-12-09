@@ -258,7 +258,8 @@
       "delete": "Delete",
       "return": "Return",
       "down": "Down Arrow",
-      "escape": "Escape"
+      "escape": "Escape",
+      "slash": "Slash"
     }
   },
   "providers": {
