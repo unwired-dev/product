@@ -471,6 +471,10 @@ export function TemplateSettings({
   if (opened === undefined && first !== undefined) {
     setOpened(first);
   }
+  // A removed Profile's template closes with it.
+  if (opened !== undefined && !owners.includes(opened.profile)) {
+    setOpened(undefined);
+  }
   const latest =
     opened === undefined
       ? undefined

@@ -100,7 +100,7 @@ async function templatesPane(profiles: readonly MailProfile[] = []) {
       name === 'UnwiredCommands' ? host : get(name),
     );
   const destinations: SettingsDestination[] = [];
-  function Window() {
+  function Window({ shown = profiles }: { shown?: readonly MailProfile[] }) {
     const [destination, setDestination] =
       useState<SettingsDestination>('templates');
     const leave = useRef<Leave>(undefined);
@@ -118,7 +118,7 @@ async function templatesPane(profiles: readonly MailProfile[] = []) {
               setDestination(next);
             }}>
             {destination === 'templates' ? (
-              <TemplateSettings profiles={profiles} />
+              <TemplateSettings profiles={shown} />
             ) : null}
           </SettingsWindow>
         </MailTemplatesContext>
@@ -127,6 +127,9 @@ async function templatesPane(profiles: readonly MailProfile[] = []) {
   }
   const show = async () => {
     await render(<Window />);
+  };
+  const removeProfiles = async () => {
+    await screen.rerender(<Window shown={[]} />);
   };
   const activate = async () => {
     await act(async () => {
@@ -148,6 +151,7 @@ async function templatesPane(profiles: readonly MailProfile[] = []) {
     store,
     other,
     show,
+    removeProfiles,
     activate,
     close,
     destinations,
@@ -334,6 +338,20 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     await answer('Don’t Save');
     await answer('Cancel');
     await screen.findByText('Edit “Pilot follow-up”');
+  });
+
+  it('closes the open template when its Profile is removed', async () => {
+    expect.hasAssertions();
+    const pane = await templatesPane([
+      { id: 'work', name: 'Work' } as MailProfile,
+    ]);
+    await pane.store.save('work', lease);
+    await pane.show();
+    await screen.findByText('Edit “Lease follow-up”');
+
+    await pane.removeProfiles();
+    await screen.findByText('No templates');
+    expect(screen.queryByText('Edit “Lease follow-up”')).toBeNull();
   });
 
   it('keeps each Profile apart, starts a named empty template in it and says when none can be read', async () => {
