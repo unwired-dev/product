@@ -374,6 +374,60 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     });
   });
 
+  it('keeps a synced body that typing reaches first, and Forward Delete removes what follows', async () => {
+    expect.hasAssertions();
+    const pane = await templatesPane();
+    await pane.store.save(defaultProfile, {
+      ...lease,
+      body: [
+        {
+          kind: 'paragraph',
+          spans: [
+            { text: 'x', marks: ['bold'] },
+            { text: 'x', marks: ['italic'] },
+          ],
+        },
+      ],
+    });
+    await pane.show();
+    await screen.findByText('Edit “Lease follow-up”');
+    const field = body('Lease follow-up');
+
+    await fireEvent(field, 'selectionChange', {
+      nativeEvent: { selection: { start: 1, end: 1 } },
+    });
+    await fireEvent(field, 'keyDown', { nativeEvent: { key: 'Delete' } });
+    await fireEvent.changeText(field, 'x');
+    await press('Save Template');
+    await waitFor(async () => {
+      await expect(pane.store.templates(defaultProfile)).resolves.toMatchObject(
+        [
+          {
+            body: [
+              { kind: 'paragraph', spans: [{ text: 'x', marks: ['bold'] }] },
+            ],
+          },
+        ],
+      );
+    });
+
+    // Undoing a change takes the synced body, which the field has not shown when X arrives.
+    await fireEvent.changeText(field, 'xQ');
+    await pane.other.save(defaultProfile, {
+      ...lease,
+      body: paragraph('x all'),
+    });
+    await pane.activate();
+    await fireEvent.changeText(field, 'x');
+    await fireEvent.changeText(field, 'xX');
+    await press('Save Template');
+    await waitFor(async () => {
+      await expect(stored(pane.store)).resolves.toStrictEqual([
+        { name: 'Lease follow-up', subject: 'Your lease', body: 'x allX' },
+      ]);
+    });
+  });
+
   it('discards the changes on Don’t Save for the latest version, even when the editor stays open', async () => {
     expect.hasAssertions();
     const pane = await templatesPane();

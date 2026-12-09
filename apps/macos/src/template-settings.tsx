@@ -179,6 +179,11 @@ function TemplateEditor({
   useLayoutEffect(() => {
     selectionNow.current = selection;
   }, [selection]);
+  // The key a deletion came from: where both read alike, Forward Delete removes what follows.
+  const deletion = useRef<'backward' | 'forward'>(undefined);
+  // The body text the field reported last, until the editor changes the body itself. The field
+  // keeps showing it when a synced body reaches it after further typing.
+  const reported = useRef<string>(undefined);
   const edited = !sameContent(base, { ...base, subject, body });
   const name = latest?.name ?? template.name;
   // Another device's version shows while there are no changes, or once they are undone, and its
@@ -341,8 +346,20 @@ function TemplateEditor({
           onChangeText={(text) => {
             const result = applyText(bodyNow.current, text, {
               selection: selectionNow.current,
+              deletion: deletion.current,
+              shown: reported.current,
             });
+            deletion.current = undefined;
+            reported.current = text;
             show(result.document, result.selection);
+          }}
+          onKeyDown={({ nativeEvent }) => {
+            deletion.current = undefined;
+            if (nativeEvent.key === 'Delete') {
+              deletion.current = 'forward';
+            } else if (nativeEvent.key === 'Backspace') {
+              deletion.current = 'backward';
+            }
           }}
           onSelectionChange={({ nativeEvent }) => {
             // Fabric's event carries the text it measured; one from before a synced body was
@@ -388,6 +405,7 @@ function TemplateEditor({
             source={body}
             onChange={(link, text, href) => {
               const result = setLink(body, link, { text, href });
+              reported.current = undefined;
               show(result.document, result.selection);
             }}
           />
@@ -405,6 +423,7 @@ function TemplateEditor({
                   selectionNow.current,
                   `{${variable}}`,
                 );
+                reported.current = undefined;
                 show(result.document, result.selection);
               },
             }))}
