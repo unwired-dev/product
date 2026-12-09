@@ -68,6 +68,14 @@ still opens the single-message reader; Catch Up bubbles will open the Thread vie
   except that it lists Spam and Trash messages only when opened from there
   ([Thread identity](product/messages-and-delivery.md#thread-identity-and-reader-behavior)).
   A message that is not cached shows as unavailable.
+- An IMAP message shows its Thread as this device saved it, through the IMAP Inbox's
+  `savedThread` ([#3785](https://github.com/unwired-dev/product/issues/3785)): every saved
+  message with its Thread identity in this connection's folders but Drafts, Sent included,
+  under the same Spam and Trash rule, without asking the server. It shows alone until that
+  read finds another message, and when it names no Thread or its saved mail cannot be read.
+  Opening marks only the opened message read, as the IMAP reader does, and its quoted
+  history collapses as a Gmail message's does
+  ([IMAP mailboxes](imap-mailboxes.md#synchronization)).
 - The open Inbox's `findThread(id)` reads the rest of a message's Thread from its
   provider ([#3323](https://github.com/unwired-dev/product/issues/3323)): Gmail's
   `threads/<threadId>`, or Microsoft's messages with that `conversationId` in every

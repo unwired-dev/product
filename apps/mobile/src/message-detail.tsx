@@ -1,5 +1,9 @@
 import type { CommandTarget } from '@private-email/mail-core/commands';
 import type { ErrorReporting } from '@private-email/mail-core/error-reporting';
+import type {
+  ImapInbox,
+  ImapMessage,
+} from '@private-email/mail-core/imap-inbox';
 import type { GmailInbox } from '@private-email/mail-core/inbox-store';
 import type { MailboxConnection } from '@private-email/mail-core/registration';
 import type { ResponseKind } from '@private-email/mail-core/responses';
@@ -1288,8 +1292,9 @@ function MailboxMessage({
   );
 }
 
-// A Thread: every locally cached message of the opened message's Gmail thread, newest at the top,
-// opened scrolled to that message and highlighting it, with quoted history collapsed.
+// A Thread: every locally cached message of the opened message's Gmail thread, or every saved
+// message of its IMAP Thread, newest at the top, opened scrolled to that message and highlighting
+// it, with quoted history collapsed.
 export function ThreadView({
   mailbox,
   id,
@@ -1331,8 +1336,16 @@ function ThreadMessages({ id }: { readonly id: string }) {
   const markedRef: Marked = useRef(undefined);
   // oxlint-disable-next-line react/hook-use-state -- One map for this Thread visit, mutated in place.
   const [announcedFailures] = useState(() => new Map<string, string>());
-  const saving = useSaveOutcome(id, shownMessage(state, id) !== undefined);
-  const messages = useMemo(
+  // An IMAP message can come from any folder this mailbox has read, not only its Inbox.
+  const imap = useSyncExternalStore(inbox.subscribe, () =>
+    'openFolder' in inbox ? inbox.message(id) : undefined,
+  );
+  const saved = useSavedThread(inbox, id);
+  const saving = useSaveOutcome(
+    id,
+    (imap ?? shownMessage(state, id)) !== undefined,
+  );
+  const held = useMemo(
     () =>
       state.kind === 'ready' && 'labels' in state
         ? threadMessages(state, id)
@@ -1345,16 +1358,26 @@ function ThreadMessages({ id }: { readonly id: string }) {
   if (state.kind === 'locked' || state.kind === 'failed') {
     return <StorageProblem kind={state.kind} />;
   }
-  const opened = shownMessage(state, id);
-  if (
-    state.kind !== 'ready' ||
-    opened === undefined ||
-    !('threadId' in opened) ||
-    !('responseSource' in inbox) ||
-    'openFolder' in inbox
-  ) {
+  const gmail = shownMessage(state, id);
+  // An IMAP message shows alone until its saved Thread is read with another message in it.
+  const thread =
+    imap !== undefined && 'openFolder' in inbox
+      ? {
+          kind: 'imap' as const,
+          inbox,
+          opened: imap,
+          messages: saved !== undefined && saved.length > 1 ? saved : [imap],
+        }
+      : gmail !== undefined &&
+          'threadId' in gmail &&
+          'responseSource' in inbox &&
+          !('openFolder' in inbox)
+        ? { kind: 'gmail' as const, inbox, opened: gmail, messages: held }
+        : undefined;
+  if (state.kind !== 'ready' || thread === undefined) {
     return <EmptyDetail id={id} />;
   }
+  const { opened, messages } = thread;
   return (
     <SafeAreaView
       edges={readerEdges}
@@ -1366,12 +1389,23 @@ function ThreadMessages({ id }: { readonly id: string }) {
               inbox={inbox}
               ids={messages.map((message) => message.id)}>
               {/* Opening reads only the opened message, never the rest of its Thread. */}
-              {'organize' in state && state.organize && canOrganize(opened) ? (
+              {thread.kind === 'imap' ? (
+                'imap' in state ? (
+                  <ReadWhenOpened
+                    markedRef={markedRef}
+                    store={thread.inbox}
+                    message={thread.opened}
+                    read={thread.inbox.readOpened}
+                  />
+                ) : null
+              ) : 'organize' in state &&
+                state.organize &&
+                canOrganize(thread.opened) ? (
                 <ReadWhenOpened
                   markedRef={markedRef}
-                  store={inbox}
-                  message={opened}
-                  read={inbox.readOpened}
+                  store={thread.inbox}
+                  message={thread.opened}
+                  read={thread.inbox.readOpened}
                 />
               ) : null}
               <RegisterCommands
@@ -1400,7 +1434,7 @@ function ThreadMessages({ id }: { readonly id: string }) {
                 }}>
                 <MessageCount count={messages.length} />
                 <ThreadMessageList
-                  inbox={inbox}
+                  inbox={thread.inbox}
                   messages={messages}
                   opened={id}
                   pinned={pinned}
@@ -1419,7 +1453,55 @@ function ThreadMessages({ id }: { readonly id: string }) {
   );
 }
 
-type ThreadEntry = ReturnType<typeof threadMessages>[number];
+type ThreadEntry = ReturnType<typeof threadMessages>[number] | ImapMessage;
+
+// fallow-ignore-start code-duplication -- The apps share no UI package; the Mac reader reads an IMAP message's saved Thread the same way.
+// The opened IMAP message's Thread as this device saved it (`savedThread`), newest first;
+// undefined until it is first read, none when the message names no Thread or its saved mail cannot
+// be read. Read again as the Inbox changes, one read at a time.
+function useSavedThread(inbox: InboxStore, id: string) {
+  const [thread, setThread] =
+    useState<Readonly<{ id: string; messages: readonly ImapMessage[] }>>();
+  useEffect(() => {
+    if (!('savedThread' in inbox)) {
+      return undefined;
+    }
+    let current = true;
+    let reading = false;
+    let again = false;
+    const read = async () => {
+      if (reading) {
+        again = true;
+        return;
+      }
+      reading = true;
+      const answer = await inbox.savedThread(id).catch(() => undefined);
+      reading = false;
+      if (!current) {
+        return;
+      }
+      if (again) {
+        again = false;
+        void read();
+        return;
+      }
+      setThread({
+        id,
+        messages: answer?.kind === 'read' ? answer.messages : [],
+      });
+    };
+    void read();
+    const unsubscribe = inbox.subscribe(() => {
+      void read();
+    });
+    return () => {
+      current = false;
+      unsubscribe();
+    };
+  }, [inbox, id]);
+  return thread?.id === id ? thread.messages : undefined;
+}
+// fallow-ignore-end code-duplication
 
 // Ordered by distance from the viewport, then by distance from the opened message.
 const nearestFirst = (
@@ -1439,7 +1521,7 @@ function ThreadMessageList({
   opened,
   pinned,
 }: {
-  readonly inbox: GmailInbox;
+  readonly inbox: GmailInbox | ImapInbox;
   readonly messages: readonly ThreadEntry[];
   readonly opened: string;
   readonly pinned: RefObject<boolean>;
@@ -1478,12 +1560,15 @@ function ThreadMessageList({
       if (ids.join('\n') !== ranked.join('\n')) {
         release?.();
         ranked = ids;
-        release = inbox.rankBodies(ids);
+        // IMAP reads bodies in the order asked, with no ranking to release.
+        release = 'rankBodies' in inbox ? inbox.rankBodies(ids) : undefined;
       }
       for (const id of ids) {
         if (!requested.current.has(id)) {
           requested.current.add(id);
-          void inbox.readMessage(id, { background: true });
+          void ('openFolder' in inbox
+            ? inbox.readMessage(id)
+            : inbox.readMessage(id, { background: true }));
         }
       }
       const next = order.filter(
@@ -1529,7 +1614,7 @@ function ThreadMessage({
   mounted,
   onLayout,
 }: {
-  readonly inbox: GmailInbox;
+  readonly inbox: GmailInbox | ImapInbox;
   readonly message: ThreadEntry;
   // The opened message, which the Thread keeps scrolled into place.
   readonly highlighted: boolean;
@@ -1574,12 +1659,21 @@ function ThreadMessage({
             setBodyHeight(nativeEvent.layout.height);
           }}>
           <BodyBoundary id={message.id}>
-            <GmailMessageBody
-              inbox={inbox}
-              id={message.id}
-              subject={message.subject}
-              connection={mailbox?.id}
-            />
+            {'openFolder' in inbox ? (
+              <ImapMessageBody
+                inbox={inbox}
+                id={message.id}
+                subject={message.subject}
+                connection={mailbox?.id}
+              />
+            ) : (
+              <GmailMessageBody
+                inbox={inbox}
+                id={message.id}
+                subject={message.subject}
+                connection={mailbox?.id}
+              />
+            )}
           </BodyBoundary>
         </View>
       ) : (
