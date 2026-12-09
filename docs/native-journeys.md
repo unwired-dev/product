@@ -538,6 +538,13 @@ Opening Crew 3 shows its header in view below Crew 4's, and it stays in place
 when the journey releases Crew 4's held body above it. All three readers are
 kept as attachments. It sets Light; `testThreadReaderDark` runs it in Dark.
 
+`testImapThreadReader`, on the same build
+([#3768](https://github.com/unwired-dev/product/issues/3768)), also connects the
+synthetic IMAP server in Settings › Email Accounts. Opening Lisbon weekend in its
+Inbox shows the Thread from the saved mail: the Sent reply above the opened
+message, both with their bodies, and the capture shows the mailbox line counting
+two messages. It sets Light; `testImapThreadReaderDark` runs it in Dark.
+
 On iPhone and iPad, the default Gmail registration journey
 ([#2166](https://github.com/unwired-dev/product/issues/2166)) long-presses the
 open message's sender, chooses **Block Sender…**, and confirms

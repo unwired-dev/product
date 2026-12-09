@@ -1,8 +1,10 @@
 import type { TurboModule } from 'react-native';
 
+import { createImapInbox } from '@private-email/mail-core/imap-inbox';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { singleMailbox } from '@private-email/mail-core/mailboxes';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
+import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import { syntheticMailboxes } from '@private-email/mail-core/testing/registration-vault';
 import {
   act,
@@ -11,7 +13,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
-import { ScrollView, TurboModuleRegistry } from 'react-native';
+import { ScrollView, TurboModuleRegistry, View } from 'react-native';
 
 import { errorReporting } from '../src/host.ts';
 import { InboxProvider } from '../src/mailbox.tsx';
@@ -145,6 +147,47 @@ function failBody(
   };
 }
 
+// AppKit's report of the opened section's layout, which may come late, from an earlier layout;
+// the reader measures where it lies in the layout committed last, `current`, 16 pt below what
+// lies above it.
+const sectionAt = async (
+  section: ReturnType<typeof openedIn>['section'],
+  y: number,
+  current = y,
+) => {
+  Object.defineProperties(View.prototype, {
+    offsetTop: { configurable: true, value: current },
+    previousElementSibling: {
+      configurable: true,
+      value: { getBoundingClientRect: () => ({ bottom: current - 16 }) },
+    },
+  });
+  await fireEvent(section, 'layout', {
+    nativeEvent: { layout: { x: 0, y, width: 600, height: 300 } },
+  });
+};
+
+// AppKit's report of the reader's content height, which may come late; the reader measures the
+// content's height in the layout committed last, `current`, in its 700 pt viewport scrolled to
+// `scrollTop`.
+const contentOf = async (
+  reader: ReturnType<typeof openedIn>['reader'],
+  extent: number,
+  { current = extent, scrollTop = 0 } = {},
+) => {
+  Object.defineProperty(View.prototype, 'offsetParent', {
+    configurable: true,
+    value: {
+      getBoundingClientRect: () => ({ top: 0, height: current }),
+      parentElement: {
+        getBoundingClientRect: () => ({ height: 700 }),
+        scrollTop,
+      },
+    },
+  });
+  await fireEvent(reader, 'contentSizeChange', 600, extent);
+};
+
 // The reader, and the opened message's section in it: the outermost view under the reader's
 // content that lays out and holds the opened sender.
 const openedIn = (sender: string) => {
@@ -243,12 +286,8 @@ describe('mac thread reader', () => {
       fireEvent(reader, 'layout', {
         nativeEvent: { layout: { x: 0, y: 0, width: 600, height: value } },
       });
-    const extent = async (value: number) =>
-      fireEvent(reader, 'contentSizeChange', 600, value);
-    const at = async (y: number) =>
-      fireEvent(section, 'layout', {
-        nativeEvent: { layout: { x: 0, y, width: 600, height: 300 } },
-      });
+    const extent = async (value: number) => contentOf(reader, value);
+    const at = async (y: number) => sectionAt(section, y);
     const report = async (
       ...reports: ReadonlyArray<() => Promise<unknown>>
     ) => {
@@ -304,10 +343,8 @@ describe('mac thread reader', () => {
         await fireEvent(reader, 'layout', {
           nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
         });
-        await fireEvent(reader, 'contentSizeChange', 600, 5000);
-        await fireEvent(section, 'layout', {
-          nativeEvent: { layout: { x: 0, y, width: 600, height: 300 } },
-        });
+        await contentOf(reader, 5000);
+        await sectionAt(section, y);
         // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the reports.
         await new Promise((resolve) => {
           setTimeout(resolve, 0);
@@ -366,5 +403,400 @@ describe('mac thread reader', () => {
       title: 'Open this link in your browser?',
       passage: 'https://example.invalid/map',
     });
+  });
+});
+
+// An IMAP Inbox message whose Thread has a reply in Sent and one in Trash, beside a message of no
+// Thread, with every folder's history downloaded; opened in the Mac reader.
+async function imapThread() {
+  const imap = createSyntheticImap();
+  imap.addFolder('Sent', ['sent']);
+  imap.addFolder('Trash', ['trash']);
+  const root = '<lisbon@example.invalid>';
+  const id = (folder: string, uid: number) =>
+    `${folder === 'INBOX' ? 7 : 3}.${uid}.${folder}`;
+  const at = (day: number) => Date.UTC(2026, 10, day);
+  const opened = id(
+    'INBOX',
+    imap.deliver('INBOX', {
+      subject: 'Lisbon weekend',
+      received: at(1),
+      address: 'ana@example.invalid',
+      messageId: root,
+    }),
+  );
+  imap.deliver('Sent', {
+    subject: 'Re: Lisbon weekend',
+    received: at(2),
+    address: 'mara@example.invalid',
+    inReplyTo: root,
+    body: 'See you at the station.',
+  });
+  imap.deliver('Trash', {
+    subject: 'Re: Lisbon weekend',
+    received: at(3),
+    address: 'deleted@example.invalid',
+    inReplyTo: root,
+  });
+  const lone = id(
+    'INBOX',
+    imap.deliver('INBOX', { subject: 'Elsewhere', received: at(4) }),
+  );
+  const inbox = await downloadedImap(imap);
+  return { open: imapReader(inbox), inbox, opened, lone };
+}
+
+async function downloadedImap(imap: ReturnType<typeof createSyntheticImap>) {
+  const inbox = createImapInbox(imap.native);
+  await inbox.load();
+  await waitFor(() => {
+    const state = inbox.getSnapshot();
+    expect(state.kind === 'ready' && state.history?.complete).toBe(true);
+  });
+  return inbox;
+}
+
+// Opens a message of this IMAP Inbox in the Mac reader.
+function imapReader(inbox: ReturnType<typeof createImapInbox>) {
+  const single = singleMailbox(inbox, 'mailbox');
+  let listed = single.getSnapshot();
+  let shown = listed;
+  const mailboxes = {
+    ...single,
+    getSnapshot: () => {
+      const next = single.getSnapshot();
+      if (next !== listed) {
+        listed = next;
+        shown = next.map((each) => ({
+          ...each,
+          provider: 'imap' as const,
+          address: 'mara@example.invalid',
+        }));
+      }
+      return shown;
+    },
+  };
+  return async (id: string) =>
+    render(
+      <InboxProvider mailboxes={mailboxes}>
+        <MessageDetail
+          mailbox="mailbox"
+          id={id}
+        />
+      </InboxProvider>,
+    );
+}
+
+describe('mac IMAP thread reader', () => {
+  it('shows the Thread this device saved, in Sent too, but not its message in Trash', async () => {
+    expect.hasAssertions();
+    const { open, opened } = await imapThread();
+    await open(opened);
+    await expect(
+      screen.findByText('In mara@example.invalid · 2 messages'),
+    ).resolves.toBeOnTheScreen();
+    expect(screen.getAllByText('Synthetic Sender')).toHaveLength(2);
+    expect(screen.getByText(/mara@example\.invalid$/u)).toBeOnTheScreen();
+    await expect(
+      screen.findByText('See you at the station.'),
+    ).resolves.toBeOnTheScreen();
+    expect(screen.queryByText(/deleted@example\.invalid/u)).toBeNull();
+  });
+
+  it('shows the message alone when its saved mail cannot be read', async () => {
+    expect.hasAssertions();
+    const { open, inbox, opened } = await imapThread();
+    const read = jest
+      .spyOn(inbox, 'savedThread')
+      .mockResolvedValue({ kind: 'failed' });
+    await open(opened);
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledWith(expect.any(String));
+    });
+    await expect(
+      screen.findByText('In mara@example.invalid'),
+    ).resolves.toBeOnTheScreen();
+    expect(screen.getAllByText('Synthetic Sender')).toHaveLength(1);
+  });
+
+  it('scrolls to the older opened message once its saved Thread is read, after a layout', async () => {
+    expect.hasAssertions();
+    const scrollTo = jest
+      .spyOn(ScrollView.prototype, 'scrollTo')
+      .mockReturnValue(undefined);
+    scrollTo.mockClear();
+    const { open, inbox, opened } = await imapThread();
+    const { savedThread } = inbox;
+    let release = (): void => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- Hold the saved Thread until the test gives it.
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    jest.spyOn(inbox, 'savedThread').mockImplementation(async (id) => {
+      await held;
+      return savedThread(id);
+    });
+    await open(opened);
+    const { reader, section } = openedIn('Synthetic Sender');
+    // `committed` is the layout the reader measures, when the reports come late.
+    const report = async (
+      extent: number,
+      y: number,
+      committed: Readonly<{ y?: number; extent?: number }> = {},
+    ) => {
+      const { y: current = y, extent: content = extent } = committed;
+      await act(async () => {
+        await fireEvent(reader, 'layout', {
+          nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
+        });
+        await contentOf(reader, extent, { current: content });
+        await sectionAt(section, y, current);
+        // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the reports.
+        await new Promise((resolve) => {
+          setTimeout(resolve, 0);
+        });
+      });
+    };
+    // The message alone lays out before its Thread is read; the newer reply then lands above it,
+    // as a wider reader unwraps the subject above both by more.
+    await report(900, 460);
+    await act(async () => {
+      release();
+      await held;
+    });
+    await expect(
+      screen.findByText('In mara@example.invalid · 2 messages'),
+    ).resolves.toBeOnTheScreen();
+    // A scroll the reader reports before the opened section's new layout places nothing.
+    await act(async () => {
+      await fireEvent.scroll(reader, {
+        nativeEvent: {
+          contentOffset: { x: 0, y: 120 },
+          layoutMeasurement: { width: 600, height: 700 },
+        },
+      });
+      // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the report.
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+    // Layouts reported late, from before the reply joined, place it where it lies now, once the
+    // content reaches a viewport beyond it there.
+    await report(1600, 460, { y: 400, extent: 900 });
+    expect(scrollTo).not.toHaveBeenCalled();
+    await report(1600, 460, { y: 400 });
+    expect(scrollTo.mock.calls).toStrictEqual([[{ y: 400, animated: false }]]);
+    jest.restoreAllMocks();
+  });
+
+  it.each([
+    { at: 900, reported: 900, kept: 1240, scrolls: [] },
+    // Past the subject, AppKit keeps the opened message below it in place.
+    { at: 52, reported: 52, kept: 392, scrolls: [] },
+    // Short of it, AppKit keeps the subject in place instead.
+    {
+      at: 20,
+      reported: 20,
+      kept: 20,
+      scrolls: [[{ y: 400, animated: false }]],
+    },
+    // AppKit reports a scroll at most every 100 ms: the reader is where it is.
+    { at: 300, reported: 21, kept: 640, scrolls: [] },
+    {
+      at: 20,
+      reported: 90,
+      kept: 20,
+      scrolls: [[{ y: 400, animated: false }]],
+    },
+    // The reader's position may be committed late: AppKit, already at 300, keeps the opened
+    // message in place.
+    { at: 21, reported: 21, kept: 640, scrolls: [] },
+    // Short of the subject, it moved, or was committed late, before the reader weighed it.
+    {
+      at: 20,
+      reported: 20,
+      kept: 30,
+      scrolls: [[{ y: 400, animated: false }]],
+    },
+    { at: 0, reported: 0, kept: 20, scrolls: [[{ y: 400, animated: false }]] },
+  ])(
+    'places an older message read on to $at, reported at $reported, before its saved Thread is read as AppKit keeps it, at $kept',
+    async ({ at, reported, kept, scrolls }) => {
+      expect.hasAssertions();
+      const scrollTo = jest
+        .spyOn(ScrollView.prototype, 'scrollTo')
+        .mockReturnValue(undefined);
+      scrollTo.mockClear();
+      const { open, inbox, opened } = await imapThread();
+      const { savedThread } = inbox;
+      let release = (): void => undefined;
+      // oxlint-disable-next-line promise/avoid-new -- Hold the saved Thread until the test gives it.
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      jest.spyOn(inbox, 'savedThread').mockImplementation(async (id) => {
+        await held;
+        return savedThread(id);
+      });
+      await open(opened);
+      const { reader, section } = openedIn('Synthetic Sender');
+      const report = async (extent: number, y: number, scrollTop = 0) => {
+        await act(async () => {
+          await fireEvent(reader, 'layout', {
+            nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
+          });
+          await contentOf(reader, extent, { scrollTop });
+          await sectionAt(section, y);
+          // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the reports.
+          await new Promise((resolve) => {
+            setTimeout(resolve, 0);
+          });
+        });
+      };
+      await report(2060, 60);
+      // The Thread is read as the reader scrolls, before the reader weighs anything.
+      await act(async () => {
+        await fireEvent.scroll(reader, {
+          nativeEvent: {
+            contentOffset: { x: 0, y: reported },
+            layoutMeasurement: { width: 600, height: 700 },
+          },
+        });
+        await contentOf(reader, 2060, { scrollTop: at });
+        release();
+        await held;
+      });
+      await expect(
+        screen.findByText('In mara@example.invalid · 2 messages'),
+      ).resolves.toBeOnTheScreen();
+      await report(2400, 400, kept);
+      expect(scrollTo.mock.calls).toStrictEqual(scrolls);
+      jest.restoreAllMocks();
+    },
+  );
+
+  it('keeps the opened message in place as a reply joins its Thread', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Sent', ['sent']);
+    imap.addFolder('Archive', ['archive']);
+    const root = '<porto@example.invalid>';
+    const uid = imap.deliver('Archive', {
+      subject: 'Porto trip',
+      received: Date.UTC(2026, 10, 1),
+      messageId: root,
+      body: 'Shall we go in May?',
+    });
+    const inbox = await downloadedImap(imap);
+    // A search result outside the listed folders, whose body this device keeps only in memory.
+    await inbox.searchGmail('Porto trip');
+    const downloads = () =>
+      imap.server.reads.filter((read) => read === `message Archive ${uid}`);
+    await imapReader(inbox)(`3.${uid}.Archive`);
+    await expect(
+      screen.findByText('Shall we go in May?'),
+    ).resolves.toBeOnTheScreen();
+    imap.deliver('Sent', {
+      subject: 'Re: Porto trip',
+      received: Date.UTC(2026, 10, 2),
+      inReplyTo: root,
+      body: 'May works.',
+    });
+    await act(() => inbox.openFolder('Sent'));
+    await expect(screen.findByText('May works.')).resolves.toBeOnTheScreen();
+    expect(screen.getByText('Shall we go in May?')).toBeOnTheScreen();
+    expect(downloads()).toHaveLength(1);
+  });
+
+  it('leaves the reader where it is as a newer reply joins a message first read alone', async () => {
+    expect.hasAssertions();
+    const scrollTo = jest
+      .spyOn(ScrollView.prototype, 'scrollTo')
+      .mockReturnValue(undefined);
+    scrollTo.mockClear();
+    const imap = createSyntheticImap();
+    imap.addFolder('Sent', ['sent']);
+    imap.addFolder('Archive', ['archive']);
+    const root = '<porto@example.invalid>';
+    const id = `3.${imap.deliver('Archive', {
+      subject: 'Porto trip',
+      received: Date.UTC(2026, 10, 1),
+      messageId: root,
+    })}.Archive`;
+    imap.deliver('Sent', {
+      subject: 'Re: Porto trip',
+      received: Date.UTC(2026, 10, 2),
+      inReplyTo: root,
+      body: 'May works.',
+    });
+    const inbox = await downloadedImap(imap);
+    await inbox.openFolder('Sent');
+    await inbox.searchGmail('Porto trip');
+    // The first read finds the message alone; the reply joins at the next.
+    const thread = await inbox.savedThread(id);
+    expect(thread).toMatchObject({ kind: 'read', messages: [{}, { id }] });
+    const answer: { current: typeof thread } = { current: undefined };
+    let release = (): void => undefined;
+    // oxlint-disable-next-line promise/avoid-new -- Hold the first saved read until the test gives it.
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    jest.spyOn(inbox, 'savedThread').mockImplementation(async () => {
+      await held;
+      return answer.current;
+    });
+    const listeners: Array<() => void> = [];
+    const { subscribe } = inbox;
+    jest.spyOn(inbox, 'subscribe').mockImplementation((listener) => {
+      listeners.push(listener);
+      return subscribe(listener);
+    });
+    await imapReader(inbox)(id);
+    const { reader, section } = openedIn('Synthetic Sender');
+    const report = async (extent: number, y: number) => {
+      await act(async () => {
+        await fireEvent(reader, 'layout', {
+          nativeEvent: { layout: { x: 0, y: 0, width: 600, height: 700 } },
+        });
+        await contentOf(reader, extent);
+        await sectionAt(section, y);
+        // oxlint-disable-next-line promise/avoid-new -- Let the reader weigh the reports.
+        await new Promise((resolve) => {
+          setTimeout(resolve, 0);
+        });
+      });
+    };
+    // The message lays out before its first read, which finds it alone and leaves its frame be;
+    // the reply joins before the reader weighs that.
+    await report(900, 60);
+    await act(async () => {
+      release();
+      await held;
+    });
+    await act(async () => {
+      answer.current = thread;
+      for (const listener of listeners) {
+        listener();
+      }
+      await Promise.resolve();
+    });
+    await expect(screen.findByText('May works.')).resolves.toBeOnTheScreen();
+    await report(1600, 400);
+    expect(scrollTo).not.toHaveBeenCalled();
+    jest.restoreAllMocks();
+  });
+
+  it('shows a message of no Thread alone', async () => {
+    expect.hasAssertions();
+    const { open, inbox, lone } = await imapThread();
+    const read = jest.spyOn(inbox, 'savedThread');
+    await open(lone);
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledWith(lone);
+    });
+    await expect(
+      screen.findByText('In mara@example.invalid'),
+    ).resolves.toBeOnTheScreen();
+    expect(screen.getAllByText('Synthetic Sender')).toHaveLength(1);
   });
 });
