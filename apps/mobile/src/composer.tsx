@@ -1513,10 +1513,12 @@ export function Recipients({
   revealed,
   ref,
   block,
+  onFocus,
 }: {
   readonly draft: Draft;
   readonly getDraft: () => Draft;
   readonly field: RecipientField;
+  readonly onFocus?: () => void;
   // The field's entry, which Send focuses when it waits for this field.
   readonly ref?: Ref<TextInputInstance>;
   // The field with its reason, which a blocked Send scrolls into view.
@@ -1717,6 +1719,7 @@ export function Recipients({
               autoCorrect={false}
               submitBehavior="submit"
               inputMode="email"
+              onFocus={onFocus}
               onBlur={() => {
                 setEntering(false);
                 add(entryOf(getDraft(), field), true);
@@ -5153,6 +5156,13 @@ function useFieldsBelowBody({
       revealAgain();
     },
     stopRevealing,
+    // The body takes focus first (#3748), so on iPhone the keyboard is already up when a recipient
+    // field is focused: scroll to the fields, which end the content, or the field stays under it.
+    handleFieldFocus: () => {
+      if (phone) {
+        scrollRef.current?.scrollToEnd();
+      }
+    },
     content: filled && {
       minHeight:
         visibleHeight + fieldsHeight + (pillShown ? pillReserve : spacing.s),
@@ -5364,6 +5374,11 @@ function Editor({
   // On iPhone the body's menus end 8pt above the floating pill's 44pt buttons, 10pt off the bottom.
   const menuReserve = pillShown ? 10 + 44 + spacing.s : spacing.s;
   const bodyInput = useRef<TextInputInstance>(null);
+  // The opened Draft is typed at once: its body takes focus once, never again when its native
+  // view is recycled, as autoFocus would (#3748).
+  useEffect(() => {
+    bodyInput.current?.focus();
+  }, []);
   // While Send is pending the editor accepts no edits, so nothing typed then is lost.
   const [sending, setSending] = useState(false);
   // Native callbacks can arrive before the disabled props commit.
@@ -6746,8 +6761,6 @@ function Editor({
               <TextInput
                 ref={bodyInput}
                 accessibilityLabel={t('drafts.body')}
-                // oxlint-disable-next-line jsx-a11y/no-autofocus -- The opened Draft is typed at once; the body comes first here (#3748).
-                autoFocus
                 editable={!sending}
                 accessibilityState={{ disabled: sending }}
                 multiline
@@ -6957,6 +6970,7 @@ function Editor({
                 ref={toRef}
                 block={blocks.to}
                 revealed={revealed('to')}
+                onFocus={below.handleFieldFocus}
                 field="to"
                 required={blocked.blocked === 'recipients' && !docked}
                 onChange={change}
@@ -6984,6 +6998,7 @@ function Editor({
                     ref={ccRef}
                     block={blocks.cc}
                     revealed={revealed('cc')}
+                    onFocus={below.handleFieldFocus}
                     field="cc"
                     onChange={changeCopies}
                     onCaretMove={breakTyping}
@@ -6995,6 +7010,7 @@ function Editor({
                     ref={bccRef}
                     block={blocks.bcc}
                     revealed={revealed('bcc')}
+                    onFocus={below.handleFieldFocus}
                     field="bcc"
                     onChange={changeCopies}
                     onCaretMove={breakTyping}
