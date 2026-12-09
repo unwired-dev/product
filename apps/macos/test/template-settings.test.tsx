@@ -188,7 +188,7 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     await screen.findByText('Edit “Lease follow-up”');
     await press('Pilot follow-up');
     await screen.findByText('Edit “Pilot follow-up”');
-    expect(subject().props.value).toBe('Next steps');
+    screen.getByDisplayValue('Next steps');
 
     await fireEvent.changeText(subject(), 'Next steps for the pilot');
     await fireEvent(body('Pilot follow-up'), 'selectionChange', {
@@ -203,6 +203,13 @@ describe('the Settings window’s Templates pane (#3739)', () => {
       'Today’s Date',
     ]);
     await chooseMenuItem('My Name');
+
+    // The open template's own row keeps the changes without asking.
+    await press('Pilot follow-up');
+    expect({
+      sheet: sheetShown(),
+      subject: subject().props.value,
+    }).toStrictEqual({ sheet: undefined, subject: 'Next steps for the pilot' });
 
     // Choosing another template, another destination or closing Settings asks first.
     await press('Lease follow-up');

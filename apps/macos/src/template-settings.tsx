@@ -452,6 +452,10 @@ export function TemplateSettings({
       ? undefined
       : (lists.get(opened.profile)?.find(({ id }) => id === opened.id) ?? null);
   const open = async (template: StoredMailTemplate) => {
+    // The open template's own row keeps its edits: there is nothing to leave.
+    if (opened?.profile === template.profile && opened.id === template.id) {
+      return;
+    }
     if (await mayLeave(leaveRef)) {
       setOpened(template);
     }
