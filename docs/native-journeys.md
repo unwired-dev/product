@@ -1696,6 +1696,18 @@ then asks, and **Delete Draft** closes it. The captures "Composer card above the
 "Composer card body above the keyboard", "Expanded composer keeps the Draft" and "Collapsed card
 keeps the Draft" are named with the appearance.
 
+## iPhone and iPad composer opening focus journey
+
+`testComposerOpeningFocus` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testComposerOpeningFocus` on iPhone and iPad
+([#3748](https://github.com/unwired-dev/product/issues/3748)). It connects the synthetic Gmail
+mailbox and opens New Message, whose `Message body` takes keyboard focus with the keyboard up, and
+closes the empty Draft. It then opens a message and starts a reply, from iPhone's Reply sheet:
+the reply's body takes focus too, and hardware key presses type into it with no tap. **Save
+Draft** closes it, and the reopened saved Draft keeps its text and takes focus in its body again.
+The captures "New Message with its body focused" and "Reply with its body focused" are named with
+the appearance.
+
 ## iPhone and iPad composer Command-Return journey
 
 `testComposerCommandReturn` runs on a `registration-declined` Release build with
@@ -1921,8 +1933,8 @@ These steps still use touch on iPhone and iPad:
 - Opening the palette, by the header swipe or the iPad command input. iOS
   offers no Command-K without native key commands.
 - Opening a row.
-- Placing the caret in the reply. Reply focuses no field, and Tab does not
-  reach one from there, and placing it again in the reopened Draft.
+- Returning the caret to the reply's body after Tab moves it to To, and
+  placing it after the link in the reopened Draft for Edit Link.
 - The Format panel and format bar controls, including Add Link, Edit Link,
   Undo and Redo, and dismissing the Link Editor.
 

@@ -2648,15 +2648,22 @@ final class InboxTests: XCTestCase {
     replyAll.tap()
     let composer = app.otherElements["composer-overlay"]
     XCTAssertTrue(composer.waitForExistence(timeout: 15))
-    XCTAssertFalse(app.keyboards.firstMatch.exists)
+    let body = composer.textViews
+      .matching(NSPredicate(format: "label BEGINSWITH %@", "Message body")).firstMatch
+    XCTAssertTrue(body.waitForExistence(timeout: 15))
+    // The reply's body takes focus as it opens (#3748); its Hide Keyboard key, at the keyboard's
+    // bottom right, lowers the software keyboard so the reply docks as the frame draws it.
+    waitForFocus(body)
+    let keyboard = app.keyboards.firstMatch
+    if keyboard.waitForExistence(timeout: 5) {
+      keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.89)).tap()
+      XCTAssertTrue(keyboard.waitForNonExistence(timeout: 10))
+    }
     XCTAssertEqual(composer.frame.minX, 392, accuracy: 1)
     XCTAssertEqual(composer.frame.width, 442, accuracy: 1)
     XCTAssertEqual(composer.frame.height, 720, accuracy: 1)
     XCTAssertEqual(composer.frame.maxY, app.windows.firstMatch.frame.maxY, accuracy: 1)
     attachScreen("Portrait Docked Reply", of: app, to: self)
-    let body = composer.textViews
-      .matching(NSPredicate(format: "label BEGINSWITH %@", "Message body")).firstMatch
-    XCTAssertTrue(body.waitForExistence(timeout: 15))
     body.tap()
     // Few keys, each confirmed and pressed again only if it dropped: once the reply holds text,
     // XCUITest on iPad often waits a minute per key for the app to idle, and a key can drop.
@@ -4289,8 +4296,8 @@ final class InboxTests: XCTestCase {
     app.typeKey(".", modifierFlags: .command)
     XCTAssertTrue(query.waitForNonExistence(timeout: 10))
 
-    // Reply from the palette opens a Draft with nothing focused. Typing extends its subject, Tab
-    // moves on to the recipients, and the body takes typing once touched.
+    // Reply from the palette opens a Draft with its body focused (#3748). Typing in Subject extends
+    // it, Tab moves on to the recipients, and the body takes typing once touched.
     openPalette(app, header: app.staticTexts["Outlook update 003"].firstMatch)
     waitForFocus(query)
     submit("Reply", into: query, in: app)
@@ -6563,6 +6570,84 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(delete.waitForExistence(timeout: 10))
     delete.tap()
     XCTAssertTrue(composer.waitForNonExistence(timeout: 10))
+  }
+
+  // #3748: an opened Draft takes keyboard focus in its body, which comes first on iPhone and iPad,
+  // so New Message, a reply and a reopened saved reply are typed at once, with no tap.
+  func testComposerOpeningFocus() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    let row = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
+    XCTAssertTrue(row.waitForExistence(timeout: 30))
+    let phone = UIDevice.current.userInterfaceIdiom == .phone
+    if !phone {
+      // The iPad Compose Editing frames are Landscape.
+      XCUIDevice.shared.orientation = .landscapeLeft
+      waitUntil { app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height }
+    }
+    // The app's own screenshot draws a Landscape iPad sideways.
+    let screen: any XCUIScreenshotProviding = phone ? app : XCUIScreen.main
+    let composer = app.otherElements["composer-overlay"]
+    // iPhone's sheet does not list the body under the overlay.
+    let body = app.textViews
+      .matching(NSPredicate(format: "label BEGINSWITH %@", "Message body")).firstMatch
+    let keyboard = app.keyboards.firstMatch
+    app.buttons["New Message"].tap()
+    XCTAssertTrue(body.waitForExistence(timeout: 15))
+    waitForFocus(body)
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+    attachScreen("New Message with its body focused", of: screen, to: self)
+    // The empty Draft closes without asking.
+    app.buttons["Close"].tap()
+    XCTAssertTrue(composer.waitForNonExistence(timeout: 10))
+    row.tap()
+    // iPhone drops a Reply tap that lands while the reader is still being pushed.
+    XCTAssertTrue(webText("seed order", in: app).waitForExistence(timeout: 15))
+    app.buttons["Reply"].tap()
+    if phone {
+      let sheet = app.scrollViews.containing(.button, identifier: "Reply All").firstMatch
+      XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+      sheet.buttons["Reply"].tap()
+    }
+    XCTAssertTrue(body.waitForExistence(timeout: 15))
+    waitForFocus(body)
+    attachScreen("Reply with its body focused", of: screen, to: self)
+    // Hardware keys type into the reply; a key the field drops while it re-renders is pressed once
+    // more (#1510). Digits, since the body capitalizes its first letter.
+    for typed in ["1", "12"] {
+      let shown = NSPredicate(format: "value == %@", typed)
+      for _ in 0..<2 where body.value as? String != typed {
+        press(String(typed.last!), in: app)
+        _ = XCTWaiter.wait(
+          for: [XCTNSPredicateExpectation(predicate: shown, object: body)], timeout: 5)
+      }
+      XCTAssertEqual(body.value as? String, typed)
+    }
+    app.buttons["Close"].tap()
+    let save = app.buttons["Save Draft"]
+    XCTAssertTrue(save.waitForExistence(timeout: 10))
+    save.tap()
+    XCTAssertTrue(composer.waitForNonExistence(timeout: 15))
+    // On iPhone the closed reply leaves the reader; the saved Draft is listed in the Inbox.
+    let back = app.buttons.matching(
+      NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Back", "Back,")
+    ).firstMatch
+    let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft.")).firstMatch
+    if phone, !draft.waitForExistence(timeout: 5), back.exists { back.tap() }
+    XCTAssertTrue(draft.waitForExistence(timeout: 20))
+    draft.tap()
+    XCTAssertTrue(body.waitForExistence(timeout: 15))
+    XCTAssertEqual(body.value as? String, "12")
+    waitForFocus(body)
+    app.buttons["Close"].tap()
+    XCTAssertTrue(composer.waitForNonExistence(timeout: 10))
+    if !phone { XCUIDevice.shared.orientation = .portrait }
   }
 
   // #2885: the expanded iPad composer keeps its body and fields laid out while the software
