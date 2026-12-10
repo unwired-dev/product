@@ -153,6 +153,7 @@ export function ConnectionColors({
             mark={<Dot color={mailbox.color} />}
             title={provider}
             subtitle={mailbox.address}
+            subtitleTone="detail"
             accessibilityLabel={t('connectionColors.row', {
               provider,
               address: mailbox.address,

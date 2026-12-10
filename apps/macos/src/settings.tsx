@@ -142,11 +142,11 @@ const styles = StyleSheet.create({
   },
   itemText: { flex: 1 },
   detail: { flex: 1 },
-  // A page's toast, centred 16pt above the bottom of the detail pane beside the sidebar.
+  // A page's toast, centred on the page's column 16pt above the bottom of the window.
   toast: {
     position: 'absolute',
-    left: 216 + spacing.s,
-    right: 0,
+    left: 216 + spacing.s + spacing.xl,
+    right: spacing.xxl,
     bottom: spacing.l,
     alignItems: 'center',
   },
@@ -885,8 +885,9 @@ export function SettingsRow({
   readonly titleTone?: 'accent' | 'destructive';
   readonly disabled?: boolean;
   readonly subtitle?: string | undefined;
-  // A subtitle reporting a problem takes the warning color.
-  readonly subtitleTone?: 'warning' | undefined;
+  // A subtitle reporting a problem takes the warning color; a detail, such as an address, the
+  // grouped row's detail ink.
+  readonly subtitleTone?: 'warning' | 'detail' | undefined;
   // At most this many subtitle lines, such as a long list in a sheet sized to its content.
   readonly subtitleLines?: number;
   // Without a hairline above, such as between the choices of one question.
@@ -942,10 +943,11 @@ export function SettingsRow({
             style={[
               textStyles.subheadline,
               {
-                color:
-                  subtitleTone === 'warning'
-                    ? colors.statusWarning
-                    : colors.textSecondary,
+                color: {
+                  warning: colors.statusWarning,
+                  detail: colors.textDetail,
+                  default: colors.textSecondary,
+                }[subtitleTone ?? 'default'],
               },
             ]}
             numberOfLines={subtitleLines}>
