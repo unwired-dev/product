@@ -1512,14 +1512,22 @@ function EvaluationEditor({
   // not added, as the current composer does. The page removes their uses in the body and
   // Attachments, each as an edit, before Send's freeze; quoted images, which the page does not
   // hold, are removed here. Files that changed while the question was open leave the Draft open to
-  // ask again.
+  // ask again. Only when nothing else keeps the Draft from sending, so another refusal is told
+  // first; a press that arrives before a newly added file disables Send waits.
   const askingLeftOut = useRef(false);
   const sendAsking = async (delay?: number) => {
     if (askingLeftOut.current || busy.current) {
       return;
     }
     const latest = authored.current;
-    const question = leftOutQuestion(t, latest, store.getImports());
+    const running = store.getImports();
+    if (addingAsset(latest, running) !== undefined) {
+      return;
+    }
+    const question =
+      outbox.refusal(finishedEntries(latest)) === 'assets'
+        ? leftOutQuestion(t, latest, running)
+        : undefined;
     if (question === undefined) {
       await send(delay);
       return;
@@ -1661,11 +1669,8 @@ function EvaluationEditor({
         style={s.fill}
         paused={closing === 'saving'}
         onSend={() => {
-          // As a tap on Send, which is unavailable while a file is still being added or Close asks.
-          if (
-            asking.current === undefined &&
-            addingAsset(authored.current, store.getImports()) === undefined
-          ) {
+          // As a tap on Send, which is unavailable while Close asks.
+          if (asking.current === undefined) {
             void sendAsking();
           }
         }}>

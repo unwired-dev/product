@@ -157,7 +157,7 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
 
   it('waits for a file being added, then asks to send without files that were not added', async () => {
     expect.hasAssertions();
-    const sender = await device();
+    const sender = await device({ to: [] });
     const alert = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
     try {
       await open(sender);
@@ -217,9 +217,23 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
         'tour.mov, Not added: too large for Drafts on this device',
       );
 
+      // Without a recipient the Outbox's refusal comes first, with no question and no removal.
+      await commandReturn();
+      await screen.findByText('Add a recipient before sending.');
+      await act(async () => {
+        await fireEvent.changeText(
+          screen.getByLabelText('To'),
+          'sam@example.invalid',
+        );
+        await fireEvent(screen.getByLabelText('To'), 'submitEditing');
+      });
+
       // Once only files that were not added are left, Send, Send Now and Command-Return ask
       // first, once however often they are chosen; Keep Editing changes nothing.
-      expect(sendMenuItem('Send Now')).toMatchObject({ disabled: false });
+      expect({
+        asked: alert.mock.calls.length,
+        sendNow: sendMenuItem('Send Now'),
+      }).toMatchObject({ asked: 0, sendNow: { disabled: false } });
       await press('Send', false);
       await sendMenuItem('Send Now').choose();
       await commandReturn(false);
@@ -245,8 +259,7 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
       }).toStrictEqual({ queued: [], open: true });
 
       // Send Without Them removes both in the page. A file the page first reports in that
-      // version, after the answer, leaves the Draft open; the next Send sends what it reports,
-      // after the Undo Send Window.
+      // version, after the answer, leaves the Draft open.
       sender.storage.addFile('file:///plan.pdf', 'plan');
       const plan = await attach({
         uri: 'file:///plan.pdf',
@@ -255,9 +268,6 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
       });
       await press('Send', false);
       await answer(0);
-      const removals = injectedScripts.filter((script) =>
-        script.includes('"type":"remove"'),
-      );
       await page.report({
         document: [paragraph('Keys')],
         attachments: [lease, plan],
@@ -267,7 +277,27 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
         queued: sender.drafts.getOutbox(),
         open: screen.queryByTestId('message-webview') !== null,
       };
-      await press('Send', false);
+
+      // Send Now's Send Without It sends the files the question named at once, without the Undo
+      // Send Window.
+      const map = await attach({
+        name: 'map.mov',
+        type: 'video/quicktime',
+        oversized: 'true',
+      });
+      await page.report({
+        document: [paragraph('Keys')],
+        attachments: [lease, plan, map],
+      });
+      await screen.findByLabelText(
+        'map.mov, Not added: too large for Drafts on this device',
+      );
+      await sendMenuItem('Send Now').choose();
+      await answer(0);
+      await page.report({
+        document: [paragraph('Keys')],
+        attachments: [lease, plan],
+      });
       await acknowledge();
       await waitFor(() => {
         expect(screen.queryByTestId('message-webview')).toBeNull();
@@ -275,8 +305,10 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
       const [queued] = sender.drafts.getOutbox();
       expect({
         stayed,
-        removals,
-        asked: alert.mock.calls.length,
+        removals: injectedScripts.filter((script) =>
+          script.includes('"type":"remove"'),
+        ),
+        asked: alert.mock.calls.map(([title]) => title),
         id: queued?.id,
         state: queued?.state,
         attachments: queued?.draft.attachments?.map(({ id }) => id),
@@ -285,10 +317,15 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
         removals: [
           commandScript({ type: 'remove', id: tour.id }),
           commandScript({ type: 'remove', id: keys.id }),
+          commandScript({ type: 'remove', id: map.id }),
         ],
-        asked: 2,
+        asked: [
+          'Send without 2 attachments?',
+          'Send without 2 attachments?',
+          'Send without 1 attachment?',
+        ],
         id: sender.id,
-        state: 'waiting',
+        state: 'queued',
         attachments: [lease.id, plan.id],
       });
     } finally {
