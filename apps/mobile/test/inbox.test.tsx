@@ -4841,6 +4841,12 @@ describe('pinning', () => {
         await fireEvent.press(pane.getByRole('button', { name: 'Unpin' }));
       });
       expect(pane.queryByRole('button', { name: 'Pin' })).toBeNull();
+      // Command-A with every message selected leaves the selection, and the pending Unpin, as they are.
+      await act(async () => {
+        await screen
+          .getByTestId('inbox-keys', { includeHiddenElements: true })
+          .props.onSelectionKey({ nativeEvent: { key: 'selectAll' } });
+      });
       await act(async () => {
         release(undefined);
         await until;
