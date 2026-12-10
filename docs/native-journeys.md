@@ -1452,7 +1452,11 @@ mailbox, adds Microsoft 365 from Email Accounts and opens Settings › Accounts,
 before Microsoft; iPad shows Settings in landscape, as its P1 frame does. Edit shows each row's
 reorder handle, and dragging Microsoft's handle above Gmail's moves it first. After Done, Use
 Standard Order returns Gmail to the top. The captures "I1 Connections" and "I3 Editing" (iPad:
-"P1 Connections" and "P3 Editing order") are named with the appearance.
+"P1 Connections" and "P3 Editing order") are named with the appearance. The accessibility audit
+accepts its Dynamic Type finding only for Use Standard Order, a SwiftUI button the audit cannot
+measure: the journey relaunches at the largest text size, scrolls to the button, checks that it is
+hittable and more than 1.5 times its default height, and captures "Accounts at the largest text
+size".
 
 ## iPhone and iPad New Label journey
 

@@ -5474,7 +5474,7 @@ final class InboxTests: XCTestCase {
     for _ in 0..<10 where !(standard.exists && standard.isHittable) { app.swipeUp() }
     XCTAssertTrue(standard.isHittable)
     XCTAssertGreaterThan(standard.frame.height, height * 1.5)
-    attachScreen("Accounts at the largest text size", of: app, to: self)
+    attachScreen("Accounts at the largest text size", of: screen, to: self)
   }
 
   // #2898: on iPhone a Gmail reader's Reply, Labels, New Label and Move sheets each stay in place
