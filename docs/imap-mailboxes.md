@@ -214,9 +214,11 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   or listed before Threads were kept,
   stays a Thread of its own until it is listed again. A Thread never spans
   connections, and a subject never groups messages. Only the
-  [Thread rows](gmail-inbox.md#gmail-mailboxes) and the Mac reader
-  ([#3768](https://github.com/unwired-dev/product/issues/3768)) use it; Pins stay on their
-  message, and the iPhone and iPad reader still opens one message. `savedThread` lists an
+  [Thread rows](gmail-inbox.md#gmail-mailboxes), the Mac reader
+  ([#3768](https://github.com/unwired-dev/product/issues/3768)) and the iPhone and iPad
+  [Thread view](catch-up.md#thread-view) ([#3785](https://github.com/unwired-dev/product/issues/3785))
+  use it; Pins stay on their message, and the iPhone and iPad reader the Inbox list opens
+  still shows one message. `savedThread` lists an
   opened message's Thread from the mail saved in every folder but Drafts, without asking the
   server: outside Spam and Trash it leaves out their messages; opened from Spam or Trash it
   lists only that folder's.
@@ -629,11 +631,12 @@ reader offers each one that applies:
   Address, Open Link and Copy Link, the received-attachment actions, Remote Message
   Content, on-device summaries and translation.
 - **Not offered, deliberately:** **Labels** and label checkboxes, because IMAP organizes
-  mail in folders, which Move to covers; on iPhone and iPad the **Thread** view, because
-  IMAP has no conversation identifier like Gmail's thread ID and that reader does not open
-  the [Threads](#synchronization) its Message-IDs name yet (the Mac reader does, from the
-  saved mail, as [the Mac client](macos-client.md) describes); and Gmail's view-based Move to,
-  which removes only the shown label, because an IMAP message is in exactly one folder.
+  mail in folders, which Move to covers; and Gmail's view-based Move to, which removes only
+  the shown label, because an IMAP message is in exactly one folder. The
+  [Threads](#synchronization) its Message-IDs name open from the saved mail in the Mac
+  reader, as [the Mac client](macos-client.md) describes, and in the iPhone and iPad
+  [Thread view](catch-up.md#thread-view); the iPhone and iPad reader the Inbox list opens
+  shows one message.
 - **Offered with sending:** Reply, Reply All and Forward, from a connection with
   verified SMTP, as [Reading](#reading) describes.
 

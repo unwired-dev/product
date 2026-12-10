@@ -11,6 +11,22 @@ The [mobile bootstrap](../expo-client.md) now uses Expo 57.0.25, React Native
 are available on the development host. The maintainer's earlier native-validation
 deferral still applies to unavailable release checks. Mac host evidence follows.
 
+## iPad Command Palette query hit area, 2026-12-10
+
+[#3700](https://github.com/unwired-dev/product/issues/3700) gives the iPad palette's **Type a
+command** field a 44pt touch target. It ran the
+[iPhone and iPad keyboard journey](../native-journeys.md#iphone-and-ipad-keyboard-and-accessibility-journey)
+on `registration-performance` Release Simulator builds of `1d00832f4` and of the fix, on iPad Pro
+11-inch (M5), iOS 27, in Dark, at host load 4–30.
+
+- Before the fix the field measured 17.5 × 22.5pt and the Command Palette audit failed with
+  "Hit area is too small". In portrait the popover's field takes the width of the narrow
+  Commands input, so the query had 17.5pt between the ⌘ symbol and esc.
+- With the fix it measures 53.5 × 44pt and the audit passes. Captures of the field before and
+  after are identical apart from the caret.
+- The whole journey then passed every audit through the Link Editor and stopped later, at the
+  link editor's Undo ([#3699](https://github.com/unwired-dev/product/issues/3699)).
+
 ## iPhone and iPad hardware Escape in the Command Palette, 2026-12-08
 
 [#3726](https://github.com/unwired-dev/product/issues/3726), a slice of

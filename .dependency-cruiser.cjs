@@ -16,7 +16,7 @@ const R = PACKAGES_ROOT;
 /**
  * Every path an `exports` value names, however its conditions nest.
  *
- * @param {unknown} value A package.json `exports` value or condition.
+ * @param {unknown} value - A package.json `exports` value or condition.
  * @returns {string[]} The paths it names.
  */
 const targets = (value) =>
@@ -24,7 +24,7 @@ const targets = (value) =>
     ? [value]
     : Object.values(value ?? {}).flatMap(targets);
 /**
- * @param {string} text Text to match literally.
+ * @param {string} text - Text to match literally.
  * @returns {string} The text as a regex that matches it literally.
  */
 const literal = (text) =>

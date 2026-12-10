@@ -7,6 +7,7 @@ import {
   favoriteRow,
   folderListing,
   gmailMailbox,
+  folderUnlisted,
   inboxUnlisted,
   listedFolder,
   notIncludedDetail,
@@ -19,7 +20,9 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useEffectEvent,
   useReducer,
+  useState,
   useSyncExternalStore,
 } from 'react';
 
@@ -30,6 +33,79 @@ import { useLocalization } from './localization.ts';
 import { PinsContext } from './pins.tsx';
 
 const noSubscription = () => () => undefined;
+
+// A Gmail view whose downloaded history a list reveals below its saved messages.
+type HistoryView = Readonly<{
+  mailbox: InboxMailbox | undefined;
+  label: string;
+}>;
+
+// Reveals `count` more of each view's downloaded history, a page by default; settles once shown.
+const revealHistory = (views: readonly HistoryView[], count?: number) =>
+  Promise.all(
+    views.flatMap(({ mailbox, label }) => {
+      const store = gmailMailbox(mailbox)?.inbox;
+      return store === undefined ? [] : [store.showOlder(label, count)];
+    }),
+  );
+
+// A searched view, whether it has listed and how much history its mailbox has stored.
+const historyState = ({ mailbox, label }: HistoryView) =>
+  mailbox === undefined
+    ? label
+    : [
+        mailbox.id,
+        label,
+        folderUnlisted(mailbox, label),
+        JSON.stringify(gmailMailbox(mailbox)?.state.history),
+      ].join('\t');
+
+/**
+ * Whether saved search has answered `query`: its saved bodies, as
+ * `bodiesSearched` says, and the downloaded history of the views searched.
+ * While a query is typed, each view reveals all of that history, as scrolling
+ * to its end would, so saved results cover it without asking the mail server.
+ *
+ * @param {string} query - The query typed, if any.
+ * @param {HistoryView[]} views - The Gmail views searched.
+ * @param {boolean} bodiesSearched - Whether the saved bodies have answered.
+ * @returns {boolean} False until the bodies have answered and the views' stored
+ *   history is shown.
+ */
+export function useSearchedHistory(
+  query: string,
+  views: readonly HistoryView[],
+  bodiesSearched: boolean,
+) {
+  // Asks again as a searched view first lists or its mailbox stores more history, since only
+  // listed views reveal and only what is stored by then.
+  const key =
+    query === ''
+      ? undefined
+      : [query, ...views.map((view) => historyState(view))].join('\n');
+  const [read, setRead] = useState<string>();
+  const reveal = useEffectEvent(() => revealHistory(views, Infinity));
+  useEffect(() => {
+    if (key === undefined) {
+      return undefined;
+    }
+    let current = true;
+    void (async () => {
+      try {
+        await reveal();
+      } catch {
+        // A history that cannot be read leaves the listed mail searched.
+      }
+      if (current) {
+        setRead(key);
+      }
+    })();
+    return () => {
+      current = false;
+    };
+  }, [key]);
+  return bodiesSearched && (key === undefined || read === key);
+}
 
 // A mailbox shown on its own lists the IMAP folder or Gmail view its window chose; the Inbox is
 // listed otherwise. A choice the mailbox no longer offers is dropped from the window's view.
@@ -65,18 +141,17 @@ function useMailboxFolder<E>(
   );
   // Reaching the end reveals older Gmail mail its devices downloaded, in the chosen view or in
   // each shown mailbox's Inbox.
+  const history =
+    folder === inboxFolder
+      ? shown.map((mailbox) => ({ mailbox, label: inboxFolder }))
+      : [{ mailbox: chosen, label: folder }];
   const showOlder = () => {
-    if (folder !== inboxFolder) {
-      gmailMailbox(chosen)?.inbox.showOlder(folder);
-      return;
-    }
-    for (const mailbox of shown) {
-      gmailMailbox(mailbox)?.inbox.showOlder(inboxFolder);
-    }
+    void revealHistory(history);
   };
   if (listing === undefined || entries === undefined) {
     return {
       folder,
+      history,
       showOlder,
       title: folder === inboxFolder ? undefined : folder,
       listed: inbox,
@@ -90,6 +165,7 @@ function useMailboxFolder<E>(
   const { title, unlisted, failure, limited, downloading } = listing;
   return {
     folder,
+    history,
     showOlder,
     title,
     listed: entries,
@@ -164,6 +240,7 @@ export function useListedMailbox<E>(
       unlisted: pins?.unlisted ?? true,
       failure: pins?.failed === true ? t('pins.listFailed') : undefined,
       // Pins lists every saved message of its Threads at once.
+      history: [],
       showOlder: () => undefined,
       missing: [],
       folderOf,
@@ -176,6 +253,10 @@ export function useListedMailbox<E>(
       folderOf: (_mailbox: string, _id: string) => chosen.folder,
     };
   }
+  // Reaching the end reveals each Gmail mailbox's older downloaded mail with the role.
+  const history = shown.flatMap((mailbox) =>
+    (unifiedFolders(mailbox, role) ?? []).map((label) => ({ mailbox, label })),
+  );
   return {
     ...chosen,
     title: unifiedRow(t, role).title,
@@ -183,13 +264,9 @@ export function useListedMailbox<E>(
     unlisted: unified.unlisted,
     failure:
       unified.failed.length === 0 ? undefined : t('imap.foldersUnavailable'),
-    // Reaching the end reveals each Gmail mailbox's older downloaded mail with the role.
+    history,
     showOlder: () => {
-      for (const mailbox of shown) {
-        for (const view of unifiedFolders(mailbox, role) ?? []) {
-          gmailMailbox(mailbox)?.inbox.showOlder(view);
-        }
-      }
+      void revealHistory(history);
     },
     // Mailboxes left out of the role, which the list names with the reason.
     missing: unified.missing.map((mailbox) => ({

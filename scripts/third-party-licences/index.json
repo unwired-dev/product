@@ -628,29 +628,29 @@
   {
     "ecosystem": "pod",
     "name": "ReactCodegen",
-    "version": "0.83.0",
+    "version": "0.83.1",
     "file": "spdx/Unlicense.txt",
     "url": "https://raw.githubusercontent.com/spdx/license-list-data/d46e94e2c78ceede1cfc63cfa0396472d2798d4c/text/Unlicense.txt",
     "sha256": "0bdebfeda07d45dada625ae1317c6f833186e798b171d0db640bcf32e92a8240",
     "role": "root",
     "basis": "Exact RN ReactCodegen.podspec.template declares Unlicense",
-    "declarationFile": "rn-0.83.0/scripts/codegen/templates/ReactCodegen.podspec.template"
+    "declarationFile": "rn-0.83.1/scripts/codegen/templates/ReactCodegen.podspec.template"
   },
   {
     "ecosystem": "pod",
     "name": "ReactAppDependencyProvider",
-    "version": "0.83.0",
-    "file": "rn-0.83.0/LICENSE",
-    "url": "https://raw.githubusercontent.com/microsoft/react-native-macos/19f618c032c9f07967281ed5c462dc3259e8e7e1/LICENSE",
+    "version": "0.83.1",
+    "file": "rn-0.83.1/LICENSE",
+    "url": "https://raw.githubusercontent.com/microsoft/react-native-macos/104af69006ac1ea8b2c9ed95fd637d4aa49c96dc/LICENSE",
     "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93",
     "role": "root"
   },
   {
     "ecosystem": "pod",
     "name": "ReactCodegen",
-    "version": "0.83.0",
-    "file": "rn-0.83.0/LICENSE",
-    "url": "https://raw.githubusercontent.com/microsoft/react-native-macos/19f618c032c9f07967281ed5c462dc3259e8e7e1/LICENSE",
+    "version": "0.83.1",
+    "file": "rn-0.83.1/LICENSE",
+    "url": "https://raw.githubusercontent.com/microsoft/react-native-macos/104af69006ac1ea8b2c9ed95fd637d4aa49c96dc/LICENSE",
     "sha256": "da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93",
     "role": "vendor"
   },

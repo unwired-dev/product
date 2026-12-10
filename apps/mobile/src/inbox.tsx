@@ -1155,6 +1155,7 @@ export function Inbox({
     downloading,
     missing,
     folderOf: listedFolder,
+    history,
     showOlder,
   } = useListedMailbox(searchedMailboxes, inboxListed, { view, onView });
   useRestoredSelection(onRestoredSelection, {
@@ -1170,6 +1171,7 @@ export function Inbox({
     mailboxes: unhidden,
     shown: searchedMailboxes,
     listed,
+    history,
     profile,
     scoped,
     several,

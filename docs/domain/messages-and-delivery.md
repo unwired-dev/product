@@ -59,7 +59,7 @@ A command picker opened by typing `/` in the authored body. It filters semantic 
 _Avoid_: Automatic generation, body autocomplete, stored slash command
 
 **Mail Template**:
-A reusable name, subject, and versioned **Semantic Message Document** synchronized end-to-end within one **Mail Profile**. Applying a Mail Template creates a new **Draft** or inserts its semantic body into an existing Draft without flattening formatting or silently replacing authored content.
+A reusable name, subject, versioned **Semantic Message Document** and proposed recipients, synchronized end-to-end within one **Mail Profile**. Applying a Mail Template creates a new **Draft** or inserts its semantic body into an existing Draft without flattening formatting or silently replacing authored content.
 _Avoid_: Canned recipient, auto-send rule, global template, Named Template, message template
 
 **Outgoing Delivery Attempt**:

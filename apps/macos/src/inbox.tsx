@@ -82,7 +82,7 @@ import {
 import { styles } from './inbox-styles.ts';
 import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
-import { useListedMailbox } from './mailbox-folders.tsx';
+import { useListedMailbox, useSearchedHistory } from './mailbox-folders.tsx';
 import { useAllMailboxes } from './mailbox-list.ts';
 import {
   MailboxScope,
@@ -1128,6 +1128,7 @@ export function Inbox({
     failure,
     missing,
     folderOf,
+    history,
     showOlder,
   } = useListedMailbox(shown, inboxListed, { view, onView });
   // A mailbox the Profile no longer connects, or that awaits authorization and so opens no Inbox,
@@ -1156,6 +1157,8 @@ export function Inbox({
   };
   // Searches only the mail saved on this device, so it works offline and asks Gmail nothing.
   const { results, bodiesSearched } = useSavedResults(listed, searched);
+  // Saved search covers the shown views' downloaded history too.
+  const savedAnswered = useSearchedHistory(searched, history, bodiesSearched);
   // Asked again when a result is opened or the reader closes, since opening saves the body.
   const saved = useSavedBodies(
     results,
@@ -1839,8 +1842,8 @@ export function Inbox({
                 })}
                 empty={emptyDetail(t, view, emptyScope)}
                 ready={ready}
-                // No Results waits for the saved bodies' answer too.
-                unlisted={unlisted || !bodiesSearched}
+                // No Results waits for the saved bodies' and downloaded history's answers too.
+                unlisted={unlisted || !savedAnswered}
                 scope={emptyScope}
                 syncing={syncing}
                 query={searched}
