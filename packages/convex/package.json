@@ -21,9 +21,9 @@
     "@edge-runtime/vm": "^5.0.0",
     "@rajzik/tsconfig": "catalog:",
     "@types/node": "catalog:",
-    "convex-test": "^0.0.73",
+    "convex-test": "^0.0.76",
     "typescript": "catalog:",
-    "vite": "^8.3.8",
+    "vite": "^8.4.2",
     "vitest": "catalog:"
   }
 }

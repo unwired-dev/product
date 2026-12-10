@@ -55,8 +55,8 @@ Select an explicit Mock Mail Session to run the synthetic Inbox journeys.
   accessible names, selection state and keyboard focus.
 - Follow the [Effect conventions](agents/effect.md) with the catalog-pinned version.
   React owns presentation state. Opening an unread message marks it read, as Mark as Read does.
-- TypeScript, the Effect patcher, Oxlint and Oxfmt versions belong to the shared catalog.
-  Install runs `effect-tsgo patch --oxlint` once at the workspace root. Every
+- TypeScript, the Effect patcher, Oxlint, tsrs and Oxfmt versions belong to the shared catalog.
+  Install runs `effect-tsgo patch --oxlint --tsrs` once at the workspace root. Every
   TypeScript config includes the `@effect/language-service` plugin configuration;
   its diagnostics run once through Oxlint. The shared
   [Effect lint policy](agents/effect.md#enforcement) applies to every configuration.
@@ -146,8 +146,10 @@ lookup, which already falls back to the system font at the stored size, weight
 and italic when a family is not installed. Like the Mac renderer since React
 Native macOS 0.83.0, it needs no patch for this.
 
-Keep the Effect patcher, Oxlint and `oxlint-tsgolint` on the compatible catalog
-versions and update them together. TypeScript 7 is intentionally
+Keep the Effect patcher, Oxlint and `tsrs` on the compatible catalog versions and
+update them together: Oxlint runs its type-aware rules on `tsrs-lint`, the Rust port
+of tsgolint that `tsrs` ships, and `@effect/tsgo` lists the tsrs and Oxlint versions
+its patch supports. TypeScript 7 is intentionally
 excluded from `expo install --check` because Expo recommends TypeScript 6 while
 the selected Effect tooling patches TypeScript 7. Jest follows the major
 `jest-expo` builds on (30 for SDK 58), and Testing Library's `test-renderer`

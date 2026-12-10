@@ -426,9 +426,9 @@ export type ImapSearchPage =
  * @example
  *   imapFolderName(undefined, 'Archive'); // 'Archive'
  *
- * @param {ImapInboxState | undefined} state The subscribed Inbox state, or no
+ * @param {ImapInboxState | undefined} state - The subscribed Inbox state, or no
  *   IMAP connection.
- * @param {string} requested The folder this window chose.
+ * @param {string} requested - The folder this window chose.
  * @returns {string} The admitted folder name, or Inbox when the listing rejects
  *   it.
  */
@@ -449,7 +449,7 @@ export const imapFolderName = (
  * @example
  *   imapFolderFailed({ kind: 'ready', messages: [], status: 'retry' }); // true
  *
- * @param {ImapFolderView | undefined} view The subscribed view of the chosen
+ * @param {ImapFolderView | undefined} view - The subscribed view of the chosen
  *   folder.
  * @returns {boolean} Whether the folder needs a synchronization failure notice.
  */
