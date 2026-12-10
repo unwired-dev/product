@@ -42,21 +42,25 @@ const announced = new WeakSet();
 // does when iPad moves its bar between the list and the window.
 const pressed = new WeakSet<object>();
 
-// The Undos the open toasts offer, by outcome, and the order each outcome was first offered in: a
+// The Undos the open toasts offer, by outcome, and the order each outcome first appeared in: a
 // hardware keyboard's Command-Z runs the newest (#3852). An outcome keeps its order when its toast
-// remounts, so showing it again does not make it the newest.
+// remounts, or shows once a selection's toast no longer reports it, so neither makes it the newest.
 const offeredUndos = new Map<object, () => void>();
 const offerOrder = new WeakMap<object, number>();
 let offers = 0;
+
+function noticed(outcome: object) {
+  if (!offerOrder.has(outcome)) {
+    offerOrder.set(outcome, (offers += 1));
+  }
+}
 
 function useOfferedUndo(outcome: object | undefined, undo: () => void) {
   useEffect(() => {
     if (outcome === undefined) {
       return undefined;
     }
-    if (!offerOrder.has(outcome)) {
-      offerOrder.set(outcome, (offers += 1));
-    }
+    noticed(outcome);
     offeredUndos.set(outcome, undo);
     return () => {
       offeredUndos.delete(outcome);
@@ -192,6 +196,14 @@ function useUndoable() {
 export function OrganizeToast() {
   const { t } = useLocalization();
   const undoable = useUndoable();
+  const state = useInbox();
+  const notice =
+    state.kind === 'ready' && 'notice' in state ? state.notice : undefined;
+  useEffect(() => {
+    if (notice !== undefined) {
+      noticed(notice);
+    }
+  }, [notice]);
   // The words outlast the toast so it can fade out.
   const [said, setSaid] = useState(undoable);
   if (

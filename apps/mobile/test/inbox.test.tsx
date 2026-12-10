@@ -2232,6 +2232,7 @@ describe('connected Gmail Inbox', () => {
       imap.deliver('INBOX', { subject });
       return imap;
     });
+    servers[0]?.deliver('INBOX', { subject: 'Receipt from Lisbon' });
     const inboxes = servers.map((imap) => createImapInbox(imap.native));
     const mailboxes = listedTogether(
       inboxes.map((inbox, index) => singleMailbox(inbox, `mailbox-${index}`)),
@@ -2239,6 +2240,8 @@ describe('connected Gmail Inbox', () => {
     await render(
       <InboxProvider mailboxes={mailboxes}>
         <Inbox
+          bar
+          onCompose={() => undefined}
           onSelect={() => undefined}
           selected={undefined}
         />
@@ -2298,6 +2301,43 @@ describe('connected Gmail Inbox', () => {
           expect.stringMatching(/^move Archive \d+ INBOX$/u),
         ],
       ]);
+      // After a selection's archive across both mailboxes, a later archive in the first is newer
+      // than the second's part, which its own toast shows again.
+      const [chrome] = screen.container.queryAll(
+        ({ type }) => type === 'UnwiredNavigationChrome',
+      );
+      ok(chrome);
+      await fireEvent(chrome, 'menuSelect', { nativeEvent: { id: 'select' } });
+      for (const subject of subjects) {
+        await fireEvent.press(
+          screen.getByRole('button', { name: new RegExp(subject, 'u') }),
+        );
+      }
+      const [toolbar] = screen.container.queryAll(
+        ({ type }) => type === 'UnwiredSearchToolbar',
+      );
+      ok(toolbar);
+      await act(async () => {
+        await fireEvent(toolbar, 'selectionItem', {
+          nativeEvent: { id: 'archive' },
+        });
+      });
+      await waitFor(() => {
+        expect(screen.getByText('Archived 2 Messages')).toBeVisible();
+      });
+      await act(async () => {
+        await fireEvent(
+          screen.getByRole('button', { name: /Receipt from Lisbon/u }),
+          'accessibilityAction',
+          { nativeEvent: { actionName: 'archive' } },
+        );
+      });
+      await waitFor(() => {
+        expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(2);
+      });
+      await undoKey();
+      await screen.findByRole('button', { name: /Receipt from Lisbon/u });
+      expect(listedSubjects()).toStrictEqual([]);
     } finally {
       await cleanup();
       for (const inbox of inboxes) {
