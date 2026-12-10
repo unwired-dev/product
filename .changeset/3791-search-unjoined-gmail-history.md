@@ -4,4 +4,4 @@
 '@private-email/mail-core': patch
 ---
 
-Searching a Gmail view also finds the saved mail its list cannot show yet while the history download is paused or being replaced: mail returned to the view that is older than the history read so far, and pages a new pass already saved. The list leaves them out again once the query is cleared (#3791).
+Searching Gmail also matches saved mail a paused or replacement backfill has not yet joined to the list, while the list itself, in every window, stays contiguous with its downloaded mail (#3791).

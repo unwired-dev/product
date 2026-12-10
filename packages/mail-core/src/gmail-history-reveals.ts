@@ -31,6 +31,8 @@ interface Reveal {
   pass?: HistoryPass;
   // The segments a pass after an expired history ID saved, read only for search.
   replacement: { names: string[]; messages: GmailMessage[] };
+  // The rows last rendered only for search, which ordinary lists leave out.
+  searched: readonly string[];
 }
 
 // Mail is in chronological order down to the read segments' frontier; once every segment of a
@@ -186,6 +188,7 @@ export function createHistoryReveals<E>({
           return kept;
         })
       : [];
+    entry.searched = searched.map(({ id }) => id);
     const rows = [...older, ...searched];
     return rows.length === 0
       ? cached
@@ -273,16 +276,15 @@ export function createHistoryReveals<E>({
     if (entry === undefined) {
       return undefined;
     }
+    // A completed pass is the shown one, so its search cursor is dropped.
+    if (history.previous === undefined) {
+      entry.replacement = { names: [], messages: [] };
+    }
     const name = shownPass(history).segments[entry.names.length]?.name;
     if (name !== undefined) {
       return { name, replacement: false };
     }
-    // A completed pass is the shown one, so its search cursor is dropped.
-    if (history.previous === undefined) {
-      entry.replacement = { names: [], messages: [] };
-      return undefined;
-    }
-    if (!searches.has(label)) {
+    if (history.previous === undefined || !searches.has(label)) {
       return undefined;
     }
     if (!samePrefix(entry.replacement.names, history.current)) {
@@ -356,6 +358,9 @@ export function createHistoryReveals<E>({
       unpublished.clear();
     },
     withRevealed,
+    // The rows a view's last render showed only for search.
+    searchOnly: (label: string) =>
+      searches.has(label) ? (reveals.get(label)?.searched ?? []) : [],
     revealedAll,
     revealAll,
     // Starts a search of a view, which also shows the saved mail its list leaves out; the returned
@@ -403,6 +408,7 @@ export function createHistoryReveals<E>({
         target: 0,
         shown: [],
         replacement: { names: [], messages: [] },
+        searched: [],
       };
       // A pending scroll keeps its target, but search's unlimited request outgrows it.
       const visible =

@@ -24,6 +24,7 @@ import {
   AccessibilityInfo,
   DeviceEventEmitter,
   TurboModuleRegistry,
+  View,
 } from 'react-native';
 
 import type { Selection } from '../src/inbox.tsx';
@@ -580,21 +581,34 @@ describe('message list', () => {
       gmail.setLabel(restored, 'INBOX', true);
       gmail.failPage('300', { code: 'unavailable' });
       await inbox.load();
+      // Two windows on the same Inbox: one searches, the other keeps its list.
       await render(
         <InboxProvider mailboxes={singleMailbox(inbox, 'work-mailbox')}>
-          <Inbox
-            onSelect={() => undefined}
-            selected={undefined}
-          />
+          <View testID="searching-window">
+            <Inbox
+              onSelect={() => undefined}
+              selected={undefined}
+            />
+          </View>
+          <View testID="listing-window">
+            <Inbox
+              onSelect={() => undefined}
+              selected={undefined}
+            />
+          </View>
         </InboxProvider>,
       );
-      await screen.findByText('Message 399');
+      const searching = within(screen.getByTestId('searching-window'));
+      const listing = within(screen.getByTestId('listing-window'));
+      await listing.findByText('Message 399');
       // The synthetic mail servers ignore accents, so only saved mail can match.
-      const field = screen.getByLabelText('Search senders and subjects');
+      const field = searching.getByLabelText('Search senders and subjects');
       await fireEvent.changeText(field, 'cafe river');
       await expect(
-        screen.findByText('Café by the river'),
+        searching.findByText('Café by the river'),
       ).resolves.toBeVisible();
+      expect(listing.queryByText('Café by the river')).toBeNull();
+      expect(listing.getByText(/unread/u)).toHaveTextContent(/ 300 unread /u);
 
       await fireEvent.changeText(field, '');
       // The list keeps its downloaded mail contiguous above the paused download.

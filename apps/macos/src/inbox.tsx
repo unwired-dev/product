@@ -33,6 +33,7 @@ import {
   hasNoMail,
   listLoading,
   spansMailboxes,
+  withoutSearchOnly,
 } from '@private-email/mail-core/mailboxes';
 import { profileName } from '@private-email/mail-core/profile-windows';
 import {
@@ -1174,7 +1175,9 @@ export function Inbox({
       endSearchRef.current = endSearch;
     }
   });
-  const messages = results ?? listed;
+  // The list leaves out rows a mailbox lists only for a search, here or in another window.
+  const ordinary = withoutSearchOnly(listed, folderOf);
+  const messages = results ?? ordinary;
   const now = useNow();
   const dated = useMemo(
     () => messageDateSections(messages, now, settings),
@@ -1505,7 +1508,7 @@ export function Inbox({
   const signIn =
     chosenWaiting === undefined ? signInOf(shown, waiting) : undefined;
   const status = statusOf(t, shown, {
-    unread: listed.filter(({ message }) => message.unread).length,
+    unread: ordinary.filter(({ message }) => message.unread).length,
     searchOffline: searchOffline(online),
     waiting: chosenWaiting,
     downloading,
@@ -1848,7 +1851,7 @@ export function Inbox({
                 syncing={syncing}
                 query={searched}
                 search={online}
-                folder={{ limited, downloading, oldest: listed.at(-1), now }}
+                folder={{ limited, downloading, oldest: ordinary.at(-1), now }}
                 gmail={gmail}
               />
             ) : null

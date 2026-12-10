@@ -284,6 +284,8 @@ export type GmailView = Readonly<{
   status: 'syncing' | 'current' | 'failed';
   // Older messages may follow: the view has not revealed the whole of a completed history.
   limited?: true;
+  // Listed only for a search under way, so ordinary lists leave them out (#3791).
+  searchOnly?: readonly string[];
 }>;
 
 // Historical Metadata Backfill progress: All Mail messages stored on this device, and Gmail's
@@ -303,6 +305,8 @@ export type GmailInboxState =
       // Absent when no Gmail mailbox is connected on this device.
       readonly address?: string;
       readonly messages: readonly GmailMessage[];
+      // Inbox messages listed only for a search under way, so ordinary lists leave them out.
+      readonly searchOnly?: readonly string[];
       // Online search results the reader can open, kept in memory only until the Inbox closes.
       readonly found?: readonly GmailMessage[];
       readonly sync: Sync;
@@ -1755,6 +1759,11 @@ export function createInboxStore(
       publish(render());
     },
   });
+  // A view's rows listed only for a search under way.
+  const searchOnly = (label: string) => {
+    const ids = reveals.searchOnly(label);
+    return ids.length === 0 ? {} : { searchOnly: ids };
+  };
   // The requested and saved views with the requested changes applied, most recent first, each
   // message claimed for organizing; none when no view was opened.
   const renderedViews = (
@@ -1779,6 +1788,7 @@ export function createInboxStore(
           entry.label,
         ),
         status: viewStatus(entry),
+        ...searchOnly(entry.label),
         ...(reveals.revealedAll(entry, document?.history)
           ? {}
           : { limited: true as const }),
@@ -1838,6 +1848,7 @@ export function createInboxStore(
     return {
       kind: 'ready',
       messages,
+      ...searchOnly('INBOX'),
       ...(found.size === 0 ? {} : { found: results }),
       ...renderedViews(document, changes),
       ...shownHistory(document),
