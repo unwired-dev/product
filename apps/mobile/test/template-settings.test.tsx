@@ -331,7 +331,7 @@ describe('iPhone Settings › Templates (#3790)', () => {
     expect(save).not.toHaveBeenCalled();
   });
 
-  it('stores a newer change left during an earlier save after that save, keeping both in order', async () => {
+  it('reopens a template whose changes still save once that save ends, then stores a revert over them', async () => {
     expect.hasAssertions();
     const destination = await templatesDestination();
     await destination.store.save(defaultProfile, pilot);
@@ -352,23 +352,48 @@ describe('iPhone Settings › Templates (#3790)', () => {
     await destination.show();
     await screen.findByText('Edit “Pilot follow-up”');
     expect(subject()).toHaveDisplayValue('Renewal');
-    await fireEvent.changeText(subject(), 'Renewal terms');
-    await destination.leave();
+    expect(subject()).not.toBeEnabled();
     await act(async () => {
       held.resolve(undefined);
       await Promise.resolve();
     });
+    await waitFor(() => {
+      expect(subject()).toBeEnabled();
+    });
 
+    // Back to the version before: a change from the stored one, saved over it.
+    await fireEvent.changeText(subject(), 'Next steps');
+    await destination.leave();
     await waitFor(async () => {
       await expect(stored(destination.store)).resolves.toStrictEqual([
-        {
-          name: 'Pilot follow-up',
-          subject: 'Renewal terms',
-          body: 'Best,',
-        },
+        { name: 'Pilot follow-up', subject: 'Next steps', body: 'Best,' },
       ]);
     });
     expect(destination.alert).not.toHaveBeenCalled();
+  });
+
+  it('stores a change made after Save once New Template is cancelled', async () => {
+    expect.hasAssertions();
+    const destination = await templatesDestination();
+    await destination.store.save(defaultProfile, pilot);
+    await destination.show();
+    await screen.findByText('Edit “Pilot follow-up”');
+
+    await fireEvent.changeText(subject(), 'Renewal');
+    await press('New Template');
+    await answer(destination.alert, 'Save');
+    await waitFor(() => {
+      expect(shownAlert(destination.prompt).title).toBe('New Template');
+    });
+    await answer(destination.prompt, 'Cancel');
+    await fireEvent.changeText(subject(), 'Renewal terms');
+    await destination.leave();
+
+    await waitFor(async () => {
+      await expect(stored(destination.store)).resolves.toStrictEqual([
+        { name: 'Pilot follow-up', subject: 'Renewal terms', body: 'Best,' },
+      ]);
+    });
   });
 
   it('keeps each Profile apart and names a new empty template in the Profile', async () => {

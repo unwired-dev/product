@@ -182,9 +182,12 @@ const kept = new Map<
   }>
 >();
 const keyOf = ({ profile, id }: StoredMailTemplate) => `${profile}\n${id}`;
-// Saves in flight, by Profile and template, to the version each stored or undefined when refused:
-// a later save of the template waits for them and replaces that version.
-const inFlight = new Map<string, Promise<MailTemplate | undefined>>();
+// Saves in flight, by Profile and template, to whether each stored and the version a later save
+// replaces: the one it stored, or after a refusal the one it expected. A later save waits for them.
+const inFlight = new Map<
+  string,
+  Promise<Readonly<{ saved: boolean; version: MailTemplate | null }>>
+>();
 
 // Resolves whether the open editor may be left, asking about its changes first.
 type Leave = RefObject<(() => Promise<boolean>) | undefined>;
@@ -339,7 +342,9 @@ function TemplateEditor({
   );
   const [selection, setSelection] = useState<Selection>({ start: 0, end: 0 });
   const [placed, setPlaced] = useState<Selection>();
-  const [saving, setSaving] = useState(false);
+  // Reopened while its changes still save from an editor left meanwhile, the fields wait for it.
+  const waitFor = useRef(inFlight.get(keyOf(template)));
+  const [saving, setSaving] = useState(() => inFlight.has(keyOf(template)));
   const busy = saving || locked;
   // The latest body and selection, ahead of rendering; opening a menu takes the body's focus.
   const bodyNow = useRef(body);
@@ -410,29 +415,57 @@ function TemplateEditor({
     const entry = keep(next);
     const earlier = inFlight.get(key);
     const run = (async () => {
-      const stored = await earlier;
+      const before = await earlier;
+      const against = before === undefined ? expected : before.version;
       const saved = await store
-        .save(template.profile, next, stored ?? expected)
+        .save(template.profile, next, against)
         .catch(() => false);
       if (saved && kept.get(key) === entry) {
         kept.delete(key);
       }
-      return saved ? next : undefined;
+      return { saved, version: saved ? next : against };
     })();
     inFlight.set(key, run);
-    const stored = await run;
+    const { saved } = await run;
     if (inFlight.get(key) === run) {
       inFlight.delete(key);
     }
-    return stored !== undefined;
+    return saved;
   };
+  const onSavedNow = useRef(onSaved);
+  useEffect(() => {
+    const earlier = waitFor.current;
+    if (earlier === undefined) {
+      return;
+    }
+    void (async () => {
+      const { saved, version } = await earlier;
+      if (!mounted.current) {
+        return;
+      }
+      // Its stored changes are the version the next save replaces; refused, they stay changes.
+      if (saved && version !== null) {
+        setBase(version);
+        setExpected(version);
+        onSavedNow.current({ ...version, id: template.id });
+      }
+      setSaving(false);
+    })();
+  }, [template.id]);
+  // The changes as Save Template stores them.
+  const changes = () => ({
+    id: template.id,
+    name,
+    subject,
+    body: bodyNow.current,
+  });
   // fallow-ignore-next-line complexity -- The template settings suite covers a save and a refused save; the removed-Profile branch is the Mac pane's.
   const write = async () => {
     if (profileRemoved) {
       notSaved(t, t('templates.profileRemoved'));
       return false;
     }
-    const next = { id: template.id, name, subject, body: bodyNow.current };
+    const next = changes();
     const saved = await persist(next);
     if (!mounted.current) {
       // Settings closed while it saved; the changes wait for the template's next opening.
@@ -482,8 +515,8 @@ function TemplateEditor({
     })();
     return pending.current;
   };
-  // Don't Save discards the changes and Save stores them, so leaving stores nothing more.
-  const settled = useRef(false);
+  // The changes Don't Save discarded or Save stored: leaving with them stores nothing more.
+  const settled = useRef<MailTemplate>(undefined);
   // Resolves whether to leave for another template: at once without changes, after a save in
   // flight with its result, otherwise as the person answers.
   // fallow-ignore-next-line complexity -- The template settings suite covers leaving with and without changes.
@@ -531,8 +564,9 @@ function TemplateEditor({
     if (!mounted.current) {
       return false;
     }
+    const answered = changes();
     if (choice === 1) {
-      settled.current = true;
+      settled.current = answered;
       kept.delete(keyOf(template));
       onDiscard();
     }
@@ -540,7 +574,7 @@ function TemplateEditor({
       return choice === 1;
     }
     const saved = await save();
-    settled.current = saved;
+    settled.current = saved ? answered : undefined;
     return saved;
   };
   // Leaving Settings with changes stores them; a refused save says so. Another Product Account
@@ -548,19 +582,19 @@ function TemplateEditor({
   // fallow-ignore-next-line complexity -- The template settings suite covers leaving Settings with kept, stored and refused changes.
   const leaveSettings = () => {
     // Changes undone back to the stored version leave nothing kept.
-    if (!edited && !pending.current) {
+    if (!edited && !pending.current && !saving) {
       kept.delete(keyOf(template));
     }
+    const next = changes();
     if (
       !edited ||
-      settled.current ||
+      (settled.current !== undefined && sameContent(settled.current, next)) ||
       profileRemoved ||
       pending.current ||
       !signedIn()
     ) {
       return;
     }
-    const next = { id: template.id, name, subject, body: bodyNow.current };
     // After a refused save only Save Template replaces the stored version, so leaving keeps them.
     // Changes kept by a save still in flight are stored after it.
     if (kept.has(keyOf(template)) && !inFlight.has(keyOf(template))) {
@@ -580,6 +614,7 @@ function TemplateEditor({
   useLayoutEffect(() => {
     leaveNow.current = leaveSettings;
     leaveRef.current = leave;
+    onSavedNow.current = onSaved;
   });
   useLayoutEffect(
     () => () => {
