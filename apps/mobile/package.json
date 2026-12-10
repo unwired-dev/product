@@ -64,9 +64,9 @@
     "jest-expo": "catalog:mobile",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
-    "oxlint-tsgolint": "catalog:",
     "react-dom": "catalog:mobile",
     "test-renderer": "catalog:mobile",
+    "tsrs": "catalog:",
     "typescript": "catalog:"
   },
   "expo": {

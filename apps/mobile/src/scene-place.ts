@@ -28,16 +28,16 @@ const sceneToken = (profile: string) => `scene\n${profile}`;
  * message. A launch without a link reads it once and selects its message; the
  * shell waits while `reading`.
  *
- * @param {object} options When the launch restores.
- * @param {boolean} options.restoring Whether the launch has not yet restored.
- * @param {object} options.stillRestoring Whether it still restores now: a
+ * @param {object} options - When the launch restores.
+ * @param {boolean} options.restoring - Whether the launch has not yet restored.
+ * @param {object} options.stillRestoring - Whether it still restores now: a
  *   notification, Draft or link opened meanwhile ends it before the next
  *   render.
- * @param {boolean} options.linked Whether the route targets a Profile or
+ * @param {boolean} options.linked - Whether the route targets a Profile or
  *   message.
- * @param {boolean} options.drafting Whether the launch opens a Draft, which
+ * @param {boolean} options.drafting - Whether the launch opens a Draft, which
  *   keeps the saved view but not its message.
- * @param {Function} options.onRestored Ends restoring for this launch.
+ * @param {Function} options.onRestored - Ends restoring for this launch.
  * @returns {object} The restored place, and saving the current one.
  */
 export function useScenePlace({
@@ -129,16 +129,16 @@ export function useScenePlace({
  * restored message stays selected only if the list, read from this device,
  * still has it.
  *
- * @param {object} options The shell's place.
- * @param {WindowPlace | undefined} options.initialPlace The place the launch
+ * @param {object} options - The shell's place.
+ * @param {WindowPlace | undefined} options.initialPlace - The place the launch
  *   restored.
- * @param {Function} options.onPlace Saves the place.
- * @param {MailboxView} options.view The chosen view.
- * @param {object} options.reader The route's selected message.
- * @param {string | undefined} options.reader.id The message's id.
- * @param {string | undefined} options.reader.mailbox Its mailbox.
- * @param {string | undefined} options.reader.folder Its IMAP folder, if any.
- * @param {Function} options.onUnlisted Closes the reader.
+ * @param {Function} options.onPlace - Saves the place.
+ * @param {MailboxView} options.view - The chosen view.
+ * @param {object} options.reader - The route's selected message.
+ * @param {string | undefined} options.reader.id - The message's id.
+ * @param {string | undefined} options.reader.mailbox - Its mailbox.
+ * @param {string | undefined} options.reader.folder - Its IMAP folder, if any.
+ * @param {Function} options.onUnlisted - Closes the reader.
  * @returns {Function | undefined} The Inbox's check of the restored message.
  */
 export function useKeptPlace({

@@ -4,6 +4,7 @@ import convexPlugin from '@convex-dev/eslint-plugin';
 import { buildOxlintConfig } from '@rajzik/oxlint-config';
 
 import { effectConfig } from './scripts/oxlint-effect-policy.ts';
+import { testPaddingOverride } from './scripts/oxlint-test-padding.ts';
 
 // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the plugin declares its recommended configuration as `any`.
 const convexRecommended = convexPlugin.configs.recommended as ReadonlyArray<{
@@ -31,6 +32,7 @@ export default buildOxlintConfig({
         files,
         rules,
       })),
+      testPaddingOverride,
       {
         // Convex documents expose `_id` and `_creationTime`.
         files: ['packages/convex/**/*.ts'],

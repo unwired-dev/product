@@ -3,6 +3,7 @@ import type { OxlintConfig } from 'oxlint';
 import { buildOxlintConfig } from '@rajzik/oxlint-config';
 
 import { effectConfig } from './oxlint-effect-policy.ts';
+import { testPaddingOverride } from './oxlint-test-padding.ts';
 
 // The mobile and Mac apps lint with the root's plugins and Effect rules, plus React.
 export const buildAppOxlintConfig = (
@@ -21,6 +22,7 @@ export const buildAppOxlintConfig = (
         'react/style-prop-object': ['warn', { allow: ['StatusBar'] }],
       },
       overrides: [
+        testPaddingOverride,
         {
           files: ['*.cjs'],
           rules: {

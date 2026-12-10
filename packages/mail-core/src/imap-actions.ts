@@ -13,9 +13,9 @@ import { inboxFolder } from './imap-model.ts';
 /**
  * Explains an IMAP outcome without offering replay of an uncertain move.
  *
- * @param {Translate} t Translates the outcome.
- * @param {object} notice The action's outcome.
- * @param {string} provider The mailbox's provider name.
+ * @param {Translate} t - Translates the outcome.
+ * @param {object} notice - The action's outcome.
+ * @param {string} provider - The mailbox's provider name.
  * @returns {string} The visible and announced outcome.
  */
 export const imapActionCopy = (
@@ -107,9 +107,9 @@ export const withChosenRoles = (
  * @example
  *   imapQuickActions(t, message, state);
  *
- * @param {Translate} t Localizes each action's label.
- * @param {ImapMessage} message The message the actions change.
- * @param {Listing} listing The connection's folders, and what its server
+ * @param {Translate} t - Localizes each action's label.
+ * @param {ImapMessage} message - The message the actions change.
+ * @param {Listing} listing - The connection's folders, and what its server
  *   advertised; unknown capabilities offer no moves.
  * @returns {readonly object[]} Each action's name, label and change.
  */
@@ -159,8 +159,8 @@ export const imapQuickActions = (
  * @example
  *   imapMoveTargets(message, state);
  *
- * @param {ImapMessage} message The message to move.
- * @param {Listing} listing The connection's folders, and what its server
+ * @param {ImapMessage} message - The message to move.
+ * @param {Listing} listing - The connection's folders, and what its server
  *   advertised; unknown capabilities offer none.
  * @returns {readonly ImapFolder[]} The folders offered under Move to.
  */

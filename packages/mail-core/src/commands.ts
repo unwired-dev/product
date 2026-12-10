@@ -121,7 +121,7 @@ const byPlace = Order.combine(
  * Orders commands for an empty query: contextual actions, then app actions,
  * then destinations, each in the palette's fixed order.
  *
- * @param {readonly Command[]} commands The commands as their owners offered
+ * @param {readonly Command[]} commands - The commands as their owners offered
  *   them.
  * @returns {Command[]} The same commands, grouped by section and ordered.
  */
@@ -155,8 +155,8 @@ const subsequence = (query: string, word: string) => {
 /**
  * Narrows commands or choices to those matching a query, keeping their order.
  *
- * @param {string} query What the person typed; blank keeps every command.
- * @param {readonly C[]} commands The commands in their listed order.
+ * @param {string} query - What the person typed; blank keeps every command.
+ * @param {readonly C[]} commands - The commands in their listed order.
  * @returns {C[]} The commands whose name or synonyms match every query word.
  */
 export const matchCommands = <C extends SearchableCommand>(
@@ -177,7 +177,7 @@ export const matchCommands = <C extends SearchableCommand>(
  * Keeps one command per id: the one that can run over a disabled placeholder,
  * the latest otherwise.
  *
- * @param {readonly Command[]} commands The commands every owner offers, in
+ * @param {readonly Command[]} commands - The commands every owner offers, in
  *   order.
  * @returns {Command[]} One command per id.
  */
@@ -200,8 +200,8 @@ export const mergeCommands = (commands: readonly Command[]) => {
  * Finds a snapshotted command as its owner offers it now, when it still names
  * the same message and can run.
  *
- * @param {readonly Command[]} live What the mounted screens offer now.
- * @param {Command} opened The command as the palette listed it.
+ * @param {readonly Command[]} live - What the mounted screens offer now.
+ * @param {Command} opened - The command as the palette listed it.
  * @returns {Command | undefined} The live command, or undefined once its
  *   message left.
  */
@@ -222,10 +222,10 @@ const waiting = new WeakMap<object, () => void>();
  * as a notification's Reply waits for its message's reader. A later wait on the
  * same registry replaces this one, and waiting ends after a minute.
  *
- * @param {object} registry The window's command registry.
- * @param {CommandId} id The command.
- * @param {string} target The message, as `commandTarget` names it.
- * @param {Function} current Whether the originating owner still admits the
+ * @param {object} registry - The window's command registry.
+ * @param {CommandId} id - The command.
+ * @param {string} target - The message, as `commandTarget` names it.
+ * @param {Function} current - Whether the originating owner still admits the
  *   command.
  */
 export const runWhenOffered = (
@@ -354,8 +354,8 @@ const command = (
  * The contextual commands that stay listed, disabled with a reason, until a
  * message offers them.
  *
- * @param {Translate} t The current translation.
- * @param {object} placeholder The message they name, if the reader shows one,
+ * @param {Translate} t - The current translation.
+ * @param {object} placeholder - The message they name, if the reader shows one,
  *   and the reason.
  * @returns {readonly Command[]} Reply, Forward, Archive and Move to…, disabled.
  */
@@ -380,9 +380,9 @@ export const expectedCommands = (
 /**
  * Reply, Reply All and Forward for the open message.
  *
- * @param {Translate} t The current translation.
- * @param {CommandTarget} target The open message.
- * @param {object} reader The reader's response handler, and whether it is
+ * @param {Translate} t - The current translation.
+ * @param {CommandTarget} target - The open message.
+ * @param {object} reader - The reader's response handler, and whether it is
  *   already starting a response; the commands are disabled then, as its buttons
  *   are.
  * @returns {readonly Command[]} The response commands.
@@ -416,8 +416,8 @@ export const responseCommands = (
  * The provider actions the reader's toolbar offers, as commands, plus Move to…,
  * which chooses its destination inside the palette before anything moves.
  *
- * @param {Translate} t The current translation.
- * @param {object} toolbar The open message; the toolbar's actions, as
+ * @param {Translate} t - The current translation.
+ * @param {object} toolbar - The open message; the toolbar's actions, as
  *   `quickActions` or `imapQuickActions` list them, with its handler for one of
  *   them; and the folders or labels the message can move to, none of which
  *   leaves Move to… out.
@@ -464,9 +464,9 @@ export const organizeCommands = <A>(
  * Zoom In, Zoom Out and Actual Size for the open formatted message, as View
  * offers them.
  *
- * @param {Translate} t The current translation.
- * @param {CommandTarget} target The open message.
- * @param {Function} zoom Zooms that message one Message zoom level in or out,
+ * @param {Translate} t - The current translation.
+ * @param {CommandTarget} target - The open message.
+ * @param {Function} zoom - Zooms that message one Message zoom level in or out,
  *   or back to 100%.
  * @returns {readonly Command[]} The three zoom commands.
  */
@@ -497,8 +497,8 @@ export const zoomCommands = (
  * The Inbox's app-wide and navigation commands, each offered while its control
  * is.
  *
- * @param {Translate} t The current translation.
- * @param {object} handlers What each command does, or undefined while it is
+ * @param {Translate} t - The current translation.
+ * @param {object} handlers - What each command does, or undefined while it is
  *   unavailable: focusing the search field, leaving to the Inbox, and opening
  *   the Account.
  * @returns {readonly Command[]} The commands the Inbox offers now.
@@ -560,9 +560,9 @@ const mailboxCommands = {
  * The sidebar's commands: Edit Favorites, and going to Pins and each Unified
  * Mailbox, which stay reachable here when Favorites hides them.
  *
- * @param {Translate} t The current translation.
- * @param {object} handlers What editing Favorites and opening Pins or a Unified
- *   Mailbox do.
+ * @param {Translate} t - The current translation.
+ * @param {object} handlers - What editing Favorites and opening Pins or a
+ *   Unified Mailbox do.
  * @returns {readonly Command[]} The sidebar's commands.
  */
 export const sidebarCommands = (
@@ -597,8 +597,8 @@ export const sidebarCommands = (
 /**
  * New Message, while a mailbox can send.
  *
- * @param {Translate} t The current translation.
- * @param {Function} run What starting a new message does.
+ * @param {Translate} t - The current translation.
+ * @param {Function} run - What starting a new message does.
  * @returns {Command} The compose command.
  */
 export const composeCommand = (t: Translate, run: () => void): Command =>
@@ -612,9 +612,9 @@ export const composeCommand = (t: Translate, run: () => void): Command =>
 /**
  * The open Draft's commands, each offered while its control is.
  *
- * @param {Translate} t The current translation.
- * @param {CommandTarget} target The Draft they act on, named over them.
- * @param {object} handlers What each command does, or undefined while it is
+ * @param {Translate} t - The current translation.
+ * @param {CommandTarget} target - The Draft they act on, named over them.
+ * @param {object} handlers - What each command does, or undefined while it is
  *   unavailable: sending, attaching files, showing Cc and Bcc, and discarding.
  * @returns {readonly Command[]} The commands the Draft offers now.
  */
@@ -649,9 +649,9 @@ export const draftCommands = (
 /**
  * The heading over a section of listed commands.
  *
- * @param {Translate} t The current translation.
- * @param {CommandSection} section The section.
- * @param {string | undefined} subject The open message's subject, named over
+ * @param {Translate} t - The current translation.
+ * @param {CommandSection} section - The section.
+ * @param {string | undefined} subject - The open message's subject, named over
  *   its commands.
  * @returns {string} The heading.
  */
@@ -734,7 +734,7 @@ export const savePreference = (
  * The one-time hint that explains the iPhone gesture: due once loaded, until
  * dismissed or the palette first opens. A store for the host.
  *
- * @param {NativePreferences} native The device's saved preferences.
+ * @param {NativePreferences} native - The device's saved preferences.
  * @returns {object} Whether the hint is due, its loading and its dismissal.
  */
 export const createPaletteHint = (native: NativePreferences) => {

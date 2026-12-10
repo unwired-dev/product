@@ -1098,8 +1098,7 @@ describe('organizing Gmail mail', () => {
       ...Array.from({ length: 5 }, () => ({ code: 'unavailable' })),
     );
     await inbox.organize(target, gmailAction.star);
-    for (const ignored of [0, 1, 2, 3]) {
-      void ignored;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
       await inbox.load();
     }
     expect(ready(inbox.getSnapshot())).toMatchObject({
@@ -1127,8 +1126,7 @@ describe('organizing Gmail mail', () => {
       ...Array.from({ length: 5 }, () => ({ code: 'unavailable' })),
     );
     await relaunched.organize(message(relaunched, target.id), gmailAction.star);
-    for (const ignored of [0, 1, 2, 3]) {
-      void ignored;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
       await relaunched.load();
     }
     await relaunched.resolvePending('retry');
