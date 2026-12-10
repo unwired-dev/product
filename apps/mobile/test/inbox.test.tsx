@@ -2207,7 +2207,13 @@ describe('connected Gmail Inbox', () => {
         return {
           native: gmail.native,
           address: 'alex@example.invalid',
-          inSpam: () => gmail.labelsOf(offer).includes('SPAM'),
+          place: () =>
+            gmail
+              .labelsOf(offer)
+              .filter((label) => ['INBOX', 'SPAM'].includes(label))
+              .join(','),
+          inbox: 'INBOX',
+          spam: 'SPAM',
         };
       },
     },
@@ -2225,7 +2231,9 @@ describe('connected Gmail Inbox', () => {
         return {
           native: graph.native,
           address: 'casey@example.invalid',
-          inSpam: () => graph.folderOf(offer) === 'junkemail',
+          place: () => graph.folderOf(offer),
+          inbox: 'inbox',
+          spam: 'junkemail',
         };
       },
     },
@@ -2233,7 +2241,7 @@ describe('connected Gmail Inbox', () => {
     'offers Undo after $provider Not Spam, which moves the message back to $spam',
     async ({ provider, spam, setUp }) => {
       expect.hasAssertions();
-      const { native, address, inSpam } = setUp();
+      const { native, address, place, ...where } = setUp();
       await renderConnected(native, provider);
       await act(async () => {
         await fireEvent.press(
@@ -2245,7 +2253,7 @@ describe('connected Gmail Inbox', () => {
       );
       await chooseFromMenu(screen.getByLabelText('More'), 'Not Spam');
       await waitFor(() => {
-        expect(inSpam()).toBe(false);
+        expect(place()).toBe(where.inbox);
       });
       const toast = within(screen.getByTestId('list-notice'));
       expect(
@@ -2255,7 +2263,7 @@ describe('connected Gmail Inbox', () => {
         await fireEvent.press(toast.getByRole('button', { name: 'Undo' }));
       });
       await waitFor(() => {
-        expect(inSpam()).toBe(true);
+        expect(place()).toBe(where.spam);
       });
       expect(
         screen.getByText('Moved back to Spam: “Seed catalogue”.'),
