@@ -66,9 +66,9 @@ const historyState = ({ mailbox, label }: HistoryView) =>
  * While a query is typed, each view reveals all of that history, as scrolling
  * to its end would, so saved results cover it without asking the mail server.
  *
- * @param {string} query The query typed, if any.
- * @param {HistoryView[]} views The Gmail views searched.
- * @param {boolean} bodiesSearched Whether the saved bodies have answered.
+ * @param {string} query - The query typed, if any.
+ * @param {HistoryView[]} views - The Gmail views searched.
+ * @param {boolean} bodiesSearched - Whether the saved bodies have answered.
  * @returns {boolean} False until the bodies have answered and the views' stored
  *   history is shown.
  */

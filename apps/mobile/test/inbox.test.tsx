@@ -3210,8 +3210,7 @@ describe('connected Gmail Inbox', () => {
     await act(async () => {
       await store.organize(target, gmailAction.star);
     });
-    for (const ignored of [0, 1, 2, 3]) {
-      void ignored;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
       await act(store.load);
     }
     expect(
@@ -3236,8 +3235,7 @@ describe('connected Gmail Inbox', () => {
     await act(async () => {
       await store.organize(starred, gmailAction.unstar);
     });
-    for (const ignored of [0, 1, 2, 3]) {
-      void ignored;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
       await act(store.load);
     }
     await act(async () => {

@@ -620,6 +620,7 @@ export const revalidateClaim = query({
       !matchesClaim(schedule, device, args) ||
       schedule.claimPhase === undefined ||
       (schedule.claimPhase === 'pre-handoff' &&
+        // oxlint-disable-next-line @convex-dev/no-time-or-random-in-queries -- No client calls this query yet; #3809 moves the expiry check out of the cached query.
         (schedule.claimExpiresAt ?? 0) <= Date.now())
     ) {
       return { status: 'unavailable' as const };

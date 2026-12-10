@@ -11,7 +11,7 @@ const packageVersion = Schema.fromJsonString(
 for (const [file, version] of [
   [require.resolve('react/package.json'), '19.2.0'],
   [require.resolve('react-native/package.json'), '0.83.10'],
-  [require.resolve('react-native-macos/package.json'), '0.83.0'],
+  [require.resolve('react-native-macos/package.json'), '0.83.1'],
 ]) {
   assert.ok(file);
   const decoded = Schema.decodeSync(packageVersion)(
@@ -31,8 +31,8 @@ const { sources, sourcesContent } = Schema.decodeSync(sourceMap)(
 );
 for (const pattern of [
   /react@19\.2\.0[/_]/u,
-  /react-native-macos@0\.83\.0[/_]/u,
-  /effect@4\.1\.5[/_]/u,
+  /react-native-macos@0\.83\.1[/_]/u,
+  /effect@4\.2\.1[/_]/u,
   /fast-text-encoding@1\.0\.6[/_]/u,
 ]) {
   assert.ok(
@@ -64,7 +64,7 @@ for (const source of sources) {
     assert.match(source, /react@19\.2\.0[/_]/u);
   }
   if (source.includes('/node_modules/react-native-macos/')) {
-    assert.match(source, /react-native-macos@0\.83\.0[/_]/u);
+    assert.match(source, /react-native-macos@0\.83\.1[/_]/u);
   }
 }
 // Selected scenarios carry their synthetic providers. Registration JavaScript otherwise stays

@@ -105,10 +105,10 @@ jobs:
           persist-credentials: false
 
       - name: Analyze
-        uses: fallow-rs/fallow@2d55db7a9f0e3501c8be43f64400c47be365e668 # v3.44.0
+        uses: fallow-rs/fallow@8487ec685dec4d9abb3b132d1bb54e8ffb36cd6a # v3.55.0
         with:
           command: audit
-          version: 3.44.0
+          version: 3.55.0
           format: sarif
           gate: new-only
           changed-since: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}

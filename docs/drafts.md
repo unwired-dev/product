@@ -1083,6 +1083,33 @@ presses start only one response.
 If another editor completes the new Draft while its first save is pending, that
 editor's content is preserved and response preparation stops.
 
+- **Thank and Reply.** [#1676](https://github.com/unwired-dev/product/issues/1676)
+  answers an introduction by thanking the person who made it and moving them to
+  Bcc. `introductionOf` in `@private-email/mail-core/introductions` decides
+  which received messages are introductions, from the subject and headers alone
+  ([#3803](https://github.com/unwired-dev/product/issues/3803)). After any leading
+  `Re:`, the subject must say **Intro**, **Introduction** or **Introducing**, or
+  read like "Mara, meet Lena", where the word before "meet" names a recipient.
+  It must name exactly one other person by their whole first name ("Lena" is
+  not "Lena-Marie"), compared without case or accents; a person without a display name
+  is named by the first word of their address. When that person is a recipient
+  and the sender is not named, the sender made the introduction and the named
+  person is the one introduced. When the sender is the one named, the sender is
+  the one introduced, and each other recipient may have made it; the person
+  then chooses who. Nothing is offered for a forward, mailing-list mail, a
+  Reply-To that sends the reply elsewhere, mail sent from one of the Mail
+  Profile's own addresses or not addressed to one, or when two people share
+  the named first name. Introductions said only in the body are missed.
+  `thankAndReply` plans the change on the reply Draft: the introducer moves to
+  Bcc and the introduced person to To, each once, and every other recipient keeps
+  its field and place. The line "Thanks, Ondřej (moving you to Bcc)." becomes
+  the body's first paragraph, using the template First Name rule, or "Thanks
+  (moving you to Bcc)." without a display name. There is no plan once the Draft
+  no longer holds both people. The plan's `apply` makes the change on the Draft
+  as it is when the person applies it, keeping anything typed during the
+  review, and gives nothing when the moves or line reviewed would differ by then. The menus, the review and Undo on each platform
+  come in later slices.
+
 `startResponse` in `@private-email/mail-core/responses` performs these steps for
 both hosts; `withSender` in `@private-email/mail-core/drafts` changes a Draft's
 sender, and `threadOf` gives the Gmail thread a reply joins from its current sender.

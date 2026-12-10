@@ -121,7 +121,9 @@ Fallow job commands from that workflow, comparing against the merge-base with
 `pnpm lint` and `pnpm format` run Oxlint and Oxfmt once from the root over the
 whole repository; the app configurations apply to their own files. Oxlint does not
 merge them with the root one, so both build theirs with `scripts/oxlint-app-config.ts`,
-which adds React to the root's JSDoc, Turbo and Effect rules. `pnpm lint:fix`
+which adds React to the root's JSDoc, Turbo and Effect rules. Type-aware rules and
+`--type-check` run on [tsrs](https://github.com/oxc-project/tsrs)'s `tsrs-lint`, with
+the Effect rules patched in at install. `pnpm lint:fix`
 and `pnpm format:fix` apply fixes. Turborepo caches them as the root `lint` and
 `format` tasks; add `--filter=//` when filtering `turbo run` to packages.
 Beyond a task's own files and its dependencies' hashes, its cache key covers
