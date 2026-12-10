@@ -1728,7 +1728,7 @@ describe('connected Gmail Inbox', () => {
       .find(({ props }) => props.backLabel !== undefined);
     ok(chrome);
     const keys = () =>
-      screen.getByTestId('inbox-keys', { includeHiddenElements: true });
+      screen.getByTestId('selection-keys', { includeHiddenElements: true });
     const key = async (name: 'selectAll' | 'done') => {
       await act(async () => {
         await keys().props.onSelectionKey({ nativeEvent: { key: name } });
@@ -4844,7 +4844,7 @@ describe('pinning', () => {
       // Command-A with every message selected leaves the selection, and the pending Unpin, as they are.
       await act(async () => {
         await screen
-          .getByTestId('inbox-keys', { includeHiddenElements: true })
+          .getByTestId('selection-keys', { includeHiddenElements: true })
           .props.onSelectionKey({ nativeEvent: { key: 'selectAll' } });
       });
       await act(async () => {

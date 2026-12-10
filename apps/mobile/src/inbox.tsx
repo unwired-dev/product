@@ -84,7 +84,7 @@ import {
   WindowBarContext,
 } from './inbox-bar.tsx';
 import { useInboxFilter } from './inbox-filters.tsx';
-import { HeadingTitle, InboxHeading } from './inbox-heading.tsx';
+import { HeadingTitle, InboxHeading, SelectionKeys } from './inbox-heading.tsx';
 import {
   DateDivider,
   DownloadingOlder,
@@ -1716,8 +1716,7 @@ export function Inbox({
             onView={onView}
             covered={covered}
             chrome={selection.chrome}
-            select={selection.select}
-            selectionKeys={selection.keys}>
+            select={selection.select}>
             <SearchHeading search={searchState}>
               <HeadingTitle
                 bar={bar}
@@ -1726,6 +1725,10 @@ export function Inbox({
               />
             </SearchHeading>
           </InboxHeading>
+          <SelectionKeys
+            keys={selection.keys}
+            composing={detailOf(selected, composing) === 'composer'}
+          />
           <SectionList
             ref={list}
             // A far row is not measured yet: scroll near it by the average row height, then try
