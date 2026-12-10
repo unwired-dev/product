@@ -34,6 +34,7 @@ import type { NativeDeliveryClaim } from './outbox.ts';
 import type { NativePins, NativePinSync } from './pins.ts';
 import type { NativeRegistrationVault } from './registration-vault.ts';
 import type { NativeRemoteContent } from './remote-content.ts';
+import type { NativeSavedSearches } from './saved-searches.ts';
 import type {
   NativeReminderNotifications,
   NativeSendReminderSync,
@@ -63,6 +64,7 @@ import { createPins } from './pins.ts';
 import { mailboxesOf } from './registration-snapshot.ts';
 import { createRegistration } from './registration.ts';
 import { createRemoteContentSettings } from './remote-content.ts';
+import { createSavedSearches } from './saved-searches.ts';
 import {
   createSendReminders,
   followReminderNotifications,
@@ -141,6 +143,7 @@ export interface NativeHostModule
     NativeRemoteContent,
     NativeUnsubscribe,
     NativeUnsubscribeRequests,
+    NativeSavedSearches,
     NativeNotifications {
   // Cancels a Gmail, Microsoft Graph or IMAP message read by its request name.
   readonly cancelGmailRequest: (request: string) => void;
@@ -725,6 +728,16 @@ export function createHost(
     registration,
   );
 
+  // Each Mail Profile's Saved Searches, stored encrypted on this device.
+  const savedSearches = createSavedSearches(
+    {
+      openSavedSearches: () => native().openSavedSearches(),
+      commitSavedSearches: (owner, expectedRevision, document) =>
+        native().commitSavedSearches(owner, expectedRevision, document),
+    },
+    registration,
+  );
+
   // Messages sent on this device: each waits out the Undo Send Window, is claimed through Convex so no
   // other Trusted Device sends the same Draft, and is handed to Gmail once.
   const delivery = createOutbox({
@@ -802,6 +815,7 @@ export function createHost(
     freshness,
     remoteContent,
     unsubscribe,
+    savedSearches,
     errorReporting,
     notifications,
     // Restores Registration and reads the saved remote content policies once per process, however
