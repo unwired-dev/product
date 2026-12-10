@@ -174,8 +174,9 @@ the body from the document, and editor HTML is never sent.
    and iPad since [#2944](https://github.com/unwired-dev/product/issues/2944). On iPhone the
    page composer is the system sheet over the Inbox, so **Back** and edge swipes
    cannot reach it; its downward swipe closes it as **Close** does, run natively on
-   the iPhone Simulator by [#2961](https://github.com/unwired-dev/product/issues/2961).
-   A compact iPad window has not run it.
+   the iPhone Simulator by [#2961](https://github.com/unwired-dev/product/issues/2961),
+   and in a compact iPad window, where the composer is the same sheet, on the iPad
+   Simulator by [#3797](https://github.com/unwired-dev/product/issues/3797).
 3. **Paste Image** and in-page paste on a device. File drops on iPhone and iPad are
    not required: they are a known release limit. Image paste on Mac is met by
    [#2929](https://github.com/unwired-dev/product/issues/2929): native code reads

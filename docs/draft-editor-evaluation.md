@@ -883,14 +883,16 @@ on iPhone and iPad `testDraftEditorRecovery` after XCUITest terminates the app
 use the same save model. On iPhone both composers cover the
 Inbox and reader, so system **Back** cannot leave them
 ([#778](https://github.com/unwired-dev/product/issues/778)). On 2026-11-26 the
-[iPhone Draft editor sheet journey](native-journeys.md#iphone-draft-editor-sheet-journey)
+[iPhone and iPad Draft editor sheet journey](native-journeys.md#iphone-and-ipad-draft-editor-sheet-journey)
 passed on the iPhone 18 Pro Simulator (iOS 27.0, Release build): with the page
 composer's sheet up the Inbox rows were out of reach, a downward swipe closed an
 untouched New Message, asked **Save Draft** or **Delete Draft** with text typed in the
 page, kept the sheet and text on **Keep Editing**, saved on **Save Draft**, and closed
 the reopened unchanged Draft without asking
-([#2961](https://github.com/unwired-dev/product/issues/2961)). A compact iPad window
-and physical devices have not run it.
+([#2961](https://github.com/unwired-dev/product/issues/2961)). On 2026-12-10 it passed
+the same way on the iPad Pro 11-inch (M5) Simulator (iOS 27.0, Release build) in a compact
+window: the journey drags the window's resize grabber until the window is 375pt wide, where
+the composer is the same sheet ([#3797](https://github.com/unwired-dev/product/issues/3797)). Physical devices have not run it.
 
 ### Website data and network (#2922)
 
