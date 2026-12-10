@@ -629,6 +629,7 @@ describe('organizing Microsoft mail through Graph', () => {
       name: 'plan.pdf',
       contentType: 'application/pdf',
       bytes: [1],
+      isInline: false,
     };
     const at = (day: number) => Date.UTC(2026, 9, day, 12);
     const deliver = (day: number, attachments = [file]) =>

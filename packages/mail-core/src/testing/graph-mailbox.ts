@@ -619,28 +619,21 @@ export function createSyntheticGraph({
       /^(?<property>from:|hasattachments:|received>=|received<)(?<value>.+)$/u.exec(
         word,
       )?.groups ?? {};
-    switch (property) {
-      case 'from:':
-        return `${each.from.name} ${each.from.address}`
-          .toLowerCase()
-          .includes(value);
-      case 'hasattachments:':
-        return hasAttachments(each) === (value === 'true');
-      case 'received>=':
-        return day >= value;
-      case 'received<':
-        return day < value;
-      default:
-        return [
-          each.from.name,
-          each.from.address,
-          each.subject,
-          each.bodyPreview,
-        ]
-          .join(' ')
-          .toLowerCase()
-          .includes(word);
+    if (property === 'from:') {
+      return `${each.from.name} ${each.from.address}`
+        .toLowerCase()
+        .includes(value);
     }
+    if (property === 'hasattachments:') {
+      return hasAttachments(each) === (value === 'true');
+    }
+    if (property !== undefined) {
+      return property === 'received>=' ? day >= value : day < value;
+    }
+    return [each.from.name, each.from.address, each.subject, each.bodyPreview]
+      .join(' ')
+      .toLowerCase()
+      .includes(word);
   };
   const searchPage = (url: URL) => {
     const search = url.searchParams.get('$search');

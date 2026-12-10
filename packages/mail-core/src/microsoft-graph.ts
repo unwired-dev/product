@@ -95,24 +95,18 @@ export const graphChildFolders = (id: string) =>
 // restrictions Graph searches by; `from:` is KQL's own, and anything else stays as typed.
 const kqlTerm = (word: string) => {
   const { field = '', value = '' } =
-    /^(?<field>[a-z]+):(?<value>.+)$/iu.exec(word)?.groups ?? {};
+    /^(?<field>has|after|before):(?<value>.+)$/iu.exec(word)?.groups ?? {};
   const day = fieldDay(value);
-  const date =
-    day === undefined
-      ? undefined
-      : new Date(day * 86_400_000).toISOString().slice(0, 10);
-  switch (field.toLowerCase()) {
-    case 'has':
-      return value.toLowerCase() === 'attachment'
-        ? 'hasAttachments:true'
-        : word;
-    case 'after':
-      return date === undefined ? word : `received>=${date}`;
-    case 'before':
-      return date === undefined ? word : `received<${date}`;
-    default:
-      return word;
+  if (field.toLowerCase() === 'has') {
+    return value.toLowerCase() === 'attachment' ? 'hasAttachments:true' : word;
   }
+  if (day === undefined) {
+    return word;
+  }
+  const date = new Date(day * 86_400_000).toISOString().slice(0, 10);
+  return field.toLowerCase() === 'after'
+    ? `received>=${date}`
+    : `received<${date}`;
 };
 
 // Graph's own search of every folder, so of Sent Items too, ordered by sent time; a quote inside
