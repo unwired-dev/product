@@ -1,12 +1,11 @@
 import { english } from '@private-email/localization';
-import { describe, expect, it } from 'vitest';
 
-import type { Draft } from '../src/draft-model.ts';
+import type { Draft } from '../src/drafts.ts';
 import type { BodyDocument } from '../src/message-body.ts';
 
 import { introductionOf, thankAndReply } from '../src/introductions.ts';
 import { respond } from '../src/responses.ts';
-import { emptyDocument, textOf } from '../src/semantic-document.ts';
+import { emptyDocument } from '../src/semantic-document.ts';
 
 // Mara reads with two addresses of one Mail Profile.
 const own = {
@@ -47,8 +46,9 @@ const replyAll = (subject: string, headers: Headers): Draft =>
     updatedAt: 0,
   });
 
-describe('Thank and Reply', () => {
+describe('thank and Reply', () => {
   it('thanks the sender of an introduction, moving them to Bcc and replying to the person introduced', () => {
+    expect.hasAssertions();
     const subject = 'Intro: Mara, meet Lena';
     const headers = {
       from: 'Ondřej Beneš <ondrej@example.invalid>',
@@ -56,22 +56,22 @@ describe('Thank and Reply', () => {
       cc: 'Lena Fischer <lena@example.invalid>, Jonas <jonas@example.invalid>',
     };
     const introduction = introductionOf(received(subject, headers), own);
-    expect(introduction).toEqual({
+    expect(introduction).toStrictEqual({
       introducers: [
         { name: 'Ondřej Beneš', address: 'ondrej@example.invalid' },
       ],
       introduced: lena,
     });
-    const [introducer] = introduction?.introducers ?? [];
+    const introducer = {
+      name: 'Ondřej Beneš',
+      address: 'ondrej@example.invalid',
+    };
     const draft = replyAll(subject, headers);
-    const plan =
-      introducer === undefined || introduction === undefined
-        ? undefined
-        : thankAndReply(english, draft, {
-            introducer,
-            introduced: introduction.introduced,
-          });
-    expect(plan?.moves).toEqual([
+    const plan = thankAndReply(english, draft, {
+      introducer,
+      introduced: lena,
+    });
+    expect(plan?.moves).toStrictEqual([
       { recipient: introducer, from: 'to', to: 'bcc' },
       { recipient: lena, from: 'cc', to: 'to' },
     ]);
@@ -85,7 +85,7 @@ describe('Thank and Reply', () => {
       response: draft.response,
       quoted: draft.quoted,
     });
-    expect(plan === undefined ? [] : textOf(plan.draft.body)).toEqual([
+    expect(plan?.draft.body).toStrictEqual([
       {
         kind: 'paragraph',
         spans: [{ text: 'Thanks, Ondřej (moving you to Bcc).' }],
@@ -95,13 +95,14 @@ describe('Thank and Reply', () => {
   });
 
   it('offers each recipient as the introducer when the subject names the sender, and moves only the one chosen', () => {
+    expect.hasAssertions();
     const subject = 'Re: Introduction: Mara and Lena';
     const headers = {
       from: 'Lena Fischer <lena@example.invalid>',
       to: 'mara.novak@example.invalid',
       cc: '"Beneš, Ondřej" <ondrej@example.invalid>, Tomáš Král <tomas@example.invalid>, Ondrej@Example.invalid',
     };
-    expect(introductionOf(received(subject, headers), own)).toEqual({
+    expect(introductionOf(received(subject, headers), own)).toStrictEqual({
       introducers: [ondrej, tomas],
       introduced: lena,
     });
@@ -109,7 +110,9 @@ describe('Thank and Reply', () => {
       introducer: tomas,
       introduced: lena,
     });
-    expect(plan?.moves).toEqual([{ recipient: tomas, from: 'cc', to: 'bcc' }]);
+    expect(plan?.moves).toStrictEqual([
+      { recipient: tomas, from: 'cc', to: 'bcc' },
+    ]);
     expect(plan?.draft).toMatchObject({
       to: [lena],
       cc: [ondrej],
@@ -118,47 +121,58 @@ describe('Thank and Reply', () => {
   });
 
   it('makes no introduction of ordinary group mail, lists, forwards, redirected replies or mail this person sent', () => {
+    expect.hasAssertions();
     const headers = {
       from: 'Ondřej Beneš <ondrej@example.invalid>',
       to: 'mara@example.invalid',
       cc: 'Lena Fischer <lena@example.invalid>',
     };
-    const offered = (subject: string, changed: Partial<Headers> = {}) =>
+    const offered = ([subject, changed]: readonly [
+      string,
+      Partial<Headers>?,
+    ]) =>
       introductionOf(received(subject, { ...headers, ...changed }), own) !==
       undefined;
-    expect(offered('Intro: Mara, meet Lena')).toBe(true);
-    // No introduction word, or no one named to introduce.
-    expect(offered('Can we meet Lena on Thursday?')).toBe(false);
-    expect(offered('Introduction')).toBe(false);
-    expect(offered('Introducing the Q3 roadmap')).toBe(false);
-    expect(offered('Fwd: Intro: Mara, meet Lena')).toBe(false);
-    expect(
-      offered('Intro: Mara, meet Lena', {
-        listId: 'Team <team.example.invalid>',
-      }),
-    ).toBe(false);
-    expect(
-      offered('Intro: Mara, meet Lena', { replyTo: 'desk@example.invalid' }),
-    ).toBe(false);
-    // Sent from Mara's alias, or not addressed to her.
-    expect(
-      offered('Intro: Mara, meet Lena', {
-        from: 'mara.novak@example.invalid',
-        to: 'ondrej@example.invalid',
-      }),
-    ).toBe(false);
-    expect(
-      offered('Intro: Mara, meet Lena', { to: 'jonas@example.invalid' }),
-    ).toBe(false);
-    // Two people named Lena leave who was introduced unclear.
-    expect(
-      offered('Intro: Mara, meet Lena', {
-        cc: 'Lena Fischer <lena@example.invalid>, Lena Weber <weber@example.invalid>',
-      }),
-    ).toBe(false);
+    const intro = 'Intro: Mara, meet Lena';
+    const cases: ReadonlyArray<readonly [string, Partial<Headers>?]> = [
+      [intro],
+      // No introduction word, or no one named to introduce.
+      ['Can we meet Lena on Thursday?'],
+      ['Introduction'],
+      ['Introducing the Q3 roadmap'],
+      ['Fwd: Intro: Mara, meet Lena'],
+      [intro, { listId: 'Team <team.example.invalid>' }],
+      [intro, { replyTo: 'desk@example.invalid' }],
+      // Sent from Mara's alias, or not addressed to her.
+      [
+        intro,
+        { from: 'mara.novak@example.invalid', to: 'ondrej@example.invalid' },
+      ],
+      [intro, { to: 'jonas@example.invalid' }],
+      // Two people named Lena leave who was introduced unclear.
+      [
+        intro,
+        {
+          cc: 'Lena Fischer <lena@example.invalid>, Lena Weber <weber@example.invalid>',
+        },
+      ],
+    ];
+    expect(cases.map(offered)).toStrictEqual([
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
   });
 
   it('thanks an introducer without a display name generically, and has no plan once one of them left the Draft', () => {
+    expect.hasAssertions();
     const draft: Draft = {
       ...replyAll('Re: Intro', {}),
       to: [{ address: 'ondrej@example.invalid' }],
