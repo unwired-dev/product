@@ -1112,18 +1112,21 @@ function EvaluationEditor({
   };
   // fallow-ignore-end code-duplication
   // Stores and admits the Draft as this editor shows it to the Outbox, then closes; a refusal
-  // keeps it open. Send Now gives a `delay` of 0, with no Undo Send Window. A frozen version with
-  // a file outside `answered`, the files a question was answered for, stays open to ask again.
-  const send = (delay?: number, answered?: ReadonlySet<string>) =>
+  // keeps it open. Send Now gives a `delay` of 0, with no Undo Send Window. A frozen version whose
+  // files are not exactly `expected`, the ones a question said would be sent, stays open to ask
+  // again.
+  const send = (delay?: number, expected?: ReadonlySet<string>) =>
     finishing(async () => {
       if (!finishEntries()) {
         setClosing(undefined);
         setRefused('entries');
         return false;
       }
+      const files = new Set(assetsOf(authored.current).map(({ id }) => id));
       if (
-        answered !== undefined &&
-        assetsOf(authored.current).some(({ id }) => !answered.has(id))
+        expected !== undefined &&
+        (files.size !== expected.size ||
+          [...files].some((id) => !expected.has(id)))
       ) {
         setClosing(undefined);
         return false;
@@ -1288,8 +1291,8 @@ function EvaluationEditor({
   );
   // Send and Send Now first ask to leave out the files that were not added, as the current
   // composer does. The page removes their uses in the body and Attachments, each as an edit, before
-  // Send's freeze; quoted images, which the page does not hold, are removed here. A stopped page
-  // cannot remove them, so the files stay as they are.
+  // Send's freeze; quoted images, which the page does not hold, are removed here. Their retry
+  // copies go once no Draft lists them, so a removal the page never applies keeps its copy.
   const leftOut = useLeftOutFiles(root, getDraft);
   const sendAsking = (delay?: number) =>
     leftOut(async (ids) => {
@@ -1300,12 +1303,13 @@ function EvaluationEditor({
         await send(delay);
         return;
       }
-      if (pageStopped.current) {
-        return;
-      }
-      const answered = new Set(assetsOf(authored.current).map(({ id }) => id));
+      const expected = new Set(
+        assetsOf(authored.current)
+          .map(({ id }) => id)
+          .filter((id) => !ids.includes(id)),
+      );
       for (const id of ids) {
-        removeAsset(id);
+        run({ type: 'remove', id });
       }
       const { quoted } = authored.current;
       if (quoted !== undefined) {
@@ -1314,7 +1318,7 @@ function EvaluationEditor({
           quoted: ids.reduce(withoutImage, quoted),
         });
       }
-      await send(delay, answered);
+      await send(delay, expected);
     });
   // Imports running now; while one is, Send waits and names its file.
   const imports = useSyncExternalStore(store.subscribe, store.getImports);
