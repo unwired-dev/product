@@ -1079,8 +1079,9 @@ editor's content is preserved and response preparation stops.
   which received messages are introductions, from the subject and headers alone
   ([#3803](https://github.com/unwired-dev/product/issues/3803)). After any leading
   `Re:`, the subject must say **Intro**, **Introduction** or **Introducing**, or
-  read like "Mara, meet Lena". It must name exactly one other person by their
-  first name, compared without case or accents; a person without a display name
+  read like "Mara, meet Lena", where the word before "meet" names a recipient.
+  It must name exactly one other person by their whole first name ("Lena" is
+  not "Lena-Marie"), compared without case or accents; a person without a display name
   is named by the first word of their address. When that person is a recipient
   and the sender is not named, the sender made the introduction and the named
   person is the one introduced. When the sender is the one named, the sender is
@@ -1094,7 +1095,9 @@ editor's content is preserved and response preparation stops.
   its field and place. The line "Thanks, Ondřej (moving you to Bcc)." becomes
   the body's first paragraph, using the template First Name rule, or "Thanks
   (moving you to Bcc)." without a display name. There is no plan once the Draft
-  no longer holds both people. The menus, the review and Undo on each platform
+  no longer holds both people. The plan's `apply` makes the change on the Draft
+  as it is when the person applies it, keeping anything typed during the
+  review, and gives nothing when the moves reviewed would differ by then. The menus, the review and Undo on each platform
   come in later slices.
 
 `startResponse` in `@private-email/mail-core/responses` performs these steps for

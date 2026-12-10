@@ -77,7 +77,10 @@ describe('thank and Reply', () => {
     ]);
     expect(plan?.line).toBe('Thanks, Ondřej (moving you to Bcc).');
     // Jonas keeps his place in Cc; the reply's other fields are untouched.
-    expect(plan?.draft).toMatchObject({
+    // Applied to the Draft as it is after the review, keeping what was typed meanwhile.
+    const typed = { kind: 'paragraph' as const, spans: [{ text: 'Hi Lena' }] };
+    const applied = plan?.apply({ ...draft, body: [typed] });
+    expect(applied).toMatchObject({
       to: [lena],
       cc: [{ name: 'Jonas', address: 'jonas@example.invalid' }],
       bcc: [introducer],
@@ -85,12 +88,12 @@ describe('thank and Reply', () => {
       response: draft.response,
       quoted: draft.quoted,
     });
-    expect(plan?.draft.body).toStrictEqual([
+    expect(applied?.body).toStrictEqual([
       {
         kind: 'paragraph',
         spans: [{ text: 'Thanks, Ondřej (moving you to Bcc).' }],
       },
-      ...emptyDocument,
+      typed,
     ]);
   });
 
@@ -113,7 +116,7 @@ describe('thank and Reply', () => {
     expect(plan?.moves).toStrictEqual([
       { recipient: tomas, from: 'cc', to: 'bcc' },
     ]);
-    expect(plan?.draft).toMatchObject({
+    expect(plan?.apply(replyAll(subject, headers))).toMatchObject({
       to: [lena],
       cc: [ondrej],
       bcc: [tomas],
@@ -136,8 +139,11 @@ describe('thank and Reply', () => {
     const intro = 'Intro: Mara, meet Lena';
     const cases: ReadonlyArray<readonly [string, Partial<Headers>?]> = [
       [intro],
+      ['Mara, meet Lena'],
       // No introduction word, or no one named to introduce.
       ['Can we meet Lena on Thursday?'],
+      ['Tomorrow, meet Lena at the station'],
+      [intro, { cc: 'Lena-Marie Weber <weber@example.invalid>' }],
       ['Introduction'],
       ['Introducing the Q3 roadmap'],
       ['Fwd: Intro: Mara, meet Lena'],
@@ -159,6 +165,9 @@ describe('thank and Reply', () => {
     ];
     expect(cases.map(offered)).toStrictEqual([
       true,
+      true,
+      false,
+      false,
       false,
       false,
       false,

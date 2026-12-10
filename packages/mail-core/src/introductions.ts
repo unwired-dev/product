@@ -15,13 +15,15 @@ export type Introduction = Readonly<{
   introduced: Recipient;
 }>;
 
-// The words of `text` without case or accents, so "Ondrej" matches "Ondřej".
+// The words of `text` without case or accents, so "Ondrej" matches "Ondřej"; a hyphen or apostrophe
+// inside a word keeps it whole, so "Lena" does not match "Lena-Marie".
 const wordsOf = (text: string) =>
   text
     .normalize('NFD')
     .replaceAll(/\p{M}/gu, '')
     .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
+    .split(/[^\p{L}\p{N}'’-]+/u)
+    .map((word) => word.replaceAll(/^['’-]+|['’-]+$/gu, ''))
     .filter((word) => word !== '');
 
 // The word a subject names a person by: the first name of their display name, or the first word of
@@ -34,13 +36,25 @@ const nameOf = ({ name, address }: Recipient) =>
   )[0];
 
 // A subject marks an introduction with Intro, Introduction or Introducing, or as "Mara, meet Lena",
-// once any leading Re: is gone. A forward is not one: its participants are not the introduction's.
+// once any leading Re: is gone; with only "meet", `addressee` is the word before it, which must name
+// a recipient, so "Tomorrow, meet Lena" is none. A forward is not one: its participants are not the
+// introduction's.
 const introductionWords = (subject: string) => {
   const unprefixed = subject.replace(/^(?:\s*re\s*:)+/iu, '');
-  return /^\s*fwd?\s*:/iu.test(unprefixed) ||
-    !/\b(?:intro|introductions?|introducing)\b|,\s*meet\b/iu.test(unprefixed)
-    ? undefined
-    : new Set(wordsOf(unprefixed));
+  const meet = /(?<addressee>[^\s,]+)\s*,\s*meet\b/iu.exec(unprefixed);
+  if (
+    /^\s*fwd?\s*:/iu.test(unprefixed) ||
+    (meet === null &&
+      !/\b(?:intro|introductions?|introducing)\b/iu.test(unprefixed))
+  ) {
+    return undefined;
+  }
+  return {
+    words: new Set(wordsOf(unprefixed)),
+    addressee: /\b(?:intro|introductions?|introducing)\b/iu.test(unprefixed)
+      ? undefined
+      : wordsOf(meet?.groups?.addressee ?? '')[0],
+  };
 };
 
 const same = (one: Recipient, other: Recipient) =>
@@ -86,9 +100,15 @@ export const introductionOf = (
   if (!recipients.some(isOwn) || !Arr.isReadonlyArrayNonEmpty(others)) {
     return undefined;
   }
+  if (
+    subject.addressee !== undefined &&
+    !recipients.some((recipient) => nameOf(recipient) === subject.addressee)
+  ) {
+    return undefined;
+  }
   const named = (recipient: Recipient) => {
     const name = nameOf(recipient);
-    return name !== undefined && subject.has(name);
+    return name !== undefined && subject.words.has(name);
   };
   const introduced = others.filter(named);
   if (named(sender)) {
@@ -113,11 +133,7 @@ export type RecipientMove = Readonly<{
 
 const fields = ['to', 'cc', 'bcc'] as const;
 
-// Thank and Reply on a reply `draft`, thanking `introducer`: the moves to review, the thank-you line
-// it adds, and the Draft once applied. The introducer moves to Bcc and the introduced person to To,
-// each once, and every other recipient keeps its field and place; the line becomes the body's first
-// paragraph. None when the Draft no longer holds both people, as after the person removed one.
-export const thankAndReply = (
+const plan = (
   t: Translate,
   draft: Draft,
   {
@@ -141,7 +157,10 @@ export const thankAndReply = (
     return undefined;
   }
   const name = firstNameOf(
-    thanked.recipient.name?.replaceAll(imageCharacter, ' ') ?? '',
+    (thanked.recipient.name ?? introducer.name)?.replaceAll(
+      imageCharacter,
+      ' ',
+    ) ?? '',
   );
   const line =
     name === undefined
@@ -183,4 +202,43 @@ export const thankAndReply = (
       body: [{ kind: 'paragraph', spans: [{ text: line }] }, ...draft.body],
     } satisfies Draft,
   };
+};
+
+const sameMoves = (
+  one: readonly RecipientMove[],
+  other: readonly RecipientMove[],
+) =>
+  one.length === other.length &&
+  one.every(
+    (move, index) =>
+      other[index] !== undefined &&
+      same(move.recipient, other[index].recipient) &&
+      move.from === other[index].from &&
+      move.to === other[index].to,
+  );
+
+// Thank and Reply on a reply `draft`, thanking `introducer`: the moves to review, the thank-you line
+// it adds, and `apply`, the edit that makes them on the Draft as it is by then. The introducer moves
+// to Bcc and the introduced person to To, each once, and every other recipient keeps its field and
+// place; the line becomes the body's first paragraph. None when the Draft no longer holds both
+// people, as after the person removed one; `apply` gives none when the moves reviewed are no longer
+// the ones it would make, so they are reviewed again.
+export const thankAndReply = (
+  t: Translate,
+  draft: Draft,
+  people: Readonly<{ introducer: Recipient; introduced: Recipient }>,
+) => {
+  const planned = plan(t, draft, people);
+  return planned === undefined
+    ? undefined
+    : {
+        moves: planned.moves,
+        line: planned.line,
+        apply: (current: Draft): Draft | undefined => {
+          const again = plan(t, current, people);
+          return again !== undefined && sameMoves(again.moves, planned.moves)
+            ? again.draft
+            : undefined;
+        },
+      };
 };
