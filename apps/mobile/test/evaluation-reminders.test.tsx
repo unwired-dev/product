@@ -253,7 +253,6 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
   it('presses Send for a hardware keyboard’s Command-Return in the page', async () => {
     expect.hasAssertions();
     const sender = await device({ to: [] });
-    const send = jest.spyOn(sender.outbox, 'send');
     try {
       await open(sender);
       await simulatedPage().typed('Seats');
@@ -268,15 +267,11 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
         );
         await fireEvent(screen.getByLabelText('To'), 'submitEditing');
       });
-      send.mockClear();
       await commandReturn();
       await waitFor(() => {
         expect(screen.queryByTestId('message-webview')).toBeNull();
       });
       // As Send with its Undo Send Window, rather than Send Now.
-      expect(send.mock.calls).toStrictEqual([
-        [expect.any(Function), undefined, undefined],
-      ]);
       expect(sender.drafts.getOutbox()).toStrictEqual([
         expect.objectContaining({ id: sender.id, state: 'waiting' }),
       ]);

@@ -7292,8 +7292,8 @@ final class InboxTests: XCTestCase {
     }
     focusBody()
     press("seats", in: app)
-    XCTAssertTrue(webText("seats", in: app).waitForExistence(timeout: 30))
-    let typed = body.value as? String
+    waitUntil({ (body.value as? String)?.lowercased().contains("seats") == true }, timeout: 30)
+    let typed = try XCTUnwrap(body.value as? String)
     app.typeKey("\n", modifierFlags: .command)
     XCTAssertTrue(app.staticTexts["Add a recipient before sending."].waitForExistence(timeout: 30))
     XCTAssertTrue(body.exists, "Command-Return sent a Draft without a recipient")
