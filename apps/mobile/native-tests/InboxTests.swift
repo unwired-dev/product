@@ -5978,6 +5978,56 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 10))
   }
 
+  // #3742: beside iPad's reader, a hardware keyboard's J and K open the message row below or above
+  // the open one, as tapping it does, while the search field still takes j and k as typing.
+  func testIPadNextPreviousMessage() throws {
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "iPhone's reader covers the list")
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock {
+      XCUIDevice.shared.orientation = .portrait
+      if app.state != .notRunning { app.terminate() }
+    }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    rotate(app, to: .landscapeLeft)
+    let screen = XCUIScreen.main
+    // The message rows the list shows, top to bottom, and the one open in the reader.
+    let list = app.descendants(matching: .any)["Inbox messages"].firstMatch
+    XCTAssertTrue(list.waitForExistence(timeout: 10))
+    let rows = list.buttons.matching(NSPredicate(format: "label CONTAINS %@", ". "))
+    // Opening a row reads its message, which drops the label's leading "Unread. ".
+    func read(_ label: String) -> String { label.replacingOccurrences(of: "Unread. ", with: "") }
+    func opened() -> String? {
+      rows.matching(NSPredicate(format: "selected == true")).allElementsBoundByIndex.first
+        .map { read($0.label) }
+    }
+    let first = read(rows.element(boundBy: 0).label)
+    let second = read(rows.element(boundBy: 1).label)
+    XCTAssertNil(opened())
+    // K with no message open does nothing; J opens the first message, then the one below.
+    press("k", in: app)
+    press("j", in: app)
+    waitUntil { opened() == first }
+    press("j", in: app)
+    waitUntil { opened() == second }
+    attachScreen("iPad Next Message (J)", of: screen, to: self)
+    press("k", in: app)
+    waitUntil { opened() == first }
+    attachScreen("iPad Previous Message (K)", of: screen, to: self)
+    // The search field takes j and k as typing, and the open message stays.
+    let search = app.searchFields["Search senders and subjects"]
+    focus(search) { self.hasFocus(search) }
+    press("jk", in: app)
+    waitUntil { search.value as? String == "jk" }
+    attachScreen("iPad search typing j and k", of: screen, to: self)
+  }
+
   // #3765: on iPad a hardware keyboard's Command-1 shows All Inboxes, as its sidebar row does, also
   // with a text field focused, and Command-F focuses the search field, as Search Mail does.
   func testIPadSearchAndAllInboxesKeys() throws {

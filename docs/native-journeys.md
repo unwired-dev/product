@@ -1535,6 +1535,15 @@ selected again, both pinned, the pane offers **Unpin**, which unpins them. The c
 with Select", "iPad Bulk Selection", "iPad Bulk Undo" and "iPad Bulk Selection Unpin" are named with
 the appearance.
 
+`testIPadNextPreviousMessage` runs on iPad on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testIPadNextPreviousMessage`
+([#3742](https://github.com/unwired-dev/product/issues/3742)); iPhone skips it. In landscape it
+connects the synthetic Gmail mailbox and presses hardware keys with no field focused: K opens
+nothing, J opens the list's first message, J again the one below it and K the first again, each
+row taking the selected trait. With the search field focused, j and k type into it. The captures
+"iPad Next Message (J)", "iPad Previous Message (K)" and "iPad search typing j and k" are named
+with the appearance.
+
 `testIPadSearchAndAllInboxesKeys` runs on iPad on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testIPadSearchAndAllInboxesKeys`
 ([#3765](https://github.com/unwired-dev/product/issues/3765)); iPhone skips it. In landscape it
@@ -1956,7 +1965,8 @@ These steps still use touch on iPhone and iPad:
 
 - Opening the palette, by the header swipe or the iPad command input. iOS
   offers no Command-K without native key commands.
-- Opening a row.
+- Opening a row on iPhone. On iPad, J and K open rows beside the reader
+  (`testIPadNextPreviousMessage`, [#3742](https://github.com/unwired-dev/product/issues/3742)).
 - Returning the caret to the reply's body after Tab moves it to To, and
   placing it after the link in the reopened Draft for Edit Link.
 - The Format panel and format bar controls, including Add Link, Edit Link,

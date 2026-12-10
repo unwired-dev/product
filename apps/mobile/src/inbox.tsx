@@ -53,6 +53,7 @@ import {
   use,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -66,14 +67,14 @@ import type { useGmailSearch } from './mailbox.tsx';
 import type { InboxMailbox } from './private-storage.ts';
 import type { MailboxView } from './sidebar.tsx';
 
-import { PaletteHint } from './command-palette.tsx';
+import { PaletteHint, useCommandPalette } from './command-palette.tsx';
 import {
   DraftHeading,
   DraftList,
   DraftRow,
   useOpenDraft,
 } from './composer.tsx';
-import { Button, Notice, SFSymbol } from './design.tsx';
+import { ArrowKeys, Button, Notice, SFSymbol } from './design.tsx';
 import { ErrorReportingContext } from './error-reporting.tsx';
 import { FolderChoice } from './folder-choice.tsx';
 import {
@@ -135,7 +136,10 @@ import {
   useOutboxView,
 } from './outbox.tsx';
 import { usePinAction, usePinned } from './pins.tsx';
-import { AccountContext } from './registration-gate.tsx';
+import {
+  AccountContext,
+  SettingsCoveredContext,
+} from './registration-gate.tsx';
 import { useSelectionPane } from './selection-pane.tsx';
 import { useInboxSelection } from './selection.ts';
 import { SidebarToggleContext } from './sidebar-toggle.tsx';
@@ -1509,6 +1513,12 @@ export function Inbox({
           : [],
     };
   };
+  const beside = besideReader({
+    inWindow,
+    composing,
+    sidebar: use(SidebarToggleContext),
+    selected,
+  });
   // iPhone, and iPad's list beside the reader, select listed messages, not Drafts or the Outbox
   // (#3528, #3547).
   const selection = useInboxSelection({
@@ -1520,17 +1530,109 @@ export function Inbox({
     scope: JSON.stringify([profile, scope, folder, view, searching]),
     searching,
     toolbar,
-    ...besideReader({
-      inWindow,
-      composing,
-      sidebar: use(SidebarToggleContext),
-      selected,
-    }),
+    ...beside,
     onClose,
     rowOf: selectedRowOf,
     pinned,
   });
   useSelectionPane(selection.pane);
+  // fallow-ignore-start code-duplication -- The Mac's Inbox opens and scrolls to rows for J and K the same way: the apps share no UI package.
+  // The message row last opened, by section and row, as a search can list a message twice: saved
+  // and on the server.
+  const opened = useRef('');
+  // The sections the list last rendered, in which a scroll finds its row, kept before a retry can run.
+  const listedSections = useRef(placed);
+  useLayoutEffect(() => {
+    listedSections.current = placed;
+  });
+  // The row J or K last scrolled to, by section and row, which a scroll to a row not measured yet
+  // tries again.
+  const revealing = useRef<{ section: string; row: string; tries: number }>(
+    undefined,
+  );
+  // Scrolls that row to the list's middle, unless it left the list. A section's header takes its
+  // first index.
+  const scrollToRow = (pending: NonNullable<typeof revealing.current>) => {
+    const sectionIndex = listedSections.current.findIndex(
+      ({ key }) => key === pending.section,
+    );
+    const itemIndex =
+      listedSections.current[sectionIndex]?.data.findIndex(
+        (row) => rowKey(row) === pending.row,
+      ) ?? -1;
+    if (itemIndex === -1) {
+      revealing.current = undefined;
+      return;
+    }
+    list.current?.scrollToLocation({
+      sectionIndex,
+      itemIndex: itemIndex + 1,
+      viewPosition: 0.5,
+    });
+  };
+  // Opens a message row as tapping it does; a server result names no folder.
+  const openRow = (
+    item: Readonly<{ mailbox: InboxMailbox; message: { id: string } }>,
+    section: string,
+  ) => {
+    opened.current = `${section}\n${rowKey(item)}`;
+    // An earlier scroll still trying again no longer moves the list away from this row.
+    revealing.current = undefined;
+    motion.interrupt();
+    void select({
+      mailbox: item.mailbox.id,
+      id: item.message.id,
+      ...(section === 'gmail'
+        ? {}
+        : selectionOf(item.mailbox.id, item.message.id)),
+    });
+  };
+  // fallow-ignore-end code-duplication
+  // On iPad beside the reader, a hardware keyboard's J and K open the message row below or above the
+  // open one, as on the Mac (#3436), and scroll it to the list's middle. With none open, J opens the
+  // first.
+  const moveSelection = (next: boolean) => {
+    const step = next ? 1 : -1;
+    const messageRows = sections.flatMap(({ key, data }) =>
+      data.flatMap((item) =>
+        'outbox' in item || 'draft' in item ? [] : [{ item, section: key }],
+      ),
+    );
+    const isOpen = (index: number) => {
+      const row = messageRows[index];
+      return (
+        row !== undefined &&
+        selected?.mailbox === row.item.mailbox.id &&
+        selected.id === row.item.message.id
+      );
+    };
+    const last = messageRows.findIndex(
+      (row, index) =>
+        `${row.section}\n${rowKey(row.item)}` === opened.current &&
+        isOpen(index),
+    );
+    const at =
+      last === -1 ? messageRows.findIndex((_, index) => isOpen(index)) : last;
+    if (at === -1 && !next) {
+      return;
+    }
+    // A copy of the open message beside it, saved and on the server, is passed over.
+    let to = at === -1 ? 0 : at + step;
+    while (isOpen(to)) {
+      to += step;
+    }
+    const target = messageRows[to];
+    if (target === undefined) {
+      return;
+    }
+    openRow(target.item, target.section);
+    revealing.current = {
+      section: target.section,
+      row: rowKey(target.item),
+      tries: 0,
+    };
+    scrollToRow(revealing.current);
+  };
   const empty = (
     <EmptyInbox
       unconnected={unconnected}
@@ -1625,12 +1727,32 @@ export function Inbox({
           </InboxHeading>
           <SectionList
             ref={list}
+            // A far row is not measured yet: scroll near it by the average row height, then try
+            // again once it is.
+            // fallow-ignore-start code-duplication -- The Mac's Inbox list retries the same way: the apps share no UI package.
+            onScrollToIndexFailed={({ averageItemLength, index }) => {
+              list.current
+                ?.getScrollResponder()
+                ?.scrollTo({ y: averageItemLength * index });
+              const pending = revealing.current;
+              if (pending !== undefined && pending.tries < 10) {
+                pending.tries += 1;
+                setTimeout(() => {
+                  if (revealing.current === pending) {
+                    scrollToRow(pending);
+                  }
+                }, 100);
+              }
+            }}
+            // fallow-ignore-end code-duplication
             accessibilityLabel={t('inbox.messages')}
             automaticallyAdjustKeyboardInsets
             // One tap on a result or a mail server search action acts while the search field has focus (#2549).
             keyboardShouldPersistTaps="handled"
             maintainVisibleContentPosition={keepPosition}
             onScrollBeginDrag={() => {
+              // A drag ends a J or K scroll still trying again.
+              revealing.current = undefined;
               motion.interrupt();
             }}
             // Scroll events come at most every 50 ms, the list's own cell-update batching period,
@@ -1854,17 +1976,9 @@ export function Inbox({
                     checked={selection.checked(item)}
                     joined={selection.joined(item, section.data[index + 1])}
                     onSelect={() => {
-                      if (selection.toggled(item)) {
-                        return;
+                      if (!selection.toggled(item)) {
+                        openRow(item, section.key);
                       }
-                      motion.interrupt();
-                      void select({
-                        mailbox: item.mailbox.id,
-                        id: item.message.id,
-                        ...(section.key === 'gmail'
-                          ? {}
-                          : selectionOf(item.mailbox.id, item.message.id)),
-                      });
                     }}
                     selected={
                       selected?.mailbox === item.mailbox.id &&
@@ -1923,6 +2037,12 @@ export function Inbox({
             selection={selection.toolbar}
           />
         </View>
+        <MessageKeys
+          beside={beside.beside}
+          visible={visible}
+          selecting={selection.selecting}
+          onMessage={moveSelection}
+        />
       </SafeAreaView>
     </View>
   );
@@ -1972,6 +2092,33 @@ function besideReader({
     beside: ipad && inWindow && composing === undefined && !mailboxesInList,
     opened: selected === undefined ? '' : `${selected.mailbox}\n${selected.id}`,
   };
+}
+
+// J and K while the list shows beside iPad's reader, outside selecting, the Command Palette and
+// Settings.
+function MessageKeys({
+  beside,
+  visible,
+  selecting,
+  onMessage,
+}: Readonly<{
+  beside: boolean;
+  visible: boolean | undefined;
+  selecting: boolean;
+  onMessage: (next: boolean) => void;
+}>) {
+  const palette = useCommandPalette();
+  const covered = use(SettingsCoveredContext);
+  return beside &&
+    visible !== false &&
+    !selecting &&
+    !palette.isOpen &&
+    !covered ? (
+    <ArrowKeys
+      testID="message-keys"
+      onMessage={onMessage}
+    />
+  ) : null;
 }
 
 // The system toolbar holds New Message, so it needs onCompose (#1534).
