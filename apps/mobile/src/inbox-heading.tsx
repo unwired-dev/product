@@ -16,6 +16,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import {
   inboxCommands,
+  mergeCommands,
   sidebarCommands,
 } from '@private-email/mail-core/commands';
 import { allInboxes, favoriteView } from '@private-email/mail-core/mailboxes';
@@ -28,6 +29,7 @@ import {
   CommandInput,
   RegisterCommands,
   useCommandPalette,
+  useCommandRegistry,
   usePaletteHeader,
 } from './command-palette.tsx';
 import { ArrowKeys, NavigationChrome } from './design.tsx';
@@ -187,11 +189,12 @@ export function SearchScope({
   );
 }
 
-// A hardware keyboard's Command-F runs Search Mail and Command-1 shows All Inboxes, as on the Mac
-// (#3437), outside the Command Palette, Settings and a compact window's New Message sheet.
-// Command-Z runs the newest Undo toast's Undo, as Edit › Undo does on the Mac (#2188), outside
-// them and a reader or composer that hides the toasts. The receiver stays mounted under them: one
-// mounted while iPhone's reader covers the Inbox would be out of the window, which takes no keys.
+// A hardware keyboard's Command-F runs Search Mail, Command-1 shows All Inboxes (#3437) and
+// Command-N runs New Message while the palette offers it (#2174), as on the Mac, outside the Command
+// Palette, Settings and a compact window's New Message sheet. Command-Z runs the newest Undo toast's
+// Undo, as Edit › Undo does on the Mac (#2188), outside them and a reader or composer that hides the
+// toasts. The receiver stays mounted under them: one mounted while iPhone's reader covers the Inbox
+// would be out of the window, which takes no keys.
 function InboxKeys({
   search,
   show,
@@ -202,6 +205,7 @@ function InboxKeys({
   detail: 'reader' | 'composer' | undefined;
 }>) {
   const palette = useCommandPalette();
+  const registry = useCommandRegistry();
   const settingsCovered = use(SettingsCoveredContext);
   // The compact window, whose composer is a sheet.
   const compact = use(WindowBarContext) === undefined;
@@ -221,6 +225,14 @@ function InboxKeys({
           return;
         }
         if (covered) {
+          return;
+        }
+        if (key === 'newMessage') {
+          void mergeCommands(registry.getSnapshot())
+            .find(
+              ({ id, disabled }) => id === 'compose' && disabled === undefined,
+            )
+            ?.run?.();
           return;
         }
         void (key === 'search' ? search?.() : show(favoriteView(allInboxes)));

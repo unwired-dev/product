@@ -50,6 +50,7 @@ import {
   Alert,
   AppState,
   Dimensions,
+  Keyboard,
   Linking,
   StyleSheet,
   useWindowDimensions,
@@ -1835,6 +1836,90 @@ describe('connected Gmail Inbox', () => {
     }
   });
 
+  it('opens the next and previous search result beside iPad’s reader with Down and Up Arrow in the search field', async () => {
+    expect.hasAssertions();
+    const platform = jest.replaceProperty(
+      jest.requireActual<{ ipad: typeof ipad }>('../src/inbox-styles.ts'),
+      'ipad',
+      true,
+    );
+    try {
+      const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+      for (const subject of [
+        'Tickets for Lisbon',
+        'Lunch on Friday',
+        'Lisbon hotel',
+      ]) {
+        gmail.deliver({ subject });
+      }
+      await renderConnected(gmail.native, 'gmail', {
+        windowBar: createWindowBar(),
+      });
+      await screen.findByRole('button', { name: /Lunch on Friday/u });
+      const field = screen.getByLabelText('Search senders and subjects');
+      await fireEvent(field, 'focus');
+      await fireEvent.changeText(field, 'Lisbon');
+      // The saved results, then Gmail's own below them once typing pauses.
+      await waitFor(() => {
+        expect(screen.getAllByRole('button', { name: /Lisbon/u })).toHaveLength(
+          4,
+        );
+      });
+      // The native view around the field taking its Down and Up Arrow.
+      const keys = () =>
+        screen.getByTestId('search-keys', { includeHiddenElements: true });
+      const press = async (key: 'ArrowDown' | 'ArrowUp') => {
+        await act(() => {
+          keys().props.onArrow({ nativeEvent: { key } });
+        });
+      };
+      const opened = () =>
+        within(screen.getByTestId('inbox-surface'))
+          .queryAllByRole('button', { selected: true })
+          .map(({ props }) => props.accessibilityLabel);
+      expect(keys()).toHaveProp('enabled', true);
+      // Opening a result keeps the field focused, so the next arrow reaches it.
+      const dismiss = jest.spyOn(Keyboard, 'dismiss');
+
+      // Up with nothing open does nothing; Down opens the first result, then the one below it,
+      // passing over the Inbox rows search does not list, and Up opens the one above again.
+      await press('ArrowUp');
+      expect(opened()).toStrictEqual([]);
+      await press('ArrowDown');
+      await expect(
+        screen.findByRole('header', { name: 'Lisbon hotel' }),
+      ).resolves.toBeVisible();
+      await press('ArrowDown');
+      await expect(
+        screen.findByRole('header', { name: 'Tickets for Lisbon' }),
+      ).resolves.toBeVisible();
+      // Gmail's own result for the open message is selected with it.
+      expect(opened()).toStrictEqual([
+        expect.stringContaining('Tickets for Lisbon'),
+        expect.stringContaining('Tickets for Lisbon'),
+      ]);
+      await press('ArrowUp');
+      await expect(
+        screen.findByRole('header', { name: 'Lisbon hotel' }),
+      ).resolves.toBeVisible();
+      expect(dismiss).not.toHaveBeenCalled();
+      dismiss.mockRestore();
+      // Search stays open with its results, so typing continues.
+      expect(screen.getAllByRole('button', { name: /Lisbon/u })).toHaveLength(
+        4,
+      );
+      expect(
+        screen.queryByRole('button', { name: /Lunch on Friday/u }),
+      ).toBeNull();
+
+      // While the Command Palette is open, the arrows edit the field again.
+      await openPalette(screen.getByRole('header', { name: 'Lisbon hotel' }));
+      expect(keys()).toHaveProp('enabled', false);
+    } finally {
+      platform.restore();
+    }
+  });
+
   it('selects messages beside iPad’s reader with Select and archives them from the selection pane with one toast and one Undo', async () => {
     expect.hasAssertions();
     const platform = jest.replaceProperty(
@@ -2343,6 +2428,136 @@ describe('connected Gmail Inbox', () => {
       for (const inbox of inboxes) {
         inbox.forget();
       }
+    }
+  });
+
+  // As the Mac's notice does, Undo after Not Spam moves the message back to Spam (#3853).
+  it.each([
+    {
+      provider: 'gmail' as const,
+      spam: 'Spam',
+      setUp: () => {
+        const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+        const offer = gmail.deliver({ subject: 'Seed catalogue' });
+        gmail.setLabel(offer, 'SPAM', true);
+        gmail.setLabel(offer, 'INBOX', false);
+        return {
+          native: gmail.native,
+          address: 'alex@example.invalid',
+          place: () =>
+            gmail
+              .labelsOf(offer)
+              .filter((label) => ['INBOX', 'SPAM'].includes(label))
+              .join(','),
+          inbox: 'INBOX',
+          spam: 'SPAM',
+        };
+      },
+    },
+    {
+      provider: 'microsoft-graph' as const,
+      spam: 'Junk Email',
+      setUp: () => {
+        const graph = createSyntheticGraph({
+          address: 'casey@example.invalid',
+        });
+        const offer = graph.deliver({
+          subject: 'Seed catalogue',
+          folder: 'junkemail',
+        });
+        return {
+          native: graph.native,
+          address: 'casey@example.invalid',
+          place: () => graph.folderOf(offer),
+          inbox: 'inbox',
+          spam: 'junkemail',
+        };
+      },
+    },
+  ])(
+    'offers Undo after $provider Not Spam, which moves the message back to $spam',
+    async ({ provider, spam, setUp }) => {
+      expect.hasAssertions();
+      const { native, address, place, ...where } = setUp();
+      await renderConnected(native, provider);
+      await act(async () => {
+        await fireEvent.press(
+          await screen.findByRole('button', { name: `${spam}. In ${address}` }),
+        );
+      });
+      await fireEvent.press(
+        await screen.findByRole('button', { name: /Seed catalogue/u }),
+      );
+      await chooseFromMenu(screen.getByLabelText('More'), 'Not Spam');
+      await waitFor(() => {
+        expect(place()).toBe(where.inbox);
+      });
+      const toast = within(screen.getByTestId('list-notice'));
+      expect(
+        toast.getByText('Moved back to the Inbox: “Seed catalogue”.'),
+      ).toBeVisible();
+      await act(async () => {
+        await fireEvent.press(toast.getByRole('button', { name: 'Undo' }));
+      });
+      await waitFor(() => {
+        expect(place()).toBe(where.spam);
+      });
+      expect(
+        screen.getByText('Moved back to Spam: “Seed catalogue”.'),
+      ).toBeVisible();
+      // An Undo is final.
+      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    },
+  );
+
+  it('offers Undo after IMAP Not Spam, which moves the message back to Junk', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Junk', ['junk']);
+    imap.deliver('INBOX', { subject: 'Lunch on Friday' });
+    imap.deliver('Junk', { subject: 'Seed catalogue' });
+    const inbox = createImapInbox(imap.native);
+    try {
+      await render(
+        <InboxProvider mailboxes={singleMailbox(inbox, 'home-mailbox')}>
+          <Inbox
+            onSelect={() => undefined}
+            selected={undefined}
+            view={{ mailbox: 'home-mailbox', folder: 'Junk' }}
+          />
+        </InboxProvider>,
+      );
+      await act(inbox.load);
+      await act(() => inbox.openFolder('Junk'));
+      const row = await screen.findByRole('button', {
+        name: /Seed catalogue/u,
+      });
+      // Not Spam, which the row's actions call Move to Inbox.
+      await act(async () => {
+        await fireEvent(row, 'accessibilityAction', {
+          nativeEvent: { actionName: 'restore' },
+        });
+      });
+      const toast = within(screen.getByTestId('list-notice'));
+      expect(
+        toast.getByText('Moved back to the Inbox: “Seed catalogue”.'),
+      ).toBeVisible();
+      await act(async () => {
+        await fireEvent.press(toast.getByRole('button', { name: 'Undo' }));
+      });
+      await waitFor(() => {
+        expect(imap.server.changes).toStrictEqual([
+          expect.stringMatching(/^move Junk \d+ INBOX$/u),
+          expect.stringMatching(/^move INBOX \d+ Junk$/u),
+        ]);
+      });
+      expect(
+        screen.getByText('Moved back to Spam: “Seed catalogue”.'),
+      ).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    } finally {
+      await cleanup();
+      inbox.forget();
     }
   });
 

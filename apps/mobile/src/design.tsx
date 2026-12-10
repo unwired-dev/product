@@ -635,6 +635,10 @@ const NativeArrowKeys = requireNativeComponent<
     readonly onResponse: (
       event: NativeSyntheticEvent<{ kind: ResponseKey }>,
     ) => void;
+    readonly organize: boolean;
+    readonly onOrganize: (
+      event: NativeSyntheticEvent<{ kind: OrganizeKey }>,
+    ) => void;
     readonly inboxKeys: boolean;
     readonly onInboxKey: (
       event: NativeSyntheticEvent<{ key: InboxKey }>,
@@ -646,8 +650,11 @@ const NativeArrowKeys = requireNativeComponent<
 
 type ResponseKey = 'reply' | 'replyAll' | 'forward';
 
-// Command-F, Command-1 and Command-Z.
-export type InboxKey = 'search' | 'allInboxes' | 'undo';
+// E, Delete and Shift-L.
+type OrganizeKey = 'archive' | 'trash' | 'pin';
+
+// Command-F, Command-1, Command-N and Command-Z.
+export type InboxKey = 'search' | 'allInboxes' | 'newMessage' | 'undo';
 
 // A hardware keyboard's Up and Down Arrow, as `ArrowUp` and `ArrowDown`, while `enabled`, its
 // Tab and Shift-Tab while `tabs`, and its Escape or Command-period while `onEscape` is given:
@@ -658,9 +665,10 @@ export type InboxKey = 'search' | 'allInboxes' | 'undo';
 // Command-K from anywhere inside, which this view takes itself while nothing else takes the keys.
 // While `onMessage` is given, J and K from anywhere in the window with no field focused and nothing
 // presented over it, as `next` for J. While `onResponse` is given, R, Shift-R and F the same way, as
-// `reply`, `replyAll` and `forward`. While `onMove` is given, V the same way.
-// While `onInboxKey` is given, Command-F and Command-1 from anywhere in the window with nothing
-// presented over it, and Command-Z the same way while no field takes it.
+// `reply`, `replyAll` and `forward`. While `onOrganize` is given, E, Delete and Shift-L the same
+// way, as `archive`, `trash` and `pin`. While `onMove` is given, V the same way.
+// While `onInboxKey` is given, Command-F, Command-1 and Command-N from anywhere in the window with
+// nothing presented over it, and Command-Z the same way while no field takes it.
 // While `onSend` is given, Command-Return from anywhere inside.
 // fallow-ignore-next-line complexity -- Each key prop maps to its native flag and event; the Inbox, composer and palette suites press each.
 export function ArrowKeys({
@@ -678,6 +686,7 @@ export function ArrowKeys({
   onMessage,
   onMove,
   onResponse,
+  onOrganize,
   onInboxKey,
   onSend,
   contentStyle,
@@ -695,6 +704,7 @@ export function ArrowKeys({
   readonly onMessage?: ((next: boolean) => void) | undefined;
   readonly onMove?: (() => void) | undefined;
   readonly onResponse?: ((kind: ResponseKey) => void) | undefined;
+  readonly onOrganize?: ((kind: OrganizeKey) => void) | undefined;
   readonly onInboxKey?: ((key: InboxKey) => void) | undefined;
   readonly onSend?: () => void;
   readonly contentStyle?: ViewProps['style'];
@@ -731,6 +741,10 @@ export function ArrowKeys({
       responses={onResponse !== undefined}
       onResponse={({ nativeEvent }) => {
         onResponse?.(nativeEvent.kind);
+      }}
+      organize={onOrganize !== undefined}
+      onOrganize={({ nativeEvent }) => {
+        onOrganize?.(nativeEvent.kind);
       }}
       inboxKeys={onInboxKey !== undefined}
       onInboxKey={({ nativeEvent }) => {

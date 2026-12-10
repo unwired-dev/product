@@ -611,22 +611,45 @@ export function createSyntheticGraph({
       ? notFound()
       : respond({ ...selected(url, found), ...placement(found) });
   };
-  // Graph's search of every folder: each quoted word must appear in the sender, subject or preview.
+  // Graph's search of every folder: each quoted word must appear in the sender, subject or preview,
+  // and each KQL property restriction the Inbox writes must hold.
+  const searchTerm = (each: SyntheticGraphMessage, word: string) => {
+    const day = each.receivedDateTime.slice(0, 10);
+    const { property, value = '' } =
+      /^(?<property>from:|hasattachments:|received>=|received<)(?<value>.+)$/u.exec(
+        word,
+      )?.groups ?? {};
+    if (property === 'from:') {
+      return `${each.from.name} ${each.from.address}`
+        .toLowerCase()
+        .includes(value);
+    }
+    if (property === 'hasattachments:') {
+      return hasAttachments(each) === (value === 'true');
+    }
+    if (property !== undefined) {
+      return property === 'received>=' ? day >= value : day < value;
+    }
+    return [each.from.name, each.from.address, each.subject, each.bodyPreview]
+      .join(' ')
+      .toLowerCase()
+      .includes(word);
+  };
   const searchPage = (url: URL) => {
     const search = url.searchParams.get('$search');
     if (url.pathname !== '/v1.0/me/messages' || search === null) {
       return undefined;
     }
     searches.push(search);
-    const words = search.replaceAll(/^"|"$/gu, '').toLowerCase().split(/\s+/u);
+    // The received days' group of restrictions reads as its restrictions.
+    const words = search
+      .replaceAll(/^"|"$|[()]/gu, '')
+      .split(/\s+/u)
+      .filter((word) => word !== 'AND')
+      .map((word) => word.toLowerCase());
     const matching = Arr.sort(
       [...messages.values()].filter((each) =>
-        words.every((word) =>
-          [each.from.name, each.from.address, each.subject, each.bodyPreview]
-            .join(' ')
-            .toLowerCase()
-            .includes(word),
-        ),
+        words.every((word) => searchTerm(each, word)),
       ),
       Order.flip(
         Order.mapInput(

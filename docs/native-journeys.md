@@ -1597,9 +1597,12 @@ the appearance.
 ([#3742](https://github.com/unwired-dev/product/issues/3742)); iPhone skips it. In landscape it
 connects the synthetic Gmail mailbox and presses hardware keys with no field focused: K opens
 nothing, J opens the list's first message, J again the one below it and K the first again, each
-row taking the selected trait. With the search field focused, j and k type into it. The captures
-"iPad Next Message (J)", "iPad Previous Message (K)" and "iPad search typing j and k" are named
-with the appearance.
+row taking the selected trait. With the search field focused, j and k type into it. In the same
+field, after "example" lists every Inbox message with the open one first, Down Arrow opens the
+result below it and then the next, and Up Arrow the one above again, while the field keeps its focus
+and text and a typed s lands after it ([#3858](https://github.com/unwired-dev/product/issues/3858)). The captures
+"iPad Next Message (J)", "iPad Previous Message (K)", "iPad search typing j and k", "iPad search
+Down Arrow" and "iPad search Up Arrow" are named with the appearance.
 
 `testIPadResponseKeys` runs on iPad on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testIPadResponseKeys`
@@ -1609,6 +1612,17 @@ field focused: R, Shift-R and F each open the composer with the reply's or forwa
 Close then leaves. With the search field focused, r, R and f type into it and no composer opens.
 The captures "iPad Reply (R)", "iPad Reply All (Shift-R)", "iPad Forward (F)" and "iPad search
 typing r, R and f" are named with the appearance.
+
+`testIPadOrganizeKeys` runs on iPad on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testIPadOrganizeKeys`
+([#3822](https://github.com/unwired-dev/product/issues/3822)); iPhone skips it. In landscape it
+connects the synthetic Gmail mailbox, opens Rowan Hale's message and presses hardware keys with no
+field focused: Shift-L turns the toolbar's Pin into Unpin and back, and E archives the message,
+which leaves the list. With the welcome message open and the search field focused, e, e and Shift-L
+type "eeL" into it and the message stays open. Delete is left to the iPad reader's Jest suite:
+XCUITest's `typeKey` delivers no Delete on the iOS 27 Simulator, not even into a focused field. The
+captures "iPad Pin (Shift-L)", "iPad Archive (E)" and "iPad search typing e and L" are named with
+the appearance.
 
 `testIPadMoveKey` runs on iPad on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testIPadMoveKey`
@@ -1634,6 +1648,13 @@ which covers the Inbox, Command-1 does nothing while the Command Palette is open
 once the palette is cancelled, returns to the Inbox; from the reader again Command-F returns to it
 with the toolbar's search field focused. The captures "iPhone All Inboxes (Command-1)" and
 "iPhone Search (Command-F)" are named with the appearance.
+
+`testNewMessageKey` runs on iPhone and iPad on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testNewMessageKey` ([#3827](https://github.com/unwired-dev/product/issues/3827)).
+It connects the synthetic Gmail mailbox; once **New Message** is enabled, Command-N opens a
+composer, which the journey closes and deletes; it opens a message and Command-N opens a composer
+from the reader too. The captures "New Message (Command-N)" and "New Message from a reader
+(Command-N)", prefixed with the device kind, are named with the appearance.
 
 `testIPadUndoKey` runs on iPad on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testIPadUndoKey`
@@ -2058,8 +2079,10 @@ These steps still use touch on iPhone and iPad:
 
 - Opening the palette, by the header swipe or the iPad command input. iOS
   offers no Command-K without native key commands.
-- Opening a row on iPhone. On iPad, J and K open rows beside the reader
-  (`testIPadNextPreviousMessage`, [#3742](https://github.com/unwired-dev/product/issues/3742)).
+- Opening a row on iPhone. On iPad, J and K open rows beside the reader, and Down
+  and Up Arrow in the search field open its results
+  (`testIPadNextPreviousMessage`, [#3742](https://github.com/unwired-dev/product/issues/3742),
+  [#3858](https://github.com/unwired-dev/product/issues/3858)).
 - Returning the caret to the reply's body after Tab moves it to To, and
   placing it after the link in the reopened Draft for Edit Link.
 - The Format panel and format bar controls, including Add Link, Edit Link,

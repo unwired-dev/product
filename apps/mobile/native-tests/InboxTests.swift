@@ -6088,7 +6088,8 @@ final class InboxTests: XCTestCase {
   }
 
   // #3742: beside iPad's reader, a hardware keyboard's J and K open the message row below or above
-  // the open one, as tapping it does, while the search field still takes j and k as typing.
+  // the open one, as tapping it does, while the search field still takes j and k as typing, and
+  // its Down and Up Arrow do as J and K (#3858).
   func testIPadNextPreviousMessage() throws {
     try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "iPhone's reader covers the list")
     continueAfterFailure = false
@@ -6135,6 +6136,30 @@ final class InboxTests: XCTestCase {
     press("jk", in: app)
     waitUntil { search.value as? String == "jk" }
     attachScreen("iPad search typing j and k", of: screen, to: self)
+    // #3858: in the search field, Down and Up Arrow open the next and previous result, as J and K
+    // do, and the field keeps its focus and text: the next character lands after it.
+    // The field's clear button empties it and leaves it focused.
+    search.buttons.firstMatch.tap()
+    waitUntil { !(search.value as? String ?? "").contains("jk") }
+    XCTAssertTrue(hasFocus(search))
+    // Every Inbox message's sender address matches, the open newest one first.
+    press("example", in: app)
+    waitUntil { search.value as? String == "example" }
+    waitUntil { rows.count >= 3 && opened() != nil }
+    let start = opened()
+    app.typeKey(.downArrow, modifierFlags: [])
+    waitUntil { opened() != nil && opened() != start }
+    let held = opened()
+    app.typeKey(.downArrow, modifierFlags: [])
+    waitUntil { opened() != nil && opened() != held }
+    attachScreen("iPad search Down Arrow", of: screen, to: self)
+    app.typeKey(.upArrow, modifierFlags: [])
+    waitUntil { opened() == held }
+    attachScreen("iPad search Up Arrow", of: screen, to: self)
+    XCTAssertTrue(hasFocus(search))
+    XCTAssertEqual(search.value as? String, "example")
+    press("s", in: app)
+    waitUntil { search.value as? String == "examples" }
   }
 
   // #3824: beside iPad's reader, a hardware keyboard's V opens the Command Palette at Move to…'s
@@ -6377,6 +6402,93 @@ final class InboxTests: XCTestCase {
     waitUntil { search.value as? String == "rRf" }
     XCTAssertFalse(composer.exists)
     attachScreen("iPad search typing r, R and f", of: screen, to: self)
+  }
+
+  // #3822: beside iPad's reader, a hardware keyboard's E, Delete and Shift-L archive, delete and
+  // pin the open message, as the toolbar's Archive, Delete and Pin do, and type in a focused field.
+  // Delete is left to Jest: XCUITest's typeKey delivers no Delete on the iOS 27 Simulator, not
+  // even into a focused field.
+  func testIPadOrganizeKeys() throws {
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "iPhone's toolbar has no Delete or Pin")
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock {
+      XCUIDevice.shared.orientation = .portrait
+      if app.state != .notRunning { app.terminate() }
+    }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    let rowan = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
+    XCTAssertTrue(rowan.waitForExistence(timeout: 30))
+    rotate(app, to: .landscapeLeft)
+    rowan.tap()
+    let screen = XCUIScreen.main
+    func toast(_ text: String) -> XCUIElement {
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+    // Shift-L pins the open message's Thread, and unpins it when pressed again.
+    XCTAssertTrue(app.buttons["Pin"].waitForExistence(timeout: 20))
+    app.typeKey("l", modifierFlags: .shift)
+    XCTAssertTrue(app.buttons["Unpin"].waitForExistence(timeout: 10))
+    attachScreen("iPad Pin (Shift-L)", of: screen, to: self)
+    app.typeKey("l", modifierFlags: .shift)
+    XCTAssertTrue(app.buttons["Pin"].waitForExistence(timeout: 10))
+    app.typeKey("e", modifierFlags: [])
+    XCTAssertTrue(toast("Archived: “Garden plans for spring”").waitForExistence(timeout: 15))
+    attachScreen("iPad Archive (E)", of: screen, to: self)
+    XCTAssertTrue(app.buttons["Rowan Hale. Garden plans for spring"].waitForNonExistence(timeout: 10))
+
+    // The search field takes e and L as typing, and the open message stays.
+    let welcome = app.buttons["test@example.invalid. Welcome to your synthetic Inbox"]
+    XCTAssertTrue(welcome.waitForExistence(timeout: 10))
+    welcome.tap()
+    XCTAssertTrue(app.buttons["Pin"].waitForExistence(timeout: 20))
+    let search = app.searchFields["Search senders and subjects"]
+    focus(search) { self.hasFocus(search) }
+    press("ee", in: app)
+    app.typeKey("l", modifierFlags: .shift)
+    waitUntil { search.value as? String == "eeL" }
+    XCTAssertTrue(app.buttons["Pin"].exists)
+    XCTAssertFalse(toast("Welcome to your synthetic Inbox”").exists)
+    attachScreen("iPad search typing e and L", of: screen, to: self)
+  }
+
+  // #3827: on iPhone and iPad a hardware keyboard's Command-N starts a New Message, as its button
+  // does, from the Inbox and with a reader open.
+  func testNewMessageKey() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    let row = app.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Rowan Hale. Garden plans for spring")
+    ).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 30))
+    let idiom = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+    let subject = app.textFields["Subject"]
+    // The key waits for New Message, as a tap does.
+    let newMessage = app.buttons["New Message"].firstMatch
+    waitUntil { newMessage.isEnabled }
+    func startWithKey(_ name: String) {
+      app.typeKey("n", modifierFlags: .command)
+      XCTAssertTrue(subject.waitForExistence(timeout: 15), "\(name): no composer")
+      attachScreen("\(idiom) \(name) (Command-N)", of: app, to: self)
+      app.buttons["Close"].tap()
+      let delete = app.buttons["Delete Draft"]
+      if delete.waitForExistence(timeout: 3) { delete.tap() }
+      XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
+    }
+    startWithKey("New Message")
+    row.tap()
+    XCTAssertTrue(app.buttons["Reply"].firstMatch.waitForExistence(timeout: 20))
+    startWithKey("New Message from a reader")
   }
 
   // #2783: iPhone Settings and the composer in the iOS text styles #2088 lists. Captures Settings,

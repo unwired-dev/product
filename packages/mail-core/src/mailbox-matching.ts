@@ -62,11 +62,12 @@ type Searched = Readonly<{
   address: string;
   subject: string;
   receivedAt: string;
+  unread: boolean;
   attachment?: true | undefined;
 }>;
 
 // A `YYYY-MM-DD` or `YYYY/MM/DD` date as days since the epoch, or undefined for any other value.
-const fieldDay = (value: string) => {
+export const fieldDay = (value: string) => {
   const { year, month, day } =
     /^(?<year>\d{4})(?<separator>[-/])(?<month>\d{1,2})\k<separator>(?<day>\d{1,2})$/u.exec(
       value,
@@ -86,7 +87,7 @@ const fieldDay = (value: string) => {
  * it never widens the results.
  *
  * @example
- *   searchQuery('from:anna after:2026-10-01 invoice', 'Europe/Prague').words; // ['INVOICE']
+ *   searchQuery('from:anna is:unread invoice', 'Europe/Prague').words; // ['INVOICE']
  *
  * @param {string} query - The search query.
  * @param {string} timeZone - The device's IANA time zone, whose calendar days
@@ -106,6 +107,10 @@ export function searchQuery(query: string, timeZone: string) {
         ({ sender, address }) =>
           folded(sender).includes(value) || folded(address).includes(value),
       );
+    } else if (field === 'SUBJECT') {
+      fields.push(({ subject }) => folded(subject).includes(value));
+    } else if (field === 'IS' && value === 'UNREAD') {
+      fields.push(({ unread }) => unread);
     } else if (field === 'HAS' && value === 'ATTACHMENT') {
       fields.push(({ attachment }) => attachment === true);
     } else if (field === 'AFTER' && day !== undefined) {
