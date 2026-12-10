@@ -6138,7 +6138,10 @@ final class InboxTests: XCTestCase {
     attachScreen("iPad search typing j and k", of: screen, to: self)
     // #3858: in the search field, Down and Up Arrow open the next and previous result, as J and K
     // do, and the field keeps its focus and text: the next character lands after it.
-    for _ in 0..<2 { app.typeKey(.delete, modifierFlags: []) }
+    // The field's clear button empties it and leaves it focused.
+    search.buttons.firstMatch.tap()
+    waitUntil { !(search.value as? String ?? "").contains("jk") }
+    XCTAssertTrue(hasFocus(search))
     // Every Inbox message's sender address matches, the open newest one first.
     press("example", in: app)
     waitUntil { search.value as? String == "example" }
