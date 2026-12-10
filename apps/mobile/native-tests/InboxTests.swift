@@ -7719,8 +7719,8 @@ final class InboxTests: XCTestCase {
     let body = app.webViews.textViews["Message body"]
     let opensFocused = { (name: String) in
       XCTAssertTrue(body.waitForExistence(timeout: 30))
-      waitUntil({ self.pageReady(app) }, timeout: 30)
-      waitUntil({ self.hasFocus(body) }, timeout: 15)
+      self.waitUntil({ self.pageReady(app) }, timeout: 30)
+      self.waitUntil({ self.hasFocus(body) }, timeout: 15)
       // iPhone's frames draw the software keyboard up with the caret in the body.
       if phone { XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10)) }
       attachScreen(name, of: app, to: self)
@@ -7728,7 +7728,7 @@ final class InboxTests: XCTestCase {
     // Digits, since the body capitalizes its first letter.
     let types = { (typed: String) in
       self.press(typed, in: app)
-      waitUntil({ (body.value as? String)?.contains(typed) == true }, timeout: 30)
+      self.waitUntil({ (body.value as? String)?.contains(typed) == true }, timeout: 30)
     }
     app.buttons["New Message"].tap()
     opensFocused("Draft editor page New Message with its body focused")
