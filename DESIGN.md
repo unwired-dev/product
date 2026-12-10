@@ -367,7 +367,9 @@ content.
   control groups use `radius.mailboxGroup` corners and 18pt inset selections.
   Its frames fit each symbol to a 20pt box, so the point size varies by symbol:
   Undo 17, Redo 16, Underline 19, Strikethrough 18, Link 16, Bold and Italic 23
-  ([#3614](https://github.com/unwired-dev/product/issues/3614)).
+  ([#3614](https://github.com/unwired-dev/product/issues/3614)). The iPad
+  format bar's Link fits its 18.4pt box the same way, at 14.72pt
+  ([#3793](https://github.com/unwired-dev/product/issues/3793)).
 - The iPhone and iPad composer Close question (Delete Draft / Save Draft) is a
   220pt glass panel with `radius.closeQuestion`, `spacing.m` padding and `spacing.s` gaps
   between 48pt `fill/quiet` capsules with centred Body labels;

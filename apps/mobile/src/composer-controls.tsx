@@ -1127,7 +1127,8 @@ export function LinkEditor({
         modifiers={[
           labelStyle('iconOnly'),
           buttonStyle('plain'),
-          font({ size: popover ? scaledToolbar.symbol : size }),
+          // The frames fit Link at 4/5 of its neighbours' symbol box, as the iPhone panel's 16 in 20.
+          font({ size: popover ? scaledToolbar.symbol * 0.8 : size }),
           foregroundStyle(colors.textPrimary),
           frame({ minWidth: 44, minHeight: 44 }),
           inactive(off),
