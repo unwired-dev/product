@@ -142,14 +142,17 @@ const styles = StyleSheet.create({
   },
   itemText: { flex: 1 },
   detail: { flex: 1 },
-  // A page's toast, centred on the page's column 16pt above the bottom of the window.
+  // A page's toast, 16pt above the bottom of the window, centred on the page's column: the
+  // column's insets less 20pt on each side, so a long message has room beside the sidebar.
   toast: {
     position: 'absolute',
-    left: 216 + spacing.s + spacing.xl,
-    right: spacing.xxl,
+    left: 216 + spacing.s,
+    right: spacing.xs,
     bottom: spacing.l,
     alignItems: 'center',
   },
+  // No wider than the slot: a longer message shortens instead of running past the window.
+  toastFit: { maxWidth: '100%' },
   covered: { display: 'none' },
   // The 28pt Back keeps the title row's height and sits 12pt before the title.
   back: { marginVertical: -spacing.xs, marginRight: spacing.xs },
@@ -677,7 +680,11 @@ export function SettingsWindow({
       <View
         pointerEvents="box-none"
         style={styles.toast}>
-        {toast}
+        <View
+          pointerEvents="box-none"
+          style={styles.toastFit}>
+          {toast}
+        </View>
       </View>
     </View>
   );
