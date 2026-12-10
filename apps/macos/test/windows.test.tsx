@@ -1888,8 +1888,11 @@ describe('mac window selection with the shared mock mailbox', () => {
     expect(
       second.getByRole('button', { name: 'Sent. In All Mailboxes' }),
     ).not.toBeSelected();
-    // Rename… asks with its name filled in.
-    await chooseFromMenu(contextMenuOf(saved), 'Rename…');
+    // Rename… in the first window asks with its name filled in, and the open search takes it.
+    await chooseFromMenu(
+      contextMenuOf(first.getByRole('button', { name: 'Maya mail' })),
+      'Rename…',
+    );
     expect(sheetShown()).toMatchObject({
       title: 'Rename Search',
       field: 'Name',
@@ -1898,13 +1901,10 @@ describe('mac window selection with the shared mock mailbox', () => {
       chooseSheetButton('Rename', 'From Maya');
       await delay(0);
     });
-    await expect(
-      second.findByText('Saved search · 1 result'),
-    ).resolves.toBeOnTheScreen();
-    await expect(
-      first.findByRole('button', { name: 'From Maya' }),
-    ).resolves.toBeOnTheScreen();
-    expect(second.getAllByText('From Maya')).toHaveLength(2);
+    await waitFor(() => {
+      expect(second.getAllByText('From Maya')).toHaveLength(2);
+    });
+    expect(second.getByText('Saved search · 1 result')).toBeOnTheScreen();
     // Choosing a view closes it and ends its search.
     await fireEvent.press(
       second.getByRole('button', { name: 'Sent. In All Mailboxes' }),
@@ -1914,7 +1914,9 @@ describe('mac window selection with the shared mock mailbox', () => {
       'value',
       '',
     );
-    // Delete Search removes it from every window.
+    // Delete Search in the first window removes it from every window, closing it where it shows.
+    await fireEvent.press(second.getByRole('button', { name: 'From Maya' }));
+    expect(second.getByText('Saved search · 1 result')).toBeOnTheScreen();
     await chooseFromMenu(
       contextMenuOf(first.getByRole('button', { name: 'From Maya' })),
       'Delete Search',
@@ -1922,6 +1924,7 @@ describe('mac window selection with the shared mock mailbox', () => {
     await waitFor(() => {
       expect(app.queryByText('From Maya')).toBeNull();
     });
+    expect(second.queryByText('Saved search · 1 result')).toBeNull();
     expect(app.queryByText('Saved Searches')).toBeNull();
   });
 

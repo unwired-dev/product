@@ -9,7 +9,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  useSyncExternalStore,
 } from 'react';
 
 import { askForText, askInSheet } from './design.tsx';
@@ -19,12 +18,14 @@ import { savedSearches } from './registration.ts';
 
 export type { SavedSearch } from '@private-email/mail-core/saved-searches';
 
-type Store = Pick<typeof savedSearches, 'searches' | 'save' | 'remove'>;
+type Store = Pick<
+  typeof savedSearches,
+  'searches' | 'save' | 'rename' | 'remove'
+>;
 
-// A Saved Search store that tells every window's sidebar when a save or removal through it ends,
-// so each reads its Profile's Saved Searches again.
+// A Saved Search store that tells every window when a change through it ends, so each reads its
+// Profile's Saved Searches again.
 export function watchedSavedSearches(store: Store) {
-  let changes = 0;
   const listeners = new Set<() => void>();
   // Resolves whether storage made the change, and tells the listeners either way.
   const changed = async (change: () => Promise<boolean>) => {
@@ -34,7 +35,6 @@ export function watchedSavedSearches(store: Store) {
     } catch {
       // A storage call that rejects made no change.
     }
-    changes += 1;
     for (const listener of listeners) {
       listener();
     }
@@ -44,6 +44,8 @@ export function watchedSavedSearches(store: Store) {
     searches: store.searches,
     save: (profile: string, search: Omit<SavedSearch, 'profile'>) =>
       changed(() => store.save(profile, search)),
+    rename: (profile: string, id: string, name: string) =>
+      changed(() => store.rename(profile, id, name)),
     remove: (profile: string, id: string) =>
       changed(() => store.remove(profile, id)),
     subscribe: (listener: () => void) => {
@@ -52,7 +54,6 @@ export function watchedSavedSearches(store: Store) {
         listeners.delete(listener);
       };
     },
-    changes: () => changes,
   };
 }
 
@@ -65,10 +66,8 @@ export const SavedSearchesContext = createContext(
 export function useSavedSearches() {
   const store = use(SavedSearchesContext);
   const profile = useProfile();
-  const changes = useSyncExternalStore(store.subscribe, store.changes);
   const [read, setRead] = useState<{
     profile: string;
-    changes: number;
     searches: readonly SavedSearch[];
   }>();
   useEffect(() => {
@@ -76,14 +75,18 @@ export function useSavedSearches() {
     const reading = async () => {
       const searches = await store.searches(profile);
       if (current && searches !== undefined) {
-        setRead({ profile, changes, searches });
+        setRead({ profile, searches });
       }
     };
     void reading();
+    const stop = store.subscribe(() => {
+      void reading();
+    });
     return () => {
       current = false;
+      stop();
     };
-  }, [store, profile, changes]);
+  }, [store, profile]);
   return read?.profile === profile ? read.searches : [];
 }
 
@@ -129,7 +132,12 @@ export function useSavedSearchActions(
     }
     return name;
   };
-  // Resolves the Saved Search stored, if any.
+  // Says so when storage refused a change and the asking view is still shown.
+  const report = (done: boolean, title: string, detail: string) => {
+    if (!done && anchor.current !== null) {
+      refused(title, detail);
+    }
+  };
   const save = async (query: string, view: SavedSearch['view']) => {
     const name = await named(
       {
@@ -140,19 +148,14 @@ export function useSavedSearchActions(
       },
       t('savedSearches.notSaved'),
     );
-    if (name === undefined) {
-      return undefined;
+    if (name !== undefined) {
+      report(
+        await store.save(profile, { id: randomId(), name, query, view }),
+        t('savedSearches.notSaved'),
+        t('savedSearches.notSavedDetail'),
+      );
     }
-    const search = { id: randomId(), name, query, view };
-    if (await store.save(profile, search)) {
-      return { ...search, profile };
-    }
-    if (anchor.current !== null) {
-      refused(t('savedSearches.notSaved'), t('savedSearches.notSavedDetail'));
-    }
-    return undefined;
   };
-  // Resolves the renamed Saved Search, if storage holds it.
   const rename = async (search: SavedSearch) => {
     const name = await named(
       {
@@ -164,31 +167,20 @@ export function useSavedSearchActions(
       },
       t('savedSearches.notRenamed'),
     );
-    if (name === undefined) {
-      return undefined;
-    }
-    const { profile: owner, ...kept } = search;
-    if (await store.save(owner, { ...kept, name })) {
-      return { ...search, name };
-    }
-    if (anchor.current !== null) {
-      refused(
+    if (name !== undefined) {
+      report(
+        await store.rename(search.profile, search.id, name),
         t('savedSearches.notRenamed'),
         t('savedSearches.notRenamedDetail'),
       );
     }
-    return undefined;
   };
-  // Resolves whether storage no longer holds it.
   const remove = async (search: SavedSearch) => {
-    const removed = await store.remove(search.profile, search.id);
-    if (!removed && anchor.current !== null) {
-      refused(
-        t('savedSearches.notDeleted'),
-        t('savedSearches.notDeletedDetail'),
-      );
-    }
-    return removed;
+    report(
+      await store.remove(search.profile, search.id),
+      t('savedSearches.notDeleted'),
+      t('savedSearches.notDeletedDetail'),
+    );
   };
   return { save, rename, remove };
 }

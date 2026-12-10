@@ -1103,7 +1103,8 @@ function SaveSearchRow({
       <Pressable
         accessibilityRole="button"
         onPress={() => {
-          void actions.save(query, view);
+          // Searching from the Outbox searches every Inbox.
+          void actions.save(query, view.outbox === true ? allInboxes : view);
         }}>
         <Text
           numberOfLines={1}
@@ -1807,7 +1808,7 @@ export function Inbox({
 
         <SaveSearchRow
           shown={offersSave(results, outboxView, savedSearch)}
-          query={query.trim()}
+          query={query}
           view={view}
         />
         <View

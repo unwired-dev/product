@@ -56,7 +56,7 @@ import { useProfileOutbox } from './outbox.tsx';
 import { InboxPreferencesContext } from './preview-lines.tsx';
 import { ProfileMonogram, promptNewProfile } from './profile-settings.tsx';
 import { AccountContext } from './registration-gate.tsx';
-import { useSavedSearchActions, useSavedSearches } from './saved-searches.tsx';
+import { useSavedSearchActions } from './saved-searches.tsx';
 import {
   SyncStatusSidebarWarning,
   limited,
@@ -675,28 +675,27 @@ const loadInboxes = (loaded: readonly InboxMailbox[]) => async () => {
   await Promise.allSettled(loaded.map(({ inbox }) => inbox.load()));
 };
 
+const noSavedSearches: readonly SavedSearch[] = [];
+
 // The Mailboxes of the window's Profile: every Inbox together, the Unified Mailboxes with the
 // Outbox after Sent while it holds a message, then each Mailbox Connection with its folders, its
 // Saved Searches, and Settings last.
 export function Mailboxes({
   view,
   onView,
+  savedSearches = noSavedSearches,
   savedSearch,
   onSavedSearch,
-  onSavedSearchChange,
   onProfile,
   toggle,
 }: {
   readonly view: MailboxView;
   readonly onView: (view: MailboxView) => void;
-  // The Saved Search the list shows in place of the view, which then shows as unselected.
+  // The Profile's Saved Searches, and the one the list shows in place of the view, which then shows
+  // as unselected.
+  readonly savedSearches?: readonly SavedSearch[];
   readonly savedSearch?: SavedSearch | undefined;
   readonly onSavedSearch?: (search: SavedSearch) => void;
-  // Saved Search `id` was renamed to `next`, or deleted.
-  readonly onSavedSearchChange?: (
-    id: string,
-    next: SavedSearch | undefined,
-  ) => void;
   // Switches the window to another Mail Profile.
   readonly onProfile: (profile: string) => void;
   // The sidebar toggle, at the trailing end of the window controls' row.
@@ -757,7 +756,6 @@ export function Mailboxes({
   };
   const favorites = section('favorites', t('mailboxes.favorites'));
   const viewShown = savedSearch === undefined;
-  const searches = useSavedSearches();
   const saved = section('saved-searches', t('savedSearches.heading'));
   // Rename… and Delete Search ask, or say they failed, on the section's window.
   const savedAnchor = useRef<View>(null);
@@ -1016,13 +1014,13 @@ export function Mailboxes({
               </Fragment>
             );
           })}
-          {searches.length === 0 ? null : (
+          {savedSearches.length === 0 ? null : (
             <View
               ref={savedAnchor}
               collapsable={false}>
               {saved.header}
               {saved.shown
-                ? searches.map((search) => (
+                ? savedSearches.map((search) => (
                     <ContextMenu
                       key={search.id}
                       sections={[
@@ -1032,13 +1030,7 @@ export function Mailboxes({
                               key: 'rename-search',
                               title: t('savedSearches.rename'),
                               symbol: 'textformat.abc',
-                              run: async () => {
-                                const renamed =
-                                  await savedActions.rename(search);
-                                if (renamed !== undefined) {
-                                  onSavedSearchChange?.(search.id, renamed);
-                                }
-                              },
+                              run: () => savedActions.rename(search),
                             },
                           ],
                         },
@@ -1048,11 +1040,7 @@ export function Mailboxes({
                               key: 'delete-search',
                               title: t('savedSearches.delete'),
                               symbol: 'trash',
-                              run: async () => {
-                                if (await savedActions.remove(search)) {
-                                  onSavedSearchChange?.(search.id, undefined);
-                                }
-                              },
+                              run: () => savedActions.remove(search),
                             },
                           ],
                         },
