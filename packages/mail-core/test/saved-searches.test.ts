@@ -204,9 +204,9 @@ describe('stored Saved Searches', () => {
     await expect(store.searches('primary')).resolves.toStrictEqual([]);
   });
 
-  it('lists nothing from a stored document that does not decode', async () => {
+  it('lists nothing from a stored document that does not decode, logging none of its fields', async () => {
     expect.hasAssertions();
-    vi.spyOn(console, 'error').mockReturnValue();
+    const error = vi.spyOn(console, 'error').mockReturnValue();
     const { state, store } = storage();
     Object.assign(state, {
       owner: state.account,
@@ -220,5 +220,6 @@ describe('stored Saved Searches', () => {
     state.document =
       '{"searches":[{"id":"search-1","profile":"primary","name":"Leases","query":"x","view":{"connection":"gmail"}}]}';
     await expect(store.searches('primary')).resolves.toBeUndefined();
+    expect(JSON.stringify(error.mock.calls)).not.toContain('connection');
   });
 });

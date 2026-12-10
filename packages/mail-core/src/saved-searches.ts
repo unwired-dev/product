@@ -3,11 +3,15 @@ import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
-import type { DraftStorageFailure } from './draft-native.ts';
 import type { Registration } from './registration.ts';
 
 import { runLogged } from './diagnostics.ts';
-import { malformed, native, ownerMismatch } from './draft-native.ts';
+import {
+  DraftStorageFailure,
+  malformed,
+  native,
+  ownerMismatch,
+} from './draft-native.ts';
 import { ownerOf } from './drafts.ts';
 import { MailViewSchema } from './profile-windows.ts';
 
@@ -33,6 +37,13 @@ const DocumentSchema = Schema.fromJsonString(
 // widens to All Inboxes.
 const strict = { onExcessProperty: 'error' } as const;
 const decodeSavedSearch = Schema.decodeUnknownOption(SavedSearchSchema);
+// An unknown field's name comes from the decrypted document, so it never reaches the log.
+const unreadable = (cause: Schema.SchemaError) =>
+  new DraftStorageFailure({
+    kind: 'failed',
+    cause,
+    diagnostic: 'invalid Saved Search document',
+  });
 const OpenedSchema = Schema.Struct({
   owner: Schema.NonEmptyString,
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
@@ -98,7 +109,7 @@ export function createSavedSearches(
           : yield* Schema.decodeUnknownEffect(DocumentSchema)(
               document,
               strict,
-            ).pipe(Effect.mapError(malformed));
+            ).pipe(Effect.mapError(unreadable));
       return { owner, revision, searches };
     });
 
