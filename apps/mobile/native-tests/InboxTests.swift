@@ -6298,10 +6298,10 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(row.waitForExistence(timeout: 30))
     let idiom = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
     let subject = app.textFields["Subject"]
+    // The key waits for New Message, as a tap does.
     let newMessage = app.buttons["New Message"].firstMatch
+    waitUntil { newMessage.isEnabled }
     func startWithKey(_ name: String) {
-      // The key waits for New Message, as a tap does.
-      waitUntil { newMessage.isEnabled }
       app.typeKey("n", modifierFlags: .command)
       XCTAssertTrue(subject.waitForExistence(timeout: 15), "\(name): no composer")
       attachScreen("\(idiom) \(name) (Command-N)", of: app, to: self)
