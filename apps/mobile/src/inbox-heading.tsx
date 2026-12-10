@@ -190,16 +190,19 @@ export function SearchScope({
 // A hardware keyboard's Command-F runs Search Mail and Command-1 shows All Inboxes, as on the Mac
 // (#3437), outside the Command Palette, Settings and a compact window's New Message sheet.
 // Command-Z runs the newest Undo toast's Undo, as Edit › Undo does on the Mac (#2188), outside
-// them and any composer, which hides the toasts. The receiver stays mounted under them: one
+// them and a reader or composer that hides the toasts. The receiver stays mounted under them: one
 // mounted while iPhone's reader covers the Inbox would be out of the window, which takes no keys.
 function InboxKeys({
   search,
   show,
   composing,
+  hidden,
 }: Readonly<{
   search: (() => Promise<void>) | undefined;
   show: (view: MailboxView) => Promise<void>;
   composing: boolean;
+  // Whether a reader covers the Inbox, and its toasts.
+  hidden: boolean;
 }>) {
   const palette = useCommandPalette();
   const settingsCovered = use(SettingsCoveredContext);
@@ -211,7 +214,7 @@ function InboxKeys({
       testID="inbox-keys"
       onInboxKey={(key) => {
         if (key === 'undo') {
-          if (!covered && !composing) {
+          if (!covered && !composing && !hidden) {
             undoNewest();
           }
           return;
@@ -309,6 +312,7 @@ export function InboxHeading({
         search={search}
         show={show}
         composing={detail === 'composer'}
+        hidden={detail === 'reader' && !regular}
       />
       <RegisterCommands
         offer={() =>

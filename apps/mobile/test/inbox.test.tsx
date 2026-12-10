@@ -4319,6 +4319,54 @@ describe('command palette', () => {
     expect(screen.getByRole('search')).toBeVisible();
   });
 
+  it('leaves the archive in place when iPhone’s reader covers the Undo toast and Command-Z is pressed', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const lunch = gmail.deliver({
+      from: 'Ana Kovač <ana@example.invalid>',
+      subject: 'Lunch on Friday',
+    });
+    gmail.deliver({
+      from: 'Oliver Park <oliver@example.invalid>',
+      subject: 'Saturday, by the river?',
+    });
+    await renderConnected(gmail.native);
+    const undoKey = async () => {
+      await act(async () => {
+        await screen
+          .getByTestId('inbox-keys', { includeHiddenElements: true })
+          .props.onInboxKey({ nativeEvent: { key: 'undo' } });
+      });
+    };
+    await fireEvent.press(
+      await screen.findByRole('button', { name: /Lunch on Friday/u }),
+    );
+    await act(async () => {
+      await fireEvent.press(screen.getByRole('button', { name: 'Archive' }));
+    });
+    await waitFor(() => {
+      expect(gmail.labelsOf(lunch)).not.toContain('INBOX');
+    });
+    // Another message's reader covers the toast, so Command-Z leaves the archive in place.
+    await fireEvent.press(
+      await screen.findByRole('button', { name: /Saturday, by the river\?/u }),
+    );
+    await screen.findByText('oliver@example.invalid');
+    await undoKey();
+    expect(gmail.labelsOf(lunch)).not.toContain('INBOX');
+    // Back in the Inbox, through Command-1, the toast's Undo is in view again.
+    await act(async () => {
+      await screen
+        .getByTestId('inbox-keys', { includeHiddenElements: true })
+        .props.onInboxKey({ nativeEvent: { key: 'allInboxes' } });
+    });
+    expect(screen.queryByText('oliver@example.invalid')).toBeNull();
+    await undoKey();
+    await waitFor(() => {
+      expect(gmail.labelsOf(lunch)).toContain('INBOX');
+    });
+  });
+
   it('navigates Settings from the account page, keeps the palette there and returns to the Inbox from it', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
