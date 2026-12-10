@@ -23,6 +23,7 @@
     "./testing/graph-mailbox": "./src/testing/graph-mailbox.ts",
     "./testing/mock-storage": "./src/testing/mock-storage.ts",
     "./theme": "./src/theme.ts",
+    "./settings-destinations": "./src/settings-destinations.ts",
     "./inbox-seed": "./src/inbox-seed.ts",
     "./testing/mock-session": "./src/testing/mock-session.ts",
     "./registration": "./src/registration.ts",
