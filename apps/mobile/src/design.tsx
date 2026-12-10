@@ -649,7 +649,7 @@ const NativeArrowKeys = requireNativeComponent<
 type ResponseKey = 'reply' | 'replyAll' | 'forward';
 
 // E, Delete and Shift-L.
-export type OrganizeKey = 'archive' | 'trash' | 'pin';
+type OrganizeKey = 'archive' | 'trash' | 'pin';
 
 // Command-F and Command-1.
 export type InboxKey = 'search' | 'allInboxes';

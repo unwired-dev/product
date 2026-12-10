@@ -966,12 +966,13 @@ const threadActions = (
     })),
 ];
 
-// On iPad a hardware keyboard's E, Delete and Shift-L press the toolbar's Archive, Delete and Pin,
-// as on the Mac (#3444), while the toolbar offers them and no palette or Settings covers the reader.
 // Whether the reader takes E, Delete and Shift-L: not beneath an open composer, which keeps it
 // mounted.
 export const OrganizeKeysContext = createContext(true);
 
+// On iPad a hardware keyboard's E, Delete and Shift-L press the toolbar's Archive, Delete and Pin,
+// as on the Mac (#3444), while the toolbar offers them and no palette or Settings covers the reader.
+// fallow-ignore-next-line complexity -- Each gate and key hides or presses one toolbar action; the iPad reader suite presses each.
 function OrganizeKeys({
   archive,
   trash,
