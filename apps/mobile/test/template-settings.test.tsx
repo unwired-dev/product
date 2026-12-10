@@ -23,19 +23,37 @@ import { MailTemplatesContext } from '../src/mail-templates-context.ts';
 import { TemplateSettings } from '../src/template-settings.tsx';
 import { documentStorage } from './document-storage.ts';
 
-// The signed-in Product Account, which a test can replace.
-const signedIn = { account: 'synthetic-product-account' };
+// The signed-in Product Account, which a test can replace or sign out.
+const signedIn: { account: string | undefined } = {
+  account: 'synthetic-product-account',
+};
+const signedInListeners = new Set<() => void>();
 const registration = {
   getSnapshot: () => ({
-    snapshot: {
-      kind: 'connected' as const,
-      productAccountId: signedIn.account,
-      signInProvider: 'google' as const,
-      mailboxes: '[]',
-    },
+    snapshot:
+      signedIn.account === undefined
+        ? { kind: 'signed-out' as const }
+        : {
+            kind: 'connected' as const,
+            productAccountId: signedIn.account,
+            signInProvider: 'google' as const,
+            mailboxes: '[]',
+          },
     busy: false,
     failed: false,
   }),
+  subscribe: (listener: () => void) => {
+    signedInListeners.add(listener);
+    return () => {
+      signedInListeners.delete(listener);
+    };
+  },
+};
+const signIn = (account: string | undefined) => {
+  signedIn.account = account;
+  for (const listener of signedInListeners) {
+    listener();
+  }
 };
 
 const paragraph = (text: string): SemanticDocument => [
@@ -160,10 +178,11 @@ const stored = async (
   profile = defaultProfile,
 ) => {
   const templates = await store.templates(profile);
-  return templates?.map(({ name, subject, body }) => ({
+  return templates?.map(({ name, subject, body, bcc }) => ({
     name,
     subject,
     body: plainText(body),
+    ...(bcc === undefined ? {} : { bcc }),
   }));
 };
 
@@ -171,8 +190,9 @@ describe('iPhone Settings › Templates (#3790)', () => {
   it('opens the first template, writes a variable at the caret and saves it, asking before leaving changes', async () => {
     expect.hasAssertions();
     const destination = await templatesDestination();
+    const bcc = [{ address: 'landlord@example.invalid' }];
     await destination.store.save(defaultProfile, lease);
-    await destination.store.save(defaultProfile, pilot);
+    await destination.store.save(defaultProfile, { ...pilot, bcc });
     await destination.show();
 
     await screen.findByText('Edit “Lease follow-up”');
@@ -217,6 +237,8 @@ describe('iPhone Settings › Templates (#3790)', () => {
         name: 'Pilot follow-up',
         subject: 'Next steps for the pilot',
         body: 'Best{My Name},',
+        // Settings edits no recipients, so the save keeps the template's own.
+        bcc,
       },
     ]);
     // Leaving after Save stores nothing more, so nothing is refused.
@@ -329,6 +351,118 @@ describe('iPhone Settings › Templates (#3790)', () => {
     signedIn.account = 'replacement';
     await destination.leave();
     expect(save).not.toHaveBeenCalled();
+
+    // Sign-out keeps nothing of the account: signed in again, the template opens as stored.
+    signIn(undefined);
+    signIn('synthetic-product-account');
+    await destination.show();
+    await screen.findByText('Edit “Lease follow-up”');
+    expect(subject()).toHaveDisplayValue('Renewal terms');
+  });
+
+  it('keeps nothing of a session that signs out while a question is open or a save waits', async () => {
+    expect.hasAssertions();
+    const destination = await templatesDestination();
+    await destination.store.save(defaultProfile, lease);
+    await destination.store.save(defaultProfile, pilot);
+    await destination.show();
+    await screen.findByText('Edit “Lease follow-up”');
+
+    // Save answered after sign-out keeps and stores nothing.
+    await fireEvent.changeText(subject(), 'Renewal');
+    await press('Pilot follow-up');
+    signIn(undefined);
+    await answer(destination.alert, 'Save');
+    signIn('synthetic-product-account');
+    await destination.leave();
+    await destination.show();
+    await screen.findByText('Edit “Lease follow-up”');
+    expect(subject()).toHaveDisplayValue('Your lease');
+
+    // A save on leaving that waits across sign-out neither holds the next session's editor nor
+    // reports its refusal there.
+    const save = destination.store.save.bind(destination.store);
+    const held = Promise.withResolvers<undefined>();
+    const saving = jest
+      .spyOn(destination.store, 'save')
+      .mockImplementationOnce(async (...args: Parameters<typeof save>) => {
+        await held.promise;
+        return save(...args);
+      });
+    await fireEvent.changeText(subject(), 'Renewal');
+    await destination.leave();
+    signIn(undefined);
+    signIn('synthetic-product-account');
+    await destination.show();
+    await screen.findByText('Edit “Lease follow-up”');
+    expect(subject()).toBeEnabled();
+    destination.state.refusing = true;
+    await act(async () => {
+      held.resolve(undefined);
+      await saving.mock.results[0]?.value;
+    });
+    expect(destination.alert.mock.calls.map(([title]) => title)).not.toContain(
+      'Template not saved',
+    );
+
+    // Don't Save answered after sign-out opens no New Template.
+    await fireEvent.changeText(subject(), 'Renewal');
+    await press('New Template');
+    signIn(undefined);
+    await answer(destination.alert, 'Don’t Save');
+    expect(destination.prompt).not.toHaveBeenCalled();
+  });
+
+  it('takes no save that succeeds after sign-out, and opens no New Template it waited for', async () => {
+    expect.hasAssertions();
+    const destination = await templatesDestination();
+    await destination.store.save(defaultProfile, lease);
+    await destination.show();
+    await screen.findByText('Edit “Lease follow-up”');
+    const synchronize = jest.spyOn(destination.store, 'synchronize');
+    const held = Promise.withResolvers<undefined>();
+    // Each save waits until released, then succeeds as storage did before sign-out.
+    jest.spyOn(destination.store, 'save').mockImplementation(async () => {
+      await held.promise;
+      return true;
+    });
+
+    // Reopened while the save on leaving waits, the editor takes nothing once signed out.
+    await fireEvent.changeText(subject(), 'Renewal');
+    await destination.leave();
+    await destination.show();
+    await screen.findByText('Edit “Lease follow-up”');
+    synchronize.mockClear();
+    signIn(undefined);
+    await act(async () => {
+      held.resolve(undefined);
+      await Promise.resolve();
+    });
+    expect(synchronize).not.toHaveBeenCalled();
+
+    // New Template waiting for Save Template opens no prompt once signed out.
+    signIn('synthetic-product-account');
+    await destination.leave();
+    await destination.show();
+    await screen.findByText('Edit “Lease follow-up”');
+    const second = Promise.withResolvers<undefined>();
+    jest.spyOn(destination.store, 'save').mockImplementation(async () => {
+      await second.promise;
+      return true;
+    });
+    await fireEvent.changeText(subject(), 'Renewal terms');
+    await press('Save Template');
+    await press('New Template');
+    synchronize.mockClear();
+    signIn(undefined);
+    await act(async () => {
+      second.resolve(undefined);
+      await Promise.resolve();
+    });
+    expect({
+      prompted: destination.prompt.mock.calls.length,
+      synchronized: synchronize.mock.calls.length,
+    }).toStrictEqual({ prompted: 0, synchronized: 0 });
   });
 
   it('reopens a template whose changes still save once that save ends, then stores a revert over them', async () => {

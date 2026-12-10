@@ -48,6 +48,7 @@ import {
   spacing,
   typography,
 } from '@private-email/mail-core/theme';
+import * as Struct from 'effect/Struct';
 import {
   useCallback,
   useEffect,
@@ -189,6 +190,26 @@ const inFlight = new Map<
   Promise<Readonly<{ saved: boolean; version: MailTemplate | null }>>
 >();
 
+// Sign-out keeps nothing of the account: it ends the session, whose kept changes and saves in
+// flight go with it, and whose editors keep, store and say nothing more.
+let session = 0;
+const watched = new WeakSet<object>();
+const forgetOnSignOut = (
+  registration: Pick<Registration, 'getSnapshot' | 'subscribe'>,
+) => {
+  if (watched.has(registration)) {
+    return;
+  }
+  watched.add(registration);
+  registration.subscribe(() => {
+    if (registration.getSnapshot().snapshot.kind === 'signed-out') {
+      session += 1;
+      kept.clear();
+      inFlight.clear();
+    }
+  });
+};
+
 // Resolves whether the open editor may be left, asking about its changes first.
 type Leave = RefObject<(() => Promise<boolean>) | undefined>;
 
@@ -318,13 +339,19 @@ function TemplateEditor({
   readonly profileRemoved: boolean;
   // A new template is being stored, which replaces this editor.
   readonly locked: boolean;
-  // Whether the Product Account the destination opened under is still signed in.
+  // Whether the Product Account the destination opened under is still signed in, in that session.
   readonly signedIn: () => boolean;
 }) {
   const colors = usePalette();
   // At large text sizes the iPad push buttons take the row's width and wrap their titles.
   const large = useLargeText();
   const { t } = useLocalization();
+  // An editor of an ended session says nothing more.
+  const say = (detail: string) => {
+    if (signedIn()) {
+      notSaved(t, detail);
+    }
+  };
   const store = useMailTemplates();
   const linkEditor = useLinkEditor();
   // The version the changes are made from, and the stored version a save replaces: after a
@@ -414,12 +441,19 @@ function TemplateEditor({
   // Stores the changes after any earlier save of the template; a refused save keeps them for the
   // template's next opening, and a newer edit kept meanwhile stays.
   const persist = async (next: MailTemplate & { id: string }) => {
+    if (!signedIn()) {
+      return false;
+    }
     const key = keyOf(template);
     const entry = keep(next);
     const earlier = inFlight.get(key);
     const run = (async () => {
       const before = await earlier;
       const against = before === undefined ? expected : before.version;
+      // A session that ended while an earlier save ran stores nothing.
+      if (!signedIn()) {
+        return { saved: false, version: against };
+      }
       const saved = await store
         .save(template.profile, next, against)
         .catch(() => false);
@@ -436,6 +470,7 @@ function TemplateEditor({
     return saved;
   };
   const onSavedNow = useRef(onSaved);
+  const signedInNow = useRef(signedIn);
   useEffect(() => {
     const earlier = waitFor.current;
     if (earlier === undefined) {
@@ -443,7 +478,7 @@ function TemplateEditor({
     }
     void (async () => {
       const { saved, version } = await earlier;
-      if (!mounted.current) {
+      if (!mounted.current || !signedInNow.current()) {
         return;
       }
       waitFor.current = undefined;
@@ -456,8 +491,10 @@ function TemplateEditor({
       setSaving(false);
     })();
   }, [template.id]);
-  // The changes as Save Template stores them.
+  // The changes as Save Template stores them. Settings edits no recipients: they stay as the
+  // version this edit replaces has them.
   const changes = () => ({
+    ...Struct.pick(expected ?? base, ['to', 'cc', 'bcc']),
     id: template.id,
     name,
     subject,
@@ -466,7 +503,7 @@ function TemplateEditor({
   // fallow-ignore-next-line complexity -- The template settings suite covers a save and a refused save; the removed-Profile branch is the Mac pane's.
   const write = async () => {
     if (profileRemoved) {
-      notSaved(t, t('templates.profileRemoved'));
+      say(t('templates.profileRemoved'));
       return false;
     }
     const next = changes();
@@ -474,7 +511,7 @@ function TemplateEditor({
     if (!mounted.current) {
       // Settings closed while it saved; the changes wait for the template's next opening.
       if (!saved) {
-        notSaved(t, t('templates.notSavedDetail'));
+        say(t('templates.notSavedDetail'));
       }
       return saved;
     }
@@ -488,21 +525,21 @@ function TemplateEditor({
     // Why it was refused: another device's change keeps these changes, which the next try stores.
     const list = await readList();
     if (!mounted.current) {
-      notSaved(t, t('templates.notSavedDetail'));
+      say(t('templates.notSavedDetail'));
       return false;
     }
     const current = list?.find(({ id }) => id === template.id);
     if (list !== undefined && expected !== null && current === undefined) {
       setExpected(null);
-      notSaved(t, t('templates.removedElsewhere'));
+      say(t('templates.removedElsewhere'));
     } else if (
       current !== undefined &&
       (expected === null || !sameContent(current, expected))
     ) {
       setExpected(current);
-      notSaved(t, t('templates.changedElsewhere'));
+      say(t('templates.changedElsewhere'));
     } else {
-      notSaved(t, t('templates.notSavedDetail'));
+      say(t('templates.notSavedDetail'));
     }
     return false;
   };
@@ -571,7 +608,7 @@ function TemplateEditor({
         },
       );
     });
-    if (!mounted.current) {
+    if (!mounted.current || !signedIn()) {
       return false;
     }
     if (choice === 1) {
@@ -613,14 +650,14 @@ function TemplateEditor({
     // Changes kept by a save still in flight are stored after it.
     if (kept.has(keyOf(template)) && !inFlight.has(keyOf(template))) {
       keep(next);
-      notSaved(t, t('templates.notSavedDetail'));
+      say(t('templates.notSavedDetail'));
       return;
     }
     void (async () => {
       if (await persist(next)) {
         onSaved(next);
       } else {
-        notSaved(t, t('templates.notSavedDetail'));
+        say(t('templates.notSavedDetail'));
       }
     })();
   };
@@ -629,6 +666,7 @@ function TemplateEditor({
     leaveNow.current = leaveSettings;
     leaveRef.current = leave;
     onSavedNow.current = onSaved;
+    signedInNow.current = signedIn;
   });
   useLayoutEffect(
     () => () => {
@@ -731,6 +769,7 @@ function TemplateEditor({
       disabled={busy}
       link={editableLinkAt(body, selection)}
       popover={settingsColumns}
+      fill
       renderMenu={(item) => (
         <Action
           label={t('templates.addLink')}
@@ -824,7 +863,7 @@ export function TemplateSettings({
   registration,
 }: {
   readonly profiles: readonly MailProfile[];
-  readonly registration: Pick<Registration, 'getSnapshot'>;
+  readonly registration: Pick<Registration, 'getSnapshot' | 'subscribe'>;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -838,6 +877,12 @@ export function TemplateSettings({
   };
   // The Product Account signed in on opening, which alone receives changes stored on leaving.
   const account = useRef(accountOf());
+  const openedIn = useRef(session);
+  const signedIn = () =>
+    openedIn.current === session && accountOf() === account.current;
+  useEffect(() => {
+    forgetOnSignOut(registration);
+  }, [registration]);
   const owners = [defaultProfile, ...profiles.map(({ id }) => id)];
   const ownersKey = owners.join('\n');
   // The Profiles listed now, for answers that arrive after a Profile was removed.
@@ -992,7 +1037,7 @@ export function TemplateSettings({
   // Names a new empty template of `profile`, as New Template from This Message… does, and opens it.
   // fallow-ignore-next-line complexity -- The template settings suite and journey cover New Template in each Profile.
   const create = async (profile: string) => {
-    if (creating || !(await mayLeave())) {
+    if (creating || !(await mayLeave()) || !mounted.current || !signedIn()) {
       return;
     }
     // oxlint-disable-next-line promise/avoid-new -- The alert answers through its button callbacks.
@@ -1019,7 +1064,7 @@ export function TemplateSettings({
         'plain-text',
       );
     });
-    if (entered === undefined || !mounted.current) {
+    if (entered === undefined || !mounted.current || !signedIn()) {
       return;
     }
     const name = entered.trim();
@@ -1038,6 +1083,9 @@ export function TemplateSettings({
       return;
     }
     setCreating(false);
+    if (!signedIn()) {
+      return;
+    }
     if (!saved) {
       notSaved(t, t('templates.newNotSaved'));
       return;
@@ -1119,8 +1167,12 @@ export function TemplateSettings({
           leaveRef={leaveRef}
           profileRemoved={removed}
           locked={creating}
-          signedIn={() => accountOf() === account.current}
+          signedIn={signedIn}
           onSaved={(template) => {
+            // A session that ended meanwhile neither lists nor synchronizes it.
+            if (!signedIn()) {
+              return;
+            }
             stored(opened.profile, template);
             void synchronized();
           }}
