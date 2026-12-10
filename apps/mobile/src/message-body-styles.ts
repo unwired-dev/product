@@ -6,6 +6,7 @@ import {
 } from '@private-email/mail-core/theme';
 import { StyleSheet } from 'react-native';
 
+import { ipad } from './inbox-styles.ts';
 import { textStyles } from './theme.ts';
 
 export const styles = StyleSheet.create({
@@ -18,7 +19,8 @@ export const styles = StyleSheet.create({
   // label 10pt down.
   quoted: { marginTop: -spacing.l },
   quotedTarget: { justifyContent: 'flex-start', paddingTop: 10 },
-  paragraph: { ...textStyles.reading.body },
+  // iPhone's Thread frame sets message text in Body 17/22; iPad keeps the Reading pane's.
+  paragraph: ipad ? textStyles.reading.body : textStyles.body,
   secondary: { ...textStyles.subheadline },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xl },
   attachments: {
