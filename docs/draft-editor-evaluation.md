@@ -887,7 +887,7 @@ Inbox and reader, so system **Back** cannot leave them
 passed on the iPhone 18 Pro Simulator (iOS 27.0, Release build): with the page
 composer's sheet up the Inbox rows were out of reach, a downward swipe closed an
 untouched New Message, asked **Save Draft** or **Delete Draft** with text typed in the
-page, kept the sheet and text on **Keep Editing**, saved on **Save Draft**, and closed
+page, kept the sheet and text on **Cancel**, saved on **Save Draft**, and closed
 the reopened unchanged Draft without asking
 ([#2961](https://github.com/unwired-dev/product/issues/2961)). On 2026-12-10 it passed
 the same way on the iPad Pro 11-inch (M5) Simulator (iOS 27.0, Release build) in a compact
