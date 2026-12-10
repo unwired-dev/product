@@ -673,13 +673,19 @@ export class SyntheticConvex extends Context.Service<SyntheticConvex>()(
       // record, once, so the Mac connection colors journey meets a failed Color save (#3802).
       let colorSaves = 0;
       const refusesColor = (
-        writes: ReadonlyArray<{ readonly payloadIdentifier: string }>,
-      ) =>
-        scenario === 'registration-performance' &&
-        writes.some(({ payloadIdentifier }) =>
-          payloadIdentifier.startsWith('mailbox-display.'),
-        ) &&
-        ++colorSaves === 2;
+        batch: ReadonlyArray<{ readonly payloadIdentifier: string }>,
+      ) => {
+        if (
+          scenario !== 'registration-performance' ||
+          !batch.some(({ payloadIdentifier }) =>
+            payloadIdentifier.startsWith('mailbox-display.'),
+          )
+        ) {
+          return false;
+        }
+        colorSaves += 1;
+        return colorSaves === 2;
+      };
 
       // Several compare-and-set writes in one transaction, as Mail Profile changes make them: all
       // commit, or none does and the stored records come back instead.
