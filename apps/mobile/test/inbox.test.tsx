@@ -1829,7 +1829,12 @@ describe('connected Gmail Inbox', () => {
       const field = screen.getByLabelText('Search senders and subjects');
       await fireEvent(field, 'focus');
       await fireEvent.changeText(field, 'Lisbon');
-      await screen.findByRole('button', { name: /Lisbon hotel/u });
+      // The saved results, then Gmail's own below them once typing pauses.
+      await waitFor(() => {
+        expect(screen.getAllByRole('button', { name: /Lisbon/u })).toHaveLength(
+          4,
+        );
+      });
       // The native view around the field taking its Down and Up Arrow.
       const keys = () =>
         screen.getByTestId('search-keys', { includeHiddenElements: true });
@@ -1856,7 +1861,9 @@ describe('connected Gmail Inbox', () => {
       await expect(
         screen.findByRole('header', { name: 'Tickets for Lisbon' }),
       ).resolves.toBeVisible();
+      // Gmail's own result for the open message is selected with it.
       expect(opened()).toStrictEqual([
+        expect.stringContaining('Tickets for Lisbon'),
         expect.stringContaining('Tickets for Lisbon'),
       ]);
       await press('ArrowUp');
@@ -1864,9 +1871,9 @@ describe('connected Gmail Inbox', () => {
         screen.findByRole('header', { name: 'Lisbon hotel' }),
       ).resolves.toBeVisible();
       // Search stays open with its results, so typing continues.
-      expect(
-        screen.getByRole('button', { name: /Tickets for Lisbon/u }),
-      ).toBeVisible();
+      expect(screen.getAllByRole('button', { name: /Lisbon/u })).toHaveLength(
+        4,
+      );
       expect(
         screen.queryByRole('button', { name: /Lunch on Friday/u }),
       ).toBeNull();

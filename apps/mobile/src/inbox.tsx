@@ -1633,10 +1633,9 @@ export function Inbox({
     };
     scrollToRow(revealing.current);
   };
-  const messageKeys = useMessageKeys(
-    beside.beside,
-    visible,
-    selection.selecting,
+  const onMessage = useMessageKeys(
+    { beside: beside.beside, visible, selecting: selection.selecting },
+    moveSelection,
   );
   const empty = (
     <EmptyInbox
@@ -2017,7 +2016,7 @@ export function Inbox({
             listNotice={syncCapsule}
             paused={paused}
             field={search}
-            onMessage={messageKeys ? moveSelection : undefined}
+            onMessage={onMessage}
             filter={filtering}
             hidden={composing !== undefined}
             notice={
@@ -2043,12 +2042,7 @@ export function Inbox({
             selection={selection.toolbar}
           />
         </View>
-        {messageKeys ? (
-          <ArrowKeys
-            testID="message-keys"
-            onMessage={moveSelection}
-          />
-        ) : null}
+        <MessageKeys onMessage={onMessage} />
       </SafeAreaView>
     </View>
   );
@@ -2100,17 +2094,39 @@ function besideReader({
   };
 }
 
-// Whether J and K, and Down and Up Arrow in the search field, open messages: while the list shows
-// beside iPad's reader, outside selecting, the Command Palette and Settings.
+// J and K, and Down and Up Arrow in the search field, open messages while the list shows beside
+// iPad's reader, outside selecting, the Command Palette and Settings.
 function useMessageKeys(
-  beside: boolean,
-  visible: boolean | undefined,
-  selecting: boolean,
+  {
+    beside,
+    visible,
+    selecting,
+  }: Readonly<{
+    beside: boolean;
+    visible: boolean | undefined;
+    selecting: boolean;
+  }>,
+  onMessage: (next: boolean) => void,
 ) {
   const palette = useCommandPalette();
   const covered = use(SettingsCoveredContext);
-  return (
-    beside && visible !== false && !selecting && !palette.isOpen && !covered
+  return beside &&
+    visible !== false &&
+    !selecting &&
+    !palette.isOpen &&
+    !covered
+    ? onMessage
+    : undefined;
+}
+
+function MessageKeys({
+  onMessage,
+}: Readonly<{ onMessage: ((next: boolean) => void) | undefined }>) {
+  return onMessage === undefined ? null : (
+    <ArrowKeys
+      testID="message-keys"
+      onMessage={onMessage}
+    />
   );
 }
 
