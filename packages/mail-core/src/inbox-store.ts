@@ -291,7 +291,7 @@ export type GmailView = Readonly<{
 // Unread messages a list counts, without those listed only for a search under way (#3791).
 export const listedUnread = (
   list: Readonly<{
-    messages?: readonly Readonly<{ id: string; unread: boolean }>[];
+    messages?: ReadonlyArray<Readonly<{ id: string; unread: boolean }>>;
     searchOnly?: readonly string[];
   }>,
 ) =>

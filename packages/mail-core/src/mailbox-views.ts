@@ -1033,6 +1033,7 @@ const folderMessages = (mailbox: BrowsableMailbox, name: string) => {
 
 // A window's ordinary list: its entries without the rows a mailbox lists only for a search under
 // way, in this window or another, so the list stays contiguous with its downloaded mail (#3791).
+// Pins list their rows whatever a search lists.
 export const withoutSearchOnly = <
   E extends Readonly<{
     mailbox: BrowsableMailbox & Readonly<{ id: string }>;
@@ -1041,6 +1042,7 @@ export const withoutSearchOnly = <
 >(
   entries: readonly E[],
   folderOf: (mailbox: string, id: string) => string,
+  pins: boolean | undefined,
 ) => {
   const searchOnly = ({ mailbox, message }: E) => {
     const state = gmailMailbox(mailbox)?.state;
@@ -1051,7 +1053,7 @@ export const withoutSearchOnly = <
         : state?.views?.find((view) => view.label === folder)?.searchOnly;
     return ids?.includes(message.id) === true;
   };
-  return entries.some(searchOnly)
+  return pins !== true && entries.some(searchOnly)
     ? entries.filter((entry) => !searchOnly(entry))
     : entries;
 };
