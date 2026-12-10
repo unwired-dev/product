@@ -6088,7 +6088,8 @@ final class InboxTests: XCTestCase {
   }
 
   // #3742: beside iPad's reader, a hardware keyboard's J and K open the message row below or above
-  // the open one, as tapping it does, while the search field still takes j and k as typing.
+  // the open one, as tapping it does, while the search field still takes j and k as typing, and
+  // its Down and Up Arrow do as J and K (#3858).
   func testIPadNextPreviousMessage() throws {
     try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "iPhone's reader covers the list")
     continueAfterFailure = false
@@ -6135,6 +6136,30 @@ final class InboxTests: XCTestCase {
     press("jk", in: app)
     waitUntil { search.value as? String == "jk" }
     attachScreen("iPad search typing j and k", of: screen, to: self)
+    // #3858: in the search field, Down and Up Arrow open the next and previous result, as J and K
+    // do, and the field keeps its focus and text: the next character lands after it.
+    // The field's clear button empties it and leaves it focused.
+    search.buttons.firstMatch.tap()
+    waitUntil { !(search.value as? String ?? "").contains("jk") }
+    XCTAssertTrue(hasFocus(search))
+    // Every Inbox message's sender address matches, the open newest one first.
+    press("example", in: app)
+    waitUntil { search.value as? String == "example" }
+    waitUntil { rows.count >= 3 && opened() != nil }
+    let start = opened()
+    app.typeKey(.downArrow, modifierFlags: [])
+    waitUntil { opened() != nil && opened() != start }
+    let held = opened()
+    app.typeKey(.downArrow, modifierFlags: [])
+    waitUntil { opened() != nil && opened() != held }
+    attachScreen("iPad search Down Arrow", of: screen, to: self)
+    app.typeKey(.upArrow, modifierFlags: [])
+    waitUntil { opened() == held }
+    attachScreen("iPad search Up Arrow", of: screen, to: self)
+    XCTAssertTrue(hasFocus(search))
+    XCTAssertEqual(search.value as? String, "example")
+    press("s", in: app)
+    waitUntil { search.value as? String == "examples" }
   }
 
   // #3824: beside iPad's reader, a hardware keyboard's V opens the Command Palette at Move to…'s

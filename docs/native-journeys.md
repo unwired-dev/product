@@ -1597,9 +1597,12 @@ the appearance.
 ([#3742](https://github.com/unwired-dev/product/issues/3742)); iPhone skips it. In landscape it
 connects the synthetic Gmail mailbox and presses hardware keys with no field focused: K opens
 nothing, J opens the list's first message, J again the one below it and K the first again, each
-row taking the selected trait. With the search field focused, j and k type into it. The captures
-"iPad Next Message (J)", "iPad Previous Message (K)" and "iPad search typing j and k" are named
-with the appearance.
+row taking the selected trait. With the search field focused, j and k type into it. In the same
+field, after "example" lists every Inbox message with the open one first, Down Arrow opens the
+result below it and then the next, and Up Arrow the one above again, while the field keeps its focus
+and text and a typed s lands after it ([#3858](https://github.com/unwired-dev/product/issues/3858)). The captures
+"iPad Next Message (J)", "iPad Previous Message (K)", "iPad search typing j and k", "iPad search
+Down Arrow" and "iPad search Up Arrow" are named with the appearance.
 
 `testIPadResponseKeys` runs on iPad on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testIPadResponseKeys`
@@ -2057,8 +2060,10 @@ These steps still use touch on iPhone and iPad:
 
 - Opening the palette, by the header swipe or the iPad command input. iOS
   offers no Command-K without native key commands.
-- Opening a row on iPhone. On iPad, J and K open rows beside the reader
-  (`testIPadNextPreviousMessage`, [#3742](https://github.com/unwired-dev/product/issues/3742)).
+- Opening a row on iPhone. On iPad, J and K open rows beside the reader, and Down
+  and Up Arrow in the search field open its results
+  (`testIPadNextPreviousMessage`, [#3742](https://github.com/unwired-dev/product/issues/3742),
+  [#3858](https://github.com/unwired-dev/product/issues/3858)).
 - Returning the caret to the reply's body after Tab moves it to To, and
   placing it after the link in the reopened Draft for Edit Link.
 - The Format panel and format bar controls, including Add Link, Edit Link,
