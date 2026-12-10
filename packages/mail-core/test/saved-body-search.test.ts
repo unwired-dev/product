@@ -11,6 +11,7 @@ type Listed = Readonly<{
   id: string;
   subject: string;
   receivedAt: string;
+  unread: boolean;
   attachment?: true;
 }>;
 
@@ -207,6 +208,64 @@ describe('searching saved bodies', () => {
     await expect(results(['after:2026-10-01'], 'UTC')).resolves.toStrictEqual({
       'after:2026-10-01': ['Workshop', 'Studio', 'Correction'],
     });
+  });
+
+  it('narrows the saved results by subject: and is:unread', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ subject: 'Invoice 2026-114', unread: false });
+    gmail.deliver({ subject: 'Studio invoice' });
+    const receipt = gmail.deliver({
+      subject: 'Receipt',
+      from: 'Invoice Desk <billing@example.invalid>',
+      content: { text: 'The invoice is attached.' },
+    });
+    const inbox = createInboxStore(gmail.native);
+    onTestFinished(() => {
+      inbox.forget();
+    });
+    await inbox.load();
+    await inbox.readMessage(receipt);
+    const mailbox = {
+      id: 'connection',
+      profile: 'default',
+      state: inbox.getSnapshot(),
+      inbox,
+    };
+    const entries = readyMessages(inbox.getSnapshot()).map((message) => ({
+      mailbox,
+      message,
+    }));
+    const search = async (query: string) => {
+      const found = await savedBodyMatches(
+        entries,
+        searchMessages(entries, query, 'UTC'),
+        { query, timeZone: 'UTC' },
+      );
+      return found.map(({ message }) => message.subject);
+    };
+    const expected = {
+      // The subject alone, ignoring case: not the sender's name, nor the saved body.
+      'SUBJECT:invoice': ['Studio invoice', 'Invoice 2026-114'],
+      'is:unread': ['Receipt', 'Studio invoice'],
+      'subject:invoice is:unread': ['Studio invoice'],
+      // The other words still match the sender, subject or saved body of the selected mail.
+      'is:unread invoice': ['Receipt', 'Studio invoice'],
+      'is:unread attached': ['Receipt'],
+      // A saved body never answers for the subject.
+      'subject:invoice attached': [],
+      // Any other state stays a word, which nothing holds.
+      'is:starred': [],
+    };
+
+    await expect(
+      Promise.all(
+        Object.keys(expected).map(async (query) => [
+          query,
+          await search(query),
+        ]),
+      ).then(Object.fromEntries),
+    ).resolves.toStrictEqual(expected);
   });
 
   it('keeps the metadata results when saved bodies cannot be read', async () => {
