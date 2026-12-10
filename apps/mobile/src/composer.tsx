@@ -2606,7 +2606,7 @@ export const sendNowOf = (
 
 // Asks Send's question about files that were not added; resolves whether the person chose Send
 // Without Them.
-const askLeftOut = (
+export const askLeftOut = (
   question: NonNullable<ReturnType<typeof leftOutQuestion>>,
 ) =>
   // oxlint-disable-next-line promise/avoid-new -- The alert answers through its button callbacks.
