@@ -117,7 +117,7 @@ index 8b31ab9..a843a96 100644
  #endif // macOS]
  }
 diff --git a/React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm b/React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm
-index 07c6a38..61197cc 100644
+index 07c6a38..1a9ce18 100644
 --- a/React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm
 +++ b/React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm
 @@ -247,7 +247,7 @@ @implementation RCTViewComponentView {
@@ -143,7 +143,17 @@ index 07c6a38..61197cc 100644
        effectiveContentView.clipsToBounds = NO;
        _containerView.layer.mask = effectiveContentView.layer.mask;
        effectiveContentView.layer.mask = nil;
-@@ -2094,6 +2095,31 @@ - (BOOL)didActivateAccessibilityCustomAction:(UIAccessibilityCustomAction *)acti
+@@ -1936,6 +1937,9 @@ - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector
+   if (selector == @selector(isAccessibilityExpanded)) {
+     return RCTViewPropsProvideAccessibilityExpanded(props);
+   }
++  if (selector == @selector(accessibilityPerformPress)) {
++    return [self canPerformAccessibilityPress];
++  }
+   return [super isAccessibilitySelectorAllowed:selector];
+ }
+ #endif // macOS]
+@@ -2094,6 +2098,23 @@ - (BOOL)didActivateAccessibilityCustomAction:(UIAccessibilityCustomAction *)acti
  }
  
  #if TARGET_OS_OSX // [macOS
@@ -162,14 +172,6 @@ index 07c6a38..61197cc 100644
 +  }
 +  _eventEmitter->onAccessibilityPress();
 +  return YES;
-+}
-+
-+- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector
-+{
-+  if (selector == @selector(accessibilityPerformPress)) {
-+    return [self canPerformAccessibilityPress];
-+  }
-+  return [super isAccessibilitySelectorAllowed:selector];
 +}
 +
  - (void)handleCommand:(const NSString *)commandName args:(const NSArray *)args
