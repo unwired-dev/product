@@ -67,12 +67,14 @@ type Searched = Readonly<{
 
 // A `YYYY-MM-DD` or `YYYY/MM/DD` date as days since the epoch, or undefined for any other value.
 const fieldDay = (value: string) => {
-  const [, year, , month, day] = (
-    /^(\d{4})([-/])(\d{1,2})\2(\d{1,2})$/u.exec(value) ?? []
-  ).map(Number);
+  const { year, month, day } =
+    /^(?<year>\d{4})(?<separator>[-/])(?<month>\d{1,2})\k<separator>(?<day>\d{1,2})$/u.exec(
+      value,
+    )?.groups ?? {};
   const date = new Date(0);
-  date.setUTCFullYear(year ?? Number.NaN, (month ?? 0) - 1, day);
-  return date.getUTCMonth() === (month ?? 0) - 1 && date.getUTCDate() === day
+  date.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
+  return date.getUTCMonth() === Number(month) - 1 &&
+    date.getUTCDate() === Number(day)
     ? date.getTime() / 86_400_000
     : undefined;
 };
@@ -96,7 +98,8 @@ export function searchQuery(query: string, timeZone: string) {
   const words: string[] = [];
   const fields: Array<(message: Searched) => boolean> = [];
   for (const word of queryWords(query)) {
-    const [, field, value = ''] = /^([A-Z]+):(.+)$/u.exec(word) ?? [];
+    const { field, value = '' } =
+      /^(?<field>[A-Z]+):(?<value>.+)$/u.exec(word)?.groups ?? {};
     const day = fieldDay(value);
     if (field === 'FROM') {
       fields.push(

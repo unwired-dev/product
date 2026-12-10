@@ -1389,8 +1389,7 @@ type BodySearch = Readonly<{
 export async function savedBodyMatches<E extends BodySearch>(
   entries: readonly E[],
   matched: readonly E[],
-  query: string,
-  timeZone: string,
+  { query, timeZone }: Readonly<{ query: string; timeZone: string }>,
 ): Promise<readonly E[]> {
   const { words, selects } = searchQuery(query, timeZone);
   const metadata = new Set(matched);

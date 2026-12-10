@@ -393,7 +393,10 @@ export function useSavedResults(
     const lookup = async () => {
       asked += 1;
       const question = asked;
-      const results = await savedBodyMatches(entries, matched, query, timeZone);
+      const results = await savedBodyMatches(entries, matched, {
+        query,
+        timeZone,
+      });
       if (current && question === asked) {
         setAnswer({ matched, results });
       }

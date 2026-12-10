@@ -17,6 +17,9 @@ type Listed = Readonly<{
 const listed = (state: GmailInboxState | ImapFolderView): readonly Listed[] =>
   state.kind === 'ready' ? state.messages : [];
 
+const readyMessages = (state: GmailInboxState) =>
+  state.kind === 'ready' ? state.messages : [];
+
 const idOf = (messages: readonly Listed[], subject: string) => {
   const message = messages.find((entry) => entry.subject === subject);
   if (message === undefined) {
@@ -46,8 +49,7 @@ const search = async (
   const found = await savedBodyMatches(
     entries,
     searchMessages(entries, query, 'UTC'),
-    query,
-    'UTC',
+    { query, timeZone: 'UTC' },
   );
   return found.map(({ message }) => message.subject);
 };
@@ -157,66 +159,54 @@ describe('searching saved bodies', () => {
       state: inbox.getSnapshot(),
       inbox,
     };
-    const state = inbox.getSnapshot();
-    const entries = (state.kind === 'ready' ? state.messages : []).map(
-      (message) => ({ mailbox, message }),
-    );
-    const search = async (query: string, timeZone = 'Europe/Prague') => {
+    const entries = readyMessages(inbox.getSnapshot()).map((message) => ({
+      mailbox,
+      message,
+    }));
+    const search = async (query: string, timeZone: string) => {
       const found = await savedBodyMatches(
         entries,
         searchMessages(entries, query, timeZone),
-        query,
-        timeZone,
+        { query, timeZone },
       );
       return found.map(({ message }) => message.subject);
     };
+    const results = async (queries: readonly string[], timeZone: string) =>
+      Object.fromEntries(
+        await Promise.all(
+          queries.map(async (query) => [query, await search(query, timeZone)]),
+        ),
+      );
+    const expected = {
+      // The sender's name or address, ignoring case and accents.
+      'FROM:anna': ['Workshop', 'Correction', 'September notes'],
+      'from:horakova': ['Workshop', 'September notes'],
+      'from:studio.invalid': ['Workshop', 'September notes'],
+      'from:anna has:attachment': ['Workshop', 'September notes'],
+      // after: includes the day it names and before: leaves it out, as Gmail reads them.
+      'after:2026-10-01': [
+        'Workshop',
+        'Studio',
+        'Correction',
+        'September notes',
+      ],
+      'after:2026/10/1 before:2026-10-07': ['Correction', 'September notes'],
+      // A saved body matches the other words only where the fields select its message.
+      receipt: ['Workshop', 'Studio'],
+      'from:anna receipt': ['Workshop'],
+      // An unknown field or an unreadable date stays a word, which nothing holds.
+      'has:pdf': [],
+      'after:2026-02-31': [],
+      'after:2026/10-01': [],
+      'from:': [],
+    };
 
-    // The sender's name or address, ignoring case and accents.
-    await expect(search('FROM:anna')).resolves.toStrictEqual([
-      'Workshop',
-      'Correction',
-      'September notes',
-    ]);
-    await expect(search('from:horakova')).resolves.toStrictEqual([
-      'Workshop',
-      'September notes',
-    ]);
-    await expect(search('from:studio.invalid')).resolves.toStrictEqual([
-      'Workshop',
-      'September notes',
-    ]);
-    await expect(search('from:anna has:attachment')).resolves.toStrictEqual([
-      'Workshop',
-      'September notes',
-    ]);
-    // after: includes the day it names and before: leaves it out, as Gmail reads them.
-    await expect(search('after:2026-10-01')).resolves.toStrictEqual([
-      'Workshop',
-      'Studio',
-      'Correction',
-      'September notes',
-    ]);
-    await expect(search('after:2026-10-01', 'UTC')).resolves.toStrictEqual([
-      'Workshop',
-      'Studio',
-      'Correction',
-    ]);
     await expect(
-      search('after:2026/10/1 before:2026-10-07'),
-    ).resolves.toStrictEqual(['Correction', 'September notes']);
-    // A saved body matches the other words only where the fields select its message.
-    await expect(search('receipt')).resolves.toStrictEqual([
-      'Workshop',
-      'Studio',
-    ]);
-    await expect(search('from:anna receipt')).resolves.toStrictEqual([
-      'Workshop',
-    ]);
-    // An unknown field or an unreadable date stays a word, which nothing holds.
-    await expect(search('has:pdf')).resolves.toStrictEqual([]);
-    await expect(search('after:2026-02-31')).resolves.toStrictEqual([]);
-    await expect(search('after:2026/10-01')).resolves.toStrictEqual([]);
-    await expect(search('from:')).resolves.toStrictEqual([]);
+      results(Object.keys(expected), 'Europe/Prague'),
+    ).resolves.toStrictEqual(expected);
+    await expect(results(['after:2026-10-01'], 'UTC')).resolves.toStrictEqual({
+      'after:2026-10-01': ['Workshop', 'Studio', 'Correction'],
+    });
   });
 
   it('keeps the metadata results when saved bodies cannot be read', async () => {
