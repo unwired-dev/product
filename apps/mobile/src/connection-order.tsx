@@ -139,7 +139,16 @@ export function ConnectionOrderSettings({
                 header={header(profileName(t, profile, profiles))}
                 footer={
                   index === owners.length - 1 ? (
-                    <Text>{t('mailboxes.orderFooter')}</Text>
+                    <Text
+                      modifiers={[
+                        font({
+                          textStyle:
+                            device === 'ipad' ? 'footnote' : 'subheadline',
+                        }),
+                        foregroundStyle(colors.textSecondary),
+                      ]}>
+                      {t('mailboxes.orderFooter')}
+                    </Text>
                   ) : undefined
                 }>
                 <List.ForEach
