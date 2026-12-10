@@ -1068,7 +1068,8 @@ export function Inbox({
   const pinned = usePinned(mailboxes.map(({ id }) => id));
   const pinAction = usePinAction();
   const leave = useLeaveComposer();
-  const select = async (selection: Selection) => {
+  // From the search field's arrows the field keeps focus, so the next arrow reaches it (#3858).
+  const select = async (selection: Selection, keepFocus = false) => {
     if (onSelectBehindComposer !== undefined) {
       reporting.breadcrumb({ operation: 'reader', stage: 'open' });
       onSelectBehindComposer(selection);
@@ -1077,7 +1078,9 @@ export function Inbox({
     if (await leave()) {
       reporting.breadcrumb({ operation: 'reader', stage: 'open' });
       // Opening a message ends search editing, so the keyboard never covers the reader (#2549).
-      Keyboard.dismiss();
+      if (!keepFocus) {
+        Keyboard.dismiss();
+      }
       onSelect(selection);
     }
   };
@@ -1574,24 +1577,28 @@ export function Inbox({
   const openRow = (
     item: Readonly<{ mailbox: InboxMailbox; message: { id: string } }>,
     section: string,
+    keepFocus = false,
   ) => {
     opened.current = `${section}\n${rowKey(item)}`;
     // An earlier scroll still trying again no longer moves the list away from this row.
     revealing.current = undefined;
     motion.interrupt();
-    void select({
-      mailbox: item.mailbox.id,
-      id: item.message.id,
-      ...(section === 'gmail'
-        ? {}
-        : selectionOf(item.mailbox.id, item.message.id)),
-    });
+    void select(
+      {
+        mailbox: item.mailbox.id,
+        id: item.message.id,
+        ...(section === 'gmail'
+          ? {}
+          : selectionOf(item.mailbox.id, item.message.id)),
+      },
+      keepFocus,
+    );
   };
   // fallow-ignore-end code-duplication
   // On iPad beside the reader, a hardware keyboard's J and K open the message row below or above the
   // open one, as on the Mac (#3436), and scroll it to the list's middle. With none open, J opens the
   // first. Down and Up Arrow in the search field do the same (#3858).
-  const moveSelection = (next: boolean) => {
+  const moveSelection = (next: boolean, keepFocus = false) => {
     const step = next ? 1 : -1;
     const messageRows = sections.flatMap(({ key, data }) =>
       data.flatMap((item) =>
@@ -1625,7 +1632,7 @@ export function Inbox({
     if (target === undefined) {
       return;
     }
-    openRow(target.item, target.section);
+    openRow(target.item, target.section, keepFocus);
     revealing.current = {
       section: target.section,
       row: rowKey(target.item),
@@ -2106,7 +2113,7 @@ function useMessageKeys(
     visible: boolean | undefined;
     selecting: boolean;
   }>,
-  onMessage: (next: boolean) => void,
+  onMessage: (next: boolean, keepFocus?: boolean) => void,
 ) {
   const palette = useCommandPalette();
   const covered = use(SettingsCoveredContext);

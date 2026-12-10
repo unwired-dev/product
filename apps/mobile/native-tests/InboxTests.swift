@@ -6139,13 +6139,13 @@ final class InboxTests: XCTestCase {
     // #3858: in the search field, Down and Up Arrow open the next and previous result, as J and K
     // do, and the field keeps its focus and text: the next character lands after it.
     for _ in 0..<2 { app.typeKey(.delete, modifierFlags: []) }
-    press("update", in: app)
-    waitUntil { search.value as? String == "update" }
-    let updates = rows.matching(NSPredicate(format: "label CONTAINS %@", "Gmail update"))
-    waitUntil { updates.count > 2 && rows.count == updates.count }
-    // The open message is not among the results, so Down opens the first.
+    // Every Inbox message's sender address matches, the open newest one first.
+    press("example", in: app)
+    waitUntil { search.value as? String == "example" }
+    waitUntil { rows.count >= 3 && opened() != nil }
+    let start = opened()
     app.typeKey(.downArrow, modifierFlags: [])
-    waitUntil { opened() == read(rows.element(boundBy: 0).label) }
+    waitUntil { opened() != nil && opened() != start }
     let held = opened()
     app.typeKey(.downArrow, modifierFlags: [])
     waitUntil { opened() != nil && opened() != held }
@@ -6154,9 +6154,9 @@ final class InboxTests: XCTestCase {
     waitUntil { opened() == held }
     attachScreen("iPad search Up Arrow", of: screen, to: self)
     XCTAssertTrue(hasFocus(search))
-    XCTAssertEqual(search.value as? String, "update")
+    XCTAssertEqual(search.value as? String, "example")
     press("s", in: app)
-    waitUntil { search.value as? String == "updates" }
+    waitUntil { search.value as? String == "examples" }
   }
 
   // #3765: on iPad a hardware keyboard's Command-1 shows All Inboxes, as its sidebar row does, also

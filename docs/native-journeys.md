@@ -1576,9 +1576,9 @@ the appearance.
 connects the synthetic Gmail mailbox and presses hardware keys with no field focused: K opens
 nothing, J opens the list's first message, J again the one below it and K the first again, each
 row taking the selected trait. With the search field focused, j and k type into it. In the same
-field, after "update" lists the Gmail update results, Down Arrow opens the first result and then the
-one below it, and Up Arrow the first again, while the field keeps its focus and text and a typed s
-lands after it ([#3858](https://github.com/unwired-dev/product/issues/3858)). The captures
+field, after "example" lists every Inbox message with the open one first, Down Arrow opens the
+result below it and then the next, and Up Arrow the one above again, while the field keeps its focus
+and text and a typed s lands after it ([#3858](https://github.com/unwired-dev/product/issues/3858)). The captures
 "iPad Next Message (J)", "iPad Previous Message (K)", "iPad search typing j and k", "iPad search
 Down Arrow" and "iPad search Up Arrow" are named with the appearance.
 

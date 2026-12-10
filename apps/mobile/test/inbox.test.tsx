@@ -50,6 +50,7 @@ import {
   Alert,
   AppState,
   Dimensions,
+  Keyboard,
   Linking,
   StyleSheet,
   useWindowDimensions,
@@ -1848,6 +1849,8 @@ describe('connected Gmail Inbox', () => {
           .queryAllByRole('button', { selected: true })
           .map(({ props }) => props.accessibilityLabel);
       expect(keys()).toHaveProp('enabled', true);
+      // Opening a result keeps the field focused, so the next arrow reaches it.
+      const dismiss = jest.spyOn(Keyboard, 'dismiss');
 
       // Up with nothing open does nothing; Down opens the first result, then the one below it,
       // passing over the Inbox rows search does not list, and Up opens the one above again.
@@ -1870,6 +1873,8 @@ describe('connected Gmail Inbox', () => {
       await expect(
         screen.findByRole('header', { name: 'Lisbon hotel' }),
       ).resolves.toBeVisible();
+      expect(dismiss).not.toHaveBeenCalled();
+      dismiss.mockRestore();
       // Search stays open with its results, so typing continues.
       expect(screen.getAllByRole('button', { name: /Lisbon/u })).toHaveLength(
         4,

@@ -202,7 +202,9 @@ export function InboxBar({
   readonly hidden: boolean;
   readonly ready: boolean;
   readonly field: RefObject<TextInputInstance | null>;
-  readonly onMessage?: ((next: boolean) => void) | undefined;
+  readonly onMessage?:
+    | ((next: boolean, keepFocus: boolean) => void)
+    | undefined;
   readonly search: ReturnType<typeof useInboxSearch>;
   readonly filter: ReturnType<typeof useInboxFilter>;
   readonly onCompose: ((id: string) => void) | undefined;
@@ -276,7 +278,7 @@ export function InboxBar({
             contentStyle={styles.searchField}
             enabled={onMessage !== undefined}
             onArrow={(key) => {
-              onMessage?.(key === 'ArrowDown');
+              onMessage?.(key === 'ArrowDown', true);
             }}>
             <SearchField
               // Match the mount seed to the native field's readiness lifetime.
