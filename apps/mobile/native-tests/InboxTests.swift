@@ -6052,7 +6052,7 @@ final class InboxTests: XCTestCase {
     press("v", in: app)
     XCTAssertFalse(choice.waitForExistence(timeout: 3))
     rowan.tap()
-    XCTAssertTrue(app.buttons["Folders"].waitForExistence(timeout: 20))
+    XCTAssertTrue(app.buttons["Reply"].waitForExistence(timeout: 20))
     press("v", in: app)
     XCTAssertTrue(choice.waitForExistence(timeout: 10))
     func field(_ placeholder: String) -> XCUIElement {
