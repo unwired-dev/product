@@ -142,14 +142,17 @@ export function ConnectionColors({
     <SettingsGroup
       key={profile}
       title={profileName(t, profile, profiles)}
+      // As the frames draw it: a hairline above each row but the Profile's last.
+      firstSeparator
       footer={
         index === owners.length - 1 ? t('connectionColors.footer') : undefined
       }>
-      {profileMailboxes(mailboxes, profile).map((mailbox) => {
+      {profileMailboxes(mailboxes, profile).map((mailbox, row, rows) => {
         const provider = t(`mailProviders.${mailbox.provider}`);
         return (
           <SettingsRow
             key={mailbox.id}
+            separated={row < rows.length - 1}
             mark={<Dot color={mailbox.color} />}
             title={provider}
             subtitle={mailbox.address}

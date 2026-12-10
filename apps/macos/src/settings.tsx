@@ -750,6 +750,7 @@ export function SettingsGroup({
   title,
   accessory,
   footer,
+  firstSeparator = false,
   children,
 }: {
   // The group's view, such as the anchor of a question asked from its rows.
@@ -758,6 +759,8 @@ export function SettingsGroup({
   // Beside the title, such as the On device marker.
   readonly accessory?: ReactNode;
   readonly footer?: string | undefined;
+  // Keeps the first cell's hairline along the card's top, as the Accounts frames draw it.
+  readonly firstSeparator?: boolean;
   readonly children?: ReactNode;
 }) {
   const colors = usePalette();
@@ -786,7 +789,7 @@ export function SettingsGroup({
           collapsable={false}
           style={[styles.group, { backgroundColor: colors.fillQuiet }]}>
           {/* Each cell draws a hairline above itself; this hides the first one. */}
-          <View style={styles.cells}>{children}</View>
+          <View style={!firstSeparator && styles.cells}>{children}</View>
         </View>
       )}
       {footer === undefined ? null : (

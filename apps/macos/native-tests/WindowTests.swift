@@ -1454,10 +1454,18 @@ final class WindowTests: XCTestCase {
       attachment.lifetime = .keepAlways
       add(attachment)
     }
-    // The Microsoft mailbox moves to a Work Profile, so the page lists two Profiles.
     app.typeKey(",", modifierFlags: .command)
     let settings = app.windows["settings-window"]
     XCTAssertTrue(settings.waitForExistence(timeout: 15))
+    let rows = settings.descendants(matching: .any)
+    func row(_ label: String) -> XCUIElement {
+      rows.matching(NSPredicate(format: "label == %@", label)).firstMatch
+    }
+    // One Profile's card of two rows: a hairline along its top and none above its last row.
+    settings.buttons["Accounts"].click()
+    XCTAssertTrue(row("Microsoft, casey@example.invalid, No color").waitForExistence(timeout: 15))
+    attach("M1 Accounts, one Profile", settings.screenshot())
+    // The Microsoft mailbox moves to a Work Profile, so the page lists two Profiles.
     settings.buttons["Profiles"].click()
     settings.buttons["Add Profile…"].click()
     let sheet = settings.sheets.firstMatch
@@ -1473,10 +1481,6 @@ final class WindowTests: XCTestCase {
     app.menuItems["Work"].click()
     XCTAssertTrue(profile.waitForNonExistence(timeout: 30))
     settings.buttons["Accounts"].click()
-    let rows = settings.descendants(matching: .any)
-    func row(_ label: String) -> XCUIElement {
-      rows.matching(NSPredicate(format: "label == %@", label)).firstMatch
-    }
     XCTAssertTrue(row("Gmail, other@example.invalid, No color").waitForExistence(timeout: 15))
     XCTAssertTrue(row("Microsoft, casey@example.invalid, No color").exists)
     XCTAssertTrue(text("Primary Profile", in: settings).exists)
