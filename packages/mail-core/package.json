@@ -62,7 +62,8 @@
     "./inline-style": "./src/inline-style.ts",
     "./draft-html": "./src/draft-html.ts",
     "./invitations": "./src/invitations.ts",
-    "./unsubscribe": "./src/unsubscribe.ts"
+    "./unsubscribe": "./src/unsubscribe.ts",
+    "./saved-searches": "./src/saved-searches.ts"
   },
   "scripts": {
     "check-types": "tsc --noEmit",

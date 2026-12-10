@@ -2012,6 +2012,9 @@ RCT_EXPORT_METHOD(refresh)
 // while `inboxKeys`, from anywhere in its window with nothing presented over it, also while a pushed
 // reader takes this view out of the window: they open search, show All Inboxes and start a New
 // Message.
+// Command-A and Escape (or Command-period) while `selectionKeys`, from anywhere in its window with
+// nothing presented over it, Command-A not ahead of a focused field: they select every message and
+// end selecting. The window takes them only then, leaving Escape to popovers and sheets otherwise.
 // Command-Return while `send`, from anywhere inside: it sends the composer's Draft.
 @interface UnwiredArrowKeysView : UIView
 @property (nonatomic) BOOL enabled;
@@ -2043,6 +2046,8 @@ RCT_EXPORT_METHOD(refresh)
 @property (nonatomic) BOOL inboxKeys;
 @property (nonatomic, copy) RCTDirectEventBlock onInboxKey;
 @property (nonatomic, readonly) UIWindow *inboxKeyWindow;
+@property (nonatomic) BOOL selectionKeys;
+@property (nonatomic, copy) RCTDirectEventBlock onSelectionKey;
 @property (nonatomic) BOOL send;
 @property (nonatomic, copy) RCTDirectEventBlock onSend;
 @end
@@ -2064,6 +2069,7 @@ static UITextView *UnwiredEditingTextView(UIView *view)
 - (void)unwiredResponseKey:(UIKeyCommand *)command;
 - (void)unwiredOrganizeKey:(UIKeyCommand *)command;
 - (void)unwiredInboxKey:(UIKeyCommand *)command;
+- (void)unwiredSelectionKey:(UIKeyCommand *)command;
 @end
 
 // The views in a window with `palette` set, the window's own and any sheet's.
@@ -2078,13 +2084,15 @@ static NSHashTable<UnwiredArrowKeysView *> *UnwiredResponseViews;
 static NSHashTable<UnwiredArrowKeysView *> *UnwiredOrganizeViews;
 // The views in a window with `inboxKeys` set.
 static NSHashTable<UnwiredArrowKeysView *> *UnwiredInboxKeyViews;
+// The views in a window with `selectionKeys` set.
+static NSHashTable<UnwiredArrowKeysView *> *UnwiredSelectionViews;
 
 // Command-K with no field focused reaches no view, yet every view, sheet and popover in a window
 // passes the keys it does not take up to the window's root view controller. That controller hands
 // Command-K to a `palette` view in its window, without taking the keys from a popover's Escape, and
 // J and K to a `messages` view, R, Shift-R and F to a `responses` view, E, Delete and Shift-L to
-// an `organize` view, V to a `move` view, and Command-F, Command-1 and Command-N to an
-// `inboxKeys` view.
+// an `organize` view, V to a `move` view, Command-F, Command-1 and Command-N to an `inboxKeys`
+// view, and Command-A and Escape to a `selectionKeys` view.
 static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFlags flags, SEL action)
 {
   UIViewController *root = window.rootViewController;
@@ -2092,13 +2100,24 @@ static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFl
     if (command.action == action && [command.input isEqualToString:input] && command.modifierFlags == flags) return;
   }
   UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:input modifierFlags:flags action:action];
-  // A letter without Command, Shift-R included, leaves typing to a focused field.
-  command.wantsPriorityOverSystemBehavior = (flags & UIKeyModifierCommand) != 0;
+  // A letter without Command, Shift-R included, leaves typing to a focused field, and Command-A
+  // leaves a focused field its own Select All.
+  command.wantsPriorityOverSystemBehavior = (flags & UIKeyModifierCommand) != 0 && ![input isEqualToString:@"a"];
   [root addKeyCommand:command];
+}
+
+static void UnwiredRemoveRootKeys(UIWindow *window, SEL action)
+{
+  UIViewController *root = window.rootViewController;
+  for (UIKeyCommand *command in root.keyCommands) {
+    if (command.action == action) [root removeKeyCommand:command];
+  }
 }
 
 @implementation UnwiredArrowKeysView {
   BOOL _fieldEditing;
+  // The window given Command-A and Escape for this view.
+  __weak UIWindow *_selectionWindow;
 }
 
 - (BOOL)canBecomeFirstResponder { return self.handlesReturn || self.back; }
@@ -2165,6 +2184,24 @@ static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFl
   } else {
     [UnwiredInboxKeyViews removeObject:self];
   }
+  if (!UnwiredSelectionViews) UnwiredSelectionViews = [NSHashTable weakObjectsHashTable];
+  UIWindow *selectionWindow = _selectionWindow;
+  if (self.selectionKeys && self.window) {
+    [UnwiredSelectionViews addObject:self];
+    _selectionWindow = self.window;
+    UnwiredAddRootKey(self.window, @"a", UIKeyModifierCommand, @selector(unwiredSelectionKey:));
+    UnwiredAddRootKey(self.window, UIKeyInputEscape, 0, @selector(unwiredSelectionKey:));
+  } else {
+    [UnwiredSelectionViews removeObject:self];
+    _selectionWindow = nil;
+  }
+  // A window keeps the keys while another view there takes them.
+  if (selectionWindow && selectionWindow != _selectionWindow) {
+    for (UnwiredArrowKeysView *view in UnwiredSelectionViews) {
+      if (view.window == selectionWindow) return;
+    }
+    UnwiredRemoveRootKeys(selectionWindow, @selector(unwiredSelectionKey:));
+  }
 }
 
 - (void)setPalette:(BOOL)palette
@@ -2200,6 +2237,12 @@ static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFl
 - (void)setInboxKeys:(BOOL)inboxKeys
 {
   _inboxKeys = inboxKeys;
+  [self updatePalette];
+}
+
+- (void)setSelectionKeys:(BOOL)selectionKeys
+{
+  _selectionKeys = selectionKeys;
   [self updatePalette];
 }
 
@@ -2450,6 +2493,18 @@ static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFl
     }
   }
 }
+
+- (void)unwiredSelectionKey:(UIKeyCommand *)command
+{
+  UIWindow *window = self.viewIfLoaded.window;
+  if (self.presentedViewController) return;
+  for (UnwiredArrowKeysView *view in UnwiredSelectionViews) {
+    if (view.selectionKeys && view.window == window) {
+      if (view.onSelectionKey) view.onSelectionKey(@{@"key": [command.input isEqualToString:@"a"] ? @"selectAll" : @"done"});
+      return;
+    }
+  }
+}
 @end
 
 @interface UnwiredArrowKeysManager : RCTViewManager
@@ -2485,6 +2540,8 @@ RCT_EXPORT_VIEW_PROPERTY(organize, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onOrganize, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(inboxKeys, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onInboxKey, RCTDirectEventBlock)
+RCT_EXPORT_VIEW_PROPERTY(selectionKeys, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(onSelectionKey, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(send, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onSend, RCTDirectEventBlock)
 - (UIView *)view { return [UnwiredArrowKeysView new]; }

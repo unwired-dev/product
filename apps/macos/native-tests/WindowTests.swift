@@ -7371,6 +7371,13 @@ final class WindowTests: XCTestCase {
   // capture is drawn at WCAG AA.
   private func drawnContrastGap(_ text: XCUIElement, in app: XCUIApplication) -> String? {
     if !text.isHittable { return "Covered" }
+    // A hit test ignores other apps' windows, such as the crash alert UserNotificationCenter shows
+    // when another process quits unexpectedly, though the audit measures what they draw (#3820).
+    let center = XCUIApplication(bundleIdentifier: "com.apple.UserNotificationCenter")
+    let alerts = center.state == .notRunning ? [] : (try? center.snapshot())?.children ?? []
+    if alerts.contains(where: { $0.frame.intersects(text.frame) }) {
+      return "Covered by a system alert"
+    }
     let front = app.windows.firstMatch
     let sheet = front.sheets.firstMatch
     if sheet.exists && front.frame.contains(text.frame) && !sheet.frame.contains(text.frame) {

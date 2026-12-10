@@ -737,6 +737,7 @@ export function createSyntheticImap({
         received?: number;
         sent?: number;
         flags?: string[];
+        sender?: string;
         address?: string;
         recipients?: readonly string[];
         messageId?: string;
@@ -753,7 +754,7 @@ export function createSyntheticImap({
         // Older than any recent working set, so only mail a test dates is prefetched.
         received: message.received ?? Date.UTC(2020, 0, 1, 9, uid),
         ...(message.sent === undefined ? {} : { sent: message.sent }),
-        sender: 'Synthetic Sender',
+        sender: message.sender ?? 'Synthetic Sender',
         address: message.address ?? 'sender@example.invalid',
         subject: message.subject,
         recipients: message.recipients ?? [],

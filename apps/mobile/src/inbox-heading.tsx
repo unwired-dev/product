@@ -23,6 +23,7 @@ import { allInboxes, favoriteView } from '@private-email/mail-core/mailboxes';
 import { use } from 'react';
 import { Text, useWindowDimensions, View } from 'react-native';
 
+import type { SelectionKey } from './design.tsx';
 import type { MailboxView } from './sidebar.tsx';
 
 import {
@@ -201,12 +202,8 @@ function InboxKeys({
   show: (view: MailboxView) => Promise<void>;
   composing: boolean;
 }>) {
-  const palette = useCommandPalette();
   const registry = useCommandRegistry();
-  const settingsCovered = use(SettingsCoveredContext);
-  // The compact window, whose composer is a sheet.
-  const compact = use(WindowBarContext) === undefined;
-  const covered = palette.isOpen || settingsCovered || (composing && compact);
+  const covered = useInboxCovered(composing);
   return (
     <ArrowKeys
       testID="inbox-keys"
@@ -224,6 +221,39 @@ function InboxKeys({
         }
         void (key === 'search' ? search?.() : show(favoriteView(allInboxes)));
       }}
+    />
+  );
+}
+
+// Whether the Command Palette, Settings or a compact window's New Message sheet covers the Inbox.
+function useInboxCovered(composing: boolean) {
+  const palette = useCommandPalette();
+  const settingsCovered = use(SettingsCoveredContext);
+  // The compact window, whose composer is a sheet.
+  const compact = use(WindowBarContext) === undefined;
+  return palette.isOpen || settingsCovered || (composing && compact);
+}
+
+// While selecting, a hardware keyboard's Command-A runs Select All without deselecting and Escape
+// runs Done, as on the Mac (#3527, #3576), outside the covers Command-F and Command-1 keep out of.
+export function SelectionKeys({
+  keys,
+  composing,
+}: Readonly<{
+  keys: Readonly<Record<SelectionKey, () => void>> | undefined;
+  composing: boolean;
+}>) {
+  const covered = useInboxCovered(composing);
+  return (
+    <ArrowKeys
+      testID="selection-keys"
+      onSelectionKey={
+        keys === undefined || covered
+          ? undefined
+          : (key) => {
+              keys[key]();
+            }
+      }
     />
   );
 }

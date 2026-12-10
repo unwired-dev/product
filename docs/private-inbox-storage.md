@@ -610,6 +610,14 @@ decodes each request's Mail Profile, Mailing List Identity, list name and date;
 another account reads none, and every account purge removes the document. They
 are never synchronized; see [Unsubscribe](unsubscribe.md#remembering-a-sent-request).
 
+The account's **Saved Searches**
+([#3865](https://github.com/unwired-dev/product/issues/3865)) are kept like its
+window places, in their own sealed `saved-searches.enc` document that no other
+document opens as. TypeScript decodes each Saved Search's Mail Profile, name,
+query and view; another account reads none, and every account purge removes the
+document. They are not synchronized yet; see
+[Saved Searches](gmail-inbox.md#saved-searches).
+
 The account's **Send Reminders**
 ([#2074](https://github.com/unwired-dev/product/issues/2074)) are kept like its
 Mail Templates, in their own sealed document that neither the Drafts nor the Mail

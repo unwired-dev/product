@@ -800,6 +800,7 @@ export function Toast({
       </View>
       <View
         accessible
+        accessibilityRole="text"
         accessibilityLabel={messageLabel}
         style={[styles.toastMessage, { minWidth: messageWidth }]}>
         <Text

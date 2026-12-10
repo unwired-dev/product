@@ -6177,6 +6177,22 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(rowan.waitForExistence(timeout: 15))
     XCTAssertTrue(pinnedAda.waitForNonExistence(timeout: 15))
     XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 10))
+    // #3861: while selecting, a hardware keyboard's Command-A selects every message, as Select All
+    // does, and Escape ends selecting, as Done does. The Simulator delivers Escape as Command-period.
+    select.tap()
+    XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 10))
+    rowan.tap()
+    app.typeKey("a", modifierFlags: .command)
+    let deselectAll = app.buttons.matching(identifier: "select-all")
+      .matching(NSPredicate(format: "label == %@", "Deselect All")).firstMatch
+    XCTAssertTrue(deselectAll.waitForExistence(timeout: 10))
+    XCTAssertTrue(rowan.isSelected)
+    XCTAssertTrue(ada.isSelected)
+    attachScreen("iPad Command-A Select All", of: screen, to: self)
+    app.typeKey(".", modifierFlags: .command)
+    XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 10))
+    XCTAssertTrue(select.waitForExistence(timeout: 10))
+    XCTAssertFalse(rowan.isSelected)
   }
 
   // #3742: beside iPad's reader, a hardware keyboard's J and K open the message row below or above
