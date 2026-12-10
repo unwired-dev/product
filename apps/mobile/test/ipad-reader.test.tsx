@@ -993,13 +993,15 @@ describe('iPad reader', () => {
       },
       { getSnapshot: () => ({ snapshot, busy: false, failed: false }) },
     );
-    const reader = (uid: number) => (
+    // Without `onCompose`, the reader lies beneath an open composer.
+    const reader = (uid: number, composing = false) => (
       <PinsContext value={pins}>
         <InboxProvider mailboxes={singleMailbox(inbox, 'imap-reader')}>
           <CommandPaletteProvider>
             <MessageDetail
               mailbox="imap-reader"
               id={`7.${uid}.INBOX`}
+              onCompose={composing ? undefined : ignore}
             />
           </CommandPaletteProvider>
         </InboxProvider>
@@ -1031,6 +1033,9 @@ describe('iPad reader', () => {
     await waitFor(() => {
       expect(imap.server.changes).toContain(`move INBOX ${plans} Archive`);
     });
+    await screen.rerender(reader(tickets, true));
+    await screen.findByRole('button', { name: 'Pin' });
+    expect(screen.queryByTestId('organize-keys')).toBeNull();
     await screen.rerender(reader(tickets));
     await press('trash');
     await waitFor(() => {

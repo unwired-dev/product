@@ -62,6 +62,7 @@ import { gmailViewName } from '@private-email/mail-core/mailboxes';
 import { messageZooms } from '@private-email/mail-core/message-body';
 import { ipadListScale, radius, spacing } from '@private-email/mail-core/theme';
 import {
+  createContext,
   use,
   useEffect,
   useLayoutEffect,
@@ -967,6 +968,10 @@ const threadActions = (
 
 // On iPad a hardware keyboard's E, Delete and Shift-L press the toolbar's Archive, Delete and Pin,
 // as on the Mac (#3444), while the toolbar offers them and no palette or Settings covers the reader.
+// Whether the reader takes E, Delete and Shift-L: not beneath an open composer, which keeps it
+// mounted.
+export const OrganizeKeysContext = createContext(true);
+
 function OrganizeKeys({
   archive,
   trash,
@@ -978,8 +983,9 @@ function OrganizeKeys({
 }) {
   const palette = useCommandPalette();
   const covered = use(SettingsCoveredContext);
+  const offered = use(OrganizeKeysContext);
   const actions = { archive, trash: trash?.run, pin: pin?.run };
-  return compact || palette.isOpen || covered ? null : (
+  return compact || palette.isOpen || covered || !offered ? null : (
     <ArrowKeys
       testID="organize-keys"
       style={styles.organizeKeys}
