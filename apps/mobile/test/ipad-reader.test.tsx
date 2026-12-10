@@ -967,6 +967,77 @@ describe('iPad reader', () => {
     ]);
   });
 
+  it('archives, deletes and pins from a hardware keyboard’s E, Delete and Shift-L as the toolbar does, unless the palette covers the reader', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Archive', ['archive']);
+    imap.addFolder('Trash', ['trash']);
+    const plans = imap.deliver('INBOX', { subject: 'Project plans' });
+    const tickets = imap.deliver('INBOX', { subject: 'Tickets' });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const snapshot: RegistrationSnapshot = {
+      kind: 'connected',
+      productAccountId: 'synthetic-product-account',
+      signInProvider: 'google',
+      mailboxes: JSON.stringify([]),
+    };
+    const saved = { revision: 0, document: null as string | null };
+    const pins = createPins(
+      {
+        openPins: () => Promise.resolve({ owner: ownerOf(snapshot), ...saved }),
+        commitPins: (owner, revision, document) => {
+          Object.assign(saved, { revision: revision + 1, document });
+          return Promise.resolve({ owner, revision: saved.revision });
+        },
+      },
+      { getSnapshot: () => ({ snapshot, busy: false, failed: false }) },
+    );
+    const reader = (uid: number) => (
+      <PinsContext value={pins}>
+        <InboxProvider mailboxes={singleMailbox(inbox, 'imap-reader')}>
+          <CommandPaletteProvider>
+            <MessageDetail
+              mailbox="imap-reader"
+              id={`7.${uid}.INBOX`}
+            />
+          </CommandPaletteProvider>
+        </InboxProvider>
+      </PinsContext>
+    );
+    // The native view taking E, Delete and Shift-L.
+    const press = async (kind: 'archive' | 'trash' | 'pin') => {
+      const keys = await screen.findByTestId('organize-keys');
+      await act(async () => {
+        keys.props.onOrganize({ nativeEvent: { kind } });
+      });
+    };
+    await render(reader(plans));
+    await screen.findByRole('button', { name: 'Pin' });
+    await press('pin');
+    await expect(
+      screen.findByRole('button', { name: 'Unpin' }),
+    ).resolves.toBeVisible();
+    await press('pin');
+    await expect(
+      screen.findByRole('button', { name: 'Pin' }),
+    ).resolves.toBeVisible();
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'Open Command Palette' }),
+    );
+    expect(screen.queryByTestId('organize-keys')).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+    await press('archive');
+    await waitFor(() => {
+      expect(imap.server.changes).toContain(`move INBOX ${plans} Archive`);
+    });
+    await screen.rerender(reader(tickets));
+    await press('trash');
+    await waitFor(() => {
+      expect(imap.server.changes).toContain(`move INBOX ${tickets} Trash`);
+    });
+  });
+
   it('opens another message in the same reader with its panels closed', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
