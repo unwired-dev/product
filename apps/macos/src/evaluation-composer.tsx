@@ -36,7 +36,9 @@ import {
 import { draftCommands } from '@private-email/mail-core/commands';
 import {
   addBodyRecipient,
+  addingAsset,
   addRecipients,
+  assetsOf,
   draftOf,
   entryOf,
   isEmptyDraft,
@@ -55,6 +57,7 @@ import {
   replaceSelection,
   setLink,
   textOf,
+  withoutImage,
   withText,
 } from '@private-email/mail-core/semantic-document';
 import { palette } from '@private-email/mail-core/theme';
@@ -66,6 +69,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import {
   AccessibilityInfo,
@@ -111,6 +115,7 @@ import {
   useBodyRecipients,
   useIndentMenu,
   useDraftReminder,
+  useLeftOutFiles,
   useRecoveryJournal,
   useSlashMenu,
 } from './composer.tsx';
@@ -1107,12 +1112,23 @@ function EvaluationEditor({
   };
   // fallow-ignore-end code-duplication
   // Stores and admits the Draft as this editor shows it to the Outbox, then closes; a refusal
-  // keeps it open. Send Now gives a `delay` of 0, with no Undo Send Window.
-  const send = (delay?: number) =>
+  // keeps it open. Send Now gives a `delay` of 0, with no Undo Send Window. A frozen version whose
+  // files are not exactly `expected`, the ones a question said would be sent, stays open to ask
+  // again.
+  const send = (delay?: number, expected?: ReadonlySet<string>) =>
     finishing(async () => {
       if (!finishEntries()) {
         setClosing(undefined);
         setRefused('entries');
+        return false;
+      }
+      const files = new Set(assetsOf(authored.current).map(({ id }) => id));
+      if (
+        expected !== undefined &&
+        (files.size !== expected.size ||
+          [...files].some((id) => !expected.has(id)))
+      ) {
+        setClosing(undefined);
         return false;
       }
       forget();
@@ -1273,18 +1289,52 @@ function EvaluationEditor({
       onDiscard={askDiscard}
     />
   );
+  // Send and Send Now first ask to leave out the files that were not added, as the current
+  // composer does. The page removes their uses in the body and Attachments, each as an edit, before
+  // Send's freeze; quoted images, which the page does not hold, are removed here. Their retry
+  // copies go once no Draft lists them, so a removal the page never applies keeps its copy.
+  const leftOut = useLeftOutFiles(root, getDraft);
+  const sendAsking = (delay?: number) =>
+    leftOut(async (ids) => {
+      if (!mounted.current || busy.current) {
+        return;
+      }
+      if (ids.length === 0) {
+        await send(delay);
+        return;
+      }
+      const expected = new Set(
+        assetsOf(authored.current)
+          .map(({ id }) => id)
+          .filter((id) => !ids.includes(id)),
+      );
+      for (const id of ids) {
+        run({ type: 'remove', id });
+      }
+      const { quoted } = authored.current;
+      if (quoted !== undefined) {
+        change({
+          ...authored.current,
+          quoted: ids.reduce(withoutImage, quoted),
+        });
+      }
+      await send(delay, expected);
+    });
+  // Imports running now; while one is, Send waits and names its file.
+  const imports = useSyncExternalStore(store.subscribe, store.getImports);
+  const waiting = addingAsset(draft, imports)?.name;
   const sendButton = (
     <SendMenu
       below={renderToolbar !== undefined}
       disabled={closing === 'saving'}
-      sendable
-      waiting={undefined}
+      sendable={waiting === undefined}
+      waiting={waiting}
       reminder={draftReminder.reminder}
       onSend={() => {
-        void send();
+        void sendAsking();
       }}
       onSendNow={() => {
-        void send(0);
+        void sendAsking(0);
       }}
       onRemind={remind}
     />
@@ -1301,9 +1351,12 @@ function EvaluationEditor({
             t,
             { id: draft.id, subject: draft.subject },
             {
-              send: offered(closing !== 'saving', () => {
-                void send();
-              }),
+              send: offered(
+                closing !== 'saving' && waiting === undefined,
+                () => {
+                  void sendAsking();
+                },
+              ),
               attach: offered(shown !== undefined, () => {
                 void add('files', false);
               }),

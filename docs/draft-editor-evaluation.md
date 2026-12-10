@@ -111,6 +111,10 @@ their controls stop accepting input and leave VoiceOver immediately.
   shows the reminder in the current composer's banner with **Change** and
   **Remove Reminder**, and sending, **Don’t Save** or closing an empty Draft removes
   it.
+  As in the current Mac composer, Send waits while a file is still being added, and
+  Send names that file. When files were **Not added**, Send first asks **Send without N
+  attachments?** in a sheet. **Send Without Them** removes each in the page, as one edit per file, then sends
+  ([#3806](https://github.com/unwired-dev/product/issues/3806)).
   On iPhone and iPad, **Send** is the current composer's [Send menu](drafts.md#storage-and-isolation)
   ([#3427](https://github.com/unwired-dev/product/issues/3427)): a long press offers
   **Send Now**, which sends without the Undo Send Window, and **Remind Me to Send…**,

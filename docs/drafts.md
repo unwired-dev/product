@@ -933,8 +933,10 @@ large and keys.pkpass wasn’t added.") and how many other files will be sent: o
 iPhone and iPad in an alert, for Send and Send Now
 ([#2466](https://github.com/unwired-dev/product/issues/2466)), and on the Mac in a
 sheet on the composer's window, for Send from the toolbar, the Send menu and the Command
-Palette and for Send Now ([#2598](https://github.com/unwired-dev/product/issues/2598)).
-**Send Without Them** removes those files as one edit and
+Palette and for Send Now ([#2598](https://github.com/unwired-dev/product/issues/2598)),
+in the Draft editor page too ([#3806](https://github.com/unwired-dev/product/issues/3806)).
+**Send Without Them** removes those files, as one edit in the current composer and
+one edit per file in the Draft editor page, and
 sends the rest as the chosen action would; **Keep Editing** leaves the Draft as it
 was. When the Draft's files change while the question is open, Send leaves the
 Draft open to ask again. `leftOutQuestion` in `@private-email/mail-core/drafts`

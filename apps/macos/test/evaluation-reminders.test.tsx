@@ -1,5 +1,6 @@
 import { ok } from 'node:assert/strict';
 
+import { commandScript } from '@private-email/draft-editor/messages';
 import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
 import { createMailboxes } from '@private-email/mail-core/mailboxes';
 import { createOutbox } from '@private-email/mail-core/outbox';
@@ -13,9 +14,11 @@ import {
 import { act, render, screen, waitFor } from '@testing-library/react-native';
 
 import { App, alex, registration } from './evaluation-app.tsx';
-import { answer, press, simulatedPage } from './evaluation-page.ts';
+import { answer, lastAdded, press, simulatedPage } from './evaluation-page.ts';
+import { sheetsShown } from './native-alert.ts';
 import { chooseMenuItem } from './native-menu.ts';
 import { remindFromSendMenu, sendMenuItem } from './send-menu.tsx';
+import { injectedScripts } from './webview.tsx';
 
 // What a `registration-draft-editor` build substitutes; the page itself runs only in WebKit.
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest requires a module name, not a dynamic import.
@@ -64,7 +67,7 @@ const device = async () => {
     },
     registration,
   );
-  return { drafts, outbox, reminders, id: created.id };
+  return { storage, drafts, outbox, reminders, id: created.id };
 };
 
 // Opens the stored Draft in the page composer and waits until its page is ready.
@@ -107,6 +110,129 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
       expect(sender.drafts.getOutbox()).toStrictEqual([
         expect.objectContaining({ id: sender.id, state: 'queued' }),
       ]);
+    } finally {
+      sender.outbox.dispose();
+    }
+  });
+
+  it('waits for a file being added, then asks in a sheet to send without files that were not added', async () => {
+    expect.hasAssertions();
+    const sender = await device();
+    try {
+      await open(sender);
+      const attach = async (
+        file:
+          | Readonly<{ uri: string; name: string; type: string }>
+          | Readonly<{ name: string; type: string; oversized: 'true' }>,
+      ) => {
+        sender.storage.pickNext('files', [file]);
+        await press('Attach Files…');
+        const [added] = lastAdded().attachments;
+        ok(added, `Expected ${file.name}`);
+        return added;
+      };
+      sender.storage.addFile('file:///lease.pdf', 'lease');
+      const lease = await attach({
+        uri: 'file:///lease.pdf',
+        name: 'lease.pdf',
+        type: 'application/pdf',
+      });
+      const tour = await attach({
+        name: 'tour.mov',
+        type: 'video/quicktime',
+        oversized: 'true',
+      });
+      // A file still being added keeps Send unavailable, in the Send menu and the palette too.
+      sender.storage.holdImports();
+      sender.storage.addFile('file:///keys.pkpass', 'keys');
+      const keys = await attach({
+        uri: 'file:///keys.pkpass',
+        name: 'keys.pkpass',
+        type: 'application/vnd.apple.pkpass',
+      });
+      const page = simulatedPage();
+      await page.report({
+        document: [paragraph('Keys')],
+        attachments: [lease, tour, keys],
+      });
+      await screen.findByLabelText('keys.pkpass, Importing…');
+      expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+      expect(sendMenuItem('sendNow')).toMatchObject({
+        title: 'Send Now — waiting for keys.pkpass',
+        disabled: true,
+      });
+      await press('Cancel adding keys.pkpass');
+      await act(async () => {
+        sender.storage.releaseImports();
+      });
+      await screen.findByLabelText('keys.pkpass, Not added: cancelled');
+      await screen.findByLabelText(
+        'tour.mov, Not added: too large for Drafts on this device',
+      );
+
+      // Once only files that were not added are left, Send and Send Now ask first, once however
+      // often they are chosen; Keep Editing changes nothing.
+      await press('Send', false);
+      await sendMenuItem('sendNow').choose();
+      expect(sheetsShown()).toStrictEqual([
+        {
+          title: 'Send without 2 attachments?',
+          detail:
+            'tour.mov is too large and keys.pkpass was cancelled. The other file will be sent.',
+          buttons: ['Send Without Them', 'Keep Editing'],
+          cancel: 1,
+        },
+      ]);
+      await answer('Keep Editing', false);
+      expect({
+        queued: sender.drafts.getOutbox(),
+        open: screen.queryByTestId('message-webview') !== null,
+      }).toStrictEqual({ queued: [], open: true });
+
+      // Send Without Them removes both in the page. A file the page first reports in that
+      // version, after the answer, leaves the Draft open; the next Send sends what it reports.
+      sender.storage.addFile('file:///plan.pdf', 'plan');
+      const plan = await attach({
+        uri: 'file:///plan.pdf',
+        name: 'plan.pdf',
+        type: 'application/pdf',
+      });
+      await sendMenuItem('sendNow').choose();
+      await answer('Send Without Them', false);
+      const removals = injectedScripts.filter((script) =>
+        script.includes('"type":"remove"'),
+      );
+      await page.report({
+        document: [paragraph('Keys')],
+        attachments: [lease, plan],
+      });
+      await acknowledge();
+      const stayed = {
+        queued: sender.drafts.getOutbox(),
+        open: screen.queryByTestId('message-webview') !== null,
+      };
+      await sendMenuItem('sendNow').choose();
+      await acknowledge();
+      await waitFor(() => {
+        expect(screen.queryByTestId('message-webview')).toBeNull();
+      });
+      const [queued] = sender.drafts.getOutbox();
+      expect({
+        stayed,
+        removals,
+        id: queued?.id,
+        state: queued?.state,
+        attachments: queued?.draft.attachments?.map(({ id }) => id),
+      }).toStrictEqual({
+        stayed: { queued: [], open: true },
+        removals: [
+          commandScript({ type: 'remove', id: tour.id }),
+          commandScript({ type: 'remove', id: keys.id }),
+        ],
+        id: sender.id,
+        state: 'queued',
+        attachments: [lease.id, plan.id],
+      });
     } finally {
       sender.outbox.dispose();
     }
