@@ -36,6 +36,7 @@ import {
 import { draftCommands } from '@private-email/mail-core/commands';
 import {
   addBodyRecipient,
+  addingAsset,
   addRecipients,
   draftOf,
   entryOf,
@@ -55,6 +56,7 @@ import {
   replaceSelection,
   setLink,
   textOf,
+  withoutImage,
   withText,
 } from '@private-email/mail-core/semantic-document';
 import { palette } from '@private-email/mail-core/theme';
@@ -66,6 +68,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import {
   AccessibilityInfo,
@@ -111,6 +114,7 @@ import {
   useBodyRecipients,
   useIndentMenu,
   useDraftReminder,
+  useLeftOutFiles,
   useRecoveryJournal,
   useSlashMenu,
 } from './composer.tsx';
@@ -1273,18 +1277,42 @@ function EvaluationEditor({
       onDiscard={askDiscard}
     />
   );
+  // Send and Send Now first ask to leave out the files that were not added, as the current
+  // composer does. The page removes their uses in the body and Attachments, each as an edit, before
+  // Send's freeze; quoted images, which the page does not hold, are removed here.
+  const leftOut = useLeftOutFiles(root, getDraft);
+  const sendAsking = (delay?: number) =>
+    leftOut(async (ids) => {
+      if (!mounted.current || busy.current) {
+        return;
+      }
+      for (const id of ids) {
+        removeAsset(id);
+      }
+      const { quoted } = authored.current;
+      if (ids.length > 0 && quoted !== undefined) {
+        change({
+          ...authored.current,
+          quoted: ids.reduce(withoutImage, quoted),
+        });
+      }
+      await send(delay);
+    });
+  // Imports running now; while one is, Send waits and names its file.
+  const imports = useSyncExternalStore(store.subscribe, store.getImports);
+  const waiting = addingAsset(draft, imports)?.name;
   const sendButton = (
     <SendMenu
       below={renderToolbar !== undefined}
       disabled={closing === 'saving'}
-      sendable
-      waiting={undefined}
+      sendable={waiting === undefined}
+      waiting={waiting}
       reminder={draftReminder.reminder}
       onSend={() => {
-        void send();
+        void sendAsking();
       }}
       onSendNow={() => {
-        void send(0);
+        void sendAsking(0);
       }}
       onRemind={remind}
     />
@@ -1301,9 +1329,12 @@ function EvaluationEditor({
             t,
             { id: draft.id, subject: draft.subject },
             {
-              send: offered(closing !== 'saving', () => {
-                void send();
-              }),
+              send: offered(
+                closing !== 'saving' && waiting === undefined,
+                () => {
+                  void sendAsking();
+                },
+              ),
               attach: offered(shown !== undefined, () => {
                 void add('files', false);
               }),
