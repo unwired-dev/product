@@ -34,6 +34,7 @@ import {
   profilesOf,
 } from '@private-email/mail-core/registration';
 import { defaultProfile } from '@private-email/mail-core/registration';
+import { createSavedSearches } from '@private-email/mail-core/saved-searches';
 import { emptyDocument } from '@private-email/mail-core/semantic-document';
 import { createSyntheticDrafts } from '@private-email/mail-core/testing/drafts';
 import {
@@ -82,10 +83,15 @@ import { InboxPreferencesContext } from '../src/preview-lines.tsx';
 import { profileChoices, windowPlaces } from '../src/profile-choices.ts';
 import { AccountContext, RegistrationGate } from '../src/registration-gate.tsx';
 import {
+  SavedSearchesContext,
+  watchedSavedSearches,
+} from '../src/saved-searches.tsx';
+import {
   ComposerWindow,
   InboxWindow as RegisteredWindow,
   PreviewWindow as InboxWindow,
 } from '../src/window.tsx';
+import { documentStorage } from './document-storage.ts';
 import {
   chooseSheetButton,
   sheetShown,
@@ -1820,6 +1826,103 @@ describe('mac window selection with the shared mock mailbox', () => {
     } finally {
       focus.mockRestore();
     }
+  });
+
+  /* oxlint-disable vitest/max-expects -- One Saved Search is saved, reopened, renamed and deleted across two windows. */
+  it('saves a search, reopens it from either window and renames and deletes it from the sidebar', async () => {
+    expect.hasAssertions();
+    const { open, commit } = documentStorage();
+    const store = createSavedSearches(
+      { openSavedSearches: open, commitSavedSearches: commit },
+      {
+        getSnapshot: () => ({
+          snapshot: {
+            kind: 'connected',
+            productAccountId: 'synthetic-product-account',
+            signInProvider: 'google',
+            mailboxes: '[]',
+          },
+          busy: false,
+          failed: false,
+        }),
+      },
+    );
+    const app = await render(
+      <SavedSearchesContext value={watchedSavedSearches(store)}>
+        <Windows
+          first
+          second
+        />
+      </SavedSearchesContext>,
+    );
+    const first = within(await app.findByTestId('inbox-window-first'));
+    const second = within(await app.findByTestId('inbox-window-second'));
+    await first.findByRole('button', { name: maya });
+    expect(first.queryByText('Saved Searches')).toBeNull();
+    // A search's results offer Save Search…, which names it in a sheet.
+    const field = first.getByLabelText('Search senders and subjects');
+    await fireEvent.changeText(field, 'maya');
+    expect(first.getByText('Top Hits')).toBeOnTheScreen();
+    await fireEvent.press(first.getByRole('button', { name: 'Save Search…' }));
+    expect(sheetShown()).toStrictEqual({
+      title: 'Save Search',
+      detail:
+        'The search for “maya” appears under Saved Searches in the sidebar.',
+      buttons: ['Save', 'Cancel'],
+      field: 'Name',
+    });
+    await act(async () => {
+      chooseSheetButton('Save', 'Maya mail');
+      await delay(0);
+    });
+    // Every window of the Profile lists it.
+    await expect(first.findByText('Saved Searches')).resolves.toBeOnTheScreen();
+    const saved = await second.findByRole('button', { name: 'Maya mail' });
+    // Opening it in the other window searches its view under its name, with the field hidden.
+    await fireEvent.press(saved);
+    expect(saved).toBeSelected();
+    // The sidebar row and the list's title.
+    expect(second.getAllByText('Maya mail')).toHaveLength(2);
+    expect(second.getByText('Saved search · 1 result')).toBeOnTheScreen();
+    expect(second.queryByRole('button', { name: 'Save Search…' })).toBeNull();
+    expect(
+      second.getByRole('button', { name: 'Sent. In All Mailboxes' }),
+    ).not.toBeSelected();
+    // Rename… asks with its name filled in.
+    await chooseFromMenu(contextMenuOf(saved), 'Rename…');
+    expect(sheetShown()).toMatchObject({
+      title: 'Rename Search',
+      field: 'Name',
+    });
+    await act(async () => {
+      chooseSheetButton('Rename', 'From Maya');
+      await delay(0);
+    });
+    await expect(
+      second.findByText('Saved search · 1 result'),
+    ).resolves.toBeOnTheScreen();
+    await expect(
+      first.findByRole('button', { name: 'From Maya' }),
+    ).resolves.toBeOnTheScreen();
+    expect(second.getAllByText('From Maya')).toHaveLength(2);
+    // Choosing a view closes it and ends its search.
+    await fireEvent.press(
+      second.getByRole('button', { name: 'Sent. In All Mailboxes' }),
+    );
+    expect(second.queryByText('Saved search · 1 result')).toBeNull();
+    expect(second.getByLabelText('Search senders and subjects')).toHaveProp(
+      'value',
+      '',
+    );
+    // Delete Search removes it from every window.
+    await chooseFromMenu(
+      contextMenuOf(first.getByRole('button', { name: 'From Maya' })),
+      'Delete Search',
+    );
+    await waitFor(() => {
+      expect(app.queryByText('From Maya')).toBeNull();
+    });
+    expect(app.queryByText('Saved Searches')).toBeNull();
   });
 
   it('keeps selections independent and preserves the remaining window when another closes', async () => {

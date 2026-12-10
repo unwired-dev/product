@@ -33,6 +33,16 @@ export const styles = StyleSheet.create({
   subtitle: { flexDirection: 'row' },
   subtitleText: { ...textStyles.subheadline, flexShrink: 1 },
   subtitleLabel: { flexShrink: 1 },
+  // Top Hits and Save Search…, 10pt below the heading in the frames.
+  saveSearchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.s,
+    paddingHorizontal: 14,
+    paddingBottom: 10,
+  },
+  topHits: { ...textStyles.subheadlineEmphasized, flex: 1 },
+  saveSearch: { ...textStyles.bodyEmphasized },
   // Rows scroll under the floating bar.
   list: {
     paddingHorizontal: 6,

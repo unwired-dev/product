@@ -34,6 +34,7 @@ import {
 
 import type { OpenDraft, Recovered, ReturnTo } from './composer.tsx';
 import type { Selection } from './inbox.tsx';
+import type { SavedSearch } from './saved-searches.tsx';
 import type { DomainSender } from './settings-window-client.ts';
 import type { MailboxView } from './sidebar.tsx';
 
@@ -592,19 +593,44 @@ function WindowContents({
   // Half the sidebar's visible width, which only the floating bar follows through the animation.
   const barOffset = useMemo(() => createBarOffset(), []);
   const [toolbarWidth, setToolbarWidth] = useState(0);
-  // Set each time View in Outbox shows the Outbox, which ends a search that would hide it.
-  const endSearchRef = useRef<() => void>(undefined);
+  const profile = useProfile();
+  // The list's search, which a Saved Search sets and View in Outbox ends, since it would hide it.
+  const searchRef = useRef<(text: string) => void>(undefined);
+  // The Saved Search the list shows, in the window's Profile; choosing a view closes it and ends its
+  // search.
+  const [savedSearch, setSavedSearch] = useState<SavedSearch>();
+  if (savedSearch !== undefined && savedSearch.profile !== profile) {
+    setSavedSearch(undefined);
+  }
+  const savedSearchOpen = useRef(false);
+  useLayoutEffect(() => {
+    savedSearchOpen.current = savedSearch !== undefined;
+  });
+  const showView = useCallback(
+    (next: MailboxView) => {
+      if (savedSearchOpen.current) {
+        setSavedSearch(undefined);
+        searchRef.current?.('');
+      }
+      setView(next);
+    },
+    [setView],
+  );
+  const openSavedSearch = (search: SavedSearch) => {
+    setView(search.view);
+    setSavedSearch(search);
+    searchRef.current?.(search.query);
+  };
   const showOutbox = useCallback(() => {
-    setView({ outbox: true });
-    endSearchRef.current?.();
-  }, [setView]);
+    showView({ outbox: true });
+    searchRef.current?.('');
+  }, [showView]);
   // AppKit owns the sidebar's collapse, including by window resizing; the toggle follows it.
   const [collapsed, setCollapsed] = useState(false);
   const inbox = useMailboxes().find(
     (mailbox) => mailbox.id === selected?.mailbox,
   )?.inbox;
   const colors = usePalette();
-  const profile = useProfile();
   const leave = useLeaveComposer();
   const registry = useCommandRegistry();
   const { t } = useLocalization();
@@ -663,7 +689,7 @@ function WindowContents({
         open: (target, reply, current) => {
           if (target.profile === profile) {
             setComposing(undefined);
-            setView({});
+            showView({});
             setSelected({ mailbox: target.mailbox, id: target.id });
           } else {
             onOpenProfile(target);
@@ -696,7 +722,7 @@ function WindowContents({
     onOpenProfile,
     registry,
     setSelected,
-    setView,
+    showView,
     showOutbox,
   ]);
   // Opening a Draft from either pane shows it in the window's composer, over the reader.
@@ -751,7 +777,12 @@ function WindowContents({
               <Mailboxes
                 toggle={collapsed ? undefined : toggle}
                 view={view}
-                onView={setView}
+                onView={showView}
+                savedSearch={savedSearch}
+                onSavedSearch={openSavedSearch}
+                onSavedSearchChange={(id, next) => {
+                  setSavedSearch((open) => (open?.id === id ? next : open));
+                }}
                 onProfile={(next) => {
                   void switchProfile(next);
                 }}
@@ -862,9 +893,13 @@ function WindowContents({
                     setComposing(undefined);
                     setSelected(selection);
                   }}
-                  onView={setView}
+                  onView={showView}
                   view={view}
-                  endSearchRef={endSearchRef}
+                  searchRef={searchRef}
+                  savedSearch={savedSearch}
+                  onSavedSearchClosed={() => {
+                    setSavedSearch(undefined);
+                  }}
                 />
               </BarOffsetContext>
             </View>
