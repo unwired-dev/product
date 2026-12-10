@@ -45,9 +45,12 @@ import {
   addingAsset,
   addRecipients,
   applySlashBlock,
+  assetsOf,
+  assetStates,
   draftOf,
   entryOf,
   isEmptyDraft,
+  leftOutQuestion,
   onlyQueryIn,
   profileOf,
   recipientRole,
@@ -62,6 +65,7 @@ import {
   replaceSelection,
   setLink,
   textOf,
+  withoutImage,
   withText,
 } from '@private-email/mail-core/semantic-document';
 import { palette, spacing } from '@private-email/mail-core/theme';
@@ -95,6 +99,7 @@ import {
   useLinkEditor,
 } from './composer-controls.tsx';
 import {
+  askLeftOut,
   BodyRecipientPanel,
   CapturedAssistance,
   Composer,
@@ -500,6 +505,7 @@ function useKeeping(saved: boolean) {
 // Unsaved edits are journaled to a composer recovery record, as in the current composer (ADR 0077).
 // Send: a tap sends, and a long press opens its menu of Send Now and Remind Me to Send…. Send
 // Now, with a `delay` of 0, is dimmed while Send can't send; Send refuses with its reason.
+// fallow-ignore-next-line complexity -- The Send menu suite covers each branch.
 function PageSend({
   draft,
   saving,
@@ -516,13 +522,16 @@ function PageSend({
   const { t } = useLocalization();
   const store = useDraftStore();
   const running = useSyncExternalStore(store.subscribe, store.getImports);
-  // This editor asks no question about files that were not added, so they keep Send from sending.
   const outbox = useOutbox();
   const mailboxList = useMailboxList();
-  const blocked = useSyncExternalStore(mailboxList.subscribe, () =>
+  const refusal = useSyncExternalStore(mailboxList.subscribe, () =>
     outbox.refusal(finishedEntries(draft)),
   );
+  // Files that were not added leave Send Now available, which asks to send without them; one
+  // still being added keeps it unavailable.
   const waiting = addingAsset(draft, running);
+  const blocked =
+    refusal === 'assets' && waiting === undefined ? undefined : refusal;
   return (
     <SendMenu
       popover={use(ComposerLayoutContext).size === 'regular'}
@@ -1441,13 +1450,24 @@ function EvaluationEditor({
     }
   };
   // Stores and admits the Draft as this editor shows it to the Outbox, then closes; a refusal
-  // keeps it open. Send Now gives a `delay` of 0, with no Undo Send Window.
-  const send = (delay?: number) =>
+  // keeps it open. Send Now gives a `delay` of 0, with no Undo Send Window. A frozen version whose
+  // files are not exactly `expected`, the ones a question said would be sent, stays open to ask
+  // again.
+  const send = (delay?: number, expected?: ReadonlySet<string>) =>
     finishing(async () => {
       if (!finishEntries()) {
         setClosing(undefined);
         setRefused('entries');
         notice();
+        return false;
+      }
+      const files = new Set(assetsOf(authored.current).map(({ id }) => id));
+      if (
+        expected !== undefined &&
+        (files.size !== expected.size ||
+          [...files].some((id) => !expected.has(id)))
+      ) {
+        setClosing(undefined);
         return false;
       }
       forget();
@@ -1489,6 +1509,64 @@ function EvaluationEditor({
       return false;
     });
   // fallow-ignore-end code-duplication
+  // Send, Send Now and Command-Return first ask, once at a time, to leave out the files that were
+  // not added, as the current composer does. The page removes their uses in the body and
+  // Attachments, each as an edit, before Send's freeze; quoted images, which the page does not
+  // hold, are removed here. Files that changed while the question was open leave the Draft open to
+  // ask again. Only when nothing else keeps the Draft from sending, so another refusal is told
+  // first; a press that arrives before a newly added file disables Send waits.
+  const askingLeftOut = useRef(false);
+  // fallow-ignore-next-line complexity -- The Send menu suite covers each branch.
+  const sendAsking = async (delay?: number) => {
+    if (askingLeftOut.current || busy.current) {
+      return;
+    }
+    const latest = authored.current;
+    // fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac's useLeftOutFiles repeats this.
+    const running = store.getImports();
+    if (addingAsset(latest, running) !== undefined) {
+      return;
+    }
+    const question =
+      outbox.refusal(finishedEntries(latest)) === 'assets'
+        ? leftOutQuestion(t, latest, running)
+        : undefined;
+    // fallow-ignore-end code-duplication
+    if (question === undefined) {
+      await send(delay);
+      return;
+    }
+    const files = assetStates(latest);
+    askingLeftOut.current = true;
+    const agreed = await askLeftOut(question);
+    askingLeftOut.current = false;
+    // A page that stopped meanwhile can't freeze or remove anything; its notice says to reopen.
+    if (
+      !agreed ||
+      !mounted.current ||
+      busy.current ||
+      pageStopped.current ||
+      assetStates(authored.current) !== files
+    ) {
+      return;
+    }
+    const expected = new Set(
+      assetsOf(authored.current)
+        .map(({ id }) => id)
+        .filter((id) => !question.ids.includes(id)),
+    );
+    for (const id of question.ids) {
+      run({ type: 'remove', id });
+    }
+    const { quoted } = authored.current;
+    if (quoted !== undefined) {
+      change({
+        ...authored.current,
+        quoted: question.ids.reduce(withoutImage, quoted),
+      });
+    }
+    await send(delay, expected);
+  };
   // An empty Draft is removed and an unchanged one closes. Changes, including WebKit edits that
   // arrive while the page freezes, are asked about in a system alert: after Close showed no menu,
   // or before leaving for another destination.
@@ -1597,12 +1675,9 @@ function EvaluationEditor({
         style={s.fill}
         paused={closing === 'saving'}
         onSend={() => {
-          // As a tap on Send, which is unavailable while a file is still being added or Close asks.
-          if (
-            asking.current === undefined &&
-            addingAsset(authored.current, store.getImports()) === undefined
-          ) {
-            void send();
+          // As a tap on Send, which is unavailable while Close asks.
+          if (asking.current === undefined) {
+            void sendAsking();
           }
         }}>
         <View style={s.fill}>
@@ -1650,7 +1725,7 @@ function EvaluationEditor({
                 saving={closing === 'saving'}
                 reminder={draftReminder.reminder}
                 onSend={(delay) => {
-                  void send(delay);
+                  void sendAsking(delay);
                 }}
                 onRemind={remind}
               />

@@ -2637,15 +2637,16 @@ const blockedBy = (
 
 // Before Send and Send Now: asks in a sheet on `root`, once at a time, to leave out the files of
 // `getDraft` that were not added, then calls `send` with the files to remove. With none to leave
-// out, `send` runs at once with none. Nothing is sent while a file is still being added, on Keep
-// Editing, or when the Draft's files changed while the sheet was open. Closing the editor closes
-// the sheet.
+// out, or when something else keeps the Draft from sending, `send` runs at once with none, so that
+// refusal is told first. Nothing is sent while a file is still being added, on Keep Editing, or
+// when the Draft's files changed while the sheet was open. Closing the editor closes the sheet.
 export function useLeftOutFiles(
   root: RefObject<View | null>,
   getDraft: () => Draft,
 ) {
   const { t } = useLocalization();
   const store = useDraftStore();
+  const outbox = useOutbox();
   const asked = useRef<ReturnType<typeof askInSheet>>(undefined);
   useLayoutEffect(
     () => () => {
@@ -2663,7 +2664,10 @@ export function useLeftOutFiles(
     if (addingAsset(latest, running) !== undefined) {
       return;
     }
-    const question = leftOutQuestion(t, latest, running);
+    const question =
+      outbox.refusal(finishedEntries(latest)) === 'assets'
+        ? leftOutQuestion(t, latest, running)
+        : undefined;
     if (question === undefined) {
       await send([]);
       return;

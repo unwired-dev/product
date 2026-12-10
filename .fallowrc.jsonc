@@ -80,6 +80,7 @@
       "dup:89d821a4:2",
       "dup:d6bbf228:2",
       "dup:a4489f3b:2",
+      "dup:64bfc872:2",
       // The list hooks' reveal of the searched views' downloaded history (#3787), and the search
       // of the saved mail their lists leave out (#3791).
       "dup:153517aa:2",

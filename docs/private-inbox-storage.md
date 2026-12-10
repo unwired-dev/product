@@ -169,7 +169,9 @@ registration store already offers these operations:
   device has since removed or added again is refused as `profile-changed`. An edit
   commits through compare-and-set, and one that does not commit changes nothing:
   the store reports it as `orderFailure` with the Profile, or `colorFailure` with
-  the connection. Settings does not offer these yet
+  the connection. The Mac's Settings › Accounts chooses a connection's Color
+  ([#3802](https://github.com/unwired-dev/product/issues/3802)); arranging
+  connections is not offered yet
   ([#1669](https://github.com/unwired-dev/product/issues/1669)).
 - **Default Sending Identity**
   ([#2018](https://github.com/unwired-dev/product/issues/2018)) needs Private Sync.

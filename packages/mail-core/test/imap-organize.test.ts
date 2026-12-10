@@ -1479,6 +1479,81 @@ describe('searching IMAP mail at the server', () => {
     }
   });
 
+  it('narrows the server search by from:, after:, before: and has:attachment, and sends other fields as typed', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    const at = (day: number) => Date.UTC(2026, 9, day, 12);
+    const deliver = (
+      subject: string,
+      day: number,
+      {
+        address = 'anna@example.invalid',
+        type = 'multipart/mixed; boundary=b',
+      } = {},
+    ) =>
+      imap.deliver('INBOX', {
+        subject,
+        address,
+        received: at(day),
+        raw: [`Subject: ${subject}`, `Content-Type: ${type}`, '', ''].join(
+          '\r\n',
+        ),
+      });
+    deliver('Plan early', 1);
+    deliver('Plan wanted', 2);
+    deliver('Plan without file', 2, { type: 'text/plain' });
+    deliver('Plan from Ben', 2, { address: 'ben@example.invalid' });
+    deliver('Plan late', 3);
+    const search = vi.spyOn(imap.native, 'imapSearch');
+    const inbox = createImapInbox(imap.native);
+    const subjects = async (query: string) =>
+      foundMessages(await inbox.searchGmail(query)).map(
+        ({ subject }) => subject,
+      );
+    try {
+      await inbox.load();
+      await expect(
+        subjects(
+          'plan from:anna after:2026-10-02 before:2026/10/03 has:attachment',
+        ),
+      ).resolves.toStrictEqual(['Plan wanted']);
+      expect(search).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          query: 'plan',
+          fields: [
+            { field: 'from', value: 'anna' },
+            { field: 'since', value: '2026-10-02' },
+            { field: 'before', value: '2026-10-03' },
+          ],
+        }),
+      );
+      // Fields the server cannot search alone read every message.
+      await expect(subjects('has:attachment')).resolves.toStrictEqual([
+        'Plan late',
+        'Plan from Ben',
+        'Plan wanted',
+        'Plan early',
+      ]);
+      expect(search).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ query: '', fields: [] }),
+      );
+      await inbox.searchGmail(
+        'plan after:2026-02-30 before:2501-01-01 is:starred',
+      );
+      expect(search).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          query: 'plan after:2026-02-30 before:2501-01-01 is:starred',
+          fields: [],
+        }),
+      );
+    } finally {
+      inbox.forget();
+    }
+  });
+
   it('keeps a result moved during a search out of that search', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();

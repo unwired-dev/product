@@ -40,6 +40,11 @@ import { AccountPage } from './account-page.tsx';
 import { AccountActions, AccountSettings } from './account-settings.tsx';
 import { AppearanceSettings } from './appearance-settings.tsx';
 import { BlockedSenderSettings } from './blocked-senders.tsx';
+import {
+  ConnectionColors,
+  ConnectionColorToast,
+  useConnectionColors,
+} from './connection-colors.tsx';
 import { Button, Notice } from './design.tsx';
 import {
   ErrorReportingContext,
@@ -470,6 +475,7 @@ function SettingsPage({
   const button = settingsButton(busy);
   const approves = screen.privateSync.approvesDevices;
   const trustedDevice = useTrustedDeviceDetail({ screen, store });
+  const connectionColors = useConnectionColors(store);
   // A request's destination wins; otherwise Settings opens Account & Devices.
   const [destination, setDestination] = useState<SettingsDestination>(
     () => request?.destination ?? 'account',
@@ -535,6 +541,14 @@ function SettingsPage({
         onDestination={navigate}
         leave={leave}
         list={blockedSendersList(destination, actions.settings, snapshot)}
+        toast={
+          <ConnectionColorToast
+            {...connectionColors}
+            destination={destination}
+            mailboxes={screen.mailboxes}
+            store={store}
+          />
+        }
         accessory={
           <>
             {busy ? (
@@ -611,6 +625,12 @@ function SettingsPage({
             trustedDevice={trustedDevice}
           />
         ) : null}
+        <ConnectionColors
+          destination={destination}
+          screen={screen}
+          store={store}
+          {...connectionColors}
+        />
         {destination === 'account' ? (
           <AccountActions
             button={button}

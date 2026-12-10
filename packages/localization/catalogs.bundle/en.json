@@ -271,6 +271,15 @@
     "microsoft-graph": "Microsoft",
     "imap": "IMAP"
   },
+  "connectionColors": {
+    "none": "No color",
+    "row": "{{provider}}, {{address}}, {{color}}",
+    "choose": "Color for {{address}}",
+    "footer": "An account’s color marks its unread messages. Colors sync to your other devices.",
+    "saveFailed": "Couldn’t save {{color}}. {{connection}} stays {{current}}.",
+    "saveFailed_cleared": "Couldn’t remove {{connection}}’s color. It stays {{current}}.",
+    "saveFailed_uncolored": "Couldn’t save {{color}}. {{connection}} stays without a color."
+  },
   "registration": {
     "welcome": {
       "title": "Welcome to Unwired Mail",
@@ -348,6 +357,7 @@
       "account": "Account & Devices",
       "mailboxes": "Email Accounts",
       "profiles": "Profiles",
+      "connections": "Accounts",
       "signatures": "Signatures",
       "templates": "Templates",
       "notifications": "Notifications",

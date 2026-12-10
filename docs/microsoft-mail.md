@@ -238,7 +238,7 @@ Move to Spam and Move to take a message out of the folder it is listed in, and
 Archive stays an Inbox action. In Deleted Items and Junk Email, **Move to Inbox**
 replaces Delete and Move to Spam, and restores the message to the Inbox; the reader
 names it **Not Spam** in Junk Email. On the Mac, the reader's **More** menu lists Move to Spam and
-Not Spam instead of a toolbar button, and **Undo** of Not Spam moves the message back to Junk Email.
+Not Spam instead of a toolbar button. On every host, **Undo** of Not Spam moves the message back to Junk Email.
 
 ## Organizing and searching
 
@@ -250,7 +250,7 @@ path, such as **Inbox / Projects**, so folders with equal names stay apart. A ma
 lists up to 250 folders, stopping at each folder's first provider page and
 leaving out a folder listed again, and says when some folders were left out,
 counting a folder listed again as one. **Undo** moves a message back to
-the Inbox, or to Junk Email after **Not Spam** on the Mac. Opening an unread message, as its Mail Profile's **Mark as Read** setting says, sets its `isRead`, as
+the Inbox, or to Junk Email after **Not Spam**. Opening an unread message, as its Mail Profile's **Mark as Read** setting says, sets its `isRead`, as
 [Organizing mail](gmail-inbox.md#organizing-mail) describes for every provider. A Microsoft message lives in one folder, so Gmail's labels and star are
 not offered for it. The row and reader [context menus](gmail-inbox.md#organizing-mail)
 offer their supported actions in the documented order; Archive is row-only and Move to Spam remains outside those menus. Archive, Trash and Spam actions are offered only after their
@@ -313,6 +313,15 @@ for a category that's gone, answers unavailable. A change waiting when the
 Inbox closes isn't sent.
 
 Online search covers every folder of each Microsoft mailbox beside Gmail's.
+Graph receives the query as [KQL](https://learn.microsoft.com/graph/search-query-parameter#using-search-on-message-collections),
+with the [saved search's fields](gmail-inbox.md#searching-saved-mail) written as the
+property restrictions it searches by: `has:attachment` as `hasAttachments:true`, and
+`after:2026-10-01` or `before:2026/10/01` as `received>=2026-10-01` or `received<2026-10-01`,
+the day as Microsoft reads it; both together are grouped with `AND`, since KQL joins restrictions on one
+property with `OR`. `from:` is KQL's own and is sent as typed, as is any other
+word, unknown field or date that does not exist, and a query holding a quoted phrase goes
+whole as typed
+([#3839](https://github.com/unwired-dev/product/issues/3839)).
 Microsoft orders its results by sent time and returns up to 1,000 matches; the
 Inbox lists all returned results newest first. A result offers the organizing
 actions of its folder, and leaves the open search once a change made here moves it

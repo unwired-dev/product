@@ -77,7 +77,11 @@ import {
 } from './design.tsx';
 import { ErrorReportingContext } from './error-reporting.tsx';
 import { ImapMessageBody } from './imap-message-body.tsx';
-import { ScrollEdge, WindowBarContext } from './inbox-bar.tsx';
+import {
+  ReaderSenderContext,
+  ScrollEdge,
+  WindowBarContext,
+} from './inbox-bar.tsx';
 import { barInset } from './inbox-styles.ts';
 import { useLocalization, useMessageDateFormat } from './localization.ts';
 import { ProfileMailAssistanceGate } from './mail-assistance.tsx';
@@ -110,6 +114,7 @@ import { MessageSummary } from './message-summary.tsx';
 import {
   MessageActions,
   MessageActionsNotice,
+  OrganizeKeysContext,
   ReadWhenOpened,
   readerToolbarInset,
 } from './organize.tsx';
@@ -795,6 +800,7 @@ function ComposeButton({
   const drafts = useDrafts();
   const navigation = useComposerNavigation();
   const { t } = useLocalization();
+  const { setSender } = use(ReaderSenderContext);
   const creating = useRef(false);
   const mounted = useRef(true);
   useLayoutEffect(() => {
@@ -803,6 +809,13 @@ function ComposeButton({
       mounted.current = false;
     };
   }, []);
+  // The palette's New Message, run over this reader, starts from the same mailbox (#3840).
+  useLayoutEffect(() => {
+    setSender(mailbox);
+    return () => {
+      setSender(undefined);
+    };
+  }, [setSender, mailbox]);
   const compose = async () => {
     if (!mounted.current || creating.current) {
       return;
@@ -853,22 +866,24 @@ function MessageToolbar({
 }) {
   const address = useMailbox()?.address;
   return (
-    <MessageActions
-      id={message.id}
-      folder={folder}
-      onClose={onClose}
-      panel={panel}
-      onPanel={onPanel}>
-      {/* The reader beneath an open composer offers no responses. */}
-      {onCompose === undefined ? null : (
-        <ResponseActions
-          key={`${address}:${message.id}`}
-          message={message}
-          onCompose={onCompose}
-          onPanel={onPanel}
-        />
-      )}
-    </MessageActions>
+    // The reader beneath an open composer offers no responses and takes no organizing keys.
+    <OrganizeKeysContext value={onCompose !== undefined}>
+      <MessageActions
+        id={message.id}
+        folder={folder}
+        onClose={onClose}
+        panel={panel}
+        onPanel={onPanel}>
+        {onCompose === undefined ? null : (
+          <ResponseActions
+            key={`${address}:${message.id}`}
+            message={message}
+            onCompose={onCompose}
+            onPanel={onPanel}
+          />
+        )}
+      </MessageActions>
+    </OrganizeKeysContext>
   );
 }
 

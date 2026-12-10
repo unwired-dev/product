@@ -358,6 +358,32 @@ const selectFolder = (socket, session, { tag, command }) => {
       : `${tag} OK [READ-ONLY] Examined\r\n`,
   );
 };
+// Answers a text search: a query's fields go as their own search keys beside its text, and fields
+// the server cannot search alone as ALL.
+// fallow-ignore-next-line complexity -- Exercised by the hosted native TLS test; the static JS test graph cannot see its real SwiftMail callers.
+const answerSearch = (socket, session, { tag, command }) => {
+  const fields = / TEXT "?Fields"? | ALL$/u.test(command);
+  assert.match(
+    command,
+    fields
+      ? /^UID SEARCH (?:TEXT "?Fields"? FROM "?anna"? SINCE 1-Oct-2026 BEFORE 2-Oct-2026|ALL)$/u
+      : /TEXT "?Controlled"?$/u,
+  );
+  if (fields) {
+    operations.add(command.endsWith(' ALL') ? 'search-all' : 'search-fields');
+  } else {
+    operations.add('search');
+  }
+  if (session.user === 'large-search') {
+    operations.add('large-search');
+    socket.write(
+      `* ESEARCH (TAG "${tag}") UID COUNT 4000000000 MIN 1 MAX 4000000000 ALL 1:4000000000\r\n${tag} OK Completed\r\n`,
+    );
+  } else {
+    socket.write(`* SEARCH 11\r\n${tag} OK Completed\r\n`);
+  }
+};
+
 // Commands beyond reading: selecting, organizing on the selected Inbox, a UID the folder no
 // longer holds, search, and IDLE with its DONE. Returns false for any other command.
 // fallow-ignore-next-line complexity -- Exercised by the hosted native TLS test; the static JS test graph cannot see its real SwiftMail callers.
@@ -417,16 +443,7 @@ const answerChange = (socket, session, { tag, command }) => {
       `* ESEARCH (TAG "${tag}") UID COUNT 3999999994 MIN 1 MAX 4000000000 ALL 1:3,7,11:4000000000\r\n${tag} OK Completed\r\n`,
     );
   } else if (command.startsWith('UID SEARCH ')) {
-    assert.match(command, /TEXT "?Controlled"?$/u);
-    operations.add('search');
-    if (session.user === 'large-search') {
-      operations.add('large-search');
-      socket.write(
-        `* ESEARCH (TAG "${tag}") UID COUNT 4000000000 MIN 1 MAX 4000000000 ALL 1:4000000000\r\n${tag} OK Completed\r\n`,
-      );
-    } else {
-      socket.write(`* SEARCH 11\r\n${tag} OK Completed\r\n`);
-    }
+    answerSearch(socket, session, { tag, command });
   } else if (command === 'IDLE') {
     operations.add('idle');
     session.idling = tag;
@@ -741,6 +758,8 @@ process.on('SIGTERM', () => {
       'oversized-references-16',
       'refused',
       'search',
+      'search-all',
+      'search-fields',
       'select',
       'sent-found',
       'sent-search',

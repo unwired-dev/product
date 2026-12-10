@@ -394,8 +394,9 @@ extension PrivateInboxTests {
         session: "session", uids: Array(1...201))
     }
     for (folder, criterion, newest): (String, ImapSearchCriterion, Int) in [
-      ("", .text("Synthetic"), 50), ("INBOX", .text(""), 50),
+      ("", .text("Synthetic"), 50), ("INBOX", .text("Synthetic", fields: [.from("")]), 50),
       ("INBOX", .text("a\r\nA1 LOGOUT"), 50),
+      ("INBOX", .text("", fields: [.from("a\r\nA1 LOGOUT")]), 50),
       ("INBOX", .text(String(repeating: "a", count: 201)), 50), ("INBOX", .text("Synthetic"), 0),
       ("INBOX", .text("Synthetic"), 201), ("Sent", .messageId("m1 copy@example.invalid"), 1),
       ("Sent", .messageId("m1.example.invalid"), 1), ("Sent", .messageId("<m1@example.invalid>"), 1),
@@ -648,6 +649,20 @@ extension PrivateInboxTests {
 
   // Secure Mail Transport: a server that answers in plaintext on the IMAPS port is never logged in
   // to; the real SwiftMail engine fails before any credential is sent.
+  @Test func searchFieldsReadOnlyDaysThatExist() {
+    #expect(
+      ImapSearchField(field: "since", value: "2026-10-01")
+        == .since(Date(timeIntervalSince1970: 1_790_812_800)))
+    #expect(ImapSearchField(field: "from", value: "anna") == .from("anna"))
+    for (field, value) in [
+      ("since", "2026-02-30"), ("before", "2026-13-01"), ("since", "2026-1-01"),
+      ("before", "2026/10/01"), ("since", "2026-10-01T00:00"), ("after", "2026-10-01"),
+      ("since", "2501-01-01"), ("before", "1899-12-31"),
+    ] {
+      #expect(ImapSearchField(field: field, value: value) == nil)
+    }
+  }
+
   @Test func swiftMailRefusesAPlaintextServer() async throws {
     let received = ReceivedBytes()
     let listener = try NWListener(using: .tcp, on: .any)
@@ -1025,6 +1040,15 @@ extension PrivateInboxTests {
       await #expect(throws: ImapFailure.missing) {
         _ = try await searching.search("Gone", for: .text("Controlled"), newest: 50)
       }
+      // A query's fields reach the server as its own search keys beside the text, and a query of
+      // fields it cannot search reads every message.
+      let october = try #require(ImapSearchField(field: "since", value: "2026-10-01"))
+      let second = try #require(ImapSearchField(field: "before", value: "2026-10-02"))
+      #expect(
+        try await searching.search(
+          "INBOX", for: .text("Fields", fields: [.from("anna"), october, second]), newest: 50
+        ).uids == [11])
+      #expect(try await searching.search("INBOX", for: .text(""), newest: 50).uids == [11])
       await searching.close()
     } catch {
       await searching.close()

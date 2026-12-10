@@ -1,3 +1,4 @@
+import type { MailboxConnection } from '@private-email/mail-core/registration';
 import type { ReactNode, RefObject } from 'react';
 import type { StyleProp, TextInputInstance, ViewStyle } from 'react-native';
 
@@ -145,15 +146,27 @@ const styles = StyleSheet.create({
   },
 });
 
+// The sender of the New Message a reader covering the Inbox shows, with what changes it, so the
+// Inbox's New Message command starts from it too (#3840).
+export const ReaderSenderContext = createContext<
+  Readonly<{
+    sender: MailboxConnection | undefined;
+    setSender: (sender: MailboxConnection | undefined) => void;
+  }>
+>({ sender: undefined, setSender: () => undefined });
+
 // New Message's state and its command, or nothing while no Draft can start.
 export function useNewMessage({
   onCompose,
   scope,
+  reader,
   registerCommand = true,
 }: {
   readonly onCompose: (id: string) => void;
   // The mailbox the Inbox shows, which a new message sends from when it can.
   readonly scope: string | undefined;
+  // The sender of a covering reader's own New Message, which the command follows.
+  readonly reader?: MailboxConnection | undefined;
   // The mounted Inbox owns the shared command; another column can reuse only its button.
   readonly registerCommand?: boolean;
 }) {
@@ -168,15 +181,17 @@ export function useNewMessage({
   if (account === undefined || state.kind === 'closed') {
     return undefined;
   }
-  // One shown mailbox sends only from itself; the unified Inbox sends from the window Profile's
-  // Default Sending Identity, or its first usable mailbox.
+  // A covering reader's New Message chose its sender. One shown mailbox sends only from itself; the
+  // unified Inbox sends from the window Profile's Default Sending Identity, or its first usable
+  // mailbox.
   const sender =
-    scope === undefined
+    reader ??
+    (scope === undefined
       ? newMessageSender(account.mailboxes, windowProfile)
       : sendingMailboxes(
           account.mailboxes,
           profileOf(scope, account.mailboxes),
-        ).find(({ id }) => id === scope);
+        ).find(({ id }) => id === scope));
   const disabled =
     state.kind !== 'ready' || sender === undefined || creatingShown;
   const compose = async () => {

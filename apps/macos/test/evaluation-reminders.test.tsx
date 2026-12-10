@@ -1,10 +1,13 @@
 import { ok } from 'node:assert/strict';
 
+import type { Draft } from '@private-email/mail-core/drafts';
+
 import { commandScript } from '@private-email/draft-editor/messages';
 import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
 import { createMailboxes } from '@private-email/mail-core/mailboxes';
 import { createOutbox } from '@private-email/mail-core/outbox';
 import { defaultProfile } from '@private-email/mail-core/registration';
+import { imageCharacter } from '@private-email/mail-core/semantic-document';
 import { createSendReminders } from '@private-email/mail-core/send-reminders';
 import { createSyntheticDrafts } from '@private-email/mail-core/testing/drafts';
 import {
@@ -34,7 +37,10 @@ const paragraph = (text: string) => ({
 
 // A stored Draft to Sam, this device's Outbox and its Send Reminder storage, which accepts every
 // write.
-const device = async () => {
+const device = async ({
+  to = ['sam@example.invalid'],
+  quoted,
+}: Readonly<{ to?: readonly string[]; quoted?: Draft['quoted'] }> = {}) => {
   const storage = createSyntheticDrafts(() => account);
   const drafts = createDrafts(storage.native, registration);
   await drafts.load();
@@ -42,7 +48,11 @@ const device = async () => {
   const [created] = draftsOf(drafts.getSnapshot());
   ok(created, 'Expected the created Draft');
   await drafts.update(
-    { ...created, to: [{ address: 'sam@example.invalid' }] },
+    {
+      ...created,
+      to: to.map((address) => ({ address })),
+      ...(quoted === undefined ? {} : { quoted }),
+    },
     created,
   );
   const mailboxes = createMailboxes(
@@ -69,6 +79,24 @@ const device = async () => {
   );
   return { storage, drafts, outbox, reminders, id: created.id };
 };
+
+// Quoted correspondence holding an image that was not added.
+const cancelledQuote: Draft['quoted'] = [
+  {
+    kind: 'paragraph',
+    spans: [
+      {
+        text: imageCharacter,
+        image: {
+          id: 'quoted0001',
+          name: 'quoted.png',
+          type: 'image/png',
+          state: 'cancelled',
+        },
+      },
+    ],
+  },
+];
 
 // Opens the stored Draft in the page composer and waits until its page is ready.
 const open = async (sender: Awaited<ReturnType<typeof device>>) => {
@@ -232,6 +260,44 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
         id: sender.id,
         state: 'queued',
         attachments: [lease.id, plan.id],
+      });
+    } finally {
+      sender.outbox.dispose();
+    }
+  });
+
+  it('refuses a Draft without a recipient before asking to send without a quoted image', async () => {
+    expect.hasAssertions();
+    const sender = await device({ to: [], quoted: cancelledQuote });
+    try {
+      await open(sender);
+      await press('Send', false);
+      await acknowledge();
+      await screen.findByText('Add a recipient before sending.');
+      expect({
+        asked: sheetsShown(),
+        quoted: draftsOf(sender.drafts.getSnapshot())[0]?.quoted,
+      }).toStrictEqual({ asked: [], quoted: cancelledQuote });
+    } finally {
+      sender.outbox.dispose();
+    }
+  });
+
+  it('sends nothing when the page stops while asking to send without a quoted image', async () => {
+    expect.hasAssertions();
+    const sender = await device({ quoted: cancelledQuote });
+    try {
+      await open(sender);
+      await press('Send', false);
+      const asked = sheetsShown().map(({ title }) => title);
+      await act(async () => {
+        screen.getByTestId('message-webview').props.onError();
+      });
+      await answer('Send Without It', false);
+      await screen.findByText(/^The evaluation editor stopped/u);
+      expect({ asked, queued: sender.drafts.getOutbox() }).toStrictEqual({
+        asked: ['Send without 1 attachment?'],
+        queued: [],
       });
     } finally {
       sender.outbox.dispose();

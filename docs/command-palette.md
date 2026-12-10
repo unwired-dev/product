@@ -36,14 +36,21 @@ results never appear in the palette. The vocabulary lives in the
   above the open message's commands. Command-Return runs Send
   ([#3440](https://github.com/unwired-dev/product/issues/3440)).
 - **App commands:** New Message (while a mailbox can send; on iPhone and iPad,
-  search must also be closed) and Search Mail, which opens search and focuses the
+  search must also be closed, unless iPhone's reader covers it with its own New
+  Message) and Search Mail,
+  which opens search and focuses the
   Inbox search field. On iPhone and iPad, where a reader or
   composer can cover the Inbox, Search Mail first leaves the open reader or
   composer through the same checks as closing them. Search Mail and Go To Inbox
   also bring the message list forward where Mailboxes covers it. On the Mac,
   Search Mail reveals the Inbox window's floating search bar while keeping its
   overlay Draft open. Expand moves that Draft into a separate New Message
-  window, which has no Inbox search field or Collapse action.
+  window, which has no Inbox search field or Collapse action. While iPhone's
+  reader covers the Inbox with its own New Message, the palette's New Message
+  starts from that button's sender; elsewhere, such as over an unavailable
+  message, it starts from the mailbox the Inbox shows, or the Profile's Default
+  Sending Identity
+  ([#3840](https://github.com/unwired-dev/product/issues/3840)).
 - **Go To:** Inbox, which leaves the reader or composer through the same
   checks as closing them; Pins and each Unified Mailbox, as their Favorites
   rows show them, even while Favorites hides them
@@ -81,7 +88,10 @@ results never appear in the palette. The vocabulary lives in the
   it, Back or Escape returns to the command list, and nothing moves
   until a destination is chosen. On the Mac, V opens the palette straight at
   this picker for the open message, only while the reader offers Move to…
-  ([#3446](https://github.com/unwired-dev/product/issues/3446)).
+  ([#3446](https://github.com/unwired-dev/product/issues/3446)). On iPad a
+  hardware keyboard's V does the same, with the reader beside the list or
+  shown alone, where the palette opens as Command-K opens it
+  ([#3824](https://github.com/unwired-dev/product/issues/3824)).
 - Commands use the same confirmations, Undo and error reporting as the buttons
   they stand for: an archive from the palette shows the reader's notice and Undo.
 - Running a command closes the palette. Cancel, a tap or click outside, or
