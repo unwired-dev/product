@@ -807,16 +807,6 @@ describe('product registration', () => {
       [work, undefined],
     ]);
     await expect(unreadDot()).resolves.toBe(connectionPalette.light.teal);
-    // The page previews the chosen account's message row, as the M2 frame draws it.
-    expect(page.getByText('Preview in the list')).toBeOnTheScreen();
-    expect(
-      page.getByText('Venue for the 14 November offsite', {
-        includeHiddenElements: true,
-      }),
-    ).toBeOnTheScreen();
-    expect(
-      page.queryByText('Venue for the 14 November offsite'),
-    ).not.toBeOnTheScreen();
     // Offline, a new color is not saved: the row keeps Teal and the toast offers Try Again.
     sync.offline = true;
     await choose('alex@example.invalid', 'Green');

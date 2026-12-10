@@ -669,6 +669,18 @@ export class SyntheticConvex extends Context.Service<SyntheticConvex>()(
         );
       });
 
+      // `registration-performance` refuses the second batch that writes a connection's display
+      // record, once, so the Mac connection colors journey meets a failed Color save (#3802).
+      let colorSaves = 0;
+      const refusesColor = (
+        writes: ReadonlyArray<{ readonly payloadIdentifier: string }>,
+      ) =>
+        scenario === 'registration-performance' &&
+        writes.some(({ payloadIdentifier }) =>
+          payloadIdentifier.startsWith('mailbox-display.'),
+        ) &&
+        ++colorSaves === 2;
+
       // Several compare-and-set writes in one transaction, as Mail Profile changes make them: all
       // commit, or none does and the stored records come back instead.
       const putAll = Effect.fn('SyntheticConvex.putAll')(function* ({
@@ -685,7 +697,8 @@ export class SyntheticConvex extends Context.Service<SyntheticConvex>()(
           decoded === null ||
           new Set(
             decoded.writes.map(({ payloadIdentifier }) => payloadIdentifier),
-          ).size !== decoded.writes.length
+          ).size !== decoded.writes.length ||
+          refusesColor(decoded.writes)
         ) {
           return yield* refusal('UNAVAILABLE');
         }

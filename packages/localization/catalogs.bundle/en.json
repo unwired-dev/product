@@ -278,13 +278,7 @@
     "footer": "An account’s color marks its unread messages. Colors sync to your other devices.",
     "saveFailed": "Couldn’t save {{color}}. {{connection}} stays {{current}}.",
     "saveFailed_cleared": "Couldn’t remove {{connection}}’s color. It stays {{current}}.",
-    "saveFailed_uncolored": "Couldn’t save {{color}}. {{connection}} stays without a color.",
-    "preview": {
-      "title": "Preview in the list",
-      "sender": "Klára Nováková",
-      "subject": "Venue for the 14 November offsite",
-      "body": "I’ve shortlisted two places in Karlín."
-    }
+    "saveFailed_uncolored": "Couldn’t save {{color}}. {{connection}} stays without a color."
   },
   "registration": {
     "welcome": {

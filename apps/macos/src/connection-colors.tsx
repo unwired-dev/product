@@ -19,8 +19,7 @@ import { StyleSheet, Text } from 'react-native';
 import type { SettingsDestination } from './settings.tsx';
 
 import { PopUp } from './composer-controls.tsx';
-import { ModalBackground, Toast } from './design.tsx';
-import { MessageRow } from './inbox-rows.tsx';
+import { Toast } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { SettingsGroup, SettingsRow } from './settings.tsx';
 import { textStyles, useConnectionPalette } from './theme.ts';
@@ -39,8 +38,6 @@ const offered = [
   'teal',
   'green',
 ] as const;
-
-const ignore = () => undefined;
 
 const colorName = (t: Translate, color: ProfileColor | undefined) =>
   t(color === undefined ? 'connectionColors.none' : `profiles.colors.${color}`);
@@ -119,7 +116,6 @@ export function ConnectionColors({
   destination,
   screen: { actions, mailboxes },
   store,
-  chosen,
   choose,
 }: ReturnType<typeof useConnectionColors> & {
   readonly destination: SettingsDestination;
@@ -128,7 +124,6 @@ export function ConnectionColors({
 }) {
   const { t } = useLocalization();
   const fills = useConnectionPalette();
-  const [now] = useState(Date.now);
   const { busy, snapshot } = useSyncExternalStore(
     store.subscribe,
     store.getSnapshot,
@@ -140,8 +135,7 @@ export function ConnectionColors({
   const owners = [defaultProfile, ...profiles.map(({ id }) => id)].filter(
     (profile) => profileMailboxes(mailboxes, profile).length > 0,
   );
-  const previewed = mailboxes.find(({ id }) => id === chosen?.connection);
-  const groups = owners.map((profile, index) => (
+  return owners.map((profile, index) => (
     <SettingsGroup
       key={profile}
       title={profileName(t, profile, profiles)}
@@ -187,42 +181,4 @@ export function ConnectionColors({
       })}
     </SettingsGroup>
   ));
-  return (
-    <>
-      {groups}
-      {previewed === undefined ? null : (
-        <SettingsGroup title={t('connectionColors.preview.title')}>
-          {/* A sample unread message of the account last chosen, in its saved Color. Each row names
-              its Color, so VoiceOver skips the sample, which core views cannot hide on Mac. */}
-          <ModalBackground
-            pointerEvents="none"
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants">
-            <MessageRow
-              message={{
-                id: 'preview',
-                sender: t('connectionColors.preview.sender'),
-                address: '',
-                subject: t('connectionColors.preview.subject'),
-                preview: t('connectionColors.preview.body'),
-                body: '',
-                receivedAt: new Date(now).toISOString(),
-                unread: true,
-              }}
-              mailbox={t(`mailProviders.${previewed.provider}`)}
-              unreadColor={
-                previewed.color === undefined
-                  ? undefined
-                  : fills[previewed.color]
-              }
-              status={undefined}
-              selected={false}
-              onSelect={ignore}
-              now={now}
-            />
-          </ModalBackground>
-        </SettingsGroup>
-      )}
-    </>
-  );
 }

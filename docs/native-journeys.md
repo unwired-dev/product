@@ -1289,11 +1289,12 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 ```
 
 It creates a Work Profile and moves the Microsoft mailbox there, so Settings ›
-Accounts lists both Profiles, each account without a color. It chooses Teal for the
-Gmail mailbox from its pop-up's AppKit menu and checks that the row names it, then
-closes Settings over the Inbox, whose Gmail unread dots are Teal. The captures "M1
-Accounts", "Color menu", "Teal chosen" and "Teal unread dots" are named with the
-appearance. A failed save has no mock session, so Jest covers the M2 toast.
+Accounts lists both Profiles, each account without a color. It chooses Blue for the
+Gmail mailbox from its pop-up's AppKit menu, then Teal, which the session's synthetic
+Convex refuses once: the row stays Blue and the M2 toast says "Couldn’t save Teal. Gmail
+stays Blue." **Try Again** saves Teal. The journey then closes Settings over the Inbox,
+whose Gmail unread dots are Teal. The captures "M1 Accounts", "M1 Color menu", "M2 Color,
+save failed" and "Teal unread dots" are named with the appearance.
 
 ## Mac Draft editor page journey
 

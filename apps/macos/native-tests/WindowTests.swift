@@ -1485,14 +1485,23 @@ final class WindowTests: XCTestCase {
     let color = settings.popUpButtons["Color for other@example.invalid"]
     XCTAssertEqual(color.value as? String, "No color")
     color.click()
-    let teal = app.menuItems["Teal"]
-    XCTAssertTrue(teal.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.menuItems["Blue"].waitForExistence(timeout: 5))
+    app.menuItems["Blue"].click()
+    waitUntil { color.value as? String == "Blue" }
+    XCTAssertTrue(row("Gmail, other@example.invalid, Blue").waitForExistence(timeout: 15))
+    color.click()
+    XCTAssertTrue(app.menuItems["Teal"].waitForExistence(timeout: 5))
     // The menu's own element has an empty frame, so the screen is captured.
-    attach("Color menu", XCUIScreen.main.screenshot())
-    teal.click()
+    attach("M1 Color menu", XCUIScreen.main.screenshot())
+    app.menuItems["Teal"].click()
+    // The mock session refuses this save once: Gmail stays Blue, and the M2 toast offers Try Again.
+    XCTAssertTrue(
+      row("Couldn’t save Teal. other@example.invalid stays Blue.").waitForExistence(timeout: 15))
+    XCTAssertEqual(color.value as? String, "Blue")
+    attach("M2 Color, save failed", settings.screenshot())
+    settings.buttons["Try Again"].click()
     waitUntil { color.value as? String == "Teal" }
     XCTAssertTrue(row("Gmail, other@example.invalid, Teal").waitForExistence(timeout: 15))
-    attach("Teal chosen", settings.screenshot())
     app.typeKey("w", modifierFlags: .command)
     XCTAssertTrue(settings.waitForNonExistence(timeout: 10))
     // The Gmail mailbox's unread rows now carry a Teal dot.
