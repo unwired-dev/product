@@ -67,8 +67,8 @@ type Searched = Readonly<{
 
 // A `YYYY-MM-DD` or `YYYY/MM/DD` date as days since the epoch, or undefined for any other value.
 const fieldDay = (value: string) => {
-  const [, year, month, day] = (
-    /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/u.exec(value) ?? []
+  const [, year, , month, day] = (
+    /^(\d{4})([-/])(\d{1,2})\2(\d{1,2})$/u.exec(value) ?? []
   ).map(Number);
   const date = new Date(0);
   date.setUTCFullYear(year ?? Number.NaN, (month ?? 0) - 1, day);

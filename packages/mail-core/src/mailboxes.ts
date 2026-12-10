@@ -1297,13 +1297,13 @@ export function searchMessages<L extends Listing>(
   const { words, selects } = searchQuery(query, timeZone);
   return entries.filter((entry) => {
     const message: Searched = entry.message;
+    if (!selects(message)) {
+      return false;
+    }
     const fields = [message.sender, message.address, message.subject].map(
       folded,
     );
-    return (
-      selects(message) &&
-      words.every((word) => fields.some((field) => field.includes(word)))
-    );
+    return words.every((word) => fields.some((field) => field.includes(word)));
   });
 }
 

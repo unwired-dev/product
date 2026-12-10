@@ -181,6 +181,10 @@ describe('searching saved bodies', () => {
       'Workshop',
       'September notes',
     ]);
+    await expect(search('from:studio.invalid')).resolves.toStrictEqual([
+      'Workshop',
+      'September notes',
+    ]);
     await expect(search('from:anna has:attachment')).resolves.toStrictEqual([
       'Workshop',
       'September notes',
@@ -211,6 +215,7 @@ describe('searching saved bodies', () => {
     // An unknown field or an unreadable date stays a word, which nothing holds.
     await expect(search('has:pdf')).resolves.toStrictEqual([]);
     await expect(search('after:2026-02-31')).resolves.toStrictEqual([]);
+    await expect(search('after:2026/10-01')).resolves.toStrictEqual([]);
     await expect(search('from:')).resolves.toStrictEqual([]);
   });
 
