@@ -252,9 +252,10 @@ describe('searching saved bodies', () => {
       // The other words still match the sender, subject or saved body of the selected mail.
       'is:unread invoice': ['Receipt', 'Studio invoice'],
       'is:unread attached': ['Receipt'],
+      // A saved body never answers for the subject.
+      'subject:invoice attached': [],
       // Any other state stays a word, which nothing holds.
       'is:starred': [],
-      'subject:': [],
     };
 
     await expect(
