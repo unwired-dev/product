@@ -644,9 +644,9 @@ export function createSyntheticGraph({
     // The received days' group of restrictions reads as its restrictions.
     const words = search
       .replaceAll(/^"|"$|[()]/gu, '')
-      .toLowerCase()
       .split(/\s+/u)
-      .filter((word) => word !== 'and');
+      .filter((word) => word !== 'AND')
+      .map((word) => word.toLowerCase());
     const matching = Arr.sort(
       [...messages.values()].filter((each) =>
         words.every((word) => searchTerm(each, word)),

@@ -112,11 +112,15 @@ const kqlTerm = (word: string) => {
 // KQL joins restrictions on one property that only whitespace separates with OR, so the received
 // days are grouped with AND.
 const kqlQuery = (query: string) => {
-  const terms = query.split(/\s+/u).filter(Boolean).map(kqlTerm);
-  const received = terms.filter((term) => /^received[<>]/u.test(term));
+  const words = query.split(/\s+/u).filter(Boolean);
+  const terms = words.map(kqlTerm);
+  // Only the days `after:` and `before:` name move; KQL typed as such stays in place.
+  const day = (term: string, index: number) =>
+    term !== words[index] && term.startsWith('received');
+  const days = terms.filter(day);
   return [
-    ...terms.filter((term) => !received.includes(term)),
-    ...(received.length > 1 ? [`(${received.join(' AND ')})`] : received),
+    ...terms.filter((term, index) => !day(term, index)),
+    ...(days.length > 1 ? [`(${days.join(' AND ')})`] : days),
   ].join(' ');
 };
 

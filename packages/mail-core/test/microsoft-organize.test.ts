@@ -654,9 +654,14 @@ describe('organizing Microsoft mail through Graph', () => {
     await expect(
       found('has:pdf after:2026-02-30 quarterly'),
     ).resolves.toStrictEqual([]);
+    // KQL typed as such stays where it was typed.
+    await expect(
+      found('received>=2026-10-03 AND quarterly before:2026-10-03'),
+    ).resolves.toStrictEqual([]);
     expect(graph.searches).toStrictEqual([
       '"hasAttachments:true from:rowan quarterly (received>=2026-10-02 AND received<2026-10-03)"',
       '"has:pdf after:2026-02-30 quarterly"',
+      '"received>=2026-10-03 AND quarterly received<2026-10-03"',
     ]);
   });
 
