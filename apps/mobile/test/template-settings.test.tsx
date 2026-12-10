@@ -219,6 +219,10 @@ describe('iPhone Settings › Templates (#3790)', () => {
         body: 'Best{My Name},',
       },
     ]);
+    // Leaving after Save stores nothing more, so nothing is refused.
+    expect(destination.alert.mock.calls.map(([title]) => title)).not.toContain(
+      'Template not saved',
+    );
   });
 
   it('refuses once to save over another device’s change, keeping the changes, then replaces it', async () => {
@@ -325,6 +329,46 @@ describe('iPhone Settings › Templates (#3790)', () => {
     signedIn.account = 'replacement';
     await destination.leave();
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it('stores a newer change left during an earlier save after that save, keeping both in order', async () => {
+    expect.hasAssertions();
+    const destination = await templatesDestination();
+    await destination.store.save(defaultProfile, pilot);
+    await destination.show();
+    await screen.findByText('Edit “Pilot follow-up”');
+    // The first save on leaving waits until released.
+    const save = destination.store.save.bind(destination.store);
+    const held = Promise.withResolvers<undefined>();
+    jest
+      .spyOn(destination.store, 'save')
+      .mockImplementationOnce(async (...args: Parameters<typeof save>) => {
+        await held.promise;
+        return save(...args);
+      });
+
+    await fireEvent.changeText(subject(), 'Renewal');
+    await destination.leave();
+    await destination.show();
+    await screen.findByText('Edit “Pilot follow-up”');
+    expect(subject()).toHaveDisplayValue('Renewal');
+    await fireEvent.changeText(subject(), 'Renewal terms');
+    await destination.leave();
+    await act(async () => {
+      held.resolve(undefined);
+      await Promise.resolve();
+    });
+
+    await waitFor(async () => {
+      await expect(stored(destination.store)).resolves.toStrictEqual([
+        {
+          name: 'Pilot follow-up',
+          subject: 'Renewal terms',
+          body: 'Best,',
+        },
+      ]);
+    });
+    expect(destination.alert).not.toHaveBeenCalled();
   });
 
   it('keeps each Profile apart and names a new empty template in the Profile', async () => {

@@ -182,6 +182,9 @@ const kept = new Map<
   }>
 >();
 const keyOf = ({ profile, id }: StoredMailTemplate) => `${profile}\n${id}`;
+// Saves in flight, by Profile and template, to the version each stored or undefined when refused:
+// a later save of the template waits for them and replaces that version.
+const inFlight = new Map<string, Promise<MailTemplate | undefined>>();
 
 // Resolves whether the open editor may be left, asking about its changes first.
 type Leave = RefObject<(() => Promise<boolean>) | undefined>;
@@ -396,22 +399,32 @@ function TemplateEditor({
     }
   }, [gone, onGone]);
   const keep = (next: MailTemplate) => {
-    kept.set(keyOf(template), {
-      subject: next.subject,
-      body: next.body,
-      expected,
-    });
+    const entry = { subject: next.subject, body: next.body, expected };
+    kept.set(keyOf(template), entry);
+    return entry;
   };
-  // Stores the changes; a refused save keeps them for the template's next opening.
+  // Stores the changes after any earlier save of the template; a refused save keeps them for the
+  // template's next opening, and a newer edit kept meanwhile stays.
   const persist = async (next: MailTemplate & { id: string }) => {
-    keep(next);
-    const saved = await store
-      .save(template.profile, next, expected)
-      .catch(() => false);
-    if (saved) {
-      kept.delete(keyOf(template));
+    const key = keyOf(template);
+    const entry = keep(next);
+    const earlier = inFlight.get(key);
+    const run = (async () => {
+      const stored = await earlier;
+      const saved = await store
+        .save(template.profile, next, stored ?? expected)
+        .catch(() => false);
+      if (saved && kept.get(key) === entry) {
+        kept.delete(key);
+      }
+      return saved ? next : undefined;
+    })();
+    inFlight.set(key, run);
+    const stored = await run;
+    if (inFlight.get(key) === run) {
+      inFlight.delete(key);
     }
-    return saved;
+    return stored !== undefined;
   };
   // fallow-ignore-next-line complexity -- The template settings suite covers a save and a refused save; the removed-Profile branch is the Mac pane's.
   const write = async () => {
@@ -469,8 +482,8 @@ function TemplateEditor({
     })();
     return pending.current;
   };
-  // Don't Save discards the changes, so leaving stores nothing.
-  const discarded = useRef(false);
+  // Don't Save discards the changes and Save stores them, so leaving stores nothing more.
+  const settled = useRef(false);
   // Resolves whether to leave for another template: at once without changes, after a save in
   // flight with its result, otherwise as the person answers.
   // fallow-ignore-next-line complexity -- The template settings suite covers leaving with and without changes.
@@ -519,11 +532,16 @@ function TemplateEditor({
       return false;
     }
     if (choice === 1) {
-      discarded.current = true;
+      settled.current = true;
       kept.delete(keyOf(template));
       onDiscard();
     }
-    return choice === 0 ? save() : choice === 1;
+    if (choice !== 0) {
+      return choice === 1;
+    }
+    const saved = await save();
+    settled.current = saved;
+    return saved;
   };
   // Leaving Settings with changes stores them; a refused save says so. Another Product Account
   // signed in meanwhile receives nothing.
@@ -535,7 +553,7 @@ function TemplateEditor({
     }
     if (
       !edited ||
-      discarded.current ||
+      settled.current ||
       profileRemoved ||
       pending.current ||
       !signedIn()
@@ -544,7 +562,8 @@ function TemplateEditor({
     }
     const next = { id: template.id, name, subject, body: bodyNow.current };
     // After a refused save only Save Template replaces the stored version, so leaving keeps them.
-    if (kept.has(keyOf(template))) {
+    // Changes kept by a save still in flight are stored after it.
+    if (kept.has(keyOf(template)) && !inFlight.has(keyOf(template))) {
       keep(next);
       notSaved(t, t('templates.notSavedDetail'));
       return;
