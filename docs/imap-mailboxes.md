@@ -650,11 +650,11 @@ or older matches were left out; a folder the server no longer selects is skipped
 [saved search's fields](gmail-inbox.md#searching-saved-mail) narrow it too
 ([#3845](https://github.com/unwired-dev/product/issues/3845)): `from:anna` reaches the server as
 `FROM anna`, and `after:2026-10-01` or `before:2026/10/01` as `SINCE` or `BEFORE` that day, read
-by the server's clock; the other words stay one `TEXT` key, as do an unknown field and a date that
-does not exist. IMAP has no search key for attachments, and a `Content-Type` search drops some
-servers' connections, so `has:attachment` keeps those of each folder's newest matches whose
-structure marks an attachment, as the row's sign does; with nothing else typed, every message
-matches. IMAP
+by the server's clock; the other words stay one `TEXT` key, as do an unknown field, a date that
+does not exist and a year IMAP cannot write, before 1900 or after 2500. IMAP has no search
+key for attachments, and a `Content-Type` search drops some servers' connections, so
+`has:attachment` keeps those of each folder's newest matches whose structure marks an
+attachment, as the row's sign does; with nothing else typed, every message matches. IMAP
 results join Gmail's and Microsoft's in the unified Inbox, newest first, and open in the
 reader without being saved. A result's row and reader offer its folder's organizing actions
 ([#3683](https://github.com/unwired-dev/product/issues/3683)). A result leaves the open search once a change made here
