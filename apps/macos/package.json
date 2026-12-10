@@ -48,8 +48,8 @@
     "jest": "catalog:macos",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
-    "oxlint-tsgolint": "catalog:",
     "test-renderer": "catalog:macos",
+    "tsrs": "catalog:",
     "typescript": "catalog:"
   }
 }

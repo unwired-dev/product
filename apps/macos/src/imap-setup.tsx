@@ -246,9 +246,11 @@ export function ImapForm({
       }));
       return;
     }
-    if (
-      !('address' in patch || 'password' in patch || 'smtpPassword' in patch)
-    ) {
+    if (!(
+      'address' in patch ||
+      'password' in patch ||
+      'smtpPassword' in patch
+    )) {
       setEdited(true);
     }
     setFields((current) => ({ ...current, ...patch }));

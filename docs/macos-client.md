@@ -21,7 +21,7 @@ Select an explicit Mock Mail Session to run the synthetic Inbox journeys.
 
 ## Window behavior
 
-The `macos` catalog pins React Native macOS 0.83.0, React Native 0.83.10 and React
+The `macos` catalog pins React Native macOS 0.83.1, React Native 0.83.10 and React
 19.2.0 in the root workspace and lockfile. React Native Testing Library 14 uses
 `test-renderer` 1.2.0, the line that matches React 19.2. Keep React and native imports out of
 `mail-core`. Mac views and native adapters live in `apps/macos`.
@@ -359,11 +359,12 @@ its label, or make it selectable so it becomes a native text view. Recycling a s
 text view turns its selection off but keeps its old props, so a reused view never turned
 it back on and stayed out of the accessibility tree. The renderer patch below compares with
 the installed text view instead (#1902); remove that hunk once React Native macOS does.
-`patches/react-native-macos@0.83.0.patch` gives every `Pressable` AppKit's press
+`patches/react-native-macos@0.83.1.patch` gives every `Pressable` AppKit's press
 action (VoiceOver's VO-Space), which sends the accessibility click that runs its
-`onPress`, and maps `accessibilityState` `disabled` and `selected` onto the
-accessibility element. React Native macOS 0.83 still lacks both on Fabric views;
-delete the patch once an upgrade provides them. A multiline `TextInput` is an AppKit
+`onPress`. React Native macOS 0.83.1 still lacks it on Fabric views; delete that
+hunk once an upgrade provides it. Since 0.83.1, React Native macOS itself maps
+`accessibilityState` `disabled` and `selected` onto the accessibility element, so
+the patch no longer does. A multiline `TextInput` is an AppKit
 text view, which has no enabled attribute, so XCTest reports the composer body as
 not enabled, as it does for any AppKit text view. Full VoiceOver and
 hardware-keyboard qualification remain separate release checks.
