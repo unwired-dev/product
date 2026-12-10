@@ -121,7 +121,7 @@ must not appear in the iOS production bundle.
 The selected baseline is Expo SDK 58 (`expo` 58.1.2, React Native 0.88.2,
 React 19.3.0), the SDK the [Expo Duo guide](https://expo.dev/blog/supporting-iphone-duo) names
 for Duo development, with every native peer at its SDK 58 bundled version. The
-Mac host keeps its separate `catalogs.macos` renderer (react-native-macos 0.83.0)
+Mac host keeps its separate `catalogs.macos` renderer (react-native-macos 0.83.1)
 and shares the `react-native-webview` 14.0.1 patch. SDK 58 generates the UIKit
 scene lifecycle and no longer installs `expo-symbols` for Expo Router, which loads
 it only when present; the app draws SF Symbols through its own design views.
