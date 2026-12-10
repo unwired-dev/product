@@ -1806,6 +1806,79 @@ describe('connected Gmail Inbox', () => {
     }
   });
 
+  it('opens the next and previous search result beside iPad’s reader with Down and Up Arrow in the search field', async () => {
+    expect.hasAssertions();
+    const platform = jest.replaceProperty(
+      jest.requireActual<{ ipad: typeof ipad }>('../src/inbox-styles.ts'),
+      'ipad',
+      true,
+    );
+    try {
+      const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+      for (const subject of [
+        'Tickets for Lisbon',
+        'Lunch on Friday',
+        'Lisbon hotel',
+      ]) {
+        gmail.deliver({ subject });
+      }
+      await renderConnected(gmail.native, 'gmail', {
+        windowBar: createWindowBar(),
+      });
+      await screen.findByRole('button', { name: /Lunch on Friday/u });
+      const field = screen.getByLabelText('Search senders and subjects');
+      await fireEvent(field, 'focus');
+      await fireEvent.changeText(field, 'Lisbon');
+      await screen.findByRole('button', { name: /Lisbon hotel/u });
+      // The native view around the field taking its Down and Up Arrow.
+      const keys = () =>
+        screen.getByTestId('search-keys', { includeHiddenElements: true });
+      const press = async (key: 'ArrowDown' | 'ArrowUp') => {
+        await act(() => {
+          keys().props.onArrow({ nativeEvent: { key } });
+        });
+      };
+      const opened = () =>
+        within(screen.getByTestId('inbox-surface'))
+          .queryAllByRole('button', { selected: true })
+          .map(({ props }) => props.accessibilityLabel);
+      expect(keys()).toHaveProp('enabled', true);
+
+      // Up with nothing open does nothing; Down opens the first result, then the one below it,
+      // passing over the Inbox rows search does not list, and Up opens the one above again.
+      await press('ArrowUp');
+      expect(opened()).toStrictEqual([]);
+      await press('ArrowDown');
+      await expect(
+        screen.findByRole('header', { name: 'Lisbon hotel' }),
+      ).resolves.toBeVisible();
+      await press('ArrowDown');
+      await expect(
+        screen.findByRole('header', { name: 'Tickets for Lisbon' }),
+      ).resolves.toBeVisible();
+      expect(opened()).toStrictEqual([
+        expect.stringContaining('Tickets for Lisbon'),
+      ]);
+      await press('ArrowUp');
+      await expect(
+        screen.findByRole('header', { name: 'Lisbon hotel' }),
+      ).resolves.toBeVisible();
+      // Search stays open with its results, so typing continues.
+      expect(
+        screen.getByRole('button', { name: /Tickets for Lisbon/u }),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole('button', { name: /Lunch on Friday/u }),
+      ).toBeNull();
+
+      // While the Command Palette is open, the arrows edit the field again.
+      await openPalette(screen.getByRole('header', { name: 'Lisbon hotel' }));
+      expect(keys()).toHaveProp('enabled', false);
+    } finally {
+      platform.restore();
+    }
+  });
+
   it('selects messages beside iPad’s reader with Select and archives them from the selection pane with one toast and one Undo', async () => {
     expect.hasAssertions();
     const platform = jest.replaceProperty(

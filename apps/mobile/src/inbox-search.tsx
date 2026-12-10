@@ -31,7 +31,12 @@ import type { useInboxFilter } from './inbox-filters.tsx';
 import type { InboxMailbox } from './private-storage.ts';
 
 import { useCommandPalette, usePaletteHeader } from './command-palette.tsx';
-import { SearchToolbar, SFSymbol, useOutcomeAnnouncement } from './design.tsx';
+import {
+  ArrowKeys,
+  SearchToolbar,
+  SFSymbol,
+  useOutcomeAnnouncement,
+} from './design.tsx';
 import {
   BarButton,
   BarNotices,
@@ -180,11 +185,13 @@ export function useInboxSearch(
 // The floating bar. Unfiltered: Filter, the search field and New Message. Filtered: what the Inbox
 // is filtered by, then Search and New Message; a regular-width window keeps its field instead.
 // Searching: the field and Close. The field keeps its place in each, so focusing it never
-// remounts it.
+// remounts it. While `onMessage` is given, a hardware keyboard's Down and Up Arrow in the field
+// open the next and previous message, as J and K do (#3858).
 export function InboxBar({
   hidden,
   ready,
   field,
+  onMessage,
   search: { searching, query, setQuery, focused, open, close },
   filter,
   onCompose,
@@ -195,6 +202,7 @@ export function InboxBar({
   readonly hidden: boolean;
   readonly ready: boolean;
   readonly field: RefObject<TextInputInstance | null>;
+  readonly onMessage?: ((next: boolean) => void) | undefined;
   readonly search: ReturnType<typeof useInboxSearch>;
   readonly filter: ReturnType<typeof useInboxFilter>;
   readonly onCompose: ((id: string) => void) | undefined;
@@ -262,21 +270,30 @@ export function InboxBar({
           collapsable={false}
           style={styles.searchField}
           {...(!ipad && searching ? header.swipe : {})}>
-          <SearchField
-            // Match the mount seed to the native field's readiness lifetime.
-            key={ready || searching ? 'field' : 'placeholder'}
-            onFocus={() => {
-              showList?.();
-              focused();
-            }}
-            onQuery={(next) => {
-              showList?.();
-              setQuery(next);
-            }}
-            query={query}
-            ready={ready || searching}
-            search={field}
-          />
+          <ArrowKeys
+            testID="search-keys"
+            style={styles.searchField}
+            contentStyle={styles.searchField}
+            enabled={onMessage !== undefined}
+            onArrow={(key) => {
+              onMessage?.(key === 'ArrowDown');
+            }}>
+            <SearchField
+              // Match the mount seed to the native field's readiness lifetime.
+              key={ready || searching ? 'field' : 'placeholder'}
+              onFocus={() => {
+                showList?.();
+                focused();
+              }}
+              onQuery={(next) => {
+                showList?.();
+                setQuery(next);
+              }}
+              query={query}
+              ready={ready || searching}
+              search={field}
+            />
+          </ArrowKeys>
         </View>
       )}
     </FloatingBar>

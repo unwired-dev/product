@@ -1590,7 +1590,7 @@ export function Inbox({
   // fallow-ignore-end code-duplication
   // On iPad beside the reader, a hardware keyboard's J and K open the message row below or above the
   // open one, as on the Mac (#3436), and scroll it to the list's middle. With none open, J opens the
-  // first.
+  // first. Down and Up Arrow in the search field do the same (#3858).
   const moveSelection = (next: boolean) => {
     const step = next ? 1 : -1;
     const messageRows = sections.flatMap(({ key, data }) =>
@@ -1633,6 +1633,11 @@ export function Inbox({
     };
     scrollToRow(revealing.current);
   };
+  const messageKeys = useMessageKeys(
+    beside.beside,
+    visible,
+    selection.selecting,
+  );
   const empty = (
     <EmptyInbox
       unconnected={unconnected}
@@ -2012,6 +2017,7 @@ export function Inbox({
             listNotice={syncCapsule}
             paused={paused}
             field={search}
+            onMessage={messageKeys ? moveSelection : undefined}
             filter={filtering}
             hidden={composing !== undefined}
             notice={
@@ -2037,12 +2043,12 @@ export function Inbox({
             selection={selection.toolbar}
           />
         </View>
-        <MessageKeys
-          beside={beside.beside}
-          visible={visible}
-          selecting={selection.selecting}
-          onMessage={moveSelection}
-        />
+        {messageKeys ? (
+          <ArrowKeys
+            testID="message-keys"
+            onMessage={moveSelection}
+          />
+        ) : null}
       </SafeAreaView>
     </View>
   );
@@ -2094,31 +2100,18 @@ function besideReader({
   };
 }
 
-// J and K while the list shows beside iPad's reader, outside selecting, the Command Palette and
-// Settings.
-function MessageKeys({
-  beside,
-  visible,
-  selecting,
-  onMessage,
-}: Readonly<{
-  beside: boolean;
-  visible: boolean | undefined;
-  selecting: boolean;
-  onMessage: (next: boolean) => void;
-}>) {
+// Whether J and K, and Down and Up Arrow in the search field, open messages: while the list shows
+// beside iPad's reader, outside selecting, the Command Palette and Settings.
+function useMessageKeys(
+  beside: boolean,
+  visible: boolean | undefined,
+  selecting: boolean,
+) {
   const palette = useCommandPalette();
   const covered = use(SettingsCoveredContext);
-  return beside &&
-    visible !== false &&
-    !selecting &&
-    !palette.isOpen &&
-    !covered ? (
-    <ArrowKeys
-      testID="message-keys"
-      onMessage={onMessage}
-    />
-  ) : null;
+  return (
+    beside && visible !== false && !selecting && !palette.isOpen && !covered
+  );
 }
 
 // The system toolbar holds New Message, so it needs onCompose (#1534).

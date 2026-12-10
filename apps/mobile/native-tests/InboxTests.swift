@@ -6088,7 +6088,8 @@ final class InboxTests: XCTestCase {
   }
 
   // #3742: beside iPad's reader, a hardware keyboard's J and K open the message row below or above
-  // the open one, as tapping it does, while the search field still takes j and k as typing.
+  // the open one, as tapping it does, while the search field still takes j and k as typing, and
+  // its Down and Up Arrow do as J and K (#3858).
   func testIPadNextPreviousMessage() throws {
     try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "iPhone's reader covers the list")
     continueAfterFailure = false
@@ -6135,6 +6136,27 @@ final class InboxTests: XCTestCase {
     press("jk", in: app)
     waitUntil { search.value as? String == "jk" }
     attachScreen("iPad search typing j and k", of: screen, to: self)
+    // #3858: in the search field, Down and Up Arrow open the next and previous result, as J and K
+    // do, and the field keeps its focus and text: the next character lands after it.
+    for _ in 0..<2 { app.typeKey(.delete, modifierFlags: []) }
+    press("update", in: app)
+    waitUntil { search.value as? String == "update" }
+    let updates = rows.matching(NSPredicate(format: "label CONTAINS %@", "Gmail update"))
+    waitUntil { updates.count > 2 && rows.count == updates.count }
+    // The open message is not among the results, so Down opens the first.
+    app.typeKey(.downArrow, modifierFlags: [])
+    waitUntil { opened() == read(rows.element(boundBy: 0).label) }
+    let held = opened()
+    app.typeKey(.downArrow, modifierFlags: [])
+    waitUntil { opened() != nil && opened() != held }
+    attachScreen("iPad search Down Arrow", of: screen, to: self)
+    app.typeKey(.upArrow, modifierFlags: [])
+    waitUntil { opened() == held }
+    attachScreen("iPad search Up Arrow", of: screen, to: self)
+    XCTAssertTrue(hasFocus(search))
+    XCTAssertEqual(search.value as? String, "update")
+    press("s", in: app)
+    waitUntil { search.value as? String == "updates" }
   }
 
   // #3765: on iPad a hardware keyboard's Command-1 shows All Inboxes, as its sidebar row does, also
