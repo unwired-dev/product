@@ -27,7 +27,10 @@ import {
 import { createDrafts, draftOf } from '@private-email/mail-core/drafts';
 import { createInboxPreferences } from '@private-email/mail-core/inbox-preferences';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
-import { singleMailbox } from '@private-email/mail-core/mailboxes';
+import {
+  createMailboxes,
+  singleMailbox,
+} from '@private-email/mail-core/mailboxes';
 import { createOutbox } from '@private-email/mail-core/outbox';
 import {
   defaultProfile,
@@ -35,7 +38,10 @@ import {
   profilesOf,
 } from '@private-email/mail-core/registration';
 import { createSyntheticDrafts } from '@private-email/mail-core/testing/drafts';
-import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
+import {
+  createSyntheticGmail,
+  syntheticConnections,
+} from '@private-email/mail-core/testing/gmail-mailbox';
 import { createTwoProfileRegistration } from '@private-email/mail-core/testing/registration-scenarios';
 import { syntheticMailboxes } from '@private-email/mail-core/testing/registration-vault';
 import { palette } from '@private-email/mail-core/theme';
@@ -1217,6 +1223,148 @@ describe('profile-scoped mobile routes', () => {
         jest.requireActual<{ drafts: typeof drafts }>('../src/registration.ts')
           .drafts,
       );
+    }
+  });
+
+  it('starts the Command Palette’s New Message from the iPhone reader’s mailbox, as its own New Message does (#3840)', async () => {
+    expect.hasAssertions();
+    jest
+      .spyOn(
+        jest.requireActual<{ useWindowDimensions: typeof useWindowDimensions }>(
+          'react-native',
+        ),
+        'useWindowDimensions',
+      )
+      .mockReturnValue({ width: 393, height: 852, scale: 3, fontScale: 1 });
+    // Alex is the Default Sending Identity; the open message is Other's.
+    const alex = {
+      id: syntheticMailboxes['alex@example.invalid'],
+      address: 'alex@example.invalid',
+      state: 'connected',
+      profile: defaultProfile,
+      provider: 'gmail',
+      sendingDefault: true,
+    } as const;
+    const other = {
+      id: syntheticMailboxes['other@example.invalid'],
+      address: 'other@example.invalid',
+      state: 'connected',
+      profile: defaultProfile,
+      provider: 'gmail',
+    } as const;
+    const registration = {
+      subscribe: () => () => undefined,
+      getSnapshot: () =>
+        ({
+          snapshot: {
+            kind: 'connected',
+            productAccountId: 'synthetic-product-account',
+            signInProvider: 'google',
+            mailboxes: JSON.stringify([alex, other]),
+          },
+          busy: false,
+          failed: false,
+        }) as const,
+    };
+    const drafts = createDrafts(
+      createSyntheticDrafts(() => 'synthetic-product-account').native,
+      registration,
+    );
+    jest.replaceProperty(
+      jest.requireMock<{ drafts: typeof drafts }>('../src/registration.ts'),
+      'drafts',
+      drafts,
+    );
+    const gmail = createSyntheticGmail({ address: 'other@example.invalid' });
+    const id = gmail.deliver({
+      subject: 'River plan',
+      content: { text: 'Synthetic river body.' },
+    });
+    const connections = syntheticConnections({
+      [alex.id]: createSyntheticGmail(),
+      [other.id]: gmail,
+    });
+    showMailboxes(createMailboxes(connections, registration), defaultProfile);
+    route.setParams({});
+    const app = await render(
+      <AccountContext
+        value={{
+          mailboxes: [alex, other],
+          openAccount: () => undefined,
+          authorizeMailbox: () => Promise.resolve(),
+          refreshInbox: (load) => load(),
+          account: 'synthetic-product-account',
+          profiles: [],
+          createProfile: () => Promise.resolve(undefined),
+          chooseFolders: () => Promise.resolve(true),
+        }}>
+        <RootLayout />
+      </AccountContext>,
+    );
+    // Each New Message's Draft, newest last.
+    const senders = () => {
+      const state = drafts.getSnapshot();
+      ok(state.kind === 'ready');
+      return state.drafts.map(({ connection }) => connection);
+    };
+    const paletteNewMessage = async (header: string) => {
+      await fireEvent(
+        await screen.findByRole('header', { name: header }),
+        'accessibilityAction',
+        { nativeEvent: { actionName: 'openCommandPalette' } },
+      );
+      await fireEvent.press(
+        within(screen.getByTestId('command-palette')).getByRole('button', {
+          name: 'New Message',
+        }),
+      );
+      await screen.findByLabelText('Message body');
+    };
+    const openReader = async (message = id, header = 'River plan') => {
+      await act(() => {
+        route.router.replace({
+          pathname: '/message/[id]',
+          params: { profileId: defaultProfile, mailbox: other.id, id: message },
+        });
+      });
+      await screen.findByRole('header', { name: header });
+    };
+    try {
+      await screen.findByRole('button', { name: /River plan/u });
+      await waitFor(() => {
+        expect(inboxNewMessage()).toBeEnabled();
+      });
+      // Over the Inbox, the Default Sending Identity sends.
+      await paletteNewMessage('Inbox');
+      expect(senders()).toStrictEqual([alex.id]);
+      await openReader();
+      // Over Other's message, the palette sends from Other, as the reader's New Message does.
+      await paletteNewMessage('River plan');
+      await openReader();
+      // The reader toolbar's own New Message renders after the Inbox bar's.
+      const readerNewMessage = screen
+        .getAllByRole('button', { name: 'New Message' })
+        .at(-1);
+      ok(readerNewMessage);
+      await fireEvent.press(readerNewMessage);
+      await screen.findByLabelText('Message body');
+      expect(senders()).toStrictEqual([alex.id, other.id, other.id]);
+      // A reader without its own New Message leaves the Inbox's sender.
+      await openReader('missing', 'Message unavailable');
+      await paletteNewMessage('Message unavailable');
+      expect(senders().at(-1)).toBe(alex.id);
+      // A search beneath the reader leaves the palette its New Message.
+      await openReader();
+      const [toolbar] = screen.container.queryAll(
+        ({ type }) => type === 'UnwiredSearchToolbar',
+      );
+      ok(toolbar);
+      await fireEvent(toolbar, 'searchFocus');
+      await paletteNewMessage('River plan');
+      expect(senders().at(-1)).toBe(other.id);
+    } finally {
+      await app.unmount();
+      jest.restoreAllMocks();
     }
   });
 

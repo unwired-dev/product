@@ -88,6 +88,22 @@ function isScrollable(
 
 const ignore = () => undefined;
 
+// A hardware keyboard's V, which the palette's own key view around `inside` takes from anywhere in
+// the window.
+async function pressV(inside: ReturnType<typeof screen.getByText>) {
+  let node = inside.parent;
+  while (
+    node !== null &&
+    !(node.type === 'UnwiredArrowKeys' && node.props.move === true)
+  ) {
+    node = node.parent;
+  }
+  ok(node !== null);
+  await act(() => {
+    node.props.onMove();
+  });
+}
+
 // iOS keeps a dismissed sheet's content until it has slid away; `slid` ends the slide.
 async function holdingSheetDismissal(
   run: (slid: () => Promise<void>) => Promise<void>,
@@ -366,6 +382,42 @@ describe('iPad reader', () => {
     expect(screen.queryByTestId('popover')).toBeNull();
     await waitFor(() => {
       expect(moves()).toStrictEqual([`move INBOX ${uid} Projects`]);
+    });
+  });
+
+  it('opens Move to…’s folder choice in the palette with a hardware keyboard’s V, also in a reader shown alone', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Projects');
+    const uid = imap.deliver('INBOX', { subject: 'Project plans' });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    await render(
+      <InboxProvider mailboxes={singleMailbox(inbox, 'imap-reader')}>
+        <CommandPaletteProvider>
+          <MessageDetail
+            mailbox="imap-reader"
+            id={`7.${uid}.INBOX`}
+          />
+        </CommandPaletteProvider>
+      </InboxProvider>,
+    );
+    // While the palette offers no Move to…, V opens nothing.
+    imap.server.capabilities.moves = false;
+    await act(inbox.load);
+    await pressV(screen.getByText('This message has no text.'));
+    expect(screen.queryByTestId('command-palette')).toBeNull();
+    imap.server.capabilities.moves = true;
+    await act(inbox.load);
+    await pressV(screen.getByText('This message has no text.'));
+    const palette = within(screen.getByTestId('command-palette'));
+    expect(palette.getByText('Move 1 message')).toBeVisible();
+    expect(screen.getByPlaceholderText('Choose a folder')).toBeVisible();
+    await fireEvent.press(palette.getByRole('button', { name: 'Projects' }));
+    await waitFor(() => {
+      expect(
+        imap.server.changes.filter((change) => change.startsWith('move ')),
+      ).toStrictEqual([`move INBOX ${uid} Projects`]);
     });
   });
 
@@ -965,6 +1017,82 @@ describe('iPad reader', () => {
     await expect(pins.pins(['imap-reader'])).resolves.toMatchObject([
       { connection: 'imap-reader', thread: `7.${uid}.INBOX` },
     ]);
+  });
+
+  it('archives, deletes and pins from a hardware keyboard’s E, Delete and Shift-L as the toolbar does, unless the palette covers the reader', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Archive', ['archive']);
+    imap.addFolder('Trash', ['trash']);
+    const plans = imap.deliver('INBOX', { subject: 'Project plans' });
+    const tickets = imap.deliver('INBOX', { subject: 'Tickets' });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const snapshot: RegistrationSnapshot = {
+      kind: 'connected',
+      productAccountId: 'synthetic-product-account',
+      signInProvider: 'google',
+      mailboxes: JSON.stringify([]),
+    };
+    const saved = { revision: 0, document: null as string | null };
+    const pins = createPins(
+      {
+        openPins: () => Promise.resolve({ owner: ownerOf(snapshot), ...saved }),
+        commitPins: (owner, revision, document) => {
+          Object.assign(saved, { revision: revision + 1, document });
+          return Promise.resolve({ owner, revision: saved.revision });
+        },
+      },
+      { getSnapshot: () => ({ snapshot, busy: false, failed: false }) },
+    );
+    // Without `onCompose`, the reader lies beneath an open composer.
+    const reader = (uid: number, onCompose?: () => void) => (
+      <PinsContext value={pins}>
+        <InboxProvider mailboxes={singleMailbox(inbox, 'imap-reader')}>
+          <CommandPaletteProvider>
+            <MessageDetail
+              mailbox="imap-reader"
+              id={`7.${uid}.INBOX`}
+              onCompose={onCompose}
+            />
+          </CommandPaletteProvider>
+        </InboxProvider>
+      </PinsContext>
+    );
+    // The native view taking E, Delete and Shift-L.
+    const press = async (kind: 'archive' | 'trash' | 'pin') => {
+      const keys = await screen.findByTestId('organize-keys');
+      await act(async () => {
+        keys.props.onOrganize({ nativeEvent: { kind } });
+      });
+    };
+    await render(reader(plans, ignore));
+    await screen.findByRole('button', { name: 'Pin' });
+    await press('pin');
+    await expect(
+      screen.findByRole('button', { name: 'Unpin' }),
+    ).resolves.toBeVisible();
+    await press('pin');
+    await expect(
+      screen.findByRole('button', { name: 'Pin' }),
+    ).resolves.toBeVisible();
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'Open Command Palette' }),
+    );
+    expect(screen.queryByTestId('organize-keys')).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+    await press('archive');
+    await waitFor(() => {
+      expect(imap.server.changes).toContain(`move INBOX ${plans} Archive`);
+    });
+    await screen.rerender(reader(tickets));
+    await screen.findByRole('button', { name: 'Pin' });
+    expect(screen.queryByTestId('organize-keys')).toBeNull();
+    await screen.rerender(reader(tickets, ignore));
+    await press('trash');
+    await waitFor(() => {
+      expect(imap.server.changes).toContain(`move INBOX ${tickets} Trash`);
+    });
   });
 
   it('opens another message in the same reader with its panels closed', async () => {

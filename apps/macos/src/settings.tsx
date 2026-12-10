@@ -30,6 +30,7 @@ export type SettingsDestination =
   | 'account'
   | 'mailboxes'
   | 'profiles'
+  | 'connections'
   | 'reading'
   | 'signatures'
   | 'templates'
@@ -47,6 +48,7 @@ const sections = [
     items: [
       { id: 'mailboxes', icon: 'at' },
       { id: 'profiles', icon: 'person.crop.rectangle.stack' },
+      { id: 'connections', icon: 'tray.2' },
     ],
   },
   { title: 'mail', items: [{ id: 'reading', icon: 'text.book.closed' }] },
@@ -140,6 +142,17 @@ const styles = StyleSheet.create({
   },
   itemText: { flex: 1 },
   detail: { flex: 1 },
+  // A page's toast, 16pt above the bottom of the window, centred on the page's column: the
+  // column's insets less 20pt on each side, so a long message has room beside the sidebar.
+  toast: {
+    position: 'absolute',
+    left: 216 + spacing.s,
+    right: spacing.xs,
+    bottom: spacing.l,
+    alignItems: 'center',
+  },
+  // No wider than the slot: a longer message shortens instead of running past the window.
+  toastFit: { maxWidth: '100%' },
   covered: { display: 'none' },
   // The 28pt Back keeps the title row's height and sits 12pt before the title.
   back: { marginVertical: -spacing.xs, marginRight: spacing.xs },
@@ -459,6 +472,7 @@ export function SettingsWindow({
   onWelcome,
   list,
   leave,
+  toast,
   children,
 }: {
   // The Product Account the account item names.
@@ -475,6 +489,8 @@ export function SettingsWindow({
   readonly list?: ReactNode;
   // Asks the shown page about its unsaved changes, for the sidebar and for the owner.
   readonly leave: RefObject<Leave | undefined>;
+  // The page's outcome toast, above its content.
+  readonly toast?: ReactNode;
   readonly children: ReactNode;
 }) {
   const colors = usePalette();
@@ -661,6 +677,15 @@ export function SettingsWindow({
           <View style={styles.content}>{detail.content}</View>
         </ScrollView>
       )}
+      <View
+        pointerEvents="box-none"
+        style={styles.toast}>
+        <View
+          pointerEvents="box-none"
+          style={styles.toastFit}>
+          {toast}
+        </View>
+      </View>
     </View>
   );
 }
@@ -725,6 +750,7 @@ export function SettingsGroup({
   title,
   accessory,
   footer,
+  firstSeparator = false,
   children,
 }: {
   // The group's view, such as the anchor of a question asked from its rows.
@@ -733,6 +759,8 @@ export function SettingsGroup({
   // Beside the title, such as the On device marker.
   readonly accessory?: ReactNode;
   readonly footer?: string | undefined;
+  // Keeps the first cell's hairline along the card's top, as the Accounts frames draw it.
+  readonly firstSeparator?: boolean;
   readonly children?: ReactNode;
 }) {
   const colors = usePalette();
@@ -761,7 +789,7 @@ export function SettingsGroup({
           collapsable={false}
           style={[styles.group, { backgroundColor: colors.fillQuiet }]}>
           {/* Each cell draws a hairline above itself; this hides the first one. */}
-          <View style={styles.cells}>{children}</View>
+          <View style={!firstSeparator && styles.cells}>{children}</View>
         </View>
       )}
       {footer === undefined ? null : (
@@ -848,6 +876,7 @@ function Hairline() {
 export function SettingsRow({
   icon,
   title,
+  mark,
   titleTone,
   disabled = false,
   subtitle,
@@ -860,11 +889,15 @@ export function SettingsRow({
 }: {
   readonly icon?: string | ReactElement;
   readonly title: string;
+  // A Text before the title on its line, such as a connection's color dot; give the row an
+  // `accessibilityLabel` to name what it shows.
+  readonly mark?: ReactElement;
   readonly titleTone?: 'accent' | 'destructive';
   readonly disabled?: boolean;
   readonly subtitle?: string | undefined;
-  // A subtitle reporting a problem takes the warning color.
-  readonly subtitleTone?: 'warning' | undefined;
+  // A subtitle reporting a problem takes the warning color; a detail, such as an address, the
+  // grouped row's detail ink.
+  readonly subtitleTone?: 'warning' | 'detail' | undefined;
   // At most this many subtitle lines, such as a long list in a sheet sized to its content.
   readonly subtitleLines?: number;
   // Without a hairline above, such as between the choices of one question.
@@ -878,6 +911,18 @@ export function SettingsRow({
   const colors = usePalette();
   // Each Label is its own accessibility element; a row read as one draws plain text under it.
   const Line = accessibilityLabel === undefined && !plain ? Label : Text;
+  const titleStyle = [
+    textStyles.body,
+    {
+      color:
+        titleTone === undefined
+          ? colors.textPrimary
+          : {
+              accent: colors.accentInk,
+              destructive: colors.statusDestructive,
+            }[titleTone],
+    },
+  ];
   return (
     <View style={styles.row}>
       {separated ? <Hairline /> : null}
@@ -896,30 +941,23 @@ export function SettingsRow({
           accessibilityLabel === undefined ? undefined : 'text'
         }
         style={[styles.rowText, disabled && { opacity: 0.4 }]}>
-        <Line
-          style={[
-            textStyles.body,
-            {
-              color:
-                titleTone === undefined
-                  ? colors.textPrimary
-                  : {
-                      accent: colors.accentInk,
-                      destructive: colors.statusDestructive,
-                    }[titleTone],
-            },
-          ]}>
-          {title}
-        </Line>
+        {mark === undefined ? (
+          <Line style={titleStyle}>{title}</Line>
+        ) : (
+          <Text style={titleStyle}>
+            {mark} {title}
+          </Text>
+        )}
         {subtitle === undefined ? null : (
           <Line
             style={[
               textStyles.subheadline,
               {
-                color:
-                  subtitleTone === 'warning'
-                    ? colors.statusWarning
-                    : colors.textSecondary,
+                color: {
+                  warning: colors.statusWarning,
+                  detail: colors.textDetail,
+                  default: colors.textSecondary,
+                }[subtitleTone ?? 'default'],
               },
             ]}
             numberOfLines={subtitleLines}>

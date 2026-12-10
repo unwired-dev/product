@@ -74,7 +74,8 @@ const PaletteContext = createContext<
     opened: readonly Command[] | undefined;
     // Where the iPad command input that opens the palette sits in the window.
     anchor: Anchor | undefined;
-    open: (from?: Anchor, sheet?: boolean) => void;
+    // With `choosing`, it opens at that command's choices.
+    open: (from?: Anchor, sheet?: boolean, choosing?: Command) => void;
     close: () => void;
     // Counts a system sheet with a palette of its own as showing over the window until the
     // returned function is called.
@@ -95,14 +96,14 @@ const PaletteContext = createContext<
 
 // The Command-K of each palette in a window, in the order they were shown: the latest, such as
 // Settings' over the Inbox's, takes the key from any of them, whichever view has focus.
-const KeyScope = createContext<Set<() => void> | null>(null);
+const KeyScope = createContext<Set<(choice?: string) => void> | null>(null);
 
 export function CommandKeyScope({
   children,
 }: {
   readonly children: ReactNode;
 }) {
-  const keys = useMemo(() => new Set<() => void>(), []);
+  const keys = useMemo(() => new Set<(choice?: string) => void>(), []);
   return <KeyScope value={keys}>{children}</KeyScope>;
 }
 
@@ -382,22 +383,34 @@ function shower<T>(shown: Set<T>) {
   };
 }
 
+// The offered command whose choices `choice` names, while it offers them.
+const choicesOf = (offered: readonly Command[], choice: string | undefined) =>
+  choice === undefined
+    ? undefined
+    : offered.find(
+        ({ id, disabled, choices }) =>
+          id === choice && disabled === undefined && choices !== undefined,
+      );
+
 // Command-K opens the palette as the visible command input or the header swipe does: the
 // sheet's while one of the `sheets` shows over the window, else beneath the latest of the
-// `inputs`. A palette shown later in the window's key scope takes the key first.
+// `inputs`. A palette shown later in the window's key scope takes the key first. With a `choice`,
+// it opens at that command's choices, only while the palette offers them.
 function useCommandKey(
   {
+    registry,
     open,
     opened,
   }: {
-    readonly open: (from?: Anchor, sheet?: boolean) => void;
+    readonly registry: CommandRegistry;
+    readonly open: (from?: Anchor, sheet?: boolean, choosing?: Command) => void;
     readonly opened: unknown;
   },
   sheets: { readonly current: number },
   inputs: ReadonlySet<(open: (from?: Anchor) => void) => void>,
 ) {
   const keys = use(KeyScope);
-  const key = useRef<() => void>(undefined);
+  const key = useRef<(choice?: string) => void>(undefined);
   // A measurement opens the palette only if nothing has pressed, opened or closed it since: a late
   // one would otherwise reopen it over the query typed since, or after it was closed.
   const changes = useRef(0);
@@ -407,17 +420,21 @@ function useCommandKey(
       seen.current = opened;
       changes.current += 1;
     }
-    key.current = () => {
+    key.current = (choice) => {
+      const choosing = choicesOf(registry.getSnapshot(), choice);
+      if (choice !== undefined && choosing === undefined) {
+        return;
+      }
       const place = [...inputs].at(-1);
       if (sheets.current > 0 || place === undefined) {
-        open(undefined, sheets.current > 0);
+        open(undefined, sheets.current > 0, choosing);
         return;
       }
       changes.current += 1;
       const press = changes.current;
       place((from) => {
         if (press === changes.current) {
-          open(from);
+          open(from, false, choosing);
         }
       });
     };
@@ -426,18 +443,19 @@ function useCommandKey(
     () =>
       keys === null
         ? undefined
-        : shower(keys)(() => {
-            key.current?.();
+        : shower(keys)((choice) => {
+            key.current?.(choice);
           }),
     [keys],
   );
-  return () => {
+  return (choice?: string) => {
     const latest = keys === null ? undefined : [...keys].at(-1);
-    (latest ?? key.current)?.();
+    (latest ?? key.current)?.(choice);
   };
 }
 
 // Mounts the palette over its children; every window or root layout has one.
+// fallow-ignore-next-line complexity -- V's start at Move to…'s choices adds a state and iPad's V; the Inbox and palette suites open it each way.
 export function CommandPaletteProvider({
   children,
 }: {
@@ -446,6 +464,8 @@ export function CommandPaletteProvider({
   const registry = useMemo(() => createCommandRegistry(), []);
   const { t } = useLocalization();
   const [opened, setOpened] = useState<readonly Command[]>();
+  // The command whose choices the palette opened at, as V opens Move to…'s.
+  const [startChoosing, setStartChoosing] = useState<Command>();
   const [anchor, setAnchor] = useState<Anchor>();
   // The palette drops in from the top and fades away; it keeps the last commands while it leaves,
   // and each opening starts afresh.
@@ -488,11 +508,12 @@ export function CommandPaletteProvider({
       registry,
       opened,
       anchor,
-      open: (from?: Anchor, sheet = false) => {
+      open: (from?: Anchor, sheet = false, choosing?: Command) => {
         // A sheet's input takes over a window palette left open beneath the sheet.
         if (opened !== undefined && (!sheet || inSheet)) {
           return;
         }
+        setStartChoosing(choosing);
         setAnchor(from);
         setInSheet(sheet);
         void hint.dismiss();
@@ -517,7 +538,7 @@ export function CommandPaletteProvider({
     }),
     [registry, opened, anchor, inSheet, t, showSheet, showInput],
   );
-  const onPalette = useCommandKey(value, sheets, inputs);
+  const paletteKey = useCommandKey(value, sheets, inputs);
   const palette =
     motion.shown && shown !== undefined ? (
       <Palette
@@ -526,6 +547,7 @@ export function CommandPaletteProvider({
         motion={motion}
         open={opened !== undefined}
         opened={shown}
+        startChoosing={startChoosing}
       />
     ) : null;
   return (
@@ -534,7 +556,14 @@ export function CommandPaletteProvider({
         <ArrowKeys
           style={styles.fill}
           contentStyle={styles.fill}
-          onPalette={onPalette}>
+          onPalette={paletteKey}
+          onMove={
+            pad
+              ? () => {
+                  paletteKey('move');
+                }
+              : undefined
+          }>
           {children}
           {inSheet ? null : palette}
         </ArrowKeys>
@@ -837,11 +866,14 @@ function Palette({
   opened,
   open,
   motion,
+  startChoosing,
 }: {
   readonly anchor: Anchor | undefined;
   readonly opened: readonly Command[];
   readonly open: boolean;
   readonly motion: ReturnType<typeof useMenuMotion>;
+  // The command whose choices it opens at, instead of the commands.
+  readonly startChoosing: Command | undefined;
 }) {
   const { registry, close } = use(PaletteContext);
   const colors = usePalette();
@@ -858,7 +890,7 @@ function Palette({
   });
   const { t } = useLocalization();
   const [query, setQuery] = useState('');
-  const [choosing, setChoosing] = useState<Command>();
+  const [choosing, setChoosing] = useState(startChoosing);
   const [choiceQuery, setChoiceQuery] = useState('');
   // Commands whose message disappeared after the palette opened.
   const [gone, setGone] = useState<readonly string[]>([]);
