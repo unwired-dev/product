@@ -51,7 +51,7 @@ export function filterMessages<
   );
 }
 
-export const queryWords = (query: string) =>
+const queryWords = (query: string) =>
   folded(query)
     .split(/\s+/u)
     .filter((word) => word.length > 0);
