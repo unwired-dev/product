@@ -284,7 +284,20 @@ export type GmailView = Readonly<{
   status: 'syncing' | 'current' | 'failed';
   // Older messages may follow: the view has not revealed the whole of a completed history.
   limited?: true;
+  // Listed only for a search under way, so ordinary lists leave them out (#3791).
+  searchOnly?: readonly string[];
 }>;
+
+// Unread messages a list counts, without those listed only for a search under way (#3791).
+export const listedUnread = (
+  list: Readonly<{
+    messages?: ReadonlyArray<Readonly<{ id: string; unread: boolean }>>;
+    searchOnly?: readonly string[];
+  }>,
+) =>
+  list.messages?.filter(
+    ({ id, unread }) => unread && list.searchOnly?.includes(id) !== true,
+  ).length ?? 0;
 
 // Historical Metadata Backfill progress: All Mail messages stored on this device, and Gmail's
 // count when it reported one. A failed read pauses an unfinished backfill until the next
@@ -303,6 +316,8 @@ export type GmailInboxState =
       // Absent when no Gmail mailbox is connected on this device.
       readonly address?: string;
       readonly messages: readonly GmailMessage[];
+      // Inbox messages listed only for a search under way, so ordinary lists leave them out.
+      readonly searchOnly?: readonly string[];
       // Online search results the reader can open, kept in memory only until the Inbox closes.
       readonly found?: readonly GmailMessage[];
       readonly sync: Sync;
@@ -1755,6 +1770,11 @@ export function createInboxStore(
       publish(render());
     },
   });
+  // A view's rows listed only for a search under way.
+  const searchOnly = (label: string) => {
+    const ids = reveals.searchOnly(label);
+    return ids.length === 0 ? {} : { searchOnly: ids };
+  };
   // The requested and saved views with the requested changes applied, most recent first, each
   // message claimed for organizing; none when no view was opened.
   const renderedViews = (
@@ -1779,6 +1799,7 @@ export function createInboxStore(
           entry.label,
         ),
         status: viewStatus(entry),
+        ...searchOnly(entry.label),
         ...(reveals.revealedAll(entry, document?.history)
           ? {}
           : { limited: true as const }),
@@ -1838,6 +1859,7 @@ export function createInboxStore(
     return {
       kind: 'ready',
       messages,
+      ...searchOnly('INBOX'),
       ...(found.size === 0 ? {} : { found: results }),
       ...renderedViews(document, changes),
       ...shownHistory(document),
@@ -4931,6 +4953,10 @@ export function createInboxStore(
         ),
       );
     },
+    // Starts searching a view's saved history: while it lasts, `showOlder(label, Infinity)` also
+    // shows the saved mail the list leaves out to keep its downloaded mail contiguous. The
+    // returned function ends it.
+    searchHistory: (label: string) => reveals.search(label),
     // Lists a Gmail label, All Mail, Spam or Trash, kept current through mailbox history, or a
     // Microsoft folder, kept current through its own delta round.
     openView: (label: string) => {
