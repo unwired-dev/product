@@ -1,5 +1,5 @@
 diff --git a/Libraries/Text/TextInput/Multiline/RCTWrappedTextView.m b/Libraries/Text/TextInput/Multiline/RCTWrappedTextView.m
-index d716f199955e3b63f7e43dbc70e72f67223309a3..9d9dfb7e3f205ae75b7e8195128b852cd2c88bfd 100644
+index 7ed3c99..ac8918f 100644
 --- a/Libraries/Text/TextInput/Multiline/RCTWrappedTextView.m
 +++ b/Libraries/Text/TextInput/Multiline/RCTWrappedTextView.m
 @@ -54,6 +54,9 @@ - (instancetype)initWithFrame:(CGRect)frame
@@ -12,7 +12,7 @@ index d716f199955e3b63f7e43dbc70e72f67223309a3..9d9dfb7e3f205ae75b7e8195128b852c
      _scrollView.contentView.postsBoundsChangedNotifications = YES;
      
      // Enable the focus ring by default
-@@ -218,4 +221,13 @@
+@@ -231,6 +234,15 @@ - (void)setEnableFocusRing:(BOOL)enableFocusRing
    }
  }
  
@@ -26,11 +26,13 @@ index d716f199955e3b63f7e43dbc70e72f67223309a3..9d9dfb7e3f205ae75b7e8195128b852c
 +}
 +
  @end
+ 
+ #endif // TARGET_OS_OSX
 diff --git a/Libraries/Text/TextInput/Singleline/macOS/RCTUISecureTextField.mm b/Libraries/Text/TextInput/Singleline/macOS/RCTUISecureTextField.mm
 index 6f332dc..cc43162 100644
 --- a/Libraries/Text/TextInput/Singleline/macOS/RCTUISecureTextField.mm
 +++ b/Libraries/Text/TextInput/Singleline/macOS/RCTUISecureTextField.mm
-@@ -78,6 +78,19 @@
+@@ -78,6 +78,19 @@ + (Class)cellClass
    return RCTUISecureTextFieldCell.class;
  }
  
@@ -54,7 +56,7 @@ diff --git a/React/Fabric/Mounting/ComponentViews/Text/RCTParagraphComponentView
 index 098cb95..2ed2404 100644
 --- a/React/Fabric/Mounting/ComponentViews/Text/RCTParagraphComponentView.mm
 +++ b/React/Fabric/Mounting/ComponentViews/Text/RCTParagraphComponentView.mm
-@@ -155,13 +155,15 @@ static void RCTCancelTouchesForView(RCTPlatformView *view)
+@@ -155,13 +155,15 @@ + (ComponentDescriptorProvider)componentDescriptorProvider
  
  - (void)updateProps:(const Props::Shared &)props oldProps:(const Props::Shared &)oldProps
  {
@@ -73,10 +75,10 @@ index 098cb95..2ed2404 100644
      // to swap in a native text view that supports text selection.
      if (newParagraphProps.isSelectable) {
 diff --git a/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm b/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm
-index d229217..6174c30 100644
+index 8b31ab9..a843a96 100644
 --- a/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm
 +++ b/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm
-@@ -484,7 +484,15 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
+@@ -505,7 +505,15 @@ - (void)updateState:(const State::Shared &)state oldState:(const State::Shared &
  
    if (_mostRecentEventCount == _state->getData().mostRecentEventCount) {
      _comingFromJS = YES;
@@ -92,7 +94,7 @@ index d229217..6174c30 100644
      _comingFromJS = NO;
    }
  }
-@@ -1203,7 +1211,9 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
+@@ -1224,7 +1232,9 @@ - (void)_updateState
    if (!_state) {
      return;
    }
@@ -103,7 +105,7 @@ index d229217..6174c30 100644
    auto data = _state->getData();
    _lastStringStateWasUpdatedWith = attributedString;
    data.attributedStringBox = RCTAttributedStringBoxFromNSAttributedString(attributedString);
-@@ -1297,6 +1307,10 @@ static NSSet<NSNumber *> *returnKeyTypesSet;
+@@ -1318,6 +1328,10 @@ - (void)_setAttributedString:(NSAttributedString *)attributedString
      NSInteger newOffset = _backedTextInputView.attributedText.length - offsetFromEnd;
      [_backedTextInputView setSelectedTextRange:NSMakeRange(newOffset, 0)
                                        notifyDelegate:YES];
@@ -115,10 +117,10 @@ index d229217..6174c30 100644
  #endif // macOS]
  }
 diff --git a/React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm b/React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm
-index 4d3f18b..ac56212 100644
+index 07c6a38..61197cc 100644
 --- a/React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm
 +++ b/React/Fabric/Mounting/ComponentViews/View/RCTViewComponentView.mm
-@@ -64,7 +64,7 @@ const CGFloat BACKGROUND_COLOR_ZPOSITION = -1024.0f;
+@@ -247,7 +247,7 @@ @implementation RCTViewComponentView {
  #endif // macOS]
    NSMutableArray<RCTUIView *> *_reactSubviews; // [macOS]
    NSSet<NSString *> *_Nullable _propKeysManagedByAnimated_DO_NOT_USE_THIS_IS_BROKEN;
@@ -127,29 +129,7 @@ index 4d3f18b..ac56212 100644
    BOOL _useCustomContainerView;
    NSMutableSet<NSString *> *_accessibilityOrderNativeIDs;
    RCTSwiftUIContainerViewWrapper *_swiftUIWrapper;
-@@ -526,10 +526,20 @@ const CGFloat BACKGROUND_COLOR_ZPOSITION = -1024.0f;
-     // Set role directly on self based on traits.
-     RCTUIAccessibilityTraits traits = RCTUIAccessibilityTraitsFromAccessibilityTraits(newViewProps.accessibilityTraits);
-     self.accessibilityRole = RCTAccessibilityRoleFromTraits(traits);
--    self.accessibilityEnabled = (traits & RCTUIAccessibilityTraitNotEnabled) == 0;
- #endif // macOS]
-   }
- 
-+#if TARGET_OS_OSX // [macOS
-+  // `accessibilityTraits` and `accessibilityState` both disable the element; only the state selects it.
-+  if (oldViewProps.accessibilityTraits != newViewProps.accessibilityTraits ||
-+      oldViewProps.accessibilityState != newViewProps.accessibilityState) {
-+    RCTUIAccessibilityTraits traits = RCTUIAccessibilityTraitsFromAccessibilityTraits(newViewProps.accessibilityTraits);
-+    const auto accessibilityState = newViewProps.accessibilityState.value_or(AccessibilityState{});
-+    self.accessibilityElement.accessibilityEnabled = (traits & RCTUIAccessibilityTraitNotEnabled) == 0 && !accessibilityState.disabled;
-+    self.accessibilityElement.accessibilitySelected = accessibilityState.selected;
-+  }
-+#endif // macOS]
-+
- #if !TARGET_OS_OSX // [macOS]
-   // `accessibilityState`
-   if (oldViewProps.accessibilityState != newViewProps.accessibilityState) {
-@@ -1124,11 +1134,12 @@ static RCTBorderStyle RCTBorderStyleFromOutlineStyle(OutlineStyle outlineStyle)
+@@ -1333,11 +1333,12 @@ - (RCTUIView *)currentContainerView // [macOS]
  
    if (_useCustomContainerView) {
      if (!_containerView) {
@@ -163,7 +143,7 @@ index 4d3f18b..ac56212 100644
        effectiveContentView.clipsToBounds = NO;
        _containerView.layer.mask = effectiveContentView.layer.mask;
        effectiveContentView.layer.mask = nil;
-@@ -1868,6 +1879,31 @@ static NSString *RCTRecursiveAccessibilityLabel(RCTUIView *view) // [macOS]
+@@ -2094,6 +2095,31 @@ - (BOOL)didActivateAccessibilityCustomAction:(UIAccessibilityCustomAction *)acti
  }
  
  #if TARGET_OS_OSX // [macOS
