@@ -7755,7 +7755,6 @@ final class InboxTests: XCTestCase {
     }
     opensFocused("Draft editor page Reply with its body focused")
     types("12")
-    saveOnClose(app)
   }
 
   // #2892: in the 442pt portrait docked reply, a list's longer Text style title truncates and the
