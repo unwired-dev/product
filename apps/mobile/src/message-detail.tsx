@@ -114,6 +114,7 @@ import { MessageSummary } from './message-summary.tsx';
 import {
   MessageActions,
   MessageActionsNotice,
+  OrganizeKeysContext,
   ReadWhenOpened,
   readerToolbarInset,
 } from './organize.tsx';
@@ -865,22 +866,24 @@ function MessageToolbar({
 }) {
   const address = useMailbox()?.address;
   return (
-    <MessageActions
-      id={message.id}
-      folder={folder}
-      onClose={onClose}
-      panel={panel}
-      onPanel={onPanel}>
-      {/* The reader beneath an open composer offers no responses. */}
-      {onCompose === undefined ? null : (
-        <ResponseActions
-          key={`${address}:${message.id}`}
-          message={message}
-          onCompose={onCompose}
-          onPanel={onPanel}
-        />
-      )}
-    </MessageActions>
+    // The reader beneath an open composer offers no responses and takes no organizing keys.
+    <OrganizeKeysContext value={onCompose !== undefined}>
+      <MessageActions
+        id={message.id}
+        folder={folder}
+        onClose={onClose}
+        panel={panel}
+        onPanel={onPanel}>
+        {onCompose === undefined ? null : (
+          <ResponseActions
+            key={`${address}:${message.id}`}
+            message={message}
+            onCompose={onCompose}
+            onPanel={onPanel}
+          />
+        )}
+      </MessageActions>
+    </OrganizeKeysContext>
   );
 }
 

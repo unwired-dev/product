@@ -62,6 +62,8 @@ import { gmailViewName } from '@private-email/mail-core/mailboxes';
 import { messageZooms } from '@private-email/mail-core/message-body';
 import { ipadListScale, radius, spacing } from '@private-email/mail-core/theme';
 import {
+  createContext,
+  use,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -80,8 +82,9 @@ import type { Destination } from './move-sheet.tsx';
 import type { MessageZoom } from './reading.ts';
 import type { ThreadAction } from './reply-sheet.tsx';
 
-import { RegisterCommands } from './command-palette.tsx';
+import { RegisterCommands, useCommandPalette } from './command-palette.tsx';
 import {
+  ArrowKeys,
   GlassGroup,
   MenuButton,
   Notice,
@@ -109,6 +112,7 @@ import {
   useMessageZoom,
   zoomMessage,
 } from './reading.ts';
+import { SettingsCoveredContext } from './registration-gate.tsx';
 import { ThreadActionsContext } from './reply-sheet.tsx';
 import { useAppearance, usePalette } from './theme.ts';
 import { useUnsubscribeItems } from './unsubscribe.tsx';
@@ -140,6 +144,8 @@ type PanelState = Readonly<{
 
 const styles = StyleSheet.create({
   toolbar: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.s },
+  // Takes keys only; it lays out nothing beside the toolbar's buttons.
+  organizeKeys: { position: 'absolute' },
   // The iPad toolbar's More, sized as the scaled group's other buttons.
   moreButton: {
     width: scaledToolbar.width,
@@ -960,6 +966,37 @@ const threadActions = (
     })),
 ];
 
+// Whether the reader takes E, Delete and Shift-L: not beneath an open composer, which keeps it
+// mounted.
+export const OrganizeKeysContext = createContext(true);
+
+// On iPad a hardware keyboard's E, Delete and Shift-L press the toolbar's Archive, Delete and Pin,
+// as on the Mac (#3444), while the toolbar offers them and no palette or Settings covers the reader.
+// fallow-ignore-next-line complexity -- Each gate and key hides or presses one toolbar action; the iPad reader suite presses each.
+function OrganizeKeys({
+  archive,
+  trash,
+  pin,
+}: {
+  readonly archive: (() => void) | undefined;
+  readonly trash: Named | undefined;
+  readonly pin: PinAction | undefined;
+}) {
+  const palette = useCommandPalette();
+  const covered = use(SettingsCoveredContext);
+  const offered = use(OrganizeKeysContext);
+  const actions = { archive, trash: trash?.run, pin: pin?.run };
+  return compact || palette.isOpen || covered || !offered ? null : (
+    <ArrowKeys
+      testID="organize-keys"
+      style={styles.organizeKeys}
+      onOrganize={(kind) => {
+        actions[kind]?.();
+      }}
+    />
+  );
+}
+
 // The Command Palette's Pin or Unpin for the reader's message.
 function PinCommand({ pin }: { readonly pin: PinAction | undefined }) {
   const { t } = useLocalization();
@@ -1088,6 +1125,11 @@ function Toolbar({
   return (
     <>
       <PinCommand pin={pin} />
+      <OrganizeKeys
+        archive={archive}
+        trash={more.actions.find(({ name }) => name === 'trash')}
+        pin={pin}
+      />
       <View
         pointerEvents="box-none"
         style={styles.toolbar}>
