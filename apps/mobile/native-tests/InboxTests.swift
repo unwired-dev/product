@@ -5385,6 +5385,61 @@ final class InboxTests: XCTestCase {
     XCTAssertLessThanOrEqual(addLink.frame.maxX, editor.frame.maxX + 2)
   }
 
+  // #3864: Settings › Accounts lists the Primary Profile's Gmail and Microsoft connections in the
+  // order they were added; in edit mode a drag moves Microsoft first, and Use Standard Order
+  // returns Gmail to the top.
+  func testConnectionOrder() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    // An app screenshot clips the landscape iPad window to its portrait bounds.
+    let screen: any XCUIScreenshotProviding = pad ? XCUIScreen.main : app
+    if pad {
+      rotate(app, to: .landscapeLeft)
+      app.buttons["Settings"].firstMatch.tap()
+    } else {
+      app.buttons["Back to Mailboxes"].tap()
+      app.buttons["Account"].tap()
+    }
+    openSettings("Email Accounts", in: app)
+    addMailbox("Microsoft 365 and Outlook", in: app)
+    XCTAssertTrue(text("casey@example.invalid", in: app).waitForExistence(timeout: 15))
+    openSettings("Accounts", in: app)
+    let gmail = text("other@example.invalid", in: app)
+    let microsoft = text("casey@example.invalid", in: app)
+    XCTAssertTrue(gmail.waitForExistence(timeout: 15))
+    XCTAssertLessThan(gmail.frame.minY, microsoft.frame.minY)
+    attachScreen(pad ? "P1 Connections" : "I1 Connections", of: screen, to: self)
+    app.buttons["Edit"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Done"].firstMatch.waitForExistence(timeout: 10))
+    attachScreen(pad ? "P3 Editing order" : "I3 Editing", of: screen, to: self)
+    // The system list's reorder handle sits at the row's trailing edge.
+    let handle = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reorder"))
+    XCTAssertEqual(handle.count, 2)
+    handle.element(boundBy: 1).press(
+      forDuration: 0.5,
+      thenDragTo: handle.element(boundBy: 0).coordinate(
+        withNormalizedOffset: CGVector(dx: 0.5, dy: 0)))
+    waitUntil { microsoft.frame.minY < gmail.frame.minY }
+    app.buttons["Done"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 10))
+    // The stored order keeps Microsoft first once the save lets Use Standard Order act again.
+    let standard = app.buttons["Use Standard Order"]
+    waitUntil { standard.isEnabled }
+    XCTAssertLessThan(microsoft.frame.minY, gmail.frame.minY)
+    standard.tap()
+    waitUntil { gmail.frame.minY < microsoft.frame.minY }
+    try audit(app, "Accounts")
+  }
+
   // #2898: on iPhone a Gmail reader's Reply, Labels, New Label and Move sheets each stay in place
   // at a downward swipe released early, and close at a completed one, after which they open again.
   func testSheetSwipes() throws {
