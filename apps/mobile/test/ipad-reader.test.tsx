@@ -88,6 +88,22 @@ function isScrollable(
 
 const ignore = () => undefined;
 
+// A hardware keyboard's V, which the palette's own key view around `inside` takes from anywhere in
+// the window.
+async function pressV(inside: ReturnType<typeof screen.getByText>) {
+  let node = inside.parent;
+  while (
+    node !== null &&
+    !(node.type === 'UnwiredArrowKeys' && node.props.move === true)
+  ) {
+    node = node.parent;
+  }
+  ok(node !== null);
+  await act(() => {
+    node.props.onMove();
+  });
+}
+
 // iOS keeps a dismissed sheet's content until it has slid away; `slid` ends the slide.
 async function holdingSheetDismissal(
   run: (slid: () => Promise<void>) => Promise<void>,
@@ -386,28 +402,14 @@ describe('iPad reader', () => {
         </CommandPaletteProvider>
       </InboxProvider>,
     );
-    // The palette's own key view takes V from anywhere in the window.
-    const v = async () => {
-      let node = screen.getByText('This message has no text.').parent;
-      while (
-        node !== null &&
-        !(node.type === 'UnwiredArrowKeys' && node.props.move === true)
-      ) {
-        node = node.parent;
-      }
-      ok(node !== null);
-      await act(() => {
-        node.props.onMove();
-      });
-    };
     // While the palette offers no Move to…, V opens nothing.
     imap.server.capabilities.moves = false;
     await act(inbox.load);
-    await v();
+    await pressV(screen.getByText('This message has no text.'));
     expect(screen.queryByTestId('command-palette')).toBeNull();
     imap.server.capabilities.moves = true;
     await act(inbox.load);
-    await v();
+    await pressV(screen.getByText('This message has no text.'));
     const palette = within(screen.getByTestId('command-palette'));
     expect(palette.getByText('Move 1 message')).toBeVisible();
     expect(screen.getByPlaceholderText('Choose a folder')).toBeVisible();
