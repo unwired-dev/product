@@ -25,8 +25,9 @@ import { SettingsGroup, SettingsRow } from './settings.tsx';
 import { textStyles, useConnectionPalette } from './theme.ts';
 
 const styles = StyleSheet.create({
-  // The dot sits a space before the pop-up's color name, as in the frames.
-  dot: { ...textStyles.body, marginRight: -spacing.xs },
+  // The dot sits a space before the pop-up's color name, as in the frames, over the
+  // pop-up's own leading inset.
+  dot: { ...textStyles.body, marginRight: -(spacing.xs + spacing.s) },
 });
 
 // The Colors Settings offers, as the frames list them, after No color.
@@ -103,6 +104,8 @@ export function ConnectionColorToast({
       symbol="exclamationmark.triangle.fill"
       message={failed(t(`mailProviders.${mailbox.provider}`))}
       messageLabel={failed(mailbox.address)}
+      // M2 holds the message 300pt wide.
+      messageWidth={300}
       action={t('common.retry')}
       onAction={() => {
         choose(chosen.connection, chosen.color);
