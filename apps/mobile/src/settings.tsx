@@ -1292,7 +1292,7 @@ function Hairline() {
 
 // Push buttons beside other controls keep their own width; elsewhere a push button takes its
 // column's width so a long title wraps.
-const InlinePushButtons = createContext(false);
+export const InlinePushButtons = createContext(false);
 
 // A row: an optional SF Symbol or icon view, the title and its subtitle, then its trailing controls.
 export function SettingsRow({

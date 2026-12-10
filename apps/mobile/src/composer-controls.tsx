@@ -1120,6 +1120,9 @@ export function LinkEditor({
       show(true);
     }
   };
+  // Outside a popover a menu is a row as wide as its group.
+  const fit =
+    renderMenu === undefined || popover ? true : ({ vertical: true } as const);
   const trigger =
     renderMenu === undefined ? (
       <SwiftUIButton
@@ -1138,7 +1141,7 @@ export function LinkEditor({
         onPress={open}
       />
     ) : (
-      <RNHostView matchContents>
+      <RNHostView matchContents={fit}>
         {renderMenu({
           key: 'link',
           title: label,
@@ -1179,7 +1182,7 @@ export function LinkEditor({
     </Host>
   ) : (
     <>
-      <Host matchContents>{trigger}</Host>
+      <Host matchContents={fit}>{trigger}</Host>
       <Host matchContents>
         <BottomSheet
           isPresented={shown}

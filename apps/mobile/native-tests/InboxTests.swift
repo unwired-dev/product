@@ -5314,9 +5314,16 @@ final class InboxTests: XCTestCase {
     let subject = app.textFields["Subject"]
     focus(subject) { self.hasFocus(subject) }
     type("Next steps for the Northwind pilot", into: subject)
-    // XCUITest never reports the multiline field as focused, so hardware keys type the body.
+    // XCUITest never reports the multiline field as focused, so hardware keys type the body once
+    // Subject gives up focus. On iPhone its element tap misses the empty field, which a touch at
+    // its first line focuses; on iPad the element tap lands.
     let body = app.textViews["Body of Pilot follow-up"]
-    body.tap()
+    if pad {
+      body.tap()
+    } else {
+      body.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.15)).tap()
+    }
+    waitUntil({ !self.hasFocus(subject) }, timeout: 10)
     press(
       "Hi {First Name},\nThanks for your time. We can start the Northwind pilot on {Start date}"
         + " with 20 seats.\nBest, ", in: app)

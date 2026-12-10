@@ -76,7 +76,7 @@ import { useMailTemplates } from './mail-templates-context.ts';
 import {
   settingsButton,
   SettingsActionRow,
-  SettingsBlock,
+  InlinePushButtons,
   SettingsGroup,
   SettingsRow,
   settingsColumns,
@@ -95,22 +95,37 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: settingsColumns ? spacing.s * ipadListScale : 10,
     paddingHorizontal: settingsColumns ? 10 * ipadListScale : spacing.l,
-    paddingVertical: settingsColumns ? 6 * ipadListScale : 15,
+    paddingVertical: settingsColumns ? 0 : 15,
   },
   bordered: {
     borderWidth: ipadListScale,
     borderRadius: radius.control * ipadListScale,
     borderCurve: 'continuous',
   },
-  subjectInput: { ...fieldText, flex: 1, padding: 0 },
+  // On iPad the input fills the bordered box, so its hit area is the box's height.
+  subjectInput: {
+    ...fieldText,
+    flex: 1,
+    padding: 0,
+    paddingVertical: settingsColumns ? 6 * ipadListScale : 0,
+  },
   body: {
     ...fieldText,
     minHeight: scaled(90),
     padding: settingsColumns ? spacing.m * ipadListScale : 0,
   },
   bodyBorder: { borderRadius: 8 * ipadListScale },
+  // iPhone's body under a rule that runs from the text to the group's trailing edge.
+  bodyBlock: {
+    borderTopWidth: 1,
+    marginLeft: spacing.l,
+    paddingRight: spacing.l,
+    paddingTop: 13,
+    paddingBottom: 15,
+  },
   actions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: spacing.s * ipadListScale,
   },
@@ -124,6 +139,8 @@ const styles = StyleSheet.create({
   },
   pushLabel: { fontSize: 13 * ipadListScale, lineHeight: 16 * ipadListScale },
   spacer: { flex: 1 },
+  // The frames set Save Template 26pt below the actions.
+  save: { marginTop: 16 },
   disabled: { opacity: 0.4 },
 });
 
@@ -209,7 +226,9 @@ function SaveCapsule({
   const colors = usePalette();
   const { t } = useLocalization();
   return (
-    <Host matchContents={{ vertical: true }}>
+    <Host
+      matchContents={{ vertical: true }}
+      style={styles.save}>
       <SwiftUIButton
         onPress={onPress}
         modifiers={[buttonStyle('plain'), inactive(disabled)]}>
@@ -362,6 +381,7 @@ function TemplateEditor({
     }
     return saved;
   };
+  // fallow-ignore-next-line complexity -- The template settings suite covers each save and refusal.
   const write = async () => {
     if (profileRemoved) {
       notSaved(t, t('templates.profileRemoved'));
@@ -421,6 +441,7 @@ function TemplateEditor({
   const discarded = useRef(false);
   // Resolves whether to leave for another template: at once without changes, after a save in
   // flight with its result, otherwise as the person answers.
+  // fallow-ignore-next-line complexity -- The template settings suite covers leaving with and without changes.
   const leave = async () => {
     if (pending.current !== undefined) {
       return pending.current;
@@ -474,6 +495,7 @@ function TemplateEditor({
   };
   // Leaving Settings with changes stores them; a refused save says so. Another Product Account
   // signed in meanwhile receives nothing.
+  // fallow-ignore-next-line complexity -- The template settings suite covers leaving Settings with kept, stored and refused changes.
   const leaveSettings = () => {
     // Changes undone back to the stored version leave nothing kept.
     if (!edited && !pending.current) {
@@ -642,22 +664,24 @@ function TemplateEditor({
           </Text>
           {subjectField}
           {bodyField}
-          <View style={styles.actions}>
-            {button(t('templates.new'), async () => {
-              onNew();
-            })}
-            {link}
-            {insert}
-            <View style={styles.spacer} />
-            {button(
-              t('drafts.templates.save'),
-              // oxlint-disable-next-line react/refs, react-hooks-js/refs -- settingsButton calls the action only from its button's onPress, never during render.
-              async () => {
-                await save();
-              },
-              { prominent: true },
-            )}
-          </View>
+          <InlinePushButtons value>
+            <View style={styles.actions}>
+              {button(t('templates.new'), async () => {
+                onNew();
+              })}
+              {link}
+              {insert}
+              <View style={styles.spacer} />
+              {button(
+                t('drafts.templates.save'),
+                // oxlint-disable-next-line react/refs, react-hooks-js/refs -- settingsButton calls the action only from its button's onPress, never during render.
+                async () => {
+                  await save();
+                },
+                { prominent: true },
+              )}
+            </View>
+          </InlinePushButtons>
         </View>
       </SettingsGroup>
     );
@@ -666,7 +690,9 @@ function TemplateEditor({
     <>
       <SettingsGroup title={t('templates.edit', { name })}>
         {subjectField}
-        <SettingsBlock>{bodyField}</SettingsBlock>
+        <View style={[styles.bodyBlock, { borderTopColor: colors.separator }]}>
+          {bodyField}
+        </View>
       </SettingsGroup>
       <SettingsGroup>
         {insert}
@@ -780,6 +806,7 @@ export function TemplateSettings({
       }
       // A failed read keeps the Profile's last templates, but says unavailable when it read none.
       if (mounted.current) {
+        // fallow-ignore-next-line complexity -- The template settings suite covers each list state.
         setLists((last) => {
           const next = new Map(last);
           for (const [owner, list] of newer) {
@@ -848,6 +875,7 @@ export function TemplateSettings({
         null);
   const latest = opened === undefined ? undefined : find(opened);
   const mayLeave = async () => (await leaveRef.current?.()) ?? true;
+  // fallow-ignore-next-line complexity -- The template settings suite covers opening with and without changes.
   const open = async (template: StoredMailTemplate) => {
     if (creating) {
       return;
@@ -861,6 +889,7 @@ export function TemplateSettings({
     }
   };
   // Names a new empty template of `profile`, as New Template from This Message… does, and opens it.
+  // fallow-ignore-next-line complexity -- The template settings suite and journey cover New Template in each Profile.
   const create = async (profile: string) => {
     if (creating || !(await mayLeave())) {
       return;

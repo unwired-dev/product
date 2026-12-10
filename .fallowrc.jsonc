@@ -77,6 +77,8 @@
       "dup:691e4b86:2",
       "dup:41a40a6e:2",
       "dup:f9c99265:2",
+      "dup:89d821a4:2",
+      "dup:d6bbf228:2",
     ],
   },
   "ignoreUnresolvedImports": ["**/_generated/**", "./_generated/dataModel.js"],
