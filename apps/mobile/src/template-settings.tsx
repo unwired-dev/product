@@ -89,6 +89,8 @@ const scaled = (value: number) =>
 const fieldText = settingsColumns ? typography.ipadList.body : textStyles.body;
 
 const actionSlop = (44 - 28 * ipadListScale) / 2;
+// What iPad's Subject input reaches past its box so it is 44pt tall.
+const subjectSlop = (44 - fieldText.lineHeight - 12 * ipadListScale) / 2;
 
 const styles = StyleSheet.create({
   editor: { gap: scaled(10), padding: scaled(14) },
@@ -104,13 +106,13 @@ const styles = StyleSheet.create({
     borderRadius: radius.control * ipadListScale,
     borderCurve: 'continuous',
   },
-  // On iPad the input reaches 5pt past its 34pt box, so its hit area is 44pt tall.
+  // On iPad the input reaches past its 34pt box, so its hit area is 44pt tall.
   subjectInput: {
     ...fieldText,
     flex: 1,
     padding: 0,
-    paddingVertical: settingsColumns ? 6 * ipadListScale + 5 : 0,
-    marginVertical: settingsColumns ? -5 : 0,
+    paddingVertical: settingsColumns ? 6 * ipadListScale + subjectSlop : 0,
+    marginVertical: settingsColumns ? -subjectSlop : 0,
   },
   body: {
     ...fieldText,
@@ -132,8 +134,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.s * ipadListScale,
   },
-  // A push button's 44pt hit area around its drawn bounds.
-  target: { paddingVertical: actionSlop, marginVertical: -actionSlop },
+  // A push button's 44pt hit area around its drawn bounds; `slop` on the view that takes the touch
+  // keeps the row at the drawn height.
+  target: { paddingVertical: actionSlop, alignItems: 'flex-start' },
+  slop: { marginVertical: settingsColumns ? -actionSlop : 0 },
+  // At large text sizes Add Link's host takes the row's width, so a long title wraps inside it.
+  wide: { width: '100%' },
+  // The Settings list's disclosure: a 17pt semibold chevron centred in a 13pt slot.
+  disclosure: { width: 13, alignItems: 'center' },
   // The Mac push button at 1.15, as Settings' own push buttons draw it.
   pushButton: {
     maxWidth: '100%',
@@ -221,6 +229,17 @@ function Action({
       {look}
     </Pressable>
   );
+}
+
+// iPad's Add Link in the action row, with the push buttons' hit area.
+function LinkSlot({
+  wide,
+  children,
+}: {
+  readonly wide: boolean;
+  readonly children: ReactElement;
+}) {
+  return <View style={[styles.slop, wide && styles.wide]}>{children}</View>;
 }
 
 // iPhone's Save Template: the capsule below the editor.
@@ -615,6 +634,7 @@ function TemplateEditor({
     <MenuButton
       accessibilityLabel={t('templates.insertVariable')}
       disabled={busy}
+      style={styles.slop}
       sections={[
         {
           items: templateVariables.map((variable) => ({
@@ -679,7 +699,7 @@ function TemplateEditor({
               {button(t('templates.new'), async () => {
                 onNew();
               })}
-              {link}
+              <LinkSlot wide={large}>{link}</LinkSlot>
               {insert}
               <View style={styles.spacer} />
               {button(
@@ -991,15 +1011,17 @@ export function TemplateSettings({
           void open(template);
         }}>
         <SettingsRow title={template.name}>
-          {/* iPhone draws the Settings list's disclosure; iPad the Mac pane's, at 1.15. */}
-          <SFSymbol
-            name="chevron.right"
-            semibold={!settingsColumns}
-            size={settingsColumns ? 12 * ipadListScale : 17}
-            color={
-              settingsColumns ? colors.textSecondary : colors.labelTertiary
-            }
-          />
+          {/* iPhone draws the Settings list's disclosure in its 13pt slot; iPad the Mac pane's, at 1.15. */}
+          <View style={settingsColumns ? undefined : styles.disclosure}>
+            <SFSymbol
+              name="chevron.right"
+              semibold={!settingsColumns}
+              size={settingsColumns ? 12 * ipadListScale : 17}
+              color={
+                settingsColumns ? colors.textSecondary : colors.labelTertiary
+              }
+            />
+          </View>
         </SettingsRow>
       </SettingsActionRow>
     ));

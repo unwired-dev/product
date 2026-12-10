@@ -1058,6 +1058,7 @@ export function LinkEditor({
   readonly onChange: (link: Link, text: string, href?: string) => void;
 }) {
   const { t } = useLocalization();
+  const large = useLargeText();
   const {
     editing,
     setEditing,
@@ -1120,9 +1121,11 @@ export function LinkEditor({
       show(true);
     }
   };
-  // Outside a popover a menu is a row as wide as its group.
+  // Outside a popover, or at large text sizes, a menu is a row as wide as its group.
   const fit =
-    renderMenu === undefined || popover ? true : ({ vertical: true } as const);
+    renderMenu === undefined || (popover && !large)
+      ? true
+      : ({ vertical: true } as const);
   const trigger =
     renderMenu === undefined ? (
       <SwiftUIButton
@@ -1165,7 +1168,7 @@ export function LinkEditor({
     onRemove: remove,
   };
   return popover ? (
-    <Host matchContents>
+    <Host matchContents={fit}>
       <Popover
         arrowEdge="top"
         isPresented={shown}

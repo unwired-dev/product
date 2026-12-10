@@ -1394,7 +1394,9 @@ Office in a system alert, and each opens once stored. The journey writes the Pil
 #1714 I1 and P1 frames into its subject and body and ends the body with My Name from Insert
 Variable. After Save Template, choosing another template leaves without asking, and the Pilot
 follow-up opens again with its saved subject. The captures "No templates", "New Template",
-"I1 Insert Variable" and "I1 Templates" (iPad: "P1 …") are named with the appearance.
+"I1 Insert Variable" and "I1 Templates" (iPad: "P1 …") are named with the appearance. iPad then
+relaunches at the largest text size in portrait: Add Link starts its row with New Template and stays
+inside the editor, captured as "P1 Templates at the largest text size".
 
 ## iPhone and iPad New Label journey
 

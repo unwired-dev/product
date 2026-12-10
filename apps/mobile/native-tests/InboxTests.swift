@@ -5350,7 +5350,33 @@ final class InboxTests: XCTestCase {
     XCTAssertEqual(subject.value as? String, "Next steps for the Northwind pilot")
     attachScreen("\(frame) Templates", of: screen, to: self)
     try audit(app, "Templates")
-    if pad { rotate(app, to: .portrait) }
+    guard pad else { return }
+    // At the largest text size Add Link starts its row and stays inside the editor, so its title
+    // wraps rather than clips. Portrait keeps the frames in the window's own axes.
+    app.terminate()
+    app.launchArguments += [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ]
+    app.launch()
+    let templates = app.buttons["Templates"]
+    waitWithoutWelcome(
+      for: templates, app.buttons["Unread. Rowan Hale. Garden plans for spring"], in: app)
+    rotate(app, to: .portrait)
+    // At this size the list hides the sidebar that holds Settings.
+    if !templates.exists {
+      let sidebar = app.buttons["Show Sidebar"]
+      if sidebar.exists { sidebar.tap() }
+      app.buttons["Settings"].firstMatch.tap()
+    }
+    openSettings("Templates", in: app)
+    let addLink = app.buttons["Add Link"]
+    XCTAssertTrue(addLink.waitForExistence(timeout: 15))
+    for _ in 0..<8 where !addLink.isHittable { app.swipeUp() }
+    attachScreen("P1 Templates at the largest text size", of: app, to: self)
+    let newTemplate = app.buttons["New Template"].firstMatch
+    XCTAssertEqual(addLink.frame.minX, newTemplate.frame.minX, accuracy: 1)
+    let editor = app.textViews["Body of Lease follow-up"]
+    XCTAssertLessThanOrEqual(addLink.frame.maxX, editor.frame.maxX + 2)
   }
 
   // #2898: on iPhone a Gmail reader's Reply, Labels, New Label and Move sheets each stay in place
