@@ -1,0 +1,221 @@
+import type {
+  MailboxConnection,
+  Registration,
+} from '@private-email/mail-core/registration';
+
+import { Button, Host, List, Section, Text, VStack } from '@expo/ui/swift-ui';
+import {
+  buttonStyle,
+  environment,
+  font,
+  foregroundStyle,
+  listRowBackground,
+  listStyle,
+  scrollContentBackground,
+} from '@expo/ui/swift-ui/modifiers';
+import { profileMailboxes } from '@private-email/mail-core/mailboxes';
+import { profileName } from '@private-email/mail-core/profile-windows';
+import {
+  defaultProfile,
+  profilesOf,
+} from '@private-email/mail-core/registration';
+import { spacing } from '@private-email/mail-core/theme';
+import { useState, useSyncExternalStore } from 'react';
+import { Platform, StyleSheet, View } from 'react-native';
+
+import { Toast } from './design.tsx';
+import { useLocalization } from './localization.ts';
+import { usePalette } from './theme.ts';
+
+const device = Platform.OS === 'ios' && Platform.isPad ? 'ipad' : 'iphone';
+
+const styles = StyleSheet.create({
+  page: { flex: 1 },
+  toast: {
+    position: 'absolute',
+    left: spacing.l,
+    right: spacing.l,
+    bottom: spacing.xl,
+    alignItems: 'center',
+  },
+});
+
+// `items` with those at `sources` moved before the item at `destination`, as a system list's
+// move counts it: places before the moved items are taken out.
+const moved = <T,>(
+  items: readonly T[],
+  sources: readonly number[],
+  destination: number,
+) => [
+  ...items.filter(
+    (_, index) => index < destination && !sources.includes(index),
+  ),
+  ...sources.flatMap((index) => items[index] ?? []),
+  ...items.filter(
+    (_, index) => index >= destination && !sources.includes(index),
+  ),
+];
+
+// Settings › Accounts: each Mail Profile's Mailbox Connections in their order under the Profile's
+// name. Edit lets the system list drag one within its Profile, and Use Standard Order returns every
+// Profile to the order its connections were added. A change that cannot save keeps the last order,
+// and the toast's Try Again saves it again.
+export function ConnectionOrderSettings({
+  mailboxes,
+  store,
+  editing,
+}: {
+  readonly mailboxes: readonly MailboxConnection[];
+  readonly store: Registration;
+  readonly editing: boolean;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  const { snapshot } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  // A dropped order, shown until its save settles, so the row stays where it was dropped.
+  const [dropped, setDropped] =
+    useState<Readonly<{ profile: string; order: readonly string[] }>>();
+  // The change whose save failed, which Try Again makes again.
+  const [failed, setFailed] = useState<() => Promise<void>>();
+  // Makes `change` for each of `profiles`; a refusal keeps the order and offers the change again.
+  const save = async (
+    profiles: readonly string[],
+    change: (profile: string) => Promise<void>,
+  ) => {
+    setFailed(undefined);
+    const refused: string[] = [];
+    for (const profile of profiles) {
+      await change(profile);
+      if (store.getSnapshot().orderFailure === profile) {
+        refused.push(profile);
+      }
+    }
+    setDropped(undefined);
+    if (refused.length > 0) {
+      setFailed(() => () => save(refused, change));
+    }
+  };
+  const profiles = profilesOf(snapshot);
+  const owners = [defaultProfile, ...profiles.map(({ id }) => id)].filter(
+    (profile) => profileMailboxes(mailboxes, profile).length > 0,
+  );
+  const header = (title: string) => (
+    <Text
+      modifiers={[
+        font({
+          textStyle: device === 'ipad' ? 'footnote' : 'subheadline',
+          weight: 'semibold',
+        }),
+        foregroundStyle(colors.textSecondary),
+      ]}>
+      {title}
+    </Text>
+  );
+  return (
+    <View style={styles.page}>
+      <Host style={styles.page}>
+        <List
+          modifiers={[
+            listStyle('insetGrouped'),
+            scrollContentBackground('hidden'),
+            environment('editMode', editing ? 'active' : 'inactive'),
+          ]}>
+          {owners.map((profile, index) => {
+            const stored = profileMailboxes(mailboxes, profile);
+            const order: readonly MailboxConnection[] =
+              dropped?.profile === profile
+                ? dropped.order.flatMap(
+                    (id) => stored.find((mailbox) => mailbox.id === id) ?? [],
+                  )
+                : stored;
+            return (
+              <Section
+                key={profile}
+                header={header(profileName(t, profile, profiles))}
+                footer={
+                  index === owners.length - 1 ? (
+                    <Text>{t('mailboxes.orderFooter')}</Text>
+                  ) : undefined
+                }>
+                <List.ForEach
+                  data={order}
+                  keyExtractor={({ id }) => id}
+                  // Rows move only in edit mode, as the footer says.
+                  {...(editing && {
+                    onMove: (sources: number[], destination: number) => {
+                      const from = order.map(({ id }) => id);
+                      const next = moved(from, sources, destination);
+                      setDropped({ profile, order: next });
+                      void save([profile], (owner) =>
+                        store.arrangeMailboxes(owner, next, from),
+                      );
+                    },
+                  })}>
+                  {({ item: { provider, address } }) => (
+                    <VStack
+                      alignment="leading"
+                      spacing={device === 'ipad' ? 2 : 4}
+                      modifiers={[listRowBackground(colors.fillQuiet)]}>
+                      <Text
+                        modifiers={[
+                          font({
+                            textStyle:
+                              device === 'ipad' ? 'subheadline' : 'body',
+                          }),
+                          foregroundStyle(colors.textPrimary),
+                        ]}>
+                        {t(`mailProviders.${provider}`)}
+                      </Text>
+                      <Text
+                        modifiers={[
+                          font({ textStyle: 'footnote' }),
+                          foregroundStyle(colors.textDetail),
+                        ]}>
+                        {address}
+                      </Text>
+                    </VStack>
+                  )}
+                </List.ForEach>
+              </Section>
+            );
+          })}
+          {owners.length === 0 ? null : (
+            <Section>
+              <Button
+                modifiers={[
+                  buttonStyle('plain'),
+                  listRowBackground(colors.fillQuiet),
+                ]}
+                onPress={() => {
+                  void save(owners, store.resetMailboxOrder);
+                }}>
+                <Text
+                  modifiers={[
+                    font({
+                      textStyle: device === 'ipad' ? 'subheadline' : 'body',
+                    }),
+                    foregroundStyle(colors.textPrimary),
+                  ]}>
+                  {t('mailboxes.standardOrder')}
+                </Text>
+              </Button>
+            </Section>
+          )}
+        </List>
+      </Host>
+      <View
+        pointerEvents="box-none"
+        style={styles.toast}>
+        <Toast
+          open={failed !== undefined}
+          symbol="exclamationmark.triangle.fill"
+          message={t('mailboxes.orderFailed')}
+          action={t('common.retry')}
+          onAction={() => {
+            void failed?.();
+          }}
+        />
+      </View>
+    </View>
+  );
+}

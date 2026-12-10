@@ -332,21 +332,36 @@ jest.mock('@expo/ui/swift-ui', () => {
       children,
     );
   }
-  // A list row offers the system's Delete, as its swipe and edit mode do.
+  // A list row offers the system's Delete, as its swipe and edit mode do, and a move by one place
+  // within its group, as edit mode's drag handle does.
   function List({ children }) {
     return React.createElement(React.Fragment, null, children);
   }
-  List.ForEach = function ForEach({ data, keyExtractor, onDelete, children }) {
+  List.ForEach = function ForEach({
+    data,
+    keyExtractor,
+    onDelete,
+    onMove,
+    children,
+  }) {
     return data.map((item, index) =>
       React.createElement(
         View,
         {
           key: keyExtractor(item, index),
-          accessibilityActions:
-            onDelete === undefined ? undefined : [{ name: 'delete' }],
+          accessibilityActions: [
+            ...(onDelete === undefined ? [] : [{ name: 'delete' }]),
+            ...(onMove === undefined
+              ? []
+              : [{ name: 'moveUp' }, { name: 'moveDown' }]),
+          ],
           onAccessibilityAction: ({ nativeEvent }) => {
             if (nativeEvent.actionName === 'delete') {
               onDelete([index]);
+            } else if (nativeEvent.actionName === 'moveUp') {
+              onMove([index], index - 1);
+            } else if (nativeEvent.actionName === 'moveDown') {
+              onMove([index], index + 2);
             }
           },
         },

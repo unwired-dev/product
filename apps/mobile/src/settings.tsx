@@ -80,6 +80,7 @@ export type SettingsDestination =
   | 'account'
   | 'mailboxes'
   | 'profiles'
+  | 'connections'
   | 'signatures'
   | 'templates'
   | 'notifications'
@@ -97,6 +98,7 @@ const sections = [
     items: [
       { id: 'mailboxes', icon: 'at' },
       { id: 'profiles', icon: 'person.crop.rectangle.stack' },
+      { id: 'connections', icon: 'tray.2' },
     ],
   },
   { title: 'mail', items: [{ id: 'reading', icon: 'text.book.closed' }] },

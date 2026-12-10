@@ -255,6 +255,12 @@ connection, and its folders as Edit rows; its Inbox stays shown. These rows are 
 React Native views, as on the Mac: SwiftUI's `List` edit mode would reorder them, but
 Favorites shares one scroll view with the Mailbox Connections' rows.
 
+Settings › **Accounts** lists each Mail Profile's Mailbox Connections in a SwiftUI
+`List` ([#3864](https://github.com/unwired-dev/product/issues/3864)). **Edit** turns
+on its edit mode, whose drag handles reorder a connection within its Profile, and
+**Use Standard Order** returns every Profile to the order its connections were added.
+A move that cannot be saved keeps the last order and shows a toast with **Try Again**.
+
 ## Install and run
 
 From the repository root, activate the [mise toolchain](../README.md#local-development):
