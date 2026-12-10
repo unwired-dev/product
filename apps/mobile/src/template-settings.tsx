@@ -359,8 +359,11 @@ function TemplateEditor({
       setPlaced(at);
     }
   };
+  // The version the changes are made from, ahead of rendering once a save stores them.
+  const baseNow = useRef(base);
   useLayoutEffect(() => {
     bodyNow.current = body;
+    baseNow.current = base;
   });
   // A synced version places the caret at its end, where Insert Variable writes next.
   useLayoutEffect(() => {
@@ -475,6 +478,7 @@ function TemplateEditor({
       return saved;
     }
     if (saved) {
+      baseNow.current = next;
       setBase(next);
       setExpected(next);
       onSaved(next);
@@ -515,8 +519,8 @@ function TemplateEditor({
     })();
     return pending.current;
   };
-  // The changes Don't Save discarded or Save stored: leaving with them stores nothing more.
-  const settled = useRef<MailTemplate>(undefined);
+  // Don't Save discards the changes, so leaving stores nothing.
+  const discarded = useRef(false);
   // Resolves whether to leave for another template: at once without changes, after a save in
   // flight with its result, otherwise as the person answers.
   // fallow-ignore-next-line complexity -- The template settings suite covers leaving with and without changes.
@@ -564,33 +568,37 @@ function TemplateEditor({
     if (!mounted.current) {
       return false;
     }
-    const answered = changes();
     if (choice === 1) {
-      settled.current = answered;
+      discarded.current = true;
       kept.delete(keyOf(template));
       onDiscard();
     }
     if (choice !== 0) {
       return choice === 1;
     }
-    const saved = await save();
-    settled.current = saved ? answered : undefined;
-    return saved;
+    return save();
   };
   // Leaving Settings with changes stores them; a refused save says so. Another Product Account
   // signed in meanwhile receives nothing.
   // fallow-ignore-next-line complexity -- The template settings suite covers leaving Settings with kept, stored and refused changes.
   const leaveSettings = () => {
+    const next = changes();
+    const changed = !sameContent(baseNow.current, {
+      ...baseNow.current,
+      subject,
+      body: next.body,
+    });
     // Changes undone back to the stored version leave nothing kept.
-    if (!edited && !pending.current && !saving) {
+    if (!changed && !pending.current && !saving) {
       kept.delete(keyOf(template));
     }
-    const next = changes();
+    // A save in flight, this editor's or the one it waits for, reports its own result.
     if (
-      !edited ||
-      (settled.current !== undefined && sameContent(settled.current, next)) ||
+      !changed ||
+      discarded.current ||
       profileRemoved ||
       pending.current ||
+      saving ||
       !signedIn()
     ) {
       return;

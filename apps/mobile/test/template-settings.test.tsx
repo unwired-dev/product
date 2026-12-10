@@ -372,7 +372,7 @@ describe('iPhone Settings › Templates (#3790)', () => {
     expect(destination.alert).not.toHaveBeenCalled();
   });
 
-  it('stores a change made after Save once New Template is cancelled', async () => {
+  it('stores a change made after Save once New Template is cancelled, even back to that Save', async () => {
     expect.hasAssertions();
     const destination = await templatesDestination();
     await destination.store.save(defaultProfile, pilot);
@@ -387,13 +387,57 @@ describe('iPhone Settings › Templates (#3790)', () => {
     });
     await answer(destination.prompt, 'Cancel');
     await fireEvent.changeText(subject(), 'Renewal terms');
-    await destination.leave();
-
+    await press('Save Template');
     await waitFor(async () => {
       await expect(stored(destination.store)).resolves.toStrictEqual([
         { name: 'Pilot follow-up', subject: 'Renewal terms', body: 'Best,' },
       ]);
     });
+    await fireEvent.changeText(subject(), 'Renewal');
+    await destination.leave();
+
+    await waitFor(async () => {
+      await expect(stored(destination.store)).resolves.toStrictEqual([
+        { name: 'Pilot follow-up', subject: 'Renewal', body: 'Best,' },
+      ]);
+    });
+  });
+
+  it('leaves a template reopened while its changes save to that save, which alone reports a refusal', async () => {
+    expect.hasAssertions();
+    const destination = await templatesDestination();
+    await destination.store.save(defaultProfile, pilot);
+    await destination.show();
+    await screen.findByText('Edit “Pilot follow-up”');
+    const save = destination.store.save.bind(destination.store);
+    const held = Promise.withResolvers<undefined>();
+    jest
+      .spyOn(destination.store, 'save')
+      .mockImplementationOnce(async (...args: Parameters<typeof save>) => {
+        await held.promise;
+        return save(...args);
+      });
+
+    await fireEvent.changeText(subject(), 'Renewal');
+    await destination.leave();
+    await destination.other.save(defaultProfile, {
+      ...pilot,
+      subject: 'Moved',
+    });
+    await destination.show();
+    await screen.findByText('Edit “Pilot follow-up”');
+    await destination.leave();
+    await act(async () => {
+      held.resolve(undefined);
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(destination.alert).toHaveBeenCalledTimes(1);
+    });
+    await expect(stored(destination.store)).resolves.toStrictEqual([
+      { name: 'Pilot follow-up', subject: 'Moved', body: 'Best,' },
+    ]);
   });
 
   it('keeps each Profile apart and names a new empty template in the Profile', async () => {
