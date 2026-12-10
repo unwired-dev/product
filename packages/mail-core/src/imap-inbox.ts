@@ -637,37 +637,42 @@ type ImapSearchField = Readonly<{
   value: string;
 }>;
 
-// The saved search's `from:`, `after:` and `before:` fields as IMAP search keys, and whether
-// `has:attachment` keeps only matches the row marks with an attachment, since IMAP has no key for
-// one. The other words, unknown fields and dates that do not exist or IMAP cannot write stay the
-// text, so they never widen the results.
-const imapQuery = (query: string) => {
-  const words: string[] = [];
-  const fields: ImapSearchField[] = [];
-  let attachment = false;
-  for (const word of query.split(/\s+/u).filter(Boolean)) {
-    const { field = '', value = '' } =
-      /^(?<field>[a-z]+):(?<value>.+)$/iu.exec(word)?.groups ?? {};
-    const name = field.toLowerCase();
-    const day = fieldDay(value);
-    // IMAP dates hold the years 1900 to 2500 only.
-    const date =
-      day === undefined ? undefined : new Date(day * 86_400_000).toISOString();
-    const dated = date !== undefined && date >= '1900' && date < '2501';
-    if (name === 'from') {
-      fields.push({ field: 'from', value });
-    } else if (name === 'has' && value.toLowerCase() === 'attachment') {
-      attachment = true;
-    } else if ((name === 'after' || name === 'before') && dated) {
-      fields.push({
-        field: name === 'after' ? 'since' : 'before',
-        value: date.slice(0, 10),
-      });
-    } else {
-      words.push(word);
-    }
+// One query word as an IMAP search key, `attachment` for `has:attachment`, which IMAP has no key
+// for, or undefined for a word that stays text.
+const imapKey = (word: string): ImapSearchField | 'attachment' | undefined => {
+  const { field = '', value = '' } =
+    /^(?<field>[a-z]+):(?<value>.+)$/iu.exec(word)?.groups ?? {};
+  const name = field.toLowerCase();
+  if (name === 'from') {
+    return { field: 'from', value };
   }
-  return { text: words.join(' '), fields, attachment };
+  if (name === 'has' && value.toLowerCase() === 'attachment') {
+    return 'attachment';
+  }
+  if (name !== 'after' && name !== 'before') {
+    return undefined;
+  }
+  const day = fieldDay(value);
+  const date =
+    day === undefined ? '' : new Date(day * 86_400_000).toISOString();
+  // IMAP dates hold the years 1900 to 2500 only.
+  return date >= '1900' && date < '2501'
+    ? { field: name === 'after' ? 'since' : 'before', value: date.slice(0, 10) }
+    : undefined;
+};
+
+// The saved search's `from:`, `after:` and `before:` fields as IMAP search keys, and whether
+// `has:attachment` keeps only matches the row marks with an attachment. The other words, unknown
+// fields and dates that do not exist or IMAP cannot write stay the text, so they never widen the
+// results.
+const imapQuery = (query: string) => {
+  const words = query.split(/\s+/u).filter(Boolean);
+  const keys = words.map(imapKey);
+  return {
+    text: words.filter((_, index) => keys[index] === undefined).join(' '),
+    fields: keys.filter((key) => key !== undefined && key !== 'attachment'),
+    attachment: keys.includes('attachment'),
+  };
 };
 
 // Folders one online search asks the server about and the newest matches it reads from each, and

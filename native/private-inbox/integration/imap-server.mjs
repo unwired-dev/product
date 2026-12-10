@@ -360,6 +360,7 @@ const selectFolder = (socket, session, { tag, command }) => {
 };
 // Answers a text search: a query's fields go as their own search keys beside its text, and fields
 // the server cannot search alone as ALL.
+// fallow-ignore-next-line complexity -- Exercised by the hosted native TLS test; the static JS test graph cannot see its real SwiftMail callers.
 const answerSearch = (socket, session, { tag, command }) => {
   const fields = / TEXT "?Fields"? | ALL$/u.test(command);
   assert.match(
