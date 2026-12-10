@@ -277,7 +277,12 @@ export function createHistoryReveals<E>({
     if (name !== undefined) {
       return { name, replacement: false };
     }
-    if (history.previous === undefined || !searches.has(label)) {
+    // A completed pass is the shown one, so its search cursor is dropped.
+    if (history.previous === undefined) {
+      entry.replacement = { names: [], messages: [] };
+      return undefined;
+    }
+    if (!searches.has(label)) {
       return undefined;
     }
     if (!samePrefix(entry.replacement.names, history.current)) {
