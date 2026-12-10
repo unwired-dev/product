@@ -120,6 +120,7 @@ import {
 import { inlineImageLimits } from './inline-images.ts';
 import { withResponse } from './invitation-record.ts';
 import { sameMailbox } from './mailbox-document.ts';
+import { fieldDay } from './mailbox-matching.ts';
 import { SyncFailure } from './mailbox-read.ts';
 import {
   bodyParts,
@@ -303,8 +304,9 @@ export interface NativeImapMailbox
     mailbox: Readonly<{ address: string; generation: string }>,
     request: Readonly<{ session: string; uid: number }>,
   ) => Promise<unknown>;
-  // Examines the `folder` in the open `session` and searches its text for `query`, or its
-  // Message-ID headers for a Sent copy's `messageId`. Resolves `{ uidValidity, uids, total }`:
+  // Examines the `folder` in the open `session` and searches its text for `query`, unless empty, and
+  // by each of its `fields`, or its Message-ID headers for a Sent copy's `messageId`. Resolves
+  // `{ uidValidity, uids, total }`:
   // the `newest` matching UIDs, newest first, and how many matched. Rejects with `imap-missing` for
   // a folder the server no longer selects, `imap-changed` for one without UIDVALIDITY and
   // `imap-unsupported` for a query in a charset the server cannot search.
@@ -312,7 +314,11 @@ export interface NativeImapMailbox
     mailbox: Readonly<{ address: string; generation: string }>,
     request: Readonly<
       { session: string; folder: string; newest: number } & (
-        | { query: string; messageId?: never }
+        | {
+            query: string;
+            fields?: readonly ImapSearchField[];
+            messageId?: never;
+          }
         | { messageId: string; query?: never }
       )
     >,
@@ -623,6 +629,46 @@ type Scope = Readonly<{
   owner?: string;
   lifetime: number;
 }>;
+
+// A query's field as the IMAP search key the server reads: FROM a sender, or SINCE or BEFORE a
+// `YYYY-MM-DD` day received.
+type ImapSearchField = Readonly<{
+  field: 'from' | 'since' | 'before';
+  value: string;
+}>;
+
+// The saved search's `from:`, `after:` and `before:` fields as IMAP search keys, and whether
+// `has:attachment` keeps only matches the row marks with an attachment, since IMAP has no key for
+// one. The other words, unknown fields and dates that do not exist or IMAP cannot write stay the
+// text, so they never widen the results.
+const imapQuery = (query: string) => {
+  const words: string[] = [];
+  const fields: ImapSearchField[] = [];
+  let attachment = false;
+  for (const word of query.split(/\s+/u).filter(Boolean)) {
+    const { field = '', value = '' } =
+      /^(?<field>[a-z]+):(?<value>.+)$/iu.exec(word)?.groups ?? {};
+    const name = field.toLowerCase();
+    const day = fieldDay(value);
+    // IMAP dates hold the years 1900 to 2500 only.
+    const date =
+      day === undefined ? undefined : new Date(day * 86_400_000).toISOString();
+    const dated = date !== undefined && date >= '1900' && date < '2501';
+    if (name === 'from') {
+      fields.push({ field: 'from', value });
+    } else if (name === 'has' && value.toLowerCase() === 'attachment') {
+      attachment = true;
+    } else if ((name === 'after' || name === 'before') && dated) {
+      fields.push({
+        field: name === 'after' ? 'since' : 'before',
+        value: date.slice(0, 10),
+      });
+    } else {
+      words.push(word);
+    }
+  }
+  return { text: words.join(' '), fields, attachment };
+};
 
 // Folders one online search asks the server about and the newest matches it reads from each, and
 // the longest single IDLE wait, inside the 29 minutes after which servers may drop an idle client.
@@ -3823,7 +3869,12 @@ export function createImapInbox(
   // when the folder is gone or refuses its UIDVALIDITY.
   const searchFolder = (
     scope: Scope,
-    request: Readonly<{ session: string; folder: string; query: string }>,
+    request: Readonly<{
+      session: string;
+      folder: string;
+      query: string;
+      fields: readonly ImapSearchField[];
+    }>,
   ) =>
     Effect.gen(function* () {
       const { session, folder } = request;
@@ -3881,12 +3932,19 @@ export function createImapInbox(
         );
         const folders = searchedFolders(roleFolders(document.folders));
         const asked = folders.slice(0, searchFolderLimit);
+        const { text, fields, attachment } = imapQuery(query);
         const searched = Arr.getSomes(
           // A session answers one command at a time.
           yield* withSession(scope, (session) =>
             Effect.forEach(
               asked,
-              (folder) => searchFolder(scope, { ...session, folder, query }),
+              (folder) =>
+                searchFolder(scope, {
+                  ...session,
+                  folder,
+                  query: text,
+                  fields,
+                }),
               { concurrency: 1 },
             ),
           ),
@@ -3911,7 +3969,11 @@ export function createImapInbox(
                   );
               }),
             )
-            .filter(({ id }) => !gone.has(id)),
+            .filter(
+              (message) =>
+                !gone.has(message.id) &&
+                (!attachment || message.attachment === true),
+            ),
         );
         for (const message of messages) {
           found.set(message.id, message);

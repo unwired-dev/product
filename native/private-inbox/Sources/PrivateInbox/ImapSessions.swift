@@ -21,12 +21,45 @@ struct ImapListing: Sendable, Equatable {
   var skippable: [String] = []
 }
 
-// What a folder search looks for: a short text anywhere in the message, or the Message-ID header of
-// a message Unwired sent, which marks its Sent copy. Some servers, such as Seznam Email's, drop the
-// connection on a Content-Type search.
+// What a folder search looks for: a short text anywhere in the message, unless empty, and each of
+// a query's fields; or the Message-ID header of a message Unwired sent, which marks its Sent copy.
+// Some servers, such as Seznam Email's, drop the connection on a Content-Type search.
 enum ImapSearchCriterion: Sendable, Equatable {
-  case text(String)
+  case text(String, fields: [ImapSearchField] = [])
   case messageId(String)
+}
+
+// A search query's field as IMAP's own search key: FROM, or SINCE and BEFORE a day received.
+enum ImapSearchField: Sendable, Equatable {
+  case from(String)
+  case since(Date)
+  case before(Date)
+
+  // The days are UTC midnights, which a UTC calendar reads back as the same day.
+  static let calendar = {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    return calendar
+  }()
+
+  // A field TypeScript names: `from` with its text, or `since` or `before` with a `YYYY-MM-DD` day
+  // that exists and IMAP can write.
+  init?(field: String, value: String) {
+    switch field {
+    case "from": self = .from(value)
+    case "since", "before":
+      guard let match = value.wholeMatch(of: /(\d{4})-(\d{2})-(\d{2})/) else { return nil }
+      let (year, month, date) = (Int(match.1), Int(match.2), Int(match.3))
+      // IMAP dates hold the years 1900 to 2500 only; SwiftMail traps on any other.
+      guard let year, (1900...2500).contains(year),
+        let day = Self.calendar.date(from: DateComponents(year: year, month: month, day: date))
+      else { return nil }
+      let read = Self.calendar.dateComponents([.year, .month, .day], from: day)
+      guard read.year == year, read.month == month, read.day == date else { return nil }
+      self = field == "since" ? .since(day) : .before(day)
+    default: return nil
+    }
+  }
 }
 
 // One authenticated session that TypeScript drives through purpose-named primitives. Closing it
@@ -271,11 +304,19 @@ enum ImapStoredFlag: String, Sendable {
     func search(_ folder: String, for criterion: ImapSearchCriterion, newest: Int) async throws
       -> ImapMatches
     {
-      let search: SearchCriteria =
+      let search: [SearchCriteria] =
         switch criterion {
-        case .text(let text): .text(text)
+        case .text(let text, let fields):
+          (text.isEmpty ? [] : [.text(text)])
+            + fields.map {
+              switch $0 {
+              case .from(let from): .from(from)
+              case .since(let day): .since(day)
+              case .before(let day): .before(day)
+              }
+            }
         // Bracketed, since iCloud Mail matches only the whole value, and a longer ID cannot hold it.
-        case .messageId(let messageId): .header("Message-ID", "<\(messageId)>")
+        case .messageId(let messageId): [.header("Message-ID", "<\(messageId)>")]
         }
       return try await run { server in
         let selection: Mailbox.Selection
@@ -286,7 +327,12 @@ enum ImapStoredFlag: String, Sendable {
         }
         let matches: UIDSet
         do {
-          matches = try await server.extendedSearch(criteria: [search]).all ?? UIDSet()
+          // A query of fields the server cannot search, such as has:attachment alone, reads every
+          // message.
+          matches =
+            try await server.extendedSearch(
+              criteria: search.isEmpty ? [.all] : search, calendar: ImapSearchField.calendar
+            ).all ?? UIDSet()
         } catch IMAPError.searchCharsetNotSupported {
           throw ImapFailure.unsupported
         }
@@ -551,14 +597,22 @@ extension RegistrationStore {
     ]
   }
 
-  // A text without control characters, or a Message-ID TypeScript wrote without its angle brackets,
-  // which a quoted IMAP search carries unchanged.
+  // A text and senders without control characters, or a Message-ID TypeScript wrote without its
+  // angle brackets, which a quoted IMAP search carries unchanged. Only a query's fields leave its
+  // text empty.
   private nonisolated static func imapCriterion(_ criterion: ImapSearchCriterion) -> Bool {
+    let plain = { (text: String) in
+      text.count <= 200 && text.rangeOfCharacter(from: .controlCharacters) == nil
+    }
     switch criterion {
-    case .text(let text):
-      !text.isEmpty && text.count <= 200 && text.rangeOfCharacter(from: .controlCharacters) == nil
+    case .text(let text, let fields):
+      return plain(text) && fields.count <= 50
+        && fields.allSatisfy {
+          guard case .from(let from) = $0 else { return true }
+          return !from.isEmpty && plain(from)
+        }
     case .messageId(let messageId):
-      messageId.count <= 300
+      return messageId.count <= 300
         && messageId.range(of: #"^[^\s\p{Cc}<>"\\@]+@[^\s\p{Cc}<>"\\@]+$"#, options: .regularExpression)
           != nil
     }
