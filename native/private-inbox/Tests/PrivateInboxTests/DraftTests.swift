@@ -813,6 +813,59 @@ struct DraftTests {
     #expect(!session.exists("window-places.enc"))
   }
 
+  // Saved Searches are kept like window places, in their own sealed file that the window places
+  // document does not open as.
+  @Test @MainActor func savedSearchesStayEncryptedWithTheirProductAccount() async throws {
+    let session = AssetSession()
+    defer { session.remove() }
+    let (store, cache) = (session.store, session.cache)
+    await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+      _ = try await store.openSavedSearches()
+    }
+    let owner = try await session.owner()
+    let opened = try await store.openSavedSearches()
+    #expect(opened["owner"] as? String == owner && opened["revision"] as? Int == 0)
+    #expect(opened["document"] is NSNull)
+    let document = #"{"searches":[{"id":"s","profile":"work","name":"Contracts 2026","query":"lease","view":{}}]}"#
+    await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+      _ = try await store.commitSavedSearches(
+        owner: "another-account", expectedRevision: 0, document: document)
+    }
+    let committed = try await store.commitSavedSearches(
+      owner: owner, expectedRevision: 0, document: document)
+    #expect(committed["revision"] as? Int == 1)
+    await #expect(throws: PrivateInboxError.conflict) {
+      _ = try await store.commitSavedSearches(owner: owner, expectedRevision: 0, document: "{}")
+    }
+    let file = session.directory.appendingPathComponent("saved-searches.enc")
+    #expect(try Data(contentsOf: file).range(of: Data("Contracts 2026".utf8)) == nil)
+
+    let tmp = session.directory.appendingPathComponent("tmp")
+    let relaunched = PrivateInboxStore(
+      directory: session.directory, service: session.service, attachments: tmp,
+      protectedDataAvailable: { true })
+    #expect(try relaunched.openSavedSearchDocument(owner: owner) == (1, document))
+    #expect(try relaunched.openSavedSearchDocument(owner: "another-account") == (1, nil))
+    let locked = PrivateInboxStore(
+      directory: session.directory, service: session.service, attachments: tmp,
+      protectedDataAvailable: { false })
+    #expect(throws: PrivateInboxError.locked) {
+      _ = try locked.commitSavedSearchDocument(owner: owner, expectedRevision: 1, document: "{}")
+    }
+
+    // The window places document served in its place does not open.
+    _ = try cache.commitWindowPlaceDocument(owner: owner, expectedRevision: 0, document: document)
+    try FileManager.default.removeItem(at: file)
+    try FileManager.default.copyItem(
+      at: session.directory.appendingPathComponent("window-places.enc"), to: file)
+    #expect(throws: PrivateInboxError.invalidStore) {
+      _ = try relaunched.openSavedSearchDocument(owner: owner)
+    }
+
+    _ = try await store.purge(notice: "signed-out")
+    #expect(!session.exists("saved-searches.enc"))
+  }
+
   // Send Reminders are kept like Mail Templates, in their own sealed file that neither the Drafts
   // nor the Mail Templates document opens as.
   @Test @MainActor func sendRemindersStayEncryptedWithTheirProductAccount() async throws {

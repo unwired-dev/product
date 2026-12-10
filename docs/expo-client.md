@@ -35,6 +35,9 @@ the Mac's File › New Message does, with or without a field focused and also wi
 ([#3827](https://github.com/unwired-dev/product/issues/3827)). It does nothing while the palette
 offers no New Message, such as while no mailbox can send, and, like Command-F and Command-1,
 while Settings, a sheet or the Command Palette is open.
+While the Inbox is [selecting](gmail-inbox.md), Command-A selects every listed message and Escape
+ends selecting, as **Select All** and **Done** do; the window takes neither key otherwise
+([#3861](https://github.com/unwired-dev/product/issues/3861)).
 
 Production launches offer [Apple](apple-registration.md) or [Google](google-registration.md)
 registration; the first mailbox is chosen separately: Gmail, [Microsoft mail](microsoft-mail.md) when configured for this build, or an IMAP login. Either sign-in can later be [linked](linked-sign-in.md)

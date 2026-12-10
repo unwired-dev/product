@@ -246,6 +246,20 @@ windows' lists and the unread counts leave them out, and once the query is clear
   to the query, view and mailboxes it was asked for; a slower answer for an earlier
   search is discarded rather than shown.
 
+### Saved Searches
+
+A **Saved Search** keeps a name, the query as typed and the view it searches, for one
+Mail Profile; the All Inboxes view searches every mailbox of the Profile. The shared
+host's `savedSearches` store (mail-core's `createHost`) lists a Profile's Saved Searches, adds
+one or replaces the one with its id (so renaming is a save) and removes one. It
+refuses a blank name or query, a view field it does not know and another Profile's id,
+and a stored one naming such a field lists nothing rather than All Inboxes. Saving works offline and
+without a verified Product Sign-In session. They are kept encrypted on this device
+([#3865](https://github.com/unwired-dev/product/issues/3865); see
+[Private Inbox storage](private-inbox-storage.md)) and are not synchronized yet. Save
+Search…, the sidebar's Saved Searches section and reopening one are later
+[#847](https://github.com/unwired-dev/product/issues/847) slices.
+
 ## Filtering the Inbox
 
 [#974](https://github.com/unwired-dev/product/issues/974) adds **Filter** at the
@@ -729,6 +743,13 @@ selection's controls or its toast: a window narrowed to compact width, a Draft d
 list, or Mailboxes taking the list's place at the accessibility text sizes; each also withholds
 **Select**. On iPhone and iPad, a selected message that a filter hides leaves the selection and
 does not return selected.
+With a hardware keyboard on iPhone and iPad
+([#3861](https://github.com/unwired-dev/product/issues/3861)), while selecting, Command-A selects
+every listed message, as **Select All** does, but never deselects them, and Escape or
+Command-period ends selecting, as **Done** does, following the Mac's Select All and Clear
+Selection. The window takes both keys only then, and not while the Command Palette, Settings or a
+sheet covers the Inbox, so a focused field keeps its own Command-A and a popover, sheet or the
+palette its own Escape.
 
 Opening an unread message reads it ([#2080](https://github.com/unwired-dev/product/issues/2080))
 as its Mail Profile's **Mark as Read** setting says

@@ -631,6 +631,7 @@ async function imapThread() {
   const opened = `7.${imap.deliver('INBOX', {
     subject: 'Lisbon weekend',
     received: at(1),
+    sender: 'Ana',
     address: 'ana@example.invalid',
     messageId: root,
     body: 'Shall we take the early train?',
@@ -638,6 +639,7 @@ async function imapThread() {
   const reply = `3.${imap.deliver('Sent', {
     subject: 'Re: Lisbon weekend',
     received: at(2),
+    sender: 'Mara',
     address: 'mara@example.invalid',
     inReplyTo: root,
     body: 'See you at the station.',
@@ -645,6 +647,7 @@ async function imapThread() {
   const trashed = `3.${imap.deliver('Trash', {
     subject: 'Re: Lisbon weekend',
     received: at(3),
+    sender: 'Deleted',
     address: 'deleted@example.invalid',
     inReplyTo: root,
     body: 'Never mind.',
@@ -652,6 +655,7 @@ async function imapThread() {
   const newest = `7.${imap.deliver('INBOX', {
     subject: 'Re: Lisbon weekend',
     received: at(3),
+    sender: 'Ines',
     address: 'ines@example.invalid',
     inReplyTo: root,
     body: 'I will bring snacks.',
@@ -678,11 +682,7 @@ async function imapThread() {
   return { inbox, open, opened, reply, newest, trashed, lone };
 }
 
-const senders = [
-  'ines@example.invalid',
-  'mara@example.invalid',
-  'ana@example.invalid',
-];
+const senders = ['Ines', 'Mara', 'Ana'];
 
 describe('imap thread view', () => {
   it('lists the Thread this device saved, newest first, in Sent too but not in Trash', async () => {
@@ -692,8 +692,8 @@ describe('imap thread view', () => {
     await expect(screen.findByText('3 Messages')).resolves.toBeVisible();
     expect(
       screen
-        .getAllByText(/^(?:ana|mara|ines|deleted)@example\.invalid$/u)
-        .map((address) => address.props.children),
+        .getAllByText(/^(?:Ana|Mara|Ines|Deleted)$/u)
+        .map((sender) => sender.props.children),
     ).toStrictEqual(senders);
     await layOut(senders);
     await expect(
@@ -703,6 +703,20 @@ describe('imap thread view', () => {
       screen.findByText('Shall we take the early train?'),
     ).resolves.toBeVisible();
     expect(screen.queryByText('Never mind.')).toBeNull();
+  });
+
+  it("names a read message's recipients beneath its sender in place of the address", async () => {
+    expect.hasAssertions();
+    const { open, opened } = await imapThread();
+    await open(opened);
+    await layOut(senders);
+    await expect(
+      screen.findByText('Shall we take the early train?'),
+    ).resolves.toBeVisible();
+    expect(
+      within(headerBy('Ana')).getByText(/^to alex@example\.invalid/u),
+    ).toBeVisible();
+    expect(screen.queryByText('ana@example.invalid')).toBeNull();
   });
 
   it('downloads the bodies coming into view nearest the opened message first', async () => {

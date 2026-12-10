@@ -187,7 +187,8 @@ styles) so the file stays editable.
 - **iPad onboarding:** Welcome, Sign In and the Recovery Key use the same 1.15×:
   Title 1 25/30, Body 15/18, and 41.4pt and 46pt buttons with 6.9pt corners.
 - **Reading pane:** Reading Body 15/22 for message text (larger than Mac Body for
-  long-form reading) and Reading Subject 20/25 bold for the Thread subject. These
+  long-form reading) and Reading Subject 20/25 bold for the Thread subject. The
+  iPhone reader sets message text in iOS Body 17/22, as its Thread frame does. These
   reference sizes respect the [reader's accessibility sizing](docs/gmail-inbox.md#presentation-accessibility-and-fallback).
 - **iOS:** Large Title 34/41 bold, Headline 17/22 semibold, Body 17/22,
   Subheadline 15/20 for list subjects, timestamps, previews and bubble text,
@@ -269,7 +270,12 @@ styles) so the file stays editable.
   [iOS Thread](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2764-3601)
   frames show. A message's Show and Hide Quoted Text control under its body is
   Footnote Emphasized in `accent/ink`, its text 10pt below the body, as those
-  frames draw it.
+  frames draw it. On iPhone each message is a block 8pt from the screen's
+  edges, its contents inset 16pt and 14pt from its top and bottom, above a 1pt
+  `separator`; the header sets the sender in Headline over a Footnote line of
+  its recipients, such as "to Mara, Jonas", and the body is Body 17/22, as the
+  approved [iOS Thread](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2758-445)
+  frame draws them.
   On iPhone the navigation bar's system Back returns to the list and shows the
   mailbox's unread count on a disk beside its chevron, as Mail does; the subject
   sits on a fixed row beneath the bar.
