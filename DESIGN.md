@@ -369,7 +369,10 @@ content.
   Undo 17, Redo 16, Underline 19, Strikethrough 18, Link 16, Bold and Italic 23
   ([#3614](https://github.com/unwired-dev/product/issues/3614)). The iPad
   format bar's Link fits its 18.4pt box the same way, at 14.72pt
-  ([#3793](https://github.com/unwired-dev/product/issues/3793)).
+  ([#3793](https://github.com/unwired-dev/product/issues/3793)); its frames
+  fill the box with each mark's 16pt glyph, so Bold draws at 21.8pt, Italic at
+  24pt and Underline at 22.2pt
+  ([#3799](https://github.com/unwired-dev/product/issues/3799)).
 - The iPhone and iPad composer Close question (Delete Draft / Save Draft) is a
   220pt glass panel with `radius.closeQuestion`, `spacing.m` padding and `spacing.s` gaps
   between 48pt `fill/quiet` capsules with centred Body labels;

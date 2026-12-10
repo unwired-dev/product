@@ -34,16 +34,20 @@ export function ImapMessageBody({
   id,
   subject,
   connection,
+  reader: held,
 }: {
   readonly inbox: ImapInbox;
   readonly id: string;
   readonly subject?: string | undefined;
   // The Mailbox Connection whose remote content policy applies.
   readonly connection?: string | undefined;
+  // The reader a Thread already holds this body with, so both share one presentation.
+  readonly reader?: symbol | undefined;
 }) {
   const confirm = use(LinkConfirmationContext);
   // oxlint-disable-next-line react/hook-use-state -- This immutable reader identity has no setter.
-  const [reader] = useState(() => Symbol('IMAP reader'));
+  const [own] = useState(() => Symbol('IMAP reader'));
+  const reader = held ?? own;
   const remoteImages = useRemoteImages({
     inbox,
     id,

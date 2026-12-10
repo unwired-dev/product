@@ -62,6 +62,7 @@ export {
 export {
   failedFolders,
   folderListing,
+  folderUnlisted,
   gmailMailbox,
   gmailViewRow,
   gmailViewName,

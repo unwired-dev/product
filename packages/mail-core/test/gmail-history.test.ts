@@ -156,6 +156,27 @@ const holdingHistory = (gmail: Gmail, pageToken?: string) => {
   };
 };
 
+// Holds commits that write history segments, as a fold does, once `hold` is called.
+const holdingSegmentWrites = (gmail: Gmail) => {
+  const release = Promise.withResolvers<undefined>();
+  let holding = false;
+  return {
+    hold: () => {
+      holding = true;
+    },
+    release: () => release.resolve(undefined),
+    native: {
+      ...gmail.native,
+      commitMailbox: async (...args) => {
+        if (holding && Object.keys(args[3]?.segments ?? {}).length > 0) {
+          await release.promise;
+        }
+        return gmail.native.commitMailbox(...args);
+      },
+    } satisfies Gmail['native'],
+  };
+};
+
 // Refuses reveal reads only after the fold's metadata and segments are durable.
 const refusingFoldReveals = (gmail: Gmail, code: string) => {
   let armed = false;
@@ -684,6 +705,217 @@ describe('gmail history backfill', () => {
     const reads = read.mock.calls.length;
     await inbox.load();
     expect(read).toHaveBeenCalledTimes(reads);
+  });
+
+  it('reveals all downloaded history when search asks during a pending scroll', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 500, 0);
+    const reached = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    const inbox = createInbox({
+      ...gmail.native,
+      openMailboxSegment: async (...request) => {
+        reached.resolve(undefined);
+        await release.promise;
+        return gmail.native.openMailboxSegment(...request);
+      },
+    });
+    try {
+      await inbox.load();
+      await backfilled(inbox);
+      const scroll = inbox.showOlder('INBOX');
+      await reached.promise;
+      const search = inbox.showOlder('INBOX', Infinity);
+      release.resolve(undefined);
+      await Promise.all([scroll, search]);
+
+      expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(everything);
+    } finally {
+      release.resolve(undefined);
+    }
+  });
+
+  it("keeps search's request for a short Inbox, revealing the mail that arrivals push out", async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    // 199 messages in the Inbox, one short of a full cache.
+    const everything = mailbox(gmail, 300, 101);
+    const inbox = createInbox(gmail.native);
+    await inbox.load();
+    await backfilled(inbox);
+    await inbox.showOlder('INBOX', Infinity);
+    const arrived = [
+      gmail.deliver({ subject: 'Arrived first' }),
+      gmail.deliver({ subject: 'Arrived second' }),
+    ].toReversed();
+    await inbox.load();
+
+    await vi.waitFor(
+      () => {
+        expect(ids(shown(inbox, 'INBOX'))).toStrictEqual([
+          ...arrived,
+          ...everything.slice(0, 199),
+        ]);
+      },
+      { interval: 1 },
+    );
+  });
+
+  it('answers a repeated search that has read every segment without publishing again', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 500, 0);
+    const inbox = createInbox(gmail.native);
+    await inbox.load();
+    await backfilled(inbox);
+    await inbox.showOlder('INBOX', Infinity);
+    expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(everything);
+    const published = vi.fn<() => void>();
+    const unsubscribe = inbox.subscribe(published);
+    await inbox.showOlder('INBOX', Infinity);
+    await inbox.showOlder('INBOX', Infinity);
+    unsubscribe();
+
+    expect(published).not.toHaveBeenCalled();
+  });
+
+  // Opening nine views takes longer than most tests on a busy machine.
+  it('forgets what a view revealed once the saved views leave it out', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const travel = gmail.createLabel('Travel');
+    const trips = Array.from({ length: 220 }, (_, index) => {
+      const id = gmail.deliver({ subject: `Trip ${index}` });
+      gmail.setLabel(id, travel, true);
+      return id;
+    }).toReversed();
+    const others = Array.from({ length: 8 }, (_, index) => {
+      const label = gmail.createLabel(`Other ${index}`);
+      gmail.setLabel(gmail.deliver({ subject: `Other ${index}` }), label, true);
+      return label;
+    });
+    const inbox = createInbox(gmail.native);
+    await inbox.load();
+    await backfilled(inbox);
+    await inbox.openView(travel);
+    await inbox.showOlder(travel, Infinity);
+    expect(ids(shown(inbox, travel))).toStrictEqual(trips);
+    // Eight more recently opened views leave Travel out of the saved views.
+    for (const label of others) {
+      await inbox.openView(label);
+    }
+    expect(
+      ready(inbox.getSnapshot()).views?.some(({ label }) => label === travel),
+    ).toBe(false);
+
+    await inbox.openView(travel);
+    expect(ids(shown(inbox, travel))).toStrictEqual(trips.slice(0, 200));
+  }, 30_000);
+
+  it('reveals saved arrivals no segment holds yet while their fold waits', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const folding = holdingSegmentWrites(gmail);
+    const inbox = createInbox(folding.native);
+    try {
+      await inbox.load();
+      await backfilled(inbox);
+      folding.hold();
+      const arrived = Array.from({ length: 205 }, (_, index) =>
+        gmail.deliver({ subject: `Arrived ${index}` }),
+      ).toReversed();
+      void inbox.load();
+      await vi.waitFor(
+        () => {
+          expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(
+            arrived.slice(0, 200),
+          );
+        },
+        { interval: 1 },
+      );
+      await inbox.showOlder('INBOX', Infinity);
+
+      expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(arrived);
+    } finally {
+      folding.release();
+    }
+  });
+
+  it('searches history the backfill stored after a short Inbox last synchronized', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 300, 291);
+    // Archived between the Inbox's own messages, then restored with the oldest message.
+    const between = at(everything, 3);
+    const oldest = at(everything, -1);
+    gmail.archive(between);
+    const history = holdingHistory(gmail);
+    history.hold();
+    const inbox = createInbox(history.native);
+    try {
+      await inbox.load();
+      await history.reached;
+      gmail.setLabel(between, 'INBOX', true);
+      gmail.setLabel(oldest, 'INBOX', true);
+      history.release();
+      await backfilled(inbox);
+      expect(shown(inbox, 'INBOX').map(({ id }) => id)).not.toContain(between);
+
+      await inbox.showOlder('INBOX', Infinity);
+
+      expect(ids(shown(inbox, 'INBOX'))).toStrictEqual([
+        ...everything.slice(0, 9),
+        oldest,
+      ]);
+    } finally {
+      history.release();
+    }
+  });
+
+  it('searches stored mail dated among the cached rows after a scroll read every segment', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 300, 0);
+    // Archived between the Inbox's own messages, then restored before its segment is stored.
+    const between = at(everything, 3);
+    gmail.archive(between);
+    const history = holdingHistory(gmail);
+    history.hold();
+    const inbox = createInbox(history.native);
+    try {
+      await inbox.load();
+      await history.reached;
+      gmail.setLabel(between, 'INBOX', true);
+      history.release();
+      await backfilled(inbox);
+      await scrolled(inbox, 'INBOX', everything.length - 1);
+      expect(ids(shown(inbox, 'INBOX'))).not.toContain(between);
+
+      await inbox.showOlder('INBOX', Infinity);
+
+      expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(everything);
+    } finally {
+      history.release();
+    }
+  });
+
+  it('leaves mail archived after its history was stored out of a search', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 300, 291);
+    const inbox = createInbox(gmail.native);
+    await inbox.load();
+    await backfilled(inbox);
+    gmail.archive(at(everything, 1));
+    await inbox.load();
+
+    await inbox.showOlder('INBOX', Infinity);
+
+    expect(ids(shown(inbox, 'INBOX'))).toStrictEqual([
+      at(everything, 0),
+      ...everything.slice(2, 9),
+    ]);
   });
 
   it('fulfils a pending scroll as backfill commits new pages', async () => {

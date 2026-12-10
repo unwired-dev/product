@@ -404,6 +404,13 @@ const panelMarkSizes = {
   underline: 19,
   strikethrough: 18,
 } as const;
+// The iPad format bar's frames fill each mark's 16pt glyph into the 18.4pt symbol box, so Bold
+// (13.5×14pt) draws at 21.8pt, Italic (12.25×14pt) at 24pt and Underline (13.25×16.75pt) at 22.2pt.
+const formatBarMarkSizes: Partial<Record<Mark, number>> = {
+  bold: 21.8,
+  italic: 24,
+  underline: 22.2,
+};
 const markGroups = {
   marks: markControls.slice(0, 4),
   code: markControls.slice(4),
@@ -657,6 +664,7 @@ export function FormatBar({
                 disabled={disabled}
                 icon={markIcons[mark]}
                 label={t(name)}
+                size={formatBarMarkSizes[mark]}
                 selected={active.includes(mark)}
                 onPress={() => {
                   onMark(mark);
