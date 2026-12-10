@@ -38,6 +38,7 @@ import {
   addBodyRecipient,
   addingAsset,
   addRecipients,
+  assetsOf,
   draftOf,
   entryOf,
   isEmptyDraft,
@@ -1111,12 +1112,20 @@ function EvaluationEditor({
   };
   // fallow-ignore-end code-duplication
   // Stores and admits the Draft as this editor shows it to the Outbox, then closes; a refusal
-  // keeps it open. Send Now gives a `delay` of 0, with no Undo Send Window.
-  const send = (delay?: number) =>
+  // keeps it open. Send Now gives a `delay` of 0, with no Undo Send Window. A frozen version with
+  // a file outside `answered`, the files a question was answered for, stays open to ask again.
+  const send = (delay?: number, answered?: ReadonlySet<string>) =>
     finishing(async () => {
       if (!finishEntries()) {
         setClosing(undefined);
         setRefused('entries');
+        return false;
+      }
+      if (
+        answered !== undefined &&
+        assetsOf(authored.current).some(({ id }) => !answered.has(id))
+      ) {
+        setClosing(undefined);
         return false;
       }
       forget();
@@ -1279,24 +1288,33 @@ function EvaluationEditor({
   );
   // Send and Send Now first ask to leave out the files that were not added, as the current
   // composer does. The page removes their uses in the body and Attachments, each as an edit, before
-  // Send's freeze; quoted images, which the page does not hold, are removed here.
+  // Send's freeze; quoted images, which the page does not hold, are removed here. A stopped page
+  // cannot remove them, so the files stay as they are.
   const leftOut = useLeftOutFiles(root, getDraft);
   const sendAsking = (delay?: number) =>
     leftOut(async (ids) => {
       if (!mounted.current || busy.current) {
         return;
       }
+      if (ids.length === 0) {
+        await send(delay);
+        return;
+      }
+      if (pageStopped.current) {
+        return;
+      }
+      const answered = new Set(assetsOf(authored.current).map(({ id }) => id));
       for (const id of ids) {
         removeAsset(id);
       }
       const { quoted } = authored.current;
-      if (ids.length > 0 && quoted !== undefined) {
+      if (quoted !== undefined) {
         change({
           ...authored.current,
           quoted: ids.reduce(withoutImage, quoted),
         });
       }
-      await send(delay);
+      await send(delay, answered);
     });
   // Imports running now; while one is, Send waits and names its file.
   const imports = useSyncExternalStore(store.subscribe, store.getImports);

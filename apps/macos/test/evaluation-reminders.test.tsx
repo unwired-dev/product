@@ -189,7 +189,14 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
         open: screen.queryByTestId('message-webview') !== null,
       }).toStrictEqual({ queued: [], open: true });
 
-      // Send Without Them removes both in the page, then sends the version it reports.
+      // Send Without Them removes both in the page. A file the page first reports in that
+      // version, after the answer, leaves the Draft open; the next Send sends what it reports.
+      sender.storage.addFile('file:///plan.pdf', 'plan');
+      const plan = await attach({
+        uri: 'file:///plan.pdf',
+        name: 'plan.pdf',
+        type: 'application/pdf',
+      });
       await sendMenuItem('sendNow').choose();
       await answer('Send Without Them', false);
       const removals = injectedScripts.filter((script) =>
@@ -197,26 +204,34 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
       );
       await page.report({
         document: [paragraph('Keys')],
-        attachments: [lease],
+        attachments: [lease, plan],
       });
+      await acknowledge();
+      const stayed = {
+        queued: sender.drafts.getOutbox(),
+        open: screen.queryByTestId('message-webview') !== null,
+      };
+      await sendMenuItem('sendNow').choose();
       await acknowledge();
       await waitFor(() => {
         expect(screen.queryByTestId('message-webview')).toBeNull();
       });
       const [queued] = sender.drafts.getOutbox();
       expect({
+        stayed,
         removals,
         id: queued?.id,
         state: queued?.state,
         attachments: queued?.draft.attachments?.map(({ id }) => id),
       }).toStrictEqual({
+        stayed: { queued: [], open: true },
         removals: [
           commandScript({ type: 'remove', id: tour.id }),
           commandScript({ type: 'remove', id: keys.id }),
         ],
         id: sender.id,
         state: 'queued',
-        attachments: [lease.id],
+        attachments: [lease.id, plan.id],
       });
     } finally {
       sender.outbox.dispose();
