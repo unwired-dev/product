@@ -587,8 +587,10 @@ function SettingsPage({
       addMailbox.close();
     }
   }
+  const [editing, setEditing] = useState<SettingsDestination>();
   const navigate = (next: typeof destination) => {
     setRepair(undefined);
+    setEditing(undefined);
     trustedDevice.forget();
     addMailbox.close();
     setDestination(next);
@@ -603,7 +605,6 @@ function SettingsPage({
       },
     },
   );
-  const [editing, setEditing] = useState<SettingsDestination>();
   const { copy, actions, identity } = screen;
   if (snapshot.kind === 'signed-out' || identity === undefined) {
     return null;

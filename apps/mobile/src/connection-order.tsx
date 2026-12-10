@@ -6,6 +6,7 @@ import type {
 import { Button, Host, List, Section, Text, VStack } from '@expo/ui/swift-ui';
 import {
   buttonStyle,
+  disabled,
   environment,
   font,
   foregroundStyle,
@@ -77,12 +78,15 @@ export function ConnectionOrderSettings({
     useState<Readonly<{ profile: string; order: readonly string[] }>>();
   // The change whose save failed, which Try Again makes again.
   const [failed, setFailed] = useState<() => Promise<void>>();
+  // A change still saving, which holds further changes so each starts from a stored order.
+  const [saving, setSaving] = useState(false);
   // Makes `change` for each of `profiles`; a refusal keeps the order and offers the change again.
   const save = async (
     profiles: readonly string[],
     change: (profile: string) => Promise<void>,
   ) => {
     setFailed(undefined);
+    setSaving(true);
     const refused: string[] = [];
     for (const profile of profiles) {
       await change(profile);
@@ -91,6 +95,7 @@ export function ConnectionOrderSettings({
       }
     }
     setDropped(undefined);
+    setSaving(false);
     if (refused.length > 0) {
       setFailed(() => () => save(refused, change));
     }
@@ -140,17 +145,18 @@ export function ConnectionOrderSettings({
                 <List.ForEach
                   data={order}
                   keyExtractor={({ id }) => id}
-                  // Rows move only in edit mode, as the footer says.
-                  {...(editing && {
-                    onMove: (sources: number[], destination: number) => {
-                      const from = order.map(({ id }) => id);
-                      const next = moved(from, sources, destination);
-                      setDropped({ profile, order: next });
-                      void save([profile], (owner) =>
-                        store.arrangeMailboxes(owner, next, from),
-                      );
-                    },
-                  })}>
+                  // Rows move only in edit mode, as the footer says, and not while a change saves.
+                  {...(editing &&
+                    !saving && {
+                      onMove: (sources: number[], destination: number) => {
+                        const from = order.map(({ id }) => id);
+                        const next = moved(from, sources, destination);
+                        setDropped({ profile, order: next });
+                        void save([profile], (owner) =>
+                          store.arrangeMailboxes(owner, next, from),
+                        );
+                      },
+                    })}>
                   {({ item: { provider, address } }) => (
                     <VStack
                       alignment="leading"
@@ -184,6 +190,7 @@ export function ConnectionOrderSettings({
               <Button
                 modifiers={[
                   buttonStyle('plain'),
+                  disabled(saving),
                   listRowBackground(colors.fillQuiet),
                 ]}
                 onPress={() => {
