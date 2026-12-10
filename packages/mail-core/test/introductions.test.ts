@@ -143,7 +143,8 @@ describe('thank and Reply', () => {
       // No introduction word, or no one named to introduce.
       ['Can we meet Lena on Thursday?'],
       ['Tomorrow, meet Lena at the station'],
-      [intro, { cc: 'Lena-Marie Weber <weber@example.invalid>' }],
+      ['👋, meet Lena'],
+      [intro, { cc: 'Lena‑Marie Weber <weber@example.invalid>' }],
       ['Introduction'],
       ['Introducing the Q3 roadmap'],
       ['Fwd: Intro: Mara, meet Lena'],
@@ -166,6 +167,7 @@ describe('thank and Reply', () => {
     expect(cases.map(offered)).toStrictEqual([
       true,
       true,
+      false,
       false,
       false,
       false,

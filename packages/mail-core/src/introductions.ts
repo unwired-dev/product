@@ -22,6 +22,7 @@ const wordsOf = (text: string) =>
     .normalize('NFD')
     .replaceAll(/\p{M}/gu, '')
     .toLowerCase()
+    .replaceAll(/\p{Pd}/gu, '-')
     .split(/[^\p{L}\p{N}'’-]+/u)
     .map((word) => word.replaceAll(/^['’-]+|['’-]+$/gu, ''))
     .filter((word) => word !== '');
@@ -53,7 +54,7 @@ const introductionWords = (subject: string) => {
     words: new Set(wordsOf(unprefixed)),
     addressee: /\b(?:intro|introductions?|introducing)\b/iu.test(unprefixed)
       ? undefined
-      : wordsOf(meet?.groups?.addressee ?? '')[0],
+      : (wordsOf(meet?.groups?.addressee ?? '')[0] ?? ''),
   };
 };
 
@@ -221,8 +222,8 @@ const sameMoves = (
 // it adds, and `apply`, the edit that makes them on the Draft as it is by then. The introducer moves
 // to Bcc and the introduced person to To, each once, and every other recipient keeps its field and
 // place; the line becomes the body's first paragraph. None when the Draft no longer holds both
-// people, as after the person removed one; `apply` gives none when the moves reviewed are no longer
-// the ones it would make, so they are reviewed again.
+// people, as after the person removed one; `apply` gives none when the moves or line reviewed are no
+// longer the ones it would make, so they are reviewed again.
 export const thankAndReply = (
   t: Translate,
   draft: Draft,
@@ -236,7 +237,9 @@ export const thankAndReply = (
         line: planned.line,
         apply: (current: Draft): Draft | undefined => {
           const again = plan(t, current, people);
-          return again !== undefined && sameMoves(again.moves, planned.moves)
+          return again !== undefined &&
+            again.line === planned.line &&
+            sameMoves(again.moves, planned.moves)
             ? again.draft
             : undefined;
         },

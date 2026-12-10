@@ -1097,7 +1097,7 @@ editor's content is preserved and response preparation stops.
   (moving you to Bcc)." without a display name. There is no plan once the Draft
   no longer holds both people. The plan's `apply` makes the change on the Draft
   as it is when the person applies it, keeping anything typed during the
-  review, and gives nothing when the moves reviewed would differ by then. The menus, the review and Undo on each platform
+  review, and gives nothing when the moves or line reviewed would differ by then. The menus, the review and Undo on each platform
   come in later slices.
 
 `startResponse` in `@private-email/mail-core/responses` performs these steps for
