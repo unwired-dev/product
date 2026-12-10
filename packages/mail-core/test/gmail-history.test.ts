@@ -7,7 +7,10 @@ import {
   gmailAction,
   gmailArchive,
 } from '@private-email/mail-core/gmail-actions';
-import { createInboxStore } from '@private-email/mail-core/inbox-store';
+import {
+  createInboxStore,
+  listedUnread,
+} from '@private-email/mail-core/inbox-store';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import * as Schema from 'effect/Schema';
 
@@ -940,9 +943,12 @@ describe('gmail history backfill', () => {
       ...everything.slice(0, 300),
       oldest,
     ]);
+    const unread = listedUnread(ready(inbox.getSnapshot()));
 
     end();
     expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(everything.slice(0, 300));
+    // Unread counts, in the sidebar and the badge, left out what only search listed.
+    expect(listedUnread(ready(inbox.getSnapshot()))).toBe(unread);
   });
 
   it('searches the segments a pass after an expired history ID saved before it completes', async () => {

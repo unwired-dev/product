@@ -33,6 +33,7 @@ import {
 } from './gmail-actions.ts';
 import { imapHoldsAll, imapOwnFolder, imapRoleFolder } from './imap-actions.ts';
 import { imapFolderFailed, imapFolderName, inboxFolder } from './imap-inbox.ts';
+import { listedUnread } from './inbox-store.ts';
 import { outlookCategoryNames } from './microsoft-graph.ts';
 
 // The mailboxes owned by exactly `profile`, in the order the connections were added.
@@ -269,9 +270,7 @@ const viewUnread = (
   !('labels' in state) ||
   systemViews.some((system) => system === name)
     ? 0
-    : (state.views
-        ?.find(({ label }) => label === name)
-        ?.messages.filter((message) => message.unread).length ?? 0);
+    : listedUnread(state.views?.find(({ label }) => label === name) ?? {});
 
 // The sidebar projects already-decoded stores; hosts retain rendering and navigation callbacks.
 export function mailboxSidebar<
@@ -303,10 +302,7 @@ export function mailboxSidebar<
       : undefined;
   const sections = mailboxes.map((mailbox) => {
     const { state } = mailbox;
-    const unread =
-      'messages' in state
-        ? state.messages.filter((message) => message.unread).length
-        : 0;
+    const unread = 'messages' in state ? listedUnread(state) : 0;
     return {
       mailbox,
       unread,

@@ -288,6 +288,17 @@ export type GmailView = Readonly<{
   searchOnly?: readonly string[];
 }>;
 
+// Unread messages a list counts, without those listed only for a search under way (#3791).
+export const listedUnread = (
+  list: Readonly<{
+    messages?: readonly Readonly<{ id: string; unread: boolean }>[];
+    searchOnly?: readonly string[];
+  }>,
+) =>
+  list.messages?.filter(
+    ({ id, unread }) => unread && list.searchOnly?.includes(id) !== true,
+  ).length ?? 0;
+
 // Historical Metadata Backfill progress: All Mail messages stored on this device, and Gmail's
 // count when it reported one. A failed read pauses an unfinished backfill until the next
 // synchronization.

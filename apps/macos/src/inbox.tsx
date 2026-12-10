@@ -1176,7 +1176,8 @@ export function Inbox({
     }
   });
   // The list leaves out rows a mailbox lists only for a search, here or in another window.
-  const ordinary = withoutSearchOnly(listed, folderOf);
+  const ordinary =
+    view.pins === true ? listed : withoutSearchOnly(listed, folderOf);
   const messages = results ?? ordinary;
   const now = useNow();
   const dated = useMemo(

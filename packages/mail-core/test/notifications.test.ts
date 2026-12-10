@@ -411,13 +411,19 @@ describe('the App Icon Badge across Product Accounts', () => {
       let snapshot = connected([], 'a');
       let connections: ReadonlyArray<{
         profile: string;
-        state: { kind: string; messages?: Array<{ unread: boolean }> };
+        state: {
+          kind: string;
+          messages?: Array<{ id: string; unread: boolean }>;
+        };
       }> = [
         {
           profile: defaultProfile,
           state: {
             kind: 'ready',
-            messages: [{ unread: true }, { unread: true }],
+            messages: [
+              { id: '1', unread: true },
+              { id: '2', unread: true },
+            ],
           },
         },
       ];
@@ -510,11 +516,14 @@ describe('the App Icon Badge across Product Accounts', () => {
     let snapshot = connected([], 'a');
     let connections: ReadonlyArray<{
       profile: string;
-      state: { kind: string; messages?: Array<{ unread: boolean }> };
+      state: {
+        kind: string;
+        messages?: Array<{ id: string; unread: boolean }>;
+      };
     }> = [
       {
         profile: defaultProfile,
-        state: { kind: 'ready', messages: [{ unread: true }] },
+        state: { kind: 'ready', messages: [{ id: '1', unread: true }] },
       },
     ];
     const listeners = new Set<() => void>();
@@ -665,13 +674,19 @@ describe('a queued App Icon Badge count', () => {
     expect.hasAssertions();
     type Connection = {
       profile: string;
-      state: { kind: string; messages?: Array<{ unread: boolean }> };
+      state: {
+        kind: string;
+        messages?: Array<{ id: string; unread: boolean }>;
+      };
     };
     const ready = (unread: number): Connection => ({
       profile: defaultProfile,
       state: {
         kind: 'ready',
-        messages: Array.from({ length: unread }, () => ({ unread: true })),
+        messages: Array.from({ length: unread }, (_, at) => ({
+          id: String(at),
+          unread: true,
+        })),
       },
     });
     let connections: readonly Connection[] = [ready(2)];

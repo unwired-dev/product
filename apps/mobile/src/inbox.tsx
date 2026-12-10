@@ -1190,7 +1190,8 @@ export function Inbox({
   );
   const now = useNow();
   // The list leaves out rows a mailbox lists only for a search, here or in another window.
-  const ordinary = withoutSearchOnly(listed, listedFolder);
+  const ordinary =
+    view.pins === true ? listed : withoutSearchOnly(listed, listedFolder);
   const filtering = useInboxFilter({
     scope,
     mailboxes: searchedMailboxes,
