@@ -1715,6 +1715,58 @@ describe('connected Gmail Inbox', () => {
     ).resolves.toBeOnTheScreen();
   });
 
+  it('selects every message with a hardware keyboard’s Command-A and ends selecting with its Escape, only while selecting and uncovered', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({ subject: 'Lunch on Friday' });
+    gmail.deliver({ subject: 'Tickets for Lisbon' });
+    gmail.deliver({ subject: 'Saturday, by the river?', unread: false });
+    await renderConnected(gmail.native, 'gmail', { toolbar: true });
+    await screen.findByRole('button', { name: /Lunch on Friday/u });
+    const chrome = screen.container
+      .queryAll(({ type }) => type === 'UnwiredNavigationChrome')
+      .find(({ props }) => props.backLabel !== undefined);
+    ok(chrome);
+    const keys = () =>
+      screen.getByTestId('inbox-keys', { includeHiddenElements: true });
+    const key = async (name: 'selectAll' | 'done') => {
+      await act(async () => {
+        await keys().props.onSelectionKey({ nativeEvent: { key: name } });
+      });
+    };
+    // Outside selecting the window leaves both keys to a field, popover or sheet.
+    expect(keys().props).toMatchObject({ selectionKeys: false });
+    await act(async () => {
+      await fireEvent(chrome, 'menuSelect', { nativeEvent: { id: 'select' } });
+    });
+    expect(keys().props).toMatchObject({ selectionKeys: true });
+    await fireEvent.press(
+      screen.getByRole('button', { name: /Tickets for Lisbon/u }),
+    );
+    expect(screen.getByText('1 Selected')).toBeVisible();
+    // Command-A selects every message, and again never deselects them, unlike Deselect All.
+    await key('selectAll');
+    expect(screen.getByText('3 Selected')).toBeVisible();
+    expect(chrome.props.selectAllLabel).toBe('Deselect All');
+    await key('selectAll');
+    expect(screen.getByText('3 Selected')).toBeVisible();
+    // The open Command Palette keeps both keys.
+    await openPalette(screen.getByRole('header', { name: '3 Selected' }));
+    expect(screen.getByTestId('command-palette')).toBeVisible();
+    expect(keys().props).toMatchObject({ selectionKeys: false });
+    await act(async () => {
+      await fireEvent.press(
+        openedPalette().getByRole('button', { name: 'Close commands' }),
+      );
+    });
+    expect(screen.queryByTestId('command-palette')).toBeNull();
+    // Escape ends selecting, as Done does.
+    await key('done');
+    expect(chrome.props.doneLabel).toBeUndefined();
+    expect(screen.queryByText('3 Selected')).toBeNull();
+    expect(keys().props).toMatchObject({ selectionKeys: false });
+  });
+
   it('opens the next and previous message beside iPad’s reader with a hardware keyboard’s J and K', async () => {
     expect.hasAssertions();
     const platform = jest.replaceProperty(

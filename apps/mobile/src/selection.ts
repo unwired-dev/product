@@ -429,6 +429,16 @@ export function useInboxSelection<Item extends Listed>({
       },
     }),
     selecting: selection.selecting,
+    // While selecting, a hardware keyboard's Command-A selects every message, never deselecting,
+    // and Escape ends selecting, as Done does (#3861).
+    keys: selection.selecting
+      ? {
+          selectAll: () => {
+            selection.selectAll(true);
+          },
+          done: selection.end,
+        }
+      : undefined,
     // A row's selection circle while selecting: whether it is selected.
     checked: (item: Item) =>
       selection.selecting ? selection.chosen.has(keyOf(item)) : undefined,

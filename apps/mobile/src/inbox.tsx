@@ -1716,7 +1716,8 @@ export function Inbox({
             onView={onView}
             covered={covered}
             chrome={selection.chrome}
-            select={selection.select}>
+            select={selection.select}
+            selectionKeys={selection.keys}>
             <SearchHeading search={searchState}>
               <HeadingTitle
                 bar={bar}

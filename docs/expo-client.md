@@ -30,6 +30,9 @@ through the same checks as closing it, as on the Mac
 without a field focused. Command-F does nothing until the Inbox can search, and neither key acts
 while Settings, a sheet such as iPhone's New Message, or the Command Palette is open, as the
 Mac's New Message windows take neither.
+While the Inbox is [selecting](gmail-inbox.md), Command-A selects every listed message and Escape
+ends selecting, as **Select All** and **Done** do; the window takes neither key otherwise
+([#3861](https://github.com/unwired-dev/product/issues/3861)).
 
 Production launches offer [Apple](apple-registration.md) or [Google](google-registration.md)
 registration; the first mailbox is chosen separately: Gmail, [Microsoft mail](microsoft-mail.md) when configured for this build, or an IMAP login. Either sign-in can later be [linked](linked-sign-in.md)

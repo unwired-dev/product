@@ -22,6 +22,7 @@ import { allInboxes, favoriteView } from '@private-email/mail-core/mailboxes';
 import { use } from 'react';
 import { Text, useWindowDimensions, View } from 'react-native';
 
+import type { SelectionKey } from './design.tsx';
 import type { MailboxView } from './sidebar.tsx';
 
 import {
@@ -122,6 +123,9 @@ type SelectControl = Readonly<{
   done?: boolean;
 }>;
 
+// What Command-A and Escape run while selecting.
+type SelectionKeys = Readonly<Record<SelectionKey, () => void>>;
+
 // The system's glass capsule, as the iPad Bulk Selection frames draw Select, Done and Select All;
 // nothing without a control.
 function SelectButton({
@@ -189,15 +193,18 @@ export function SearchScope({
 // A hardware keyboard's Command-F runs Search Mail and Command-1 shows All Inboxes, as on the Mac
 // (#3437), outside the Command Palette, Settings and a compact window's New Message sheet. The
 // receiver stays mounted under them: one mounted while iPhone's reader covers the Inbox would be
-// out of the window, which takes no keys.
+// out of the window, which takes no keys. While selecting, Command-A runs Select All without
+// deselecting and Escape runs Done, as on the Mac (#3527, #3576), outside the same covers.
 function InboxKeys({
   search,
   show,
   composing,
+  selection,
 }: Readonly<{
   search: (() => Promise<void>) | undefined;
   show: (view: MailboxView) => Promise<void>;
   composing: boolean;
+  selection: SelectionKeys | undefined;
 }>) {
   const palette = useCommandPalette();
   const settingsCovered = use(SettingsCoveredContext);
@@ -213,6 +220,13 @@ function InboxKeys({
         }
         void (key === 'search' ? search?.() : show(favoriteView(allInboxes)));
       }}
+      onSelectionKey={
+        selection === undefined || covered
+          ? undefined
+          : (key) => {
+              selection[key]();
+            }
+      }
     />
   );
 }
@@ -233,6 +247,7 @@ export function InboxHeading({
   covered,
   chrome,
   select,
+  selectionKeys,
 }: {
   // The title, or search's scope while searching.
   readonly children: ReactNode;
@@ -261,6 +276,8 @@ export function InboxHeading({
     | undefined;
   // iPad's Select, or Done while selecting, beside the command input.
   readonly select?: SelectControl | undefined;
+  // While selecting, what Command-A and Escape run.
+  readonly selectionKeys?: SelectionKeys | undefined;
 }) {
   const { t } = useLocalization();
   const sidebar = use(SidebarToggleContext);
@@ -301,6 +318,7 @@ export function InboxHeading({
         search={search}
         show={show}
         composing={detail === 'composer'}
+        selection={selectionKeys}
       />
       <RegisterCommands
         offer={() =>
