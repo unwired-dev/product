@@ -67,7 +67,7 @@ type Searched = Readonly<{
 }>;
 
 // A `YYYY-MM-DD` or `YYYY/MM/DD` date as days since the epoch, or undefined for any other value.
-const fieldDay = (value: string) => {
+export const fieldDay = (value: string) => {
   const { year, month, day } =
     /^(?<year>\d{4})(?<separator>[-/])(?<month>\d{1,2})\k<separator>(?<day>\d{1,2})$/u.exec(
       value,

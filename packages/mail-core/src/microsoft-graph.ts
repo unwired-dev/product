@@ -9,6 +9,7 @@ import * as SchemaTransformation from 'effect/SchemaTransformation';
 import type { GmailAction } from './gmail-actions.ts';
 import type { GmailPart } from './message-body.ts';
 
+import { fieldDay } from './mailbox-matching.ts';
 import { GraphId } from './mailbox-message.ts';
 import { mailingListOf, messageCalendar } from './message-body.ts';
 
@@ -90,10 +91,47 @@ export const graphFolders = `${graphRoot}/me/mailFolders?${folderFields}`;
 export const graphChildFolders = (id: string) =>
   `${graphRoot}/me/mailFolders/${id}/childFolders?${folderFields}`;
 
+// The saved search's `has:attachment`, `after:` and `before:` fields as the KQL property
+// restrictions Graph searches by; `from:` is KQL's own, and anything else stays as typed.
+const kqlTerm = (word: string) => {
+  const { field = '', value = '' } =
+    /^(?<field>has|after|before):(?<value>.+)$/iu.exec(word)?.groups ?? {};
+  const day = fieldDay(value);
+  if (field.toLowerCase() === 'has') {
+    return value.toLowerCase() === 'attachment' ? 'hasAttachments:true' : word;
+  }
+  if (day === undefined) {
+    return word;
+  }
+  const date = new Date(day * 86_400_000).toISOString().slice(0, 10);
+  return field.toLowerCase() === 'after'
+    ? `received>=${date}`
+    : `received<${date}`;
+};
+
+// KQL joins restrictions on one property that only whitespace separates with OR, so the received
+// days are grouped with AND.
+const kqlQuery = (query: string) => {
+  // A quoted phrase is KQL's own literal, whose words no field may rewrite.
+  if (query.includes('"')) {
+    return query;
+  }
+  const words = query.split(/\s+/u).filter(Boolean);
+  const terms = words.map(kqlTerm);
+  // Only the days `after:` and `before:` name move; KQL typed as such stays in place.
+  const day = (term: string, index: number) =>
+    term !== words[index] && term.startsWith('received');
+  const days = terms.filter(day);
+  return [
+    ...terms.filter((term, index) => !day(term, index)),
+    ...(days.length > 1 ? [`(${days.join(' AND ')})`] : days),
+  ].join(' ');
+};
+
 // Graph's own search of every folder, so of Sent Items too, ordered by sent time; a quote inside
 // the query is escaped.
 export const graphSearch = (query: string, limit: number) =>
-  `${graphRoot}/me/messages?$search=${encodeURIComponent(`"${query.replaceAll(/["\\]/gu, String.raw`\$&`)}"`)}&$select=${addressed},parentFolderId&$top=${limit}`;
+  `${graphRoot}/me/messages?$search=${encodeURIComponent(`"${kqlQuery(query).replaceAll(/["\\]/gu, String.raw`\$&`)}"`)}&$select=${addressed},parentFolderId&$top=${limit}`;
 
 // A Thread's messages in every folder, by its conversation ID, with what search results carry; a
 // quote inside the identifier is doubled, as OData requires.
