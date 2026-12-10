@@ -75,6 +75,9 @@ for the rest of the launch; `registration-apple` connects it before adding Gmail
 and holds the journey's Work report send for a minute, so the message is still in
 Work's Outbox when the Primary Profile is checked
 ([#1912](https://github.com/unwired-dev/product/issues/1912)).
+In `registration-performance` the synthetic Convex refuses the second Color save of a
+connection's display record once, for the Mac connection colors journey
+([#3802](https://github.com/unwired-dev/product/issues/3802)).
 Its synthetic [Private Sync](private-product-sync.md#deterministic-evidence)
 backend keeps the run's encrypted records in the same Keychain service, so new
 accounts present a Recovery Key and relaunches keep their keys. Like Convex, it
