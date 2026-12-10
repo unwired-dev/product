@@ -435,9 +435,10 @@ export function useSavedResults(
   query: string,
 ) {
   const { bodies } = useMailboxList();
+  const { timeZone } = useLocalization().settings;
   const matched = useMemo(
-    () => (query === '' ? undefined : searchMessages(entries, query)),
-    [entries, query],
+    () => (query === '' ? undefined : searchMessages(entries, query, timeZone)),
+    [entries, query, timeZone],
   );
   const [answer, setAnswer] = useState<
     Readonly<{
@@ -455,7 +456,10 @@ export function useSavedResults(
     const lookup = async () => {
       asked += 1;
       const question = asked;
-      const results = await savedBodyMatches(entries, matched, query);
+      const results = await savedBodyMatches(entries, matched, {
+        query,
+        timeZone,
+      });
       if (current && question === asked) {
         setAnswer({ matched, results });
       }
@@ -469,7 +473,7 @@ export function useSavedResults(
       current = false;
       unsubscribe?.();
     };
-  }, [entries, matched, query, bodies]);
+  }, [entries, matched, query, timeZone, bodies]);
   const answered = answer !== undefined && answer.matched === matched;
   return {
     results: answered ? answer.results : matched,

@@ -1,4 +1,4 @@
-import { messageDay } from '@private-email/localization';
+import { messageCalendarDay, messageDay } from '@private-email/localization';
 import * as Arr from 'effect/Array';
 import * as Order from 'effect/Order';
 
@@ -51,10 +51,81 @@ export function filterMessages<
   );
 }
 
-export const queryWords = (query: string) =>
+const queryWords = (query: string) =>
   folded(query)
     .split(/\s+/u)
     .filter((word) => word.length > 0);
+
+// What a saved search reads of a listed message.
+type Searched = Readonly<{
+  sender: string;
+  address: string;
+  subject: string;
+  receivedAt: string;
+  attachment?: true | undefined;
+}>;
+
+// A `YYYY-MM-DD` or `YYYY/MM/DD` date as days since the epoch, or undefined for any other value.
+const fieldDay = (value: string) => {
+  const { year, month, day } =
+    /^(?<year>\d{4})(?<separator>[-/])(?<month>\d{1,2})\k<separator>(?<day>\d{1,2})$/u.exec(
+      value,
+    )?.groups ?? {};
+  const date = new Date(0);
+  date.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
+  return date.getUTCMonth() === Number(month) - 1 &&
+    date.getUTCDate() === Number(day)
+    ? date.getTime() / 86_400_000
+    : undefined;
+};
+
+/**
+ * Read a saved search's query: the fields that narrow it by metadata, as Gmail
+ * reads them, and the words that must each appear in the sender, address,
+ * subject or saved body. An unknown field or unreadable value stays a word, so
+ * it never widens the results.
+ *
+ * @example
+ *   searchQuery('from:anna after:2026-10-01 invoice', 'Europe/Prague').words; // ['INVOICE']
+ *
+ * @param {string} query - The search query.
+ * @param {string} timeZone - The device's IANA time zone, whose calendar days
+ *   `after:` and `before:` name.
+ * @returns {{ words: string[]; selects: (message) => boolean }} The folded
+ *   words, and whether a message meets every field.
+ */
+export function searchQuery(query: string, timeZone: string) {
+  const words: string[] = [];
+  const fields: Array<(message: Searched) => boolean> = [];
+  for (const word of queryWords(query)) {
+    const { field, value = '' } =
+      /^(?<field>[A-Z]+):(?<value>.+)$/u.exec(word)?.groups ?? {};
+    const day = fieldDay(value);
+    if (field === 'FROM') {
+      fields.push(
+        ({ sender, address }) =>
+          folded(sender).includes(value) || folded(address).includes(value),
+      );
+    } else if (field === 'HAS' && value === 'ATTACHMENT') {
+      fields.push(({ attachment }) => attachment === true);
+    } else if (field === 'AFTER' && day !== undefined) {
+      // Gmail's after: includes the day it names, and before: leaves it out.
+      fields.push(
+        ({ receivedAt }) => messageCalendarDay(receivedAt, timeZone) >= day,
+      );
+    } else if (field === 'BEFORE' && day !== undefined) {
+      fields.push(
+        ({ receivedAt }) => messageCalendarDay(receivedAt, timeZone) < day,
+      );
+    } else {
+      words.push(word);
+    }
+  }
+  return {
+    words,
+    selects: (message: Searched) => fields.every((field) => field(message)),
+  };
+}
 
 // `text` folded one code point at a time, with the span of `text` each folded letter came from.
 const foldedLetters = (text: string) => {
