@@ -4018,9 +4018,8 @@ final class InboxTests: XCTestCase {
     // reader offers no Reply sheet and keeps More, which opens the system menu (#2158).
     if phone {
       row("Conference recording").tap()
-      XCTAssertTrue(
-        text("This message is too large to open on this device.", in: app)
-          .waitForExistence(timeout: 15))
+      let tooLarge = text("This message is too large to open on this device.", in: app)
+      XCTAssertTrue(tooLarge.waitForExistence(timeout: 15))
       XCTAssertFalse(app.buttons["Reply"].exists)
       let more = app.buttons["More"]
       XCTAssertTrue(more.exists)
@@ -4057,7 +4056,8 @@ final class InboxTests: XCTestCase {
       read.tap()
       XCTAssertTrue(read.waitForNonExistence(timeout: 5))
       app.navigationBars.buttons["BackButton"].tap()
-      XCTAssertTrue(more.waitForNonExistence(timeout: 10))
+      // The Inbox has its own More since #3533, so the reader's notice shows that it closed.
+      XCTAssertTrue(tooLarge.waitForNonExistence(timeout: 10))
     }
 
     openEmailAccounts()
