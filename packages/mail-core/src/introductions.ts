@@ -42,10 +42,12 @@ const nameOf = ({ name, address }: Recipient) =>
 // introduction's.
 const introductionWords = (subject: string) => {
   const unprefixed = subject.replace(/^(?:\s*re\s*:)+/iu, '');
-  const meet = /(?<addressee>[^\s,]+)\s*,\s*meet\b/iu.exec(unprefixed);
+  // Positional capture: Hermes leaves `groups` unset on some named-group results.
+  const [, addressee] =
+    /(?<addressee>[^\s,]+)\s*,\s*meet\b/iu.exec(unprefixed) ?? [];
   if (
     /^\s*fwd?\s*:/iu.test(unprefixed) ||
-    (meet === null &&
+    (addressee === undefined &&
       !/\b(?:intro|introductions?|introducing)\b/iu.test(unprefixed))
   ) {
     return undefined;
@@ -54,7 +56,7 @@ const introductionWords = (subject: string) => {
     words: new Set(wordsOf(unprefixed)),
     addressee: /\b(?:intro|introductions?|introducing)\b/iu.test(unprefixed)
       ? undefined
-      : (wordsOf(meet?.groups?.addressee ?? '')[0] ?? ''),
+      : (wordsOf(addressee ?? '')[0] ?? ''),
   };
 };
 
@@ -98,12 +100,12 @@ export const introductionOf = (
   const others = recipients.filter(
     (recipient) => !isOwn(recipient) && !same(recipient, sender),
   );
-  if (!recipients.some(isOwn) || !Arr.isReadonlyArrayNonEmpty(others)) {
-    return undefined;
-  }
+  const addressed = (recipient: Recipient) =>
+    subject.addressee === undefined || nameOf(recipient) === subject.addressee;
   if (
-    subject.addressee !== undefined &&
-    !recipients.some((recipient) => nameOf(recipient) === subject.addressee)
+    !recipients.some(isOwn) ||
+    !recipients.some(addressed) ||
+    !Arr.isReadonlyArrayNonEmpty(others)
   ) {
     return undefined;
   }
