@@ -81,12 +81,14 @@ import {
   SettingsRow,
   settingsColumns,
 } from './settings.tsx';
-import { textStyles, usePalette } from './theme.ts';
+import { textStyles, useLargeText, usePalette } from './theme.ts';
 
 // iPad scales the Mac editor by 1.15, as its Settings do.
 const scaled = (value: number) =>
   settingsColumns ? value * ipadListScale : value;
 const fieldText = settingsColumns ? typography.ipadList.body : textStyles.body;
+
+const actionSlop = (44 - 28 * ipadListScale) / 2;
 
 const styles = StyleSheet.create({
   editor: { gap: scaled(10), padding: scaled(14) },
@@ -102,12 +104,13 @@ const styles = StyleSheet.create({
     borderRadius: radius.control * ipadListScale,
     borderCurve: 'continuous',
   },
-  // On iPad the input fills the bordered box, so its hit area is the box's height.
+  // On iPad the input reaches 5pt past its 34pt box, so its hit area is 44pt tall.
   subjectInput: {
     ...fieldText,
     flex: 1,
     padding: 0,
-    paddingVertical: settingsColumns ? 6 * ipadListScale : 0,
+    paddingVertical: settingsColumns ? 6 * ipadListScale + 5 : 0,
+    marginVertical: settingsColumns ? -5 : 0,
   },
   body: {
     ...fieldText,
@@ -129,8 +132,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.s * ipadListScale,
   },
+  // A push button's 44pt hit area around its drawn bounds.
+  target: { paddingVertical: actionSlop, marginVertical: -actionSlop },
   // The Mac push button at 1.15, as Settings' own push buttons draw it.
   pushButton: {
+    maxWidth: '100%',
     minHeight: 28 * ipadListScale,
     justifyContent: 'center',
     paddingHorizontal: spacing.m * ipadListScale,
@@ -183,15 +189,17 @@ function Action({
 }) {
   const colors = usePalette();
   const look: ReactElement = settingsColumns ? (
-    <View
-      style={[
-        styles.pushButton,
-        { backgroundColor: colors.fillQuiet },
-        disabled && styles.disabled,
-      ]}>
-      <Text style={[styles.pushLabel, { color: colors.textPrimary }]}>
-        {label}
-      </Text>
+    <View style={styles.target}>
+      <View
+        style={[
+          styles.pushButton,
+          { backgroundColor: colors.fillQuiet },
+          disabled && styles.disabled,
+        ]}>
+        <Text style={[styles.pushLabel, { color: colors.textPrimary }]}>
+          {label}
+        </Text>
+      </View>
     </View>
   ) : (
     <SettingsRow
@@ -286,6 +294,8 @@ function TemplateEditor({
   readonly signedIn: () => boolean;
 }) {
   const colors = usePalette();
+  // At large text sizes the iPad push buttons take the row's width and wrap their titles.
+  const large = useLargeText();
   const { t } = useLocalization();
   const store = useMailTemplates();
   const linkEditor = useLinkEditor();
@@ -381,7 +391,7 @@ function TemplateEditor({
     }
     return saved;
   };
-  // fallow-ignore-next-line complexity -- The template settings suite covers each save and refusal.
+  // fallow-ignore-next-line complexity -- The template settings suite covers a save and a refused save; the removed-Profile branch is the Mac pane's.
   const write = async () => {
     if (profileRemoved) {
       notSaved(t, t('templates.profileRemoved'));
@@ -664,7 +674,7 @@ function TemplateEditor({
           </Text>
           {subjectField}
           {bodyField}
-          <InlinePushButtons value>
+          <InlinePushButtons value={!large}>
             <View style={styles.actions}>
               {button(t('templates.new'), async () => {
                 onNew();
@@ -981,10 +991,14 @@ export function TemplateSettings({
           void open(template);
         }}>
         <SettingsRow title={template.name}>
+          {/* iPhone draws the Settings list's disclosure; iPad the Mac pane's, at 1.15. */}
           <SFSymbol
             name="chevron.right"
-            size={settingsColumns ? 12 * ipadListScale : 14}
-            color={colors.textSecondary}
+            semibold={!settingsColumns}
+            size={settingsColumns ? 12 * ipadListScale : 17}
+            color={
+              settingsColumns ? colors.textSecondary : colors.labelTertiary
+            }
           />
         </SettingsRow>
       </SettingsActionRow>

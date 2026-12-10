@@ -4796,15 +4796,15 @@ final class InboxTests: XCTestCase {
     where [.staticText, .button].contains(issue.element?.elementType)
       && label.hasSuffix("example.invalid"):
       return "email address"
-    // React Native's multiline text input, such as the signature field and the composer's body,
-    // fails the audit once it holds text, plain or formatted: on a size change its UITextView
-    // takes the new font only for typing, and its text follows with the next Fabric commit. A size
-    // change made in Settings reaches the text (#2231).
+    // React Native's multiline text input, such as the signature field and the composer's and a
+    // template's body, fails the audit once it holds text, plain or formatted: on a size change its
+    // UITextView takes the new font only for typing, and its text follows with the next Fabric
+    // commit. A size change made in Settings reaches the text (#2231).
     case .dynamicType
     where issue.element?.elementType == .textView
       && [
         "Signatures", "Signatures at the largest text size", "Composer at the largest text size",
-        "Composer fields at the largest text size",
+        "Composer fields at the largest text size", "Templates",
       ].contains(screen):
       return "React Native multiline text input (#2231)"
     // The iPad Mailboxes sidebar's SwiftUI Edit button, which grows with the text size all the
@@ -5328,9 +5328,12 @@ final class InboxTests: XCTestCase {
       "Hi {First Name},\nThanks for your time. We can start the Northwind pilot on {Start date}"
         + " with 20 seats.\nBest, ", in: app)
     waitUntil { (body.value as? String)?.hasSuffix("Best, ") == true }
-    // Leaving the field keeps the caret where Insert Variable adds its variable.
+    // Leaving the field keeps the caret where Insert Variable adds its variable. A tap while the
+    // software keyboard is still sliding in can leave it up, so the heading is tapped again.
+    let keyboard = app.keyboards.firstMatch
     heading.tap()
-    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
+    for _ in 0..<2 where !keyboard.waitForNonExistence(timeout: 5) { heading.tap() }
+    XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
     app.buttons["Insert Variable"].tap()
     let myName = app.buttons["My Name"]
     XCTAssertTrue(myName.waitForExistence(timeout: 10))
