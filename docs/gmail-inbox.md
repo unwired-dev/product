@@ -161,7 +161,8 @@ the sender's name and address and the subject. Every word of the query must appe
 in one of them, ignoring case and accents, so `cafe oliver` finds Oliver's
 `Café on Saturday`. Four fields, typed as Gmail reads them, narrow the results by that metadata
 instead ([#3819](https://github.com/unwired-dev/product/issues/3819)): `from:anna` keeps mail whose
-sender's name or address holds `anna`, `has:attachment` mail with an attachment that isn't inline,
+sender's name or address holds `anna`, `has:attachment` mail the row's attachment sign marks (Microsoft's `hasAttachments`, or
+a top-level `multipart/mixed` for Gmail and IMAP),
 and `after:2026-10-01` or `before:2026/10/01` mail received on or after that day, or before it, in
 the device's time zone. The other words then match as above, and a query of fields alone lists all
 the mail they select. Any other field, or a date that does not exist, stays a word, so it never
