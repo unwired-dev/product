@@ -1588,9 +1588,13 @@ to add or remove it", and its toolbar's Archive stays dimmed. Tapping two rows s
 ("2 Messages Selected"), and Archive archives both with one toast, "Archived 2 Messages", whose
 **Undo** returns them. Selecting both again, the pane's **Pin**
 ([#3565](https://github.com/unwired-dev/product/issues/3565)) pins their Threads and ends selecting;
-selected again, both pinned, the pane offers **Unpin**, which unpins them. The captures "iPad Inbox
-with Select", "iPad Bulk Selection", "iPad Bulk Undo" and "iPad Bulk Selection Unpin" are named with
-the appearance.
+selected again, both pinned, the pane offers **Unpin**, which unpins them. Selecting both once
+more, a hardware keyboard's Shift-L pins them as **Pin** does, and with one of them selected E
+archives it as **Archive** does, "Archived 1 Message"
+([#3869](https://github.com/unwired-dev/product/issues/3869)); Delete is left to the Inbox's Jest
+suite, as XCUITest's `typeKey` delivers no Delete on the iOS 27 Simulator. The captures "iPad Inbox
+with Select", "iPad Bulk Selection", "iPad Bulk Undo", "iPad Bulk Selection Unpin" and "iPad Bulk
+Archive (E)" are named with the appearance.
 
 `testIPadNextPreviousMessage` runs on iPad on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testIPadNextPreviousMessage`

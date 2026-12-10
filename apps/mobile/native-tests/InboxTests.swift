@@ -6085,6 +6085,23 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(rowan.waitForExistence(timeout: 15))
     XCTAssertTrue(pinnedAda.waitForNonExistence(timeout: 15))
     XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 10))
+    // #3869: while selecting, a hardware keyboard's Shift-L presses the pane's Pin and E its
+    // toolbar's Archive.
+    select.tap()
+    rowan.tap()
+    ada.tap()
+    XCTAssertTrue(text("2 Messages Selected", in: app).waitForExistence(timeout: 10))
+    app.typeKey("l", modifierFlags: .shift)
+    XCTAssertTrue(pinnedRowan.waitForExistence(timeout: 15))
+    XCTAssertTrue(pinnedAda.waitForExistence(timeout: 15))
+    XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 10))
+    select.tap()
+    pinnedRowan.tap()
+    XCTAssertTrue(text("1 Message Selected", in: app).waitForExistence(timeout: 10))
+    app.typeKey("e", modifierFlags: [])
+    XCTAssertTrue(text("Archived 1 Message", in: app).waitForExistence(timeout: 15))
+    XCTAssertTrue(pinnedRowan.waitForNonExistence(timeout: 15))
+    attachScreen("iPad Bulk Archive (E)", of: screen, to: self)
   }
 
   // #3742: beside iPad's reader, a hardware keyboard's J and K open the message row below or above

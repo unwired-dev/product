@@ -718,6 +718,12 @@ provider is asked and no toast or Undo follows: once this device's storage keeps
 selecting ends and the rows show their Pin. Messages whose Threads storage refused stay selected,
 and one alert explains the refusal, counting the refused Threads when the change covered more than
 one Thread storage did not already hold as asked.
+While selecting on iPhone and iPad, a hardware keyboard's E and Delete press **Archive** and
+**Delete**, and on iPad Shift-L presses **Pin** (or **Unpin**), exactly as tapping them does and
+only while the selection offers them; iPhone's selection offers no Pin, so there Shift-L does
+nothing ([#3869](https://github.com/unwired-dev/product/issues/3869)). Like the reader's keys,
+they still type, or delete, in a focused field, and do nothing while the Command Palette or
+Settings covers the Inbox or a sheet or popover is open.
 Opening a message, as from a notification, ends selecting, and so does anything that hides the
 selection's controls or its toast: a window narrowed to compact width, a Draft docked beside the
 list, or Mailboxes taking the list's place at the accessibility text sizes; each also withholds

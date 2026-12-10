@@ -62,6 +62,7 @@ import { Keyboard, SectionList, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeAreaView } from 'react-native-screens/experimental';
 
+import type { OrganizeKey } from './design.tsx';
 import type { RowAction } from './inbox-rows.tsx';
 import type { useGmailSearch } from './mailbox.tsx';
 import type { InboxMailbox } from './private-storage.ts';
@@ -2050,6 +2051,7 @@ export function Inbox({
           />
         </View>
         <MessageKeys onMessage={onMessage} />
+        <SelectionOrganizeKeys organize={selection.organize} />
       </SafeAreaView>
     </View>
   );
@@ -2133,6 +2135,20 @@ function MessageKeys({
     <ArrowKeys
       testID="message-keys"
       onMessage={onMessage}
+    />
+  );
+}
+
+// E, Delete and Shift-L while selecting, outside the Command Palette and Settings.
+function SelectionOrganizeKeys({
+  organize,
+}: Readonly<{ organize: ((kind: OrganizeKey) => void) | undefined }>) {
+  const palette = useCommandPalette();
+  const covered = use(SettingsCoveredContext);
+  return organize === undefined || palette.isOpen || covered ? null : (
+    <ArrowKeys
+      testID="selection-organize-keys"
+      onOrganize={organize}
     />
   );
 }
