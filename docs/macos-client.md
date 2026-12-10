@@ -687,7 +687,7 @@ Settings › **Accounts**, after Profiles in the sidebar's Accounts group, lists
 Profile's Mailbox Connections in their order under the Profile's name
 ([#3802](https://github.com/unwired-dev/product/issues/3802)). Each row shows the
 connection's provider and address with its display Color as a dot, and a pop-up names the
-Color in words: **No color**, Blue, Indigo, Purple, Teal or Green. As the frames draw it, each Profile's card has a hairline along its top and above each row but its last. VoiceOver reads the
+Color in words: **No color**, Blue, Indigo, Purple, Teal or Green. As the frames draw it, a hairline runs above each row of a Profile's card but its last, so a card of one row has none. VoiceOver reads the
 connection, its address and its Color. A choice saves through Private Sync, and the
 connection's unread dots in the message list take the Color; without one they keep the
 accent. A pressed or selected row draws its dot in the press or selection shade, like the

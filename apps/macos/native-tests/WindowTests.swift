@@ -1463,7 +1463,9 @@ final class WindowTests: XCTestCase {
     }
     // One Profile's card of two rows: a hairline along its top and none above its last row.
     settings.buttons["Accounts"].click()
-    XCTAssertTrue(row("Microsoft, casey@example.invalid, No color").waitForExistence(timeout: 15))
+    XCTAssertTrue(row("Gmail, other@example.invalid, No color").waitForExistence(timeout: 15))
+    XCTAssertTrue(row("Microsoft, casey@example.invalid, No color").exists)
+    XCTAssertFalse(text("Work", in: settings).exists)
     attach("M1 Accounts, one Profile", settings.screenshot())
     // The Microsoft mailbox moves to a Work Profile, so the page lists two Profiles.
     settings.buttons["Profiles"].click()
