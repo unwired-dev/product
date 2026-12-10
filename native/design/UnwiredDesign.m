@@ -2006,8 +2006,9 @@ RCT_EXPORT_METHOD(refresh)
 // while `palette`, from anywhere inside, and from anywhere in its window with no field focused: it
 // opens the Command Palette. J and K while `messages`, from anywhere in its window with no field
 // focused and nothing presented over it: they open the next and previous message. R, Shift-R and F
-// while `responses`, the same way: they start a Reply, Reply All or Forward. Command-F and
-// Command-1 while `inboxKeys`, from anywhere in its window with nothing presented over it, also
+// while `responses`, the same way: they start a Reply, Reply All or Forward. V while `move`, the
+// same way: it opens the Command Palette at Move to…'s choices. Command-F and Command-1 while
+// `inboxKeys`, from anywhere in its window with nothing presented over it, also
 // while a pushed reader takes this view out of the window: they open search and show All Inboxes.
 // Command-A and Escape (or Command-period) while `selectionKeys`, from anywhere in its window with
 // nothing presented over it, Command-A not ahead of a focused field: they select every message and
@@ -2034,6 +2035,8 @@ RCT_EXPORT_METHOD(refresh)
 @property (nonatomic, copy) RCTDirectEventBlock onPalette;
 @property (nonatomic) BOOL messages;
 @property (nonatomic, copy) RCTDirectEventBlock onMessage;
+@property (nonatomic) BOOL move;
+@property (nonatomic, copy) RCTDirectEventBlock onMove;
 @property (nonatomic) BOOL responses;
 @property (nonatomic, copy) RCTDirectEventBlock onResponse;
 @property (nonatomic) BOOL inboxKeys;
@@ -2058,6 +2061,7 @@ static UITextView *UnwiredEditingTextView(UIView *view)
 @interface UIViewController (UnwiredPaletteKey)
 - (void)unwiredPaletteKey:(UIKeyCommand *)command;
 - (void)unwiredMessageKey:(UIKeyCommand *)command;
+- (void)unwiredMoveKey:(UIKeyCommand *)command;
 - (void)unwiredResponseKey:(UIKeyCommand *)command;
 - (void)unwiredInboxKey:(UIKeyCommand *)command;
 - (void)unwiredSelectionKey:(UIKeyCommand *)command;
@@ -2067,6 +2071,8 @@ static UITextView *UnwiredEditingTextView(UIView *view)
 static NSHashTable<UnwiredArrowKeysView *> *UnwiredPaletteViews;
 // The views in a window with `messages` set.
 static NSHashTable<UnwiredArrowKeysView *> *UnwiredMessageViews;
+// The views in a window with `move` set.
+static NSHashTable<UnwiredArrowKeysView *> *UnwiredMoveViews;
 // The views in a window with `responses` set.
 static NSHashTable<UnwiredArrowKeysView *> *UnwiredResponseViews;
 // The views in a window with `inboxKeys` set.
@@ -2077,8 +2083,8 @@ static NSHashTable<UnwiredArrowKeysView *> *UnwiredSelectionViews;
 // Command-K with no field focused reaches no view, yet every view, sheet and popover in a window
 // passes the keys it does not take up to the window's root view controller. That controller hands
 // Command-K to a `palette` view in its window, without taking the keys from a popover's Escape, and
-// J and K to a `messages` view, R, Shift-R and F to a `responses` view, and Command-F and
-// Command-1 to an `inboxKeys` view, and Command-A and Escape to a `selectionKeys` view.
+// J and K to a `messages` view, R, Shift-R and F to a `responses` view, V to a `move` view,
+// Command-F and Command-1 to an `inboxKeys` view, and Command-A and Escape to a `selectionKeys` view.
 static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFlags flags, SEL action)
 {
   UIViewController *root = window.rootViewController;
@@ -2135,6 +2141,13 @@ static void UnwiredRemoveRootKeys(UIWindow *window, SEL action)
   } else {
     [UnwiredMessageViews removeObject:self];
   }
+  if (!UnwiredMoveViews) UnwiredMoveViews = [NSHashTable weakObjectsHashTable];
+  if (self.move && self.window) {
+    [UnwiredMoveViews addObject:self];
+    UnwiredAddRootKey(self.window, @"v", 0, @selector(unwiredMoveKey:));
+  } else {
+    [UnwiredMoveViews removeObject:self];
+  }
   if (!UnwiredResponseViews) UnwiredResponseViews = [NSHashTable weakObjectsHashTable];
   if (self.responses && self.window) {
     [UnwiredResponseViews addObject:self];
@@ -2183,6 +2196,12 @@ static void UnwiredRemoveRootKeys(UIWindow *window, SEL action)
 - (void)setMessages:(BOOL)messages
 {
   _messages = messages;
+  [self updatePalette];
+}
+
+- (void)setMove:(BOOL)move
+{
+  _move = move;
   [self updatePalette];
 }
 
@@ -2399,6 +2418,18 @@ static void UnwiredRemoveRootKeys(UIWindow *window, SEL action)
   }
 }
 
+- (void)unwiredMoveKey:(UIKeyCommand *)command
+{
+  UIWindow *window = self.viewIfLoaded.window;
+  if (self.presentedViewController) return;
+  for (UnwiredArrowKeysView *view in UnwiredMoveViews) {
+    if (view.move && view.window == window) {
+      if (view.onMove) view.onMove(@{});
+      return;
+    }
+  }
+}
+
 - (void)unwiredResponseKey:(UIKeyCommand *)command
 {
   UIWindow *window = self.viewIfLoaded.window;
@@ -2463,6 +2494,8 @@ RCT_EXPORT_VIEW_PROPERTY(palette, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onPalette, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(messages, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onMessage, RCTDirectEventBlock)
+RCT_EXPORT_VIEW_PROPERTY(move, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(onMove, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(responses, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onResponse, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(inboxKeys, BOOL)

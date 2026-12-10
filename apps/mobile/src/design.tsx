@@ -629,6 +629,8 @@ const NativeArrowKeys = requireNativeComponent<
     readonly onMessage: (
       event: NativeSyntheticEvent<{ next: boolean }>,
     ) => void;
+    readonly move: boolean;
+    readonly onMove?: (() => void) | undefined;
     readonly responses: boolean;
     readonly onResponse: (
       event: NativeSyntheticEvent<{ kind: ResponseKey }>,
@@ -663,7 +665,7 @@ export type SelectionKey = 'selectAll' | 'done';
 // Command-K from anywhere inside, which this view takes itself while nothing else takes the keys.
 // While `onMessage` is given, J and K from anywhere in the window with no field focused and nothing
 // presented over it, as `next` for J. While `onResponse` is given, R, Shift-R and F the same way, as
-// `reply`, `replyAll` and `forward`.
+// `reply`, `replyAll` and `forward`. While `onMove` is given, V the same way.
 // While `onInboxKey` is given, Command-F and Command-1 from anywhere in the window with nothing
 // presented over it.
 // While `onSelectionKey` is given, Command-A and Escape or Command-period the same way, Command-A
@@ -683,6 +685,7 @@ export function ArrowKeys({
   onUndo,
   onPalette,
   onMessage,
+  onMove,
   onResponse,
   onInboxKey,
   onSelectionKey,
@@ -700,6 +703,7 @@ export function ArrowKeys({
   readonly onUndo?: (redo: boolean) => void;
   readonly onPalette?: () => void;
   readonly onMessage?: ((next: boolean) => void) | undefined;
+  readonly onMove?: (() => void) | undefined;
   readonly onResponse?: ((kind: ResponseKey) => void) | undefined;
   readonly onInboxKey?: ((key: InboxKey) => void) | undefined;
   readonly onSelectionKey?: ((key: SelectionKey) => void) | undefined;
@@ -726,11 +730,15 @@ export function ArrowKeys({
       onDown={onDown}
       undo={onUndo !== undefined}
       palette={onPalette !== undefined}
-      onPalette={onPalette}
+      onPalette={() => {
+        onPalette?.();
+      }}
       messages={onMessage !== undefined}
       onMessage={({ nativeEvent }) => {
         onMessage?.(nativeEvent.next);
       }}
+      move={onMove !== undefined}
+      onMove={onMove}
       responses={onResponse !== undefined}
       onResponse={({ nativeEvent }) => {
         onResponse?.(nativeEvent.kind);
