@@ -1320,16 +1320,14 @@ describe('profile-scoped mobile routes', () => {
       );
       await screen.findByLabelText('Message body');
     };
-    const openReader = async () => {
+    const openReader = async (message = id, header = 'River plan') => {
       await act(() => {
         route.router.replace({
           pathname: '/message/[id]',
-          params: { profileId: defaultProfile, mailbox: other.id, id },
+          params: { profileId: defaultProfile, mailbox: other.id, id: message },
         });
       });
-      await expect(
-        screen.findByText('Synthetic river body.'),
-      ).resolves.toBeVisible();
+      await screen.findByRole('header', { name: header });
     };
     try {
       await screen.findByRole('button', { name: /River plan/u });
@@ -1351,6 +1349,10 @@ describe('profile-scoped mobile routes', () => {
       await fireEvent.press(readerNewMessage);
       await screen.findByLabelText('Message body');
       expect(senders()).toStrictEqual([alex.id, other.id, other.id]);
+      // A reader without its own New Message leaves the Inbox's sender.
+      await openReader('missing', 'Message unavailable');
+      await paletteNewMessage('Message unavailable');
+      expect(senders().at(-1)).toBe(alex.id);
       // A search beneath the reader leaves the palette its New Message.
       await openReader();
       const [toolbar] = screen.container.queryAll(
@@ -1359,16 +1361,10 @@ describe('profile-scoped mobile routes', () => {
       ok(toolbar);
       await fireEvent(toolbar, 'searchFocus');
       await paletteNewMessage('River plan');
-      expect(senders()).toStrictEqual([alex.id, other.id, other.id, other.id]);
+      expect(senders().at(-1)).toBe(other.id);
     } finally {
       await app.unmount();
       jest.restoreAllMocks();
-      jest.replaceProperty(
-        jest.requireMock<{ drafts: typeof drafts }>('../src/registration.ts'),
-        'drafts',
-        jest.requireActual<{ drafts: typeof drafts }>('../src/registration.ts')
-          .drafts,
-      );
     }
   });
 

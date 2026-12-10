@@ -36,7 +36,8 @@ results never appear in the palette. The vocabulary lives in the
   above the open message's commands. Command-Return runs Send
   ([#3440](https://github.com/unwired-dev/product/issues/3440)).
 - **App commands:** New Message (while a mailbox can send; on iPhone and iPad,
-  search must also be closed, unless iPhone's reader covers it) and Search Mail,
+  search must also be closed, unless iPhone's reader covers it with its own New
+  Message) and Search Mail,
   which opens search and focuses the
   Inbox search field. On iPhone and iPad, where a reader or
   composer can cover the Inbox, Search Mail first leaves the open reader or
@@ -45,9 +46,10 @@ results never appear in the palette. The vocabulary lives in the
   Search Mail reveals the Inbox window's floating search bar while keeping its
   overlay Draft open. Expand moves that Draft into a separate New Message
   window, which has no Inbox search field or Collapse action. While iPhone's
-  reader covers the Inbox, New Message starts from the reader's mailbox, as the
-  reader's own New Message does; elsewhere it starts from the mailbox the Inbox
-  shows, or the Profile's Default Sending Identity
+  reader covers the Inbox with its own New Message, the palette's New Message
+  starts from that button's sender; elsewhere, such as over an unavailable
+  message, it starts from the mailbox the Inbox shows, or the Profile's Default
+  Sending Identity
   ([#3840](https://github.com/unwired-dev/product/issues/3840)).
 - **Go To:** Inbox, which leaves the reader or composer through the same
   checks as closing them; Pins and each Unified Mailbox, as their Favorites
