@@ -23,6 +23,7 @@ import {
 import { App, alex, registration } from './evaluation-app.tsx';
 import {
   chooseClose,
+  commandReturn,
   lastCommand,
   press,
   simulatedPage,
@@ -243,6 +244,41 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
       });
       expect(sender.drafts.getOutbox()).toStrictEqual([
         expect.objectContaining({ id: sender.id, state: 'queued' }),
+      ]);
+    } finally {
+      sender.outbox.dispose();
+    }
+  });
+
+  it('presses Send for a hardware keyboard’s Command-Return in the page', async () => {
+    expect.hasAssertions();
+    const sender = await device({ to: [] });
+    const send = jest.spyOn(sender.outbox, 'send');
+    try {
+      await open(sender);
+      await simulatedPage().typed('Seats');
+      // Without a recipient the Outbox refuses, as for a tap, and the Draft stays open.
+      await commandReturn();
+      await screen.findByText('Add a recipient before sending.');
+      expect(sender.drafts.getOutbox()).toStrictEqual([]);
+      await act(async () => {
+        await fireEvent.changeText(
+          screen.getByLabelText('To'),
+          'sam@example.invalid',
+        );
+        await fireEvent(screen.getByLabelText('To'), 'submitEditing');
+      });
+      send.mockClear();
+      await commandReturn();
+      await waitFor(() => {
+        expect(screen.queryByTestId('message-webview')).toBeNull();
+      });
+      // As Send with its Undo Send Window, rather than Send Now.
+      expect(send.mock.calls).toStrictEqual([
+        [expect.any(Function), undefined, undefined],
+      ]);
+      expect(sender.drafts.getOutbox()).toStrictEqual([
+        expect.objectContaining({ id: sender.id, state: 'waiting' }),
       ]);
     } finally {
       sender.outbox.dispose();
