@@ -629,6 +629,10 @@ const NativeArrowKeys = requireNativeComponent<
     readonly onMessage: (
       event: NativeSyntheticEvent<{ next: boolean }>,
     ) => void;
+    readonly responses: boolean;
+    readonly onResponse: (
+      event: NativeSyntheticEvent<{ kind: ResponseKey }>,
+    ) => void;
     readonly inboxKeys: boolean;
     readonly onInboxKey: (
       event: NativeSyntheticEvent<{ key: InboxKey }>,
@@ -637,6 +641,8 @@ const NativeArrowKeys = requireNativeComponent<
     readonly onSend?: (() => void) | undefined;
   }
 >('UnwiredArrowKeys');
+
+type ResponseKey = 'reply' | 'replyAll' | 'forward';
 
 // Command-F and Command-1.
 export type InboxKey = 'search' | 'allInboxes';
@@ -649,7 +655,8 @@ export type InboxKey = 'search' | 'allInboxes';
 // while `onUndo` is given, Command-Z and Shift-Command-Z, as `redo`. While `onPalette` is given,
 // Command-K from anywhere inside, which this view takes itself while nothing else takes the keys.
 // While `onMessage` is given, J and K from anywhere in the window with no field focused and nothing
-// presented over it, as `next` for J.
+// presented over it, as `next` for J. While `onResponse` is given, R, Shift-R and F the same way, as
+// `reply`, `replyAll` and `forward`.
 // While `onInboxKey` is given, Command-F and Command-1 from anywhere in the window with nothing
 // presented over it.
 // While `onSend` is given, Command-Return from anywhere inside.
@@ -667,6 +674,7 @@ export function ArrowKeys({
   onUndo,
   onPalette,
   onMessage,
+  onResponse,
   onInboxKey,
   onSend,
   contentStyle,
@@ -682,6 +690,7 @@ export function ArrowKeys({
   readonly onUndo?: (redo: boolean) => void;
   readonly onPalette?: () => void;
   readonly onMessage?: ((next: boolean) => void) | undefined;
+  readonly onResponse?: ((kind: ResponseKey) => void) | undefined;
   readonly onInboxKey?: ((key: InboxKey) => void) | undefined;
   readonly onSend?: () => void;
   readonly contentStyle?: ViewProps['style'];
@@ -710,6 +719,10 @@ export function ArrowKeys({
       messages={onMessage !== undefined}
       onMessage={({ nativeEvent }) => {
         onMessage?.(nativeEvent.next);
+      }}
+      responses={onResponse !== undefined}
+      onResponse={({ nativeEvent }) => {
+        onResponse?.(nativeEvent.kind);
       }}
       inboxKeys={onInboxKey !== undefined}
       onInboxKey={({ nativeEvent }) => {

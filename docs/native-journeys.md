@@ -1564,6 +1564,15 @@ row taking the selected trait. With the search field focused, j and k type into 
 "iPad Next Message (J)", "iPad Previous Message (K)" and "iPad search typing j and k" are named
 with the appearance.
 
+`testIPadResponseKeys` runs on iPad on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testIPadResponseKeys`
+([#3764](https://github.com/unwired-dev/product/issues/3764)); iPhone skips it. In landscape it
+connects the synthetic Gmail mailbox, opens Rowan Hale's message and presses hardware keys with no
+field focused: R, Shift-R and F each open the composer with the reply's or forward's subject, which
+Close then leaves. With the search field focused, r, R and f type into it and no composer opens.
+The captures "iPad Reply (R)", "iPad Reply All (Shift-R)", "iPad Forward (F)" and "iPad search
+typing r, R and f" are named with the appearance.
+
 `testIPadSearchAndAllInboxesKeys` runs on iPad on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testIPadSearchAndAllInboxesKeys`
 ([#3765](https://github.com/unwired-dev/product/issues/3765)); iPhone skips it. In landscape it
