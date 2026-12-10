@@ -84,6 +84,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
     "dev.unwired.private-inbox.unsubscribe-requests.v1".utf8)
   private let windowPlacesAssociatedData = Data(
     "dev.unwired.private-inbox.window-places.v1".utf8)
+  private let savedSearchesAssociatedData = Data(
+    "dev.unwired.private-inbox.saved-searches.v1".utf8)
   static let outgoingContentLimit = 100 * 1024 * 1024
   static let draftAssetLimit = 25 * 1024 * 1024
   // Draft assets imported by this process that no stored Draft document keeps yet: commits never
@@ -328,7 +330,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
       "inbox.enc", "drafts.enc", "draft-assets", "composer-recovery", "mail-templates.enc",
       "send-reminders.enc", "blocked-senders.enc", "inbox-preferences.enc",
       "reading-preferences.enc", "compose-preferences.enc", "pins.enc",
-      "unsubscribe-requests.enc", "window-places.enc", "mailbox.enc", "mailboxes", "bodies",
+      "unsubscribe-requests.enc", "window-places.enc", "saved-searches.enc", "mailbox.enc",
+      "mailboxes", "bodies",
     ] {
       guard !FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path)
       else { throw PrivateInboxError.unavailable }
@@ -522,6 +525,19 @@ public final class PrivateInboxStore: @unchecked Sendable {
   {
     try commitDocument(
       "window-places.enc", authenticating: windowPlacesAssociatedData, owner: owner,
+      expectedRevision: expectedRevision, document: document)
+  }
+
+  // The account's Saved Searches, kept like its window places.
+  func openSavedSearchDocument(owner: String) throws -> (revision: Int, document: String?) {
+    try openDocument("saved-searches.enc", authenticating: savedSearchesAssociatedData, owner: owner)
+  }
+
+  func commitSavedSearchDocument(owner: String, expectedRevision: Int, document: String)
+    throws -> Int
+  {
+    try commitDocument(
+      "saved-searches.enc", authenticating: savedSearchesAssociatedData, owner: owner,
       expectedRevision: expectedRevision, document: document)
   }
 
@@ -780,7 +796,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
   // Every connection's cache, bodies and Downloaded Attachments, including the cache written
   // before connections, and the account's Drafts, their assets, its composer recovery records, its
   // Mail Templates, Send Reminders, Blocked Senders, Inbox preferences, Pins, sent unsubscribe
-  // requests and window places: everything an account purge removes from this store.
+  // requests, window places and Saved Searches: everything an account purge removes from this store.
   public func removeMailboxes() throws {
     try unlockedTransaction {
       try removeURLs(
@@ -788,7 +804,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
           "mailboxes", "mailbox.enc", "bodies", "drafts.enc", "draft-assets", "composer-recovery",
           "mail-templates.enc", "send-reminders.enc", "blocked-senders.enc",
           "inbox-preferences.enc", "reading-preferences.enc", "compose-preferences.enc",
-          "pins.enc", "unsubscribe-requests.enc", "window-places.enc",
+          "pins.enc", "unsubscribe-requests.enc", "window-places.enc", "saved-searches.enc",
         ].map { directory.appendingPathComponent($0) } + [attachments])
     }
   }

@@ -246,6 +246,19 @@ windows' lists and the unread counts leave them out, and once the query is clear
   to the query, view and mailboxes it was asked for; a slower answer for an earlier
   search is discarded rather than shown.
 
+### Saved Searches
+
+A **Saved Search** keeps a name, the query as typed and the view it searches, for one
+Mail Profile; the All Inboxes view searches every mailbox of the Profile. mail-core's
+`savedSearches` store, which the hosts expose, lists a Profile's Saved Searches, adds
+one or replaces the one with its id (so renaming is a save) and removes one. It
+refuses a blank name or query and another Profile's id, and saving works offline and
+without a verified Product Sign-In session. They are kept encrypted on this device
+([#3865](https://github.com/unwired-dev/product/issues/3865); see
+[Private Inbox storage](private-inbox-storage.md)) and are not synchronized yet. Save
+Search…, the sidebar's Saved Searches section and reopening one are later
+[#847](https://github.com/unwired-dev/product/issues/847) slices.
+
 ## Filtering the Inbox
 
 [#974](https://github.com/unwired-dev/product/issues/974) adds **Filter** at the
