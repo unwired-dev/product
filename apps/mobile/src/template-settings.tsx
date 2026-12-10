@@ -113,6 +113,7 @@ const styles = StyleSheet.create({
     padding: 0,
     paddingVertical: settingsColumns ? 6 * ipadListScale + subjectSlop : 0,
     marginVertical: settingsColumns ? -subjectSlop : 0,
+    minHeight: settingsColumns ? 44 : 0,
   },
   body: {
     ...fieldText,
@@ -132,7 +133,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    gap: spacing.s * ipadListScale,
+    columnGap: spacing.s * ipadListScale,
+    // Wrapped rows keep their 44pt targets apart.
+    rowGap: 2 * actionSlop,
   },
   // A push button's 44pt hit area around its drawn bounds; `slop` on the view that takes the touch
   // keeps the row at the drawn height.
