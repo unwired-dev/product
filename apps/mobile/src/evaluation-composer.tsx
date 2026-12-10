@@ -505,6 +505,7 @@ function useKeeping(saved: boolean) {
 // Unsaved edits are journaled to a composer recovery record, as in the current composer (ADR 0077).
 // Send: a tap sends, and a long press opens its menu of Send Now and Remind Me to Send…. Send
 // Now, with a `delay` of 0, is dimmed while Send can't send; Send refuses with its reason.
+// fallow-ignore-next-line complexity -- The Send menu suite covers each branch.
 function PageSend({
   draft,
   saving,
@@ -1515,11 +1516,13 @@ function EvaluationEditor({
   // ask again. Only when nothing else keeps the Draft from sending, so another refusal is told
   // first; a press that arrives before a newly added file disables Send waits.
   const askingLeftOut = useRef(false);
+  // fallow-ignore-next-line complexity -- The Send menu suite covers each branch.
   const sendAsking = async (delay?: number) => {
     if (askingLeftOut.current || busy.current) {
       return;
     }
     const latest = authored.current;
+    // fallow-ignore-start code-duplication -- Each host keeps its own page composer; the Mac's useLeftOutFiles repeats this.
     const running = store.getImports();
     if (addingAsset(latest, running) !== undefined) {
       return;
@@ -1528,6 +1531,7 @@ function EvaluationEditor({
       outbox.refusal(finishedEntries(latest)) === 'assets'
         ? leftOutQuestion(t, latest, running)
         : undefined;
+    // fallow-ignore-end code-duplication
     if (question === undefined) {
       await send(delay);
       return;
