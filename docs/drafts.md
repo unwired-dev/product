@@ -99,7 +99,9 @@ transport and known native exit gaps.
   opens as the window's width then calls for. Each window has one composer.
   On iPhone and iPad, where the body comes before Subject, To and Cc, a Draft the
   composer opens takes keyboard focus in its body once, so a reply is typed at once
-  ([#3748](https://github.com/unwired-dev/product/issues/3748)). On iPhone, focusing
+  ([#3748](https://github.com/unwired-dev/product/issues/3748)), and the
+  [Draft editor page](draft-editor-evaluation.md) composer focuses its page body
+  once the page is ready ([#3871](https://github.com/unwired-dev/product/issues/3871)). On iPhone, focusing
   To, Cc or Bcc scrolls only as far as it must to show the field's entry above the
   keyboard, then its reason as space allows.
   On the Mac, a Draft the composer opens takes keyboard focus once: **To** while it

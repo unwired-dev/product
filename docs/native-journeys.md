@@ -1842,6 +1842,17 @@ Draft** closes it, and the reopened saved Draft keeps its text and takes focus i
 The captures "New Message with its body focused" and "Reply with its body focused" are named with
 the appearance.
 
+`testDraftEditorOpeningFocus` runs the same journey in the Draft editor page
+([#3871](https://github.com/unwired-dev/product/issues/3871)) on a
+`registration-draft-editor` Release build with `UNWIRED_JOURNEY=testDraftEditorOpeningFocus`.
+After signing in it opens New Message, whose page body takes keyboard focus once the page is
+ready, on iPhone with the keyboard up, and types into it with hardware key presses and no tap.
+**Save Draft** closes it, and the reopened saved Draft keeps its text and takes focus again. A
+reply started from the reader, through iPhone's Reply sheet, takes focus and is typed into the
+same way. The captures "Draft editor page New Message with its body focused", "Draft editor page
+saved Draft with its body focused" and "Draft editor page Reply with its body focused" are named
+with the appearance.
+
 ## iPhone and iPad composer Command-Return journey
 
 `testComposerCommandReturn` runs on a `registration-declined` Release build with
