@@ -690,7 +690,8 @@ connection's provider and address with its display Color as a dot, and a pop-up 
 Color in words: **No color**, Blue, Indigo, Purple, Teal or Green. VoiceOver reads the
 connection, its address and its Color. A choice saves through Private Sync, and the
 connection's unread dots in the message list take the Color; without one they keep the
-accent. A save that fails keeps the last Color and says so in a toast, such as "Couldn’t save
+accent. A pressed or selected row draws its dot in the press or selection shade, like the
+rest of the row. A save that fails keeps the last Color and says so in a toast, such as "Couldn’t save
 Teal. Gmail stays Blue.", whose **Try Again** saves the choice again. Reordering
 connections is a later slice of [#2822](https://github.com/unwired-dev/product/issues/2822).
 
