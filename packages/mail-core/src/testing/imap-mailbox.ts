@@ -537,12 +537,26 @@ export function createSyntheticImap({
         return inSession(session) ?? rejection('imap-missing');
       }
       examining.set(session, current);
-      // A text matches the subject or the message case-insensitively; a Message-ID, its header.
+      // A text matches the subject or the message case-insensitively, a field the sender or the
+      // day received, as UTC, and a Message-ID its header.
       const matching =
         request.messageId === undefined
-          ? ({ subject, raw }: ServerMessage) =>
-              subject.toLowerCase().includes(request.query.toLowerCase()) ||
-              raw.toLowerCase().includes(request.query.toLowerCase())
+          ? ({ subject, raw, ...message }: ServerMessage) => {
+              const text = request.query.toLowerCase();
+              const day = new Date(message.received).toISOString().slice(0, 10);
+              return (
+                (subject.toLowerCase().includes(text) ||
+                  raw.toLowerCase().includes(text)) &&
+                (request.fields ?? []).every(({ field, value }) => {
+                  if (field === 'from') {
+                    return `${message.sender} ${message.address}`
+                      .toLowerCase()
+                      .includes(value.toLowerCase());
+                  }
+                  return field === 'since' ? day >= value : day < value;
+                })
+              );
+            }
           : ({ raw }: ServerMessage) =>
               `\r\n${raw.split('\r\n\r\n')[0] ?? ''}\r\n`.includes(
                 `\r\nMessage-ID: <${request.messageId}>\r\n`,
