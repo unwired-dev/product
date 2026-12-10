@@ -2014,6 +2014,7 @@ export function Inbox({
             field={search}
             filter={filtering}
             hidden={composing !== undefined}
+            selected={selected}
             notice={
               <>
                 {outboxActions.toast}
@@ -2136,6 +2137,7 @@ function InboxControls({
   stickyOffset,
   paused,
   selection,
+  selected,
   ...props
 }: Parameters<typeof InboxBar>[0] & {
   readonly toolbar: boolean;
@@ -2143,6 +2145,7 @@ function InboxControls({
   readonly stickyOffset: number;
   readonly paused: Parameters<typeof InboxToolbar>[0]['paused'];
   readonly selection: Parameters<typeof InboxToolbar>[0]['selection'];
+  readonly selected: Selection | undefined;
 }) {
   if (toolbar && props.onCompose !== undefined) {
     return (
@@ -2150,6 +2153,8 @@ function InboxControls({
         {...props}
         paused={paused}
         selection={selection}
+        // iPhone's reader covers the Inbox with its own New Message; a composer over it has none.
+        reader={props.hidden ? undefined : selected?.mailbox}
         onCompose={props.onCompose}
       />
     );

@@ -294,6 +294,7 @@ export function InboxToolbar({
   filter,
   onCompose,
   scope,
+  reader,
   notice,
   listNotice,
   paused,
@@ -305,6 +306,8 @@ export function InboxToolbar({
   readonly filter: ReturnType<typeof useInboxFilter>;
   readonly onCompose: (id: string) => void;
   readonly scope: string | undefined;
+  // The mailbox of the reader covering the Inbox, whose New Message the palette's follows.
+  readonly reader: string | undefined;
   readonly notice: ReactNode;
   readonly listNotice?: ReactNode;
   // Gmail's usage limit paused synchronization: the toolbar shows the capsule in Filter's place.
@@ -329,7 +332,9 @@ export function InboxToolbar({
   const message = useNewMessage({
     onCompose,
     scope,
-    registerCommand: !searching,
+    reader,
+    // A covering reader offers its own New Message, whatever search shows beneath it.
+    registerCommand: !searching || reader !== undefined,
   });
   const { open: openPalette } = useCommandPalette();
   const bottomInset = useBarBottomInset();

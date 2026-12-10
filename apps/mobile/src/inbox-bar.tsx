@@ -145,15 +145,32 @@ const styles = StyleSheet.create({
   },
 });
 
+// One shown mailbox sends only from itself; the unified Inbox sends from the window Profile's
+// Default Sending Identity, or its first usable mailbox.
+function inboxSender(
+  mailboxes: Parameters<typeof newMessageSender>[0],
+  windowProfile: string,
+  scope: string | undefined,
+) {
+  return scope === undefined
+    ? newMessageSender(mailboxes, windowProfile)
+    : sendingMailboxes(mailboxes, profileOf(scope, mailboxes)).find(
+        ({ id }) => id === scope,
+      );
+}
+
 // New Message's state and its command, or nothing while no Draft can start.
 export function useNewMessage({
   onCompose,
   scope,
+  reader,
   registerCommand = true,
 }: {
   readonly onCompose: (id: string) => void;
   // The mailbox the Inbox shows, which a new message sends from when it can.
   readonly scope: string | undefined;
+  // The mailbox of a reader covering the Inbox, whose own New Message the command follows.
+  readonly reader?: string | undefined;
   // The mounted Inbox owns the shared command; another column can reuse only its button.
   readonly registerCommand?: boolean;
 }) {
@@ -168,15 +185,15 @@ export function useNewMessage({
   if (account === undefined || state.kind === 'closed') {
     return undefined;
   }
-  // One shown mailbox sends only from itself; the unified Inbox sends from the window Profile's
-  // Default Sending Identity, or its first usable mailbox.
+  // A covering reader's mailbox sends as the reader's own New Message does (#3840).
   const sender =
-    scope === undefined
-      ? newMessageSender(account.mailboxes, windowProfile)
-      : sendingMailboxes(
+    reader === undefined
+      ? inboxSender(account.mailboxes, windowProfile, scope)
+      : newMessageSender(
           account.mailboxes,
-          profileOf(scope, account.mailboxes),
-        ).find(({ id }) => id === scope);
+          profileOf(reader, account.mailboxes),
+          reader,
+        );
   const disabled =
     state.kind !== 'ready' || sender === undefined || creatingShown;
   const compose = async () => {
