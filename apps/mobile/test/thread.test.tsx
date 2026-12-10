@@ -1,6 +1,8 @@
+import { createImapInbox } from '@private-email/mail-core/imap-inbox';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { singleMailbox } from '@private-email/mail-core/mailboxes';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
+import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import { syntheticMailboxes } from '@private-email/mail-core/testing/registration-vault';
 import {
   act,
@@ -204,7 +206,7 @@ const layOut = async (senders: readonly string[]) => {
       });
     }
   });
-  await scrollReader(0, senders.length * 300);
+  await scrollReader(0, senders.length * 300, senders[0]);
 };
 
 // The rendered Thread view over the real Gmail store; only native scrolling is observed.
@@ -615,5 +617,158 @@ describe('thread view', () => {
     } finally {
       Dimensions.set({ window });
     }
+  });
+});
+
+// An IMAP Inbox message whose Thread has a reply in Sent and one in Trash, beside a message of no
+// Thread, with every folder's history downloaded.
+async function imapThread() {
+  const imap = createSyntheticImap();
+  imap.addFolder('Sent', ['sent']);
+  imap.addFolder('Trash', ['trash']);
+  const root = '<lisbon@example.invalid>';
+  const at = (day: number) => Date.UTC(2026, 10, day);
+  const opened = `7.${imap.deliver('INBOX', {
+    subject: 'Lisbon weekend',
+    received: at(1),
+    address: 'ana@example.invalid',
+    messageId: root,
+    body: 'Shall we take the early train?',
+  })}.INBOX`;
+  const reply = `3.${imap.deliver('Sent', {
+    subject: 'Re: Lisbon weekend',
+    received: at(2),
+    address: 'mara@example.invalid',
+    inReplyTo: root,
+    body: 'See you at the station.',
+  })}.Sent`;
+  const trashed = `3.${imap.deliver('Trash', {
+    subject: 'Re: Lisbon weekend',
+    received: at(3),
+    address: 'deleted@example.invalid',
+    inReplyTo: root,
+    body: 'Never mind.',
+  })}.Trash`;
+  const newest = `7.${imap.deliver('INBOX', {
+    subject: 'Re: Lisbon weekend',
+    received: at(3),
+    address: 'ines@example.invalid',
+    inReplyTo: root,
+    body: 'I will bring snacks.',
+  })}.INBOX`;
+  const lone = `7.${imap.deliver('INBOX', {
+    subject: 'Elsewhere',
+    received: at(4),
+  })}.INBOX`;
+  const inbox = createImapInbox(imap.native);
+  await inbox.load();
+  await waitFor(() => {
+    const state = inbox.getSnapshot();
+    expect(state.kind === 'ready' && state.history?.complete).toBe(true);
+  });
+  const open = async (id: string) =>
+    render(
+      <InboxProvider mailboxes={singleMailbox(inbox, 'imap')}>
+        <ThreadView
+          id={id}
+          mailbox="imap"
+        />
+      </InboxProvider>,
+    );
+  return { inbox, open, opened, reply, newest, trashed, lone };
+}
+
+const senders = [
+  'ines@example.invalid',
+  'mara@example.invalid',
+  'ana@example.invalid',
+];
+
+describe('imap thread view', () => {
+  it('lists the Thread this device saved, newest first, in Sent too but not in Trash', async () => {
+    expect.hasAssertions();
+    const { open, opened } = await imapThread();
+    await open(opened);
+    await expect(screen.findByText('3 Messages')).resolves.toBeVisible();
+    expect(
+      screen
+        .getAllByText(/^(?:ana|mara|ines|deleted)@example\.invalid$/u)
+        .map((address) => address.props.children),
+    ).toStrictEqual(senders);
+    await layOut(senders);
+    await expect(
+      screen.findByText('See you at the station.'),
+    ).resolves.toBeVisible();
+    await expect(
+      screen.findByText('Shall we take the early train?'),
+    ).resolves.toBeVisible();
+    expect(screen.queryByText('Never mind.')).toBeNull();
+  });
+
+  it('downloads the bodies coming into view nearest the opened message first', async () => {
+    expect.hasAssertions();
+    const { inbox, open, opened, reply, newest } = await imapThread();
+    const read = jest.spyOn(inbox, 'readMessage');
+    await open(opened);
+    await expect(screen.findByText('3 Messages')).resolves.toBeVisible();
+    await layOut(senders);
+    await expect(
+      screen.findByText('I will bring snacks.'),
+    ).resolves.toBeVisible();
+    expect([...new Set(read.mock.calls.map(([id]) => id))]).toStrictEqual([
+      opened,
+      reply,
+      newest,
+    ]);
+  });
+
+  it('marks only the opened message read', async () => {
+    expect.hasAssertions();
+    const { inbox, open, opened, reply } = await imapThread();
+    const read = jest.spyOn(inbox, 'readOpened');
+    await open(opened);
+    await expect(screen.findByText('3 Messages')).resolves.toBeVisible();
+    expect(read.mock.calls.map(([message]) => message.id)).toStrictEqual([
+      opened,
+    ]);
+    expect(inbox.message(reply)?.unread).toBe(true);
+  });
+
+  it('lists only Trash when opened from Trash', async () => {
+    expect.hasAssertions();
+    const { inbox, open, trashed } = await imapThread();
+    // The person reads Trash, so its messages open.
+    await act(async () => {
+      await inbox.openFolder('Trash');
+    });
+    await open(trashed);
+    await expect(screen.findByText('Never mind.')).resolves.toBeVisible();
+    expect(screen.getByText('1 Message')).toBeVisible();
+    expect(screen.queryByText('See you at the station.')).toBeNull();
+  });
+
+  it('shows a message that names no Thread alone', async () => {
+    expect.hasAssertions();
+    const { inbox, open, lone } = await imapThread();
+    const saved = jest.spyOn(inbox, 'savedThread');
+    await open(lone);
+    await waitFor(() => {
+      expect(saved).toHaveBeenCalledWith(lone);
+    });
+    await expect(screen.findByText('1 Message')).resolves.toBeVisible();
+  });
+
+  it('shows a message whose saved mail cannot be read alone', async () => {
+    expect.hasAssertions();
+    const { inbox, open, opened } = await imapThread();
+    const saved = jest
+      .spyOn(inbox, 'savedThread')
+      .mockResolvedValue({ kind: 'failed' });
+    await open(opened);
+    await waitFor(() => {
+      expect(saved).toHaveBeenCalledWith(opened);
+    });
+    await expect(screen.findByText('1 Message')).resolves.toBeVisible();
+    expect(screen.queryByText('See you at the station.')).toBeNull();
   });
 });
