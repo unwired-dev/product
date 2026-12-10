@@ -1113,6 +1113,7 @@ function MailboxLine({
   return (
     <View
       accessible
+      accessibilityRole="text"
       accessibilityLabel={line}>
       <Text style={[styles.secondary, { color: colors.textSecondary }]}>
         {line}
