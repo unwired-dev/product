@@ -655,7 +655,7 @@ describe('organizing Microsoft mail through Graph', () => {
       found('has:pdf after:2026-02-30 quarterly'),
     ).resolves.toStrictEqual([]);
     expect(graph.searches).toStrictEqual([
-      '"hasAttachments:true received>=2026-10-02 received<2026-10-03 from:rowan quarterly"',
+      '"hasAttachments:true from:rowan quarterly (received>=2026-10-02 AND received<2026-10-03)"',
       '"has:pdf after:2026-02-30 quarterly"',
     ]);
   });

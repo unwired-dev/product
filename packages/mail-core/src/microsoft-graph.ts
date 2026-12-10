@@ -109,10 +109,21 @@ const kqlTerm = (word: string) => {
     : `received<${date}`;
 };
 
+// KQL joins restrictions on one property that only whitespace separates with OR, so the received
+// days are grouped with AND.
+const kqlQuery = (query: string) => {
+  const terms = query.split(/\s+/u).filter(Boolean).map(kqlTerm);
+  const received = terms.filter((term) => /^received[<>]/u.test(term));
+  return [
+    ...terms.filter((term) => !received.includes(term)),
+    ...(received.length > 1 ? [`(${received.join(' AND ')})`] : received),
+  ].join(' ');
+};
+
 // Graph's own search of every folder, so of Sent Items too, ordered by sent time; a quote inside
 // the query is escaped.
 export const graphSearch = (query: string, limit: number) =>
-  `${graphRoot}/me/messages?$search=${encodeURIComponent(`"${query.replaceAll(/\S+/gu, kqlTerm).replaceAll(/["\\]/gu, String.raw`\$&`)}"`)}&$select=${addressed},parentFolderId&$top=${limit}`;
+  `${graphRoot}/me/messages?$search=${encodeURIComponent(`"${kqlQuery(query).replaceAll(/["\\]/gu, String.raw`\$&`)}"`)}&$select=${addressed},parentFolderId&$top=${limit}`;
 
 // A Thread's messages in every folder, by its conversation ID, with what search results carry; a
 // quote inside the identifier is doubled, as OData requires.

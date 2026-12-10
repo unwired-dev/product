@@ -317,7 +317,8 @@ Graph receives the query as [KQL](https://learn.microsoft.com/graph/search-query
 with the [saved search's fields](gmail-inbox.md#searching-saved-mail) written as the
 property restrictions it searches by: `has:attachment` as `hasAttachments:true`, and
 `after:2026-10-01` or `before:2026/10/01` as `received>=2026-10-01` or `received<2026-10-01`,
-the day as Microsoft reads it. `from:` is KQL's own and is sent as typed, as is any other
+the day as Microsoft reads it; both together are grouped with `AND`, since KQL joins restrictions on one
+property with `OR`. `from:` is KQL's own and is sent as typed, as is any other
 word, unknown field or date that does not exist
 ([#3839](https://github.com/unwired-dev/product/issues/3839)).
 Microsoft orders its results by sent time and returns up to 1,000 matches; the
