@@ -106,10 +106,9 @@ export function createSavedSearches(
       const { searches } =
         document === null
           ? { searches: [] }
-          : yield* Schema.decodeUnknownEffect(DocumentSchema)(
-              document,
-              strict,
-            ).pipe(Effect.mapError(unreadable));
+          : yield* Schema.decodeEffect(DocumentSchema)(document, strict).pipe(
+              Effect.mapError(unreadable),
+            );
       return { owner, revision, searches };
     });
 

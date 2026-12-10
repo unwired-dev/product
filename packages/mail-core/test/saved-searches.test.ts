@@ -91,12 +91,17 @@ describe('stored Saved Searches', () => {
       store.save('work', { ...contracts, id: 'search-3' }),
     ).resolves.toBe(true);
     const relaunched = relaunch();
-    await expect(relaunched.searches('primary')).resolves.toStrictEqual([
-      { ...contracts, profile: 'primary' },
-      { ...fromMum, profile: 'primary' },
-    ]);
-    await expect(relaunched.searches('work')).resolves.toStrictEqual([
-      { ...contracts, id: 'search-3', profile: 'work' },
+    await expect(
+      Promise.all([
+        relaunched.searches('primary'),
+        relaunched.searches('work'),
+      ]),
+    ).resolves.toStrictEqual([
+      [
+        { ...contracts, profile: 'primary' },
+        { ...fromMum, profile: 'primary' },
+      ],
+      [{ ...contracts, id: 'search-3', profile: 'work' }],
     ]);
   });
 
@@ -140,12 +145,10 @@ describe('stored Saved Searches', () => {
     ).resolves.toBe(false);
     await expect(store.save('', contracts)).resolves.toBe(false);
     // A view field the model does not know never widens the search to All Inboxes.
-    await expect(
-      store.save('primary', {
-        ...contracts,
-        view: { connection: 'gmail' } as never,
-      }),
-    ).resolves.toBe(false);
+    const view = { mailbox: 'gmail', connection: 'gmail' };
+    await expect(store.save('primary', { ...contracts, view })).resolves.toBe(
+      false,
+    );
     expect(state.commits + error.mock.calls.length).toBe(0);
   });
 
