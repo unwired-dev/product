@@ -433,7 +433,7 @@ export function useInboxSelection<Item extends Listed>({
     // and Escape ends selecting, as Done does (#3861).
     keys: selection.selecting
       ? {
-          // Left alone once every message is selected, which keeps a pending Pin or Unpin's.
+          // When every message is selected, keeps any pending Pin or Unpin request.
           selectAll: () => {
             if (!selection.all) {
               selection.selectAll(true);
