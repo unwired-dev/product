@@ -635,6 +635,10 @@ const NativeArrowKeys = requireNativeComponent<
     readonly onResponse: (
       event: NativeSyntheticEvent<{ kind: ResponseKey }>,
     ) => void;
+    readonly organize: boolean;
+    readonly onOrganize: (
+      event: NativeSyntheticEvent<{ kind: OrganizeKey }>,
+    ) => void;
     readonly inboxKeys: boolean;
     readonly onInboxKey: (
       event: NativeSyntheticEvent<{ key: InboxKey }>,
@@ -645,6 +649,9 @@ const NativeArrowKeys = requireNativeComponent<
 >('UnwiredArrowKeys');
 
 type ResponseKey = 'reply' | 'replyAll' | 'forward';
+
+// E, Delete and Shift-L.
+type OrganizeKey = 'archive' | 'trash' | 'pin';
 
 // Command-F, Command-1 and Command-N.
 export type InboxKey = 'search' | 'allInboxes' | 'newMessage';
@@ -658,7 +665,8 @@ export type InboxKey = 'search' | 'allInboxes' | 'newMessage';
 // Command-K from anywhere inside, which this view takes itself while nothing else takes the keys.
 // While `onMessage` is given, J and K from anywhere in the window with no field focused and nothing
 // presented over it, as `next` for J. While `onResponse` is given, R, Shift-R and F the same way, as
-// `reply`, `replyAll` and `forward`. While `onMove` is given, V the same way.
+// `reply`, `replyAll` and `forward`. While `onOrganize` is given, E, Delete and Shift-L the same
+// way, as `archive`, `trash` and `pin`. While `onMove` is given, V the same way.
 // While `onInboxKey` is given, Command-F, Command-1 and Command-N from anywhere in the window with
 // nothing presented over it.
 // While `onSend` is given, Command-Return from anywhere inside.
@@ -678,6 +686,7 @@ export function ArrowKeys({
   onMessage,
   onMove,
   onResponse,
+  onOrganize,
   onInboxKey,
   onSend,
   contentStyle,
@@ -695,6 +704,7 @@ export function ArrowKeys({
   readonly onMessage?: ((next: boolean) => void) | undefined;
   readonly onMove?: (() => void) | undefined;
   readonly onResponse?: ((kind: ResponseKey) => void) | undefined;
+  readonly onOrganize?: ((kind: OrganizeKey) => void) | undefined;
   readonly onInboxKey?: ((key: InboxKey) => void) | undefined;
   readonly onSend?: () => void;
   readonly contentStyle?: ViewProps['style'];
@@ -731,6 +741,10 @@ export function ArrowKeys({
       responses={onResponse !== undefined}
       onResponse={({ nativeEvent }) => {
         onResponse?.(nativeEvent.kind);
+      }}
+      organize={onOrganize !== undefined}
+      onOrganize={({ nativeEvent }) => {
+        onOrganize?.(nativeEvent.kind);
       }}
       inboxKeys={onInboxKey !== undefined}
       onInboxKey={({ nativeEvent }) => {

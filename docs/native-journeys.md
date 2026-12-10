@@ -1613,6 +1613,17 @@ Close then leaves. With the search field focused, r, R and f type into it and no
 The captures "iPad Reply (R)", "iPad Reply All (Shift-R)", "iPad Forward (F)" and "iPad search
 typing r, R and f" are named with the appearance.
 
+`testIPadOrganizeKeys` runs on iPad on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testIPadOrganizeKeys`
+([#3822](https://github.com/unwired-dev/product/issues/3822)); iPhone skips it. In landscape it
+connects the synthetic Gmail mailbox, opens Rowan Hale's message and presses hardware keys with no
+field focused: Shift-L turns the toolbar's Pin into Unpin and back, and E archives the message,
+which leaves the list. With the welcome message open and the search field focused, e, e and Shift-L
+type "eeL" into it and the message stays open. Delete is left to the iPad reader's Jest suite:
+XCUITest's `typeKey` delivers no Delete on the iOS 27 Simulator, not even into a focused field. The
+captures "iPad Pin (Shift-L)", "iPad Archive (E)" and "iPad search typing e and L" are named with
+the appearance.
+
 `testIPadMoveKey` runs on iPad on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testIPadMoveKey`
 ([#3824](https://github.com/unwired-dev/product/issues/3824)); iPhone skips it. In landscape it
