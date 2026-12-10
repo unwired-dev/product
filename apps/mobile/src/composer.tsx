@@ -245,6 +245,7 @@ import {
   useMailAssistanceLifetime,
   useReportDraftSender,
 } from './mail-assistance-lifetime.ts';
+import { useMailTemplates } from './mail-templates-context.ts';
 import { useAllMailboxes, useMailboxList } from './mailbox-state.ts';
 import {
   useComposerNavigation,
@@ -252,7 +253,6 @@ import {
   useDraftStore,
   useLeaveComposer,
   useLeaveGuard,
-  useMailTemplates,
   useOutbox,
   useProfile,
   useSendReminders,
