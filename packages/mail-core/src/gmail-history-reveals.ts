@@ -29,6 +29,10 @@ interface Reveal {
   shown: readonly GmailMessage[];
   // The pass `names` was last checked against; a new one is checked again before reading on.
   pass?: HistoryPass;
+  // The segments a pass after an expired history ID saved, read only for search.
+  replacement: { names: string[]; messages: GmailMessage[] };
+  // The rows last rendered only for search, which ordinary lists leave out.
+  searched: readonly string[];
 }
 
 // Mail is in chronological order down to the read segments' frontier; once every segment of a
@@ -76,6 +80,18 @@ const covered = (document: MailboxDocument | undefined, label: string) => {
   return cached.length < cacheLimit && !listing;
 };
 
+// A read segment's messages the view can show, or that a later change may admit to it.
+const keptOf = (
+  label: string,
+  segment: readonly GmailMessage[],
+  history: MailboxHistory,
+) => {
+  const changed = new Set(history.changes.map(({ id }) => id));
+  return segment.filter(
+    (message) => changed.has(message.id) || inView(label, labelsOf(message)),
+  );
+};
+
 // Owns only the device-memory cursors. The Inbox supplies its current snapshot, decoded segment
 // reads and publication, retaining mailbox fencing and failure recovery at that boundary.
 export function createHistoryReveals<E>({
@@ -93,6 +109,8 @@ export function createHistoryReveals<E>({
   publish: () => void;
 }>) {
   const reveals = new Map<string, Reveal>();
+  // Searches under way in each view, which also show the saved mail the list cannot join yet.
+  const searches = new Map<string, number>();
   // Views whose new cursor can show saved changes before any segment is read.
   const unpublished = new Set<string>();
   // Drops the cursors of views the saved document no longer keeps.
@@ -147,20 +165,54 @@ export function createHistoryReveals<E>({
       return kept;
     });
     entry.shown = older;
-    return older.length === 0
+    // Search also lists saved mail the list leaves out to keep its downloaded mail contiguous:
+    // changes older than the segments read, and what a pass after an expired history ID saved.
+    // Only listed rows hide them: a version the list rejected, such as one archived before a
+    // restore, must not hide the restored one.
+    const listed = new Set([...cached, ...older].map(({ id }) => id));
+    const searched = searches.has(label)
+      ? [
+          ...overlaid(
+            history.changes,
+            history.changes.flatMap(({ message }) =>
+              message === undefined || within(message) ? [] : [message],
+            ),
+          ),
+          ...(history.previous === undefined ||
+          !samePrefix(entry.replacement.names, history.current)
+            ? []
+            : overlaid(
+                history.changes.slice(history.reconcilingThrough ?? 0),
+                entry.replacement.messages,
+              )),
+        ].filter((message) => {
+          const kept =
+            !listed.has(message.id) && inView(label, labelsOf(message));
+          if (kept) {
+            listed.add(message.id);
+          }
+          return kept;
+        })
+      : [];
+    entry.searched = searched.map(({ id }) => id);
+    const rows = [...older, ...searched];
+    return rows.length === 0
       ? cached
-      : Arr.sort([...cached, ...older], newestFirst);
+      : Arr.sort([...cached, ...rows], newestFirst);
   };
   // Adds a read segment's messages the view can show, and moves the frontier to its oldest
   // receipt. Segments of a pass still listing can overlap, so the frontier is the oldest seen.
+  // A segment of a pass after an expired history ID only adds to what search lists.
   const advance = ({
     label,
     name,
+    replacement,
     segment,
     history,
   }: Readonly<{
     label: string;
     name: string;
+    replacement: boolean;
     segment: readonly GmailMessage[];
     history: MailboxHistory;
   }>) => {
@@ -168,7 +220,11 @@ export function createHistoryReveals<E>({
     if (entry === undefined) {
       return;
     }
-    const changed = new Set(history.changes.map(({ id }) => id));
+    if (replacement) {
+      entry.replacement.names.push(name);
+      entry.replacement.messages.push(...keptOf(label, segment, history));
+      return;
+    }
     entry.names.push(name);
     const last = segment.at(-1)?.receivedAt;
     if (
@@ -177,12 +233,7 @@ export function createHistoryReveals<E>({
     ) {
       entry.frontier = last;
     }
-    entry.messages.push(
-      ...segment.filter(
-        (message) =>
-          changed.has(message.id) || inView(label, labelsOf(message)),
-      ),
-    );
+    entry.messages.push(...keptOf(label, segment, history));
   };
   // A short cache is complete only after its listing finishes; a removal can leave a refill
   // interrupted. Otherwise every segment must be revealed. Spam and Trash stay outside history.
@@ -224,6 +275,30 @@ export function createHistoryReveals<E>({
       )
     );
   };
+  // The shown pass's next segment for the view to read. Once none is left, search reads the
+  // segments a pass after an expired history ID has saved, starting again when that pass did.
+  const nextSegment = (label: string, history: MailboxHistory) => {
+    const entry = reveals.get(label);
+    if (entry === undefined) {
+      return undefined;
+    }
+    // A completed pass is the shown one, so its search cursor is dropped.
+    if (history.previous === undefined) {
+      entry.replacement = { names: [], messages: [] };
+    }
+    const name = shownPass(history).segments[entry.names.length]?.name;
+    if (name !== undefined) {
+      return { name, replacement: false };
+    }
+    if (history.previous === undefined || !searches.has(label)) {
+      return undefined;
+    }
+    if (!samePrefix(entry.replacement.names, history.current)) {
+      entry.replacement = { names: [], messages: [] };
+    }
+    const next = history.current.segments[entry.replacement.names.length]?.name;
+    return next === undefined ? undefined : { name: next, replacement: true };
+  };
   // Reads further segments until the view has the messages it asked for or the pass runs out; a
   // fold or a completed pass rewrote the segments, so the view reads them again. Publishes only
   // when the view's revealed rows changed.
@@ -256,20 +331,20 @@ export function createHistoryReveals<E>({
             }
             entry.pass = pass;
           }
-          const name = pass.segments[entry.names.length]?.name;
+          const next = nextSegment(label, history);
           if (
-            name === undefined ||
+            next === undefined ||
             satisfied(label, current.document, history)
           ) {
             break;
           }
-          const segment = yield* read(current.scope, name);
+          const segment = yield* read(current.scope, next.name);
           // When a commit changed the shown document meanwhile, the next round reads against it.
           if (snapshot() === current) {
             if (Option.isNone(segment)) {
               break;
             }
-            advance({ label, name, segment: segment.value, history });
+            advance({ label, ...next, segment: segment.value, history });
             changed = true;
           }
         }
@@ -289,8 +364,33 @@ export function createHistoryReveals<E>({
       unpublished.clear();
     },
     withRevealed,
+    // The rows a view's last render showed only for search.
+    searchOnly: (label: string) =>
+      searches.has(label) ? (reveals.get(label)?.searched ?? []) : [],
     revealedAll,
     revealAll,
+    // Starts a search of a view, which also shows the saved mail its list leaves out; the returned
+    // function ends it. Searches keep counting across the Inbox's reloads.
+    search: (label: string) => {
+      searches.set(label, (searches.get(label) ?? 0) + 1);
+      unpublished.add(label);
+      let ended = false;
+      return () => {
+        if (ended) {
+          return;
+        }
+        ended = true;
+        const count = (searches.get(label) ?? 1) - 1;
+        if (count === 0) {
+          searches.delete(label);
+        } else {
+          searches.set(label, count);
+        }
+        if (count === 0 && snapshot() !== undefined && reveals.has(label)) {
+          publish();
+        }
+      };
+    },
     // fallow-ignore-next-line complexity -- Each guard keeps a reveal to a view with a full cache or a running listing.
     request: (label: string, count: number) => {
       if (label === 'SPAM' || label === 'TRASH') {
@@ -313,6 +413,8 @@ export function createHistoryReveals<E>({
         messages: [],
         target: 0,
         shown: [],
+        replacement: { names: [], messages: [] },
+        searched: [],
       };
       // A pending scroll keeps its target, but search's unlimited request outgrows it.
       const visible =
