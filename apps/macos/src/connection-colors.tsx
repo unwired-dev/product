@@ -14,12 +14,12 @@ import {
 } from '@private-email/mail-core/registration';
 import { spacing } from '@private-email/mail-core/theme';
 import { useState, useSyncExternalStore } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text } from 'react-native';
 
 import type { SettingsDestination } from './settings.tsx';
 
 import { PopUp } from './composer-controls.tsx';
-import { Toast } from './design.tsx';
+import { ModalBackground, Toast } from './design.tsx';
 import { MessageRow } from './inbox-rows.tsx';
 import { useLocalization } from './localization.ts';
 import { SettingsGroup, SettingsRow } from './settings.tsx';
@@ -192,8 +192,12 @@ export function ConnectionColors({
       {groups}
       {previewed === undefined ? null : (
         <SettingsGroup title={t('connectionColors.preview.title')}>
-          {/* A sample unread message of the account last chosen, in its saved Color. */}
-          <View pointerEvents="none">
+          {/* A sample unread message of the account last chosen, in its saved Color. Each row names
+              its Color, so VoiceOver skips the sample, which core views cannot hide on Mac. */}
+          <ModalBackground
+            pointerEvents="none"
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants">
             <MessageRow
               message={{
                 id: 'preview',
@@ -216,7 +220,7 @@ export function ConnectionColors({
               onSelect={ignore}
               now={now}
             />
-          </View>
+          </ModalBackground>
         </SettingsGroup>
       )}
     </>
