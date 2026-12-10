@@ -111,6 +111,7 @@ function DrawnRowView({
   const primaryColor = selected ? colors.accentOnFill : colors.textPrimary;
   const secondaryColor = selected ? colors.accentOnFill : colors.textSecondary;
   const focusColor = selected ? colors.accentOnFill : colors.accentInk;
+  const unread = unreadColor ?? colors.accentUnread;
   const { t } = useLocalization();
   const time = useMessageTime(message.receivedAt, now);
   const [focused, setFocused] = useState(false);
@@ -246,9 +247,7 @@ function DrawnRowView({
                 style={[
                   styles.unread,
                   {
-                    backgroundColor: pressed
-                      ? colors.accentInk
-                      : (unreadColor ?? colors.accentUnread),
+                    backgroundColor: pressed ? colors.accentInk : unread,
                   },
                   selected && { backgroundColor: colors.accentOnFill },
                 ]}

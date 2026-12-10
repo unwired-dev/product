@@ -674,13 +674,11 @@ export function SettingsWindow({
           <View style={styles.content}>{detail.content}</View>
         </ScrollView>
       )}
-      {toast === undefined ? null : (
-        <View
-          pointerEvents="box-none"
-          style={styles.toast}>
-          {toast}
-        </View>
-      )}
+      <View
+        pointerEvents="box-none"
+        style={styles.toast}>
+        {toast}
+      </View>
     </View>
   );
 }
