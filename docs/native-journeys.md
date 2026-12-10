@@ -1922,7 +1922,8 @@ opens as Add Link with Text from the selection and Link focused and empty, shows
 the invalid-link reason after Return, and leaves the body and selection as they
 were when dismissed. A valid destination applied with Return makes the control
 Edit Link, which offers Remove Link; one Undo removes the link and keeps the
-text, and Redo restores it, in iPad's expanded composer. After relaunch, which on iPhone first shows the
+text, leaving Edit Link unavailable at the caret as on the Mac, and Redo
+restores it ([#3699](https://github.com/unwired-dev/product/issues/3699)), in iPad's expanded composer. After relaunch, which on iPhone first shows the
 restored reader and goes Back ([#3407](https://github.com/unwired-dev/product/issues/3407)), the Inbox lists the saved Draft,
 which reopens with both edits and the link's destination; when the docked reply's iPad format bar is too narrow
 for it, Edit Link comes from **More Lists and Links**
