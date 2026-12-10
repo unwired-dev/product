@@ -112,6 +112,10 @@ const kqlTerm = (word: string) => {
 // KQL joins restrictions on one property that only whitespace separates with OR, so the received
 // days are grouped with AND.
 const kqlQuery = (query: string) => {
+  // A quoted phrase is KQL's own literal, whose words no field may rewrite.
+  if (query.includes('"')) {
+    return query;
+  }
   const words = query.split(/\s+/u).filter(Boolean);
   const terms = words.map(kqlTerm);
   // Only the days `after:` and `before:` name move; KQL typed as such stays in place.
