@@ -152,8 +152,8 @@ catalogs:
       specifier: 7.29.17
       version: 7.29.17
     '@react-native-clipboard/clipboard':
-      specifier: 1.16.3
-      version: 1.16.3
+      specifier: 1.17.2
+      version: 1.17.2
     '@react-native-community/cli':
       specifier: 20.2.0
       version: 20.2.0
@@ -384,7 +384,7 @@ importers:
         version: link:../../packages/mail-core
       '@react-native-clipboard/clipboard':
         specifier: catalog:macos
-        version: 1.16.3(react-native-macos@0.83.1(patch_hash=ec5f5f5d33983b5df4aac16a43c3b04efcc457ffadcfc95f24f670c2e2b4566c)(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@7.0.2))(@react-native/metro-config@0.83.10(@babel/core@7.29.7))(@types/react@19.2.18)(react-native@0.83.10(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@7.0.2))(@react-native/metro-config@0.83.10(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.0))(react@19.2.0))(react-native@0.83.10(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@7.0.2))(@react-native/metro-config@0.83.10(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.0))(react@19.2.0)
+        version: 1.17.2(react-native-macos@0.83.1(patch_hash=ec5f5f5d33983b5df4aac16a43c3b04efcc457ffadcfc95f24f670c2e2b4566c)(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@7.0.2))(@react-native/metro-config@0.83.10(@babel/core@7.29.7))(@types/react@19.2.18)(react-native@0.83.10(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@7.0.2))(@react-native/metro-config@0.83.10(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.0))(react@19.2.0))(react-native@0.83.10(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@7.0.2))(@react-native/metro-config@0.83.10(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.0))(react@19.2.0)
       effect:
         specifier: 'catalog:'
         version: 4.2.1
@@ -2947,8 +2947,8 @@ packages:
   '@rajzik/tsconfig@4.0.4':
     resolution: {integrity: sha512-HtjliXWoKGDOU+j9OhLStp20HjcANcO5nJfM+q5smEoCyKmvdK9nix8Ml/ByBV6h0qFLYCC6gq2drHaM4Ioofw==}
 
-  '@react-native-clipboard/clipboard@1.16.3':
-    resolution: {integrity: sha512-cMIcvoZKIrShzJHEaHbTAp458R9WOv0fB6UyC7Ek4Qk561Ow/DrzmmJmH/rAZg21Z6ixJ4YSdFDC14crqIBmCQ==}
+  '@react-native-clipboard/clipboard@1.17.2':
+    resolution: {integrity: sha512-QiV/YmV/6rY7g4P9iBVn6Pk8FPmxN69JeEevmoeci/QPEak33GxyfstuUCjxrL1D7Wm83emLfzXIoEuII+9AHg==}
     peerDependencies:
       react: '>= 16.9.0'
       react-native: '>= 0.61.5'
@@ -9567,7 +9567,7 @@ snapshots:
 
   '@rajzik/tsconfig@4.0.4': {}
 
-  '@react-native-clipboard/clipboard@1.16.3(react-native-macos@0.83.1(patch_hash=ec5f5f5d33983b5df4aac16a43c3b04efcc457ffadcfc95f24f670c2e2b4566c)(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@7.0.2))(@react-native/metro-config@0.83.10(@babel/core@7.29.7))(@types/react@19.2.18)(react-native@0.83.10(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@7.0.2))(@react-native/metro-config@0.83.10(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.0))(react@19.2.0))(react-native@0.83.10(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@7.0.2))(@react-native/metro-config@0.83.10(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.0))(react@19.2.0)':
+  '@react-native-clipboard/clipboard@1.17.2(react-native-macos@0.83.1(patch_hash=ec5f5f5d33983b5df4aac16a43c3b04efcc457ffadcfc95f24f670c2e2b4566c)(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@7.0.2))(@react-native/metro-config@0.83.10(@babel/core@7.29.7))(@types/react@19.2.18)(react-native@0.83.10(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@7.0.2))(@react-native/metro-config@0.83.10(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.0))(react@19.2.0))(react-native@0.83.10(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@7.0.2))(@react-native/metro-config@0.83.10(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.0))(react@19.2.0)':
     dependencies:
       react: 19.2.0
       react-native: 0.83.10(@babel/core@7.29.7)(@react-native-community/cli@20.2.0(typescript@7.0.2))(@react-native/metro-config@0.83.10(@babel/core@7.29.7))(@types/react@19.2.18)(react@19.2.0)
