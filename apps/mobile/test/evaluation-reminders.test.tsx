@@ -1,10 +1,13 @@
 import { ok } from 'node:assert/strict';
 
+import type { Draft } from '@private-email/mail-core/drafts';
+
 import { commandScript } from '@private-email/draft-editor/messages';
 import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
 import { createMailboxes } from '@private-email/mail-core/mailboxes';
 import { createOutbox } from '@private-email/mail-core/outbox';
 import { defaultProfile } from '@private-email/mail-core/registration';
+import { imageCharacter } from '@private-email/mail-core/semantic-document';
 import { createSendReminders } from '@private-email/mail-core/send-reminders';
 import { createSyntheticDrafts } from '@private-email/mail-core/testing/drafts';
 import {
@@ -57,9 +60,11 @@ const paragraph = (text: string) => ({
 // write.
 const device = async ({
   to = ['sam@example.invalid'],
+  quoted,
   beforeWrite = () => Promise.resolve(),
 }: Readonly<{
   to?: readonly string[];
+  quoted?: Draft['quoted'];
   // Runs before each reminder write is stored.
   beforeWrite?: () => Promise<void>;
 }> = {}) => {
@@ -70,7 +75,11 @@ const device = async ({
   const [created] = draftsOf(drafts.getSnapshot());
   ok(created, 'Expected the created Draft');
   await drafts.update(
-    { ...created, to: to.map((address) => ({ address })) },
+    {
+      ...created,
+      to: to.map((address) => ({ address })),
+      ...(quoted === undefined ? {} : { quoted }),
+    },
     created,
   );
   const mailboxes = createMailboxes(
@@ -328,6 +337,47 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
         state: 'queued',
         attachments: [lease.id, plan.id],
       });
+    } finally {
+      alert.mockRestore();
+      sender.outbox.dispose();
+    }
+  });
+
+  it('sends nothing when the page stops while asking to send without a quoted image', async () => {
+    expect.hasAssertions();
+    const sender = await device({
+      quoted: [
+        {
+          kind: 'paragraph',
+          spans: [
+            {
+              text: imageCharacter,
+              image: {
+                id: 'quoted0001',
+                name: 'quoted.png',
+                type: 'image/png',
+                state: 'cancelled',
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const alert = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
+    try {
+      await open(sender);
+      await press('Send', false);
+      await act(async () => {
+        screen.getByTestId('message-webview').props.onError();
+      });
+      await act(async () => {
+        alert.mock.lastCall?.[2]?.[0]?.onPress?.();
+      });
+      await screen.findByText(/^The evaluation editor stopped/u);
+      expect({
+        asked: alert.mock.calls.map(([title]) => title),
+        queued: sender.drafts.getOutbox(),
+      }).toStrictEqual({ asked: ['Send without 1 attachment?'], queued: [] });
     } finally {
       alert.mockRestore();
       sender.outbox.dispose();

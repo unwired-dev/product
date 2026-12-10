@@ -1536,10 +1536,12 @@ function EvaluationEditor({
     askingLeftOut.current = true;
     const agreed = await askLeftOut(question);
     askingLeftOut.current = false;
+    // A page that stopped meanwhile can't freeze or remove anything; its notice says to reopen.
     if (
       !agreed ||
       !mounted.current ||
       busy.current ||
+      pageStopped.current ||
       assetStates(authored.current) !== files
     ) {
       return;
