@@ -482,7 +482,9 @@ const assetMenuOf = (row: ReturnType<typeof screen.getByLabelText>) => {
     node.props.sections;
   const onSelect: (event: { nativeEvent: { id: string } }) => void =
     node.props.onSelect;
-  return { sections, onSelect };
+  const onOpen: (event: { nativeEvent: { open: boolean } }) => void =
+    node.props.onOpen;
+  return { sections, onSelect, onOpen };
 };
 
 // The row menu's Image Size submenu items.
@@ -948,6 +950,153 @@ describe('composing Drafts', () => {
       ).toBeOnTheScreen();
     },
   );
+
+  it('removes every recipient at a token’s domain after a review, as one Undo step', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    await render(
+      <App
+        drafts={createDrafts(storage.native, registration)}
+        registration={registration}
+      />,
+    );
+    await press('New Message');
+    await fireEvent.changeText(
+      screen.getByLabelText('To'),
+      'anna@kestrel.studio, petra@example.invalid, ',
+    );
+    await press('Show Cc and Bcc');
+    await fireEvent.changeText(
+      screen.getByLabelText('Cc'),
+      'milan@Kestrel.Studio, ',
+    );
+    await fireEvent.changeText(
+      screen.getByLabelText('Bcc'),
+      'ops@kestrel.studio, ',
+    );
+    const kestrel = [
+      'To: anna@kestrel.studio',
+      'Cc: milan@Kestrel.Studio',
+      'Bcc: ops@kestrel.studio',
+    ];
+    const shown = (name: string) => screen.queryByRole('button', { name });
+    const milan = screen.getByRole('button', {
+      name: 'Cc: milan@Kestrel.Studio',
+    });
+    expect(milan).toHaveProp('accessibilityActions', [
+      { name: 'Remove “kestrel.studio” Recipients…' },
+    ]);
+    const menu = assetMenuOf(milan);
+    expect(
+      menu.sections.map(({ items }) => items.map(({ title }) => title)),
+    ).toStrictEqual([['Remove “kestrel.studio” Recipients…']]);
+
+    // The sheet lists every address at the domain, in any field, before anything changes.
+    const ask = async () => {
+      await act(async () => {
+        menu.onSelect({
+          nativeEvent: { id: 'removeDomain\nmilan@Kestrel.Studio' },
+        });
+      });
+    };
+    await ask();
+    expect(sheetShown()).toStrictEqual({
+      title: 'Remove 3 “kestrel.studio” recipients?',
+      detail: '',
+      passage:
+        'anna@kestrel.studio · To\nmilan@Kestrel.Studio · Cc\nops@kestrel.studio · Bcc',
+      buttons: ['Remove 3', 'Cancel'],
+      cancel: 1,
+      symbol: {
+        name: 'tag',
+        color: expect.anything(),
+        tile: expect.anything(),
+      },
+    });
+    await act(async () => {
+      chooseSheetButton('Cancel');
+    });
+    for (const name of kestrel) {
+      expect(shown(name)).toBeOnTheScreen();
+    }
+
+    // Remove takes them out of every field; one Undo brings them all back.
+    await ask();
+    await act(async () => {
+      chooseSheetButton('Remove 3');
+    });
+    for (const name of kestrel) {
+      expect(shown(name)).toBeNull();
+    }
+    expect(shown('To: petra@example.invalid')).toBeOnTheScreen();
+    await press('Undo');
+    for (const name of kestrel) {
+      expect(shown(name)).toBeOnTheScreen();
+    }
+
+    // The token whose menu is open takes the accent fill; removed and restored before its menu
+    // closes, it comes back plain.
+    const ink = () => screen.getByText('milan@Kestrel.Studio');
+    const plain = StyleSheet.flatten(ink().props.style).color;
+    const { onOpen } = assetMenuOf(
+      screen.getByRole('button', { name: kestrel[1]! }),
+    );
+    await act(async () => {
+      onOpen({ nativeEvent: { open: true } });
+    });
+    expect(ink()).toHaveStyle({ color: '#FFFFFF' });
+    await press(kestrel[1]!);
+    expect(shown(kestrel[1]!)).toBeNull();
+    await press('Undo');
+    expect(ink()).toHaveStyle({ color: plain });
+  });
+
+  it('keeps a Reply All’s Cc and Bcc shown when a To token’s domain removal empties them', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const gmail = createSyntheticGmail({ messages: 0 });
+    const message = gmail.deliver({
+      subject: 'Plans',
+      content: { text: 'Shall we meet on Friday?' },
+      headers: { To: 'alex@example.invalid', Cc: 'carol@example.invalid' },
+    });
+    await render(
+      <ReaderApp
+        drafts={createDrafts(storage.native, registration)}
+        gmail={gmail}
+        message={message}
+        registration={registration}
+      />,
+    );
+    // Reply All fills Cc without showing Cc and Bcc for the Draft.
+    await press('Reply All');
+    const tokens = [
+      'To: Maya Chen <maya@example.invalid>',
+      'Cc: carol@example.invalid',
+    ];
+    const [maya] = await Promise.all(
+      tokens.map(async (name) => screen.findByRole('button', { name })),
+    );
+    await act(async () => {
+      assetMenuOf(maya!).onSelect({
+        nativeEvent: { id: 'removeDomain\nmaya@example.invalid' },
+      });
+    });
+    await act(async () => {
+      chooseSheetButton('Remove 2');
+    });
+    for (const name of tokens) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+    expect(screen.getByLabelText('Cc')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Bcc')).toBeOnTheScreen();
+    await press('Undo');
+    for (const name of tokens) {
+      expect(screen.getByRole('button', { name })).toBeOnTheScreen();
+    }
+  });
 
   it('keeps forward and backward deletion attached to their marked characters', async () => {
     expect.hasAssertions();

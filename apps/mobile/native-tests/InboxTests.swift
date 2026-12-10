@@ -6171,6 +6171,58 @@ final class InboxTests: XCTestCase {
     attachScreen("iPhone Search (Command-F)", of: app, to: self)
   }
 
+  // #3764: on iPad a hardware keyboard's R, Shift-R and F start a Reply, Reply All and Forward to
+  // the open message, as the reader toolbar's buttons do, while the search field still takes them
+  // as typing.
+  func testIPadResponseKeys() throws {
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "iPhone's reader has one Reply")
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock {
+      XCUIDevice.shared.orientation = .portrait
+      if app.state != .notRunning { app.terminate() }
+    }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    let rowan = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
+    XCTAssertTrue(rowan.waitForExistence(timeout: 30))
+    rotate(app, to: .landscapeLeft)
+    rowan.tap()
+    let replyAll = app.buttons["Reply All"].firstMatch
+    XCTAssertTrue(replyAll.waitForExistence(timeout: 20))
+    let screen = XCUIScreen.main
+    let composer = app.otherElements["composer-overlay"]
+    let subject = app.textFields["Subject"]
+    for (key, flags, expected, name) in [
+      ("r", XCUIElement.KeyModifierFlags(), "Re: Garden plans for spring", "Reply (R)"),
+      ("r", .shift, "Re: Garden plans for spring", "Reply All (Shift-R)"),
+      ("f", [], "Fwd: Garden plans for spring", "Forward (F)"),
+    ] {
+      // The keys wait for the toolbar's buttons, as a tap does.
+      waitUntil { replyAll.isEnabled && replyAll.isHittable }
+      app.typeKey(key, modifierFlags: flags)
+      XCTAssertTrue(composer.waitForExistence(timeout: 15), "\(name) opened no composer")
+      waitUntil { subject.value as? String == expected }
+      attachScreen("iPad \(name)", of: screen, to: self)
+      app.buttons["Close"].tap()
+      let delete = app.buttons["Delete Draft"]
+      if delete.waitForExistence(timeout: 3) { delete.tap() }
+      waitUntil { !composer.exists }
+    }
+    // The search field takes r, R and f as typing, and no composer opens.
+    let search = app.searchFields["Search senders and subjects"]
+    focus(search) { self.hasFocus(search) }
+    press("r", in: app)
+    app.typeKey("r", modifierFlags: .shift)
+    press("f", in: app)
+    waitUntil { search.value as? String == "rRf" }
+    XCTAssertFalse(composer.exists)
+    attachScreen("iPad search typing r, R and f", of: screen, to: self)
+  }
+
   // #2783: iPhone Settings and the composer in the iOS text styles #2088 lists. Captures Settings,
   // Account & Devices, Notifications (switch rows and a push-button row) and New Message in the
   // runner's appearance, for comparison with the Light and Dark frames.

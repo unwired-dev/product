@@ -1762,6 +1762,72 @@ final class WindowTests: XCTestCase {
     attach(window.screenshot(), "Don’t Suggest This Address hidden")
   }
 
+  // #3779: Control-clicking a recipient token offers Remove “domain” Recipients…; its sheet lists
+  // every address at that domain, Remove takes them out of every field, and Undo restores them.
+  func testRemoveDomainRecipients() throws {
+    try removeDomainRecipients(appearance: "Light")
+  }
+
+  func testRemoveDomainRecipientsDark() throws {
+    try removeDomainRecipients(appearance: "Dark")
+  }
+
+  private func removeDomainRecipients(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    func attach(_ screenshot: XCUIScreenshot, _ name: String) {
+      let attachment = XCTAttachment(screenshot: screenshot)
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    window.buttons["New Message"].click()
+    XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
+    typeRecipient(window.textFields["To"], "petra@example.invalid, ")
+    window.buttons["Show Cc and Bcc"].click()
+    let cc = window.textFields["Cc"]
+    XCTAssertTrue(cc.waitForExistence(timeout: 10))
+    cc.click()
+    cc.typeText("anna@kestrel.studio, milan@kestrel.studio, ")
+    let tokens = ["Cc: anna@kestrel.studio", "Cc: milan@kestrel.studio"].map { window.buttons[$0] }
+    let anna = try XCTUnwrap(tokens.first)
+    XCTAssertTrue(anna.waitForExistence(timeout: 10))
+    XCUIElement.perform(withKeyModifiers: .control) {
+      anna.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+    }
+    let item = app.menuItems["Remove “kestrel.studio” Recipients…"]
+    XCTAssertTrue(item.waitForExistence(timeout: 5))
+    // The menu is its own window, so the screen holds it.
+    attach(XCUIScreen.main.screenshot(), "Remove domain recipients menu")
+    item.click()
+    let sheet = window.sheets.firstMatch
+    XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+    XCTAssertEqual(
+      sheet.textViews.firstMatch.value as? String,
+      "anna@kestrel.studio · Cc\nmilan@kestrel.studio · Cc"
+    )
+    attach(window.screenshot(), "Remove domain recipients review")
+    sheet.buttons["Remove 2"].click()
+    for token in tokens {
+      XCTAssertTrue(token.waitForNonExistence(timeout: 10))
+    }
+    XCTAssertTrue(window.buttons["To: petra@example.invalid"].exists)
+    window.buttons["Undo"].click()
+    for token in tokens {
+      XCTAssertTrue(token.waitForExistence(timeout: 10))
+    }
+  }
+
   // #2594: Send's menu offers Send Now, which hands the message to the Outbox with no Undo Send
   // Window, so it never waits as "Sending soon".
   func testSendNow() throws {

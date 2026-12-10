@@ -358,6 +358,39 @@ export function addRecipients(
   };
 }
 
+// The lowercase domain of an address.
+export const recipientDomain = (address: string) =>
+  address.slice(address.lastIndexOf('@') + 1).toLowerCase();
+
+// The Draft's recipients at `domain`, compared without case, each with its field, in To, Cc and
+// Bcc order.
+export const domainRecipients = (draft: Draft, domain: string) => {
+  const lowercase = domain.toLowerCase();
+  return (['to', 'cc', 'bcc'] as const).flatMap((field) =>
+    draft[field]
+      .filter(({ address }) => recipientDomain(address) === lowercase)
+      .map((recipient) => ({ field, recipient })),
+  );
+};
+
+// The Draft without `removed` recipients, compared without case, in any field.
+export const withoutRecipients = (
+  draft: Draft,
+  removed: readonly Recipient[],
+): Draft => {
+  const addresses = new Set(
+    removed.map(({ address }) => address.toLowerCase()),
+  );
+  const kept = (recipients: readonly Recipient[]) =>
+    recipients.filter(({ address }) => !addresses.has(address.toLowerCase()));
+  return {
+    ...draft,
+    to: kept(draft.to),
+    cc: kept(draft.cc),
+    bcc: kept(draft.bcc),
+  };
+};
+
 const percentDecoded = (value: string) => {
   try {
     return decodeURIComponent(value);

@@ -1124,6 +1124,26 @@ Control-clicking that row opens a menu with **Don’t Suggest This Address** and
 This Address removes the row while To keeps `jo` and its focus: typing `r`
 continues the entry. `testDontSuggestAddressDark` runs it in Dark.
 
+## Mac Remove domain recipients journey
+
+The `testRemoveDomainRecipients` journey uses the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3779](https://github.com/unwired-dev/product/issues/3779)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testRemoveDomainRecipients
+```
+
+A New Message gets `petra@example.invalid` in To and two `kestrel.studio`
+addresses in Cc. Control-clicking the first Cc token opens a menu with
+**Remove “kestrel.studio” Recipients…**, attached as a screen capture; choosing
+it opens the review sheet, attached as a window capture. **Remove 2** takes
+both Cc tokens away and leaves Petra in To, and Undo brings them back.
+`testRemoveDomainRecipientsDark` runs it in Dark.
+
 ## Mac response shortcuts journey
 
 The `testResponseShortcuts` journey uses the same
@@ -1543,6 +1563,15 @@ nothing, J opens the list's first message, J again the one below it and K the fi
 row taking the selected trait. With the search field focused, j and k type into it. The captures
 "iPad Next Message (J)", "iPad Previous Message (K)" and "iPad search typing j and k" are named
 with the appearance.
+
+`testIPadResponseKeys` runs on iPad on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testIPadResponseKeys`
+([#3764](https://github.com/unwired-dev/product/issues/3764)); iPhone skips it. In landscape it
+connects the synthetic Gmail mailbox, opens Rowan Hale's message and presses hardware keys with no
+field focused: R, Shift-R and F each open the composer with the reply's or forward's subject, which
+Close then leaves. With the search field focused, r, R and f type into it and no composer opens.
+The captures "iPad Reply (R)", "iPad Reply All (Shift-R)", "iPad Forward (F)" and "iPad search
+typing r, R and f" are named with the appearance.
 
 `testIPadMoveKey` runs on iPad on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testIPadMoveKey`
