@@ -1157,6 +1157,8 @@ RCT_EXPORT_VIEW_PROPERTY(onSelectionItem, RCTDirectEventBlock)
 @property (nonatomic, copy) RCTDirectEventBlock onSelect;
 #if TARGET_OS_OSX
 @property (nonatomic, strong) NSColor *destructiveColor;
+// Reports `open` as the menu opens and closes, so the content can show it is the menu's target.
+@property (nonatomic, copy) RCTDirectEventBlock onOpen;
 #else
 @property (nonatomic, strong) UIColor *previewColor;
 @property (nonatomic) CGFloat previewRadius;
@@ -1323,6 +1325,18 @@ static NSMenu *UnwiredMenuOf(NSString *title, NSArray<NSDictionary *> *sections,
 {
   if (self.sections.count == 0) return [super menuForEvent:event];
   return UnwiredMenuOf(@"", self.sections, self, self.destructiveColor);
+}
+
+- (void)willOpenMenu:(NSMenu *)menu withEvent:(NSEvent *)event
+{
+  [super willOpenMenu:menu withEvent:event];
+  if (self.onOpen) self.onOpen(@{@"open": @YES});
+}
+
+- (void)didCloseMenu:(NSMenu *)menu withEvent:(NSEvent *)event
+{
+  [super didCloseMenu:menu withEvent:event];
+  if (self.onOpen) self.onOpen(@{@"open": @NO});
 }
 
 - (void)select:(NSMenuItem *)sender
@@ -1501,6 +1515,7 @@ RCT_EXPORT_VIEW_PROPERTY(sections, NSArray)
 RCT_EXPORT_VIEW_PROPERTY(onSelect, RCTDirectEventBlock)
 #if TARGET_OS_OSX
 RCT_EXPORT_VIEW_PROPERTY(destructiveColor, NSColor)
+RCT_EXPORT_VIEW_PROPERTY(onOpen, RCTDirectEventBlock)
 #else
 RCT_EXPORT_VIEW_PROPERTY(previewColor, UIColor)
 RCT_EXPORT_VIEW_PROPERTY(previewRadius, CGFloat)
