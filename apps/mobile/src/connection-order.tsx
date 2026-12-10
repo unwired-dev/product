@@ -204,7 +204,7 @@ export function ConnectionOrderSettings({
                   font({
                     textStyle: device === 'ipad' ? 'subheadline' : 'body',
                   }),
-                  foregroundStyle(colors.textPrimary),
+                  foregroundStyle(colors.accentInk),
                   listRowBackground(colors.fillQuiet),
                 ]}
                 onPress={() => {
