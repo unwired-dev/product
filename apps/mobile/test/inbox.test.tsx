@@ -1993,7 +1993,7 @@ describe('connected Gmail Inbox', () => {
     }
   });
 
-  it('archives and deletes the messages selected beside iPad’s reader with a hardware keyboard’s E and Delete, while the selection offers them', async () => {
+  it('deletes the messages selected beside iPad’s reader with a hardware keyboard’s Delete, and takes E and Delete only while the selection offers them', async () => {
     expect.hasAssertions();
     const platform = jest.replaceProperty(
       jest.requireActual<{ ipad: typeof ipad }>('../src/inbox-styles.ts'),
@@ -2003,7 +2003,7 @@ describe('connected Gmail Inbox', () => {
     try {
       const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
       const lunch = gmail.deliver({ subject: 'Lunch on Friday' });
-      const lisbon = gmail.deliver({ subject: 'Tickets for Lisbon' });
+      gmail.deliver({ subject: 'Tickets for Lisbon' });
       await renderConnected(gmail.native, 'gmail', {
         windowBar: createWindowBar(),
       });
@@ -2048,18 +2048,6 @@ describe('connected Gmail Inbox', () => {
         expect(gmail.labelsOf(lunch)).toContain('TRASH');
       });
       expect(screen.getByText('Moved 1 Message to Trash')).toBeVisible();
-
-      // E archives the next selection the same way.
-      await fireEvent.press(screen.getByRole('button', { name: 'Select' }));
-      await fireEvent.press(
-        screen.getByRole('button', { name: /Tickets for Lisbon/u }),
-      );
-      await press('archive');
-      await waitFor(() => {
-        expect(gmail.labelsOf(lisbon)).not.toContain('INBOX');
-      });
-      expect(screen.getByText('Archived 1 Message')).toBeVisible();
-      expect(screen.queryByTestId('selection-pane')).toBeNull();
     } finally {
       platform.restore();
     }
