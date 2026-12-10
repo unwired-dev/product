@@ -942,7 +942,8 @@ were **Not added** stand in the way, Send stays available and first asks **Send
 without 2 attachments?**, naming each file left out and why ("tour.mov is too
 large and keys.pkpass wasn’t added.") and how many other files will be sent: on
 iPhone and iPad in an alert, for Send and Send Now
-([#2466](https://github.com/unwired-dev/product/issues/2466)), and on the Mac in a
+([#2466](https://github.com/unwired-dev/product/issues/2466)), and Command-Return in the
+Draft editor page ([#3849](https://github.com/unwired-dev/product/issues/3849)), and on the Mac in a
 sheet on the composer's window, for Send from the toolbar, the Send menu and the Command
 Palette and for Send Now ([#2598](https://github.com/unwired-dev/product/issues/2598)),
 in the Draft editor page too ([#3806](https://github.com/unwired-dev/product/issues/3806)).

@@ -1,7 +1,6 @@
 import { ok } from 'node:assert/strict';
 
-import type { Draft } from '@private-email/mail-core/drafts';
-
+import { commandScript } from '@private-email/draft-editor/messages';
 import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
 import { createMailboxes } from '@private-email/mail-core/mailboxes';
 import { createOutbox } from '@private-email/mail-core/outbox';
@@ -19,16 +18,20 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
+import { Alert } from 'react-native';
 
 import { App, alex, registration } from './evaluation-app.tsx';
 import {
   chooseClose,
   commandReturn,
+  lastAdded,
   lastCommand,
   press,
   simulatedPage,
 } from './evaluation-page.ts';
 import { remindFromSendMenu, sendMenuItem } from './send-menu.tsx';
+import { choose as chooseFrom } from './system-menu.tsx';
+import { injectedScripts } from './webview.tsx';
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest requires a module name, not a dynamic import.
 jest.mock('react-native-screens/experimental', () => ({
@@ -54,11 +57,9 @@ const paragraph = (text: string) => ({
 // write.
 const device = async ({
   to = ['sam@example.invalid'],
-  attachments = [],
   beforeWrite = () => Promise.resolve(),
 }: Readonly<{
   to?: readonly string[];
-  attachments?: Draft['attachments'];
   // Runs before each reminder write is stored.
   beforeWrite?: () => Promise<void>;
 }> = {}) => {
@@ -69,7 +70,7 @@ const device = async ({
   const [created] = draftsOf(drafts.getSnapshot());
   ok(created, 'Expected the created Draft');
   await drafts.update(
-    { ...created, to: to.map((address) => ({ address })), attachments },
+    { ...created, to: to.map((address) => ({ address })) },
     created,
   );
   const mailboxes = createMailboxes(
@@ -95,7 +96,7 @@ const device = async ({
     },
     registration,
   );
-  return { drafts, outbox, reminders, id: created.id };
+  return { storage, drafts, outbox, reminders, id: created.id };
 };
 
 // Opens the stored Draft in the page composer and waits until its page is ready.
@@ -154,22 +155,144 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
     jest.useRealTimers();
   });
 
-  it('dims Send Now while Send can’t send, for a file that was not added', async () => {
+  it('waits for a file being added, then asks to send without files that were not added', async () => {
     expect.hasAssertions();
-    const sender = await device({
-      attachments: [
-        {
-          id: 'failed',
-          name: 'chart.png',
-          type: 'image/png',
-          state: 'failed',
-        },
-      ],
-    });
+    const sender = await device();
+    const alert = jest.spyOn(Alert, 'alert').mockReturnValue(undefined);
     try {
       await open(sender);
-      expect(sendMenuItem('Send Now').disabled).toBe(true);
+      const attach = async (
+        file:
+          | Readonly<{ uri: string; name: string; type: string }>
+          | Readonly<{ name: string; type: string; oversized: 'true' }>,
+      ) => {
+        sender.storage.pickNext('files', [file]);
+        await chooseFrom('Add files', 'Attach File');
+        const [added] = lastAdded().attachments;
+        ok(added, `Expected ${file.name}`);
+        return added;
+      };
+      sender.storage.addFile('file:///lease.pdf', 'lease');
+      const lease = await attach({
+        uri: 'file:///lease.pdf',
+        name: 'lease.pdf',
+        type: 'application/pdf',
+      });
+      const tour = await attach({
+        name: 'tour.mov',
+        type: 'video/quicktime',
+        oversized: 'true',
+      });
+      // A file still being added keeps Send and Send Now unavailable, naming it.
+      sender.storage.holdImports();
+      sender.storage.addFile('file:///keys.pkpass', 'keys');
+      const keys = await attach({
+        uri: 'file:///keys.pkpass',
+        name: 'keys.pkpass',
+        type: 'application/vnd.apple.pkpass',
+      });
+      const page = simulatedPage();
+      await page.report({
+        document: [paragraph('Keys')],
+        attachments: [lease, tour, keys],
+      });
+      await screen.findByLabelText('keys.pkpass, Importing…');
+      expect({
+        send: screen.getByRole('button', { name: 'Send' }).props
+          .accessibilityState?.disabled,
+        sendNow: sendMenuItem('Send Now'),
+      }).toMatchObject({
+        send: true,
+        sendNow: {
+          disabled: true,
+          subtitle: expect.stringContaining('keys.pkpass'),
+        },
+      });
+      await press('Cancel adding keys.pkpass', false);
+      await act(async () => {
+        sender.storage.releaseImports();
+      });
+      await screen.findByLabelText('keys.pkpass, Not added: cancelled');
+      await screen.findByLabelText(
+        'tour.mov, Not added: too large for Drafts on this device',
+      );
+
+      // Once only files that were not added are left, Send, Send Now and Command-Return ask
+      // first, once however often they are chosen; Keep Editing changes nothing.
+      expect(sendMenuItem('Send Now')).toMatchObject({ disabled: false });
+      await press('Send', false);
+      await sendMenuItem('Send Now').choose();
+      await commandReturn(false);
+      expect(alert.mock.calls).toStrictEqual([
+        [
+          'Send without 2 attachments?',
+          'tour.mov is too large and keys.pkpass was cancelled. The other file will be sent.',
+          [
+            expect.objectContaining({ text: 'Send Without Them' }),
+            expect.objectContaining({ text: 'Keep Editing', style: 'cancel' }),
+          ],
+          expect.anything(),
+        ],
+      ]);
+      const answer = (choice: number) =>
+        act(async () => {
+          alert.mock.lastCall?.[2]?.[choice]?.onPress?.();
+        });
+      await answer(1);
+      expect({
+        queued: sender.drafts.getOutbox(),
+        open: screen.queryByTestId('message-webview') !== null,
+      }).toStrictEqual({ queued: [], open: true });
+
+      // Send Without Them removes both in the page. A file the page first reports in that
+      // version, after the answer, leaves the Draft open; the next Send sends what it reports,
+      // after the Undo Send Window.
+      sender.storage.addFile('file:///plan.pdf', 'plan');
+      const plan = await attach({
+        uri: 'file:///plan.pdf',
+        name: 'plan.pdf',
+        type: 'application/pdf',
+      });
+      await press('Send', false);
+      await answer(0);
+      const removals = injectedScripts.filter((script) =>
+        script.includes('"type":"remove"'),
+      );
+      await page.report({
+        document: [paragraph('Keys')],
+        attachments: [lease, plan],
+      });
+      await acknowledge();
+      const stayed = {
+        queued: sender.drafts.getOutbox(),
+        open: screen.queryByTestId('message-webview') !== null,
+      };
+      await press('Send', false);
+      await acknowledge();
+      await waitFor(() => {
+        expect(screen.queryByTestId('message-webview')).toBeNull();
+      });
+      const [queued] = sender.drafts.getOutbox();
+      expect({
+        stayed,
+        removals,
+        asked: alert.mock.calls.length,
+        id: queued?.id,
+        state: queued?.state,
+        attachments: queued?.draft.attachments?.map(({ id }) => id),
+      }).toStrictEqual({
+        stayed: { queued: [], open: true },
+        removals: [
+          commandScript({ type: 'remove', id: tour.id }),
+          commandScript({ type: 'remove', id: keys.id }),
+        ],
+        asked: 2,
+        id: sender.id,
+        state: 'waiting',
+        attachments: [lease.id, plan.id],
+      });
     } finally {
+      alert.mockRestore();
       sender.outbox.dispose();
     }
   });

@@ -125,6 +125,10 @@ their controls stop accepting input and leave VoiceOver immediately.
   any of the editor's fields presses **Send**, as a tap does; it does nothing while
   **Send** is unavailable or the save question is open, and types nothing into the
   page ([#3807](https://github.com/unwired-dev/product/issues/3807)).
+  When files were **Not added**, **Send**, **Send Now** and Command-Return first ask
+  **Send without N attachments?** in the current composer's alert. **Send Without Them**
+  removes each in the page, as one edit per file, then sends
+  ([#3849](https://github.com/unwired-dev/product/issues/3849)).
 - **Leaving.** Opening another Draft, **New Message** or received mail
   asks the same question first, on iPhone and iPad in a system alert; it leaves once the Draft is saved, deleted or
   unchanged. On Mac, Command-W, the window's close button and Quit ask too, and the
