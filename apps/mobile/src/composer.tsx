@@ -7174,7 +7174,7 @@ function Editor({
 // The composer's keyboard-avoiding layout, where a hardware keyboard's Command-Return from any of
 // its fields runs `onSend`. While `paused`, as while the Close question covers Send, the key does
 // nothing.
-function SendKeys({
+export function SendKeys({
   paused,
   onSend,
   children,

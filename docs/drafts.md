@@ -321,7 +321,9 @@ transport and known native exit gaps.
   composer's fields presses **Send**, as a tap does: it sends through the same
   checks, or, while Send waits, shows what it waits for, and it does nothing while
   the Draft is saving or Close's question is open. It never types a line break
-  ([#3758](https://github.com/unwired-dev/product/issues/3758)).
+  ([#3758](https://github.com/unwired-dev/product/issues/3758)). The
+  [Draft editor page](draft-editor-evaluation.md) composer does the same
+  ([#3807](https://github.com/unwired-dev/product/issues/3807)).
 
 The document keeps links on its text. A link destination must be an `http`,
 `https`, `mailto` or `tel` address; a Draft holding any other destination is

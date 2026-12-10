@@ -7364,6 +7364,57 @@ final class InboxTests: XCTestCase {
     keep.tap()
   }
 
+  // #3807: in the Draft editor page, a hardware keyboard's Command-Return presses Send, as in the
+  // current composer (#3758). Without a recipient the Outbox refuses and the body keeps its text;
+  // with one it sends from the focused page body.
+  func testDraftEditorCommandReturn() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    signInToDraftEditor(app)
+    app.buttons["New Message"].tap()
+    let body = app.webViews.textViews["Message body"]
+    XCTAssertTrue(body.waitForExistence(timeout: 30))
+    waitUntil({ self.pageReady(app) }, timeout: 30)
+    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+      .withOffset(CGVector(dx: 24, dy: 24))
+    // Again if a loaded host's first tap lands before the page's editor takes focus.
+    let focusBody = {
+      let focused = NSPredicate { _, _ in self.hasFocus(body) }
+      for _ in 0..<3 where !self.hasFocus(body) {
+        firstParagraph.tap()
+        _ = XCTWaiter.wait(
+          for: [XCTNSPredicateExpectation(predicate: focused, object: nil)], timeout: 10)
+      }
+      XCTAssertTrue(self.hasFocus(body), "The page body never took keyboard focus")
+    }
+    focusBody()
+    press("seats", in: app)
+    waitUntil({ (body.value as? String)?.lowercased().contains("seats") == true }, timeout: 30)
+    let typed = try XCTUnwrap(body.value as? String)
+    app.typeKey("\n", modifierFlags: .command)
+    XCTAssertTrue(app.staticTexts["Add a recipient before sending."].waitForExistence(timeout: 30))
+    XCTAssertTrue(body.exists, "Command-Return sent a Draft without a recipient")
+    XCTAssertEqual(body.value as? String, typed, "Command-Return typed into the body")
+    attachScreen("Draft editor page Command-Return without a recipient", of: app, to: self)
+    let to = app.textFields["To"]
+    focus(to) { self.hasFocus(to) }
+    type("maya@example.invalid", into: to)
+    focusBody()
+    app.typeKey("\n", modifierFlags: .command)
+    XCTAssertTrue(body.waitForNonExistence(timeout: 30), "Command-Return did not send")
+    openOutbox(app)
+    XCTAssertTrue(
+      app.descendants(matching: .any).matching(
+        NSPredicate(format: "label ENDSWITH %@", ". Sending soon")
+      ).firstMatch.waitForExistence(timeout: 10))
+    attachScreen("Outbox after Draft editor page Command-Return", of: app, to: self)
+  }
+
   // #2892: in the 442pt portrait docked reply, a list's longer Text style title truncates and the
   // folded format bar's file menu stays on the bar, in both composers.
   func testDockedFormatBar() throws {

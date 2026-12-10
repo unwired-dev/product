@@ -1781,6 +1781,16 @@ iPhone it focuses To and shows **Add a recipient to send.**, as a tap on Send do
 and the Outbox lists the message as sending soon. The captures "Command-Return without a recipient"
 and "Outbox after Command-Return" are named with the appearance.
 
+`testDraftEditorCommandReturn` runs the same journey in the Draft editor page
+([#3807](https://github.com/unwired-dev/product/issues/3807)) on a
+`registration-draft-editor` Release build with `UNWIRED_JOURNEY=testDraftEditorCommandReturn`.
+After signing in it opens New Message and types `seats` into the focused page body with hardware
+key presses. Command-Return without a recipient keeps the editor open with **Add a recipient
+before sending.** and the body unchanged. With `maya@example.invalid` typed into To and the body
+focused again, Command-Return closes the editor, and the Outbox lists the message as sending soon.
+The captures "Draft editor page Command-Return without a recipient" and "Outbox after Draft editor
+page Command-Return" are named with the appearance.
+
 ## iPad expanded composer keyboard journey
 
 `testExpandedComposerKeyboard` runs on a `registration-declined` Release build with

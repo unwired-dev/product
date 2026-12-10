@@ -83,7 +83,6 @@ import {
   Text,
   View,
 } from 'react-native';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { SafeAreaView } from 'react-native-screens/experimental';
 import { WebView } from 'react-native-webview';
 
@@ -115,6 +114,7 @@ import {
   savedOf,
   SendButton,
   SendingMailbox,
+  SendKeys,
   sendNowOf,
   slashPickers,
   SlashMenuPanel,
@@ -1590,11 +1590,21 @@ function EvaluationEditor({
     <SafeAreaView
       edges={{ top: true, bottom: true, left: true, right: true }}
       style={[s.fill, { backgroundColor: colors.surfaceContent }]}>
-      <KeyboardAvoidingView
+      <SendKeys
         behavior="padding"
         enabled={layout.avoidKeyboard}
         keyboardVerticalOffset={layout.top}
-        style={s.fill}>
+        style={s.fill}
+        paused={closing === 'saving'}
+        onSend={() => {
+          // As a tap on Send, which is unavailable while a file is still being added or Close asks.
+          if (
+            asking.current === undefined &&
+            addingAsset(authored.current, store.getImports()) === undefined
+          ) {
+            void send();
+          }
+        }}>
         <View style={s.fill}>
           <EditorHeader
             subject={draft.subject}
@@ -1918,7 +1928,7 @@ function EvaluationEditor({
             onHide={hide}
           />
         )}
-      </KeyboardAvoidingView>
+      </SendKeys>
     </SafeAreaView>
   );
 }

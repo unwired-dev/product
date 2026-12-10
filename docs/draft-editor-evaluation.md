@@ -117,7 +117,10 @@ their controls stop accepting input and leave VoiceOver immediately.
   which saves the Draft as **Save Draft** does, keeping the editor open, then stores
   its Send Reminder. The editor shows the reminder in the current composer's banner
   with **Change** and **Remove Reminder**, and sending, **Delete Draft** or closing an
-  empty Draft removes it.
+  empty Draft removes it. With a hardware keyboard, Command-Return from the page or
+  any of the editor's fields presses **Send**, as a tap does; it does nothing while
+  **Send** is unavailable or the save question is open, and types nothing into the
+  page ([#3807](https://github.com/unwired-dev/product/issues/3807)).
 - **Leaving.** Opening another Draft, **New Message** or received mail
   asks the same question first, on iPhone and iPad in a system alert; it leaves once the Draft is saved, deleted or
   unchanged. On Mac, Command-W, the window's close button and Quit ask too, and the
