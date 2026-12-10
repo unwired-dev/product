@@ -569,10 +569,6 @@ describe('message list', () => {
     // The backfill pauses after its first 300 messages, above the archived one.
     gmail.failPage('300', { code: 'unavailable' });
     const inbox = createInboxStore(gmail.native);
-    const listed = () => {
-      const state = inbox.getSnapshot();
-      return state.kind === 'ready' ? state.messages.map(({ id }) => id) : [];
-    };
     try {
       await inbox.load();
       await waitFor(() => {
@@ -603,9 +599,13 @@ describe('message list', () => {
       await fireEvent.changeText(field, '');
       // The list keeps its downloaded mail contiguous above the paused download.
       await waitFor(() => {
-        expect(listed()).not.toContain(restored);
+        expect(inbox.getSnapshot()).toMatchObject({
+          messages: expect.not.arrayContaining([
+            expect.objectContaining({ id: restored }),
+          ]),
+        });
       });
-      expect(listed()).toHaveLength(300);
+      expect(inbox.getSnapshot()).toHaveProperty('messages.length', 300);
     } finally {
       await cleanup();
       inbox.forget();

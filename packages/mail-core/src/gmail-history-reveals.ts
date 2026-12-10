@@ -78,6 +78,18 @@ const covered = (document: MailboxDocument | undefined, label: string) => {
   return cached.length < cacheLimit && !listing;
 };
 
+// A read segment's messages the view can show, or that a later change may admit to it.
+const keptOf = (
+  label: string,
+  segment: readonly GmailMessage[],
+  history: MailboxHistory,
+) => {
+  const changed = new Set(history.changes.map(({ id }) => id));
+  return segment.filter(
+    (message) => changed.has(message.id) || inView(label, labelsOf(message)),
+  );
+};
+
 // Owns only the device-memory cursors. The Inbox supplies its current snapshot, decoded segment
 // reads and publication, retaining mailbox fencing and failure recovery at that boundary.
 export function createHistoryReveals<E>({
@@ -161,7 +173,8 @@ export function createHistoryReveals<E>({
               message === undefined || within(message) ? [] : [message],
             ),
           ),
-          ...(history.previous === undefined
+          ...(history.previous === undefined ||
+          !samePrefix(entry.replacement.names, history.current)
             ? []
             : overlaid(
                 history.changes.slice(history.reconcilingThrough ?? 0),
@@ -178,32 +191,29 @@ export function createHistoryReveals<E>({
       ? cached
       : Arr.sort([...cached, ...rows], newestFirst);
   };
-  // A read segment's messages the view can show, or that a later change may admit to it.
-  const keptOf = (
-    label: string,
-    segment: readonly GmailMessage[],
-    history: MailboxHistory,
-  ) => {
-    const changed = new Set(history.changes.map(({ id }) => id));
-    return segment.filter(
-      (message) => changed.has(message.id) || inView(label, labelsOf(message)),
-    );
-  };
   // Adds a read segment's messages the view can show, and moves the frontier to its oldest
   // receipt. Segments of a pass still listing can overlap, so the frontier is the oldest seen.
+  // A segment of a pass after an expired history ID only adds to what search lists.
   const advance = ({
     label,
     name,
+    replacement,
     segment,
     history,
   }: Readonly<{
     label: string;
     name: string;
+    replacement: boolean;
     segment: readonly GmailMessage[];
     history: MailboxHistory;
   }>) => {
     const entry = reveals.get(label);
     if (entry === undefined) {
+      return;
+    }
+    if (replacement) {
+      entry.replacement.names.push(name);
+      entry.replacement.messages.push(...keptOf(label, segment, history));
       return;
     }
     entry.names.push(name);
@@ -256,6 +266,26 @@ export function createHistoryReveals<E>({
       )
     );
   };
+  // The shown pass's next segment for the view to read. Once none is left, search reads the
+  // segments a pass after an expired history ID has saved, starting again when that pass did.
+  const nextSegment = (label: string, history: MailboxHistory) => {
+    const entry = reveals.get(label);
+    if (entry === undefined) {
+      return undefined;
+    }
+    const name = shownPass(history).segments[entry.names.length]?.name;
+    if (name !== undefined) {
+      return { name, replacement: false };
+    }
+    if (history.previous === undefined || !searches.has(label)) {
+      return undefined;
+    }
+    if (!samePrefix(entry.replacement.names, history.current)) {
+      entry.replacement = { names: [], messages: [] };
+    }
+    const next = history.current.segments[entry.replacement.names.length]?.name;
+    return next === undefined ? undefined : { name: next, replacement: true };
+  };
   // Reads further segments until the view has the messages it asked for or the pass runs out; a
   // fold or a completed pass rewrote the segments, so the view reads them again. Publishes only
   // when the view's revealed rows changed.
@@ -288,44 +318,20 @@ export function createHistoryReveals<E>({
             }
             entry.pass = pass;
           }
-          // A pass after an expired history ID that completed, or began again, retires its cursor.
-          const replacing =
-            history.previous === undefined ? undefined : history.current;
-          if (
-            entry.replacement.names.length > 0 &&
-            (replacing === undefined ||
-              !samePrefix(entry.replacement.names, replacing))
-          ) {
-            entry.replacement = { names: [], messages: [] };
-            changed = true;
-          }
-          const name = pass.segments[entry.names.length]?.name;
-          // Search reads the new pass's saved segments once the shown pass has none left.
-          const next =
-            name ??
-            (searches.has(label)
-              ? replacing?.segments[entry.replacement.names.length]?.name
-              : undefined);
+          const next = nextSegment(label, history);
           if (
             next === undefined ||
             satisfied(label, current.document, history)
           ) {
             break;
           }
-          const segment = yield* read(current.scope, next);
+          const segment = yield* read(current.scope, next.name);
           // When a commit changed the shown document meanwhile, the next round reads against it.
           if (snapshot() === current) {
             if (Option.isNone(segment)) {
               break;
             }
-            if (name === undefined) {
-              entry.replacement.names.push(next);
-              entry.replacement.messages.push(
-                ...keptOf(label, segment.value, history),
-              );
-            } else {
-              advance({ label, name, segment: segment.value, history });
-            }
+            advance({ label, ...next, segment: segment.value, history });
             changed = true;
           }
         }
