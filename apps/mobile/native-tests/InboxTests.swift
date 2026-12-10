@@ -4610,12 +4610,18 @@ final class InboxTests: XCTestCase {
     XCTAssertEqual(destination.value as? String, "https://example.com")
     dismissLinkEditor(app, field: destination, pad: pad)
 
-    // One Undo removes the link and keeps its text; Redo restores it.
+    // One Undo removes the link and keeps its text; Redo restores it. #3699: Apply left the caret
+    // after the link, where Undo keeps it (#3492), so once no link touches it Edit Link is
+    // unavailable, as on the Mac.
     formatControl("Undo", in: app).tap()
-    XCTAssertTrue(formatControl("Add Link", in: app).waitForExistence(timeout: 10))
+    let unlinked = formatControl("Edit Link", in: app)
+    XCTAssertTrue(unlinked.waitForExistence(timeout: 10))
+    waitUntil { !unlinked.isEnabled }
     XCTAssertEqual(body.value as? String, "Keyboard reply")
     formatControl("Redo", in: app).tap()
-    XCTAssertTrue(formatControl("Edit Link", in: app).waitForExistence(timeout: 10))
+    let relinked = formatControl("Edit Link", in: app)
+    XCTAssertTrue(relinked.waitForExistence(timeout: 10))
+    waitUntil { relinked.isEnabled }
     XCTAssertEqual(body.value as? String, "Keyboard reply")
     if pad {
       app.buttons["Collapse"].tap()
