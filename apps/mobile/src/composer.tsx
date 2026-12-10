@@ -208,6 +208,7 @@ import {
 import {
   ComposerActions,
   FormatBar,
+  formatBarLinkSize,
   FormatPanel,
   GeneratePrompt,
   kindStyles,
@@ -6509,6 +6510,7 @@ function Editor({
             disabled={sending}
             link={editableLinkAt(textOf(draft.body), selection)}
             popover
+            size={formatBarLinkSize}
             {...(lists === undefined
               ? {}
               : {
