@@ -187,7 +187,7 @@ catalogs:
   macos:
     '@react-native-clipboard/clipboard': '1.16.3'
     'fast-text-encoding': '1.0.6'
-    '@react-native/babel-preset': '0.83.10'
+    '@react-native/babel-preset': '0.89.0'
     '@react-native/metro-config': '0.83.10'
     '@react-native-community/cli': '20.2.0'
     '@types/react': '19.2.18'
