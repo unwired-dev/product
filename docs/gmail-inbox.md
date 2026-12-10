@@ -159,8 +159,16 @@ toolbar's integrated search field, [#1534](https://github.com/unwired-dev/produc
 matches the **Durable Message Metadata** already in each mailbox's encrypted cache:
 the sender's name and address and the subject. Every word of the query must appear
 in one of them, ignoring case and accents, so `cafe oliver` finds Oliver's
-`Café on Saturday`. A listed message also matches when its body saved in the
-[Bounded Encrypted Body Cache](private-inbox-storage.md#message-body-cache) holds every word, as
+`Café on Saturday`. Four fields, typed as Gmail reads them, narrow the results by that metadata
+instead ([#3819](https://github.com/unwired-dev/product/issues/3819)): `from:anna` keeps mail whose
+sender's name or address holds `anna`, `has:attachment` mail the row's attachment sign marks (Microsoft's `hasAttachments`, or
+a top-level `multipart/mixed` for Gmail and IMAP),
+and `after:2026-10-01` or `before:2026/10/01` mail received on or after that day, or before it, in
+the device's time zone. The other words then match as above, and a query of fields alone lists all
+the mail they select. Any other field, or a date that does not exist, stays a word, so it never
+widens the results; the remaining fields of
+[#1700](https://github.com/unwired-dev/product/issues/1700) are not read yet. A listed message also matches when its body saved in the
+[Bounded Encrypted Body Cache](private-inbox-storage.md#message-body-cache) holds every other word and the fields select it, as
 the reader shows that body ([#3649](https://github.com/unwired-dev/product/issues/3649)); a
 message without a saved body, or with only a prefetch exclusion marker, matches by its metadata
 alone. The bodies' text is read from the cache when a query is typed and kept in memory only while

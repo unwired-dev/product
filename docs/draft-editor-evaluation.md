@@ -111,13 +111,20 @@ their controls stop accepting input and leave VoiceOver immediately.
   shows the reminder in the current composer's banner with **Change** and
   **Remove Reminder**, and sending, **Don’t Save** or closing an empty Draft removes
   it.
+  As in the current Mac composer, Send waits while a file is still being added, and
+  Send names that file. When files were **Not added**, Send first asks **Send without N
+  attachments?** in a sheet. **Send Without Them** removes each in the page, as one edit per file, then sends
+  ([#3806](https://github.com/unwired-dev/product/issues/3806)).
   On iPhone and iPad, **Send** is the current composer's [Send menu](drafts.md#storage-and-isolation)
   ([#3427](https://github.com/unwired-dev/product/issues/3427)): a long press offers
   **Send Now**, which sends without the Undo Send Window, and **Remind Me to Send…**,
   which saves the Draft as **Save Draft** does, keeping the editor open, then stores
   its Send Reminder. The editor shows the reminder in the current composer's banner
   with **Change** and **Remove Reminder**, and sending, **Delete Draft** or closing an
-  empty Draft removes it.
+  empty Draft removes it. With a hardware keyboard, Command-Return from the page or
+  any of the editor's fields presses **Send**, as a tap does; it does nothing while
+  **Send** is unavailable or the save question is open, and types nothing into the
+  page ([#3807](https://github.com/unwired-dev/product/issues/3807)).
 - **Leaving.** Opening another Draft, **New Message** or received mail
   asks the same question first, on iPhone and iPad in a system alert; it leaves once the Draft is saved, deleted or
   unchanged. On Mac, Command-W, the window's close button and Quit ask too, and the

@@ -321,7 +321,9 @@ transport and known native exit gaps.
   composer's fields presses **Send**, as a tap does: it sends through the same
   checks, or, while Send waits, shows what it waits for, and it does nothing while
   the Draft is saving or Close's question is open. It never types a line break
-  ([#3758](https://github.com/unwired-dev/product/issues/3758)).
+  ([#3758](https://github.com/unwired-dev/product/issues/3758)). The
+  [Draft editor page](draft-editor-evaluation.md) composer does the same
+  ([#3807](https://github.com/unwired-dev/product/issues/3807)).
 
 The document keeps links on its text. A link destination must be an `http`,
 `https`, `mailto` or `tel` address; a Draft holding any other destination is
@@ -717,6 +719,17 @@ cannot be read says Templates unavailable with Try Again, never No templates, an
 signing in to another Product Account discards the editor. The frame's "Used N
 times" detail is not shown: templates do not count their uses.
 
+On iPhone and iPad, Settings › Templates, after Signatures under Composing, does
+the same ([#3790](https://github.com/unwired-dev/product/issues/3790)). Below the
+Profiles' lists, iPhone draws the Subject and body, then Insert Variable, Add Link
+and New Template rows and the Save Template button; iPad draws the hint and one
+row of New Template, Add Link, Insert Variable and Save Template buttons. New
+Template asks for the name in the system text prompt, and choosing another
+template or New Template with unsaved changes asks Save, Don’t Save or Cancel in
+a system alert. Leaving the destination stores the changes, as the signature
+editor does, and an alert says when that save is refused; the changes then open
+with the template again. Nothing is stored once another Product Account signed in.
+
 The [Tiptap evaluation editor](draft-editor-evaluation.md) is an opt-in test build
 of the body editor for comparison with this composer; it does not change it.
 
@@ -931,8 +944,10 @@ large and keys.pkpass wasn’t added.") and how many other files will be sent: o
 iPhone and iPad in an alert, for Send and Send Now
 ([#2466](https://github.com/unwired-dev/product/issues/2466)), and on the Mac in a
 sheet on the composer's window, for Send from the toolbar, the Send menu and the Command
-Palette and for Send Now ([#2598](https://github.com/unwired-dev/product/issues/2598)).
-**Send Without Them** removes those files as one edit and
+Palette and for Send Now ([#2598](https://github.com/unwired-dev/product/issues/2598)),
+in the Draft editor page too ([#3806](https://github.com/unwired-dev/product/issues/3806)).
+**Send Without Them** removes those files, as one edit in the current composer and
+one edit per file in the Draft editor page, and
 sends the rest as the chosen action would; **Keep Editing** leaves the Draft as it
 was. When the Draft's files change while the question is open, Send leaves the
 Draft open to ask again. `leftOutQuestion` in `@private-email/mail-core/drafts`

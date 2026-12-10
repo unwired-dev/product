@@ -7,9 +7,17 @@ import { savedBodyMatches, searchMessages } from '../src/mailboxes.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
 
-type Listed = Readonly<{ id: string; subject: string }>;
+type Listed = Readonly<{
+  id: string;
+  subject: string;
+  receivedAt: string;
+  attachment?: true;
+}>;
 
 const listed = (state: GmailInboxState | ImapFolderView): readonly Listed[] =>
+  state.kind === 'ready' ? state.messages : [];
+
+const readyMessages = (state: GmailInboxState) =>
   state.kind === 'ready' ? state.messages : [];
 
 const idOf = (messages: readonly Listed[], subject: string) => {
@@ -40,8 +48,8 @@ const search = async (
   const entries = listing.map((message) => ({ mailbox, message }));
   const found = await savedBodyMatches(
     entries,
-    searchMessages(entries, query),
-    query,
+    searchMessages(entries, query, 'UTC'),
+    { query, timeZone: 'UTC' },
   );
   return found.map(({ message }) => message.subject);
 };
@@ -108,6 +116,97 @@ describe('searching saved bodies', () => {
     await expect(inbox.searchBodies([lunch], ['cafe'])).resolves.toStrictEqual(
       new Set(),
     );
+  });
+
+  it('narrows the saved results by from:, has:attachment, after: and before:, in the device time zone', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const anna = 'Anna Horáková <anna@studio.invalid>';
+    // Received at 00:30 on 1 October in Prague, still 30 September in UTC.
+    gmail.deliver({
+      subject: 'September notes',
+      from: anna,
+      at: Date.UTC(2026, 8, 30, 22, 30),
+    });
+    // A single readable part: no attachment.
+    gmail.deliver({
+      subject: 'Correction',
+      from: 'Anna Beneš <benes@example.invalid>',
+      at: Date.UTC(2026, 9, 3, 12),
+      content: { single: true, text: 'The VAT number was wrong.' },
+    });
+    const studio = gmail.deliver({
+      subject: 'Studio',
+      at: Date.UTC(2026, 9, 7, 12),
+      content: { text: 'Here is the receipt.' },
+    });
+    const workshop = gmail.deliver({
+      subject: 'Workshop',
+      from: anna,
+      at: Date.UTC(2026, 9, 19, 12),
+      content: { text: 'Thanks, the receipt is attached.' },
+    });
+    const inbox = createInboxStore(gmail.native);
+    onTestFinished(() => {
+      inbox.forget();
+    });
+    await inbox.load();
+    await inbox.readMessage(studio);
+    await inbox.readMessage(workshop);
+    const mailbox = {
+      id: 'connection',
+      profile: 'default',
+      state: inbox.getSnapshot(),
+      inbox,
+    };
+    const entries = readyMessages(inbox.getSnapshot()).map((message) => ({
+      mailbox,
+      message,
+    }));
+    const search = async (query: string, timeZone: string) => {
+      const found = await savedBodyMatches(
+        entries,
+        searchMessages(entries, query, timeZone),
+        { query, timeZone },
+      );
+      return found.map(({ message }) => message.subject);
+    };
+    const results = async (queries: readonly string[], timeZone: string) =>
+      Object.fromEntries(
+        await Promise.all(
+          queries.map(async (query) => [query, await search(query, timeZone)]),
+        ),
+      );
+    const expected = {
+      // The sender's name or address, ignoring case and accents.
+      'FROM:anna': ['Workshop', 'Correction', 'September notes'],
+      'from:horakova': ['Workshop', 'September notes'],
+      'from:studio.invalid': ['Workshop', 'September notes'],
+      'from:anna has:attachment': ['Workshop', 'September notes'],
+      // after: includes the day it names and before: leaves it out, as Gmail reads them.
+      'after:2026-10-01': [
+        'Workshop',
+        'Studio',
+        'Correction',
+        'September notes',
+      ],
+      'after:2026/10/1 before:2026-10-07': ['Correction', 'September notes'],
+      // A saved body matches the other words only where the fields select its message.
+      receipt: ['Workshop', 'Studio'],
+      'from:anna receipt': ['Workshop'],
+      // An unknown field or an unreadable date stays a word, which nothing holds.
+      'has:pdf': [],
+      'after:2026-02-31': [],
+      'after:2026/10-01': [],
+      'from:': [],
+    };
+
+    await expect(
+      results(Object.keys(expected), 'Europe/Prague'),
+    ).resolves.toStrictEqual(expected);
+    await expect(results(['after:2026-10-01'], 'UTC')).resolves.toStrictEqual({
+      'after:2026-10-01': ['Workshop', 'Studio', 'Correction'],
+    });
   });
 
   it('keeps the metadata results when saved bodies cannot be read', async () => {

@@ -81,6 +81,7 @@ export type SettingsDestination =
   | 'mailboxes'
   | 'profiles'
   | 'signatures'
+  | 'templates'
   | 'notifications'
   | 'blockedSenders'
   | 'reading'
@@ -99,7 +100,13 @@ const sections = [
     ],
   },
   { title: 'mail', items: [{ id: 'reading', icon: 'text.book.closed' }] },
-  { title: 'composing', items: [{ id: 'signatures', icon: 'signature' }] },
+  {
+    title: 'composing',
+    items: [
+      { id: 'signatures', icon: 'signature' },
+      { id: 'templates', icon: 'doc.on.doc' },
+    ],
+  },
   {
     title: 'automation',
     items: [
@@ -1285,7 +1292,7 @@ function Hairline() {
 
 // Push buttons beside other controls keep their own width; elsewhere a push button takes its
 // column's width so a long title wraps.
-const InlinePushButtons = createContext(false);
+export const InlinePushButtons = createContext(false);
 
 // A row: an optional SF Symbol or icon view, the title and its subtitle, then its trailing controls.
 export function SettingsRow({

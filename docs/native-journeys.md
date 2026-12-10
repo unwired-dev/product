@@ -1403,6 +1403,21 @@ fires nothing, and a tap opens Email Accounts; relaunched at the largest text si
 stays within the window and is captured again
 ([#3147](https://github.com/unwired-dev/product/issues/3147)).
 
+## iPhone and iPad template settings journey
+
+`testTemplateSettings` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testTemplateSettings`
+([#3790](https://github.com/unwired-dev/product/issues/3790)). It connects the synthetic Gmail
+mailbox and opens Settings › Templates, which first says No templates; iPad shows Settings in
+landscape, as its P1 frame does. New Template names Lease follow-up, Pilot follow-up and Out of
+Office in a system alert, and each opens once stored. The journey writes the Pilot follow-up of the
+#1714 I1 and P1 frames into its subject and body and ends the body with My Name from Insert
+Variable. After Save Template, choosing another template leaves without asking, and the Pilot
+follow-up opens again with its saved subject. The captures "No templates", "New Template",
+"I1 Insert Variable" and "I1 Templates" (iPad: "P1 …") are named with the appearance. iPad then
+relaunches at the largest text size in portrait: Add Link starts its row with New Template and stays
+inside the editor, captured as "P1 Templates at the largest text size".
+
 ## iPhone and iPad New Label journey
 
 `testNewLabel` runs on a `registration-declined` Release build with
@@ -1789,6 +1804,16 @@ iPhone it focuses To and shows **Add a recipient to send.**, as a tap on Send do
 `maya@example.invalid` typed into To and the body focused again, Command-Return closes the composer,
 and the Outbox lists the message as sending soon. The captures "Command-Return without a recipient"
 and "Outbox after Command-Return" are named with the appearance.
+
+`testDraftEditorCommandReturn` runs the same journey in the Draft editor page
+([#3807](https://github.com/unwired-dev/product/issues/3807)) on a
+`registration-draft-editor` Release build with `UNWIRED_JOURNEY=testDraftEditorCommandReturn`.
+After signing in it opens New Message and types `seats` into the focused page body with hardware
+key presses. Command-Return without a recipient keeps the editor open with **Add a recipient
+before sending.** and the body unchanged. With `maya@example.invalid` typed into To and the body
+focused again, Command-Return closes the editor, and the Outbox lists the message as sending soon.
+The captures "Draft editor page Command-Return without a recipient" and "Outbox after Draft editor
+page Command-Return" are named with the appearance.
 
 ## iPad expanded composer keyboard journey
 

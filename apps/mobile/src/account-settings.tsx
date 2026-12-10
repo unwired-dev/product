@@ -96,6 +96,7 @@ import {
 } from './settings.tsx';
 import { SignatureSettings } from './signature-settings.tsx';
 import { SpamTrashFolders } from './spam-trash-settings.tsx';
+import { TemplateSettings } from './template-settings.tsx';
 import { usePalette } from './theme.ts';
 import { TrustedDevices } from './trusted-devices.tsx';
 
@@ -1450,6 +1451,13 @@ export function AccountSettings({
         <SignatureSettings
           mailboxes={mailboxes}
           store={store}
+        />
+      ) : null}
+      {destination === 'templates' ? (
+        <TemplateSettings
+          key={snapshot.productAccountId}
+          profiles={profilesOf(snapshot)}
+          registration={store}
         />
       ) : null}
       {destination === 'notifications' ? (

@@ -394,6 +394,7 @@ describe('mailbox connections and the unified Inbox', () => {
       searchMessages(
         inboxMessages(offline.getSnapshot(), { ...everything, mailbox }),
         query,
+        'UTC',
       ).map(({ mailbox: { address }, message }) => [address, message.subject]);
     expect(search(undefined, 'maya')).toStrictEqual([
       ['other@example.invalid', 'Invoice'],
@@ -448,6 +449,7 @@ describe('mailbox connections and the unified Inbox', () => {
       searchMessages(
         inboxMessages(mailboxes.getSnapshot(), everything),
         'maya',
+        'UTC',
       ),
     ).toHaveLength(1);
     await expect(otherInbox.savedBodies([studio])).resolves.toStrictEqual(
@@ -1821,7 +1823,7 @@ describe('searching saved metadata', () => {
       },
     ] as const;
     const search = (query: string) =>
-      searchMessages(inboxMessages(listing, everything), query).map(
+      searchMessages(inboxMessages(listing, everything), query, 'UTC').map(
         ({ message }) => message.id,
       );
     expect(

@@ -88,6 +88,20 @@ export const press = async (name: string | Readonly<RegExp>, flush = true) => {
   await finish(() => fireEvent.press(button), flush);
 };
 
+// A hardware keyboard's Command-Return in the page, which the composer's key view around it takes.
+export const commandReturn = (flush = true) =>
+  finish(() => {
+    let node = screen.getByTestId('message-webview').parent;
+    while (
+      node !== null &&
+      !(node.type === 'UnwiredArrowKeys' && node.props.send === true)
+    ) {
+      node = node.parent;
+    }
+    ok(node !== null, 'Expected a key view that sends');
+    return fireEvent(node, 'send');
+  }, flush);
+
 // Chooses `item`, Save Draft or Delete Draft, in Close's system menu.
 export const chooseClose = (item: string, flush = true) =>
   finish(queuedChoice('Close', item), flush);

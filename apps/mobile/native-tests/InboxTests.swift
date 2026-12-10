@@ -4802,15 +4802,15 @@ final class InboxTests: XCTestCase {
     where [.staticText, .button].contains(issue.element?.elementType)
       && label.hasSuffix("example.invalid"):
       return "email address"
-    // React Native's multiline text input, such as the signature field and the composer's body,
-    // fails the audit once it holds text, plain or formatted: on a size change its UITextView
-    // takes the new font only for typing, and its text follows with the next Fabric commit. A size
-    // change made in Settings reaches the text (#2231).
+    // React Native's multiline text input, such as the signature field and the composer's and a
+    // template's body, fails the audit once it holds text, plain or formatted: on a size change its
+    // UITextView takes the new font only for typing, and its text follows with the next Fabric
+    // commit. A size change made in Settings reaches the text (#2231).
     case .dynamicType
     where issue.element?.elementType == .textView
       && [
         "Signatures", "Signatures at the largest text size", "Composer at the largest text size",
-        "Composer fields at the largest text size",
+        "Composer fields at the largest text size", "Templates",
       ].contains(screen):
       return "React Native multiline text input (#2231)"
     // The iPad Mailboxes sidebar's SwiftUI Edit button, which grows with the text size all the
@@ -5274,6 +5274,115 @@ final class InboxTests: XCTestCase {
       XCTAssertTrue(name.waitForNonExistence(timeout: 10))
     }
     if pad { rotate(app, to: .portrait) }
+  }
+
+  // #3790: Settings › Templates first says No templates. New Template names three templates; the
+  // Pilot follow-up gets a subject and body, Insert Variable adds My Name at the caret and Save
+  // Template stores it, so the template opens again with its subject. iPad shows Settings in
+  // landscape, as its P1 frame does. The captures are named after the #1714 frames.
+  func testTemplateSettings() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    let frame = pad ? "P1" : "I1"
+    // An app screenshot clips the landscape iPad window to its portrait bounds.
+    let screen: any XCUIScreenshotProviding = pad ? XCUIScreen.main : app
+    if pad {
+      rotate(app, to: .landscapeLeft)
+      app.buttons["Settings"].firstMatch.tap()
+    } else {
+      app.buttons["Back to Mailboxes"].tap()
+      app.buttons["Account"].tap()
+    }
+    openSettings("Templates", in: app)
+    XCTAssertTrue(text("No templates", in: app).waitForExistence(timeout: 15))
+    attachScreen("No templates", of: screen, to: self)
+    for name in ["Lease follow-up", "Pilot follow-up", pad ? "Out of office" : "Out of Office"] {
+      app.buttons["New Template"].firstMatch.tap()
+      let alert = app.alerts.firstMatch
+      XCTAssertTrue(alert.waitForExistence(timeout: 10))
+      if name == "Lease follow-up" { attachScreen("New Template", of: screen, to: self) }
+      alert.textFields.firstMatch.typeText(name)
+      alert.buttons["Save Template"].tap()
+      XCTAssertTrue(text("Edit “\(name)”", in: app).waitForExistence(timeout: 15))
+    }
+    app.buttons["Pilot follow-up"].tap()
+    let heading = text("Edit “Pilot follow-up”", in: app)
+    XCTAssertTrue(heading.waitForExistence(timeout: 15))
+    let subject = app.textFields["Subject"]
+    focus(subject) { self.hasFocus(subject) }
+    type("Next steps for the Northwind pilot", into: subject)
+    // XCUITest never reports the multiline field as focused, so hardware keys type the body once
+    // Subject gives up focus. On iPhone its element tap misses the empty field, which a touch at
+    // its first line focuses; on iPad the element tap lands.
+    let body = app.textViews["Body of Pilot follow-up"]
+    if pad {
+      body.tap()
+    } else {
+      body.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.15)).tap()
+    }
+    waitUntil({ !self.hasFocus(subject) }, timeout: 10)
+    press(
+      "Hi {First Name},\nThanks for your time. We can start the Northwind pilot on {Start date}"
+        + " with 20 seats.\nBest, ", in: app)
+    waitUntil { (body.value as? String)?.hasSuffix("Best, ") == true }
+    // Leaving the field keeps the caret where Insert Variable adds its variable. A tap while the
+    // software keyboard is still sliding in can leave it up, so the heading is tapped again.
+    let keyboard = app.keyboards.firstMatch
+    heading.tap()
+    for _ in 0..<2 where !keyboard.waitForNonExistence(timeout: 5) { heading.tap() }
+    XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+    app.buttons["Insert Variable"].tap()
+    let myName = app.buttons["My Name"]
+    XCTAssertTrue(myName.waitForExistence(timeout: 10))
+    attachScreen("\(frame) Insert Variable", of: screen, to: self)
+    myName.tap()
+    waitUntil { (body.value as? String)?.hasSuffix("Best, {My Name}") == true }
+    app.buttons["Save Template"].firstMatch.tap()
+    // Another template opens without asking, so the changes were stored.
+    app.buttons["Lease follow-up"].tap()
+    XCTAssertTrue(text("Edit “Lease follow-up”", in: app).waitForExistence(timeout: 15))
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+    app.buttons["Pilot follow-up"].tap()
+    XCTAssertTrue(heading.waitForExistence(timeout: 15))
+    XCTAssertEqual(subject.value as? String, "Next steps for the Northwind pilot")
+    attachScreen("\(frame) Templates", of: screen, to: self)
+    try audit(app, "Templates")
+    guard pad else { return }
+    // At the largest text size Add Link starts its row and stays inside the editor, so its title
+    // wraps rather than clips. Portrait keeps the frames in the window's own axes.
+    app.terminate()
+    app.launchArguments += [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ]
+    app.launch()
+    let templates = app.buttons["Templates"]
+    waitWithoutWelcome(
+      for: templates, app.buttons["Unread. Rowan Hale. Garden plans for spring"], in: app)
+    rotate(app, to: .portrait)
+    // At this size the list hides the sidebar that holds Settings.
+    if !templates.exists {
+      let sidebar = app.buttons["Show Sidebar"]
+      if sidebar.exists { sidebar.tap() }
+      app.buttons["Settings"].firstMatch.tap()
+    }
+    openSettings("Templates", in: app)
+    let addLink = app.buttons["Add Link"]
+    XCTAssertTrue(addLink.waitForExistence(timeout: 15))
+    for _ in 0..<8 where !addLink.isHittable { app.swipeUp() }
+    attachScreen("P1 Templates at the largest text size", of: app, to: self)
+    let newTemplate = app.buttons["New Template"].firstMatch
+    XCTAssertEqual(addLink.frame.minX, newTemplate.frame.minX, accuracy: 1)
+    let editor = app.textViews["Body of Lease follow-up"]
+    XCTAssertLessThanOrEqual(addLink.frame.maxX, editor.frame.maxX + 2)
   }
 
   // #2898: on iPhone a Gmail reader's Reply, Labels, New Label and Move sheets each stay in place
@@ -7413,6 +7522,57 @@ final class InboxTests: XCTestCase {
     XCTAssertFalse(webText("/sho", in: app).exists)
     attachScreen("Shorten Text from the Draft editor page Slash Command Menu", of: app, to: self)
     keep.tap()
+  }
+
+  // #3807: in the Draft editor page, a hardware keyboard's Command-Return presses Send, as in the
+  // current composer (#3758). Without a recipient the Outbox refuses and the body keeps its text;
+  // with one it sends from the focused page body.
+  func testDraftEditorCommandReturn() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    signInToDraftEditor(app)
+    app.buttons["New Message"].tap()
+    let body = app.webViews.textViews["Message body"]
+    XCTAssertTrue(body.waitForExistence(timeout: 30))
+    waitUntil({ self.pageReady(app) }, timeout: 30)
+    let firstParagraph = body.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+      .withOffset(CGVector(dx: 24, dy: 24))
+    // Again if a loaded host's first tap lands before the page's editor takes focus.
+    let focusBody = {
+      let focused = NSPredicate { _, _ in self.hasFocus(body) }
+      for _ in 0..<3 where !self.hasFocus(body) {
+        firstParagraph.tap()
+        _ = XCTWaiter.wait(
+          for: [XCTNSPredicateExpectation(predicate: focused, object: nil)], timeout: 10)
+      }
+      XCTAssertTrue(self.hasFocus(body), "The page body never took keyboard focus")
+    }
+    focusBody()
+    press("seats", in: app)
+    waitUntil({ (body.value as? String)?.lowercased().contains("seats") == true }, timeout: 30)
+    let typed = try XCTUnwrap(body.value as? String)
+    app.typeKey("\n", modifierFlags: .command)
+    XCTAssertTrue(app.staticTexts["Add a recipient before sending."].waitForExistence(timeout: 30))
+    XCTAssertTrue(body.exists, "Command-Return sent a Draft without a recipient")
+    XCTAssertEqual(body.value as? String, typed, "Command-Return typed into the body")
+    attachScreen("Draft editor page Command-Return without a recipient", of: app, to: self)
+    let to = app.textFields["To"]
+    focus(to) { self.hasFocus(to) }
+    type("maya@example.invalid", into: to)
+    focusBody()
+    app.typeKey("\n", modifierFlags: .command)
+    XCTAssertTrue(body.waitForNonExistence(timeout: 30), "Command-Return did not send")
+    openOutbox(app)
+    XCTAssertTrue(
+      app.descendants(matching: .any).matching(
+        NSPredicate(format: "label ENDSWITH %@", ". Sending soon")
+      ).firstMatch.waitForExistence(timeout: 10))
+    attachScreen("Outbox after Draft editor page Command-Return", of: app, to: self)
   }
 
   // #2892: in the 442pt portrait docked reply, a list's longer Text style title truncates and the

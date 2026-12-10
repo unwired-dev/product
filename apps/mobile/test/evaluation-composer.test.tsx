@@ -41,9 +41,11 @@ import { TranslationContext } from '../src/translation.tsx';
 import { appleContacts } from './contacts.ts';
 import { App, alex, registration } from './evaluation-app.tsx';
 import {
+  commandReturn,
   lastAdded,
   lastCommand,
   chooseClose,
+  lastFreeze,
   lastSent,
   press,
   simulatedPage,
@@ -1963,6 +1965,10 @@ describe('the Tiptap evaluation composer', () => {
       'accessibilityHint',
       '“chart.png” is still importing. Wait for it, or remove it, to send.',
     );
+    // Command-Return does nothing while Send waits for the file, as a tap does.
+    const freeze = lastFreeze();
+    await commandReturn(false);
+    expect(lastFreeze()).toBe(freeze);
     // Typing while the import completes keeps the edit, and the page's older copy of the asset
     // cannot undo its completion.
     await report({

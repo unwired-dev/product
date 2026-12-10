@@ -2635,6 +2635,55 @@ const blockedBy = (
     ? undefined
     : refusal;
 
+// Before Send and Send Now: asks in a sheet on `root`, once at a time, to leave out the files of
+// `getDraft` that were not added, then calls `send` with the files to remove. With none to leave
+// out, `send` runs at once with none. Nothing is sent while a file is still being added, on Keep
+// Editing, or when the Draft's files changed while the sheet was open. Closing the editor closes
+// the sheet.
+export function useLeftOutFiles(
+  root: RefObject<View | null>,
+  getDraft: () => Draft,
+) {
+  const { t } = useLocalization();
+  const store = useDraftStore();
+  const asked = useRef<ReturnType<typeof askInSheet>>(undefined);
+  useLayoutEffect(
+    () => () => {
+      asked.current?.retire();
+    },
+    [],
+  );
+  return async (send: (ids: readonly string[]) => Promise<unknown>) => {
+    if (asked.current !== undefined) {
+      return;
+    }
+    // The imports running now, since a press can arrive before Send's disabled state commits.
+    const latest = getDraft();
+    const running = store.getImports();
+    if (addingAsset(latest, running) !== undefined) {
+      return;
+    }
+    const question = leftOutQuestion(t, latest, running);
+    if (question === undefined) {
+      await send([]);
+      return;
+    }
+    const files = assetStates(latest);
+    const sheet = askInSheet(root.current, {
+      title: question.title,
+      detail: question.detail,
+      buttons: [question.send, question.keepEditing],
+      cancel: 1,
+    });
+    asked.current = sheet;
+    const choice = await sheet.answer;
+    asked.current = undefined;
+    if (choice === 0 && assetStates(getDraft()) === files) {
+      await send(question.ids);
+    }
+  };
+}
+
 // Why Send is unavailable now, or else why the last Send left the Draft in the composer, if it
 // did; only the last Send's outcome is announced. A message sent through an IMAP connection's mail
 // server or Microsoft is not limited by Gmail.
@@ -5583,49 +5632,19 @@ function Editor({
       }}
     />
   );
-  // Send and Send Now first ask in a sheet, once at a time, to leave out the files that were not added, then
-  // removes them as one edit and sends; files that changed meanwhile leave the Draft open to ask
-  // again. Closing the editor closes the sheet.
-  const leftOutAsked = useRef<ReturnType<typeof askInSheet>>(undefined);
-  useLayoutEffect(
-    () => () => {
-      leftOutAsked.current?.retire();
-    },
-    [],
-  );
-  const sendAsking = async (delay?: number) => {
-    if (leftOutAsked.current !== undefined) {
-      return;
-    }
-    // The imports running now, since a press can arrive before Send's disabled state commits.
-    const latest = authored.current;
-    const running = store.getImports();
-    if (addingAsset(latest, running) !== undefined) {
-      return;
-    }
-    const question = leftOutQuestion(t, latest, running);
-    if (question !== undefined) {
-      const files = assetStates(latest);
-      const sheet = askInSheet(root.current, {
-        title: question.title,
-        detail: question.detail,
-        buttons: [question.send, question.keepEditing],
-        cancel: 1,
-      });
-      leftOutAsked.current = sheet;
-      const choice = await sheet.answer;
-      leftOutAsked.current = undefined;
-      if (
-        choice !== 0 ||
-        !lifetime.current.mounted ||
-        assetStates(authored.current) !== files
-      ) {
+  // Send and Send Now first ask to leave out the files that were not added, then remove them as
+  // one edit and send.
+  const leftOut = useLeftOutFiles(root, () => authored.current);
+  const sendAsking = (delay?: number) =>
+    leftOut(async (ids) => {
+      if (!lifetime.current.mounted) {
         return;
       }
-      removeAssets(question.ids);
-    }
-    await send(delay);
-  };
+      if (ids.length > 0) {
+        removeAssets(ids);
+      }
+      await send(delay);
+    });
   // The file still importing that Send waits for, named above the body and in the Send menu.
   const waiting = addingName(draft, imports);
   const sendButton = (

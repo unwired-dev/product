@@ -245,6 +245,7 @@ import {
   useMailAssistanceLifetime,
   useReportDraftSender,
 } from './mail-assistance-lifetime.ts';
+import { useMailTemplates } from './mail-templates-context.ts';
 import { useAllMailboxes, useMailboxList } from './mailbox-state.ts';
 import {
   useComposerNavigation,
@@ -252,7 +253,6 @@ import {
   useDraftStore,
   useLeaveComposer,
   useLeaveGuard,
-  useMailTemplates,
   useOutbox,
   useProfile,
   useSendReminders,
@@ -7174,7 +7174,7 @@ function Editor({
 // The composer's keyboard-avoiding layout, where a hardware keyboard's Command-Return from any of
 // its fields runs `onSend`. While `paused`, as while the Close question covers Send, the key does
 // nothing.
-function SendKeys({
+export function SendKeys({
   paused,
   onSend,
   children,

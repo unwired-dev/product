@@ -105,7 +105,7 @@ describe('profile-scoped reading', () => {
       expect(subjects({ profile: readingProfile(invalid) })).toStrictEqual([]);
     }
     expect(
-      searchMessages(inboxMessages(shown, everything), 'quarterly'),
+      searchMessages(inboxMessages(shown, everything), 'quarterly', 'UTC'),
     ).toHaveLength(1);
 
     // Online search asks only the scope's own Gmail.
