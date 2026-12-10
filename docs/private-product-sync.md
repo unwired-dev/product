@@ -319,7 +319,7 @@ synchronizes as a sealed `mailbox-signature.` record bound to the connection, na
 incarnation and address and holding the signature document, in the same way.
 Each [Mail Template](drafts.md) synchronizes as a sealed `profile-template.` record
 under an identifier derived from the template's, holding its Profile, name, subject,
-body and a random write identifier, with a sealed tombstone once removed. Writes use compare-and-set, and a
+body, any To, Cc and Bcc recipients and a random write identifier, with a sealed tombstone once removed. Writes use compare-and-set, and a
 record that does not open under its own template's identifier is never adopted.
 Each Draft's [Send Reminder](drafts.md)
 ([#2830](https://github.com/unwired-dev/product/issues/2830)) synchronizes as a sealed

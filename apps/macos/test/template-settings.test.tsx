@@ -17,6 +17,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
+import * as Struct from 'effect/Struct';
 import { useRef, useState } from 'react';
 import {
   AppState,
@@ -174,10 +175,10 @@ const stored = async (
   profile = defaultProfile,
 ) => {
   const templates = await store.templates(profile);
-  return templates?.map(({ name, subject, body }) => ({
-    name,
-    subject,
-    body: plainText(body),
+  // Name, subject, body text and any recipients.
+  return templates?.map((template) => ({
+    ...Struct.pick(template, ['name', 'subject', 'to', 'cc', 'bcc']),
+    body: plainText(template.body),
   }));
 };
 
@@ -256,7 +257,12 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     });
 
     await fireEvent.changeText(subject(), 'Renewal terms');
-    await pane.other.save(defaultProfile, { ...lease, subject: 'Moved out' });
+    const bcc = [{ address: 'landlord@example.invalid' }];
+    await pane.other.save(defaultProfile, {
+      ...lease,
+      subject: 'Moved out',
+      bcc,
+    });
     await pane.activate();
     expect(subject().props.value).toBe('Renewal terms');
     await press('Save Template');
@@ -269,7 +275,12 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     });
     await answer('OK');
     await expect(stored(pane.store)).resolves.toStrictEqual([
-      { name: 'Lease follow-up', subject: 'Moved out', body: 'Hi there,' },
+      {
+        name: 'Lease follow-up',
+        subject: 'Moved out',
+        body: 'Hi there,',
+        bcc,
+      },
     ]);
     // Undone, the changes give way to that version; made again, Save Template replaces it.
     await fireEvent.changeText(subject(), 'Renewal');
@@ -278,11 +289,13 @@ describe('the Settings window’s Templates pane (#3739)', () => {
 
     await press('Save Template');
     await waitFor(async () => {
+      // Settings edits no recipients: the version it replaced keeps them.
       await expect(stored(pane.store)).resolves.toStrictEqual([
         {
           name: 'Lease follow-up',
           subject: 'Renewal terms',
           body: 'Hi there,',
+          bcc,
         },
       ]);
     });
@@ -294,6 +307,34 @@ describe('the Settings window’s Templates pane (#3739)', () => {
     await pane.activate();
     await fireEvent.changeText(subject(), 'Renewal terms');
     expect(subject().props.value).toBe('Signed');
+  });
+
+  it('keeps the recipients of another device’s version when Save Template retries over it', async () => {
+    expect.hasAssertions();
+    const pane = await templatesPane();
+    await pane.store.save(defaultProfile, lease);
+    await pane.show();
+    await screen.findByText('Edit “Lease follow-up”');
+    await fireEvent.changeText(subject(), 'Renewal terms');
+    const bcc = [{ address: 'landlord@example.invalid' }];
+    await pane.other.save(defaultProfile, { ...lease, bcc });
+
+    await press('Save Template');
+    await waitFor(() => {
+      expect(sheetShown()).toMatchObject({ title: 'Template not saved' });
+    });
+    await answer('OK');
+    await press('Save Template');
+    await waitFor(async () => {
+      await expect(stored(pane.store)).resolves.toStrictEqual([
+        {
+          name: 'Lease follow-up',
+          subject: 'Renewal terms',
+          body: 'Hi there,',
+          bcc,
+        },
+      ]);
+    });
   });
 
   it('writes a variable where the caret stays when another device changes the body', async () => {

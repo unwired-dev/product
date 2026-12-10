@@ -17,6 +17,7 @@ import {
   reportPreference,
 } from './draft-sync.ts';
 import { ownerOf } from './drafts.ts';
+import { sendableAddress } from './outgoing-message.ts';
 import {
   imageCharacter,
   imagesOf,
@@ -24,16 +25,63 @@ import {
   SemanticDocumentSchema,
 } from './semantic-document.ts';
 
-// A Mail Template: a reusable name, subject and body, whose variables are text such as {First Name}.
-// It never carries recipients, attachments, Inline Images or signatures, and never sends anything.
+const recipientFields = ['to', 'cc', 'bcc'] as const;
+type RecipientField = (typeof recipientFields)[number];
+const TemplateRecipientsSchema = Schema.Array(
+  Schema.Struct({
+    name: Schema.optionalKey(Schema.NonEmptyString),
+    address: Schema.String.check(Schema.makeFilter(sendableAddress)),
+  }),
+);
+
+// A Mail Template: a reusable name, subject and body, whose variables are text such as {First Name},
+// and the To, Cc and Bcc recipients it proposes. It never carries attachments, Inline Images or
+// signatures, and never sends anything.
 export const MailTemplateSchema = Schema.Struct({
   name: Schema.String.check(Schema.makeFilter((name) => name.trim() !== '')),
   subject: Schema.String,
   body: SemanticDocumentSchema.check(
     Schema.makeFilter((body) => imagesOf(body).length === 0),
   ),
+  to: Schema.optionalKey(TemplateRecipientsSchema),
+  cc: Schema.optionalKey(TemplateRecipientsSchema),
+  bcc: Schema.optionalKey(TemplateRecipientsSchema),
 });
 export type MailTemplate = typeof MailTemplateSchema.Type;
+type DraftRecipients = Readonly<Record<RecipientField, readonly Recipient[]>>;
+
+// Each recipient `template` proposes, once per address in To, Cc and Bcc order, with the field it
+// adds to, or with `held`, the Draft field already holding its address, which skips it.
+const proposedRecipients = (draft: DraftRecipients, template: MailTemplate) => {
+  const fields = new Map<string, RecipientField>();
+  const proposed: Array<{
+    recipient: Recipient;
+    field: RecipientField;
+    held?: RecipientField;
+  }> = [];
+  for (const field of recipientFields) {
+    for (const { address } of draft[field]) {
+      const key = address.toLowerCase();
+      fields.set(key, fields.get(key) ?? field);
+    }
+  }
+  for (const field of recipientFields) {
+    for (const recipient of template[field] ?? []) {
+      const key = recipient.address.toLowerCase();
+      const held = fields.get(key);
+      if (
+        !proposed.some((each) => each.recipient.address.toLowerCase() === key)
+      ) {
+        proposed.push(
+          held === undefined
+            ? { recipient, field }
+            : { recipient, field, held },
+        );
+      }
+    }
+  }
+  return proposed;
+};
 
 // The built-in variables a Draft fills, each written in a template as its name in braces, such as
 // {First Name}. My Name has no source yet and stays as written, as does a name in doubled braces.
@@ -133,20 +181,32 @@ const fill = <S extends Readonly<{ text: string }>>(
 // Applies a template to a Draft as one edit, its built-in variables filled from the Draft, with
 // today's date written in `locale`: its body goes after the selection without replacing authored
 // text, and its subject fills only a Draft without one. Applied to an empty Draft, it gives the
-// template's subject and body.
+// template's subject and body. `recipients` reports each recipient the template proposes, and the
+// new ones follow the Draft's own in their fields.
 export const applyTemplate = (
-  draft: Readonly<{
-    subject: string;
-    body: SemanticDocument;
-    from: string;
-    to: readonly Recipient[];
-    locale: string;
-  }>,
+  draft: DraftRecipients &
+    Readonly<{
+      subject: string;
+      body: SemanticDocument;
+      from: string;
+      locale: string;
+    }>,
   selection: Selection,
   template: MailTemplate,
 ) => {
   const values = templateValues(draft, draft.locale);
+  const recipients = proposedRecipients(draft, template);
+  const added = (field: RecipientField) => [
+    ...draft[field],
+    ...recipients.flatMap((each) =>
+      each.field === field && each.held === undefined ? [each.recipient] : [],
+    ),
+  ];
   return {
+    recipients,
+    to: added('to'),
+    cc: added('cc'),
+    bcc: added('bcc'),
     subject:
       draft.subject.trim() === ''
         ? (fill([{ text: template.subject }], values)[0]?.text ?? '')
@@ -234,9 +294,15 @@ const isStored = Schema.is(StoredMailTemplateSchema);
 const publishable = (id: string) => id.length <= 200;
 const sameTemplate = Schema.toEquivalence(NullableTemplate);
 const sameBody = Schema.toEquivalence(SemanticDocumentSchema);
-// Whether two templates have the same name, subject and body.
+const sameRecipients = Schema.toEquivalence(TemplateRecipientsSchema);
+// Whether two templates have the same name, subject, body and recipients.
 export const sameContent = (a: MailTemplate, b: MailTemplate) =>
-  a.name === b.name && a.subject === b.subject && sameBody(a.body, b.body);
+  a.name === b.name &&
+  a.subject === b.subject &&
+  sameBody(a.body, b.body) &&
+  recipientFields.every((field) =>
+    sameRecipients(a[field] ?? [], b[field] ?? []),
+  );
 const sameDocument = Schema.toEquivalence(StoredDocumentSchema);
 
 // The signed-in Product Account's Mail Templates on this device: one document native code keeps
@@ -676,7 +742,7 @@ export function createMailTemplates(
     // Adds a template to `profile`, or replaces its template with the same id. Resolves whether
     // storage holds it; a template the model refuses, or whose id native code could not publish,
     // is never stored. With `expected`, it replaces only a stored template still holding that
-    // name, subject and body, so an edit never overwrites, or brings back, a newer version; with
+    // name, subject, body and recipients, so an edit never overwrites, or brings back, a newer version; with
     // `null`, it stores the template only while none has its id.
     save: (
       profile: string,

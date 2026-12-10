@@ -24,6 +24,7 @@ import {
   setLink,
 } from '@private-email/mail-core/semantic-document';
 import { radius, spacing } from '@private-email/mail-core/theme';
+import * as Struct from 'effect/Struct';
 import {
   use,
   useCallback,
@@ -233,7 +234,14 @@ function TemplateEditor({
       notSaved(t('templates.profileRemoved'));
       return false;
     }
-    const next = { id: template.id, name, subject, body: bodyNow.current };
+    // Settings edits no recipients: they stay as the version this edit replaces has them.
+    const next = {
+      ...Struct.pick(expected ?? base, ['to', 'cc', 'bcc']),
+      id: template.id,
+      name,
+      subject,
+      body: bodyNow.current,
+    };
     const saved = await store
       .save(template.profile, next, expected)
       .catch(() => false);
