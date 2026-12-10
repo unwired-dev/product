@@ -7716,6 +7716,13 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
     signInToDraftEditor(app)
     let phone = UIDevice.current.userInterfaceIdiom == .phone
+    if !phone {
+      // The iPad Compose Editing frames are Landscape.
+      XCUIDevice.shared.orientation = .landscapeLeft
+      waitUntil { app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height }
+    }
+    // The app's own screenshot draws a Landscape iPad sideways.
+    let screen: any XCUIScreenshotProviding = phone ? app : XCUIScreen.main
     let body = app.webViews.textViews["Message body"]
     let opensFocused = { (name: String) in
       XCTAssertTrue(body.waitForExistence(timeout: 30))
@@ -7723,7 +7730,7 @@ final class InboxTests: XCTestCase {
       self.waitUntil({ self.hasFocus(body) }, timeout: 15)
       // iPhone's frames draw the software keyboard up with the caret in the body.
       if phone { XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10)) }
-      attachScreen(name, of: app, to: self)
+      attachScreen(name, of: screen, to: self)
     }
     // Digits, since the body capitalizes its first letter.
     let types = { (typed: String) in
@@ -7755,6 +7762,7 @@ final class InboxTests: XCTestCase {
     }
     opensFocused("Draft editor page Reply with its body focused")
     types("12")
+    if !phone { XCUIDevice.shared.orientation = .portrait }
   }
 
   // #2892: in the 442pt portrait docked reply, a list's longer Text style title truncates and the
