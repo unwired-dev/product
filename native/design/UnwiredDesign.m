@@ -2006,10 +2006,12 @@ RCT_EXPORT_METHOD(refresh)
 // while `palette`, from anywhere inside, and from anywhere in its window with no field focused: it
 // opens the Command Palette. J and K while `messages`, from anywhere in its window with no field
 // focused and nothing presented over it: they open the next and previous message. R, Shift-R and F
-// while `responses`, the same way: they start a Reply, Reply All or Forward. V while `move`, the
-// same way: it opens the Command Palette at Move to…'s choices. Command-F and Command-1 while
-// `inboxKeys`, from anywhere in its window with nothing presented over it, also
-// while a pushed reader takes this view out of the window: they open search and show All Inboxes.
+// while `responses`, the same way: they start a Reply, Reply All or Forward. E, Delete and
+// Shift-L while `organize`, the same way: they archive, delete and pin. V while `move`, the
+// same way: it opens the Command Palette at Move to…'s choices. Command-F, Command-1 and Command-N
+// while `inboxKeys`, from anywhere in its window with nothing presented over it, also while a pushed
+// reader takes this view out of the window: they open search, show All Inboxes and start a New
+// Message.
 // Command-A and Escape (or Command-period) while `selectionKeys`, from anywhere in its window with
 // nothing presented over it, Command-A not ahead of a focused field: they select every message and
 // end selecting. The window takes them only then, leaving Escape to popovers and sheets otherwise.
@@ -2039,6 +2041,8 @@ RCT_EXPORT_METHOD(refresh)
 @property (nonatomic, copy) RCTDirectEventBlock onMove;
 @property (nonatomic) BOOL responses;
 @property (nonatomic, copy) RCTDirectEventBlock onResponse;
+@property (nonatomic) BOOL organize;
+@property (nonatomic, copy) RCTDirectEventBlock onOrganize;
 @property (nonatomic) BOOL inboxKeys;
 @property (nonatomic, copy) RCTDirectEventBlock onInboxKey;
 @property (nonatomic, readonly) UIWindow *inboxKeyWindow;
@@ -2063,6 +2067,7 @@ static UITextView *UnwiredEditingTextView(UIView *view)
 - (void)unwiredMessageKey:(UIKeyCommand *)command;
 - (void)unwiredMoveKey:(UIKeyCommand *)command;
 - (void)unwiredResponseKey:(UIKeyCommand *)command;
+- (void)unwiredOrganizeKey:(UIKeyCommand *)command;
 - (void)unwiredInboxKey:(UIKeyCommand *)command;
 - (void)unwiredSelectionKey:(UIKeyCommand *)command;
 @end
@@ -2075,6 +2080,8 @@ static NSHashTable<UnwiredArrowKeysView *> *UnwiredMessageViews;
 static NSHashTable<UnwiredArrowKeysView *> *UnwiredMoveViews;
 // The views in a window with `responses` set.
 static NSHashTable<UnwiredArrowKeysView *> *UnwiredResponseViews;
+// The views in a window with `organize` set.
+static NSHashTable<UnwiredArrowKeysView *> *UnwiredOrganizeViews;
 // The views in a window with `inboxKeys` set.
 static NSHashTable<UnwiredArrowKeysView *> *UnwiredInboxKeyViews;
 // The views in a window with `selectionKeys` set.
@@ -2083,8 +2090,9 @@ static NSHashTable<UnwiredArrowKeysView *> *UnwiredSelectionViews;
 // Command-K with no field focused reaches no view, yet every view, sheet and popover in a window
 // passes the keys it does not take up to the window's root view controller. That controller hands
 // Command-K to a `palette` view in its window, without taking the keys from a popover's Escape, and
-// J and K to a `messages` view, R, Shift-R and F to a `responses` view, V to a `move` view,
-// Command-F and Command-1 to an `inboxKeys` view, and Command-A and Escape to a `selectionKeys` view.
+// J and K to a `messages` view, R, Shift-R and F to a `responses` view, E, Delete and Shift-L to
+// an `organize` view, V to a `move` view, Command-F, Command-1 and Command-N to an `inboxKeys`
+// view, and Command-A and Escape to a `selectionKeys` view.
 static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFlags flags, SEL action)
 {
   UIViewController *root = window.rootViewController;
@@ -2157,11 +2165,20 @@ static void UnwiredRemoveRootKeys(UIWindow *window, SEL action)
   } else {
     [UnwiredResponseViews removeObject:self];
   }
+  if (!UnwiredOrganizeViews) UnwiredOrganizeViews = [NSHashTable weakObjectsHashTable];
+  if (self.organize && self.window) {
+    [UnwiredOrganizeViews addObject:self];
+    UnwiredAddRootKey(self.window, @"e", 0, @selector(unwiredOrganizeKey:));
+    UnwiredAddRootKey(self.window, UIKeyInputDelete, 0, @selector(unwiredOrganizeKey:));
+    UnwiredAddRootKey(self.window, @"l", UIKeyModifierShift, @selector(unwiredOrganizeKey:));
+  } else {
+    [UnwiredOrganizeViews removeObject:self];
+  }
   if (!UnwiredInboxKeyViews) UnwiredInboxKeyViews = [NSHashTable weakObjectsHashTable];
   if (self.inboxKeys) {
     // Also out of the window, where a pushed reader keeps a view it covers.
     [UnwiredInboxKeyViews addObject:self];
-    for (NSString *input in self.window ? @[@"f", @"1"] : @[]) {
+    for (NSString *input in self.window ? @[@"f", @"1", @"n"] : @[]) {
       UnwiredAddRootKey(self.window, input, UIKeyModifierCommand, @selector(unwiredInboxKey:));
     }
   } else {
@@ -2208,6 +2225,12 @@ static void UnwiredRemoveRootKeys(UIWindow *window, SEL action)
 - (void)setResponses:(BOOL)responses
 {
   _responses = responses;
+  [self updatePalette];
+}
+
+- (void)setOrganize:(BOOL)organize
+{
+  _organize = organize;
   [self updatePalette];
 }
 
@@ -2444,13 +2467,28 @@ static void UnwiredRemoveRootKeys(UIWindow *window, SEL action)
   }
 }
 
+- (void)unwiredOrganizeKey:(UIKeyCommand *)command
+{
+  UIWindow *window = self.viewIfLoaded.window;
+  if (self.presentedViewController) return;
+  NSString *kind = [command.input isEqualToString:@"e"] ? @"archive"
+    : [command.input isEqualToString:@"l"] ? @"pin" : @"trash";
+  for (UnwiredArrowKeysView *view in UnwiredOrganizeViews) {
+    if (view.organize && view.window == window) {
+      if (view.onOrganize) view.onOrganize(@{@"kind": kind});
+      return;
+    }
+  }
+}
+
 - (void)unwiredInboxKey:(UIKeyCommand *)command
 {
   UIWindow *window = self.viewIfLoaded.window;
   if (self.presentedViewController) return;
   for (UnwiredArrowKeysView *view in UnwiredInboxKeyViews) {
     if (view.inboxKeys && view.inboxKeyWindow == window) {
-      if (view.onInboxKey) view.onInboxKey(@{@"key": [command.input isEqualToString:@"f"] ? @"search" : @"allInboxes"});
+      NSDictionary<NSString *, NSString *> *keys = @{@"f": @"search", @"1": @"allInboxes", @"n": @"newMessage"};
+      if (view.onInboxKey) view.onInboxKey(@{@"key": keys[command.input]});
       return;
     }
   }
@@ -2498,6 +2536,8 @@ RCT_EXPORT_VIEW_PROPERTY(move, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onMove, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(responses, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onResponse, RCTDirectEventBlock)
+RCT_EXPORT_VIEW_PROPERTY(organize, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(onOrganize, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(inboxKeys, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(onInboxKey, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(selectionKeys, BOOL)

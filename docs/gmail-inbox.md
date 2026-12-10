@@ -159,13 +159,14 @@ toolbar's integrated search field, [#1534](https://github.com/unwired-dev/produc
 matches the **Durable Message Metadata** already in each mailbox's encrypted cache:
 the sender's name and address and the subject. Every word of the query must appear
 in one of them, ignoring case and accents, so `cafe oliver` finds Oliver's
-`Café on Saturday`. Four fields, typed as Gmail reads them, narrow the results by that metadata
+`Café on Saturday`. Six fields, typed as Gmail reads them, narrow the results by that metadata
 instead ([#3819](https://github.com/unwired-dev/product/issues/3819)): `from:anna` keeps mail whose
 sender's name or address holds `anna`, `has:attachment` mail the row's attachment sign marks (Microsoft's `hasAttachments`, or
 a top-level `multipart/mixed` for Gmail and IMAP),
 and `after:2026-10-01` or `before:2026/10/01` mail received on or after that day, or before it, in
-the device's time zone. The other words then match as above, and a query of fields alone lists all
-the mail they select. Any other field, or a date that does not exist, stays a word, so it never
+the device's time zone. `subject:invoice` keeps mail whose subject holds `invoice`, and `is:unread`
+unread mail ([#3836](https://github.com/unwired-dev/product/issues/3836)). The other words then match as above, and a query of fields alone lists all
+the mail they select. Any other field or `is:` state, or a date that does not exist, stays a word, so it never
 widens the results; the remaining fields of
 [#1700](https://github.com/unwired-dev/product/issues/1700) are not read yet. A listed message also matches when its body saved in the
 [Bounded Encrypted Body Cache](private-inbox-storage.md#message-body-cache) holds every other word and the fields select it, as
@@ -304,7 +305,8 @@ Servers** and **Try Again** are system buttons
   ([#2435](https://github.com/unwired-dev/product/issues/2435)). On Mac five skeleton rows hold their
   answer's place and the subtitle reads **Searching [mailbox]…**, or **Searching All Mailboxes…** for
   several mailboxes, unless Syncing or Offline takes precedence.
-  The same request also searches Microsoft and [IMAP](imap-mailboxes.md#online-search)
+  The same request also searches [Microsoft](microsoft-mail.md#organizing-and-searching), which
+  receives the saved search's fields in its own syntax, and [IMAP](imap-mailboxes.md#online-search)
   mailboxes in the view, so its copy names no provider.
 - **Reading.** A result opens in the reader, read from Gmail with the mailbox's own
   access. A result outside every cached view keeps its metadata and body in memory
@@ -863,7 +865,8 @@ Inbox row, and announces each outcome once, however many Mac windows show it. **
 synchronization and kept with the cache. In Trash or Spam, **Move to Inbox**
 takes the place of Archive, Delete and Move to Spam (the reader
 names it **Not Spam** in Spam), and **Undo** of the
-latest removal also restores. On the Mac, **Undo** of Not Spam moves the message back to Spam,
+latest removal also restores. **Undo** of Not Spam moves the message back to Spam on every
+host ([#3853](https://github.com/unwired-dev/product/issues/3853)),
 which Gmail may count as a spam report; Move to Inbox from Trash offers none. **Move to** from a label removes that label instead
 of the Inbox, keeping the message's other labels; from Trash or Spam it takes the
 message out of them. A message that leaves the view it was opened in closes the

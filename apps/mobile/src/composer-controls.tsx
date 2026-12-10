@@ -1047,6 +1047,11 @@ export type LinkEditorState = ReturnType<typeof useLinkEditor>;
 // panel's 16 in 20.
 export const formatBarLinkSize = scaledToolbar.symbol * 0.8;
 
+// A `fill` menu row is as wide as its group outside a popover or at large text sizes; any other
+// control is as wide as its content.
+const menuFit = (fill: boolean | undefined, popover: boolean, large: boolean) =>
+  fill === true && (!popover || large) ? ({ vertical: true } as const) : true;
+
 // The format bar's Link control and the Link Editor it opens for the link at the caret, or to
 // add one to selected unlinked text: a popover below the control on iPad, a sheet on iPhone. It
 // is unavailable otherwise. A `renderMenu` takes the control's place as one of its items, and the popover
@@ -1059,6 +1064,7 @@ export function LinkEditor({
   renderMenu,
   onChange,
   size,
+  fill,
 }: {
   readonly state: LinkEditorState;
   readonly link: Link | undefined;
@@ -1066,6 +1072,8 @@ export function LinkEditor({
   readonly popover: boolean;
   // The symbol's point size; by default its neighbours' symbol box.
   readonly size?: number;
+  // A `renderMenu` row as wide as its group, as Settings' rows; see `menuFit`.
+  readonly fill?: boolean;
   readonly renderMenu?: (item: MenuSection['items'][number]) => ReactElement;
   readonly onChange: (link: Link, text: string, href?: string) => void;
 }) {
@@ -1133,11 +1141,7 @@ export function LinkEditor({
       show(true);
     }
   };
-  // Outside a popover, or at large text sizes, a menu is a row as wide as its group.
-  const fit =
-    renderMenu === undefined || (popover && !large)
-      ? true
-      : ({ vertical: true } as const);
+  const fit = menuFit(fill, popover, large);
   const trigger =
     renderMenu === undefined ? (
       <SwiftUIButton

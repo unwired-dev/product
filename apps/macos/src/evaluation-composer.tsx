@@ -1303,6 +1303,10 @@ function EvaluationEditor({
         await send(delay);
         return;
       }
+      // A page that stopped meanwhile can't freeze or remove anything; its notice says to reopen.
+      if (pageStopped.current) {
+        return;
+      }
       const expected = new Set(
         assetsOf(authored.current)
           .map(({ id }) => id)

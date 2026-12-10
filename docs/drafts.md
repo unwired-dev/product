@@ -728,7 +728,10 @@ Template asks for the name in the system text prompt, and choosing another
 template or New Template with unsaved changes asks Save, Don’t Save or Cancel in
 a system alert. Leaving the destination stores the changes, as the signature
 editor does, and an alert says when that save is refused; the changes then open
-with the template again. Nothing is stored once another Product Account signed in.
+with the template again, until sign-out. Saving keeps the template's own To, Cc
+and Bcc, which Settings does not edit. Signing out discards the kept changes and
+any save still waiting, and the destination left open stores, says and opens
+nothing more; nothing is stored once another Product Account signed in.
 
 The [Tiptap evaluation editor](draft-editor-evaluation.md) is an opt-in test build
 of the body editor for comparison with this composer; it does not change it.
@@ -942,7 +945,8 @@ were **Not added** stand in the way, Send stays available and first asks **Send
 without 2 attachments?**, naming each file left out and why ("tour.mov is too
 large and keys.pkpass wasn’t added.") and how many other files will be sent: on
 iPhone and iPad in an alert, for Send and Send Now
-([#2466](https://github.com/unwired-dev/product/issues/2466)), and on the Mac in a
+([#2466](https://github.com/unwired-dev/product/issues/2466)), and Command-Return in the
+Draft editor page ([#3849](https://github.com/unwired-dev/product/issues/3849)), and on the Mac in a
 sheet on the composer's window, for Send from the toolbar, the Send menu and the Command
 Palette and for Send Now ([#2598](https://github.com/unwired-dev/product/issues/2598)),
 in the Draft editor page too ([#3806](https://github.com/unwired-dev/product/issues/3806)).
