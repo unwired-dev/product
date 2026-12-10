@@ -99,7 +99,7 @@ export const commandReturn = (flush = true) =>
       node = node.parent;
     }
     ok(node !== null, 'Expected a key view that sends');
-    node.props.onSend();
+    return fireEvent(node, 'send');
   }, flush);
 
 // Chooses `item`, Save Draft or Delete Draft, in Close's system menu.
