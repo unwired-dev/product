@@ -188,24 +188,20 @@ export function ConnectionOrderSettings({
           {owners.length === 0 ? null : (
             <Section>
               <Button
+                label={t('mailboxes.standardOrder')}
                 modifiers={[
                   buttonStyle('plain'),
                   disabled(saving),
+                  font({
+                    textStyle: device === 'ipad' ? 'subheadline' : 'body',
+                  }),
+                  foregroundStyle(colors.textPrimary),
                   listRowBackground(colors.fillQuiet),
                 ]}
                 onPress={() => {
                   void save(owners, store.resetMailboxOrder);
-                }}>
-                <Text
-                  modifiers={[
-                    font({
-                      textStyle: device === 'ipad' ? 'subheadline' : 'body',
-                    }),
-                    foregroundStyle(colors.textPrimary),
-                  ]}>
-                  {t('mailboxes.standardOrder')}
-                </Text>
-              </Button>
+                }}
+              />
             </Section>
           )}
         </List>

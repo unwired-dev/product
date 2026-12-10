@@ -5424,10 +5424,7 @@ final class InboxTests: XCTestCase {
     // The system list's reorder handle sits at the row's trailing edge.
     let handle = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reorder"))
     XCTAssertEqual(handle.count, 2)
-    handle.element(boundBy: 1).press(
-      forDuration: 0.5,
-      thenDragTo: handle.element(boundBy: 0).coordinate(
-        withNormalizedOffset: CGVector(dx: 0.5, dy: 0)))
+    handle.element(boundBy: 1).press(forDuration: 0.5, thenDragTo: handle.element(boundBy: 0))
     waitUntil { microsoft.frame.minY < gmail.frame.minY }
     app.buttons["Done"].firstMatch.tap()
     XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 10))
