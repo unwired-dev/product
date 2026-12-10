@@ -1614,6 +1614,10 @@
       "hasImages": "Templates can’t hold inline images. Remove them from the message, then try again.",
       "hasTables": "Templates can’t hold tables yet, and this message has one."
     },
+    "introduction": {
+      "thanks": "Thanks, {{name}} (moving you to Bcc).",
+      "thanksUnnamed": "Thanks (moving you to Bcc)."
+    },
     "response": {
       "wrote": "On {{date}}, {{sender}} wrote:",
       "forwarded": "---------- Forwarded message ---------",

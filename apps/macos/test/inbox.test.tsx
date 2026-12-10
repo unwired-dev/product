@@ -24,6 +24,7 @@ import {
   AccessibilityInfo,
   DeviceEventEmitter,
   TurboModuleRegistry,
+  View,
 } from 'react-native';
 
 import type { Selection } from '../src/inbox.tsx';
@@ -119,6 +120,36 @@ const move = async (direction: string, window = 'inbox-window-') => {
     DeviceEventEmitter.emit('moveSelection', { window, direction });
     await Promise.resolve();
   });
+};
+
+// Whether a Gmail request lists an All Mail page for Historical Metadata Backfill.
+const historyPage = (path: string, query: ReadonlyArray<readonly string[]>) =>
+  path === 'messages' &&
+  query.every(([key]) => key !== 'q' && key !== 'labelIds');
+
+// Holds Historical Metadata Backfill's All Mail page with this page token, '' for the first,
+// until released.
+const holdHistoryPage = (
+  gmail: ReturnType<typeof createSyntheticGmail>,
+  pageToken: string,
+) => {
+  const asked = Deferred.makeUnsafe<undefined>();
+  const released = Deferred.makeUnsafe<undefined>();
+  const { gmailRequest } = gmail.native;
+  gmail.native.gmailRequest = async (path, query, owner) => {
+    const token = query.find(([key]) => key === 'pageToken')?.[1] ?? '';
+    if (historyPage(path, query) && token === pageToken) {
+      Effect.runSync(Deferred.succeed(asked, undefined));
+      await Effect.runPromise(Deferred.await(released));
+    }
+    return gmailRequest(path, query, owner);
+  };
+  return {
+    asked: () => Effect.runPromise(Deferred.await(asked)),
+    release: () => {
+      Effect.runSync(Deferred.succeed(released, undefined));
+    },
+  };
 };
 
 // Gmail's usage limit, naming the time it asks to wait until two hours ahead.
@@ -316,6 +347,344 @@ describe('message list', () => {
       });
       await expect(screen.findByText('Saved later')).resolves.toBeVisible();
     } finally {
+      await cleanup();
+      inbox.forget();
+    }
+  });
+
+  it('lists matching mail from the downloaded history, saying No Results only once it is read (#3787)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ subject: 'Café by the river' });
+    for (const index of Array.from({ length: 220 }, (_, at) => at)) {
+      gmail.deliver({ subject: `Message ${index}` });
+    }
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await waitFor(() => {
+      expect(inbox.getSnapshot()).toMatchObject({
+        history: { complete: true },
+      });
+    });
+    const read = gmail.native.openMailboxSegment;
+    // The downloaded history answers only once released.
+    const held = Deferred.makeUnsafe<undefined>();
+    jest
+      .spyOn(gmail.native, 'openMailboxSegment')
+      .mockImplementation(async (...args) => {
+        await Effect.runPromise(Deferred.await(held));
+        return read(...args);
+      });
+    try {
+      await render(
+        <InboxProvider mailboxes={singleMailbox(inbox, 'work-mailbox')}>
+          <Inbox
+            onSelect={() => undefined}
+            selected={undefined}
+          />
+        </InboxProvider>,
+      );
+      await screen.findByText('Message 219');
+      // The synthetic mail servers ignore accents, so only saved mail can match.
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'cafe lisbon',
+      );
+      await expect(
+        screen.findByText('Mail servers found no mail matching “cafe lisbon”.'),
+      ).resolves.toBeVisible();
+      expect(screen.queryByText('No Results')).toBeNull();
+      await act(async () => {
+        Effect.runSync(Deferred.succeed(held, undefined));
+      });
+      await expect(screen.findByText('No Results')).resolves.toBeVisible();
+
+      // Older than the 200 listed messages, it is found in the downloaded history.
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'cafe river',
+      );
+      await expect(
+        screen.findByText('Café by the river'),
+      ).resolves.toBeVisible();
+    } finally {
+      Effect.runSync(Deferred.succeed(held, undefined));
+      await cleanup();
+      inbox.forget();
+    }
+  });
+
+  it('searches the downloaded history of a view chosen during a search (#3787)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const travel = gmail.createLabel('Travel');
+    for (const subject of [
+      'Café by the river',
+      ...Array.from({ length: 220 }, (_, index) => `Trip ${index}`),
+    ]) {
+      gmail.setLabel(gmail.deliver({ subject }), travel, true);
+    }
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await waitFor(() => {
+      expect(inbox.getSnapshot()).toMatchObject({
+        history: { complete: true },
+      });
+    });
+    const mailboxes = singleMailbox(inbox, 'work-mailbox');
+    const show = (view: MailboxView) => (
+      <InboxProvider mailboxes={mailboxes}>
+        <Inbox
+          onSelect={() => undefined}
+          selected={undefined}
+          view={view}
+        />
+      </InboxProvider>
+    );
+    try {
+      const app = await render(show({}));
+      await screen.findByText('Trip 219');
+      // The synthetic mail servers ignore accents, so only saved mail can match.
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'cafe river',
+      );
+      // The view asks for its history before it has listed.
+      await app.rerender(show({ mailbox: 'work-mailbox', folder: travel }));
+      // Older than the 200 messages the view lists, it is found in the downloaded history.
+      await expect(
+        screen.findByText('Café by the river'),
+      ).resolves.toBeVisible();
+    } finally {
+      await cleanup();
+      inbox.forget();
+    }
+  });
+
+  it('searches the downloaded history that starts arriving after the query is typed (#3787)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ subject: 'Café by the river' });
+    for (const index of Array.from({ length: 220 }, (_, at) => at)) {
+      gmail.deliver({ subject: `Message ${index}` });
+    }
+    const history = holdHistoryPage(gmail, '');
+    const inbox = createInboxStore(gmail.native);
+    try {
+      await inbox.load();
+      await render(
+        <InboxProvider mailboxes={singleMailbox(inbox, 'work-mailbox')}>
+          <Inbox
+            onSelect={() => undefined}
+            selected={undefined}
+          />
+        </InboxProvider>,
+      );
+      await screen.findByText('Message 219');
+      // The synthetic mail servers ignore accents, so only saved mail can match.
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'cafe river',
+      );
+      await act(async () => {
+        history.release();
+      });
+      // Older than the 200 listed messages, it is found once the history downloads.
+      await expect(
+        screen.findByText('Café by the river', undefined, { timeout: 10_000 }),
+      ).resolves.toBeVisible();
+    } finally {
+      history.release();
+      await cleanup();
+      inbox.forget();
+    }
+  });
+
+  it('waits for history stored during a search to be read before saying No Results (#3787)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ subject: 'Café by the river' });
+    for (const index of Array.from({ length: 320 }, (_, at) => at)) {
+      gmail.deliver({ subject: `Message ${index}` });
+    }
+    // The backfill's last All Mail page holds the oldest message.
+    const lastPage = holdHistoryPage(gmail, '300');
+    // Segment reads answer only once released.
+    const segment = Deferred.makeUnsafe<undefined>();
+    const inbox = createInboxStore(gmail.native);
+    try {
+      await inbox.load();
+      await lastPage.asked();
+      await render(
+        <InboxProvider mailboxes={singleMailbox(inbox, 'work-mailbox')}>
+          <Inbox
+            onSelect={() => undefined}
+            selected={undefined}
+          />
+        </InboxProvider>,
+      );
+      await screen.findByText('Message 319');
+      // The synthetic mail servers ignore accents, so only saved mail can match.
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'cafe river',
+      );
+      await expect(screen.findByText('No Results')).resolves.toBeVisible();
+
+      const read = gmail.native.openMailboxSegment;
+      jest
+        .spyOn(gmail.native, 'openMailboxSegment')
+        .mockImplementation(async (...args) => {
+          await Effect.runPromise(Deferred.await(segment));
+          return read(...args);
+        });
+      await act(async () => {
+        lastPage.release();
+      });
+      // The newly stored history is still being read.
+      await waitFor(() => {
+        expect(screen.queryByText('No Results')).toBeNull();
+      });
+      await act(async () => {
+        Effect.runSync(Deferred.succeed(segment, undefined));
+      });
+      await expect(
+        screen.findByText('Café by the river'),
+      ).resolves.toBeVisible();
+    } finally {
+      lastPage.release();
+      Effect.runSync(Deferred.succeed(segment, undefined));
+      await cleanup();
+      inbox.forget();
+    }
+  });
+
+  it('searches restored mail older than a paused download, and the list leaves it out once the query is cleared (#3791)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const restored = gmail.deliver({ subject: 'Café by the river' });
+    for (const index of Array.from({ length: 400 }, (_, at) => at)) {
+      gmail.deliver({ subject: `Message ${index}` });
+    }
+    gmail.archive(restored);
+    // The backfill pauses after its first 300 messages, above the archived one.
+    gmail.failPage('300', { code: 'unavailable' });
+    const inbox = createInboxStore(gmail.native);
+    try {
+      await inbox.load();
+      await waitFor(() => {
+        expect(inbox.getSnapshot()).toMatchObject({
+          history: { paused: true },
+        });
+      });
+      // Synchronization saves its return to the Inbox, older than the history read so far.
+      gmail.setLabel(restored, 'INBOX', true);
+      gmail.failPage('300', { code: 'unavailable' });
+      await inbox.load();
+      // Two windows on the same Inbox: one searches, the other keeps its list.
+      await render(
+        <InboxProvider mailboxes={singleMailbox(inbox, 'work-mailbox')}>
+          <View testID="searching-window">
+            <Inbox
+              onSelect={() => undefined}
+              selected={undefined}
+            />
+          </View>
+          <View testID="listing-window">
+            <Inbox
+              onSelect={() => undefined}
+              selected={undefined}
+            />
+          </View>
+        </InboxProvider>,
+      );
+      const searching = within(screen.getByTestId('searching-window'));
+      const listing = within(screen.getByTestId('listing-window'));
+      await listing.findByText('Message 399');
+      // The synthetic mail servers ignore accents, so only saved mail can match.
+      const field = searching.getByLabelText('Search senders and subjects');
+      await fireEvent.changeText(field, 'cafe river');
+      await expect(
+        searching.findByText('Café by the river'),
+      ).resolves.toBeVisible();
+      expect(listing.queryByText('Café by the river')).toBeNull();
+      expect(listing.getByText(/unread/u)).toHaveTextContent(/ 300 unread /u);
+
+      await fireEvent.changeText(field, '');
+      // The list keeps its downloaded mail contiguous above the paused download.
+      await waitFor(() => {
+        expect(inbox.getSnapshot()).toMatchObject({
+          messages: expect.not.arrayContaining([
+            expect.objectContaining({ id: restored }),
+          ]),
+        });
+      });
+      expect(inbox.getSnapshot()).toHaveProperty('messages.length', 300);
+    } finally {
+      await cleanup();
+      inbox.forget();
+    }
+  });
+
+  it('keeps listing a match arrivals push out of the saved Inbox into the downloaded history (#3787)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    gmail.deliver({ subject: 'Café by the river' });
+    // One short of the 200 messages the Inbox keeps saved.
+    for (const index of Array.from({ length: 198 }, (_, at) => at)) {
+      gmail.deliver({ subject: `Message ${index}` });
+    }
+    const inbox = createInboxStore(gmail.native);
+    // Segment reads after the search answered wait until the test ends.
+    const segment = Deferred.makeUnsafe<undefined>();
+    try {
+      await inbox.load();
+      await waitFor(() => {
+        expect(inbox.getSnapshot()).toMatchObject({
+          history: { complete: true },
+        });
+      });
+      await render(
+        <InboxProvider mailboxes={singleMailbox(inbox, 'work-mailbox')}>
+          <Inbox
+            onSelect={() => undefined}
+            selected={undefined}
+          />
+        </InboxProvider>,
+      );
+      // No Results says the search read the downloaded history, so later reads can be held.
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'lighthouse',
+      );
+      await expect(screen.findByText('No Results')).resolves.toBeVisible();
+      // The synthetic mail servers ignore accents, so only saved mail can match.
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'cafe river',
+      );
+      await expect(
+        screen.findByText('Café by the river'),
+      ).resolves.toBeVisible();
+      const read = gmail.native.openMailboxSegment;
+      jest
+        .spyOn(gmail.native, 'openMailboxSegment')
+        .mockImplementation(async (...args) => {
+          await Effect.runPromise(Deferred.await(segment));
+          return read(...args);
+        });
+
+      // Two arrivals push the match out of the saved Inbox into the downloaded history.
+      gmail.deliver({ subject: 'Arrived first' });
+      gmail.deliver({ subject: 'Arrived second' });
+      await act(async () => {
+        await inbox.load();
+      });
+
+      expect(screen.getByText('Café by the river')).toBeVisible();
+      expect(screen.queryByText('No Results')).toBeNull();
+    } finally {
+      Effect.runSync(Deferred.succeed(segment, undefined));
       await cleanup();
       inbox.forget();
     }

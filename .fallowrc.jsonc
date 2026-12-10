@@ -60,6 +60,11 @@
       "dup:1f9f05ea:2",
       "dup:12db739e:2",
       "dup:4ab1f51f:2",
+      // The list hooks' reveal of the searched views' downloaded history (#3787), and the search
+      // of the saved mail their lists leave out (#3791).
+      "dup:153517aa:2",
+      // The apps' sync status, counting unread mail in the list without search-only rows (#3791).
+      "dup:cfc1b825:2",
     ],
   },
   "ignoreUnresolvedImports": ["**/_generated/**", "./_generated/dataModel.js"],

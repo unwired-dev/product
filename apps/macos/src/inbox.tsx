@@ -33,6 +33,7 @@ import {
   hasNoMail,
   listLoading,
   spansMailboxes,
+  withoutSearchOnly,
 } from '@private-email/mail-core/mailboxes';
 import { profileName } from '@private-email/mail-core/profile-windows';
 import {
@@ -82,7 +83,7 @@ import {
 import { styles } from './inbox-styles.ts';
 import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
-import { useListedMailbox } from './mailbox-folders.tsx';
+import { useListedMailbox, useSearchedHistory } from './mailbox-folders.tsx';
 import { useAllMailboxes } from './mailbox-list.ts';
 import {
   MailboxScope,
@@ -1128,6 +1129,7 @@ export function Inbox({
     failure,
     missing,
     folderOf,
+    history,
     showOlder,
   } = useListedMailbox(shown, inboxListed, { view, onView });
   // A mailbox the Profile no longer connects, or that awaits authorization and so opens no Inbox,
@@ -1156,6 +1158,8 @@ export function Inbox({
   };
   // Searches only the mail saved on this device, so it works offline and asks Gmail nothing.
   const { results, bodiesSearched } = useSavedResults(listed, searched);
+  // Saved search covers the shown views' downloaded history too.
+  const savedAnswered = useSearchedHistory(searched, history, bodiesSearched);
   // Asked again when a result is opened or the reader closes, since opening saves the body.
   const saved = useSavedBodies(
     results,
@@ -1171,7 +1175,9 @@ export function Inbox({
       endSearchRef.current = endSearch;
     }
   });
-  const messages = results ?? listed;
+  // The list leaves out rows a mailbox lists only for a search, here or in another window.
+  const ordinary = withoutSearchOnly(listed, folderOf, view.pins);
+  const messages = results ?? ordinary;
   const now = useNow();
   const dated = useMemo(
     () => messageDateSections(messages, now, settings),
@@ -1502,7 +1508,7 @@ export function Inbox({
   const signIn =
     chosenWaiting === undefined ? signInOf(shown, waiting) : undefined;
   const status = statusOf(t, shown, {
-    unread: listed.filter(({ message }) => message.unread).length,
+    unread: ordinary.filter(({ message }) => message.unread).length,
     searchOffline: searchOffline(online),
     waiting: chosenWaiting,
     downloading,
@@ -1839,13 +1845,13 @@ export function Inbox({
                 })}
                 empty={emptyDetail(t, view, emptyScope)}
                 ready={ready}
-                // No Results waits for the saved bodies' answer too.
-                unlisted={unlisted || !bodiesSearched}
+                // No Results waits for the saved bodies' and downloaded history's answers too.
+                unlisted={unlisted || !savedAnswered}
                 scope={emptyScope}
                 syncing={syncing}
                 query={searched}
                 search={online}
-                folder={{ limited, downloading, oldest: listed.at(-1), now }}
+                folder={{ limited, downloading, oldest: ordinary.at(-1), now }}
                 gmail={gmail}
               />
             ) : null

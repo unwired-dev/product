@@ -45,6 +45,7 @@ import {
   listLoading,
   spansMailboxes,
   sectionShown,
+  withoutSearchOnly,
 } from '@private-email/mail-core/mailboxes';
 import { profileName } from '@private-email/mail-core/profile-windows';
 import { spacing } from '@private-email/mail-core/theme';
@@ -1155,6 +1156,7 @@ export function Inbox({
     downloading,
     missing,
     folderOf: listedFolder,
+    history,
     showOlder,
   } = useListedMailbox(searchedMailboxes, inboxListed, { view, onView });
   useRestoredSelection(onRestoredSelection, {
@@ -1170,6 +1172,7 @@ export function Inbox({
     mailboxes: unhidden,
     shown: searchedMailboxes,
     listed,
+    history,
     profile,
     scoped,
     several,
@@ -1190,10 +1193,12 @@ export function Inbox({
     selected === undefined ? '' : `${selected.mailbox}\n${selected.id}`,
   );
   const now = useNow();
+  // The list leaves out rows a mailbox lists only for a search, here or in another window.
+  const ordinary = withoutSearchOnly(listed, listedFolder, view.pins);
   const filtering = useInboxFilter({
     scope,
     mailboxes: searchedMailboxes,
-    listed,
+    listed: ordinary,
     now,
   });
   const inboxRows = filtering.rows;
@@ -1314,7 +1319,7 @@ export function Inbox({
     chosen: chosenWaiting !== undefined,
   });
   const status = statusOf(t, searchedMailboxes, {
-    unread: listed.filter(({ message }) => message.unread).length,
+    unread: ordinary.filter(({ message }) => message.unread).length,
     searchOffline: searchOffline(online),
     waiting: chosenWaiting,
     downloading,
@@ -1669,7 +1674,7 @@ export function Inbox({
         connected={gmail}
         limited={limited}
         downloading={downloading}
-        oldest={listed.at(-1)}
+        oldest={ordinary.at(-1)}
         now={now}
         empty={hasNoMail({
           ready,

@@ -68,6 +68,14 @@ still opens the single-message reader; Catch Up bubbles will open the Thread vie
   except that it lists Spam and Trash messages only when opened from there
   ([Thread identity](product/messages-and-delivery.md#thread-identity-and-reader-behavior)).
   A message that is not cached shows as unavailable.
+- An IMAP message shows its Thread as this device saved it, through the IMAP Inbox's
+  `savedThread` ([#3785](https://github.com/unwired-dev/product/issues/3785)): every saved
+  message with its Thread identity in this connection's folders but Drafts, Sent included,
+  under the same Spam and Trash rule, without asking the server. It shows alone until that
+  read finds another message, and when it names no Thread or its saved mail cannot be read.
+  Opening marks only the opened message read, as the IMAP reader does
+  ([IMAP mailboxes](imap-mailboxes.md#synchronization)). IMAP quoted history is
+  not collapsed yet ([#846](https://github.com/unwired-dev/product/issues/846)).
 - The open Inbox's `findThread(id)` reads the rest of a message's Thread from its
   provider ([#3323](https://github.com/unwired-dev/product/issues/3323)): Gmail's
   `threads/<threadId>`, or Microsoft's messages with that `conversationId` in every
@@ -92,14 +100,16 @@ still opens the single-message reader; Catch Up bubbles will open the Thread vie
   attribution line above it. Inline replies and Outlook HTML quotes stay
   shown. A body that would be empty without its quote shows in full.
 
-Bodies initially load the opened message first, then the messages intersecting the viewport,
+Gmail and Microsoft bodies initially load the opened message first, then the messages intersecting the viewport,
 then the rest in distance-from-viewport order. Scrolling reorders reads that are
 still waiting; reads already running finish. The order applies within each
 Mailbox Connection's two body loads and the device-wide four, so other
 connections keep their own loads. After dragging, visible messages take priority
 over the opened message too. Leaving a Thread lowers its pending background reads
 below the current Thread's work. Every cached message's body is brought onto the
-device whether or not its view is mounted.
+device whether or not its view is mounted. An IMAP body loads as its view is about to mount:
+the opened message's first, then the others as they come within a viewport of it, in
+the same order.
 
 Every message header stays mounted, but a body view and its rich document mount
 only while the message lies within one viewport of the visible range (the opened

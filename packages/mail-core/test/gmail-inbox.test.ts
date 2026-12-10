@@ -986,8 +986,7 @@ describe('synchronizing a Gmail Inbox', () => {
     gmail.deliver({ subject: 'Competing commit' });
     // Each commit rebases twice over a newer revision and the synchronization restarts twice, so
     // a conflict that never clears still ends as a failure.
-    for (const ignored of Array.from({ length: 9 })) {
-      void ignored;
+    for (let attempt = 0; attempt < 9; attempt += 1) {
       gmail.failCommit('conflict');
     }
     await inbox.load();
