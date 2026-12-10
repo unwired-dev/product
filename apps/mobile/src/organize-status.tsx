@@ -55,9 +55,13 @@ function noticed(outcome: object) {
   }
 }
 
-function useOfferedUndo(outcome: object | undefined, undo: () => void) {
+function useOfferedUndo(
+  outcome: object | undefined,
+  undo: () => void,
+  offered = true,
+) {
   useEffect(() => {
-    if (outcome === undefined) {
+    if (outcome === undefined || !offered) {
       return undefined;
     }
     noticed(outcome);
@@ -65,7 +69,7 @@ function useOfferedUndo(outcome: object | undefined, undo: () => void) {
     return () => {
       offeredUndos.delete(outcome);
     };
-  }, [outcome, undo]);
+  }, [outcome, undo, offered]);
 }
 
 const offeredAt = (outcome: object) => offerOrder.get(outcome) ?? 0;
@@ -305,7 +309,7 @@ export function SelectionToast({
       pressed.add(made);
     }
   };
-  useOfferedUndo(shown?.undo === true ? made : undefined, press);
+  useOfferedUndo(made, press, run !== undefined);
   const last = shown ?? said;
   return last === undefined ? null : (
     <Toast

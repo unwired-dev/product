@@ -195,26 +195,27 @@ export function SearchScope({
 function InboxKeys({
   search,
   show,
-  composing,
-  hidden,
+  detail,
 }: Readonly<{
   search: (() => Promise<void>) | undefined;
   show: (view: MailboxView) => Promise<void>;
-  composing: boolean;
-  // Whether a reader covers the Inbox, and its toasts.
-  hidden: boolean;
+  detail: 'reader' | 'composer' | undefined;
 }>) {
   const palette = useCommandPalette();
   const settingsCovered = use(SettingsCoveredContext);
   // The compact window, whose composer is a sheet.
   const compact = use(WindowBarContext) === undefined;
-  const covered = palette.isOpen || settingsCovered || (composing && compact);
+  const covered =
+    palette.isOpen || settingsCovered || (detail === 'composer' && compact);
+  // A composer, or a reader in the compact window, hides the toasts.
+  const toasts =
+    !covered && (detail === undefined || (detail === 'reader' && !compact));
   return (
     <ArrowKeys
       testID="inbox-keys"
       onInboxKey={(key) => {
         if (key === 'undo') {
-          if (!covered && !composing && !hidden) {
+          if (toasts) {
             undoNewest();
           }
           return;
@@ -311,8 +312,7 @@ export function InboxHeading({
       <InboxKeys
         search={search}
         show={show}
-        composing={detail === 'composer'}
-        hidden={detail === 'reader' && !regular}
+        detail={detail}
       />
       <RegisterCommands
         offer={() =>
