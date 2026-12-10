@@ -2346,6 +2346,15 @@ export function createInboxStore(
 
   const listed = (id: string) =>
     state.kind === 'ready' && listedMessage(state, id) !== undefined;
+  // Every message the Inbox and its opened views list, for checking many IDs at once.
+  const listedIds = () =>
+    new Set(
+      state.kind === 'ready'
+        ? [state.messages, ...(state.views ?? []).map((view) => view.messages)]
+            .flat()
+            .map(({ id }) => id)
+        : [],
+    );
   // The reader also opens online search results, which the cache never keeps.
   const readable = (id: string) =>
     state.kind === 'ready' && (listed(id) || found.has(id));
@@ -4267,7 +4276,8 @@ export function createInboxStore(
     function* (ids: readonly string[]) {
       const scope = opened;
       const reading = owner;
-      const wanted = ids.filter(listed);
+      const before = listedIds();
+      const wanted = ids.filter((id) => before.has(id));
       if (scope === undefined || wanted.length === 0) {
         return new Set<string>();
       }
@@ -4279,9 +4289,10 @@ export function createInboxStore(
         Effect.mapError((error) => malformed(error, 'failed')),
       );
       const markers = new Set(excluded);
+      const after = listedIds();
       return new Set(
         owner === reading
-          ? stored.filter((id) => !markers.has(id) && listed(id))
+          ? stored.filter((id) => !markers.has(id) && after.has(id))
           : [],
       );
     },
@@ -4904,14 +4915,15 @@ export function createInboxStore(
       };
     },
     // Reveals the next stored messages below the cached ones of the Inbox or an opened view;
-    // with an incomplete history, more appear as the backfill stores them.
-    showOlder: (label: string) => {
-      const requested = reveals.request(label, pageSize);
+    // with an incomplete history, more appear as the backfill stores them. `Infinity` reveals all
+    // of them, as search does. Settles once the stored messages asked for are shown.
+    showOlder: async (label: string, count = pageSize) => {
+      const requested = reveals.request(label, count);
       if (requested === undefined) {
         return;
       }
       const reading = owner;
-      void runLogged(
+      await runLogged(
         requested.pipe(
           Effect.catchTag('SyncFailure', (failure) =>
             historyFailure(failure, reading),

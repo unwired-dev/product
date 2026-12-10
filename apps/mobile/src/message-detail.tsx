@@ -1,5 +1,9 @@
 import type { CommandTarget } from '@private-email/mail-core/commands';
 import type { ErrorReporting } from '@private-email/mail-core/error-reporting';
+import type {
+  ImapInbox,
+  ImapMessage,
+} from '@private-email/mail-core/imap-inbox';
 import type { GmailInbox } from '@private-email/mail-core/inbox-store';
 import type { MailboxConnection } from '@private-email/mail-core/registration';
 import type { ResponseKind } from '@private-email/mail-core/responses';
@@ -1288,8 +1292,9 @@ function MailboxMessage({
   );
 }
 
-// A Thread: every locally cached message of the opened message's Gmail thread, newest at the top,
-// opened scrolled to that message and highlighting it, with quoted history collapsed.
+// A Thread: every locally cached message of the opened message's Gmail thread, or every saved
+// message of its IMAP Thread, newest at the top, opened scrolled to that message and highlighting
+// it, with quoted history collapsed.
 export function ThreadView({
   mailbox,
   id,
@@ -1331,8 +1336,16 @@ function ThreadMessages({ id }: { readonly id: string }) {
   const markedRef: Marked = useRef(undefined);
   // oxlint-disable-next-line react/hook-use-state -- One map for this Thread visit, mutated in place.
   const [announcedFailures] = useState(() => new Map<string, string>());
-  const saving = useSaveOutcome(id, shownMessage(state, id) !== undefined);
-  const messages = useMemo(
+  // An IMAP message can come from any folder this mailbox has read, not only its Inbox.
+  const imap = useSyncExternalStore(inbox.subscribe, () =>
+    'openFolder' in inbox ? inbox.message(id) : undefined,
+  );
+  const saved = useSavedThread(inbox, id);
+  const saving = useSaveOutcome(
+    id,
+    (imap ?? shownMessage(state, id)) !== undefined,
+  );
+  const held = useMemo(
     () =>
       state.kind === 'ready' && 'labels' in state
         ? threadMessages(state, id)
@@ -1345,16 +1358,11 @@ function ThreadMessages({ id }: { readonly id: string }) {
   if (state.kind === 'locked' || state.kind === 'failed') {
     return <StorageProblem kind={state.kind} />;
   }
-  const opened = shownMessage(state, id);
-  if (
-    state.kind !== 'ready' ||
-    opened === undefined ||
-    !('threadId' in opened) ||
-    !('responseSource' in inbox) ||
-    'openFolder' in inbox
-  ) {
+  const thread = readerThread(state, inbox, { id, imap, held, saved });
+  if (thread === undefined) {
     return <EmptyDetail id={id} />;
   }
+  const { opened, messages } = thread;
   return (
     <SafeAreaView
       edges={readerEdges}
@@ -1365,15 +1373,10 @@ function ThreadMessages({ id }: { readonly id: string }) {
             <LinkConfirmationProvider
               inbox={inbox}
               ids={messages.map((message) => message.id)}>
-              {/* Opening reads only the opened message, never the rest of its Thread. */}
-              {'organize' in state && state.organize && canOrganize(opened) ? (
-                <ReadWhenOpened
-                  markedRef={markedRef}
-                  store={inbox}
-                  message={opened}
-                  read={inbox.readOpened}
-                />
-              ) : null}
+              <ReadThreadOpened
+                thread={thread}
+                markedRef={markedRef}
+              />
               <RegisterCommands
                 offer={() =>
                   expectedCommands(t, {
@@ -1400,7 +1403,7 @@ function ThreadMessages({ id }: { readonly id: string }) {
                 }}>
                 <MessageCount count={messages.length} />
                 <ThreadMessageList
-                  inbox={inbox}
+                  inbox={thread.inbox}
                   messages={messages}
                   opened={id}
                   pinned={pinned}
@@ -1419,7 +1422,134 @@ function ThreadMessages({ id }: { readonly id: string }) {
   );
 }
 
-type ThreadEntry = ReturnType<typeof threadMessages>[number];
+type ThreadEntry = ReturnType<typeof threadMessages>[number] | ImapMessage;
+
+// The opened message's Thread and the Inbox it reads it from: a Gmail or Microsoft message's as
+// this device holds it, an IMAP message's as it saved it, alone until that read finds another
+// message. `reads` says whether opening marks the opened message read, as its reader does.
+function readerThread(
+  state: ReturnType<typeof useInbox>,
+  inbox: InboxStore,
+  {
+    id,
+    imap,
+    held,
+    saved,
+  }: Readonly<{
+    id: string;
+    imap: ImapMessage | undefined;
+    held: ReturnType<typeof threadMessages>;
+    saved: readonly ImapMessage[] | undefined;
+  }>,
+) {
+  if (state.kind !== 'ready') {
+    return undefined;
+  }
+  if (imap !== undefined && 'openFolder' in inbox) {
+    return {
+      kind: 'imap' as const,
+      inbox,
+      opened: imap,
+      messages: saved !== undefined && saved.length > 1 ? saved : [imap],
+      reads: 'imap' in state,
+    };
+  }
+  const opened = shownMessage(state, id);
+  if (
+    opened === undefined ||
+    !('threadId' in opened) ||
+    !('responseSource' in inbox) ||
+    'openFolder' in inbox
+  ) {
+    return undefined;
+  }
+  return {
+    kind: 'gmail' as const,
+    inbox,
+    opened,
+    messages: held,
+    reads: 'organize' in state && state.organize && canOrganize(opened),
+  };
+}
+
+// Opening reads only the opened message, never the rest of its Thread.
+function ReadThreadOpened({
+  thread,
+  markedRef,
+}: {
+  readonly thread: NonNullable<ReturnType<typeof readerThread>>;
+  readonly markedRef: Marked;
+}) {
+  if (!thread.reads) {
+    return null;
+  }
+  if (thread.kind === 'imap') {
+    return (
+      <ReadWhenOpened
+        markedRef={markedRef}
+        store={thread.inbox}
+        message={thread.opened}
+        read={thread.inbox.readOpened}
+      />
+    );
+  }
+  return (
+    <ReadWhenOpened
+      markedRef={markedRef}
+      store={thread.inbox}
+      message={thread.opened}
+      read={thread.inbox.readOpened}
+    />
+  );
+}
+
+// fallow-ignore-start code-duplication -- The apps share no UI package; the Mac reader reads an IMAP message's saved Thread the same way.
+// The opened IMAP message's Thread as this device saved it (`savedThread`), newest first;
+// undefined until it is first read, none when the message names no Thread or its saved mail cannot
+// be read. Read again as the Inbox changes, one read at a time.
+function useSavedThread(inbox: InboxStore, id: string) {
+  const [thread, setThread] =
+    useState<Readonly<{ id: string; messages: readonly ImapMessage[] }>>();
+  useEffect(() => {
+    if (!('savedThread' in inbox)) {
+      return undefined;
+    }
+    let current = true;
+    let reading = false;
+    let again = false;
+    const read = async () => {
+      if (reading) {
+        again = true;
+        return;
+      }
+      reading = true;
+      const answer = await inbox.savedThread(id).catch(() => undefined);
+      reading = false;
+      if (!current) {
+        return;
+      }
+      if (again) {
+        again = false;
+        void read();
+        return;
+      }
+      setThread({
+        id,
+        messages: answer?.kind === 'read' ? answer.messages : [],
+      });
+    };
+    void read();
+    const unsubscribe = inbox.subscribe(() => {
+      void read();
+    });
+    return () => {
+      current = false;
+      unsubscribe();
+    };
+  }, [inbox, id]);
+  return thread?.id === id ? thread.messages : undefined;
+}
+// fallow-ignore-end code-duplication
 
 // Ordered by distance from the viewport, then by distance from the opened message.
 const nearestFirst = (
@@ -1430,16 +1560,51 @@ const nearestFirst = (
     ? left.index - right.index
     : left.distance - right.distance;
 
-// Bodies load the opened message first, then the visible ones, then the rest by distance from
-// the viewport, whether or not their views are mounted. Only bodies within one viewport of it
-// are mounted; the others keep their measured height.
+// One reader per IMAP message, which the list holds its body with and its view presents it to.
+const readerOf = (readers: Map<string, symbol>, id: string) => {
+  const reader = readers.get(id) ?? Symbol(id);
+  readers.set(id, reader);
+  return reader;
+};
+
+// IMAP keeps no body its reader does not hold, so the list holds the bodies about to mount, each
+// until it leaves the range, and downloads them in the order given.
+const holdMounting = (
+  inbox: ImapInbox,
+  ids: readonly string[],
+  {
+    held,
+    readers,
+  }: Readonly<{
+    held: Map<string, () => void>;
+    readers: Map<string, symbol>;
+  }>,
+) => {
+  for (const [id, drop] of held) {
+    if (!ids.includes(id)) {
+      drop();
+      held.delete(id);
+    }
+  }
+  for (const id of ids) {
+    if (!held.has(id)) {
+      held.set(id, inbox.retainMessage(id, readerOf(readers, id)));
+      void inbox.readMessage(id);
+    }
+  }
+};
+
+// Gmail and Microsoft bodies load the opened message first, then the visible ones, then the rest
+// by distance from the viewport, whether or not their views are mounted; IMAP bodies load only as
+// they are about to mount, in the same order. Only bodies within one viewport of it are mounted;
+// the others keep their measured height.
 function ThreadMessageList({
   inbox,
   messages,
   opened,
   pinned,
 }: {
-  readonly inbox: GmailInbox;
+  readonly inbox: GmailInbox | ImapInbox;
   readonly messages: readonly ThreadEntry[];
   readonly opened: string;
   readonly pinned: RefObject<boolean>;
@@ -1450,6 +1615,9 @@ function ThreadMessageList({
     new Map<string, Readonly<{ top: number; bottom: number }>>(),
   );
   const requested = useRef(new Set<string>());
+  const holding = useRef(new Map<string, () => void>());
+  // oxlint-disable-next-line react/hook-use-state -- These immutable reader identities have no setter.
+  const [readers] = useState(() => new Map<string, symbol>());
   const relayout = useRef<() => void>(undefined);
   const [near, setNear] = useState<ReadonlySet<string>>(
     () => new Set([opened]),
@@ -1457,6 +1625,7 @@ function ThreadMessageList({
   useEffect(() => {
     let ranked: readonly string[] = [];
     let release: (() => void) | undefined = undefined;
+    const held = holding.current;
     const openedIndex = messages.findIndex(({ id }) => id === opened);
     const refresh = () => {
       const { offset, height } = viewport?.get() ?? { offset: 0, height: 0 };
@@ -1475,20 +1644,28 @@ function ThreadMessageList({
         // oxlint-disable-next-line unicorn/no-array-sort -- Hermes lacks toSorted; map creates an owned array.
         .sort(nearestFirst);
       const ids = order.map(({ id }) => id);
-      if (ids.join('\n') !== ranked.join('\n')) {
-        release?.();
-        ranked = ids;
-        release = inbox.rankBodies(ids);
-      }
-      for (const id of ids) {
-        if (!requested.current.has(id)) {
-          requested.current.add(id);
-          void inbox.readMessage(id, { background: true });
-        }
-      }
       const next = order.filter(
         (entry) => entry.id === opened || entry.distance <= height,
       );
+      if ('rankBodies' in inbox) {
+        if (ids.join('\n') !== ranked.join('\n')) {
+          release?.();
+          ranked = ids;
+          release = inbox.rankBodies(ids);
+        }
+        for (const id of ids) {
+          if (!requested.current.has(id)) {
+            requested.current.add(id);
+            void inbox.readMessage(id, { background: true });
+          }
+        }
+      } else {
+        holdMounting(
+          inbox,
+          next.map(({ id }) => id),
+          { held, readers },
+        );
+      }
       setNear((previous) =>
         next.length === previous.size &&
         next.every(({ id }) => previous.has(id))
@@ -1503,7 +1680,18 @@ function ThreadMessageList({
       unsubscribe?.();
       release?.();
     };
-  }, [inbox, viewport, messages, opened, pinned]);
+  }, [inbox, viewport, messages, opened, pinned, readers]);
+  // Held across refreshes, since holding a body notifies the inbox and so relists the Thread;
+  // released as they leave the range and when the Thread closes.
+  useEffect(() => {
+    const held = holding.current;
+    return () => {
+      for (const drop of held.values()) {
+        drop();
+      }
+      held.clear();
+    };
+  }, []);
   return messages.map((message) => (
     <ThreadMessage
       key={message.id}
@@ -1511,6 +1699,7 @@ function ThreadMessageList({
       message={message}
       highlighted={message.id === opened}
       mounted={near.has(message.id)}
+      reader={readerOf(readers, message.id)}
       onLayout={({ y, height }) => {
         layouts.current.set(message.id, { top: y, bottom: y + height });
         if (message.id === opened && pinned.current) {
@@ -1527,14 +1716,17 @@ function ThreadMessage({
   message,
   highlighted,
   mounted,
+  reader,
   onLayout,
 }: {
-  readonly inbox: GmailInbox;
+  readonly inbox: GmailInbox | ImapInbox;
   readonly message: ThreadEntry;
   // The opened message, which the Thread keeps scrolled into place.
   readonly highlighted: boolean;
   // Whether the body is near enough to the viewport to be shown.
   readonly mounted: boolean;
+  // The reader the list holds an IMAP body with.
+  readonly reader: symbol;
   readonly onLayout: (layout: LayoutRectangle) => void;
 }) {
   const mailbox = useMailbox();
@@ -1574,12 +1766,22 @@ function ThreadMessage({
             setBodyHeight(nativeEvent.layout.height);
           }}>
           <BodyBoundary id={message.id}>
-            <GmailMessageBody
-              inbox={inbox}
-              id={message.id}
-              subject={message.subject}
-              connection={mailbox?.id}
-            />
+            {'openFolder' in inbox ? (
+              <ImapMessageBody
+                inbox={inbox}
+                id={message.id}
+                subject={message.subject}
+                connection={mailbox?.id}
+                reader={reader}
+              />
+            ) : (
+              <GmailMessageBody
+                inbox={inbox}
+                id={message.id}
+                subject={message.subject}
+                connection={mailbox?.id}
+              />
+            )}
           </BodyBoundary>
         </View>
       ) : (

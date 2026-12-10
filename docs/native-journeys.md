@@ -1689,19 +1689,23 @@ fold: the keyboard's typing predictions sit above that element. The captures "Co
 closing", "Composer body fills the sheet", "Composer Send asks for a recipient" and "Composer sheet
 with keyboard" are named with the appearance.
 
-## iPhone Draft editor sheet journey
+## iPhone and iPad Draft editor sheet journey
 
 `testDraftEditorSheet` runs the same swipes on the Draft editor page's composer
 ([#2961](https://github.com/unwired-dev/product/issues/2961)), in the
 `registration-draft-editor` Release build that the
 [Draft editor evaluation](draft-editor-evaluation.md#run-the-evaluation) describes, with
-`UNWIRED_JOURNEY=testDraftEditorSheet` on iPhone; iPad skips it. After signing in, New Message
+`UNWIRED_JOURNEY=testDraftEditorSheet` on iPhone and iPad. After signing in, iPad drags the
+app window's bottom-right resize grabber until the window is narrower than 600pt, where the composer
+is the same sheet ([#3797](https://github.com/unwired-dev/product/issues/3797)). New Message
 opens the page in the system sheet over the Inbox, whose rows are out of reach. Swiping the
 untouched sheet down closes it. In a second New Message, with two paragraphs typed into the page,
 the swipe asks in a system alert with **Delete Draft**, **Save Draft** and **Cancel** while the
 sheet and its text stay; **Cancel** keeps both, and on the next swipe **Save Draft** closes the sheet. The Inbox then lists the Draft, which
 reopens in the page with its text, and a swipe closes it without asking. The captures "Draft
-editor sheet asks before closing" and "Draft editor sheet reopened" are named with the appearance.
+editor sheet asks before closing" and "Draft editor sheet reopened", and on iPad "Draft editor
+sheet compact window", are named with the appearance; iPad's show the whole screen around the
+narrowed window.
 
 ## iPad composer card journey
 
@@ -1922,7 +1926,8 @@ opens as Add Link with Text from the selection and Link focused and empty, shows
 the invalid-link reason after Return, and leaves the body and selection as they
 were when dismissed. A valid destination applied with Return makes the control
 Edit Link, which offers Remove Link; one Undo removes the link and keeps the
-text, and Redo restores it, in iPad's expanded composer. After relaunch, which on iPhone first shows the
+text, leaving Edit Link unavailable at the caret as on the Mac, and Redo
+restores it ([#3699](https://github.com/unwired-dev/product/issues/3699)), in iPad's expanded composer. After relaunch, which on iPhone first shows the
 restored reader and goes Back ([#3407](https://github.com/unwired-dev/product/issues/3407)), the Inbox lists the saved Draft,
 which reopens with both edits and the link's destination; when the docked reply's iPad format bar is too narrow
 for it, Edit Link comes from **More Lists and Links**

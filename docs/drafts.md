@@ -585,8 +585,16 @@ unavailable while it has the caret.
 A [Mail Template](domain/messages-and-delivery.md) has a name, a subject and a
 body ([#2022](https://github.com/unwired-dev/product/issues/2022), a first slice
 of [#850](https://github.com/unwired-dev/product/issues/850)). A blank name or a
-body with an Inline Image is refused; a template holds no recipients, attachments
-or signatures. Applying one to a Draft is one edit that one Undo
+body with an Inline Image is refused; a template holds no attachments or
+signatures. A template may also propose To, Cc and Bcc recipients
+([#3788](https://github.com/unwired-dev/product/issues/3788), a first slice of
+[#1715](https://github.com/unwired-dev/product/issues/1715)); one whose address is
+not sendable is refused. Applying the template reports each proposed address once,
+in To, Cc and Bcc order, with the field it adds to, or with the Draft field that
+already holds it (compared without case), which skips it; only the new ones
+follow the Draft's own recipients in their fields. The composers do not apply
+recipients yet: the review that shows them before they land is a later slice of
+#1715. Applying one to a Draft is one edit that one Undo
 reverts. Its body goes after the selection, which stays, with the caret after the
 template. On an empty paragraph, the template's blocks replace it. Elsewhere a
 one-paragraph template joins the line at the caret, and other templates split the
@@ -615,7 +623,7 @@ Each Mail Profile's templates are stored on this device
 template to a Profile or replaces its template with the same id in place, `remove`
 removes one, and `templates` lists only that Profile's. Given the version an edit
 started from, `save` replaces only a stored template still holding that name,
-subject and body, so the edit never overwrites, or brings back, a newer version. Saving needs no network or
+subject, body and recipients, so the edit never overwrites, or brings back, a newer version. Saving needs no network or
 Product Sign-In. A template the rules above refuse is never stored, and a template
 another Profile owns is never replaced or removed. Each call acts for the Product
 Account signed in when it was made. A write storage refuses, as while locked,
