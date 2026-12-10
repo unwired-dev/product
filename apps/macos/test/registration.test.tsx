@@ -28,16 +28,18 @@ import {
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import {
   createRegistrationScenario,
+  createTwoProfileRegistration,
   syntheticTrustedDevice,
 } from '@private-email/mail-core/testing/registration-scenarios';
 import { syntheticMailboxes } from '@private-email/mail-core/testing/registration-vault';
-import { palette } from '@private-email/mail-core/theme';
+import { connectionPalette, palette } from '@private-email/mail-core/theme';
 import {
   act,
   fireEvent,
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react-native';
 import { useContext, useLayoutEffect, useMemo, useState } from 'react';
 import {
@@ -729,6 +731,108 @@ describe('product registration', () => {
     ).toBeNull();
   });
   /* oxlint-enable vitest/max-expects */
+
+  it('colors each Profile’s accounts in Settings › Accounts, their unread dots take it, and a failed save keeps the last color with Try Again', async () => {
+    /* oxlint-disable vitest/max-expects -- One journey proves the per-Profile rows, a saved color in the list and a failed save retried. */
+    expect.hasAssertions();
+    const { sync, vault, work } = await createTwoProfileRegistration();
+    const store = createRegistration(vault);
+    const other = syntheticMailboxes['other@example.invalid'];
+    const mailboxes = gmailMailboxes(store, {
+      [alex]: createSyntheticGmail({ messages: 1 }),
+      [other]: createSyntheticGmail({
+        address: 'other@example.invalid',
+        messages: 1,
+      }),
+    });
+    await render(
+      <MacWindows store={store}>
+        <RegistrationGate
+          store={started(store)}
+          preview={false}>
+          <InboxProvider mailboxes={mailboxes}>
+            <Shell
+              onSelect={() => undefined}
+              selected={undefined}
+            />
+          </InboxProvider>
+        </RegistrationGate>
+      </MacWindows>,
+    );
+    const unreadDot = async () =>
+      StyleSheet.flatten(
+        within(
+          await screen.findByRole('button', { name: /Synthetic message 0/u }),
+        ).getByTestId('unread-dot').props.style,
+      ).backgroundColor;
+    // Without a color, the unread dot keeps the accent.
+    await expect(unreadDot()).resolves.toBe(palette.light.accentUnread);
+    await openAccount();
+    await settings('Accounts');
+    const page = settingsWindow();
+    // Each Profile lists its own accounts, each naming its color in words.
+    await expect(
+      page.findByRole('header', { name: 'Primary Profile' }),
+    ).resolves.toBeVisible();
+    expect(page.getByRole('header', { name: 'Work' })).toBeVisible();
+    expect(
+      page.getByLabelText('Gmail, alex@example.invalid, No color'),
+    ).toBeVisible();
+    expect(
+      page.getByLabelText('Gmail, other@example.invalid, No color'),
+    ).toBeVisible();
+    const choose = async (address: string, color: string) => {
+      await act(async () => {
+        await fireEvent.press(
+          page.getByRole('button', { name: `Color for ${address}` }),
+        );
+      });
+      await chooseMenuItem(color);
+    };
+    await choose('alex@example.invalid', 'Teal');
+    await expect(
+      page.findByLabelText('Gmail, alex@example.invalid, Teal'),
+    ).resolves.toBeVisible();
+    expect(
+      page.getByLabelText('Gmail, other@example.invalid, No color'),
+    ).toBeVisible();
+    // The color syncs with the connection, and its unread dot takes it.
+    const colors = () =>
+      mailboxesOf(store.getSnapshot().snapshot).map(({ profile, color }) => [
+        profile,
+        color,
+      ]);
+    expect(colors()).toStrictEqual([
+      [defaultProfile, 'teal'],
+      [work, undefined],
+    ]);
+    await expect(unreadDot()).resolves.toBe(connectionPalette.light.teal);
+    // Offline, a new color is not saved: the row keeps Teal and the toast offers Try Again.
+    sync.offline = true;
+    await choose('alex@example.invalid', 'Green');
+    await expect(
+      page.findByLabelText(
+        'Couldn’t save Green. alex@example.invalid stays Teal.',
+      ),
+    ).resolves.toBeOnTheScreen();
+    expect(
+      page.getByText('Couldn’t save Green. Gmail stays Teal.'),
+    ).toBeOnTheScreen();
+    expect(
+      page.getByLabelText('Gmail, alex@example.invalid, Teal'),
+    ).toBeVisible();
+    expect(colors()[0]).toStrictEqual([defaultProfile, 'teal']);
+    sync.offline = false;
+    await act(async () => {
+      await fireEvent.press(page.getByRole('button', { name: 'Try Again' }));
+    });
+    await expect(
+      page.findByLabelText('Gmail, alex@example.invalid, Green'),
+    ).resolves.toBeVisible();
+    expect(colors()[0]).toStrictEqual([defaultProfile, 'green']);
+    await expect(unreadDot()).resolves.toBe(connectionPalette.light.green);
+    /* oxlint-enable vitest/max-expects */
+  });
 
   it('opens saved Gmail mail offline and verifies registration before retrying', async () => {
     expect.hasAssertions();

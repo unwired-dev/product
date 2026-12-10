@@ -251,6 +251,33 @@ export const profilePalette = {
   },
 };
 
+// A Mailbox Connection's display Color marks its row and its unread dots in the system colors the
+// frames draw; `none` rings a connection without one.
+export const connectionPalette = {
+  light: {
+    none: '#AEAEB2',
+    graphite: '#8E8E93',
+    blue: '#007AFF',
+    indigo: '#5856D6',
+    purple: '#AF52DE',
+    pink: '#FF2D55',
+    teal: '#30B0C7',
+    green: '#34C759',
+    brown: '#A2845E',
+  },
+  dark: {
+    none: '#636366',
+    graphite: '#8E8E93',
+    blue: '#0A84FF',
+    indigo: '#5E5CE6',
+    purple: '#BF5AF2',
+    pink: '#FF375F',
+    teal: '#40C8E0',
+    green: '#30D158',
+    brown: '#AC8E68',
+  },
+};
+
 const style = (
   fontSize: number,
   lineHeight: number,
