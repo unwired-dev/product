@@ -167,6 +167,9 @@ export function createHistoryReveals<E>({
     entry.shown = older;
     // Search also lists saved mail the list leaves out to keep its downloaded mail contiguous:
     // changes older than the segments read, and what a pass after an expired history ID saved.
+    // Only listed rows hide them: a version the list rejected, such as one archived before a
+    // restore, must not hide the restored one.
+    const listed = new Set([...cached, ...older].map(({ id }) => id));
     const searched = searches.has(label)
       ? [
           ...overlaid(
@@ -183,8 +186,11 @@ export function createHistoryReveals<E>({
                 entry.replacement.messages,
               )),
         ].filter((message) => {
-          const kept = !ids.has(message.id) && inView(label, labelsOf(message));
-          ids.add(message.id);
+          const kept =
+            !listed.has(message.id) && inView(label, labelsOf(message));
+          if (kept) {
+            listed.add(message.id);
+          }
           return kept;
         })
       : [];
