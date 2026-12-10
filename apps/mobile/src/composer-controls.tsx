@@ -1035,6 +1035,10 @@ export function useLinkEditor() {
 }
 export type LinkEditorState = ReturnType<typeof useLinkEditor>;
 
+// The iPad format bar's frames fit Link at 4/5 of its neighbours' symbol box, as the iPhone
+// panel's 16 in 20.
+export const formatBarLinkSize = scaledToolbar.symbol * 0.8;
+
 // The format bar's Link control and the Link Editor it opens for the link at the caret, or to
 // add one to selected unlinked text: a popover below the control on iPad, a sheet on iPhone. It
 // is unavailable otherwise. A `renderMenu` takes the control's place as one of its items, and the popover
@@ -1046,13 +1050,13 @@ export function LinkEditor({
   popover,
   renderMenu,
   onChange,
-  size = 20,
+  size,
 }: {
   readonly state: LinkEditorState;
   readonly link: Link | undefined;
   readonly disabled: boolean;
   readonly popover: boolean;
-  // The symbol's point size outside a popover's scaled toolbar.
+  // The symbol's point size; by default its neighbours' symbol box.
   readonly size?: number;
   readonly renderMenu?: (item: MenuSection['items'][number]) => ReactElement;
   readonly onChange: (link: Link, text: string, href?: string) => void;
@@ -1127,7 +1131,7 @@ export function LinkEditor({
         modifiers={[
           labelStyle('iconOnly'),
           buttonStyle('plain'),
-          font({ size: popover ? scaledToolbar.symbol : size }),
+          font({ size: size ?? (popover ? scaledToolbar.symbol : 20) }),
           foregroundStyle(colors.textPrimary),
           frame({ minWidth: 44, minHeight: 44 }),
           inactive(off),
