@@ -139,6 +139,13 @@ describe('stored Saved Searches', () => {
       store.save('primary', { ...contracts, query: '' }),
     ).resolves.toBe(false);
     await expect(store.save('', contracts)).resolves.toBe(false);
+    // A view field the model does not know never widens the search to All Inboxes.
+    await expect(
+      store.save('primary', {
+        ...contracts,
+        view: { connection: 'gmail' } as never,
+      }),
+    ).resolves.toBe(false);
     expect(state.commits + error.mock.calls.length).toBe(0);
   });
 
@@ -210,5 +217,8 @@ describe('stored Saved Searches', () => {
     await expect(store.searches('primary')).resolves.toBeUndefined();
     await expect(store.save('primary', contracts)).resolves.toBe(false);
     expect(state.commits).toBe(0);
+    state.document =
+      '{"searches":[{"id":"search-1","profile":"primary","name":"Leases","query":"x","view":{"connection":"gmail"}}]}';
+    await expect(store.searches('primary')).resolves.toBeUndefined();
   });
 });

@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect';
+import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
 
@@ -28,16 +29,19 @@ export type SavedSearch = typeof SavedSearchSchema.Type;
 const DocumentSchema = Schema.fromJsonString(
   Schema.Struct({ searches: Schema.Array(SavedSearchSchema) }),
 );
+// A field this model does not know fails rather than being dropped, so a view naming one never
+// widens to All Inboxes.
+const strict = { onExcessProperty: 'error' } as const;
+const decodeSavedSearch = Schema.decodeUnknownOption(SavedSearchSchema);
 const OpenedSchema = Schema.Struct({
   owner: Schema.NonEmptyString,
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  document: Schema.NullOr(DocumentSchema),
+  document: Schema.NullOr(Schema.String),
 });
 const CommittedSchema = Schema.Struct({
   owner: Schema.NonEmptyString,
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
 });
-const isSavedSearch = Schema.is(SavedSearchSchema);
 
 // The signed-in Product Account's Saved Searches on this device: one document native code keeps
 // encrypted for the account that wrote it, like its Mail Templates. Every call rejects with
@@ -88,7 +92,14 @@ export function createSavedSearches(
       if (owner !== account || signedIn() !== account) {
         return yield* ownerMismatch();
       }
-      return { owner, revision, searches: document?.searches ?? [] };
+      const { searches } =
+        document === null
+          ? { searches: [] }
+          : yield* Schema.decodeUnknownEffect(DocumentSchema)(
+              document,
+              strict,
+            ).pipe(Effect.mapError(malformed));
+      return { owner, revision, searches };
     });
 
   // Stores what `change` makes of the stored searches. It refuses with undefined, and returning
@@ -146,19 +157,19 @@ export function createSavedSearches(
       ),
     // Adds a Saved Search to `profile`, or replaces its Saved Search with the same id, which is how
     // it is renamed. Resolves whether storage holds it; a blank name or query is never stored.
-    save: (profile: string, search: Omit<SavedSearch, 'profile'>) => {
-      const saved = { ...search, profile };
-      return isSavedSearch(saved)
-        ? changing((searches) => {
+    save: (profile: string, search: Omit<SavedSearch, 'profile'>) =>
+      Option.match(decodeSavedSearch({ ...search, profile }, strict), {
+        onNone: () => Promise.resolve(false),
+        onSome: (saved) =>
+          changing((searches) => {
             if (ownedElsewhere(searches, profile, saved.id)) {
               return undefined;
             }
             return searches.some(({ id }) => id === saved.id)
               ? searches.map((each) => (each.id === saved.id ? saved : each))
               : [...searches, saved];
-          })
-        : Promise.resolve(false);
-    },
+          }),
+      }),
     // Removes `profile`'s Saved Search `id`. Resolves whether storage no longer holds it.
     remove: (profile: string, id: string) =>
       changing((searches) => {
