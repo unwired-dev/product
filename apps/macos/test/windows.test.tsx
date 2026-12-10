@@ -1925,6 +1925,63 @@ describe('mac window selection with the shared mock mailbox', () => {
     expect(app.queryByText('Saved Searches')).toBeNull();
   });
 
+  it('saves no blank name and reports a save storage refuses, listing nothing', async () => {
+    expect.hasAssertions();
+    const { state, open, commit } = documentStorage();
+    const store = createSavedSearches(
+      { openSavedSearches: open, commitSavedSearches: commit },
+      {
+        getSnapshot: () => ({
+          snapshot: {
+            kind: 'connected',
+            productAccountId: 'synthetic-product-account',
+            signInProvider: 'google',
+            mailboxes: '[]',
+          },
+          busy: false,
+          failed: false,
+        }),
+      },
+    );
+    const app = await render(
+      <SavedSearchesContext value={watchedSavedSearches(store)}>
+        <Windows
+          first
+          second={false}
+        />
+      </SavedSearchesContext>,
+    );
+    await app.findByRole('button', { name: maya });
+    await fireEvent.changeText(
+      app.getByLabelText('Search senders and subjects'),
+      'maya',
+    );
+    const save = async (name: string) => {
+      await fireEvent.press(app.getByRole('button', { name: 'Save Search…' }));
+      await act(async () => {
+        chooseSheetButton('Save', name);
+        await delay(0);
+      });
+    };
+    await save('   ');
+    expect(sheetShown()).toStrictEqual({
+      title: 'Search Not Saved',
+      detail: 'Enter a name for the search.',
+      buttons: ['OK'],
+    });
+    chooseSheetButton('OK');
+    state.refusing = true;
+    await save('Maya mail');
+    expect(sheetShown()).toStrictEqual({
+      title: 'Search Not Saved',
+      detail: 'This Mac couldn’t save the search. Try again.',
+      buttons: ['OK'],
+    });
+    chooseSheetButton('OK');
+    expect(state.document).toBeNull();
+    expect(app.queryByText('Saved Searches')).toBeNull();
+  });
+
   it('keeps selections independent and preserves the remaining window when another closes', async () => {
     expect.hasAssertions();
     const app = await render(
