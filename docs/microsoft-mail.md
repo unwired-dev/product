@@ -313,6 +313,13 @@ for a category that's gone, answers unavailable. A change waiting when the
 Inbox closes isn't sent.
 
 Online search covers every folder of each Microsoft mailbox beside Gmail's.
+Graph receives the query as [KQL](https://learn.microsoft.com/graph/search-query-parameter#using-search-on-message-collections),
+with the [saved search's fields](gmail-inbox.md#searching-saved-mail) written as the
+property restrictions it searches by: `has:attachment` as `hasAttachments:true`, and
+`after:2026-10-01` or `before:2026/10/01` as `received>=2026-10-01` or `received<2026-10-01`,
+the day as Microsoft reads it. `from:` is KQL's own and is sent as typed, as is any other
+word, unknown field or date that does not exist
+([#3839](https://github.com/unwired-dev/product/issues/3839)).
 Microsoft orders its results by sent time and returns up to 1,000 matches; the
 Inbox lists all returned results newest first. A result offers the organizing
 actions of its folder, and leaves the open search once a change made here moves it

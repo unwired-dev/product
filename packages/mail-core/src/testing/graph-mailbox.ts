@@ -611,7 +611,37 @@ export function createSyntheticGraph({
       ? notFound()
       : respond({ ...selected(url, found), ...placement(found) });
   };
-  // Graph's search of every folder: each quoted word must appear in the sender, subject or preview.
+  // Graph's search of every folder: each quoted word must appear in the sender, subject or preview,
+  // and each KQL property restriction the Inbox writes must hold.
+  const searchTerm = (each: SyntheticGraphMessage, word: string) => {
+    const day = each.receivedDateTime.slice(0, 10);
+    const { property, value = '' } =
+      /^(?<property>from:|hasattachments:|received>=|received<)(?<value>.+)$/u.exec(
+        word,
+      )?.groups ?? {};
+    switch (property) {
+      case 'from:':
+        return `${each.from.name} ${each.from.address}`
+          .toLowerCase()
+          .includes(value);
+      case 'hasattachments:':
+        return hasAttachments(each) === (value === 'true');
+      case 'received>=':
+        return day >= value;
+      case 'received<':
+        return day < value;
+      default:
+        return [
+          each.from.name,
+          each.from.address,
+          each.subject,
+          each.bodyPreview,
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(word);
+    }
+  };
   const searchPage = (url: URL) => {
     const search = url.searchParams.get('$search');
     if (url.pathname !== '/v1.0/me/messages' || search === null) {
@@ -621,12 +651,7 @@ export function createSyntheticGraph({
     const words = search.replaceAll(/^"|"$/gu, '').toLowerCase().split(/\s+/u);
     const matching = Arr.sort(
       [...messages.values()].filter((each) =>
-        words.every((word) =>
-          [each.from.name, each.from.address, each.subject, each.bodyPreview]
-            .join(' ')
-            .toLowerCase()
-            .includes(word),
-        ),
+        words.every((word) => searchTerm(each, word)),
       ),
       Order.flip(
         Order.mapInput(

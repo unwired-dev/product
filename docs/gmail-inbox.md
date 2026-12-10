@@ -304,7 +304,8 @@ Servers** and **Try Again** are system buttons
   ([#2435](https://github.com/unwired-dev/product/issues/2435)). On Mac five skeleton rows hold their
   answer's place and the subtitle reads **Searching [mailbox]…**, or **Searching All Mailboxes…** for
   several mailboxes, unless Syncing or Offline takes precedence.
-  The same request also searches Microsoft and [IMAP](imap-mailboxes.md#online-search)
+  The same request also searches [Microsoft](microsoft-mail.md#organizing-and-searching), which
+  receives the saved search's fields in its own syntax, and [IMAP](imap-mailboxes.md#online-search)
   mailboxes in the view, so its copy names no provider.
 - **Reading.** A result opens in the reader, read from Gmail with the mailbox's own
   access. A result outside every cached view keeps its metadata and body in memory
