@@ -254,13 +254,14 @@ const styles = StyleSheet.create({
   },
   emptyTitle: { ...textStyles.headline, textAlign: 'center' },
   emptyDescription: { ...textStyles.body, textAlign: 'center' },
-  // iPhone's Thread is flat: each message sits on the content's 24pt axis between thin separators,
-  // as its frames align the cards' contents, without the iPad's card.
+  // iPhone's Thread frame draws each message as a block 16pt wider than the content's 24pt axis on
+  // each side, its text on the axis, above a 1pt separator; the iPad's is a card.
   threadMessage: {
     gap: 10,
     paddingVertical: 14,
-    paddingHorizontal: compact ? 0 : spacing.l,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: spacing.l,
+    marginHorizontal: compact ? -spacing.l : 0,
+    borderBottomWidth: compact ? 1 : StyleSheet.hairlineWidth,
     borderRadius: compact ? 0 : radius.card,
   },
   // A bar beside the opened message, so it stands out without relying on color. It takes its
@@ -930,6 +931,31 @@ const addresses = (
       (recipient) => recipient.address.toLowerCase() === address?.toLowerCase(),
     );
 
+// A message header's recipients once its headers are read and, on iPhone, the mailbox it arrived
+// in when they do not name it.
+function useRecipientSummary(inbox: InboxStore, id: string) {
+  const { t } = useLocalization();
+  const address = useMailbox()?.address;
+  const headers = useSyncExternalStore(inbox.subscribe, () =>
+    'responseSource' in inbox ? inbox.responseSource(id)?.headers : undefined,
+  );
+  const to = recipientNames(headers?.to);
+  const cc = recipientNames(headers?.cc);
+  return {
+    recipients: [
+      ...(to === '' ? [] : [t(recipientKeys.to, { recipients: to })]),
+      ...(cc === '' ? [] : [t(recipientKeys.cc, { recipients: cc })]),
+    ],
+    // iPhone keeps the mailbox in the header's metadata, as its frames draw it.
+    mailbox:
+      compact &&
+      address !== undefined &&
+      !addresses([headers?.to, headers?.cc], address)
+        ? t('inbox.inMailbox', { mailbox: address })
+        : undefined,
+  };
+}
+
 // The opened message's header with its recipients once its headers are read, then its mailbox and
 // labels above a hairline.
 function MessageMetadata({
@@ -940,13 +966,7 @@ function MessageMetadata({
   const state = useInbox();
   const inbox = useInboxActions();
   const portrait = usePortrait();
-  const headers = useSyncExternalStore(inbox.subscribe, () =>
-    'responseSource' in inbox
-      ? inbox.responseSource(message.id)?.headers
-      : undefined,
-  );
-  const to = recipientNames(headers?.to);
-  const cc = recipientNames(headers?.cc);
+  const summary = useRecipientSummary(inbox, message.id);
   const mailbox = useMailbox();
   const address = mailbox?.address;
   const colors = usePalette();
@@ -970,18 +990,8 @@ function MessageMetadata({
           message={message}
           hanging={!compact}
           monogram={!portrait}
-          recipients={[
-            ...(to === '' ? [] : [t(recipientKeys.to, { recipients: to })]),
-            ...(cc === '' ? [] : [t(recipientKeys.cc, { recipients: cc })]),
-          ]}
-          // iPhone keeps the mailbox in the header's metadata, as its frames draw it.
-          mailbox={
-            compact &&
-            address !== undefined &&
-            !addresses([headers?.to, headers?.cc], address)
-              ? t('inbox.inMailbox', { mailbox: address })
-              : undefined
-          }
+          recipients={summary.recipients}
+          mailbox={summary.mailbox}
         />
         {compact || address === undefined ? null : (
           <Text style={[styles.secondary, { color: colors.textSecondary }]}>
@@ -1757,6 +1767,26 @@ function ThreadMessageList({
   ));
 }
 
+// A Thread message's header. iPhone's Thread frame names each message's recipients beneath its
+// sender.
+function ThreadMessageHeader({
+  inbox,
+  ...header
+}: {
+  readonly inbox: GmailInbox | ImapInbox;
+  readonly message: ThreadEntry;
+  readonly highlighted: boolean;
+  readonly monogram: boolean;
+}) {
+  const { recipients } = useRecipientSummary(inbox, header.message.id);
+  return (
+    <MessageHeader
+      {...header}
+      {...(compact ? { recipients } : null)}
+    />
+  );
+}
+
 function ThreadMessage({
   inbox,
   message,
@@ -1801,7 +1831,8 @@ function ThreadMessage({
             ]
           : null,
       ]}>
-      <MessageHeader
+      <ThreadMessageHeader
+        inbox={inbox}
         message={message}
         highlighted={highlighted}
         monogram={!portrait}
