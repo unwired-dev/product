@@ -1035,6 +1035,10 @@ const folderMessages = (mailbox: BrowsableMailbox, name: string) => {
   );
 };
 
+// Whether a mailbox has listed nothing yet in one of its folders or views.
+export const folderUnlisted = (mailbox: BrowsableMailbox, name: string) =>
+  folderMessages(mailbox, name).unlisted;
+
 // How a window lists its chosen mailbox's IMAP folder or Gmail or Microsoft view: its messages,
 // title, notice for a failed read and limits, and whether it has listed nothing yet because its
 // first listing is still to arrive or failed. Undefined for the Inbox, which lists every shown

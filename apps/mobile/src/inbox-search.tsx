@@ -50,6 +50,7 @@ import { InboxFilterButton } from './inbox-filters.tsx';
 import { SearchScope } from './inbox-heading.tsx';
 import { ipad, styles } from './inbox-styles.ts';
 import { useLocalization } from './localization.ts';
+import { useSearchedHistory } from './mailbox-folders.tsx';
 import { useGmailSearch, useSavedResults } from './mailbox.tsx';
 import { SidebarToggleContext } from './sidebar-toggle.tsx';
 import { textStyles, usePalette } from './theme.ts';
@@ -68,6 +69,8 @@ const fieldLift = 10;
  * @param {InboxMailbox[]} options.mailboxes The Profile's mailboxes.
  * @param {InboxMailbox[]} options.shown The mailboxes the Inbox shows.
  * @param {object[]} options.listed The shown mailbox's or folder's messages.
+ * @param {object[]} options.history The Gmail views the shown list reveals
+ *   history in.
  * @param {string} options.profile The Profile's id.
  * @param {ViewScope} options.scoped The shown view's scope.
  * @param {boolean} options.several Whether the Profile has several connections.
@@ -80,6 +83,7 @@ export function useInboxSearch(
     mailboxes,
     shown,
     listed,
+    history,
     profile,
     scoped,
     several,
@@ -89,6 +93,7 @@ export function useInboxSearch(
     shown: readonly InboxMailbox[];
     // The shown mailbox's or folder's messages.
     listed: Parameters<typeof searchMessages<InboxMailbox>>[0];
+    history: Parameters<typeof useSearchedHistory>[1];
     profile: string;
     scoped: ViewScope;
     // Whether the Profile has several connections.
@@ -122,6 +127,14 @@ export function useInboxSearch(
   );
   // Searches only the mail saved on this device, so it works offline and asks Gmail nothing.
   const { results, bodiesSearched } = useSavedResults(searchable, searched);
+  // Saved search covers the downloaded history of each Inbox, or of the shown views.
+  const savedAnswered = useSearchedHistory(
+    searched,
+    searchesAll
+      ? mailboxes.map((mailbox) => ({ mailbox, label: inboxFolder }))
+      : history,
+    bodiesSearched,
+  );
   const online = useGmailSearch(
     searchesAll ? mailboxes : shown,
     searched,
@@ -137,8 +150,8 @@ export function useInboxSearch(
     searching: opened || query !== '',
     searched,
     results,
-    // Saved mail matches nothing, its bodies included.
-    noSavedResults: bodiesSearched && results?.length === 0,
+    // Saved mail matches nothing, its bodies and downloaded history included.
+    noSavedResults: savedAnswered && results?.length === 0,
     online,
     widens,
     all,
