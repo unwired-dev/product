@@ -1592,11 +1592,12 @@ typing r, R and f" are named with the appearance.
 `UNWIRED_JOURNEY=testIPadOrganizeKeys`
 ([#3822](https://github.com/unwired-dev/product/issues/3822)); iPhone skips it. In landscape it
 connects the synthetic Gmail mailbox, opens Rowan Hale's message and presses hardware keys with no
-field focused: Shift-L turns the toolbar's Pin into Unpin and back, E archives the message, which
-leaves the list, and Delete moves Ada Brook's message to the Trash. With the welcome message open
-and the search field focused, e, e, Delete and Shift-L type "eL" into it and the message stays
-open. The captures "iPad Pin (Shift-L)", "iPad Archive (E)", "iPad Delete" and "iPad search typing
-e, Delete and L" are named with the appearance.
+field focused: Shift-L turns the toolbar's Pin into Unpin and back, and E archives the message,
+which leaves the list. With the welcome message open and the search field focused, e, e and Shift-L
+type "eeL" into it and the message stays open. Delete is left to the iPad reader's Jest suite:
+XCUITest's `typeKey` delivers no Delete on the iOS 27 Simulator, not even into a focused field. The
+captures "iPad Pin (Shift-L)", "iPad Archive (E)" and "iPad search typing e and L" are named with
+the appearance.
 
 `testIPadSearchAndAllInboxesKeys` runs on iPad on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testIPadSearchAndAllInboxesKeys`
