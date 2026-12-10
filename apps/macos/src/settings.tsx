@@ -30,6 +30,7 @@ export type SettingsDestination =
   | 'account'
   | 'mailboxes'
   | 'profiles'
+  | 'connections'
   | 'reading'
   | 'signatures'
   | 'templates'
@@ -47,6 +48,7 @@ const sections = [
     items: [
       { id: 'mailboxes', icon: 'at' },
       { id: 'profiles', icon: 'person.crop.rectangle.stack' },
+      { id: 'connections', icon: 'tray.2' },
     ],
   },
   { title: 'mail', items: [{ id: 'reading', icon: 'text.book.closed' }] },
@@ -140,6 +142,14 @@ const styles = StyleSheet.create({
   },
   itemText: { flex: 1 },
   detail: { flex: 1 },
+  // A page's toast, centred 16pt above the bottom of the detail pane beside the sidebar.
+  toast: {
+    position: 'absolute',
+    left: 216 + spacing.s,
+    right: 0,
+    bottom: spacing.l,
+    alignItems: 'center',
+  },
   covered: { display: 'none' },
   // The 28pt Back keeps the title row's height and sits 12pt before the title.
   back: { marginVertical: -spacing.xs, marginRight: spacing.xs },
@@ -459,6 +469,7 @@ export function SettingsWindow({
   onWelcome,
   list,
   leave,
+  toast,
   children,
 }: {
   // The Product Account the account item names.
@@ -475,6 +486,8 @@ export function SettingsWindow({
   readonly list?: ReactNode;
   // Asks the shown page about its unsaved changes, for the sidebar and for the owner.
   readonly leave: RefObject<Leave | undefined>;
+  // The page's outcome toast, above its content.
+  readonly toast?: ReactNode;
   readonly children: ReactNode;
 }) {
   const colors = usePalette();
@@ -660,6 +673,13 @@ export function SettingsWindow({
           </View>
           <View style={styles.content}>{detail.content}</View>
         </ScrollView>
+      )}
+      {toast === undefined ? null : (
+        <View
+          pointerEvents="box-none"
+          style={styles.toast}>
+          {toast}
+        </View>
       )}
     </View>
   );
@@ -848,6 +868,7 @@ function Hairline() {
 export function SettingsRow({
   icon,
   title,
+  mark,
   titleTone,
   disabled = false,
   subtitle,
@@ -860,6 +881,9 @@ export function SettingsRow({
 }: {
   readonly icon?: string | ReactElement;
   readonly title: string;
+  // A Text before the title on its line, such as a connection's color dot; give the row an
+  // `accessibilityLabel` to name what it shows.
+  readonly mark?: ReactElement;
   readonly titleTone?: 'accent' | 'destructive';
   readonly disabled?: boolean;
   readonly subtitle?: string | undefined;
@@ -878,6 +902,18 @@ export function SettingsRow({
   const colors = usePalette();
   // Each Label is its own accessibility element; a row read as one draws plain text under it.
   const Line = accessibilityLabel === undefined && !plain ? Label : Text;
+  const titleStyle = [
+    textStyles.body,
+    {
+      color:
+        titleTone === undefined
+          ? colors.textPrimary
+          : {
+              accent: colors.accentInk,
+              destructive: colors.statusDestructive,
+            }[titleTone],
+    },
+  ];
   return (
     <View style={styles.row}>
       {separated ? <Hairline /> : null}
@@ -896,21 +932,13 @@ export function SettingsRow({
           accessibilityLabel === undefined ? undefined : 'text'
         }
         style={[styles.rowText, disabled && { opacity: 0.4 }]}>
-        <Line
-          style={[
-            textStyles.body,
-            {
-              color:
-                titleTone === undefined
-                  ? colors.textPrimary
-                  : {
-                      accent: colors.accentInk,
-                      destructive: colors.statusDestructive,
-                    }[titleTone],
-            },
-          ]}>
-          {title}
-        </Line>
+        {mark === undefined ? (
+          <Line style={titleStyle}>{title}</Line>
+        ) : (
+          <Text style={titleStyle}>
+            {mark} {title}
+          </Text>
+        )}
         {subtitle === undefined ? null : (
           <Line
             style={[

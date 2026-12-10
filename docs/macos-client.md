@@ -683,6 +683,18 @@ such as after sign-out or while storage is locked. Command-, is always enabled,
 so while signed out, and in preview builds without a Product Account, the
 window opens and closes again at once.
 
+Settings › **Accounts**, after Profiles in the sidebar's Accounts group, lists each Mail
+Profile's Mailbox Connections in their order under the Profile's name
+([#3802](https://github.com/unwired-dev/product/issues/3802)). Each row shows the
+connection's provider and address with its display Color as a dot, and a pop-up names the
+Color in words: **No color**, Blue, Indigo, Purple, Teal or Green. VoiceOver reads the
+connection, its address and its Color. A choice saves through Private Sync, and the
+connection's unread dots in the message list take the Color; without one they keep the
+accent. Once a Color is chosen, **Preview in the list** shows a sample unread row of that
+connection in its saved Color. A save that fails keeps the last Color and says so in a toast, such as "Couldn’t save
+Teal. Gmail stays Blue.", whose **Try Again** saves the choice again. Reordering
+connections is a later slice of [#2822](https://github.com/unwired-dev/product/issues/2822).
+
 Settings › Notifications keeps this Mac's choices in its **On this Mac** group:
 **Dock badge**, and **New mail sound** with **Default**, the Mac's alert sounds and
 **None**; then each Mail Profile's **Badge and sound** switch. None of them synchronize;

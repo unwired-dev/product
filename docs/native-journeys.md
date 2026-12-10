@@ -1275,6 +1275,26 @@ subject. A further change then meets Quit, which asks too; Don't Save closes Set
 and the app quits. The captures "No templates", "New Template", "M1 Insert Variable", "Save
 changes question" and "M1 Templates" are named with the appearance.
 
+## Mac connection colors journey
+
+The `testConnectionColors` journey and its `Dark` variant use the same
+`registration-performance` `Testing` build and setup as the
+[performance journey](#mac-performance-journey)
+([#3802](https://github.com/unwired-dev/product/issues/3802)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testConnectionColors
+```
+
+It creates a Work Profile and moves the Microsoft mailbox there, so Settings ›
+Accounts lists both Profiles, each account without a color. It chooses Teal for the
+Gmail mailbox from its pop-up's AppKit menu and checks that the row names it, then
+closes Settings over the Inbox, whose Gmail unread dots are Teal. The captures "M1
+Accounts", "Color menu", "Teal chosen" and "Teal unread dots" are named with the
+appearance. A failed save has no mock session, so Jest covers the M2 toast.
+
 ## Mac Draft editor page journey
 
 In the `registration-draft-editor` `Testing` build, `testIndependentWindowsCloseReopenAndQuit`

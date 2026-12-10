@@ -130,7 +130,7 @@ import {
   retryMailboxes,
   SyncStatusCapsule,
 } from './sync-status.tsx';
-import { usePalette } from './theme.ts';
+import { useConnectionPalette, usePalette } from './theme.ts';
 
 // The open-Draft callback for an Inbox without Drafts, stable so Draft rows stay memoized.
 const composeNothing = () => undefined;
@@ -1090,6 +1090,11 @@ export function Inbox({
   const search = useRef<TextInput>(null);
   const composeSearch = useComposeSearch(composing, search);
   const connections = profileMailboxes(account?.mailboxes ?? [], profile);
+  const fills = useConnectionPalette();
+  const unreadColor = (mailbox: string) => {
+    const color = connections.find(({ id }) => id === mailbox)?.color;
+    return color === undefined ? undefined : fills[color];
+  };
   const unconnected = unconnectedAccount(account, connections, mailboxes);
   // Connections waiting for provider authorization have no Inbox until it is given again.
   const { keepsChoice, chosenWaiting, waiting } = inboxChoice({
@@ -1894,6 +1899,7 @@ export function Inbox({
                 }}>
                 <MessageRow
                   mailbox={several || spans ? item.mailbox.address : undefined}
+                  unreadColor={unreadColor(item.mailbox.id)}
                   message={item.message}
                   pinned={pinned(item.mailbox.id, item.message)}
                   // fallow-ignore-next-line code-duplication -- iPhone and iPad list a row the same way.

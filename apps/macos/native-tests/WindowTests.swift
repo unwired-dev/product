@@ -1425,6 +1425,81 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(app.wait(for: .notRunning, timeout: 30))
   }
 
+  // #3802: Settings › Accounts lists each Mail Profile's accounts under its name and colors one
+  // from its pop-up's AppKit menu; that account's unread dots then take the Color.
+  func testConnectionColors() throws {
+    try connectionColors(appearance: "Light")
+  }
+
+  func testConnectionColorsDark() throws {
+    try connectionColors(appearance: "Dark")
+  }
+
+  private func connectionColors(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    func attach(_ name: String, _ screenshot: XCUIScreenshot) {
+      let attachment = XCTAttachment(screenshot: screenshot)
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    // The Microsoft mailbox moves to a Work Profile, so the page lists two Profiles.
+    app.typeKey(",", modifierFlags: .command)
+    let settings = app.windows["settings-window"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 15))
+    settings.buttons["Profiles"].click()
+    settings.buttons["Add Profile…"].click()
+    let sheet = settings.sheets.firstMatch
+    XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+    sheet.textFields.firstMatch.click()
+    sheet.typeText("Work")
+    sheet.buttons["Create"].click()
+    XCTAssertTrue(settings.buttons["Work"].waitForExistence(timeout: 15))
+    settings.buttons["Primary Profile"].click()
+    let profile = settings.popUpButtons["Profile for casey@example.invalid"]
+    XCTAssertTrue(profile.waitForExistence(timeout: 15))
+    profile.click()
+    app.menuItems["Work"].click()
+    XCTAssertTrue(profile.waitForNonExistence(timeout: 30))
+    settings.buttons["Accounts"].click()
+    let rows = settings.descendants(matching: .any)
+    func row(_ label: String) -> XCUIElement {
+      rows.matching(NSPredicate(format: "label == %@", label)).firstMatch
+    }
+    XCTAssertTrue(row("Gmail, other@example.invalid, No color").waitForExistence(timeout: 15))
+    XCTAssertTrue(row("Microsoft, casey@example.invalid, No color").exists)
+    XCTAssertTrue(text("Primary Profile", in: settings).exists)
+    XCTAssertTrue(text("Work", in: settings).exists)
+    attach("M1 Accounts", settings.screenshot())
+    let color = settings.popUpButtons["Color for other@example.invalid"]
+    XCTAssertEqual(color.value as? String, "No color")
+    color.click()
+    let teal = app.menuItems["Teal"]
+    XCTAssertTrue(teal.waitForExistence(timeout: 5))
+    // The menu's own element has an empty frame, so the screen is captured.
+    attach("Color menu", XCUIScreen.main.screenshot())
+    teal.click()
+    waitUntil { color.value as? String == "Teal" }
+    XCTAssertTrue(row("Gmail, other@example.invalid, Teal").waitForExistence(timeout: 15))
+    attach("Teal chosen", settings.screenshot())
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(settings.waitForNonExistence(timeout: 10))
+    // The Gmail mailbox's unread rows now carry a Teal dot.
+    XCTAssertTrue(window.buttons["Inbox. In other@example.invalid"].waitForExistence(timeout: 15))
+    attach("Teal unread dots", window.screenshot())
+  }
+
   // #3366: a New Message starts with its From identity's signature, which From changes swap,
   // remove or, once edited, offer to replace. The captures are named after the #850 frames.
   func testComposerSignature() throws {

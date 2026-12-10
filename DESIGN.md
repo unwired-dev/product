@@ -61,7 +61,7 @@ Graphite neutrals with a single warm seal.
 | Accent fill            | `accent/fill`                   | Selected message row, primary button, sent bubble                               |
 | Accent fill hover      | `accent/fill-hover`             | Hovered primary button                                                          |
 | On accent              | `accent/on-fill`                | Text and icons on the accent fill                                               |
-| Unread                 | `accent/unread`                 | Unread dot; Dark is lighter than the fill for contrast                          |
+| Unread                 | `accent/unread`                 | Unread dot without a Color; Dark is lighter than the fill for contrast          |
 | Accent ink             | `accent/ink`                    | Links, tinted sidebar icons, New Message                                        |
 | Subtle selection       | `accent/selection-subtle`       | Selected sidebar item, pressed controls                                         |
 | Focus ring             | `accent/focus-ring`             | iPad Command Palette outline around the focused query                           |
@@ -374,6 +374,10 @@ content.
   220pt glass panel with `radius.closeQuestion`, `spacing.m` padding and `spacing.s` gaps
   between 48pt `fill/quiet` capsules with centred Body labels;
   [Components](#components) describes how it opens.
+- A Mailbox Connection's display Color uses the system colors in
+  `connectionPalette`, not the darker Profile Colors: a `●` before its name in
+  Settings › Accounts, beside its pop-up, and as its unread dots. A connection without
+  one shows a gray `○` and keeps `accent/unread`. The pop-up names the Color in words.
 - Monograms and avatars are circles. A Mail Profile monogram fills the circle
   with its Profile Color (Graphite is `brand/monogram`) and shows its Icon, an SF
   Symbol at regular weight, or its name's first letter in `brand/on-deep`. On Mac

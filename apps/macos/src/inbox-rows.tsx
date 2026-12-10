@@ -47,6 +47,8 @@ interface MessageRowProps {
   readonly message: Message | GmailMessage | ImapMessage;
   // Shown when the Inbox holds more than one mailbox.
   readonly mailbox: string | undefined;
+  // Its connection's display Color for the unread dot; without one, the accent.
+  readonly unreadColor?: string | undefined;
   // Whether a search result's body is saved on this device, once known.
   readonly status: string | undefined;
   readonly selected: boolean;
@@ -94,6 +96,7 @@ const sameRow = (
 function DrawnRowView({
   message,
   mailbox,
+  unreadColor,
   status,
   selected,
   checked,
@@ -239,12 +242,13 @@ function DrawnRowView({
             )}
             {message.unread ? (
               <View
+                testID="unread-dot"
                 style={[
                   styles.unread,
                   {
                     backgroundColor: pressed
                       ? colors.accentInk
-                      : colors.accentUnread,
+                      : (unreadColor ?? colors.accentUnread),
                   },
                   selected && { backgroundColor: colors.accentOnFill },
                 ]}
