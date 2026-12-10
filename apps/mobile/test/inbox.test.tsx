@@ -1806,6 +1806,52 @@ describe('connected Gmail Inbox', () => {
     }
   });
 
+  it('opens Move to…’s folder choice for the open message beside iPad’s reader with a hardware keyboard’s V', async () => {
+    expect.hasAssertions();
+    const platform = jest.replaceProperty(
+      jest.requireActual<{ ipad: typeof ipad }>('../src/inbox-styles.ts'),
+      'ipad',
+      true,
+    );
+    try {
+      const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+      const travel = gmail.createLabel('Travel');
+      const tickets = gmail.deliver({ subject: 'Tickets for Lisbon' });
+      await renderConnected(gmail.native, 'gmail', {
+        windowBar: createWindowBar(),
+      });
+      // The native view taking V, which the Inbox shows only while J and K work.
+      const press = async () => {
+        await act(() => {
+          screen.getByTestId('message-keys').props.onMove();
+        });
+      };
+
+      // With no message open the palette offers no Move to…, so V opens nothing.
+      await screen.findByRole('button', { name: /Tickets for Lisbon/u });
+      await press();
+      expect(screen.queryByTestId('command-palette')).toBeNull();
+
+      await fireEvent.press(
+        screen.getByRole('button', { name: /Tickets for Lisbon/u }),
+      );
+      await screen.findByRole('button', { name: 'Folders' });
+      await press();
+      expect(openedPalette().getByText('Move 1 message')).toBeVisible();
+      expect(screen.getByPlaceholderText('Choose a folder')).toBeVisible();
+      expect(gmail.labelsOf(tickets)).toContain('INBOX');
+      await act(async () => {
+        await fireEvent.press(
+          openedPalette().getByRole('button', { name: 'Travel' }),
+        );
+      });
+      expect(gmail.labelsOf(tickets)).toContain(travel);
+      expect(gmail.labelsOf(tickets)).not.toContain('INBOX');
+    } finally {
+      platform.restore();
+    }
+  });
+
   it('selects messages beside iPad’s reader with Select and archives them from the selection pane with one toast and one Undo', async () => {
     expect.hasAssertions();
     const platform = jest.replaceProperty(

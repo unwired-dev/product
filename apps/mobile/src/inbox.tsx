@@ -2095,7 +2095,8 @@ function besideReader({
 }
 
 // J and K while the list shows beside iPad's reader, outside selecting, the Command Palette and
-// Settings.
+// Settings, and V, which opens the palette at Move to…'s choices for the open message, as on the Mac
+// (#3446), only while the palette offers Move to….
 function MessageKeys({
   beside,
   visible,
@@ -2117,6 +2118,9 @@ function MessageKeys({
     <ArrowKeys
       testID="message-keys"
       onMessage={onMessage}
+      onMove={() => {
+        palette.choose('move');
+      }}
     />
   ) : null;
 }

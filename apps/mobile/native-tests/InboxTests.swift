@@ -6028,6 +6028,57 @@ final class InboxTests: XCTestCase {
     attachScreen("iPad search typing j and k", of: screen, to: self)
   }
 
+  // #3824: beside iPad's reader, a hardware keyboard's V opens the Command Palette at Move to…'s
+  // folder choice for the open message, as on the Mac (#3446), and types in a focused field.
+  func testIPadMoveKey() throws {
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "iPhone's reader covers the list")
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock {
+      XCUIDevice.shared.orientation = .portrait
+      if app.state != .notRunning { app.terminate() }
+    }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    let rowan = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
+    XCTAssertTrue(rowan.waitForExistence(timeout: 30))
+    rotate(app, to: .landscapeLeft)
+    let screen = XCUIScreen.main
+    let choice = app.staticTexts["Move 1 message"]
+    // V with no message open opens nothing.
+    press("v", in: app)
+    XCTAssertFalse(choice.waitForExistence(timeout: 3))
+    rowan.tap()
+    XCTAssertTrue(app.buttons["Folders"].waitForExistence(timeout: 20))
+    press("v", in: app)
+    XCTAssertTrue(choice.waitForExistence(timeout: 10))
+    func field(_ placeholder: String) -> XCUIElement {
+      app.textFields.matching(NSPredicate(format: "placeholderValue == %@", placeholder)).firstMatch
+    }
+    let folders = field("Choose a folder")
+    let commands = field("Type a command")
+    XCTAssertTrue(folders.waitForExistence(timeout: 10))
+    attachScreen("iPad Move to… (V)", of: screen, to: self)
+    // Command-period leaves the choice for the commands, then closes the palette; each field
+    // takes focus as it appears, so the next key waits for it.
+    waitUntil { self.hasFocus(folders) }
+    app.typeKey(".", modifierFlags: .command)
+    XCTAssertTrue(choice.waitForNonExistence(timeout: 10))
+    waitUntil { self.hasFocus(commands) }
+    app.typeKey(".", modifierFlags: .command)
+    XCTAssertTrue(commands.waitForNonExistence(timeout: 10))
+    // The search field takes v as typing, and the palette stays closed.
+    let search = app.searchFields["Search senders and subjects"]
+    focus(search) { self.hasFocus(search) }
+    press("v", in: app)
+    waitUntil { search.value as? String == "v" }
+    XCTAssertFalse(choice.exists)
+    attachScreen("iPad search typing v", of: screen, to: self)
+  }
+
   // #3765: on iPad a hardware keyboard's Command-1 shows All Inboxes, as its sidebar row does, also
   // with a text field focused, and Command-F focuses the search field, as Search Mail does.
   func testIPadSearchAndAllInboxesKeys() throws {

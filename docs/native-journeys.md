@@ -1544,6 +1544,15 @@ row taking the selected trait. With the search field focused, j and k type into 
 "iPad Next Message (J)", "iPad Previous Message (K)" and "iPad search typing j and k" are named
 with the appearance.
 
+`testIPadMoveKey` runs on iPad on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testIPadMoveKey`
+([#3824](https://github.com/unwired-dev/product/issues/3824)); iPhone skips it. In landscape it
+connects the synthetic Gmail mailbox and presses V with no field focused: with no message open it
+opens nothing; with a message open it opens the Command Palette at Move to…'s choice ("Move 1
+message", "Choose a folder"). Command-period leaves the choice, then closes the palette. With the
+search field focused, v types into it. The captures "iPad Move to… (V)" and "iPad search typing v"
+are named with the appearance.
+
 `testIPadSearchAndAllInboxesKeys` runs on iPad on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testIPadSearchAndAllInboxesKeys`
 ([#3765](https://github.com/unwired-dev/product/issues/3765)); iPhone skips it. In landscape it

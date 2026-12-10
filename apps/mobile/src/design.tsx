@@ -629,6 +629,8 @@ const NativeArrowKeys = requireNativeComponent<
     readonly onMessage: (
       event: NativeSyntheticEvent<{ next: boolean }>,
     ) => void;
+    readonly move: boolean;
+    readonly onMove?: (() => void) | undefined;
     readonly inboxKeys: boolean;
     readonly onInboxKey: (
       event: NativeSyntheticEvent<{ key: InboxKey }>,
@@ -649,7 +651,7 @@ export type InboxKey = 'search' | 'allInboxes';
 // while `onUndo` is given, Command-Z and Shift-Command-Z, as `redo`. While `onPalette` is given,
 // Command-K from anywhere inside, which this view takes itself while nothing else takes the keys.
 // While `onMessage` is given, J and K from anywhere in the window with no field focused and nothing
-// presented over it, as `next` for J.
+// presented over it, as `next` for J. While `onMove` is given, V the same way.
 // While `onInboxKey` is given, Command-F and Command-1 from anywhere in the window with nothing
 // presented over it.
 // While `onSend` is given, Command-Return from anywhere inside.
@@ -667,6 +669,7 @@ export function ArrowKeys({
   onUndo,
   onPalette,
   onMessage,
+  onMove,
   onInboxKey,
   onSend,
   contentStyle,
@@ -682,6 +685,7 @@ export function ArrowKeys({
   readonly onUndo?: (redo: boolean) => void;
   readonly onPalette?: () => void;
   readonly onMessage?: ((next: boolean) => void) | undefined;
+  readonly onMove?: (() => void) | undefined;
   readonly onInboxKey?: ((key: InboxKey) => void) | undefined;
   readonly onSend?: () => void;
   readonly contentStyle?: ViewProps['style'];
@@ -706,11 +710,15 @@ export function ArrowKeys({
       onDown={onDown}
       undo={onUndo !== undefined}
       palette={onPalette !== undefined}
-      onPalette={onPalette}
+      onPalette={() => {
+        onPalette?.();
+      }}
       messages={onMessage !== undefined}
       onMessage={({ nativeEvent }) => {
         onMessage?.(nativeEvent.next);
       }}
+      move={onMove !== undefined}
+      onMove={onMove}
       inboxKeys={onInboxKey !== undefined}
       onInboxKey={({ nativeEvent }) => {
         onInboxKey?.(nativeEvent.key);
