@@ -592,6 +592,7 @@ export function InvitationCard({
       <View style={card}>
         <View
           accessible
+          accessibilityRole="text"
           accessibilityLabel={t('invitation.heading')}>
           <Text
             style={[styles.smallEmphasized, { color: colors.textSecondary }]}>

@@ -234,6 +234,7 @@ function UnknownRecovery({
       {notice === undefined ? null : (
         <View
           accessible
+          accessibilityRole="text"
           accessibilityLabel={notice}>
           <Text style={[styles.detail, { color: colors.textSecondary }]}>
             {notice}

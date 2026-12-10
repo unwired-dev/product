@@ -354,10 +354,13 @@ duplicates role description" finding on the Link Editor hint, Private Cloud's
 explanation and the Writing tools privacy note, sentences containing "text".
 The contrast audit also flags text whose drawn pixels pass and text that is not
 in front ([#1550](https://github.com/unwired-dev/product/issues/1550)). So a
-flagged text that is not hittable counts as covered, one in the front window
+flagged text that is not hittable counts as covered, one beneath a
+UserNotificationCenter alert, such as another process's "quit unexpectedly" alert,
+counts as covered by a system alert, as XCTest's hit test ignores other apps' windows
+([#3820](https://github.com/unwired-dev/product/issues/3820)), one in the front window
 outside its open sheet counts as dimmed by the sheet, and one wholly in the last
 72pt of the message list counts as faded by the scroll edge under the search bar; all
-three are audited on the screens where they are in front. Any other flagged text fails unless its
+four are audited on the screens where they are in front. Any other flagged text fails unless its
 own capture is drawn at 4.5:1. Pixels that stand out from the capture's most
 common colour by 1.1:1 are ink, and ink within 2.5pt along a line forms a word.
 Every word's strongest pixel must reach 4.5:1 against its own backdrop, the most
@@ -1588,9 +1591,12 @@ to add or remove it", and its toolbar's Archive stays dimmed. Tapping two rows s
 ("2 Messages Selected"), and Archive archives both with one toast, "Archived 2 Messages", whose
 **Undo** returns them. Selecting both again, the pane's **Pin**
 ([#3565](https://github.com/unwired-dev/product/issues/3565)) pins their Threads and ends selecting;
-selected again, both pinned, the pane offers **Unpin**, which unpins them. The captures "iPad Inbox
-with Select", "iPad Bulk Selection", "iPad Bulk Undo" and "iPad Bulk Selection Unpin" are named with
-the appearance.
+selected again, both pinned, the pane offers **Unpin**, which unpins them. Selecting once more
+with one row tapped, a hardware keyboard's Command-A selects every message (**Deselect All**) and
+Command-period, which the Simulator delivers as Escape, ends selecting
+([#3861](https://github.com/unwired-dev/product/issues/3861)). The captures "iPad Inbox
+with Select", "iPad Bulk Selection", "iPad Bulk Undo", "iPad Bulk Selection Unpin" and "iPad
+Command-A Select All" are named with the appearance.
 
 `testIPadNextPreviousMessage` runs on iPad on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testIPadNextPreviousMessage`
