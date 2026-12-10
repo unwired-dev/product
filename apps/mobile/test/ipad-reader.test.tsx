@@ -994,14 +994,14 @@ describe('iPad reader', () => {
       { getSnapshot: () => ({ snapshot, busy: false, failed: false }) },
     );
     // Without `onCompose`, the reader lies beneath an open composer.
-    const reader = (uid: number, composing = false) => (
+    const reader = (uid: number, onCompose?: () => void) => (
       <PinsContext value={pins}>
         <InboxProvider mailboxes={singleMailbox(inbox, 'imap-reader')}>
           <CommandPaletteProvider>
             <MessageDetail
               mailbox="imap-reader"
               id={`7.${uid}.INBOX`}
-              onCompose={composing ? undefined : ignore}
+              onCompose={onCompose}
             />
           </CommandPaletteProvider>
         </InboxProvider>
@@ -1014,7 +1014,7 @@ describe('iPad reader', () => {
         keys.props.onOrganize({ nativeEvent: { kind } });
       });
     };
-    await render(reader(plans));
+    await render(reader(plans, ignore));
     await screen.findByRole('button', { name: 'Pin' });
     await press('pin');
     await expect(
@@ -1033,10 +1033,10 @@ describe('iPad reader', () => {
     await waitFor(() => {
       expect(imap.server.changes).toContain(`move INBOX ${plans} Archive`);
     });
-    await screen.rerender(reader(tickets, true));
+    await screen.rerender(reader(tickets));
     await screen.findByRole('button', { name: 'Pin' });
     expect(screen.queryByTestId('organize-keys')).toBeNull();
-    await screen.rerender(reader(tickets));
+    await screen.rerender(reader(tickets, ignore));
     await press('trash');
     await waitFor(() => {
       expect(imap.server.changes).toContain(`move INBOX ${tickets} Trash`);
