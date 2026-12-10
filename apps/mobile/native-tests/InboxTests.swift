@@ -4825,6 +4825,12 @@ final class InboxTests: XCTestCase {
     where UIDevice.current.userInterfaceIdiom == .pad && screen == "Mailboxes"
       && issue.element?.elementType == .searchField && label == "Search senders and subjects":
       return "React Native search field, which grows with the text size (#3519)"
+    // Settings › Accounts' Use Standard Order, a SwiftUI button, which grows with the text size all
+    // the same: testConnectionOrder measures it (#3864).
+    case .dynamicType
+    where screen == "Accounts" && issue.element?.elementType == .button
+      && label == "Use Standard Order":
+      return "Use Standard Order, which grows with the text size (#3864)"
     // The iPad message list's Select, a SwiftUI glass button, which grows with the text size all
     // the same: verifyMailboxesEditLargestText measures it (#3727).
     case .dynamicType
@@ -5424,7 +5430,10 @@ final class InboxTests: XCTestCase {
     // The system list's reorder handle sits at the row's trailing edge.
     let handle = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reorder"))
     XCTAssertEqual(handle.count, 2)
-    handle.element(boundBy: 1).press(forDuration: 0.5, thenDragTo: handle.element(boundBy: 0))
+    // A slow drag that holds above the first handle lets the list settle on the new position.
+    handle.element(boundBy: 1).press(
+      forDuration: 0.1, thenDragTo: handle.element(boundBy: 0), withVelocity: .slow,
+      thenHoldForDuration: 0.5)
     waitUntil { microsoft.frame.minY < gmail.frame.minY }
     app.buttons["Done"].firstMatch.tap()
     XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 10))
@@ -5435,6 +5444,37 @@ final class InboxTests: XCTestCase {
     standard.tap()
     waitUntil { gmail.frame.minY < microsoft.frame.minY }
     try audit(app, "Accounts")
+    // Use Standard Order grows with the text size, which the audit misses for the hosted button.
+    let height = standard.frame.height
+    XCTAssertGreaterThan(height, 0)
+    app.terminate()
+    app.launchArguments += [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ]
+    app.launch()
+    let accounts = app.buttons["Accounts"]
+    if pad {
+      waitWithoutWelcome(
+        for: accounts, app.buttons["Show Sidebar"], app.buttons["Hide Sidebar"], in: app)
+      if !accounts.exists {
+        showSidebar(app)
+        app.buttons["Settings"].firstMatch.tap()
+      }
+    } else {
+      let back = app.buttons["Back to Mailboxes"]
+      waitWithoutWelcome(for: accounts, back, in: app)
+      if !accounts.exists {
+        back.tap()
+        app.buttons["Account"].tap()
+      }
+    }
+    openSettings("Accounts", in: app)
+    // At this size the list builds the button's row only once it scrolls into view.
+    XCTAssertTrue(gmail.waitForExistence(timeout: 15))
+    for _ in 0..<10 where !(standard.exists && standard.isHittable) { app.swipeUp() }
+    XCTAssertTrue(standard.isHittable)
+    XCTAssertGreaterThan(standard.frame.height, height * 1.5)
+    attachScreen("Accounts at the largest text size", of: app, to: self)
   }
 
   // #2898: on iPhone a Gmail reader's Reply, Labels, New Label and Move sheets each stay in place
