@@ -7,7 +7,7 @@ import type { ImapInbox } from '@private-email/mail-core/imap-inbox';
 import { selectionOutcome } from '@private-email/mail-core/bulk-selection';
 import {
   gmailActionCopy,
-  restoreAfter,
+  undoOf,
 } from '@private-email/mail-core/gmail-actions';
 import { imapActionCopy } from '@private-email/mail-core/imap-actions';
 import { spacing } from '@private-email/mail-core/theme';
@@ -47,6 +47,7 @@ const symbols: Readonly<Record<string, string>> = {
   archive: 'archivebox',
   trash: 'trash',
   spam: 'xmark.bin',
+  restore: 'tray.and.arrow.down',
 };
 
 // The connections whose latest outcome is their part of a change to a selection (#3528): its one
@@ -83,9 +84,10 @@ function useAnnounced(notice: object | undefined, words: string | undefined) {
   return reported;
 }
 
-// The latest change that took a message out of the Inbox while Undo can reverse it, which the
-// toast shows instead of the notice (#3141). An IMAP move is still shown while it is being sent,
-// when its Undo waits (`ready`) for the server to say where the message went.
+// The latest change that took a message out of the Inbox, or Not Spam's back to it, while Undo can
+// reverse it, which the toast shows instead of the notice (#3141, #3853). An IMAP move is still
+// shown while it is being sent, when its Undo waits (`ready`) for the server to say where the
+// message went.
 function useUndoable() {
   const state = useInbox();
   const store = useInboxActions();
@@ -104,8 +106,7 @@ function useUndoable() {
   if ('imap' in state && 'openFolder' in store) {
     const { notice } = state;
     return notice?.kind === 'done' &&
-      notice.action.kind !== 'restore' &&
-      'destination' in notice.action &&
+      notice.undoable === true &&
       (state.undo || state.organizing?.includes(notice.message.id) === true)
       ? {
           ...shown(notice),
@@ -120,11 +121,11 @@ function useUndoable() {
     return undefined;
   }
   const { notice } = state;
-  const undo =
-    notice?.kind === 'done'
-      ? restoreAfter(notice.action, notice.message.labels)
-      : undefined;
-  return notice === undefined || undo === undefined
+  // Undo returns every message of the notice, so only when it can tell where each one was.
+  return notice === undefined ||
+    !(notice.batch ?? [notice.message]).every(
+      (message) => undoOf({ ...notice, message }) !== undefined,
+    )
     ? undefined
     : {
         ...shown(notice),
@@ -132,18 +133,7 @@ function useUndoable() {
         // Several messages changed at once come back together, while theirs is still the latest
         // change.
         undo: () => {
-          if (notice.batch === undefined) {
-            void store.organize(notice.message, undo);
-            return;
-          }
-          const latest = store.getSnapshot();
-          if (
-            latest.kind === 'ready' &&
-            'sync' in latest &&
-            latest.notice === notice
-          ) {
-            void store.undo();
-          }
+          void store.undo(notice);
         },
       };
 }

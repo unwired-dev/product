@@ -856,7 +856,8 @@ Inbox row, and announces each outcome once, however many Mac windows show it. **
 synchronization and kept with the cache. In Trash or Spam, **Move to Inbox**
 takes the place of Archive, Delete and Move to Spam (the reader
 names it **Not Spam** in Spam), and **Undo** of the
-latest removal also restores. On the Mac, **Undo** of Not Spam moves the message back to Spam,
+latest removal also restores. **Undo** of Not Spam moves the message back to Spam on every
+host ([#3853](https://github.com/unwired-dev/product/issues/3853)),
 which Gmail may count as a spam report; Move to Inbox from Trash offers none. **Move to** from a label removes that label instead
 of the Inbox, keeping the message's other labels; from Trash or Spam it takes the
 message out of them. A message that leaves the view it was opened in closes the
