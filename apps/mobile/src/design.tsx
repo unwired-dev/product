@@ -629,6 +629,8 @@ const NativeArrowKeys = requireNativeComponent<
     readonly onMessage: (
       event: NativeSyntheticEvent<{ next: boolean }>,
     ) => void;
+    readonly move: boolean;
+    readonly onMove?: (() => void) | undefined;
     readonly responses: boolean;
     readonly onResponse: (
       event: NativeSyntheticEvent<{ kind: ResponseKey }>,
@@ -651,8 +653,8 @@ type ResponseKey = 'reply' | 'replyAll' | 'forward';
 // E, Delete and Shift-L.
 type OrganizeKey = 'archive' | 'trash' | 'pin';
 
-// Command-F and Command-1.
-export type InboxKey = 'search' | 'allInboxes';
+// Command-F, Command-1 and Command-N.
+export type InboxKey = 'search' | 'allInboxes' | 'newMessage';
 
 // A hardware keyboard's Up and Down Arrow, as `ArrowUp` and `ArrowDown`, while `enabled`, its
 // Tab and Shift-Tab while `tabs`, and its Escape or Command-period while `onEscape` is given:
@@ -664,9 +666,9 @@ export type InboxKey = 'search' | 'allInboxes';
 // While `onMessage` is given, J and K from anywhere in the window with no field focused and nothing
 // presented over it, as `next` for J. While `onResponse` is given, R, Shift-R and F the same way, as
 // `reply`, `replyAll` and `forward`. While `onOrganize` is given, E, Delete and Shift-L the same
-// way, as `archive`, `trash` and `pin`.
-// While `onInboxKey` is given, Command-F and Command-1 from anywhere in the window with nothing
-// presented over it.
+// way, as `archive`, `trash` and `pin`. While `onMove` is given, V the same way.
+// While `onInboxKey` is given, Command-F, Command-1 and Command-N from anywhere in the window with
+// nothing presented over it.
 // While `onSend` is given, Command-Return from anywhere inside.
 // fallow-ignore-next-line complexity -- Each key prop maps to its native flag and event; the Inbox, composer and palette suites press each.
 export function ArrowKeys({
@@ -682,6 +684,7 @@ export function ArrowKeys({
   onUndo,
   onPalette,
   onMessage,
+  onMove,
   onResponse,
   onOrganize,
   onInboxKey,
@@ -699,6 +702,7 @@ export function ArrowKeys({
   readonly onUndo?: (redo: boolean) => void;
   readonly onPalette?: () => void;
   readonly onMessage?: ((next: boolean) => void) | undefined;
+  readonly onMove?: (() => void) | undefined;
   readonly onResponse?: ((kind: ResponseKey) => void) | undefined;
   readonly onOrganize?: ((kind: OrganizeKey) => void) | undefined;
   readonly onInboxKey?: ((key: InboxKey) => void) | undefined;
@@ -725,11 +729,15 @@ export function ArrowKeys({
       onDown={onDown}
       undo={onUndo !== undefined}
       palette={onPalette !== undefined}
-      onPalette={onPalette}
+      onPalette={() => {
+        onPalette?.();
+      }}
       messages={onMessage !== undefined}
       onMessage={({ nativeEvent }) => {
         onMessage?.(nativeEvent.next);
       }}
+      move={onMove !== undefined}
+      onMove={onMove}
       responses={onResponse !== undefined}
       onResponse={({ nativeEvent }) => {
         onResponse?.(nativeEvent.kind);

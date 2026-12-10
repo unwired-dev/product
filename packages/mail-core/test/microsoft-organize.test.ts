@@ -622,6 +622,52 @@ describe('organizing Microsoft mail through Graph', () => {
     expect(graph.requests).toHaveLength(before);
   });
 
+  it('narrows the search by has:attachment, after: and before: as KQL, and sends other fields as typed', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const file = {
+      name: 'plan.pdf',
+      contentType: 'application/pdf',
+      bytes: [1],
+      isInline: false,
+    };
+    const at = (day: number) => Date.UTC(2026, 9, day, 12);
+    const deliver = (day: number, attachments = [file]) =>
+      graph.deliver({ subject: 'Quarterly plan', at: at(day), attachments });
+    deliver(1);
+    const wanted = deliver(2);
+    deliver(2, []);
+    deliver(2, [{ ...file, isInline: true }]);
+    deliver(3);
+    const inbox = await opened(graph);
+    const found = async (query: string) =>
+      results(await inbox.searchGmail(query, undefined)).messages.map(
+        ({ id }) => id,
+      );
+
+    await expect(
+      found(
+        'Has:Attachment after:2026-10-02 before:2026/10/3 from:rowan quarterly',
+      ),
+    ).resolves.toStrictEqual([wanted]);
+    // An unknown field or a day that does not exist reaches Graph as typed, matching nothing.
+    await expect(
+      found('has:pdf after:2026-02-30 quarterly'),
+    ).resolves.toStrictEqual([]);
+    // KQL typed as such stays where it was typed.
+    await expect(
+      found('received>=2026-10-03 AND quarterly before:2026-10-03'),
+    ).resolves.toStrictEqual([]);
+    // A quoted phrase goes as typed.
+    await found('subject:"plan after:2026-10-01"');
+    expect(graph.searches).toStrictEqual([
+      '"hasAttachments:true from:rowan quarterly (received>=2026-10-02 AND received<2026-10-03)"',
+      '"has:pdf after:2026-02-30 quarterly"',
+      '"received>=2026-10-03 AND quarterly received<2026-10-03"',
+      String.raw`"subject:\"plan after:2026-10-01\""`,
+    ]);
+  });
+
   it('organizes a result outside the Inbox as its folder does, and holds it in Deleted Items once deleted', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();

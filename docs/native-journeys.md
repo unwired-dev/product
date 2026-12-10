@@ -1295,6 +1295,28 @@ subject. A further change then meets Quit, which asks too; Don't Save closes Set
 and the app quits. The captures "No templates", "New Template", "M1 Insert Variable", "Save
 changes question" and "M1 Templates" are named with the appearance.
 
+## Mac connection colors journey
+
+The `testConnectionColors` journey and its `Dark` variant use the same
+`registration-performance` `Testing` build and setup as the
+[performance journey](#mac-performance-journey)
+([#3802](https://github.com/unwired-dev/product/issues/3802)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testConnectionColors
+```
+
+It first captures Settings › Accounts with both mailboxes in the Primary Profile, one
+card of two rows. It then creates a Work Profile and moves the Microsoft mailbox there,
+so Settings › Accounts lists both Profiles, each account without a color. It chooses Blue for the
+Gmail mailbox from its pop-up's AppKit menu, then Teal, which the session's synthetic
+Convex refuses once: the row stays Blue and the M2 toast says "Couldn’t save Teal. Gmail
+stays Blue." **Try Again** saves Teal. The journey then closes Settings over the Inbox,
+whose Gmail unread dots are Teal. The captures "M1 Accounts, one Profile", "M1 Accounts", "M1 Color menu", "M2 Color,
+save failed" and "Teal unread dots" are named with the appearance.
+
 ## Mac Draft editor page journey
 
 In the `registration-draft-editor` `Testing` build, `testIndependentWindowsCloseReopenAndQuit`
@@ -1599,6 +1621,15 @@ XCUITest's `typeKey` delivers no Delete on the iOS 27 Simulator, not even into a
 captures "iPad Pin (Shift-L)", "iPad Archive (E)" and "iPad search typing e and L" are named with
 the appearance.
 
+`testIPadMoveKey` runs on iPad on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testIPadMoveKey`
+([#3824](https://github.com/unwired-dev/product/issues/3824)); iPhone skips it. In landscape it
+connects the synthetic Gmail mailbox and presses V with no field focused: with no message open it
+opens nothing; with a message open it opens the Command Palette at Move to…'s choice ("Move 1
+message", "Choose a folder"). Command-period leaves the choice, then closes the palette. With the
+search field focused, v types into it. The captures "iPad Move to… (V)" and "iPad search typing v"
+are named with the appearance.
+
 `testIPadSearchAndAllInboxesKeys` runs on iPad on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testIPadSearchAndAllInboxesKeys`
 ([#3765](https://github.com/unwired-dev/product/issues/3765)); iPhone skips it. In landscape it
@@ -1614,6 +1645,13 @@ which covers the Inbox, Command-1 does nothing while the Command Palette is open
 once the palette is cancelled, returns to the Inbox; from the reader again Command-F returns to it
 with the toolbar's search field focused. The captures "iPhone All Inboxes (Command-1)" and
 "iPhone Search (Command-F)" are named with the appearance.
+
+`testNewMessageKey` runs on iPhone and iPad on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testNewMessageKey` ([#3827](https://github.com/unwired-dev/product/issues/3827)).
+It connects the synthetic Gmail mailbox; once **New Message** is enabled, Command-N opens a
+composer, which the journey closes and deletes; it opens a message and Command-N opens a composer
+from the reader too. The captures "New Message (Command-N)" and "New Message from a reader
+(Command-N)", prefixed with the device kind, are named with the appearance.
 
 `testMailLink` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testMailLink` ([#3493](https://github.com/unwired-dev/product/issues/3493)).
