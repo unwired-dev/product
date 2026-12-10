@@ -11,6 +11,7 @@ import { catalogs, languages } from './shipped-catalogs.ts';
 export {
   createMessageDateFormat,
   createMessageDateFormats,
+  messageCalendarDay,
   messageDay,
   messageMonth,
 } from './message-date-format.ts';

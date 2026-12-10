@@ -133,6 +133,13 @@ export function messageDay(
   return days < 7 ? 'lastWeek' : 'earlier';
 }
 
+// The calendar day of the device's time zone an arrival falls on, as days since the epoch; NaN for
+// a malformed arrival, which no day matches.
+export function messageCalendarDay(receivedAt: string, timeZone: string) {
+  const at = parseInstant(receivedAt);
+  return Number.isNaN(at) ? Number.NaN : zoneDays(timeZone).arrival(at);
+}
+
 const months = new Map<string, (at: number) => string>();
 
 // The month an earlier message's divider names, in the device's time zone and the display

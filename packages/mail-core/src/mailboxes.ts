@@ -38,7 +38,7 @@ import { gmailAction, inView, labelsOf, resultView } from './gmail-actions.ts';
 import { imapRoleFolder, searchedFolders } from './imap-actions.ts';
 import { createImapInbox, createImapReceipts } from './imap-inbox.ts';
 import { createBodyLoads, createInboxStore } from './inbox-store.ts';
-import { folded, queryWords } from './mailbox-matching.ts';
+import { folded, searchQuery } from './mailbox-matching.ts';
 import { newestFirst } from './mailbox-views.ts';
 import {
   defaultProfile,
@@ -1284,24 +1284,26 @@ export function messageDateSections<
     : [...groups].map(([key, data]) => ({ key, data }));
 }
 
-type Searched = Readonly<{ sender: string; address: string; subject: string }>;
+type Searched = Parameters<ReturnType<typeof searchQuery>['selects']>[0];
 
-// The listed messages whose sender name, address or subject holds every word of the query, in the
-// listing's order. It reads only the metadata already on this device; nothing asks Gmail.
+// The listed messages the query's fields select whose sender name, address or subject holds every
+// other word, in the listing's order. It reads only the metadata already on this device; nothing
+// asks Gmail. `timeZone` is the device's, whose days `after:` and `before:` name.
 export function searchMessages<L extends Listing>(
   entries: ReadonlyArray<MailboxMessage<L>>,
   query: string,
+  timeZone: string,
 ): ReadonlyArray<MailboxMessage<L>> {
-  const words = queryWords(query);
-  if (words.length === 0) {
-    return entries;
-  }
+  const { words, selects } = searchQuery(query, timeZone);
   return entries.filter((entry) => {
     const message: Searched = entry.message;
     const fields = [message.sender, message.address, message.subject].map(
       folded,
     );
-    return words.every((word) => fields.some((field) => field.includes(word)));
+    return (
+      selects(message) &&
+      words.every((word) => fields.some((field) => field.includes(word)))
+    );
   });
 }
 
@@ -1377,29 +1379,35 @@ type BodySearch = Readonly<{
       ) => Promise<ReadonlySet<string> | undefined>;
     }>;
   }>;
-  message: Readonly<{ id: string }>;
+  message: Searched & Readonly<{ id: string }>;
 }>;
 
 // The saved results of `query`: the `matched` entries, which `searchMessages` found by sender,
-// address or subject, and the other entries whose body saved on this device holds every word, in
-// the entries' order. Each connection reads only its own cache; one that cannot answer adds none.
+// address or subject, and the other entries the query's fields select whose body saved on this
+// device holds every other word, in the entries' order. Each connection reads only its own cache;
+// one that cannot answer adds none.
 export async function savedBodyMatches<E extends BodySearch>(
   entries: readonly E[],
   matched: readonly E[],
   query: string,
+  timeZone: string,
 ): Promise<readonly E[]> {
-  const words = queryWords(query);
+  const { words, selects } = searchQuery(query, timeZone);
   const metadata = new Set(matched);
   const answers = await Promise.all(
-    [...byMailbox(entries.filter((entry) => !metadata.has(entry)))].map(
-      async ([{ inbox }, unmatched]) => {
-        const found = await inbox.searchBodies?.(
-          unmatched.map(({ message }) => message.id),
-          words,
-        );
-        return unmatched.filter(({ message }) => found?.has(message.id));
-      },
-    ),
+    [
+      ...byMailbox(
+        entries.filter(
+          (entry) => !metadata.has(entry) && selects(entry.message),
+        ),
+      ),
+    ].map(async ([{ inbox }, unmatched]) => {
+      const found = await inbox.searchBodies?.(
+        unmatched.map(({ message }) => message.id),
+        words,
+      );
+      return unmatched.filter(({ message }) => found?.has(message.id));
+    }),
   );
   const bodies = new Set(answers.flat());
   return entries.filter((entry) => metadata.has(entry) || bodies.has(entry));
