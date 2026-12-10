@@ -2007,9 +2007,10 @@ RCT_EXPORT_METHOD(refresh)
 // opens the Command Palette. J and K while `messages`, from anywhere in its window with no field
 // focused and nothing presented over it: they open the next and previous message. R, Shift-R and F
 // while `responses`, the same way: they start a Reply, Reply All or Forward. V while `move`, the
-// same way: it opens the Command Palette at Move to…'s choices. Command-F and Command-1 while
-// `inboxKeys`, from anywhere in its window with nothing presented over it, also
-// while a pushed reader takes this view out of the window: they open search and show All Inboxes.
+// same way: it opens the Command Palette at Move to…'s choices. Command-F, Command-1 and Command-N
+// while `inboxKeys`, from anywhere in its window with nothing presented over it, also while a pushed
+// reader takes this view out of the window: they open search, show All Inboxes and start a New
+// Message.
 // Command-Return while `send`, from anywhere inside: it sends the composer's Draft.
 @interface UnwiredArrowKeysView : UIView
 @property (nonatomic) BOOL enabled;
@@ -2076,7 +2077,7 @@ static NSHashTable<UnwiredArrowKeysView *> *UnwiredInboxKeyViews;
 // passes the keys it does not take up to the window's root view controller. That controller hands
 // Command-K to a `palette` view in its window, without taking the keys from a popover's Escape, and
 // J and K to a `messages` view, R, Shift-R and F to a `responses` view, V to a `move` view, and
-// Command-F and Command-1 to an `inboxKeys` view.
+// Command-F, Command-1 and Command-N to an `inboxKeys` view.
 static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFlags flags, SEL action)
 {
   UIViewController *root = window.rootViewController;
@@ -2142,7 +2143,7 @@ static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFl
   if (self.inboxKeys) {
     // Also out of the window, where a pushed reader keeps a view it covers.
     [UnwiredInboxKeyViews addObject:self];
-    for (NSString *input in self.window ? @[@"f", @"1"] : @[]) {
+    for (NSString *input in self.window ? @[@"f", @"1", @"n"] : @[]) {
       UnwiredAddRootKey(self.window, input, UIKeyModifierCommand, @selector(unwiredInboxKey:));
     }
   } else {
@@ -2407,7 +2408,8 @@ static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFl
   if (self.presentedViewController) return;
   for (UnwiredArrowKeysView *view in UnwiredInboxKeyViews) {
     if (view.inboxKeys && view.inboxKeyWindow == window) {
-      if (view.onInboxKey) view.onInboxKey(@{@"key": [command.input isEqualToString:@"f"] ? @"search" : @"allInboxes"});
+      NSDictionary<NSString *, NSString *> *keys = @{@"f": @"search", @"1": @"allInboxes", @"n": @"newMessage"};
+      if (view.onInboxKey) view.onInboxKey(@{@"key": keys[command.input]});
       return;
     }
   }

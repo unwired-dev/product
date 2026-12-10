@@ -6332,6 +6332,41 @@ final class InboxTests: XCTestCase {
     attachScreen("iPad search typing r, R and f", of: screen, to: self)
   }
 
+  // #3827: on iPhone and iPad a hardware keyboard's Command-N starts a New Message, as its button
+  // does, from the Inbox and with a reader open.
+  func testNewMessageKey() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    let row = app.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Rowan Hale. Garden plans for spring")
+    ).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 30))
+    let idiom = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+    let subject = app.textFields["Subject"]
+    // The key waits for New Message, as a tap does.
+    let newMessage = app.buttons["New Message"].firstMatch
+    waitUntil { newMessage.isEnabled }
+    func startWithKey(_ name: String) {
+      app.typeKey("n", modifierFlags: .command)
+      XCTAssertTrue(subject.waitForExistence(timeout: 15), "\(name): no composer")
+      attachScreen("\(idiom) \(name) (Command-N)", of: app, to: self)
+      app.buttons["Close"].tap()
+      let delete = app.buttons["Delete Draft"]
+      if delete.waitForExistence(timeout: 3) { delete.tap() }
+      XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
+    }
+    startWithKey("New Message")
+    row.tap()
+    XCTAssertTrue(app.buttons["Reply"].firstMatch.waitForExistence(timeout: 20))
+    startWithKey("New Message from a reader")
+  }
+
   // #2783: iPhone Settings and the composer in the iOS text styles #2088 lists. Captures Settings,
   // Account & Devices, Notifications (switch rows and a push-button row) and New Message in the
   // runner's appearance, for comparison with the Light and Dark frames.

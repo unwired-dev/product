@@ -30,6 +30,11 @@ through the same checks as closing it, as on the Mac
 without a field focused. Command-F does nothing until the Inbox can search, and neither key acts
 while Settings, a sheet such as iPhone's New Message, or the Command Palette is open, as the
 Mac's New Message windows take neither.
+Command-N runs the Command Palette's **New Message**, as the New Message button does and as
+the Mac's File › New Message does, with or without a field focused and also with a reader open
+([#3827](https://github.com/unwired-dev/product/issues/3827)). It does nothing while the palette
+offers no New Message, such as while no mailbox can send, and, like Command-F and Command-1,
+while Settings, a sheet or the Command Palette is open.
 
 Production launches offer [Apple](apple-registration.md) or [Google](google-registration.md)
 registration; the first mailbox is chosen separately: Gmail, [Microsoft mail](microsoft-mail.md) when configured for this build, or an IMAP login. Either sign-in can later be [linked](linked-sign-in.md)
