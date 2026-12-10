@@ -76,6 +76,15 @@ function claimedGeneration(
   return claim.generation;
 }
 
+function claimedExpiry(
+  claim: Readonly<{ expiresAt?: number; status: string }>,
+): number {
+  if (claim.status !== 'claimed' || claim.expiresAt === undefined) {
+    throw new Error('Scheduled Send claim expiry missing');
+  }
+  return claim.expiresAt;
+}
+
 function acquiredEditGeneration(
   edit: Readonly<{ generation?: number; status: string }>,
 ): number {
@@ -651,6 +660,36 @@ describe('scheduled Send cross-device claims', () => {
     expect(failover).toMatchObject({ generation: 2, status: 'claimed' });
   });
 
+  it('revalidates a pre-handoff claim as unavailable once it expires', async () => {
+    expect.assertions(2);
+    vi.useFakeTimers();
+    try {
+      const fixture = await claimFixture();
+      const origin = claimArgs(
+        fixture.originAuthorization.authorization,
+        fixture.device.trustedDeviceId,
+      );
+      const claim = await fixture.asUser.mutation(
+        api.scheduledSend.claim,
+        origin,
+      );
+      const revalidation = {
+        ...origin,
+        claimGeneration: claimedGeneration(claim),
+      };
+
+      await expect(
+        fixture.t.mutation(api.scheduledSend.revalidateClaim, revalidation),
+      ).resolves.toMatchObject({ phase: 'pre-handoff', status: 'claimed' });
+      vi.setSystemTime(claimedExpiry(claim));
+      await expect(
+        fixture.t.mutation(api.scheduledSend.revalidateClaim, revalidation),
+      ).resolves.toStrictEqual({ status: 'unavailable' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps provider handoff fenced across rotation, cancellation, and takeover', async () => {
     expect.assertions(5);
     const fixture = await claimFixture();
@@ -1220,7 +1259,7 @@ describe('scheduled Send after Product Account deletion begins', () => {
         }),
       ).rejects.toMatchObject(deleted);
       await expect(
-        fixture.t.query(api.scheduledSend.revalidateClaim, {
+        fixture.t.mutation(api.scheduledSend.revalidateClaim, {
           ...origin,
           claimGeneration: generation,
         }),
