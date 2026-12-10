@@ -1604,6 +1604,14 @@ once the palette is cancelled, returns to the Inbox; from the reader again Comma
 with the toolbar's search field focused. The captures "iPhone All Inboxes (Command-1)" and
 "iPhone Search (Command-F)" are named with the appearance.
 
+`testIPadUndoKey` runs on iPad on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testIPadUndoKey`
+([#3852](https://github.com/unwired-dev/product/issues/3852)); iPhone skips it. In landscape it
+connects the synthetic Gmail mailbox, opens Rowan Hale's message and archives it. Command-Z with
+the search field focused leaves the message archived; after Close Search, Command-Z with no field
+focused brings it back to the list, as the toast's Undo does. The capture "iPad Undo (Command-Z)"
+is named with the appearance.
+
 `testMailLink` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testMailLink` ([#3493](https://github.com/unwired-dev/product/issues/3493)).
 It connects the synthetic Gmail mailbox, then opens a `mailto:` link with `XCUIApplication.open`

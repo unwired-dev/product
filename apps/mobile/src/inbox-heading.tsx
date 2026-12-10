@@ -34,6 +34,7 @@ import { ArrowKeys, NavigationChrome } from './design.tsx';
 import { WindowBarContext } from './inbox-bar.tsx';
 import { barMenuInset, ipad, styles } from './inbox-styles.ts';
 import { useLocalization } from './localization.ts';
+import { undoNewest } from './organize-status.tsx';
 import { SettingsCoveredContext } from './registration-gate.tsx';
 import { SidebarToggle, SidebarToggleContext } from './sidebar-toggle.tsx';
 import { useLargeText, usePalette } from './theme.ts';
@@ -187,9 +188,10 @@ export function SearchScope({
 }
 
 // A hardware keyboard's Command-F runs Search Mail and Command-1 shows All Inboxes, as on the Mac
-// (#3437), outside the Command Palette, Settings and a compact window's New Message sheet. The
-// receiver stays mounted under them: one mounted while iPhone's reader covers the Inbox would be
-// out of the window, which takes no keys.
+// (#3437), outside the Command Palette, Settings and a compact window's New Message sheet.
+// Command-Z runs the newest Undo toast's Undo, as Edit › Undo does on the Mac (#2188), outside
+// them and any composer, which hides the toasts. The receiver stays mounted under them: one
+// mounted while iPhone's reader covers the Inbox would be out of the window, which takes no keys.
 function InboxKeys({
   search,
   show,
@@ -208,6 +210,12 @@ function InboxKeys({
     <ArrowKeys
       testID="inbox-keys"
       onInboxKey={(key) => {
+        if (key === 'undo') {
+          if (!covered && !composing) {
+            undoNewest();
+          }
+          return;
+        }
         if (covered) {
           return;
         }

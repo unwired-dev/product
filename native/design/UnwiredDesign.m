@@ -2009,6 +2009,7 @@ RCT_EXPORT_METHOD(refresh)
 // while `responses`, the same way: they start a Reply, Reply All or Forward. Command-F and
 // Command-1 while `inboxKeys`, from anywhere in its window with nothing presented over it, also
 // while a pushed reader takes this view out of the window: they open search and show All Inboxes.
+// Command-Z while `inboxKeys` the same way, but not ahead of a focused field: it runs the Undo toast.
 // Command-Return while `send`, from anywhere inside: it sends the composer's Draft.
 @interface UnwiredArrowKeysView : UIView
 @property (nonatomic) BOOL enabled;
@@ -2069,8 +2070,8 @@ static NSHashTable<UnwiredArrowKeysView *> *UnwiredInboxKeyViews;
 // Command-K with no field focused reaches no view, yet every view, sheet and popover in a window
 // passes the keys it does not take up to the window's root view controller. That controller hands
 // Command-K to a `palette` view in its window, without taking the keys from a popover's Escape, and
-// J and K to a `messages` view, R, Shift-R and F to a `responses` view, and Command-F and
-// Command-1 to an `inboxKeys` view.
+// J and K to a `messages` view, R, Shift-R and F to a `responses` view, and Command-F,
+// Command-1 and Command-Z to an `inboxKeys` view.
 static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFlags flags, SEL action)
 {
   UIViewController *root = window.rootViewController;
@@ -2078,8 +2079,9 @@ static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFl
     if (command.action == action && [command.input isEqualToString:input] && command.modifierFlags == flags) return;
   }
   UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:input modifierFlags:flags action:action];
-  // A letter without Command, Shift-R included, leaves typing to a focused field.
-  command.wantsPriorityOverSystemBehavior = (flags & UIKeyModifierCommand) != 0;
+  // A letter without Command, Shift-R included, leaves typing to a focused field, and Command-Z
+  // leaves a focused field its own undo.
+  command.wantsPriorityOverSystemBehavior = (flags & UIKeyModifierCommand) != 0 && ![input isEqualToString:@"z"];
   [root addKeyCommand:command];
 }
 
@@ -2129,7 +2131,7 @@ static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFl
   if (self.inboxKeys) {
     // Also out of the window, where a pushed reader keeps a view it covers.
     [UnwiredInboxKeyViews addObject:self];
-    for (NSString *input in self.window ? @[@"f", @"1"] : @[]) {
+    for (NSString *input in self.window ? @[@"f", @"1", @"z"] : @[]) {
       UnwiredAddRootKey(self.window, input, UIKeyModifierCommand, @selector(unwiredInboxKey:));
     }
   } else {
@@ -2376,7 +2378,9 @@ static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFl
   if (self.presentedViewController) return;
   for (UnwiredArrowKeysView *view in UnwiredInboxKeyViews) {
     if (view.inboxKeys && view.inboxKeyWindow == window) {
-      if (view.onInboxKey) view.onInboxKey(@{@"key": [command.input isEqualToString:@"f"] ? @"search" : @"allInboxes"});
+      NSString *key = [command.input isEqualToString:@"f"] ? @"search"
+        : [command.input isEqualToString:@"z"] ? @"undo" : @"allInboxes";
+      if (view.onInboxKey) view.onInboxKey(@{@"key": key});
       return;
     }
   }

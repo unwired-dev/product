@@ -769,6 +769,35 @@ const savedOnly = (native: NativeGmailMailbox): NativeGmailMailbox => ({
       : native.gmailRequest(path, query, mailbox),
 });
 
+// Several single-mailbox stores listed together, as All Inboxes lists their connections.
+function listedTogether<
+  M extends ReturnType<
+    typeof singleMailbox<ReturnType<typeof createImapInbox>>
+  >,
+>(listed: readonly M[]) {
+  let shown: Array<ReturnType<M['getSnapshot']>[number]> = [];
+  return {
+    getSnapshot: () => {
+      const next = listed.flatMap((each) => each.getSnapshot());
+      if (next.some((each, index) => each !== shown[index])) {
+        shown = next;
+      }
+      return shown;
+    },
+    subscribe: (listener: () => void) => {
+      const stops = listed.map((each) => each.subscribe(listener));
+      return () => {
+        for (const stop of stops) {
+          stop();
+        }
+      };
+    },
+    load: async () => {
+      await Promise.all(listed.map((each) => each.load()));
+    },
+  };
+}
+
 async function renderConnected(
   native: NativeGmailMailbox,
   provider: 'gmail' | 'microsoft-graph' = 'gmail',
@@ -2191,6 +2220,89 @@ describe('connected Gmail Inbox', () => {
       held.resolve(undefined);
       await cleanup();
       inbox.forget();
+    }
+  });
+
+  it('undoes the newest Undo toast’s change with a hardware keyboard’s Command-Z', async () => {
+    expect.hasAssertions();
+    const subjects = ['Lunch on Friday', 'Tickets for Lisbon'];
+    const servers = subjects.map((subject) => {
+      const imap = createSyntheticImap();
+      imap.addFolder('Archive', ['archive']);
+      imap.deliver('INBOX', { subject });
+      return imap;
+    });
+    const inboxes = servers.map((imap) => createImapInbox(imap.native));
+    const mailboxes = listedTogether(
+      inboxes.map((inbox, index) => singleMailbox(inbox, `mailbox-${index}`)),
+    );
+    await render(
+      <InboxProvider mailboxes={mailboxes}>
+        <Inbox
+          onSelect={() => undefined}
+          selected={undefined}
+        />
+      </InboxProvider>,
+    );
+    const undoKey = async () => {
+      await act(async () => {
+        await screen
+          .getByTestId('inbox-keys', { includeHiddenElements: true })
+          .props.onInboxKey({ nativeEvent: { key: 'undo' } });
+      });
+    };
+    const listedSubjects = () =>
+      subjects.filter(
+        (subject) =>
+          screen.queryByRole('button', { name: new RegExp(subject, 'u') }) !==
+          null,
+      );
+    try {
+      await act(mailboxes.load);
+      await screen.findByRole('button', { name: /Tickets for Lisbon/u });
+      // Without an Undo toast, Command-Z changes nothing.
+      await undoKey();
+      expect(listedSubjects()).toStrictEqual(subjects);
+      for (const subject of subjects) {
+        await act(async () => {
+          await fireEvent(
+            screen.getByRole('button', { name: new RegExp(subject, 'u') }),
+            'accessibilityAction',
+            { nativeEvent: { actionName: 'archive' } },
+          );
+        });
+        await waitFor(() => {
+          expect(screen.getByText(`Archived: “${subject}”.`)).toBeVisible();
+        });
+      }
+      await waitFor(() => {
+        expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(2);
+      });
+      expect(listedSubjects()).toStrictEqual([]);
+      // Each press undoes the newest change a toast still offers.
+      await undoKey();
+      await waitFor(() => {
+        expect(listedSubjects()).toStrictEqual(['Tickets for Lisbon']);
+      });
+      await undoKey();
+      await waitFor(() => {
+        expect(listedSubjects()).toStrictEqual(subjects);
+      });
+      expect(servers.map((imap) => imap.server.changes)).toStrictEqual([
+        [
+          expect.stringMatching(/^move INBOX \d+ Archive$/u),
+          expect.stringMatching(/^move Archive \d+ INBOX$/u),
+        ],
+        [
+          expect.stringMatching(/^move INBOX \d+ Archive$/u),
+          expect.stringMatching(/^move Archive \d+ INBOX$/u),
+        ],
+      ]);
+    } finally {
+      await cleanup();
+      for (const inbox of inboxes) {
+        inbox.forget();
+      }
     }
   });
 

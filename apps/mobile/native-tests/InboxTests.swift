@@ -6176,6 +6176,53 @@ final class InboxTests: XCTestCase {
     waitUntil({ allInboxes.isSelected && !sent.isSelected }, timeout: 10)
   }
 
+  // #3852: on iPad a hardware keyboard's Command-Z runs the Undo toast's Undo after Archive, while a
+  // focused search field keeps the key.
+  func testIPadUndoKey() throws {
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "Journeyed on iPad")
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock {
+      XCUIDevice.shared.orientation = .portrait
+      if app.state != .notRunning { app.terminate() }
+    }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    rotate(app, to: .landscapeLeft)
+    let screen = XCUIScreen.main
+    // Opening the message reads it, which drops its row label's leading "Unread. ".
+    let row = app.buttons.matching(
+      NSPredicate(format: "label ENDSWITH %@", "Rowan Hale. Garden plans for spring")
+    ).firstMatch
+    row.tap()
+    let archive = app.buttons["Archive"].firstMatch
+    XCTAssertTrue(archive.waitForExistence(timeout: 10))
+    archive.tap()
+    let undo = app.buttons["Undo"].firstMatch
+    XCTAssertTrue(undo.waitForExistence(timeout: 10))
+    assertGmailActionsSettled(app)
+    XCTAssertTrue(row.waitForNonExistence(timeout: 10))
+    // The focused search field keeps Command-Z: the message stays archived.
+    let search = app.searchFields["Search senders and subjects"]
+    focus(search) { self.hasFocus(search) }
+    app.typeKey("z", modifierFlags: .command)
+    let close = app.buttons["Close Search"]
+    XCTAssertTrue(close.waitForExistence(timeout: 10))
+    close.tap()
+    XCTAssertTrue(undo.waitForExistence(timeout: 10))
+    XCTAssertFalse(row.exists)
+    // With no field focused, Command-Z brings the message back, as Undo does.
+    app.typeKey("z", modifierFlags: .command)
+    XCTAssertTrue(row.waitForExistence(timeout: 15))
+    assertGmailActionsSettled(app)
+    attachScreen("iPad Undo (Command-Z)", of: screen, to: self)
+  }
+
   // #3765: on iPhone, where the reader covers the list, Command-1 leaves the reader for All Inboxes
   // and Command-F leaves it for search, as the Command Palette's Search Mail does.
   func testIPhoneSearchAndAllInboxesKeys() throws {

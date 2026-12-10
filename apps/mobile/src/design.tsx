@@ -644,8 +644,8 @@ const NativeArrowKeys = requireNativeComponent<
 
 type ResponseKey = 'reply' | 'replyAll' | 'forward';
 
-// Command-F and Command-1.
-export type InboxKey = 'search' | 'allInboxes';
+// Command-F, Command-1 and Command-Z.
+export type InboxKey = 'search' | 'allInboxes' | 'undo';
 
 // A hardware keyboard's Up and Down Arrow, as `ArrowUp` and `ArrowDown`, while `enabled`, its
 // Tab and Shift-Tab while `tabs`, and its Escape or Command-period while `onEscape` is given:
@@ -658,7 +658,7 @@ export type InboxKey = 'search' | 'allInboxes';
 // presented over it, as `next` for J. While `onResponse` is given, R, Shift-R and F the same way, as
 // `reply`, `replyAll` and `forward`.
 // While `onInboxKey` is given, Command-F and Command-1 from anywhere in the window with nothing
-// presented over it.
+// presented over it, and Command-Z the same way while no field takes it.
 // While `onSend` is given, Command-Return from anywhere inside.
 // fallow-ignore-next-line complexity -- Each key prop maps to its native flag and event; the Inbox, composer and palette suites press each.
 export function ArrowKeys({

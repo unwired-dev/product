@@ -42,6 +42,44 @@ const announced = new WeakSet();
 // does when iPad moves its bar between the list and the window.
 const pressed = new WeakSet<object>();
 
+// The Undos the open toasts offer, by outcome, and the order each outcome was first offered in: a
+// hardware keyboard's Command-Z runs the newest (#3852). An outcome keeps its order when its toast
+// remounts, so showing it again does not make it the newest.
+const offeredUndos = new Map<object, () => void>();
+const offerOrder = new WeakMap<object, number>();
+let offers = 0;
+
+function useOfferedUndo(outcome: object | undefined, undo: () => void) {
+  useEffect(() => {
+    if (outcome === undefined) {
+      return undefined;
+    }
+    if (!offerOrder.has(outcome)) {
+      offerOrder.set(outcome, (offers += 1));
+    }
+    offeredUndos.set(outcome, undo);
+    return () => {
+      offeredUndos.delete(outcome);
+    };
+  }, [outcome, undo]);
+}
+
+const offeredAt = (outcome: object) => offerOrder.get(outcome) ?? 0;
+
+// Presses the Undo of the newest toast that offers one; without one, does nothing.
+export function undoNewest() {
+  const newest = [...offeredUndos.keys()].reduce<object | undefined>(
+    (found, outcome) =>
+      found === undefined || offeredAt(outcome) > offeredAt(found)
+        ? outcome
+        : found,
+    undefined,
+  );
+  if (newest !== undefined) {
+    offeredUndos.get(newest)?.();
+  }
+}
+
 // The symbols the organizing actions show; any other move shows a folder.
 const symbols: Readonly<Record<string, string>> = {
   archive: 'archivebox',
@@ -167,6 +205,14 @@ export function OrganizeToast() {
       undoable.undo();
     }
   }, [undoable]);
+  const press = () => {
+    if (undoable?.ready === true) {
+      undoable.undo();
+    } else if (undoable !== undefined) {
+      pressed.add(undoable.notice);
+    }
+  };
+  useOfferedUndo(undoable?.notice, press);
   const shown = undoable ?? said;
   if (shown === undefined) {
     return null;
@@ -177,13 +223,7 @@ export function OrganizeToast() {
       symbol={shown.symbol}
       message={shown.message}
       action={t('gmailActions.undo')}
-      onAction={() => {
-        if (undoable?.ready === true) {
-          undoable.undo();
-        } else if (undoable !== undefined) {
-          pressed.add(undoable.notice);
-        }
-      }}
+      onAction={press}
     />
   );
 }
@@ -246,6 +286,14 @@ export function SelectionToast({
       AccessibilityInfo.announceForAccessibility(message);
     }
   }, [made, message]);
+  const press = () => {
+    if (ready) {
+      void run?.();
+    } else if (made !== undefined && run !== undefined) {
+      pressed.add(made);
+    }
+  };
+  useOfferedUndo(shown?.undo === true ? made : undefined, press);
   const last = shown ?? said;
   return last === undefined ? null : (
     <Toast
@@ -253,13 +301,7 @@ export function SelectionToast({
       symbol={last.symbol}
       message={last.message}
       action={last.undo ? t('gmailActions.undo') : undefined}
-      onAction={() => {
-        if (ready) {
-          void run?.();
-        } else if (made !== undefined && run !== undefined) {
-          pressed.add(made);
-        }
-      }}
+      onAction={press}
     />
   );
 }
