@@ -22,7 +22,7 @@ const wordsOf = (text: string) =>
     .normalize('NFD')
     .replaceAll(/\p{M}/gu, '')
     .toLowerCase()
-    .replaceAll(/\p{Pd}/gu, '-')
+    .replaceAll(/[\u2010\u2011]/gu, '-')
     .split(/[^\p{L}\p{N}'’-]+/u)
     .map((word) => word.replaceAll(/^['’-]+|['’-]+$/gu, ''))
     .filter((word) => word !== '');

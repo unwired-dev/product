@@ -140,6 +140,7 @@ describe('thank and Reply', () => {
     const cases: ReadonlyArray<readonly [string, Partial<Headers>?]> = [
       [intro],
       ['Mara, meet Lena'],
+      ['Intro: Lena—designer at Acme'],
       // No introduction word, or no one named to introduce.
       ['Can we meet Lena on Thursday?'],
       ['Tomorrow, meet Lena at the station'],
@@ -165,6 +166,7 @@ describe('thank and Reply', () => {
       ],
     ];
     expect(cases.map(offered)).toStrictEqual([
+      true,
       true,
       true,
       false,
