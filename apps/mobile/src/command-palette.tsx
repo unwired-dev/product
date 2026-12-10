@@ -40,7 +40,6 @@ import { radius, spacing, typography } from '@private-email/mail-core/theme';
 import {
   createContext,
   use,
-  useCallback,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -77,9 +76,6 @@ const PaletteContext = createContext<
     anchor: Anchor | undefined;
     // With `choosing`, it opens at that command's choices.
     open: (from?: Anchor, sheet?: boolean, choosing?: Command) => void;
-    // Opens the palette as Command-K does, at the choices of the command `choice` names, as V opens
-    // Move to…'s.
-    choose: (choice: string) => void;
     close: () => void;
     // Counts a system sheet with a palette of its own as showing over the window until the
     // returned function is called.
@@ -93,7 +89,6 @@ const PaletteContext = createContext<
   opened: undefined,
   anchor: undefined,
   open: () => undefined,
-  choose: () => undefined,
   close: () => undefined,
   showSheet: () => () => undefined,
   showInput: () => () => undefined,
@@ -124,10 +119,9 @@ const SheetLeaveContext = createContext<(() => Promise<boolean>) | undefined>(
 type Anchor = Readonly<{ x: number; y: number; width: number }>;
 
 export function useCommandPalette() {
-  const { opened, open, choose, close } = use(PaletteContext);
+  const { opened, open, close } = use(PaletteContext);
   return {
     open,
-    choose,
     close,
     isOpen: opened !== undefined,
     // Whether the open palette's commands act on the message `commandTarget` names.
@@ -454,17 +448,14 @@ function useCommandKey(
           }),
     [keys],
   );
-  return useCallback(
-    (choice?: string) => {
-      const latest = keys === null ? undefined : [...keys].at(-1);
-      (latest ?? key.current)?.(choice);
-    },
-    [keys],
-  );
+  return (choice?: string) => {
+    const latest = keys === null ? undefined : [...keys].at(-1);
+    (latest ?? key.current)?.(choice);
+  };
 }
 
 // Mounts the palette over its children; every window or root layout has one.
-// fallow-ignore-next-line complexity -- V's start at Move to…'s choices adds a state and the context's choose, no branch; the Inbox and palette suites open it each way.
+// fallow-ignore-next-line complexity -- V's start at Move to…'s choices adds a state and iPad's V; the Inbox and palette suites open it each way.
 export function CommandPaletteProvider({
   children,
 }: {
@@ -548,10 +539,6 @@ export function CommandPaletteProvider({
     [registry, opened, anchor, inSheet, t, showSheet, showInput],
   );
   const paletteKey = useCommandKey(value, sheets, inputs);
-  const provided = useMemo(
-    () => ({ ...value, choose: paletteKey }),
-    [value, paletteKey],
-  );
   const palette =
     motion.shown && shown !== undefined ? (
       <Palette
@@ -564,12 +551,19 @@ export function CommandPaletteProvider({
       />
     ) : null;
   return (
-    <PaletteContext value={provided}>
+    <PaletteContext value={value}>
       <SheetPaletteContext value={inSheet ? palette : null}>
         <ArrowKeys
           style={styles.fill}
           contentStyle={styles.fill}
-          onPalette={paletteKey}>
+          onPalette={paletteKey}
+          onMove={
+            pad
+              ? () => {
+                  paletteKey('move');
+                }
+              : undefined
+          }>
           {children}
           {inSheet ? null : palette}
         </ArrowKeys>

@@ -369,6 +369,56 @@ describe('iPad reader', () => {
     });
   });
 
+  it('opens Move to…’s folder choice in the palette with a hardware keyboard’s V, also in a reader shown alone', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Projects');
+    const uid = imap.deliver('INBOX', { subject: 'Project plans' });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    await render(
+      <InboxProvider mailboxes={singleMailbox(inbox, 'imap-reader')}>
+        <CommandPaletteProvider>
+          <MessageDetail
+            mailbox="imap-reader"
+            id={`7.${uid}.INBOX`}
+          />
+        </CommandPaletteProvider>
+      </InboxProvider>,
+    );
+    // The palette's own key view takes V from anywhere in the window.
+    const v = async () => {
+      let node = screen.getByText('This message has no text.').parent;
+      while (
+        node !== null &&
+        !(node.type === 'UnwiredArrowKeys' && node.props.move === true)
+      ) {
+        node = node.parent;
+      }
+      ok(node !== null);
+      await act(() => {
+        node.props.onMove();
+      });
+    };
+    // While the palette offers no Move to…, V opens nothing.
+    imap.server.capabilities.moves = false;
+    await act(inbox.load);
+    await v();
+    expect(screen.queryByTestId('command-palette')).toBeNull();
+    imap.server.capabilities.moves = true;
+    await act(inbox.load);
+    await v();
+    const palette = within(screen.getByTestId('command-palette'));
+    expect(palette.getByText('Move 1 message')).toBeVisible();
+    expect(screen.getByPlaceholderText('Choose a folder')).toBeVisible();
+    await fireEvent.press(palette.getByRole('button', { name: 'Projects' }));
+    await waitFor(() => {
+      expect(
+        imap.server.changes.filter((change) => change.startsWith('move ')),
+      ).toStrictEqual([`move INBOX ${uid} Projects`]);
+    });
+  });
+
   it('creates a Gmail label from Labels in the popover the labels were shown in', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ messages: 0 });
