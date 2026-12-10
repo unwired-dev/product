@@ -40,6 +40,7 @@ import {
   FloatingBar,
   KeyboardLift,
   NewMessageButton,
+  ReaderSenderContext,
   ScrollEdge,
   SearchField,
   useBarBottomInset,
@@ -326,10 +327,14 @@ export function InboxToolbar({
 }) {
   const { t } = useLocalization();
   const colors = usePalette();
+  // iPhone's reader covers this single column with its own New Message.
+  const reader = use(ReaderSenderContext).sender;
   const message = useNewMessage({
     onCompose,
     scope,
-    registerCommand: !searching,
+    reader,
+    // A covering reader offers its own New Message, whatever search shows beneath it.
+    registerCommand: !searching || reader !== undefined,
   });
   const { open: openPalette } = useCommandPalette();
   const bottomInset = useBarBottomInset();
