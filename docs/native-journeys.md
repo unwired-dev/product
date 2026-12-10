@@ -1591,9 +1591,12 @@ to add or remove it", and its toolbar's Archive stays dimmed. Tapping two rows s
 ("2 Messages Selected"), and Archive archives both with one toast, "Archived 2 Messages", whose
 **Undo** returns them. Selecting both again, the pane's **Pin**
 ([#3565](https://github.com/unwired-dev/product/issues/3565)) pins their Threads and ends selecting;
-selected again, both pinned, the pane offers **Unpin**, which unpins them. The captures "iPad Inbox
-with Select", "iPad Bulk Selection", "iPad Bulk Undo" and "iPad Bulk Selection Unpin" are named with
-the appearance.
+selected again, both pinned, the pane offers **Unpin**, which unpins them. Selecting once more
+with one row tapped, a hardware keyboard's Command-A selects every message (**Deselect All**) and
+Command-period, which the Simulator delivers as Escape, ends selecting
+([#3861](https://github.com/unwired-dev/product/issues/3861)). The captures "iPad Inbox
+with Select", "iPad Bulk Selection", "iPad Bulk Undo", "iPad Bulk Selection Unpin" and "iPad
+Command-A Select All" are named with the appearance.
 
 `testIPadNextPreviousMessage` runs on iPad on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testIPadNextPreviousMessage`

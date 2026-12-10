@@ -643,6 +643,10 @@ const NativeArrowKeys = requireNativeComponent<
     readonly onInboxKey: (
       event: NativeSyntheticEvent<{ key: InboxKey }>,
     ) => void;
+    readonly selectionKeys: boolean;
+    readonly onSelectionKey: (
+      event: NativeSyntheticEvent<{ key: SelectionKey }>,
+    ) => void;
     readonly send: boolean;
     readonly onSend?: (() => void) | undefined;
   }
@@ -655,6 +659,9 @@ type OrganizeKey = 'archive' | 'trash' | 'pin';
 
 // Command-F, Command-1 and Command-N.
 export type InboxKey = 'search' | 'allInboxes' | 'newMessage';
+
+// Command-A, and Escape or Command-period.
+export type SelectionKey = 'selectAll' | 'done';
 
 // A hardware keyboard's Up and Down Arrow, as `ArrowUp` and `ArrowDown`, while `enabled`, its
 // Tab and Shift-Tab while `tabs`, and its Escape or Command-period while `onEscape` is given:
@@ -669,6 +676,8 @@ export type InboxKey = 'search' | 'allInboxes' | 'newMessage';
 // way, as `archive`, `trash` and `pin`. While `onMove` is given, V the same way.
 // While `onInboxKey` is given, Command-F, Command-1 and Command-N from anywhere in the window with
 // nothing presented over it.
+// While `onSelectionKey` is given, Command-A and Escape or Command-period the same way, Command-A
+// only while no field takes it; otherwise the window leaves both to whatever takes them.
 // While `onSend` is given, Command-Return from anywhere inside.
 // fallow-ignore-next-line complexity -- Each key prop maps to its native flag and event; the Inbox, composer and palette suites press each.
 export function ArrowKeys({
@@ -688,6 +697,7 @@ export function ArrowKeys({
   onResponse,
   onOrganize,
   onInboxKey,
+  onSelectionKey,
   onSend,
   contentStyle,
   children,
@@ -706,6 +716,7 @@ export function ArrowKeys({
   readonly onResponse?: ((kind: ResponseKey) => void) | undefined;
   readonly onOrganize?: ((kind: OrganizeKey) => void) | undefined;
   readonly onInboxKey?: ((key: InboxKey) => void) | undefined;
+  readonly onSelectionKey?: ((key: SelectionKey) => void) | undefined;
   readonly onSend?: () => void;
   readonly contentStyle?: ViewProps['style'];
   // Both Tab and Shift-Tab, or only one of them.
@@ -749,6 +760,10 @@ export function ArrowKeys({
       inboxKeys={onInboxKey !== undefined}
       onInboxKey={({ nativeEvent }) => {
         onInboxKey?.(nativeEvent.key);
+      }}
+      selectionKeys={onSelectionKey !== undefined}
+      onSelectionKey={({ nativeEvent }) => {
+        onSelectionKey?.(nativeEvent.key);
       }}
       send={onSend !== undefined}
       onSend={onSend}

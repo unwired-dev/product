@@ -723,6 +723,13 @@ selection's controls or its toast: a window narrowed to compact width, a Draft d
 list, or Mailboxes taking the list's place at the accessibility text sizes; each also withholds
 **Select**. On iPhone and iPad, a selected message that a filter hides leaves the selection and
 does not return selected.
+With a hardware keyboard on iPhone and iPad
+([#3861](https://github.com/unwired-dev/product/issues/3861)), while selecting, Command-A selects
+every listed message, as **Select All** does, but never deselects them, and Escape or
+Command-period ends selecting, as **Done** does, following the Mac's Select All and Clear
+Selection. The window takes both keys only then, and not while the Command Palette, Settings or a
+sheet covers the Inbox, so a focused field keeps its own Command-A and a popover, sheet or the
+palette its own Escape.
 
 Opening an unread message reads it ([#2080](https://github.com/unwired-dev/product/issues/2080))
 as its Mail Profile's **Mark as Read** setting says
