@@ -20,7 +20,12 @@ import type { Presentation, useTemplateItems } from './composer.tsx';
 
 import { Action } from './action.tsx';
 import { CommandInput, InSheet, usePaletteHeader } from './command-palette.tsx';
-import { FormatBar, LinkEditor, OverflowMenu } from './composer-controls.tsx';
+import {
+  FormatBar,
+  formatBarLinkSize,
+  LinkEditor,
+  OverflowMenu,
+} from './composer-controls.tsx';
 import {
   assetPickers,
   CloseButton,
@@ -339,6 +344,7 @@ export function PadFormatBar({
             disabled={false}
             link={linkAt(draft.body, page)}
             popover
+            size={formatBarLinkSize}
             {...(lists === undefined
               ? {}
               : {
