@@ -33,6 +33,7 @@ import {
 } from './gmail-actions.ts';
 import { imapHoldsAll, imapOwnFolder, imapRoleFolder } from './imap-actions.ts';
 import { imapFolderFailed, imapFolderName, inboxFolder } from './imap-inbox.ts';
+import { listedUnread } from './inbox-store.ts';
 import { outlookCategoryNames } from './microsoft-graph.ts';
 
 // The mailboxes owned by exactly `profile`, in the order the connections were added.
@@ -269,9 +270,7 @@ const viewUnread = (
   !('labels' in state) ||
   systemViews.some((system) => system === name)
     ? 0
-    : (state.views
-        ?.find(({ label }) => label === name)
-        ?.messages.filter((message) => message.unread).length ?? 0);
+    : listedUnread(state.views?.find(({ label }) => label === name) ?? {});
 
 // The sidebar projects already-decoded stores; hosts retain rendering and navigation callbacks.
 export function mailboxSidebar<
@@ -303,10 +302,7 @@ export function mailboxSidebar<
       : undefined;
   const sections = mailboxes.map((mailbox) => {
     const { state } = mailbox;
-    const unread =
-      'messages' in state
-        ? state.messages.filter((message) => message.unread).length
-        : 0;
+    const unread = 'messages' in state ? listedUnread(state) : 0;
     return {
       mailbox,
       unread,
@@ -1033,6 +1029,33 @@ const folderMessages = (mailbox: BrowsableMailbox, name: string) => {
   return imapFolderMessages(
     'openFolder' in inbox ? inbox.folder(name) : undefined,
   );
+};
+
+// A window's ordinary list: its entries without the rows a mailbox lists only for a search under
+// way, in this window or another, so the list stays contiguous with its downloaded mail (#3791).
+// Pins list their rows whatever a search lists.
+export const withoutSearchOnly = <
+  E extends Readonly<{
+    mailbox: BrowsableMailbox & Readonly<{ id: string }>;
+    message: Readonly<{ id: string }>;
+  }>,
+>(
+  entries: readonly E[],
+  folderOf: (mailbox: string, id: string) => string,
+  pins: boolean | undefined,
+) => {
+  const searchOnly = ({ mailbox, message }: E) => {
+    const state = gmailMailbox(mailbox)?.state;
+    const folder = folderOf(mailbox.id, message.id);
+    const ids =
+      folder === inboxFolder
+        ? state?.searchOnly
+        : state?.views?.find((view) => view.label === folder)?.searchOnly;
+    return ids?.includes(message.id) === true;
+  };
+  return pins !== true && entries.some(searchOnly)
+    ? entries.filter((entry) => !searchOnly(entry))
+    : entries;
 };
 
 // Whether a mailbox has listed nothing yet in one of its folders or views.
