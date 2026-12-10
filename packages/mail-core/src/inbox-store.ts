@@ -284,7 +284,20 @@ export type GmailView = Readonly<{
   status: 'syncing' | 'current' | 'failed';
   // Older messages may follow: the view has not revealed the whole of a completed history.
   limited?: true;
+  // Listed only for a search under way, so ordinary lists leave them out (#3791).
+  searchOnly?: readonly string[];
 }>;
+
+// Unread messages a list counts, without those listed only for a search under way (#3791).
+export const listedUnread = (
+  list: Readonly<{
+    messages?: ReadonlyArray<Readonly<{ id: string; unread: boolean }>>;
+    searchOnly?: readonly string[];
+  }>,
+) =>
+  list.messages?.filter(
+    ({ id, unread }) => unread && list.searchOnly?.includes(id) !== true,
+  ).length ?? 0;
 
 // Historical Metadata Backfill progress: All Mail messages stored on this device, and Gmail's
 // count when it reported one. A failed read pauses an unfinished backfill until the next
@@ -303,6 +316,8 @@ export type GmailInboxState =
       // Absent when no Gmail mailbox is connected on this device.
       readonly address?: string;
       readonly messages: readonly GmailMessage[];
+      // Inbox messages listed only for a search under way, so ordinary lists leave them out.
+      readonly searchOnly?: readonly string[];
       // Online search results the reader can open, kept in memory only until the Inbox closes.
       readonly found?: readonly GmailMessage[];
       readonly sync: Sync;
@@ -1755,6 +1770,11 @@ export function createInboxStore(
       publish(render());
     },
   });
+  // A view's rows listed only for a search under way.
+  const searchOnly = (label: string) => {
+    const ids = reveals.searchOnly(label);
+    return ids.length === 0 ? {} : { searchOnly: ids };
+  };
   // The requested and saved views with the requested changes applied, most recent first, each
   // message claimed for organizing; none when no view was opened.
   const renderedViews = (
@@ -1779,6 +1799,7 @@ export function createInboxStore(
           entry.label,
         ),
         status: viewStatus(entry),
+        ...searchOnly(entry.label),
         ...(reveals.revealedAll(entry, document?.history)
           ? {}
           : { limited: true as const }),
@@ -1838,6 +1859,7 @@ export function createInboxStore(
     return {
       kind: 'ready',
       messages,
+      ...searchOnly('INBOX'),
       ...(found.size === 0 ? {} : { found: results }),
       ...renderedViews(document, changes),
       ...shownHistory(document),
@@ -2346,6 +2368,15 @@ export function createInboxStore(
 
   const listed = (id: string) =>
     state.kind === 'ready' && listedMessage(state, id) !== undefined;
+  // Every message the Inbox and its opened views list, for checking many IDs at once.
+  const listedIds = () =>
+    new Set(
+      state.kind === 'ready'
+        ? [state.messages, ...(state.views ?? []).map((view) => view.messages)]
+            .flat()
+            .map(({ id }) => id)
+        : [],
+    );
   // The reader also opens online search results, which the cache never keeps.
   const readable = (id: string) =>
     state.kind === 'ready' && (listed(id) || found.has(id));
@@ -4267,7 +4298,8 @@ export function createInboxStore(
     function* (ids: readonly string[]) {
       const scope = opened;
       const reading = owner;
-      const wanted = ids.filter(listed);
+      const before = listedIds();
+      const wanted = ids.filter((id) => before.has(id));
       if (scope === undefined || wanted.length === 0) {
         return new Set<string>();
       }
@@ -4279,9 +4311,10 @@ export function createInboxStore(
         Effect.mapError((error) => malformed(error, 'failed')),
       );
       const markers = new Set(excluded);
+      const after = listedIds();
       return new Set(
         owner === reading
-          ? stored.filter((id) => !markers.has(id) && listed(id))
+          ? stored.filter((id) => !markers.has(id) && after.has(id))
           : [],
       );
     },
@@ -4904,14 +4937,15 @@ export function createInboxStore(
       };
     },
     // Reveals the next stored messages below the cached ones of the Inbox or an opened view;
-    // with an incomplete history, more appear as the backfill stores them.
-    showOlder: (label: string) => {
-      const requested = reveals.request(label, pageSize);
+    // with an incomplete history, more appear as the backfill stores them. `Infinity` reveals all
+    // of them, as search does. Settles once the stored messages asked for are shown.
+    showOlder: async (label: string, count = pageSize) => {
+      const requested = reveals.request(label, count);
       if (requested === undefined) {
         return;
       }
       const reading = owner;
-      void runLogged(
+      await runLogged(
         requested.pipe(
           Effect.catchTag('SyncFailure', (failure) =>
             historyFailure(failure, reading),
@@ -4919,6 +4953,10 @@ export function createInboxStore(
         ),
       );
     },
+    // Starts searching a view's saved history: while it lasts, `showOlder(label, Infinity)` also
+    // shows the saved mail the list leaves out to keep its downloaded mail contiguous. The
+    // returned function ends it.
+    searchHistory: (label: string) => reveals.search(label),
     // Lists a Gmail label, All Mail, Spam or Trash, kept current through mailbox history, or a
     // Microsoft folder, kept current through its own delta round.
     openView: (label: string) => {

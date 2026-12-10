@@ -53,6 +53,7 @@
     "./composer-navigation": "./src/composer-navigation.ts",
     "./recovery-journal": "./src/recovery-journal.ts",
     "./responses": "./src/responses.ts",
+    "./introductions": "./src/introductions.ts",
     "./outbox": "./src/outbox.ts",
     "./outgoing-message": "./src/outgoing-message.ts",
     "./commands": "./src/commands.ts",

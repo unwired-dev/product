@@ -359,6 +359,12 @@ export const useNow = () =>
     minuteTimer === undefined ? currentMinute() : shownMinute,
   );
 
+// React Native macOS 0.83 types `findNodeHandle` as taking a class component, but a `View` ref holds
+// the host instance React created, which `findNodeHandle` resolves to its native tag at runtime.
+const nativeTag = (anchor: View | null) =>
+  // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment -- see above.
+  findNodeHandle(anchor);
+
 // Drops an AppKit menu of `sections` from `anchor`, as a pull-down button's does, and runs the
 // chosen item.
 export async function showMenu(
@@ -366,7 +372,7 @@ export async function showMenu(
   sections: readonly MenuSection[],
   destructiveColor: ColorValue,
 ) {
-  const tag = findNodeHandle(anchor);
+  const tag = nativeTag(anchor);
   if (tag === null) {
     return;
   }
@@ -400,7 +406,7 @@ export function MenuButton({
     };
   });
   const show = async () => {
-    const tag = findNodeHandle(anchor.current);
+    const tag = nativeTag(anchor.current);
     if (tag === null) {
       return;
     }
@@ -491,7 +497,7 @@ function sheet<A>(
   answers: (chosen: unknown) => chosen is A,
 ) {
   const alert = TurboModuleRegistry.getEnforcing<NativeAlert>('UnwiredAlert');
-  const tag = findNodeHandle(anchor);
+  const tag = nativeTag(anchor);
   alertRequests += 1;
   const request = alertRequests;
   let current = tag !== null;

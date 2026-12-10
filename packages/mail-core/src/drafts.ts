@@ -232,6 +232,13 @@ export const recipientAddresses = (headers: readonly string[]) =>
     (one, other) => one.toLowerCase() === other.toLowerCase(),
   );
 
+// The first word of a display name: "Family, Given" gives the first word after the comma.
+export const firstNameOf = (name: string) =>
+  name
+    .slice(name.indexOf(',') + 1)
+    .split(/\s+/u)
+    .find((word) => word !== '');
+
 export const recipientLabel = ({ name, address }: Recipient) =>
   name === undefined ? address : `${name} <${address}>`;
 

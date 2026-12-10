@@ -625,6 +625,10 @@ const NativeArrowKeys = requireNativeComponent<
     readonly onUndo: (event: NativeSyntheticEvent<{ redo: boolean }>) => void;
     readonly palette: boolean;
     readonly onPalette?: (() => void) | undefined;
+    readonly messages: boolean;
+    readonly onMessage: (
+      event: NativeSyntheticEvent<{ next: boolean }>,
+    ) => void;
     readonly inboxKeys: boolean;
     readonly onInboxKey: (
       event: NativeSyntheticEvent<{ key: InboxKey }>,
@@ -644,9 +648,12 @@ export type InboxKey = 'search' | 'allInboxes';
 // `onBack` is given, Command-[. While `down`, Down Arrow from the text field's last line, and
 // while `onUndo` is given, Command-Z and Shift-Command-Z, as `redo`. While `onPalette` is given,
 // Command-K from anywhere inside, which this view takes itself while nothing else takes the keys.
+// While `onMessage` is given, J and K from anywhere in the window with no field focused and nothing
+// presented over it, as `next` for J.
 // While `onInboxKey` is given, Command-F and Command-1 from anywhere in the window with nothing
 // presented over it.
 // While `onSend` is given, Command-Return from anywhere inside.
+// fallow-ignore-next-line complexity -- Each key prop maps to its native flag and event; the Inbox, composer and palette suites press each.
 export function ArrowKeys({
   enabled = false,
   onArrow,
@@ -659,6 +666,7 @@ export function ArrowKeys({
   onDown,
   onUndo,
   onPalette,
+  onMessage,
   onInboxKey,
   onSend,
   contentStyle,
@@ -673,6 +681,7 @@ export function ArrowKeys({
   readonly onDown?: () => void;
   readonly onUndo?: (redo: boolean) => void;
   readonly onPalette?: () => void;
+  readonly onMessage?: ((next: boolean) => void) | undefined;
   readonly onInboxKey?: ((key: InboxKey) => void) | undefined;
   readonly onSend?: () => void;
   readonly contentStyle?: ViewProps['style'];
@@ -698,6 +707,10 @@ export function ArrowKeys({
       undo={onUndo !== undefined}
       palette={onPalette !== undefined}
       onPalette={onPalette}
+      messages={onMessage !== undefined}
+      onMessage={({ nativeEvent }) => {
+        onMessage?.(nativeEvent.next);
+      }}
       inboxKeys={onInboxKey !== undefined}
       onInboxKey={({ nativeEvent }) => {
         onInboxKey?.(nativeEvent.key);
@@ -900,12 +913,12 @@ export function ToolbarButton({
   selected,
   destructive = false,
   accessibilityHint,
-  size = 20,
+  size,
 }: {
   readonly label: string;
   readonly icon: string;
-  // The symbol's point size outside a scaled toolbar.
-  readonly size?: number;
+  // The symbol's point size; by default 20pt, or the symbol box in a scaled toolbar.
+  readonly size?: number | undefined;
   readonly onPress: (event: GestureResponderEvent) => void;
   readonly disabled?: boolean;
   // A control that reveals a panel reports whether the panel is open.
@@ -948,7 +961,7 @@ export function ToolbarButton({
       ]}>
       <SFSymbol
         name={icon}
-        size={scaled ? scaledToolbar.symbol : size}
+        size={size ?? (scaled ? scaledToolbar.symbol : 20)}
         color={destructive ? colors.statusDestructive : colors.textPrimary}
       />
     </Pressable>

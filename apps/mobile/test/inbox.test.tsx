@@ -1252,6 +1252,28 @@ describe('connected Gmail Inbox', () => {
     expect(screen.queryByRole('button', { name: /Not saved/u })).toBeNull();
   });
 
+  it('lists matching mail from the downloaded history below the listed Inbox (#3787)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({ subject: 'Café by the river' });
+    for (const index of Array.from({ length: 220 }, (_, at) => at)) {
+      gmail.deliver({ subject: `Message ${index}` });
+    }
+    await renderConnected(savedOnly(gmail.native));
+    await screen.findByRole('button', { name: /Message 219/u });
+    const field = screen.getByLabelText('Search senders and subjects');
+    await fireEvent(field, 'focus');
+    await fireEvent.changeText(field, 'cafe river');
+    // Older than the 200 listed messages, it is found in the history this device downloaded.
+    await expect(
+      screen.findByRole(
+        'button',
+        { name: /Café by the river/u },
+        { timeout: 3000 },
+      ),
+    ).resolves.toBeVisible();
+  });
+
   it('never shows a delayed online answer for a query the person has since replaced', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
@@ -1691,6 +1713,97 @@ describe('connected Gmail Inbox', () => {
     await expect(
       screen.findByRole('button', { name: /Tickets for Lisbon/u }),
     ).resolves.toBeOnTheScreen();
+  });
+
+  it('opens the next and previous message beside iPad’s reader with a hardware keyboard’s J and K', async () => {
+    expect.hasAssertions();
+    const platform = jest.replaceProperty(
+      jest.requireActual<{ ipad: typeof ipad }>('../src/inbox-styles.ts'),
+      'ipad',
+      true,
+    );
+    // iPad's Settings covers the Inbox, which stays mounted beneath it.
+    const columns = jest.replaceProperty(
+      jest.requireActual<{ settingsColumns: boolean }>('../src/settings.tsx'),
+      'settingsColumns',
+      true,
+    );
+    try {
+      const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+      for (const subject of ['Lunch on Friday', 'Tickets for Lisbon']) {
+        gmail.deliver({ subject });
+      }
+      gmail.deliver({ subject: 'Saturday, by the river?', unread: false });
+      await renderConnected(gmail.native, 'gmail', {
+        windowBar: createWindowBar(),
+      });
+      await screen.findByRole('button', { name: /Lunch on Friday/u });
+      // The native view taking J and K, which the Inbox shows only while they work.
+      const press = async (next: boolean) => {
+        const keys = screen.getByTestId('message-keys');
+        await act(() => {
+          keys.props.onMessage({ nativeEvent: { next } });
+        });
+      };
+      const opened = () =>
+        within(screen.getByTestId('inbox-surface'))
+          .queryAllByRole('button', { selected: true })
+          .map(({ props }) => props.accessibilityLabel);
+
+      // K with nothing open does nothing; J opens the first message, then the one below it.
+      await press(false);
+      expect(opened()).toStrictEqual([]);
+      await press(true);
+      await expect(
+        screen.findByRole('header', { name: 'Saturday, by the river?' }),
+      ).resolves.toBeVisible();
+      await press(true);
+      await expect(
+        screen.findByRole('header', { name: 'Tickets for Lisbon' }),
+      ).resolves.toBeVisible();
+      expect(opened()).toStrictEqual([
+        expect.stringContaining('Tickets for Lisbon'),
+      ]);
+
+      // At the list's end J changes nothing; K opens the message above.
+      await press(true);
+      await press(true);
+      await expect(
+        screen.findByRole('header', { name: 'Lunch on Friday' }),
+      ).resolves.toBeVisible();
+      await press(false);
+      await expect(
+        screen.findByRole('header', { name: 'Tickets for Lisbon' }),
+      ).resolves.toBeVisible();
+
+      // While Settings, the Command Palette or selecting is open, the keys are not offered.
+      await fireEvent.press(screen.getByRole('button', { name: 'Account' }));
+      await expect(
+        screen.findByRole('button', { name: 'Open Inbox' }),
+      ).resolves.toBeVisible();
+      expect(
+        screen.queryByTestId('message-keys', { includeHiddenElements: true }),
+      ).toBeNull();
+      await fireEvent.press(screen.getByRole('button', { name: 'Open Inbox' }));
+      await expect(
+        screen.findByTestId('message-keys'),
+      ).resolves.toBeOnTheScreen();
+      await openPalette(
+        screen.getByRole('header', { name: 'Tickets for Lisbon' }),
+      );
+      expect(screen.queryByTestId('message-keys')).toBeNull();
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Close commands' }),
+      );
+      await expect(
+        screen.findByTestId('message-keys'),
+      ).resolves.toBeOnTheScreen();
+      await fireEvent.press(screen.getByRole('button', { name: 'Select' }));
+      expect(screen.queryByTestId('message-keys')).toBeNull();
+    } finally {
+      columns.restore();
+      platform.restore();
+    }
   });
 
   it('selects messages beside iPad’s reader with Select and archives them from the selection pane with one toast and one Undo', async () => {
@@ -3188,8 +3301,7 @@ describe('connected Gmail Inbox', () => {
     await act(async () => {
       await store.organize(target, gmailAction.star);
     });
-    for (const ignored of [0, 1, 2, 3]) {
-      void ignored;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
       await act(store.load);
     }
     expect(
@@ -3214,8 +3326,7 @@ describe('connected Gmail Inbox', () => {
     await act(async () => {
       await store.organize(starred, gmailAction.unstar);
     });
-    for (const ignored of [0, 1, 2, 3]) {
-      void ignored;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
       await act(store.load);
     }
     await act(async () => {

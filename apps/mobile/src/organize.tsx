@@ -55,6 +55,7 @@ import {
 import { inboxFolder } from '@private-email/mail-core/imap-inbox';
 import {
   listedMessage,
+  listedUnread,
   readerMessage,
 } from '@private-email/mail-core/inbox-store';
 import { gmailViewName } from '@private-email/mail-core/mailboxes';
@@ -206,8 +207,8 @@ const localizedPath = (path: readonly string[], inbox: string) =>
   );
 
 // The Inbox's unread mail this device holds, as the mailbox list counts it; none shows no count.
-const inboxUnread = (messages: ReadonlyArray<Readonly<{ unread: boolean }>>) =>
-  messages.filter(({ unread }) => unread).length || undefined;
+const inboxUnread = (inbox: Parameters<typeof listedUnread>[0]) =>
+  listedUnread(inbox) || undefined;
 
 // The message a reader last marked read on opening, and its mailbox's store, kept above the
 // provider's actions so a remounted toolbar cannot mark it again.
@@ -1312,7 +1313,7 @@ function ImapMessageActions({
                           selectable,
                           count:
                             name === inboxFolder
-                              ? inboxUnread(state.messages)
+                              ? inboxUnread(state)
                               : undefined,
                         };
                       },
@@ -1587,7 +1588,7 @@ function GmailMessageActions({
                       icon: 'tray',
                       current: applied.has(inboxFolder),
                       selectable: false,
-                      count: inboxUnread(state.messages),
+                      count: inboxUnread(state),
                     },
                     ...state.labels.map((label): Destination => {
                       // Graph names may contain slashes; only its listing knows the hierarchy.

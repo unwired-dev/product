@@ -11,7 +11,7 @@ floating **New Message** at its bottom corner), the message list with a floating
 **Filter**, search and **New Message** bar, which rises above the software keyboard while its
 search field is in use (on iPhone, the system toolbar with its integrated search field, #1534), and the reader. Search opens a search mode with **Close Search**
 (on iPhone, the toolbar's system close button) and a scope choice, and Filter narrows the Inbox
-([search and filters](gmail-inbox.md#searching-saved-mail)). On iPad in Portrait, when the columns sit side by side, Mailboxes hides and the list sits beside the reader until **Show Sidebar** brings it back; in Landscape, launch included, Mailboxes shows beside the list (#3515); each rotation returns to the orientation's default. At the accessibility text sizes Mailboxes hides in either orientation, and **Show Sidebar** shows it in the list's place beside the reader; choosing a Mailbox shows its list again (#2193). Back at the usual sizes, Mailboxes show or hide as they did before (#2768). On iPhone the columns collapse into
+([search and filters](gmail-inbox.md#searching-saved-mail)). On iPad in Portrait, when the columns sit side by side, Mailboxes hides and the list sits beside the reader until **Show Sidebar** brings it back; in Landscape, launch included, Mailboxes shows beside the list (#3515); each rotation returns to the orientation's default. At the accessibility text sizes Mailboxes hides in either orientation, and **Show Sidebar** shows it in the list's place beside the reader; choosing a Mailbox shows its list again (#2193). Back at the usual sizes, Mailboxes show or hide as they did before (#2768). While the iPad list sits beside the reader, a hardware keyboard's J and K open the message row below or above the open one, as tapping it does, and scroll it to the list's middle, following the Mac's Next Message and Previous Message rules: Drafts and Outbox rows are skipped, J with no message open opens the first and K does nothing, and nothing changes at either end ([#3742](https://github.com/unwired-dev/product/issues/3742)). The keys are taken only with no field focused, so they still type in search and the composer, and do nothing while selecting, while a Draft docks beside the list, while Mailboxes takes the list's place or while a sheet or popover is open. On iPhone the columns collapse into
 one navigation stack that opens on the Inbox, with Mailboxes one Back away. The Inbox shows the system navigation bar, whose Back returns to Mailboxes and whose centered title view is the Inbox's title and status line; the bar hides while searching. A leading-edge swipe also returns from the Inbox to Mailboxes, from the reader to the Inbox, and in Settings from a destination to the list of destinations, then to the mail beneath. Each pushed Settings page, including Error Reporting over Privacy and the Welcome screen's Privacy page, shows the system navigation bar, whose Back does the same as that swipe. A Thread view cold-opened from its link has no Inbox beneath it, so only its Back returns to the Inbox. It uses synthetic
 messages with [native encrypted read-state persistence](private-inbox-storage.md);
 production builds now offer [Apple](apple-registration.md) and [Google](google-registration.md)
@@ -55,8 +55,8 @@ Select an explicit Mock Mail Session to run the synthetic Inbox journeys.
   accessible names, selection state and keyboard focus.
 - Follow the [Effect conventions](agents/effect.md) with the catalog-pinned version.
   React owns presentation state. Opening an unread message marks it read, as Mark as Read does.
-- TypeScript, the Effect patcher, Oxlint and Oxfmt versions belong to the shared catalog.
-  Install runs `effect-tsgo patch --oxlint` once at the workspace root. Every
+- TypeScript, the Effect patcher, Oxlint, tsrs and Oxfmt versions belong to the shared catalog.
+  Install runs `effect-tsgo patch --oxlint --tsrs` once at the workspace root. Every
   TypeScript config includes the `@effect/language-service` plugin configuration;
   its diagnostics run once through Oxlint. The shared
   [Effect lint policy](agents/effect.md#enforcement) applies to every configuration.
@@ -118,10 +118,10 @@ native peers (gesture handler, Reanimated and Worklets) are explicitly installed
 for reproducible autolinking. `react-dom` is a development peer requirement and
 must not appear in the iOS production bundle.
 
-The selected baseline is Expo SDK 58 (`expo` 58.1.2, React Native 0.88.1,
+The selected baseline is Expo SDK 58 (`expo` 58.1.2, React Native 0.88.2,
 React 19.3.0), the SDK the [Expo Duo guide](https://expo.dev/blog/supporting-iphone-duo) names
 for Duo development, with every native peer at its SDK 58 bundled version. The
-Mac host keeps its separate `catalogs.macos` renderer (react-native-macos 0.83.0)
+Mac host keeps its separate `catalogs.macos` renderer (react-native-macos 0.83.1)
 and shares the `react-native-webview` 14.0.1 patch. SDK 58 generates the UIKit
 scene lifecycle and no longer installs `expo-symbols` for Expo Router, which loads
 it only when present; the app draws SF Symbols through its own design views.
@@ -146,8 +146,10 @@ lookup, which already falls back to the system font at the stored size, weight
 and italic when a family is not installed. Like the Mac renderer since React
 Native macOS 0.83.0, it needs no patch for this.
 
-Keep the Effect patcher, Oxlint and `oxlint-tsgolint` on the compatible catalog
-versions and update them together. TypeScript 7 is intentionally
+Keep the Effect patcher, Oxlint and `tsrs` on the compatible catalog versions and
+update them together: Oxlint runs its type-aware rules on `tsrs-lint`, the Rust port
+of tsgolint that `tsrs` ships, and `@effect/tsgo` lists the tsrs and Oxlint versions
+its patch supports. TypeScript 7 is intentionally
 excluded from `expo install --check` because Expo recommends TypeScript 6 while
 the selected Effect tooling patches TypeScript 7. Jest follows the major
 `jest-expo` builds on (30 for SDK 58), and Testing Library's `test-renderer`
@@ -161,7 +163,7 @@ exceptions for the same packages, then verify a frozen install and
 ### Navigation
 
 The shell uses the navigation React Native Screens 4.31.0 and Expo Router 58.0.35
-provide on Expo 58.1.2 and React Native 0.88.1:
+provide on Expo 58.1.2 and React Native 0.88.2:
 
 - `Split.Host` with Mailboxes, Inbox and reader `Split.Column`s in
   [`app/_layout.tsx`](../apps/mobile/app/_layout.tsx). The split API is experimental
@@ -169,7 +171,9 @@ provide on Expo 58.1.2 and React Native 0.88.1:
   collapses them into one navigation stack, which opens on the reader when a message
   is selected and on the Inbox otherwise.
 - Expo Router routes in the reader column: `message/[id]`, `thread/[id]` and
-  `compose/[draft]` select a message, a Thread and a Draft. The `(reader)` group's
+  `compose/[draft]` select a message, a Thread and a Draft. An IMAP message's Thread
+  lists the messages this device saved for it
+  ([Thread view](catch-up.md#thread-view)). The `(reader)` group's
   layout draws the reader for `message/[id]` and beneath `compose/[draft]`, so a
   composer opening or closing over a message leaves that reader mounted.
 - `ScreenStack` for iPhone Settings

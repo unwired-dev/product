@@ -6048,13 +6048,17 @@ describe('composing Drafts', () => {
         { text: ' today' },
       ]);
       expect(screen.getByRole('button', { name: 'Edit Link' })).toBeEnabled();
+      // #3699: Apply leaves the caret after the link, so once Undo removes it no link touches the
+      // caret, as on the Mac, and Redo brings Edit Link back.
       await press('Undo');
       expect(shownSpans()[1]).toStrictEqual({
         text: 'the lease',
         marks: ['bold'],
       });
+      expect(screen.getByRole('button', { name: 'Edit Link' })).toBeDisabled();
       await press('Redo');
       expect(shownSpans()[1]).toHaveProperty('underlined', true);
+      expect(screen.getByRole('button', { name: 'Edit Link' })).toBeEnabled();
       // Save Draft stores the link with its destination.
       await saveDraft();
       expect(

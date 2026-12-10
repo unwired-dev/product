@@ -4018,9 +4018,8 @@ final class InboxTests: XCTestCase {
     // reader offers no Reply sheet and keeps More, which opens the system menu (#2158).
     if phone {
       row("Conference recording").tap()
-      XCTAssertTrue(
-        text("This message is too large to open on this device.", in: app)
-          .waitForExistence(timeout: 15))
+      let tooLarge = text("This message is too large to open on this device.", in: app)
+      XCTAssertTrue(tooLarge.waitForExistence(timeout: 15))
       XCTAssertFalse(app.buttons["Reply"].exists)
       let more = app.buttons["More"]
       XCTAssertTrue(more.exists)
@@ -4057,7 +4056,8 @@ final class InboxTests: XCTestCase {
       read.tap()
       XCTAssertTrue(read.waitForNonExistence(timeout: 5))
       app.navigationBars.buttons["BackButton"].tap()
-      XCTAssertTrue(more.waitForNonExistence(timeout: 10))
+      // The Inbox has its own More since #3533, so the reader's notice shows that it closed.
+      XCTAssertTrue(tooLarge.waitForNonExistence(timeout: 10))
     }
 
     openEmailAccounts()
@@ -4610,12 +4610,18 @@ final class InboxTests: XCTestCase {
     XCTAssertEqual(destination.value as? String, "https://example.com")
     dismissLinkEditor(app, field: destination, pad: pad)
 
-    // One Undo removes the link and keeps its text; Redo restores it.
+    // One Undo removes the link and keeps its text; Redo restores it. #3699: Apply left the caret
+    // after the link, where Undo keeps it (#3492), so once no link touches it Edit Link is
+    // unavailable, as on the Mac.
     formatControl("Undo", in: app).tap()
-    XCTAssertTrue(formatControl("Add Link", in: app).waitForExistence(timeout: 10))
+    let unlinked = formatControl("Edit Link", in: app)
+    XCTAssertTrue(unlinked.waitForExistence(timeout: 10))
+    waitUntil { !unlinked.isEnabled }
     XCTAssertEqual(body.value as? String, "Keyboard reply")
     formatControl("Redo", in: app).tap()
-    XCTAssertTrue(formatControl("Edit Link", in: app).waitForExistence(timeout: 10))
+    let relinked = formatControl("Edit Link", in: app)
+    XCTAssertTrue(relinked.waitForExistence(timeout: 10))
+    waitUntil { relinked.isEnabled }
     XCTAssertEqual(body.value as? String, "Keyboard reply")
     if pad {
       app.buttons["Collapse"].tap()
@@ -6081,6 +6087,56 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 10))
   }
 
+  // #3742: beside iPad's reader, a hardware keyboard's J and K open the message row below or above
+  // the open one, as tapping it does, while the search field still takes j and k as typing.
+  func testIPadNextPreviousMessage() throws {
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "iPhone's reader covers the list")
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock {
+      XCUIDevice.shared.orientation = .portrait
+      if app.state != .notRunning { app.terminate() }
+    }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    rotate(app, to: .landscapeLeft)
+    let screen = XCUIScreen.main
+    // The message rows the list shows, top to bottom, and the one open in the reader.
+    let list = app.descendants(matching: .any)["Inbox messages"].firstMatch
+    XCTAssertTrue(list.waitForExistence(timeout: 10))
+    let rows = list.buttons.matching(NSPredicate(format: "label CONTAINS %@", ". "))
+    // Opening a row reads its message, which drops the label's leading "Unread. ".
+    func read(_ label: String) -> String { label.replacingOccurrences(of: "Unread. ", with: "") }
+    func opened() -> String? {
+      rows.matching(NSPredicate(format: "selected == true")).allElementsBoundByIndex.first
+        .map { read($0.label) }
+    }
+    let first = read(rows.element(boundBy: 0).label)
+    let second = read(rows.element(boundBy: 1).label)
+    XCTAssertNil(opened())
+    // K with no message open does nothing; J opens the first message, then the one below.
+    press("k", in: app)
+    press("j", in: app)
+    waitUntil { opened() == first }
+    press("j", in: app)
+    waitUntil { opened() == second }
+    attachScreen("iPad Next Message (J)", of: screen, to: self)
+    press("k", in: app)
+    waitUntil { opened() == first }
+    attachScreen("iPad Previous Message (K)", of: screen, to: self)
+    // The search field takes j and k as typing, and the open message stays.
+    let search = app.searchFields["Search senders and subjects"]
+    focus(search) { self.hasFocus(search) }
+    press("jk", in: app)
+    waitUntil { search.value as? String == "jk" }
+    attachScreen("iPad search typing j and k", of: screen, to: self)
+  }
+
   // #3765: on iPad a hardware keyboard's Command-1 shows All Inboxes, as its sidebar row does, also
   // with a text field focused, and Command-F focuses the search field, as Search Mail does.
   func testIPadSearchAndAllInboxesKeys() throws {
@@ -6602,7 +6658,6 @@ final class InboxTests: XCTestCase {
   // #2961: the Draft editor page's composer is the same system sheet, and its downward swipe is
   // Close too: an untouched Draft closes, and typed text asks first while the sheet stays.
   func testDraftEditorSheet() throws {
-    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "The sheet is iPhone's")
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
@@ -6611,6 +6666,20 @@ final class InboxTests: XCTestCase {
     app.launch()
     XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
     signInToDraftEditor(app)
+    // A compact iPad window presents the composer as the same sheet (#3797). The app's own
+    // screenshot crops the screen from its origin, so iPad captures the screen around the window.
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    let capture: any XCUIScreenshotProviding = pad ? XCUIScreen.main : app
+    if pad {
+      // iPadOS opens the app in a resizable window: dragging its bottom-right grabber narrows it.
+      let window = app.windows.firstMatch
+      let grabber = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+        .withOffset(CGVector(dx: -16, dy: -18))
+      let narrower = CGVector(dx: 420 - window.frame.width, dy: 0)
+      grabber.press(forDuration: 0.3, thenDragTo: grabber.withOffset(narrower))
+      waitUntil { window.frame.width < 600 }
+      attachScreen("Draft editor sheet compact window", of: capture, to: self)
+    }
     let row = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
     let composer = app.otherElements["composer-overlay"]
     let body = app.webViews.textViews["Message body"]
@@ -6649,7 +6718,7 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(question.waitForExistence(timeout: 10))
     XCTAssertTrue(question.buttons["Delete Draft"].exists)
     XCTAssertTrue(composer.exists)
-    attachScreen("Draft editor sheet asks before closing", of: app, to: self)
+    attachScreen("Draft editor sheet asks before closing", of: capture, to: self)
     // Cancel keeps the sheet and the page's text.
     question.buttons["Cancel"].tap()
     XCTAssertTrue(question.waitForNonExistence(timeout: 10))
@@ -6665,7 +6734,7 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(typed.waitForExistence(timeout: 20))
     XCTAssertTrue(shown.exists)
     waitUntil({ self.pageReady(app) }, timeout: 30)
-    attachScreen("Draft editor sheet reopened", of: app, to: self)
+    attachScreen("Draft editor sheet reopened", of: capture, to: self)
     // The reopened Draft is unchanged, so the swipe closes it without asking.
     swipeDown()
     XCTAssertTrue(composer.waitForNonExistence(timeout: 10))

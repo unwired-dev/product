@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { ViewProps } from 'react-native';
 
+import { listedUnread } from '@private-email/mail-core/inbox-store';
 import {
   ipadListScale,
   palette,
@@ -101,10 +102,7 @@ const styles = StyleSheet.create({
 export function ReaderBar({ children }: { readonly children?: ReactNode }) {
   const state = useInbox();
   const { t } = useLocalization();
-  const unread =
-    state.kind === 'ready'
-      ? state.messages.filter((message) => message.unread).length
-      : 0;
+  const unread = state.kind === 'ready' ? listedUnread(state) : 0;
   const count = unread > 99 ? '99+' : String(unread);
   return (
     <NavigationChrome

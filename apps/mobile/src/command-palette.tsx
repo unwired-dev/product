@@ -198,6 +198,17 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   anchoredField: { minHeight: 36, borderRadius: 18 },
+  // The query's touch target reaches 44pt tall, 4pt past the field's top and bottom, and back 36pt
+  // over what precedes it (the field's padding, 16pt ⌘ symbol and gap), so it stays 44pt wide where
+  // the field takes the narrow width of a portrait iPad's command input. Its padding takes back
+  // what its margins give away, so the query keeps its place at every text size (#3700).
+  anchoredQuery: {
+    minHeight: 44,
+    paddingVertical: 4,
+    marginVertical: -4,
+    paddingStart: spacing.m + 16 + spacing.s,
+    marginStart: -(spacing.m + 16 + spacing.s),
+  },
   // The frames outline the focused query; esc beside it cancels, as its key does.
   focusRing: { borderWidth: 3 },
   keyCap: {
@@ -625,6 +636,7 @@ function paletteFrame(
       ],
       inputRow: styles.inputRow,
       field: [styles.field, { backgroundColor: colors.fillQuiet }],
+      input: styles.input,
       // Sized by its commands up to the sheet's cap; `flex: 1` would collapse it in the
       // content-sized sheet (#1841).
       panel: styles.sheetPanel,
@@ -657,6 +669,7 @@ function paletteFrame(
       },
     ],
     field: [styles.field, styles.anchoredField],
+    input: [styles.input, styles.anchoredQuery],
     // The commands over the frames' glass, which PanelGlass lays beneath them.
     panel: [styles.popoverPanel, { boxShadow: colors.menuGlassShadow }],
   };
@@ -1022,7 +1035,7 @@ function Palette({
                 returnKeyType="go"
                 // Return with nothing to run keeps the query focused, and with it Escape.
                 submitBehavior="submit"
-                style={[styles.input, { color: colors.textPrimary }]}
+                style={[frame.input, { color: colors.textPrimary }]}
                 value={choosing === undefined ? query : choiceQuery}
               />
               {anchor === undefined ? null : (

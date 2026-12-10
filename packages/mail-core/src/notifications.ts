@@ -29,7 +29,7 @@ import {
 } from './drafts.ts';
 import { gmailAction } from './gmail-actions.ts';
 import { imapRoleFolder } from './imap-actions.ts';
-import { listedMessage } from './inbox-store.ts';
+import { listedMessage, listedUnread } from './inbox-store.ts';
 import {
   noOutboxNotices,
   outboxNotices,
@@ -289,7 +289,8 @@ type BadgeSources = Readonly<{
         profile: string;
         state: Readonly<{
           kind: string;
-          messages?: ReadonlyArray<Readonly<{ unread: boolean }>>;
+          messages?: ReadonlyArray<Readonly<{ id: string; unread: boolean }>>;
+          searchOnly?: readonly string[];
         }>;
       }>
     >;
@@ -327,7 +328,7 @@ const inboxUnread = (
     if (state.kind === 'loading' || state.kind === 'locked') {
       return undefined;
     }
-    unread += state.messages?.filter((message) => message.unread).length ?? 0;
+    unread += listedUnread(state);
   }
   return unread;
 };

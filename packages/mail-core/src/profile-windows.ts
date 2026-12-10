@@ -270,7 +270,7 @@ export type ProfileChoices = Readonly<{
  * The saved window Profile choices by Product Account, undefined until loaded.
  * A store for the host.
  *
- * @param {NativePreferences} native The device's saved preferences.
+ * @param {NativePreferences} native - The device's saved preferences.
  * @returns {object} The choices, their loading and the window's restored
  *   Profile.
  */
@@ -396,7 +396,7 @@ export interface NativeWindowPlaces {
  * Each Mac Inbox window's place, which a relaunch that restores the window
  * shows again. A store for the host.
  *
- * @param {NativeWindowPlaces} storage The device's encrypted window places.
+ * @param {NativeWindowPlaces} storage - The device's encrypted window places.
  * @returns {object} Reading and saving a window's place.
  */
 export const createWindowPlaces = (storage: NativeWindowPlaces) => {
