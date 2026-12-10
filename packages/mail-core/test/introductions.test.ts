@@ -184,7 +184,7 @@ describe('thank and Reply', () => {
     ]);
   });
 
-  it('thanks an introducer without a display name generically, and has no plan once one of them left the Draft', () => {
+  it('thanks an introducer without a display name generically, and applies nothing once one of them left the Draft', () => {
     expect.hasAssertions();
     const draft: Draft = {
       ...replyAll('Re: Intro', {}),
@@ -192,18 +192,12 @@ describe('thank and Reply', () => {
       cc: [lena],
     };
     const introducer = { address: 'ondrej@example.invalid' };
-    expect(
-      thankAndReply(english, draft, { introducer, introduced: lena })?.line,
-    ).toBe('Thanks (moving you to Bcc).');
-    expect(
-      thankAndReply(
-        english,
-        { ...draft, cc: [] },
-        {
-          introducer,
-          introduced: lena,
-        },
-      ),
-    ).toBeUndefined();
+    const plan = thankAndReply(english, draft, {
+      introducer,
+      introduced: lena,
+    });
+    expect(plan?.line).toBe('Thanks (moving you to Bcc).');
+    // Lena was removed while the changes were under review.
+    expect(plan?.apply({ ...draft, cc: [] })).toBeUndefined();
   });
 });

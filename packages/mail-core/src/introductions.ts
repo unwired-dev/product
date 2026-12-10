@@ -42,9 +42,12 @@ const nameOf = ({ name, address }: Recipient) =>
 // introduction's.
 const introductionWords = (subject: string) => {
   const unprefixed = subject.replace(/^(?:\s*re\s*:)+/iu, '');
-  // Positional capture: Hermes leaves `groups` unset on some named-group results.
-  const [, addressee] =
-    /(?<addressee>[^\s,]+)\s*,\s*meet\b/iu.exec(unprefixed) ?? [];
+  // The word before ", meet", found without backtracking so a long subject stays linear.
+  const meet = unprefixed.search(/,\s*meet\b/iu);
+  const addressee =
+    meet < 0
+      ? undefined
+      : unprefixed.slice(0, meet).trimEnd().split(/\s/u).pop();
   if (
     /^\s*fwd?\s*:/iu.test(unprefixed) ||
     (addressee === undefined &&
