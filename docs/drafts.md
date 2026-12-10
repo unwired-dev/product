@@ -728,7 +728,10 @@ Template asks for the name in the system text prompt, and choosing another
 template or New Template with unsaved changes asks Save, Don’t Save or Cancel in
 a system alert. Leaving the destination stores the changes, as the signature
 editor does, and an alert says when that save is refused; the changes then open
-with the template again. Nothing is stored once another Product Account signed in.
+with the template again, until sign-out. Saving keeps the template's own To, Cc
+and Bcc, which Settings does not edit. Signing out discards the kept changes and
+any save still waiting, and the destination left open stores, says and opens
+nothing more; nothing is stored once another Product Account signed in.
 
 The [Tiptap evaluation editor](draft-editor-evaluation.md) is an opt-in test build
 of the body editor for comparison with this composer; it does not change it.
