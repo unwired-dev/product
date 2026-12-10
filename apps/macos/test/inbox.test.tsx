@@ -24,6 +24,7 @@ import {
   AccessibilityInfo,
   DeviceEventEmitter,
   TurboModuleRegistry,
+  View,
 } from 'react-native';
 
 import type { Selection } from '../src/inbox.tsx';
@@ -553,6 +554,73 @@ describe('message list', () => {
     } finally {
       lastPage.release();
       Effect.runSync(Deferred.succeed(segment, undefined));
+      await cleanup();
+      inbox.forget();
+    }
+  });
+
+  it('searches restored mail older than a paused download, and the list leaves it out once the query is cleared (#3791)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const restored = gmail.deliver({ subject: 'Café by the river' });
+    for (const index of Array.from({ length: 400 }, (_, at) => at)) {
+      gmail.deliver({ subject: `Message ${index}` });
+    }
+    gmail.archive(restored);
+    // The backfill pauses after its first 300 messages, above the archived one.
+    gmail.failPage('300', { code: 'unavailable' });
+    const inbox = createInboxStore(gmail.native);
+    try {
+      await inbox.load();
+      await waitFor(() => {
+        expect(inbox.getSnapshot()).toMatchObject({
+          history: { paused: true },
+        });
+      });
+      // Synchronization saves its return to the Inbox, older than the history read so far.
+      gmail.setLabel(restored, 'INBOX', true);
+      gmail.failPage('300', { code: 'unavailable' });
+      await inbox.load();
+      // Two windows on the same Inbox: one searches, the other keeps its list.
+      await render(
+        <InboxProvider mailboxes={singleMailbox(inbox, 'work-mailbox')}>
+          <View testID="searching-window">
+            <Inbox
+              onSelect={() => undefined}
+              selected={undefined}
+            />
+          </View>
+          <View testID="listing-window">
+            <Inbox
+              onSelect={() => undefined}
+              selected={undefined}
+            />
+          </View>
+        </InboxProvider>,
+      );
+      const searching = within(screen.getByTestId('searching-window'));
+      const listing = within(screen.getByTestId('listing-window'));
+      await listing.findByText('Message 399');
+      // The synthetic mail servers ignore accents, so only saved mail can match.
+      const field = searching.getByLabelText('Search senders and subjects');
+      await fireEvent.changeText(field, 'cafe river');
+      await expect(
+        searching.findByText('Café by the river'),
+      ).resolves.toBeVisible();
+      expect(listing.queryByText('Café by the river')).toBeNull();
+      expect(listing.getByText(/unread/u)).toHaveTextContent(/ 300 unread /u);
+
+      await fireEvent.changeText(field, '');
+      // The list keeps its downloaded mail contiguous above the paused download.
+      await waitFor(() => {
+        expect(inbox.getSnapshot()).toMatchObject({
+          messages: expect.not.arrayContaining([
+            expect.objectContaining({ id: restored }),
+          ]),
+        });
+      });
+      expect(inbox.getSnapshot()).toHaveProperty('messages.length', 300);
+    } finally {
       await cleanup();
       inbox.forget();
     }
