@@ -446,6 +446,7 @@ function TemplateEditor({
       if (!mounted.current) {
         return;
       }
+      waitFor.current = undefined;
       // Its stored changes are the version the next save replaces; refused, they stay changes.
       if (saved && version !== null) {
         setBase(version);
@@ -527,6 +528,11 @@ function TemplateEditor({
   const leave = async () => {
     if (pending.current !== undefined) {
       return pending.current;
+    }
+    // Reopened while its changes save, it leaves once they are stored; refused, they stay here.
+    if (waitFor.current !== undefined) {
+      const { saved } = await waitFor.current;
+      return saved;
     }
     if (!edited) {
       return true;

@@ -433,11 +433,59 @@ describe('iPhone Settings › Templates (#3790)', () => {
     });
 
     await waitFor(() => {
-      expect(destination.alert).toHaveBeenCalledTimes(1);
+      expect(
+        destination.alert.mock.calls.map(([title]) => title),
+      ).toStrictEqual(['Template not saved']);
     });
     await expect(stored(destination.store)).resolves.toStrictEqual([
       { name: 'Pilot follow-up', subject: 'Moved', body: 'Best,' },
     ]);
+  });
+
+  it('leaves a template reopened while its changes save for another only once that save stores them', async () => {
+    expect.hasAssertions();
+    const offer = {
+      id: 'offer',
+      name: 'Offer follow-up',
+      subject: 'Your offer',
+      body: paragraph('Thanks,'),
+    };
+    const destination = await templatesDestination();
+    await destination.store.save(defaultProfile, offer);
+    await destination.store.save(defaultProfile, pilot);
+    await destination.show();
+    await screen.findByText('Edit “Offer follow-up”');
+    const save = destination.store.save.bind(destination.store);
+    const held = Promise.withResolvers<undefined>();
+    jest
+      .spyOn(destination.store, 'save')
+      .mockImplementationOnce(async (...args: Parameters<typeof save>) => {
+        await held.promise;
+        return save(...args);
+      });
+
+    await fireEvent.changeText(subject(), 'Revised offer');
+    await destination.leave();
+    await destination.other.save(defaultProfile, {
+      ...offer,
+      subject: 'Withdrawn',
+    });
+    await destination.show();
+    await screen.findByText('Edit “Offer follow-up”');
+    await press('Pilot follow-up');
+    await act(async () => {
+      held.resolve(undefined);
+      await Promise.resolve();
+    });
+
+    // The refused save reports itself; nothing asks to save the changes again.
+    await waitFor(() => {
+      expect(shownAlert(destination.alert).title).toBe('Template not saved');
+    });
+    expect(destination.alert.mock.calls.map(([title]) => title)).toStrictEqual([
+      'Template not saved',
+    ]);
+    expect(screen.getByText('Edit “Offer follow-up”')).toBeOnTheScreen();
   });
 
   it('keeps each Profile apart and names a new empty template in the Profile', async () => {
