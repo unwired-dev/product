@@ -1604,6 +1604,13 @@ once the palette is cancelled, returns to the Inbox; from the reader again Comma
 with the toolbar's search field focused. The captures "iPhone All Inboxes (Command-1)" and
 "iPhone Search (Command-F)" are named with the appearance.
 
+`testNewMessageKey` runs on iPhone and iPad on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testNewMessageKey` ([#3827](https://github.com/unwired-dev/product/issues/3827)).
+It connects the synthetic Gmail mailbox; once **New Message** is enabled, Command-N opens a
+composer, which the journey closes and deletes; it opens a message and Command-N opens a composer
+from the reader too. The captures "New Message (Command-N)" and "New Message from a reader
+(Command-N)", prefixed with the device kind, are named with the appearance.
+
 `testMailLink` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testMailLink` ([#3493](https://github.com/unwired-dev/product/issues/3493)).
 It connects the synthetic Gmail mailbox, then opens a `mailto:` link with `XCUIApplication.open`

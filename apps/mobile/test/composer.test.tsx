@@ -937,6 +937,52 @@ describe('composing Drafts', () => {
     expect(draftsOf(drafts.getSnapshot())[0]?.connection).toBe(alex);
   });
 
+  it('starts a Draft with a hardware keyboard’s Command-N only while New Message can', async () => {
+    expect.hasAssertions();
+    const initial = connected(['alex@example.invalid']);
+    const registration = account(initial);
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await render(
+      <App
+        drafts={drafts}
+        registration={registration}
+      />,
+    );
+    await press('Inbox. In alex@example.invalid');
+    const commandN = async () => {
+      await act(async () => {
+        await screen
+          .getByTestId('inbox-keys', { includeHiddenElements: true })
+          .props.onInboxKey({ nativeEvent: { key: 'newMessage' } });
+      });
+    };
+    const lapse = async (state: 'authorization' | 'connected') => {
+      await act(() => {
+        registration.change({
+          ...initial,
+          mailboxes: JSON.stringify([
+            { id: alex, address: 'alex@example.invalid', state },
+          ]),
+        });
+      });
+    };
+    // No mailbox can send, so New Message is unavailable and the key does nothing.
+    await lapse('authorization');
+    expect(screen.getByRole('button', { name: 'New Message' })).toBeDisabled();
+    await commandN();
+    expect(draftsOf(drafts.getSnapshot())).toHaveLength(0);
+    await lapse('connected');
+    await commandN();
+    await expect(
+      screen.findByRole('button', { name: 'Send from alex@example.invalid' }),
+    ).resolves.toBeSelected();
+    expect(draftsOf(drafts.getSnapshot())).toHaveLength(1);
+    // The compact window's New Message sheet takes no Command-N of the Inbox's.
+    await commandN();
+    expect(draftsOf(drafts.getSnapshot())).toHaveLength(1);
+  });
+
   it.each(['inbox'] as const)(
     'creates a Draft from %s only in the window’s Profile',
     async (origin) => {
