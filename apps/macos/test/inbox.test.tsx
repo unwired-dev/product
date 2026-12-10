@@ -558,6 +558,60 @@ describe('message list', () => {
     }
   });
 
+  it('searches restored mail older than a paused download, and the list leaves it out once the query is cleared (#3791)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const restored = gmail.deliver({ subject: 'Café by the river' });
+    for (const index of Array.from({ length: 400 }, (_, at) => at)) {
+      gmail.deliver({ subject: `Message ${index}` });
+    }
+    gmail.archive(restored);
+    // The backfill pauses after its first 300 messages, above the archived one.
+    gmail.failPage('300', { code: 'unavailable' });
+    const inbox = createInboxStore(gmail.native);
+    const listed = () => {
+      const state = inbox.getSnapshot();
+      return state.kind === 'ready' ? state.messages.map(({ id }) => id) : [];
+    };
+    try {
+      await inbox.load();
+      await waitFor(() => {
+        expect(inbox.getSnapshot()).toMatchObject({
+          history: { paused: true },
+        });
+      });
+      // Synchronization saves its return to the Inbox, older than the history read so far.
+      gmail.setLabel(restored, 'INBOX', true);
+      gmail.failPage('300', { code: 'unavailable' });
+      await inbox.load();
+      await render(
+        <InboxProvider mailboxes={singleMailbox(inbox, 'work-mailbox')}>
+          <Inbox
+            onSelect={() => undefined}
+            selected={undefined}
+          />
+        </InboxProvider>,
+      );
+      await screen.findByText('Message 399');
+      // The synthetic mail servers ignore accents, so only saved mail can match.
+      const field = screen.getByLabelText('Search senders and subjects');
+      await fireEvent.changeText(field, 'cafe river');
+      await expect(
+        screen.findByText('Café by the river'),
+      ).resolves.toBeVisible();
+
+      await fireEvent.changeText(field, '');
+      // The list keeps its downloaded mail contiguous above the paused download.
+      await waitFor(() => {
+        expect(listed()).not.toContain(restored);
+      });
+      expect(listed()).toHaveLength(300);
+    } finally {
+      await cleanup();
+      inbox.forget();
+    }
+  });
+
   it('keeps listing a match arrivals push out of the saved Inbox into the downloaded history (#3787)', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();

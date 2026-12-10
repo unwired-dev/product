@@ -77,6 +77,35 @@ export function useSearchedHistory(
   views: readonly HistoryView[],
   bodiesSearched: boolean,
 ) {
+  // While a query is typed, each view also shows the saved mail its list leaves out to keep its
+  // downloaded mail contiguous, until the query is cleared.
+  const searching =
+    query === ''
+      ? undefined
+      : views
+          .map(({ mailbox, label }) =>
+            [mailbox?.id, label, gmailMailbox(mailbox) !== undefined].join(
+              '\t',
+            ),
+          )
+          .join('\n');
+  const search = useEffectEvent(() =>
+    views.flatMap(
+      ({ mailbox, label }) =>
+        gmailMailbox(mailbox)?.inbox.searchHistory(label) ?? [],
+    ),
+  );
+  useEffect(() => {
+    if (searching === undefined) {
+      return undefined;
+    }
+    const ends = search();
+    return () => {
+      for (const end of ends) {
+        end();
+      }
+    };
+  }, [searching]);
   // Asks again as a searched view first lists or its mailbox stores more history, since only
   // listed views reveal and only what is stored by then.
   const key =

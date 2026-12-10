@@ -4931,6 +4931,10 @@ export function createInboxStore(
         ),
       );
     },
+    // Starts searching a view's saved history: while it lasts, `showOlder(label, Infinity)` also
+    // shows the saved mail the list leaves out to keep its downloaded mail contiguous. The
+    // returned function ends it.
+    searchHistory: (label: string) => reveals.search(label),
     // Lists a Gmail label, All Mail, Spam or Trash, kept current through mailbox history, or a
     // Microsoft folder, kept current through its own delta round.
     openView: (label: string) => {

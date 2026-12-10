@@ -172,8 +172,12 @@ leaves the device or reaches Convex. It covers every message of the searched vie
 that this device holds: the newest 200 each view saves and all of its
 [downloaded history](#historical-metadata-backfill), which typing a query reveals
 in the list as scrolling to its end would, without asking Gmail
-([#3787](https://github.com/unwired-dev/product/issues/3787)); while the backfill is paused or
-being replaced, mail it saved beyond the history read so far waits until it completes
+([#3787](https://github.com/unwired-dev/product/issues/3787)). While the backfill is paused or
+being replaced, search also covers the mail this device saved that the list cannot show yet:
+mail synchronization returned to the view that is older than the history read so far, and the
+pages a pass after an expired history ID has saved. Only the search results show them; once the
+query is cleared the list again ends where its downloaded mail stops, so its
+**Downloading older mail…** month stays true
 ([#3791](https://github.com/unwired-dev/product/issues/3791)). Other mail is reached by
 [searching Gmail online](#searching-gmail-online), which follows once typing pauses.
 

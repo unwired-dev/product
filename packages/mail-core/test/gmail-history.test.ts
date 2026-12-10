@@ -918,6 +918,68 @@ describe('gmail history backfill', () => {
     ]);
   });
 
+  it('searches restored mail older than a paused backfill has read, leaving the list contiguous', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 600, 0);
+    const oldest = at(everything, -1);
+    gmail.archive(oldest);
+    gmail.failPage('300', { code: 'unavailable' });
+    const inbox = createInbox(gmail.native);
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(ready(inbox.getSnapshot()).history?.paused).toBe(true);
+    });
+    gmail.setLabel(oldest, 'INBOX', true);
+    gmail.failPage('300', { code: 'unavailable' });
+    await inbox.load();
+
+    const end = inbox.searchHistory('INBOX');
+    await inbox.showOlder('INBOX', Infinity);
+    expect(ids(shown(inbox, 'INBOX'))).toStrictEqual([
+      ...everything.slice(0, 300),
+      oldest,
+    ]);
+
+    end();
+    expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(everything.slice(0, 300));
+  });
+
+  it('searches the segments a pass after an expired history ID saved before it completes', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 500, 300);
+    const history = holdingHistory(gmail, '300');
+    const inbox = createInbox(history.native);
+    try {
+      await inbox.load();
+      await backfilled(inbox);
+      // Restored while Gmail's history ID has expired, so only the new pass lists it in the Inbox.
+      const restored = at(everything, 250);
+      gmail.expireHistory();
+      gmail.setLabel(restored, 'INBOX', true);
+      history.hold();
+      await inbox.load();
+      await history.reached;
+      await inbox.showOlder('INBOX', Infinity);
+      expect(ids(shown(inbox, 'INBOX'))).not.toContain(restored);
+
+      const end = inbox.searchHistory('INBOX');
+      await inbox.showOlder('INBOX', Infinity);
+      expect(ids(shown(inbox, 'INBOX'))).toStrictEqual([
+        ...everything.slice(0, 200),
+        restored,
+      ]);
+
+      end();
+      expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(
+        everything.slice(0, 200),
+      );
+    } finally {
+      history.release();
+    }
+  });
+
   it('fulfils a pending scroll as backfill commits new pages', async () => {
     expect.hasAssertions();
     const gmail = createGmail();
