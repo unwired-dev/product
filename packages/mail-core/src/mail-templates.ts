@@ -16,7 +16,7 @@ import {
   PushedSchema,
   reportPreference,
 } from './draft-sync.ts';
-import { ownerOf } from './drafts.ts';
+import { firstNameOf, ownerOf } from './drafts.ts';
 import { sendableAddress } from './outgoing-message.ts';
 import {
   imageCharacter,
@@ -107,13 +107,7 @@ const templateValues = (
 ): TemplateValues => {
   const name = draft.to[0]?.name;
   return new Map([
-    [
-      'First Name',
-      name
-        ?.slice(name.indexOf(',') + 1)
-        .split(/\s+/u)
-        .find((word) => word !== ''),
-    ],
+    ['First Name', name === undefined ? undefined : firstNameOf(name)],
     ['Full Name', name],
     ['Profile Email', draft.from],
     [
