@@ -311,6 +311,8 @@ export function DraftListRow({
   const secondaryColor = selected ? colors.accentOnFill : colors.textSecondary;
   const { subject, recipients, from } = draftSummary(t, draft);
   const time = useMessageTime(new Date(draft.updatedAt).toISOString(), now);
+  // An empty body has no excerpt line, as in the Inbox's Draft rows.
+  const preview = previewOf(textOf(draft.body));
   return (
     <Pressable
       accessibilityLabel={draftRowLabel(t, draft)}
@@ -346,11 +348,13 @@ export function DraftListRow({
         style={[styles.subject, { color: primaryColor }]}>
         {subject}
       </Text>
-      <Text
-        numberOfLines={1}
-        style={[styles.preview, { color: secondaryColor }]}>
-        {previewOf(textOf(draft.body))}
-      </Text>
+      {preview === '' ? null : (
+        <Text
+          numberOfLines={1}
+          style={[styles.preview, { color: secondaryColor }]}>
+          {preview}
+        </Text>
+      )}
       <Text
         numberOfLines={1}
         style={[styles.mailbox, { color: secondaryColor }]}>
