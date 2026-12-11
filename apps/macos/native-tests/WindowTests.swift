@@ -2513,9 +2513,11 @@ final class WindowTests: XCTestCase {
     let folder = FileManager.default.temporaryDirectory
       .appendingPathComponent(UUID().uuidString, isDirectory: true)
     let file = folder.appendingPathComponent("drop-note.txt")
+    let outside = folder.appendingPathComponent("subject-note.txt")
     XCTAssertNoThrow(
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true))
     XCTAssertNoThrow(try Data("Dropped on the page".utf8).write(to: file))
+    XCTAssertNoThrow(try Data("Dropped on Subject".utf8).write(to: outside))
     addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
     NSWorkspace.shared.activateFileViewerSelecting([file])
     let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
@@ -2523,10 +2525,13 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(shown.waitForExistence(timeout: 15))
     addTeardownBlock { if shown.exists { shown.typeKey("w", modifierFlags: .command) } }
     // The file's row, not the preview's title below it.
-    let names = shown.descendants(matching: .any)
-      .matching(NSPredicate(format: "label == %@ OR value == %@", "drop-note.txt", "drop-note.txt"))
-    XCTAssertTrue(names.firstMatch.waitForExistence(timeout: 10))
-    let item = try XCTUnwrap(names.allElementsBoundByIndex.min { $0.frame.minY < $1.frame.minY })
+    let rowOf = { (name: String) -> XCUIElement? in
+      let names = shown.descendants(matching: .any)
+        .matching(NSPredicate(format: "label == %@ OR value == %@", name, name))
+      XCTAssertTrue(names.firstMatch.waitForExistence(timeout: 10))
+      return names.allElementsBoundByIndex.min { $0.frame.minY < $1.frame.minY }
+    }
+    let item = try XCTUnwrap(rowOf("drop-note.txt"))
     // Finder's window moves down until the row sits above the Dock, clear of the page's drop
     // point.
     let screen = try XCTUnwrap(NSScreen.main).frame
@@ -2559,6 +2564,34 @@ final class WindowTests: XCTestCase {
     dropped.name = "Draft editor page with a dropped file"
     dropped.lifetime = .keepAlways
     add(dropped)
+
+    // A file dropped outside the page, on Subject, is attached too, as in the current composer,
+    // and the file dropped on the page stays attached once.
+    let subject = window.textFields["Subject"]
+    let onSubject = CGPoint(x: subject.frame.midX, y: subject.frame.midY)
+    XCTAssertFalse(shown.frame.contains(onSubject))
+    let other = try XCTUnwrap(rowOf("subject-note.txt"))
+    let from = other.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    from.click(
+      forDuration: 0.5,
+      thenDragTo: from.withOffset(
+        CGVector(dx: onSubject.x - other.frame.midX, dy: onSubject.y - other.frame.midY)),
+      withVelocity: .slow, thenHoldForDuration: 1)
+    let outsideRow = window.descendants(matching: .any)
+      .matching(NSPredicate(format: "label BEGINSWITH %@", "subject-note.txt, ")).firstMatch
+    XCTAssertTrue(outsideRow.waitForExistence(timeout: 30))
+    waitUntil { !outsideRow.label.contains("…") }
+    XCTAssertFalse(outsideRow.label.contains("Not added"), outsideRow.label)
+    let attachedOutside = outsideRow.label
+    XCTAssertEqual(
+      window.descendants(matching: .any)
+        .matching(NSPredicate(format: "label BEGINSWITH %@", "drop-note.txt, ")).count, 1)
+    XCTAssertEqual(subject.value as? String ?? "", "")
+    XCTAssertEqual(body.value as? String, text)
+    let droppedOnSubject = XCTAttachment(screenshot: window.screenshot())
+    droppedOnSubject.name = "Draft editor page with a file dropped on Subject"
+    droppedOnSubject.lifetime = .keepAlways
+    add(droppedOnSubject)
     shown.typeKey("w", modifierFlags: .command)
 
     saveOnClose(window)
@@ -2579,6 +2612,10 @@ final class WindowTests: XCTestCase {
     // adds why, so look again once that check has had time to finish.
     Thread.sleep(forTimeInterval: 5)
     XCTAssertEqual(kept.label, attached)
+    let keptOutside = relaunched.descendants(matching: .any)
+      .matching(NSPredicate(format: "label BEGINSWITH %@", "subject-note.txt, ")).firstMatch
+    XCTAssertTrue(keptOutside.exists)
+    XCTAssertEqual(keptOutside.label, attachedOutside)
     let reopened = XCTAttachment(screenshot: relaunched.screenshot())
     reopened.name = "Reopened Draft with the dropped file"
     reopened.lifetime = .keepAlways

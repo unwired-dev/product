@@ -1661,7 +1661,7 @@ const typeOf = (uri: string) => {
 
 // Files and images that the pasteboard or a drag carries: a dropped or pasted file arrives as a
 // path, a pasted image as `data:` bytes.
-const transferred = (
+export const transferred = (
   pasted: string,
   transfer:
     | Readonly<{
