@@ -6832,6 +6832,8 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(
       app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
     let ipad = UIDevice.current.userInterfaceIdiom == .pad
+    // The app's own screenshot draws landscape iPad turned and cropped.
+    let screen: any XCUIScreenshotProviding = ipad ? XCUIScreen.main : app
     // The iPad frames draw the sidebar in Landscape.
     if ipad { rotate(app, to: .landscapeLeft) }
     revealSwitcher(app, app.buttons["All Inboxes"])
@@ -6844,7 +6846,7 @@ final class InboxTests: XCTestCase {
     }
     XCTAssertTrue(app.buttons["Flights"].isHittable)
     XCTAssertTrue(app.buttons["From Mum"].isHittable)
-    attachScreen("Saved Searches in Mailboxes", of: app, to: self)
+    attachScreen("Saved Searches in Mailboxes", of: screen, to: self)
 
     contracts.tap()
     func heading(_ name: String) -> XCUIElement {
@@ -6862,7 +6864,7 @@ final class InboxTests: XCTestCase {
     }
     XCTAssertEqual(app.keyboards.count, 0)
     if ipad { waitUntil { contracts.isSelected } }
-    attachScreen("Saved Search results", of: app, to: self)
+    attachScreen("Saved Search results", of: screen, to: self)
 
     // iPhone's open search hides Back; closing it makes the search ordinary.
     if !ipad {
@@ -6874,7 +6876,7 @@ final class InboxTests: XCTestCase {
     let rename = app.buttons["Rename…"]
     XCTAssertTrue(rename.waitForExistence(timeout: 10))
     XCTAssertTrue(app.buttons["Delete Search"].exists)
-    attachScreen("Saved Search context menu", of: app, to: self)
+    attachScreen("Saved Search context menu", of: screen, to: self)
     rename.tap()
     let prompt = app.alerts["Rename Search"]
     XCTAssertTrue(prompt.waitForExistence(timeout: 10))
