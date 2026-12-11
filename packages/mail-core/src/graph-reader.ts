@@ -576,22 +576,21 @@ export function createGraphReader(
         newestFirst,
       ).slice(0, cacheLimit);
     }
-    // The folder's history records the removals this round saw, so its search never lists one
-    // again before the history's own round reads it.
-    const left = changed.filter(([, message]) => message === undefined);
+    // The folder's history records each message this round read, which Graph says is or is not a
+    // draft, so search shows the folder as it is before the history's own round reads the change.
     const history = document.graphHistory;
     const next = {
       ...document,
       messages,
       checkpoint: current,
-      ...(history === undefined || left.length === 0
+      ...(history === undefined || changed.length === 0
         ? {}
         : {
             graphHistory: {
               ...history,
               folders: history.folders.map((entry) =>
                 entry.folder === view
-                  ? { ...entry, history: recorded(entry.history, left) }
+                  ? { ...entry, history: recorded(entry.history, changed) }
                   : entry,
               ),
             },
