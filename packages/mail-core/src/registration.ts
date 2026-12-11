@@ -807,7 +807,13 @@ export function createRegistration(
       await execute(
         request(native.authorizeMailboxSettings(connection, access)).pipe(
           Effect.map((snapshot) => {
-            authorized = usable(snapshot, connection);
+            // Only the connection's own reachable mailbox can read or save its settings.
+            authorized =
+              snapshot.kind === 'connected' &&
+              mailboxesOf(snapshot).some(
+                (mailbox) =>
+                  mailbox.id === connection && mailbox.state === 'connected',
+              );
             return snapshot;
           }),
         ),

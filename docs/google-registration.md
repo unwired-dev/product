@@ -220,8 +220,8 @@ Google requirements below were checked on 2026-10-25.
 | Gmail settings consent | Gmail mailbox consent plus `https://www.googleapis.com/auth/gmail.settings.basic` (`RegistrationStore.gmailSettingsScope`), only when the person edits [Out of Office](gmail-inbox.md#out-of-office) | Restricted            |
 
 Google's consent screen lists these as `openid`, `.../auth/userinfo.email`,
-`.../auth/userinfo.profile` and `.../auth/gmail.modify`. Configure exactly these
-four scopes. The SDK sends `include_granted_scopes`, so a grant can include scopes
+`.../auth/userinfo.profile` and `.../auth/gmail.modify`, the four scopes the
+production authorization verified. The SDK sends `include_granted_scopes`, so a grant can include scopes
 given to the same client earlier. Mailbox verification also accepts
 `https://mail.google.com/` in such a grant, but the hosts never request it.
 

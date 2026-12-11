@@ -394,8 +394,8 @@ shows it yet.
   authorization again with its account as the hint, asking for `gmail.modify` and
   `gmail.settings.basic`. When Google grants both for the same account, native code renews the
   connection's grant in place, as a refresh does, and the request resolves true; the open
-  Inbox's next save uses it. `'read'` asks Google nothing and resolves as the connection's usable
-  state. A cancelled, declined or failed request, a grant missing either scope, or another
+  Inbox's next save uses it. `'read'` asks Google nothing and resolves true only while the
+  connection's own mailbox is reachable. A cancelled, declined or failed request, a grant missing either scope, or another
   account resolves false and changes nothing: the connection keeps its grant and mail, and no
   Authorization Needed shows.
 - **Read.** The open Inbox's `outOfOffice()` asks Gmail for `settings/vacation`, the only

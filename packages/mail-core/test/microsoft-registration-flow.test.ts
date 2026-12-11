@@ -104,6 +104,11 @@ describe('microsoft registration flow', () => {
     ).resolves.toBe(false);
     await store.authorizeMailboxSettings('synthetic-connection-alex', 'write');
     expect(microsoft.settings).toStrictEqual([]);
+    // Reading a Gmail connection's settings needs its own mailbox reachable, whatever the others.
+    await vault.markMailbox('synthetic-connection-alex', 'cached');
+    await expect(
+      store.authorizeMailboxSettings('synthetic-connection-alex', 'read'),
+    ).resolves.toBe(false);
     // A cancelled or declined consent, a grant without the settings scope, or another account
     // keeps the connection, its grant and mail as they were, and shows no failure.
     microsoft.grantsSettings = false;
