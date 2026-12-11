@@ -1144,8 +1144,10 @@ describe('composing Drafts', () => {
       ).resolves.toBeOnTheScreen();
       expect(
         screen.getByLabelText('Ondřej Beneš, from To to Bcc'),
-      ).toBeTruthy();
-      expect(screen.getByLabelText('Lena Fischer, from Cc to To')).toBeTruthy();
+      ).toBeOnTheScreen();
+      expect(
+        screen.getByLabelText('Lena Fischer, from Cc to To'),
+      ).toBeOnTheScreen();
       expect(screen.getByText(`Adds “${thanks}”`)).toBeOnTheScreen();
       // Nothing changes until Apply Changes.
       expect(recipients()).toStrictEqual([ondrej, lena]);
