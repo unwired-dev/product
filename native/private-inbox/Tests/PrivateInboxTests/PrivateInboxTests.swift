@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import Synchronization
 import Testing
 
 @testable import PrivateInbox
@@ -77,24 +78,28 @@ struct PrivateInboxTests {
       try? keys.remove("encryption-key")
       try? FileManager.default.removeItem(at: directory)
     }
-    let failing = ProtectedDataSwitch()
+    // The path whose next sync fails: the file on the first commit, the folder on the update.
+    let failing = Mutex<URL?>(nil)
+    let file = directory.appendingPathComponent("saved-searches.enc")
     let store = PrivateInboxStore(
       directory: directory, service: service, protectedDataAvailable: { true },
       sync: { url in
-        guard failing.available, url.lastPathComponent == "saved-searches.enc" else { return }
-        failing.available = false
-        throw PrivateInboxError.unavailable
+        let fails = failing.withLock { target in
+          guard target?.path == url.path else { return false }
+          target = nil
+          return true
+        }
+        if fails { throw PrivateInboxError.unavailable }
       })
-    failing.available = true
+    failing.withLock { $0 = file }
     #expect(throws: PrivateInboxError.unavailable) {
       _ = try store.commitSavedSearchDocument(owner: "owner", expectedRevision: 0, document: "a")
     }
-    let file = directory.appendingPathComponent("saved-searches.enc")
     #expect(try store.openSavedSearchDocument(owner: "owner") == (0, nil))
     #expect(!FileManager.default.fileExists(atPath: file.path))
     #expect(
       try store.commitSavedSearchDocument(owner: "owner", expectedRevision: 0, document: "a") == 1)
-    failing.available = true
+    failing.withLock { $0 = directory }
     #expect(throws: PrivateInboxError.unavailable) {
       _ = try store.commitSavedSearchDocument(owner: "owner", expectedRevision: 1, document: "b")
     }
