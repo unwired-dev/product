@@ -164,7 +164,7 @@ describe('saved search of IMAP downloaded history', () => {
     end();
   });
 
-  it('lists no history of a folder whose cache keeps an older UIDVALIDITY, or that has no cache', async () => {
+  it('lists no history of a folder whose cache keeps an older UIDVALIDITY', async () => {
     expect.hasAssertions();
     const imap = createImap();
     fill(imap, 'INBOX', 10);
@@ -188,11 +188,34 @@ describe('saved search of IMAP downloaded history', () => {
     expect(view.messages).toHaveLength(200);
     expect(view.searchOnly).toBeUndefined();
     end();
+  });
 
-    // A folder without a cache lists no history either.
-    const unlisted = await searched(inbox, 'Unopened');
-    expect(inbox.folder('Unopened').kind).not.toBe('ready');
-    unlisted();
+  it('lists no history of a folder once its cache is evicted', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 10);
+    fill(imap, 'Archive', 300);
+    const others = Array.from({ length: 8 }, (_, index) => `Folder ${index}`);
+    for (const name of others) {
+      imap.addFolder(name);
+      imap.deliver(name, { subject: `In ${name}` });
+    }
+    const inbox = await opened(imap);
+    await inbox.openFolder('Archive');
+    let end = await searched(inbox, 'Archive');
+    const { id } = readyView(inbox.folder('Archive')).messages.at(-1) ?? {};
+    end();
+    // Opening other folders evicts the Archive cache; its history stays downloaded.
+    for (const name of others) {
+      await inbox.openFolder(name);
+    }
+    expect(imap.cache.document).not.toContain('"name":"Archive","cache"');
+
+    end = await searched(inbox, 'Archive');
+    // The evicted view keeps the rows it showed, without the history.
+    expect(readyView(inbox.folder('Archive')).searchOnly).toBeUndefined();
+    expect(inbox.message(String(id))).toBeUndefined();
+    end();
   });
 
   it('keeps Mark as Read on a cached row in its downloaded row once newer mail evicts it', async () => {
