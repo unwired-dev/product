@@ -1645,6 +1645,35 @@ export function Inbox({
     { beside: beside.beside, visible, selecting: selection.selecting },
     moveSelection,
   );
+  // Once it renders, the message Shift-Down or Shift-Up selected scrolls to the list's middle, as
+  // J and K scroll (#3877).
+  const onExtended = useEffectEvent(() => {
+    const item = selection.extended?.item;
+    const section = sections.find(({ data }) =>
+      data.some((row) => row === item),
+    );
+    if (item === undefined || section === undefined) {
+      return undefined;
+    }
+    const pending = { section: section.key, row: rowKey(item), tries: 0 };
+    revealing.current = pending;
+    scrollToRow(pending);
+    return pending;
+  });
+  const extended = selection.extended?.at;
+  useEffect(() => {
+    if (extended === undefined) {
+      return undefined;
+    }
+    const pending = onExtended();
+    // Ending selecting, or a tap that changes the selection, stops that scroll still trying again,
+    // but not a J or K scroll that came after it.
+    return () => {
+      if (revealing.current === pending) {
+        revealing.current = undefined;
+      }
+    };
+  }, [extended]);
   const empty = (
     <EmptyInbox
       unconnected={unconnected}

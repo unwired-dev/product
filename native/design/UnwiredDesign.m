@@ -2012,9 +2012,10 @@ RCT_EXPORT_METHOD(refresh)
 // while `inboxKeys`, from anywhere in its window with nothing presented over it, also while a pushed
 // reader takes this view out of the window: they open search, show All Inboxes and start a New
 // Message.
-// Command-A and Escape (or Command-period) while `selectionKeys`, from anywhere in its window with
-// nothing presented over it, Command-A not ahead of a focused field: they select every message and
-// end selecting. The window takes them only then, leaving Escape to popovers and sheets otherwise.
+// Command-A, Escape (or Command-period), Shift-Down and Shift-Up while `selectionKeys`, from
+// anywhere in its window with nothing presented over it, Command-A and the Shift arrows not ahead of
+// a focused field: they select every message, end selecting and extend the selection down or up.
+// The window takes them only then, leaving Escape to popovers and sheets otherwise.
 // Command-Return while `send`, from anywhere inside: it sends the composer's Draft.
 @interface UnwiredArrowKeysView : UIView
 @property (nonatomic) BOOL enabled;
@@ -2092,7 +2093,7 @@ static NSHashTable<UnwiredArrowKeysView *> *UnwiredSelectionViews;
 // Command-K to a `palette` view in its window, without taking the keys from a popover's Escape, and
 // J and K to a `messages` view, R, Shift-R and F to a `responses` view, E, Delete and Shift-L to
 // an `organize` view, V to a `move` view, Command-F, Command-1 and Command-N to an `inboxKeys`
-// view, and Command-A and Escape to a `selectionKeys` view.
+// view, and Command-A, Escape, Shift-Down and Shift-Up to a `selectionKeys` view.
 static void UnwiredAddRootKey(UIWindow *window, NSString *input, UIKeyModifierFlags flags, SEL action)
 {
   UIViewController *root = window.rootViewController;
@@ -2191,6 +2192,8 @@ static void UnwiredRemoveRootKeys(UIWindow *window, SEL action)
     _selectionWindow = self.window;
     UnwiredAddRootKey(self.window, @"a", UIKeyModifierCommand, @selector(unwiredSelectionKey:));
     UnwiredAddRootKey(self.window, UIKeyInputEscape, 0, @selector(unwiredSelectionKey:));
+    UnwiredAddRootKey(self.window, UIKeyInputDownArrow, UIKeyModifierShift, @selector(unwiredSelectionKey:));
+    UnwiredAddRootKey(self.window, UIKeyInputUpArrow, UIKeyModifierShift, @selector(unwiredSelectionKey:));
   } else {
     [UnwiredSelectionViews removeObject:self];
     _selectionWindow = nil;
@@ -2500,7 +2503,8 @@ static void UnwiredRemoveRootKeys(UIWindow *window, SEL action)
   if (self.presentedViewController) return;
   for (UnwiredArrowKeysView *view in UnwiredSelectionViews) {
     if (view.selectionKeys && view.window == window) {
-      if (view.onSelectionKey) view.onSelectionKey(@{@"key": [command.input isEqualToString:@"a"] ? @"selectAll" : @"done"});
+      NSDictionary<NSString *, NSString *> *keys = @{@"a": @"selectAll", UIKeyInputDownArrow: @"extendDown", UIKeyInputUpArrow: @"extendUp"};
+      if (view.onSelectionKey) view.onSelectionKey(@{@"key": keys[command.input] ?: @"done"});
       return;
     }
   }

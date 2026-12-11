@@ -759,7 +759,12 @@ every listed message, as **Select All** does, but never deselects them, and Esca
 Command-period ends selecting, as **Done** does, following the Mac's Select All and Clear
 Selection. The window takes both keys only then, and not while the Command Palette, Settings or a
 sheet covers the Inbox, so a focused field keeps its own Command-A and a popover, sheet or the
-palette its own Escape.
+palette its own Escape. Under the same conditions Shift-Down and Shift-Up
+([#3877](https://github.com/unwired-dev/product/issues/3877)) select the message row below or above
+the one last tapped or extended to, or the first or last message row before any is, and scroll it
+to the list's middle, following the Mac's Extend Selection: Drafts and Outbox rows are skipped, a
+row already selected stays selected, and nothing changes at either end. They carry no Command, so
+a focused field keeps them for its own text selection.
 
 Opening an unread message reads it ([#2080](https://github.com/unwired-dev/product/issues/2080))
 as its Mail Profile's **Mark as Read** setting says
