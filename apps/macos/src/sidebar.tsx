@@ -215,6 +215,7 @@ function ProfileSwitcher({
 const glyphSizes: Partial<Record<string, number>> = { 'tray.2': 11.7, doc: 15 };
 
 // A sidebar item: tinted symbol, label and unread count; selection shows as fill and weight.
+// fallow-ignore-start code-duplication -- iPhone's sidebar item takes the same props: the apps share no UI package.
 function Item({
   icon,
   label,
@@ -236,6 +237,7 @@ function Item({
   readonly selected?: boolean;
   readonly onPress: () => void;
 }) {
+  // fallow-ignore-end code-duplication
   const colors = usePalette();
   const { t } = useLocalization();
   const [focused, setFocused] = useState(false);
