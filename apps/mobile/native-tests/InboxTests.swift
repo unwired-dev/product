@@ -6906,10 +6906,10 @@ final class InboxTests: XCTestCase {
   // opens the Drafts screen, which lists them and opens one in the composer sheet. A relaunch keeps
   // the Drafts screen. Captures Mailboxes and the Drafts screen for the design judge.
   func testDraftsScreen() throws {
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "The Drafts screen is iPhone's")
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
-    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "The Drafts screen is iPhone's")
     let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
     addTeardownBlock { if app.state != .notRunning { app.terminate() } }
     app.launch()

@@ -242,9 +242,16 @@ export const firstNameOf = (name: string) =>
 export const recipientLabel = ({ name, address }: Recipient) =>
   name === undefined ? address : `${name} <${address}>`;
 
-// The recipients of a Draft by role, as its list row shows and announces them: a Bcc-only Draft
-// never reads as addressed To someone. With `bareTo`, a Draft addressed To alone shows its names
+// How a row names one role's recipients. With `bareTo`, a Draft addressed To alone shows its names
 // without the role, as iPhone's Drafts screen does (#3957).
+const groupOf = (t: Translate, draft: Draft, bareTo: boolean) =>
+  bareTo && draft.cc.length === 0 && draft.bcc.length === 0
+    ? (_field: 'to' | 'cc' | 'bcc', names: string) => names
+    : (field: 'to' | 'cc' | 'bcc', names: string) =>
+        t(`drafts.recipientGroups.${field}`, { recipients: names });
+
+// The recipients of a Draft by role, as its list row shows and announces them: a Bcc-only Draft
+// never reads as addressed To someone.
 export const recipientSummary = (
   t: Translate,
   draft: Draft,
@@ -253,7 +260,7 @@ export const recipientSummary = (
     bareTo = false,
   }: Readonly<{ limit?: number; bareTo?: boolean }> = {},
 ) => {
-  const bare = bareTo && draft.cc.length === 0 && draft.bcc.length === 0;
+  const groupNamed = groupOf(t, draft, bareTo);
   let summary = '';
   for (const field of ['to', 'cc', 'bcc'] as const) {
     const recipients = draft[field];
@@ -261,9 +268,7 @@ export const recipientSummary = (
     let combined = summary;
     for (const [index, { name, address }] of recipients.entries()) {
       names += `${index === 0 ? '' : ', '}${(name ?? address).slice(0, limit + 1)}`;
-      const group = bare
-        ? names
-        : t(`drafts.recipientGroups.${field}`, { recipients: names });
+      const group = groupNamed(field, names);
       combined = summary === '' ? group : `${summary} · ${group}`;
       // A row shows one line: stop reading recipients once it is full.
       if (combined.length > limit) {
