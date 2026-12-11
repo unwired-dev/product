@@ -431,6 +431,22 @@ const countText = (
 
 // A sidebar item: the system button, with its tinted symbol, label and unread count as its label;
 // selection shows as fill, weight and the selected trait.
+// What VoiceOver hears for an Item, its selection and the identifier journeys find it by.
+function itemModifiers(
+  label: string,
+  value: string | undefined,
+  selected: boolean,
+  testID: string | undefined,
+) {
+  return [
+    buttonStyle('plain'),
+    spokenLabel(label),
+    ...(value === undefined ? [] : [spokenValue(value)]),
+    ...(selected ? [accessibilityAddTraits(['isSelected'])] : []),
+    ...(testID === undefined ? [] : [accessibilityIdentifier(testID)]),
+  ];
+}
+
 function Item({
   icon,
   label,
@@ -467,13 +483,7 @@ function Item({
       matchContents={{ vertical: true }}>
       <SwiftUIButton
         onPress={onPress}
-        modifiers={[
-          buttonStyle('plain'),
-          spokenLabel(accessibilityLabel),
-          ...(value === undefined ? [] : [spokenValue(value)]),
-          ...(selected ? [accessibilityAddTraits(['isSelected'])] : []),
-          ...(testID === undefined ? [] : [accessibilityIdentifier(testID)]),
-        ]}>
+        modifiers={itemModifiers(accessibilityLabel, value, selected, testID)}>
         <RNHostView matchContents={{ vertical: true }}>
           <View
             accessibilityElementsHidden
