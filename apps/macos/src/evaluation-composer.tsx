@@ -283,41 +283,48 @@ function usePageIndentMenu(
   });
 }
 
-// A Command Palette handler while its control is available.
 // A Draft's recipients, which Thank and Reply moves and its Undo puts back.
 type Recipients = Pick<Draft, 'to' | 'cc' | 'bcc'>;
 const addressed = ({ to, cc, bcc }: Draft): Recipients => ({ to, cc, bcc });
+const sameEntry = (one: Recipient, other: Recipient) =>
+  one.address.toLowerCase() === other.address.toLowerCase() &&
+  one.name === other.name;
 // The Draft with each recipient whose field differs between `from` and `to` moved to its place in
-// `to`, while the Draft still has it in its `from` field; every other recipient stays as it is.
+// `to`, while the Draft still has that entry, name and all, in its `from` field; every other
+// recipient stays as it is. All of them leave before any arrives, so each keeps its place.
 const moved = (draft: Draft, from: Recipients, to: Recipients): Draft => {
   const before = { ...draft, ...from };
+  const fields = ['to', 'cc', 'bcc'] as const;
+  const moves = fields.flatMap((field) =>
+    to[field].flatMap((recipient, index) => {
+      const was = recipientRole(before, recipient.address);
+      return was === undefined ||
+        was === field ||
+        recipientRole(draft, recipient.address) !== was ||
+        !draft[was].some((each) => sameEntry(each, recipient))
+        ? []
+        : [{ recipient, index, field, was }];
+    }),
+  );
+  if (moves.length === 0) {
+    return draft;
+  }
   const next = {
     ...draft,
     to: [...draft.to],
     cc: [...draft.cc],
     bcc: [...draft.bcc],
   };
-  let changed = false;
-  for (const field of ['to', 'cc', 'bcc'] as const) {
-    for (const [index, recipient] of to[field].entries()) {
-      const was = recipientRole(before, recipient.address);
-      if (
-        was !== undefined &&
-        was !== field &&
-        recipientRole(next, recipient.address) === was
-      ) {
-        next[was] = next[was].filter(
-          (each) =>
-            each.address.toLowerCase() !== recipient.address.toLowerCase(),
-        );
-        next[field].splice(index, 0, recipient);
-        changed = true;
-      }
-    }
+  for (const { recipient, was } of moves) {
+    next[was] = next[was].filter((each) => !sameEntry(each, recipient));
   }
-  return changed ? next : draft;
+  for (const { recipient, index, field } of moves) {
+    next[field].splice(index, 0, recipient);
+  }
+  return next;
 };
 
+// A Command Palette handler while its control is available.
 const offered = (available: boolean, run: () => void) =>
   available ? run : undefined;
 
@@ -726,6 +733,8 @@ function EvaluationEditor({
       busy.current ||
       reported === undefined ||
       reported.revision !== bodyRevision.current ||
+      // The page's report could not tell this replacement from another.
+      replacing.current ||
       choice === undefined
     ) {
       return;
@@ -1070,6 +1079,7 @@ function EvaluationEditor({
     const people = thanking;
     if (
       !mounted.current ||
+      pageStopped.current ||
       busy.current ||
       reported?.revision !== bodyRevision.current ||
       replacing.current ||
@@ -1777,7 +1787,7 @@ function EvaluationEditor({
         <ThankReview
           draft={draft}
           people={thanking}
-          disabled={locked || !ready}
+          disabled={locked || shown === undefined}
           onApply={applyThanks}
           onKeep={() => {
             setThanking(undefined);

@@ -1579,7 +1579,12 @@ describe('the Tiptap evaluation composer', () => {
     });
     const reply: SemanticDocument = [paragraph('Sounds good')];
     await drafts.update(
-      { ...created, to: [introducer], cc: [introduced], body: reply },
+      {
+        ...created,
+        to: [{ address: 'bob@example.invalid' }, introducer],
+        cc: [introduced],
+        body: reply,
+      },
       created,
     );
     // Thank and Reply's Reply All, as the reader's More opens it.
@@ -1667,9 +1672,16 @@ describe('the Tiptap evaluation composer', () => {
     });
     await report({ document: reply, restored: true, replacements: [] });
     expect(recipients()).toStrictEqual([ondrej, lena]);
+    // Each person goes back to their place among the others.
     expect(
-      screen.getByRole('button', { name: 'To: sam@example.invalid' }),
-    ).toBeOnTheScreen();
+      screen
+        .getAllByRole('button', { name: /^To: /u })
+        .map((button) => button.props.accessibilityLabel),
+    ).toStrictEqual([
+      'To: bob@example.invalid',
+      ondrej,
+      'To: sam@example.invalid',
+    ]);
   });
 
   it('runs an Insert command or writing tool from the Slash Command Menu once the page removed its query', async () => {
