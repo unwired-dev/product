@@ -164,6 +164,37 @@ describe('saved search of IMAP downloaded history', () => {
     end();
   });
 
+  it('lists no history of a folder whose cache keeps an older UIDVALIDITY, or that has no cache', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 10);
+    fill(imap, 'Archive', 300);
+    const first = await opened(imap);
+    await first.openFolder('Archive');
+    await vi.waitFor(() => {
+      expect(ready(first.getSnapshot()).history?.complete).toBe(true);
+    });
+    // Only the Inbox synchronizes on relaunch, so the cached Archive keeps its old identity while
+    // its history is rebuilt under the new one.
+    imap.renumber('Archive');
+    const reads = imap.server.reads.length;
+    const inbox = await opened(imap);
+    await vi.waitFor(() => {
+      expect(imap.server.reads.slice(reads)).toContain('history Archive next');
+      expect(ready(inbox.getSnapshot()).history?.complete).toBe(true);
+    });
+    const end = await searched(inbox, 'Archive');
+    const view = readyView(inbox.folder('Archive'));
+    expect(view.messages).toHaveLength(200);
+    expect(view.searchOnly).toBeUndefined();
+    end();
+
+    // A folder without a cache lists no history either.
+    const unlisted = await searched(inbox, 'Unopened');
+    expect(inbox.folder('Unopened').kind).not.toBe('ready');
+    unlisted();
+  });
+
   it('keeps Mark as Read on a cached row in its downloaded row once newer mail evicts it', async () => {
     expect.hasAssertions();
     const imap = createImap();
