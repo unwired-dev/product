@@ -2892,6 +2892,165 @@ export type OpenDraft = Readonly<{
   save: () => Promise<boolean>;
 }>;
 
+// An editor's Close question, for the current composer and the Draft editor page alike: while
+// `asking`, a sheet on `root`'s window asks to save, then runs `save`, which stores the Draft and
+// closes, or runs `done` in place of closing; `discard`; or `cancel`, which returns to editing.
+// `alive` says whether the editor can still act on an answer. In a New Message window it offers
+// the Draft's way back to its Inbox window (#1671): Command-W and the window's close button offer
+// the return while `leave` asks, which `offersReturnRef` tells, and Quit leaves the Draft in
+// Drafts. While open, the editor is its Inbox window's `onOpenDraft`, which a returning Draft
+// first asks to save. Returns Try Again after a refused save, which retries a return.
+export function useCloseQuestion({
+  root,
+  offersReturnRef,
+  asking,
+  alive,
+  returnTo,
+  onOpenDraft,
+  authored,
+  save,
+  discard,
+  leave,
+  cancel,
+  onClose,
+}: {
+  readonly root: RefObject<View | null>;
+  readonly offersReturnRef: RefObject<boolean>;
+  readonly asking: boolean;
+  readonly alive: () => boolean;
+  readonly returnTo: ReturnTo | undefined;
+  readonly onOpenDraft: ((draft: OpenDraft | undefined) => void) | undefined;
+  readonly authored: RefObject<Draft>;
+  readonly save: (done?: () => void) => Promise<boolean>;
+  readonly discard: () => void;
+  readonly leave: () => Promise<boolean>;
+  readonly cancel: () => void;
+  readonly onClose: () => void;
+}) {
+  const store = useDraftStore();
+  const colors = usePalette();
+  const { t } = useLocalization();
+  // Whether Try Again retries a Save Draft that was returning the Draft, and whether a return is
+  // under way, which allows no second one.
+  const retry = useRef(false);
+  const underway = useRef(false);
+  useCloseGuard(async (quitting) => {
+    offersReturnRef.current = returnTo !== undefined && !quitting;
+    const allowed = await leave();
+    offersReturnRef.current = false;
+    return allowed;
+  });
+  // Save Draft waits for the Inbox window to take the Draft, then saves it and hands it over; a
+  // refusal there keeps the Draft here, as Cancel does.
+  const returnDraft = async (prepare: ReturnTo) => {
+    if (underway.current) {
+      return;
+    }
+    underway.current = true;
+    let take: ((id: string) => void) | undefined = undefined;
+    try {
+      take = await prepare();
+    } catch {
+      // The Draft stays here, as on Cancel.
+    }
+    if (take === undefined) {
+      underway.current = false;
+      cancel();
+      return;
+    }
+    const handOver = take;
+    retry.current = !(await save(() => {
+      // A Draft another window removed meanwhile has nothing to hand over.
+      const { id } = authored.current;
+      const state = store.getSnapshot();
+      if (state.kind === 'ready' && draftOf(state, id) !== undefined) {
+        handOver(id);
+      }
+      onClose();
+    }));
+    underway.current = false;
+  };
+  useLayoutEffect(() => {
+    onOpenDraft?.({
+      title: () => clip(authored.current.subject) || t('drafts.newMessage'),
+      save: () => save(),
+    });
+    return () => {
+      onOpenDraft?.(undefined);
+    };
+  });
+  // The choices act through this render's Save Draft, Discard and Cancel.
+  const answer = useRef<(choice: number) => void>(undefined);
+  useLayoutEffect(() => {
+    answer.current = (choice) => {
+      if (choice === 0 && returnTo !== undefined && offersReturnRef.current) {
+        void returnDraft(returnTo);
+      } else if (choice === 0) {
+        retry.current = false;
+        void save();
+      } else if (choice === 1) {
+        discard();
+      } else {
+        cancel();
+      }
+    };
+  });
+  const aliveNow = useRef(alive);
+  useLayoutEffect(() => {
+    aliveNow.current = alive;
+  });
+  // The sheet closes once the editor stops asking.
+  useEffect(() => {
+    if (!asking) {
+      return undefined;
+    }
+    let current = true;
+    const question = askInSheet(
+      root.current,
+      offersReturnRef.current
+        ? {
+            title: t('drafts.return.title'),
+            detail: t('drafts.return.detail', {
+              title: clip(authored.current.subject) || t('drafts.newMessage'),
+            }),
+            buttons: [
+              t('drafts.saveDraft'),
+              t('drafts.discardDraft'),
+              t('common.cancel'),
+            ],
+            symbol: { name: 'square.and.pencil', color: colors.textSecondary },
+          }
+        : {
+            title: t('drafts.saveQuestion'),
+            detail: t('drafts.saveQuestionDetail'),
+            buttons: [
+              t('drafts.saveAction'),
+              t('drafts.dontSave'),
+              t('common.cancel'),
+            ],
+          },
+    );
+    const answered = async () => {
+      const choice = await question.answer;
+      if (current && aliveNow.current() && choice !== null) {
+        answer.current?.(choice);
+      }
+    };
+    void answered();
+    return () => {
+      current = false;
+      question.retire();
+    };
+  }, [asking, t, root, offersReturnRef, authored, colors.textSecondary]);
+  return () => {
+    if (returnTo !== undefined && retry.current) {
+      void returnDraft(returnTo);
+    } else {
+      void save();
+    }
+  };
+}
+
 // The format bar's Templates control: the Mail Profile's templates for the Draft from `connection`,
 // read when it opens, after it saves one and on Try Again, and saving the Draft as `getDraft` gives
 // it, when chosen, as a new template under the name asked for. The Draft itself does not change.
@@ -5071,12 +5230,10 @@ function Editor({
   const leaving = useRef<((allowed: boolean) => void) | undefined>(undefined);
   // Whether the last Close opened its question rather than finishing.
   const asked = useRef(false);
-  // Whether Close offers to return the Draft to an Inbox window: Quit leaves it in Drafts.
-  const offersReturn = useRef(false);
-  // Whether Try Again retries a Save Draft that was returning the Draft to an Inbox window, and
-  // whether a return is under way, which allows no second one.
-  const retryReturn = useRef(false);
-  const returnUnderway = useRef(false);
+  // The window Close asks in, and whether its question offers a return to the Inbox window, which
+  // asks even for an unchanged Draft.
+  const root = useRef<View>(null);
+  const offersReturnRef = useRef(false);
   const answerLeave = useCallback((allowed: boolean) => {
     const answer = leaving.current;
     leaving.current = undefined;
@@ -5170,7 +5327,7 @@ function Editor({
     if (
       authored.current === stored.current &&
       !unsaved.current &&
-      !offersReturn.current
+      !offersReturnRef.current
     ) {
       const removal = closeRecord(authored.current.id);
       onClose();
@@ -5184,13 +5341,6 @@ function Editor({
   };
   // Leaving for another destination asks the same question first.
   const navigation = useComposerNavigation();
-  // Command-W, the window's close button and Quit ask the same question before closing.
-  useCloseGuard(async (quitting) => {
-    offersReturn.current = returnTo !== undefined && !quitting;
-    const allowed = await navigation.leave();
-    offersReturn.current = false;
-    return allowed;
-  });
   useLeaveGuard(async () => {
     // fallow-ignore-next-line code-duplication -- iPhone and iPad's composer leaves the same way: the apps share no UI package.
     if (await close()) {
@@ -5483,106 +5633,26 @@ function Editor({
       onClosedAfterRemoval(authored.current.id);
     }
   };
-  // Save Draft in a New Message window waits for its Inbox window to take the Draft, then saves it
-  // and hands it over; a refusal keeps the window open on its question's Cancel.
-  const returnDraft = async (prepare: ReturnTo) => {
-    if (returnUnderway.current) {
-      return;
-    }
-    returnUnderway.current = true;
-    let take: ((id: string) => void) | undefined = undefined;
-    try {
-      take = await prepare();
-    } catch {
-      // The Draft stays here, as on Cancel.
-    }
-    if (take === undefined) {
-      returnUnderway.current = false;
+  // Close asks in a sheet on this editor's window; Command-W, the window's close button and Quit
+  // ask the same question before closing.
+  const tryAgain = useCloseQuestion({
+    root,
+    offersReturnRef,
+    asking: open === 'save',
+    alive: () => lifetime.current.mounted,
+    returnTo,
+    onOpenDraft,
+    authored,
+    save: saveDraft,
+    discard: () => {
+      void discard();
+    },
+    leave: () => navigation.leave(),
+    cancel: () => {
       setOpen(undefined);
-      return;
-    }
-    const handOver = take;
-    retryReturn.current = !(await saveDraft(() => {
-      // A Draft another window removed meanwhile has nothing to hand over.
-      const { id } = authored.current;
-      const state = store.getSnapshot();
-      if (state.kind === 'ready' && draftOf(state, id) !== undefined) {
-        handOver(id);
-      }
-      onClose();
-    }));
-    returnUnderway.current = false;
-  };
-  // A returning Draft asks this one to save first.
-  useLayoutEffect(() => {
-    onOpenDraft?.({
-      title: () => clip(authored.current.subject) || t('drafts.newMessage'),
-      save: saveDraft,
-    });
-    return () => {
-      onOpenDraft?.(undefined);
-    };
+    },
+    onClose,
   });
-  // The question's choices act through this render's Save and Don’t Save.
-  const answerSave = useRef<(choice: number) => void>(undefined);
-  useLayoutEffect(() => {
-    answerSave.current = (choice) => {
-      if (choice === 0 && returnTo !== undefined && offersReturn.current) {
-        void returnDraft(returnTo);
-      } else if (choice === 0) {
-        retryReturn.current = false;
-        void saveDraft();
-      } else if (choice === 1) {
-        void discard();
-      } else {
-        setOpen(undefined);
-      }
-    };
-  });
-  // Close asks in a sheet on this editor's window, which closes once the editor stops asking.
-  const root = useRef<View>(null);
-  useEffect(() => {
-    if (open !== 'save') {
-      return undefined;
-    }
-    let current = true;
-    const question = askInSheet(
-      root.current,
-      offersReturn.current
-        ? {
-            title: t('drafts.return.title'),
-            detail: t('drafts.return.detail', {
-              title: clip(authored.current.subject) || t('drafts.newMessage'),
-            }),
-            buttons: [
-              t('drafts.saveDraft'),
-              t('drafts.discardDraft'),
-              t('common.cancel'),
-            ],
-            symbol: { name: 'square.and.pencil', color: colors.textSecondary },
-          }
-        : {
-            title: t('drafts.saveQuestion'),
-            detail: t('drafts.saveQuestionDetail'),
-            buttons: [
-              t('drafts.saveAction'),
-              t('drafts.dontSave'),
-              t('common.cancel'),
-            ],
-          },
-    );
-    const answer = async () => {
-      const choice = await question.answer;
-      if (current && lifetime.current.mounted && choice !== null) {
-        answerSave.current?.(choice);
-      }
-    };
-    void answer();
-    return () => {
-      current = false;
-      question.retire();
-    };
-  }, [open, t, colors.textSecondary]);
   const title = clip(draft.subject) || t('drafts.newMessage');
   const titleLabel =
     title.length < draft.subject.length
@@ -5876,11 +5946,7 @@ function Editor({
           blocked={blocked}
           waiting={waiting}
           onClose={() => {
-            if (retryReturn.current && returnTo !== undefined) {
-              void returnDraft(returnTo);
-            } else {
-              void saveDraft();
-            }
+            tryAgain();
           }}
           onDiscard={() => {
             void discard();

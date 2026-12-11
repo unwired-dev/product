@@ -167,6 +167,13 @@ their controls stop accepting input and leave VoiceOver immediately.
   unchanged. On Mac, Command-W, the window's close button and Quit ask too, and the
   window closes after **Save** or **Don’t Save**. Quit continues through any other
   open editors and then stops the app; **Cancel** or a failed finish cancels Quit.
+  In a **New Message** window, closing the window asks the current composer's
+  **Save this Draft?** instead, even for an unchanged Draft: **Save Draft** saves the
+  page's final body and reopens the Draft in the Inbox window it was expanded from,
+  as [Drafts](drafts.md#composing) describes, **Discard Draft** deletes it, and a save
+  storage refuses keeps it in the window, where **Try Again** returns it. An Inbox
+  window's editor asked to make way saves its page's body first
+  ([#3899](https://github.com/unwired-dev/product/issues/3899)).
   **Account** follows the separate [Settings navigation contract](gmail-inbox.md#settings).
 - **Removal elsewhere.** A Draft deleted on another device or in another window while
   open keeps this editor's version and its attachment and image bytes; **Save Draft**
