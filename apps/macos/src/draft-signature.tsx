@@ -62,10 +62,17 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', gap: spacing.s },
 });
 
-// Command-Z and Shift-Command-Z, which go to the Draft's history rather than the text view's, and
-// Shift-Tab, which returns to the body.
+// Shift-Tab, which returns to the body, and Command-Z and Shift-Command-Z, which go to the Draft's
+// history rather than the text view's.
+const backTab = {
+  key: 'Tab',
+  shiftKey: true,
+  altKey: false,
+  ctrlKey: false,
+  metaKey: false,
+};
 const signatureKeys = [
-  { key: 'Tab', shiftKey: true, altKey: false, ctrlKey: false, metaKey: false },
+  backTab,
   ...['z', 'Z'].flatMap((key) =>
     [false, true].map((shiftKey) => ({
       key,
@@ -115,11 +122,11 @@ export function DraftSignature({
   readonly onMove: () => void;
   // Replace, Remove or Keep answered the banner a From change raised.
   readonly onSettle: () => void;
-  // Command-Z, or with Shift Redo, through the Draft's history.
-  readonly onUndo: (redo: boolean) => void;
+  // Command-Z, or with Shift Redo, through the Draft's history; without it the field keeps them.
+  readonly onUndo?: (redo: boolean) => void;
   // Shift-Tab in the signature, which returns to the body.
   readonly onBack: () => void;
-  readonly input: RefObject<TextInput | null>;
+  readonly input?: RefObject<TextInput | null>;
   // Names the signature for Down Arrow from the body's last line, while `arrows` are the body's
   // own and no menu takes them (ComposerFormatting.m).
   readonly testID: string;
@@ -193,6 +200,7 @@ export function DraftSignature({
       }
     }, 0);
   };
+  const keys = onUndo === undefined ? [backTab] : signatureKeys;
   const kept = t('drafts.signature.kept');
   // Each From change that raises the banner is heard, even when the last one raised it too.
   useOutcomeAnnouncement(
@@ -231,12 +239,12 @@ export function DraftSignature({
             editable={editable}
             accessibilityState={{ disabled: !editable }}
             enableFocusRing={false}
-            keyDownEvents={signatureKeys}
+            keyDownEvents={keys}
             multiline
             onKeyDown={({ nativeEvent }) => {
               const { key, shiftKey, altKey, ctrlKey, metaKey } = nativeEvent;
               if (
-                !signatureKeys.some(
+                !keys.some(
                   (handled) =>
                     handled.key === key &&
                     handled.shiftKey === shiftKey &&
@@ -250,7 +258,7 @@ export function DraftSignature({
               if (key === 'Tab') {
                 onBack();
               } else {
-                onUndo(shiftKey);
+                onUndo?.(shiftKey);
               }
             }}
             onChangeText={(text) => {

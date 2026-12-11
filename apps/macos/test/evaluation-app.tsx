@@ -58,6 +58,7 @@ export function App({
   mailTemplates,
   gmail,
   sendReminders,
+  account = registration,
 }: {
   readonly drafts: ReturnType<typeof createDrafts>;
   readonly onNavigation?: (
@@ -75,6 +76,8 @@ export function App({
   readonly gmail?: ReturnType<typeof createSyntheticGmail>;
   // Send Reminder storage, in place of the app's own.
   readonly sendReminders?: ReturnType<typeof createSendReminders>;
+  // The signed-in account's registration, in place of Alex's mailbox alone.
+  readonly account?: typeof registration;
 }) {
   const mailboxes = useMemo(
     () =>
@@ -82,15 +85,15 @@ export function App({
         syntheticConnections({
           [alex]: gmail ?? createSyntheticGmail({ messages: 1 }),
         }),
-        registration,
+        account,
       ),
-    [gmail],
+    [gmail, account],
   );
   const [composing, setComposing] = useState(restore?.version.id);
   return (
     <AccountContext
       value={{
-        mailboxes: mailboxesOf(registration.getSnapshot().snapshot),
+        mailboxes: mailboxesOf(account.getSnapshot().snapshot),
         openAccount: () => undefined,
         authorizeMailbox: () => Promise.resolve(),
         refreshInbox: (load) => load(),
