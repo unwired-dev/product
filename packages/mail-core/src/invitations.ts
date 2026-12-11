@@ -545,6 +545,13 @@ const recurrenceOf = (event: readonly Line[], start: InvitationTime) => {
     : time.at;
 };
 
+// The IANA zone a timed start names with its TZID; a UTC or all-day start names none.
+const zoneOfStart = (event: readonly Line[], start: InvitationTime) => {
+  const line = find(event, 'DTSTART');
+  const zone = start.allDay || line === undefined ? undefined : zoneOf(line);
+  return zone === undefined ? {} : { zone };
+};
+
 const detailsOf = (
   event: readonly Line[],
   start: InvitationTime,
@@ -558,16 +565,13 @@ const detailsOf = (
   }
   const summary = find(event, 'SUMMARY');
   const location = find(event, 'LOCATION');
-  const dtstart = find(event, 'DTSTART');
-  const zone =
-    start.allDay || dtstart === undefined ? undefined : zoneOf(dtstart);
   return {
     ...(summary === undefined ? {} : { summary: text(summary.value) }),
     start,
     ...(end === null ? {} : { end }),
     ...(location === undefined ? {} : { location: text(location.value) }),
     organizer,
-    ...(zone === undefined ? {} : { zone }),
+    ...zoneOfStart(event, start),
     ...series,
     ...(recurrence === null || series.starts !== undefined
       ? {}
@@ -1594,23 +1598,36 @@ export type InvitationFormats = Readonly<{
 
 const days = { weekday: 'short', day: 'numeric', month: 'short' } as const;
 
-export const createInvitationFormats = (locale: string): InvitationFormats => ({
-  day: new Intl.DateTimeFormat(locale, { ...days, year: 'numeric' }),
+export const createInvitationFormats = (
+  locale: string,
+  // The device's zone, as the person's language settings name it; the runtime's when omitted.
+  timeZone?: string,
+): InvitationFormats => ({
+  day: new Intl.DateTimeFormat(locale, { ...days, year: 'numeric', timeZone }),
   allDay: new Intl.DateTimeFormat(locale, {
     ...days,
     year: 'numeric',
     timeZone: 'UTC',
   }),
-  time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }),
-  weekday: new Intl.DateTimeFormat('en-US', { weekday: 'short' }),
-  dayMonth: new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }),
+  time: new Intl.DateTimeFormat(locale, {
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone,
+  }),
+  weekday: new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone }),
+  dayMonth: new Intl.DateTimeFormat(locale, {
+    day: 'numeric',
+    month: 'short',
+    timeZone,
+  }),
   date: new Intl.DateTimeFormat(locale, {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
+    timeZone,
   }),
-  year: new Intl.DateTimeFormat(locale, { year: 'numeric' }),
-  earlierDay: new Intl.DateTimeFormat(locale, days),
+  year: new Intl.DateTimeFormat(locale, { year: 'numeric', timeZone }),
+  earlierDay: new Intl.DateTimeFormat(locale, { ...days, timeZone }),
   earlierAllDay: new Intl.DateTimeFormat(locale, { ...days, timeZone: 'UTC' }),
 });
 
@@ -1767,20 +1784,22 @@ export function invitationOrganizerTime(
   if (zone === undefined || start.allDay || yours === undefined) {
     return undefined;
   }
-  const inZone = (options: Intl.DateTimeFormatOptions) =>
-    new Intl.DateTimeFormat(locale, { ...options, timeZone: zone });
   const theirs: InvitationFormats = {
     ...formats,
-    day: inZone({ ...days, year: 'numeric' }),
-    time: inZone({ hour: 'numeric', minute: '2-digit' }),
-    weekday: new Intl.DateTimeFormat('en-US', {
-      weekday: 'short',
+    day: new Intl.DateTimeFormat(locale, {
+      ...days,
+      year: 'numeric',
+      timeZone: zone,
+    }),
+    time: new Intl.DateTimeFormat(locale, {
+      hour: 'numeric',
+      minute: '2-digit',
       timeZone: zone,
     }),
   };
   const times = end === undefined ? [start.at] : [start.at, end.at];
   const read = ({ day: date, time }: InvitationFormats) =>
-    times.map((at) => `${date.format(at)} ${time.format(at)}`).join();
+    times.map((at) => `${date.format(at)} ${time.format(at)}`).join(',');
   if (read(theirs) === read(formats)) {
     return undefined;
   }
@@ -1790,16 +1809,15 @@ export function invitationOrganizerTime(
       times.flatMap((at) => [theirs.day.format(at), formats.day.format(at)]),
     ).size === 1;
   const [from, to] = times.map((at) => theirs.time.format(at));
-  const when = !oneDay
-    ? invitationWhen(t, theirs, { start, ...(end && { end }) })
-    : to === undefined
-      ? from
-      : t('invitation.times', { start: from, end: to });
+  const hours =
+    to === undefined ? from : t('invitation.times', { start: from, end: to });
   return t('invitation.organizerTime', {
     yours: placeOf(yours),
     name: (organizer.name && firstNameOf(organizer.name)) ?? organizer.address,
     place: placeOf(zone),
-    when,
+    when: oneDay
+      ? hours
+      : invitationWhen(t, theirs, { start, ...(end && { end }) }),
   });
 }
 

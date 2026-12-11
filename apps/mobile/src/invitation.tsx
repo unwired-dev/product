@@ -138,8 +138,8 @@ const choices = ['accepted', 'tentative', 'declined'] as const;
 const useFormats = () => {
   const { settings } = useLocalization();
   return useMemo(
-    () => createInvitationFormats(settings.locale),
-    [settings.locale],
+    () => createInvitationFormats(settings.locale, settings.timeZone),
+    [settings.locale, settings.timeZone],
   );
 };
 
@@ -266,20 +266,14 @@ function Details({
           <Text style={[styles.text, { color: colors.textPrimary }]}>
             {when}
           </Text>
-          {theirs === undefined ? null : (
-            <Text style={[styles.text, { color: colors.textSecondary }]}>
-              {theirs}
-            </Text>
-          )}
-          {repeats === undefined ? null : (
-            <Text style={[styles.text, { color: colors.textSecondary }]}>
-              {repeats}
-            </Text>
-          )}
-          {was === undefined ? null : (
-            <Text style={[styles.text, { color: colors.textSecondary }]}>
-              {was}
-            </Text>
+          {[theirs, repeats, was].map((line) =>
+            line === undefined ? null : (
+              <Text
+                key={line}
+                style={[styles.text, { color: colors.textSecondary }]}>
+                {line}
+              </Text>
+            ),
           )}
         </DetailRow>
         {details.location === undefined ? null : (

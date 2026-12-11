@@ -218,7 +218,7 @@ async function openedImap(connection: Partial<MailboxConnection>) {
 describe('meeting invitations in the Mac reader', () => {
   it('gives the organizer’s own time beneath the When time', async () => {
     expect.hasAssertions();
-    // Kiritimati's clock, 14 hours ahead of UTC, differs from any test runner's.
+    // Kiritimati's clock, 14 hours ahead, differs from the fixture's UTC.
     const { app } = await opened(
       invitation('alex@example.invalid')
         .replace(

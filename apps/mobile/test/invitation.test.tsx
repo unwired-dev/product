@@ -241,7 +241,7 @@ async function openedImap(connection: Partial<MailboxConnection>) {
 describe('meeting invitations in the iPhone and iPad reader', () => {
   it('gives the organizer’s own time beneath the When time', async () => {
     expect.hasAssertions();
-    // Kiritimati's clock, 14 hours ahead of UTC, differs from any test runner's.
+    // Kiritimati's clock, 14 hours ahead, differs from the fixture's UTC.
     const { app } = await opened(
       invitation('alex@example.invalid')
         .replace(
@@ -749,7 +749,8 @@ describe('meeting invitations in the iPhone and iPad reader', () => {
 
   it('answers only the one meeting of a series it invites to', async () => {
     expect.hasAssertions();
-    const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    // The device's zone in the language settings fixture.
+    const zone = 'UTC';
     const { gmail, app } = await opened(
       invitation('alex@example.invalid', [
         `RECURRENCE-ID;TZID=${zone}:20261106T120000`,
@@ -786,7 +787,8 @@ describe('meeting invitations in the iPhone and iPad reader', () => {
 
   it('offers nothing for a series update that names no one meeting', async () => {
     expect.hasAssertions();
-    const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    // The device's zone in the language settings fixture.
+    const zone = 'UTC';
     const { app } = await opened(
       invitation('alex@example.invalid', [
         'RRULE:FREQ=WEEKLY;COUNT=7',
