@@ -1886,7 +1886,7 @@ final class InboxTests: XCTestCase {
   // Mailboxes and the iPad sidebar's row above Settings open. This shows it from Mailboxes, the
   // Inbox or a reader over it.
   private func showDrafts(_ app: XCUIApplication) {
-    let row = app.buttons["drafts"]
+    let row = app.buttons.element(matching: NSPredicate(format: "identifier == %@", "drafts"))
     if UIDevice.current.userInterfaceIdiom == .pad {
       chooseInSidebar(row, app)
       return
