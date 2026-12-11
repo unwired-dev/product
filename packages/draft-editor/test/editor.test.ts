@@ -179,7 +179,7 @@ async function open(
       } else if (decoded.type === 'key') {
         // The Escape posted as the body loses focus is marked, as it stops no request.
         keys.push(decoded.left === true ? 'left' : decoded.key);
-      } else {
+      } else if (decoded.type !== 'height') {
         posted.push(decoded);
       }
     },

@@ -1056,6 +1056,8 @@ function EvaluationEditor({
       // Files dropped on the page, which native code reads from the drag pasteboard, are attached,
       // as files dropped on the current composer are.
       void add('drop', false);
+    } else if (message.type === 'height') {
+      // The Mac page shows no signature yet, so it keeps filling the body (#3902).
     } else if (message.key === 'Escape') {
       // With no menu open, Escape in the body stops a running Writing tools request as its Cancel
       // does; the body losing focus does not.
