@@ -1559,12 +1559,12 @@ describe('the Tiptap evaluation composer', () => {
     const storage = createSyntheticDrafts(() => 'synthetic-product-account');
     const drafts = createDrafts(storage.native, registration);
     await drafts.load();
-    const id = await drafts.create({
+    await drafts.create({
       id: alex,
       address: 'alex@example.invalid',
     });
     const [created] = draftsOf(drafts.getSnapshot());
-    ok(id !== undefined && created !== undefined, 'Expected a Draft');
+    ok(created, 'Expected a Draft');
     const introducer = {
       name: 'Ondřej Beneš',
       address: 'ondrej@example.invalid',
@@ -1583,7 +1583,7 @@ describe('the Tiptap evaluation composer', () => {
       created,
     );
     // Thank and Reply's Reply All, as the reader's More opens it.
-    offerReview(id, { introducer, introduced });
+    offerReview(created.id, { introducer, introduced });
     await render(<App drafts={drafts} />);
     await press(/^Draft\./u);
     const { report, revision } = simulatedPage();
@@ -1606,6 +1606,13 @@ describe('the Tiptap evaluation composer', () => {
       screen.getByLabelText('Ondřej Beneš, from To to Bcc'),
     ).toBeOnTheScreen();
     expect(screen.getByText(`Adds “${thanks}”`)).toBeOnTheScreen();
+    expect(recipients()).toStrictEqual([ondrej, lena]);
+
+    // A page that refused the line, after an edit the host had not seen yet, shows the review again.
+    await press('Apply Changes');
+    expect(screen.queryByText('Review these changes')).toBeNull();
+    await report({ document: reply, selection: { start: 0, end: 0 } });
+    expect(screen.getByText('Review these changes')).toBeOnTheScreen();
     expect(recipients()).toStrictEqual([ondrej, lena]);
 
     // Apply Changes sends the line as one replacement of the reported revision; the recipients
@@ -1631,6 +1638,7 @@ describe('the Tiptap evaluation composer', () => {
     });
     expect(recipients()).toStrictEqual(moved);
     expect(screen.getByText('Recipients changed')).toBeOnTheScreen();
+    const acknowledged = revision();
 
     // The toast's Undo asks the page to undo; the page's Undo puts the recipients back, and its
     // Redo moves them again.
@@ -1638,7 +1646,9 @@ describe('the Tiptap evaluation composer', () => {
     await act(async () => {
       await fireEvent.press(toastUndo!);
     });
-    expect(lastCommand()).toBe(commandScript({ type: 'undo' }));
+    expect(lastCommand()).toBe(
+      commandScript({ type: 'undo', revision: acknowledged }),
+    );
     await report({ document: reply, restored: true, replacements: [] });
     expect(recipients()).toStrictEqual([ondrej, lena]);
     await report({
@@ -1648,7 +1658,7 @@ describe('the Tiptap evaluation composer', () => {
     });
     expect(recipients()).toStrictEqual(moved);
 
-    // Recipients edited by hand since stay as they are through a later Undo.
+    // A recipient added by hand since stays through a later Undo, which still moves both people back.
     await act(async () => {
       await fireEvent.changeText(
         screen.getByLabelText('To'),
@@ -1656,7 +1666,7 @@ describe('the Tiptap evaluation composer', () => {
       );
     });
     await report({ document: reply, restored: true, replacements: [] });
-    expect(recipients()).toStrictEqual(moved);
+    expect(recipients()).toStrictEqual([ondrej, lena]);
     expect(
       screen.getByRole('button', { name: 'To: sam@example.invalid' }),
     ).toBeOnTheScreen();

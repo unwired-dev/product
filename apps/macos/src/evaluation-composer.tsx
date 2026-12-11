@@ -99,6 +99,7 @@ import type {
   CaptureRequest,
   PageState,
 } from './evaluation-composer-controls.tsx';
+import type { Introduced } from './thank-and-reply.tsx';
 
 import { RegisterCommands } from './command-palette.tsx';
 import { ComposerActions } from './composer-controls.tsx';
@@ -157,10 +158,9 @@ import { pageTypingProbe, recordPageProbe } from './page-typing-probe.ts';
 import { AccountContext } from './registration-gate.tsx';
 import { SendMenu } from './send-reminder.tsx';
 import {
-  forgetReview,
-  reviewOf,
   ThankedToast,
   ThankReview,
+  useThankReview,
 } from './thank-and-reply.tsx';
 import { usePalette } from './theme.ts';
 import { TranslationContext } from './translation.tsx';
@@ -287,12 +287,36 @@ function usePageIndentMenu(
 // A Draft's recipients, which Thank and Reply moves and its Undo puts back.
 type Recipients = Pick<Draft, 'to' | 'cc' | 'bcc'>;
 const addressed = ({ to, cc, bcc }: Draft): Recipients => ({ to, cc, bcc });
-const sameAddressed = (one: Recipients, other: Recipients) =>
-  (['to', 'cc', 'bcc'] as const).every(
-    (field) =>
-      one[field].length === other[field].length &&
-      one[field].every((recipient, index) => recipient === other[field][index]),
-  );
+// The Draft with each recipient whose field differs between `from` and `to` moved to its place in
+// `to`, while the Draft still has it in its `from` field; every other recipient stays as it is.
+const moved = (draft: Draft, from: Recipients, to: Recipients): Draft => {
+  const before = { ...draft, ...from };
+  const next = {
+    ...draft,
+    to: [...draft.to],
+    cc: [...draft.cc],
+    bcc: [...draft.bcc],
+  };
+  let changed = false;
+  for (const field of ['to', 'cc', 'bcc'] as const) {
+    for (const [index, recipient] of to[field].entries()) {
+      const was = recipientRole(before, recipient.address);
+      if (
+        was !== undefined &&
+        was !== field &&
+        recipientRole(next, recipient.address) === was
+      ) {
+        next[was] = next[was].filter(
+          (each) =>
+            each.address.toLowerCase() !== recipient.address.toLowerCase(),
+        );
+        next[field].splice(index, 0, recipient);
+        changed = true;
+      }
+    }
+  }
+  return changed ? next : draft;
+};
 
 const offered = (available: boolean, run: () => void) =>
   available ? run : undefined;
@@ -1022,10 +1046,7 @@ function EvaluationEditor({
     }
   };
   // Thank and Reply's review, which the Reply All it opened shows until Apply or Keep (#3948).
-  const [thanking, setThanking] = useState(() => reviewOf(opening.id));
-  useEffect(() => {
-    forgetReview(opening.id);
-  }, [opening.id]);
+  const [thanking, setThanking] = useThankReview(opening.id);
   // The Draft Apply Changes made, whose toast offers Undo while it is the one shown.
   const [thanked, setThanked] = useState<Draft>();
   // Apply Changes' recipients, by the revision its line's replacement was computed from: the
@@ -1035,24 +1056,31 @@ function EvaluationEditor({
     revision: number;
     before: Recipients;
     after: Recipients;
+    people: Introduced;
   }>;
   const thankNext = useRef<ThankEdit>(undefined);
   const thankEdits = useRef<Array<ThankEdit & { applied: boolean }>>([]);
   // Apply Changes makes the thank-you line the body's first paragraph in the revision the page
-  // reported, as one edit in the page; the recipients move once the page reports it, so a page
-  // that refused it as stale changes neither. A change that no longer holds does nothing.
+  // reported, as one edit in the page; the recipients move once the page reports it, and a page
+  // that refused it as stale shows the review again. The review stays while the page is not ready
+  // for it, and a change that no longer holds only closes it.
+  // fallow-ignore-next-line complexity -- The Thank and Reply suite covers each branch.
   const applyThanks = (apply: (current: Draft) => Draft | undefined) => {
     const reported = pageNow.current;
+    const people = thanking;
+    if (
+      !mounted.current ||
+      busy.current ||
+      reported?.revision !== bodyRevision.current ||
+      replacing.current ||
+      people === undefined
+    ) {
+      return;
+    }
     setThanking(undefined);
     const latest = authored.current;
-    const next =
-      mounted.current &&
-      !busy.current &&
-      reported?.revision === bodyRevision.current &&
-      !replacing.current
-        ? apply(latest)
-        : undefined;
-    if (reported === undefined || next === undefined) {
+    const next = apply(latest);
+    if (next === undefined) {
       return;
     }
     // The line and its paragraph break come before the reported selection.
@@ -1063,6 +1091,7 @@ function EvaluationEditor({
       revision: reported.revision,
       before: addressed(latest),
       after: addressed(next),
+      people,
     };
     run({
       type: 'replace',
@@ -1077,13 +1106,16 @@ function EvaluationEditor({
     view.current?.requestFocus();
     run({ type: 'focus' });
   };
-  // Moves the recipients `from` one set `to` the other, unless they were edited by hand since.
+  // Moves the recipients Apply Changes moved `from` one place `to` the other, each while it is still
+  // where Apply Changes or its Undo left it.
   const moveRecipients = (from: Recipients, to: Recipients) => {
     const latest = authored.current;
-    if (sameAddressed(addressed(latest), from)) {
-      change({ ...latest, ...to });
+    const next = moved(latest, from, to);
+    if (next !== latest) {
+      change(next);
     }
   };
+  // fallow-ignore-next-line complexity -- The Thank and Reply suite covers each branch.
   const afterThanks = (
     next: Readonly<{ replaced?: number; replacements?: readonly number[] }>,
   ) => {
@@ -1094,6 +1126,9 @@ function EvaluationEditor({
       thankEdits.current.push({ ...pending, applied: true });
       setThanked(authored.current);
       return;
+    }
+    if (pending !== undefined) {
+      setThanking(pending.people);
     }
     const { replacements } = next;
     // Only the changes this Undo or Redo reverted or restored.
@@ -1491,7 +1526,7 @@ function EvaluationEditor({
   const sender = (
     <SendingMailbox
       draft={draft}
-      editable={closing !== 'saving' && !sending}
+      editable={!locked}
       onChange={(mailbox) => {
         change(withSender(authored.current, mailbox));
       }}
@@ -1742,7 +1777,7 @@ function EvaluationEditor({
         <ThankReview
           draft={draft}
           people={thanking}
-          disabled={locked}
+          disabled={locked || !ready}
           onApply={applyThanks}
           onKeep={() => {
             setThanking(undefined);
@@ -1893,7 +1928,7 @@ function EvaluationEditor({
           onUndo={() => {
             // Only while the Draft is still the one Apply Changes made, so a later edit stays.
             if (authored.current === thanked) {
-              run({ type: 'undo' });
+              run({ type: 'undo', revision: bodyRevision.current });
             }
           }}
         />
@@ -1902,7 +1937,7 @@ function EvaluationEditor({
           getDraft={getDraft}
           focusTo={addressing}
           required={blocked === 'recipients'}
-          editable={closing !== 'saving' && !sending}
+          editable={!locked}
           onChange={changeFields}
           onCaretMove={() => {
             setOpen(undefined);

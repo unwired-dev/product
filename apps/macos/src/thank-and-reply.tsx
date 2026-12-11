@@ -98,11 +98,14 @@ export const offerReview = (draft: string, people: Introduced) => {
   reviews.set(draft, people);
 };
 
-export const reviewOf = (draft: string) => reviews.get(draft);
-
-// Only the composer that first opens the Draft reviews it.
-export const forgetReview = (draft: string) => {
-  reviews.delete(draft);
+// The review the Draft opened with, shown until Apply or Keep. Only the composer that first opens
+// the Draft reviews it.
+export const useThankReview = (draft: string) => {
+  const [review, setReview] = useState(() => reviews.get(draft));
+  useEffect(() => {
+    reviews.delete(draft);
+  }, [draft]);
+  return [review, setReview] as const;
 };
 
 // How the reader names a person: their first name, or their address without a display name.

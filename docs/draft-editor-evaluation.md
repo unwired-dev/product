@@ -379,11 +379,15 @@ the current composer's:
   **Apply Changes** makes the thank-you line the body's first paragraph in the
   body revision the page reported, as one page edit, and moves the introducer to
   Bcc and the introduced person to To once the page reports that edit, then
-  returns focus to the page and shows the **Recipients changed** toast. Its
-  **Undo** runs the page's Undo while the Draft is still the one Apply Changes
-  made; the page's Undo of that edit, from the toast or Command-Z, puts the
-  recipients back and its Redo moves them again, unless they were edited by hand
-  since ([#3948](https://github.com/unwired-dev/product/issues/3948)).
+  returns focus to the page and shows the **Recipients changed** toast. Apply
+  Changes waits until the page is ready, and a page that refused the line
+  because its body changed first shows the review again. The toast's **Undo**
+  runs the page's Undo for the body revision the page reported last, while the
+  Draft is still the one Apply Changes made, so the page refuses it after an
+  edit the host has not seen yet. The page's Undo of that edit, from the toast
+  or Command-Z, moves each person back, and its Redo moves them again, while
+  that person is still where the last step left them; a recipient added by hand
+  stays ([#3948](https://github.com/unwired-dev/product/issues/3948)).
 - **Inline predictions.** On the Mac, WebKit may offer the rest of a word by
   replacing the word before the caret and ending the change at once with a
   `compositionend`. The page cancels that replacement, so the prediction stays
