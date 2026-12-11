@@ -40,7 +40,7 @@ import {
 import { chooseSheetButton, sheetShown } from './native-alert.ts';
 import { appleContacts } from './native-contacts.ts';
 import { chooseMenuItem, chooseSubmenuItem, menuItems } from './native-menu.ts';
-import { injectedScripts } from './webview.tsx';
+import { focusRequests, injectedScripts } from './webview.tsx';
 
 // What a `registration-draft-editor` build substitutes; the page itself runs only in WebKit.
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest requires a module name, not a dynamic import.
@@ -170,6 +170,45 @@ describe('the Tiptap evaluation composer', () => {
     expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual([
       { kind: 'paragraph', spans: [{ text: 'An unsaved message' }] },
     ]);
+  });
+
+  it('focuses To while the opened Draft has no recipient, and otherwise its body once the page is ready', async () => {
+    expect.hasAssertions();
+    injectedScripts.length = 0;
+    focusRequests.count = 0;
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await render(<App drafts={drafts} />);
+    const focused = () =>
+      injectedScripts.filter(
+        (script) => script === commandScript({ type: 'focus' }),
+      ).length;
+    // A New Message has no recipient, so To takes the keyboard and the page body does not.
+    await press('New Message');
+    await simulatedPage().report({});
+    expect(screen.getByLabelText('To')).toHaveProp('autoFocus', true);
+    expect([focused(), focusRequests.count]).toStrictEqual([0, 0]);
+    // A recipient added while the Draft is open leaves the focus where it opened.
+    await fireEvent.changeText(
+      screen.getByLabelText('To'),
+      'rowan@example.invalid, ',
+    );
+    expect(
+      screen.getByRole('button', { name: 'To: rowan@example.invalid' }),
+    ).toBeOnTheScreen();
+    expect([focused(), focusRequests.count]).toStrictEqual([0, 0]);
+    await press('Close');
+    await answer('Save');
+    // A Draft with a recipient focuses its body once the page is ready: the web view becomes the
+    // window's first responder, then the page focuses its body (#3878).
+    await press(/^Draft\./u);
+    expect(screen.getByLabelText('To')).toHaveProp('autoFocus', false);
+    expect([focused(), focusRequests.count]).toStrictEqual([0, 0]);
+    await simulatedPage().report({});
+    expect([focused(), focusRequests.count]).toStrictEqual([1, 1]);
+    // Later reports never move focus again.
+    await simulatedPage().typed('Thanks, Rowan');
+    expect([focused(), focusRequests.count]).toStrictEqual([1, 1]);
   });
 
   it('keeps edits in the editor until Save, and reopens them after relaunch', async () => {

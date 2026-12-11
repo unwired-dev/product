@@ -147,12 +147,15 @@ export const copiesShown = (draft: Draft) =>
 export function DraftFields({
   draft,
   getDraft,
+  focusTo,
   editable,
   onChange,
   onCaretMove,
 }: {
   readonly draft: Draft;
   readonly getDraft: () => Draft;
+  // Whether To takes keyboard focus when it opens.
+  readonly focusTo: boolean;
   readonly editable: boolean;
   readonly onChange: (draft: Draft) => void;
   readonly onCaretMove: () => void;
@@ -165,6 +168,7 @@ export function DraftFields({
       getDraft={getDraft}
       editable={editable}
       field={field}
+      focusOnOpen={field === 'to' && focusTo}
       onChange={onChange}
       onCaretMove={onCaretMove}
       trailing={trailing}

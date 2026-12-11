@@ -1031,6 +1031,76 @@ final class WindowTests: XCTestCase {
     attach(window.screenshot(), "Page reminder removed")
   }
 
+  // #3878: as the current composer does since #3734, a Draft the Draft editor page opens takes
+  // keyboard focus, To until it has a recipient and otherwise the page body once the page is ready,
+  // so an addressed Draft is typed in without the pointer. This scenario's
+  // synthetic messages carry no From in their full format, so a reply here has no recipient; the
+  // addressed Draft is a saved New Message instead.
+  func testDraftEditorOpeningFocus() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    XCTAssertTrue(window.waitForExistence(timeout: 30))
+    draftEditorSignIn(window)
+    func attach(_ name: String) {
+      let attachment = XCTAttachment(screenshot: window.screenshot())
+      attachment.name = name
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    let to = window.textFields["To"]
+    let body = window.webViews.textViews["Message body"]
+    let recipient = window.buttons["To: petra@example.invalid"]
+    // The format bar appears once the page reports that it is ready for commands.
+    let ready = window.popUpButtons["Text style"]
+    let opened = {
+      XCTAssertTrue(body.waitForExistence(timeout: 30))
+      XCTAssertTrue(ready.waitForExistence(timeout: 30))
+    }
+    // New Message has no recipient, so To takes focus.
+    window.buttons["New Message"].click()
+    opened()
+    waitForFocus(to)
+    attach("Draft editor page New Message with To focused")
+    typeRecipient(to, "petra@example.invalid, ")
+    XCTAssertTrue(recipient.waitForExistence(timeout: 10))
+    let subject = window.textFields["Subject"]
+    subject.click()
+    subject.typeText("Opening focus")
+    saveOnClose(window)
+    // Reopened with its recipient, the Draft takes focus in its page body, so keys typed with no
+    // click land there.
+    let draft = window.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft. "))
+      .firstMatch
+    XCTAssertTrue(draft.waitForExistence(timeout: 10))
+    draft.click()
+    opened()
+    XCTAssertTrue(recipient.exists)
+    waitForFocus(body)
+    app.typeText("Typed without the pointer")
+    waitUntil { (body.value as? String)?.contains("Typed without the pointer") == true }
+    XCTAssertEqual(to.value as? String ?? "", "")
+    attach("Draft editor page addressed Draft typed without the pointer")
+    saveOnClose(window)
+    // Forward has no recipient, so To takes focus; the unchanged Draft closes without asking.
+    app.typeKey("j", modifierFlags: [])
+    let reply = window.buttons["Reply"]
+    XCTAssertTrue(reply.waitForExistence(timeout: 30))
+    waitUntil { reply.isEnabled }
+    app.typeKey("f", modifierFlags: [])
+    opened()
+    XCTAssertTrue((window.textFields["Subject"].value as? String ?? "").hasPrefix("Fwd: "))
+    waitForFocus(to)
+    window.buttons["Close"].click()
+    XCTAssertTrue(body.waitForNonExistence(timeout: 10))
+  }
+
   // #3010: the Draft editor page opens the same Slash Command Menu under the /'s line; typing
   // filters it, Down and Return set the block as one page edit, one Undo restores the typed query,
   // and Escape closes the menu, keeping the text.

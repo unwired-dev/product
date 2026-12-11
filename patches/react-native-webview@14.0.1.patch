@@ -72,7 +72,7 @@ index 1f637c1..9293688 100644
  
  
 diff --git a/apple/RNCWebViewImpl.m b/apple/RNCWebViewImpl.m
-index 3890426..f9476dc 100644
+index 3890426..eb25add 100644
 --- a/apple/RNCWebViewImpl.m
 +++ b/apple/RNCWebViewImpl.m
 @@ -13,6 +13,7 @@
@@ -369,7 +369,16 @@ index 3890426..f9476dc 100644
  }
  
  - (void)cookiesDidChangeInCookieStore:(WKHTTPCookieStore *)cookieStore
-@@ -1844,6 +2025,13 @@ - (void)syncCookiesToWebView:(void (^)(void))completion {
+@@ -1677,5 +1858,8 @@ - (void)requestFocus
+ {
+ #if !TARGET_OS_OSX
+   [_webView becomeFirstResponder];
++#else // !TARGET_OS_OSX
++  // AppKit sends typed keys to the window's first responder, not to the page's focused element.
++  [_webView.window makeFirstResponder:_webView];
+ #endif // !TARGET_OS_OSX
+ }
+@@ -1844,6 +2028,13 @@ - (void)syncCookiesToWebView:(void (^)(void))completion {
  
  - (void)resetupScripts:(WKWebViewConfiguration *)wkWebViewConfig {
    [wkWebViewConfig.userContentController removeAllUserScripts];

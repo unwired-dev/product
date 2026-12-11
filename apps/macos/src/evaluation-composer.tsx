@@ -597,14 +597,27 @@ function EvaluationEditor({
       start: choice.query.start,
     };
   };
+  // The field that takes keyboard focus when the Draft opens: To until it has a recipient, then
+  // the page body, so a reply is typed at once, as in the current composer (#3734, #3878).
+  const addressing =
+    opening.to.length + opening.cc.length + opening.bcc.length === 0;
   useEffect(() => {
-    if (ready && previews.current.size > 0) {
+    if (!ready) {
+      return;
+    }
+    if (previews.current.size > 0) {
       run({
         type: 'previews',
         previews: Object.fromEntries(previews.current),
       });
     }
-  }, [ready, run]);
+    if (!addressing) {
+      // AppKit sends typed keys to the window's first responder, so the web view takes it before
+      // the page focuses its body.
+      view.current?.requestFocus();
+      run({ type: 'focus' });
+    }
+  }, [addressing, ready, run]);
   const capture = (
     request: CaptureRequest,
     target?: TranslationLanguage,
@@ -1628,6 +1641,7 @@ function EvaluationEditor({
         <DraftFields
           draft={draft}
           getDraft={getDraft}
+          focusTo={addressing}
           editable={closing !== 'saving' && !sending}
           onChange={changeFields}
           onCaretMove={() => {
