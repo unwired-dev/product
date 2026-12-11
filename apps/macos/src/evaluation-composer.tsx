@@ -1555,13 +1555,7 @@ function EvaluationEditor({
       {/* The body, files and fields scroll together in a short window. */}
       <ScrollView
         contentContainerStyle={styles.scroll}
-        onLayout={({ nativeEvent }) => {
-          slashMenu.placeViewport({ height: nativeEvent.layout.height });
-        }}
-        onScroll={({ nativeEvent }) => {
-          slashMenu.placeViewport({ y: nativeEvent.contentOffset.y });
-        }}
-        scrollEventThrottle={16}>
+        {...slashMenu.viewport}>
         <ComposerNotices
           closing={closing}
           draft={draft}

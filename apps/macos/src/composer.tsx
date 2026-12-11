@@ -47,6 +47,9 @@ import type { ComponentProps, ReactNode, Ref, RefObject } from 'react';
 import type {
   AccessibilityActionEvent,
   KeyEvent,
+  LayoutChangeEvent,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   StyleProp,
   TextInputMacOSProps,
   TextStyle,
@@ -4106,6 +4109,14 @@ export function useSlashMenu(
       });
     }
   }, [heard]);
+  const placeViewport = (
+    next: Partial<Readonly<{ y: number; height: number }>>,
+  ) => {
+    viewport.current = { ...viewport.current, ...next };
+    if (armedNow.current !== undefined) {
+      setRoom(viewport.current);
+    }
+  };
   return {
     shown,
     titleOf,
@@ -4121,11 +4132,15 @@ export function useSlashMenu(
     }: Readonly<{ x: number; y: number; width: number }>) => {
       setBody({ x, y, width });
     },
-    placeViewport: (next: Partial<Readonly<{ y: number; height: number }>>) => {
-      viewport.current = { ...viewport.current, ...next };
-      if (armedNow.current !== undefined) {
-        setRoom(viewport.current);
-      }
+    // The props of the scrolling area around the body, which follow what it shows.
+    viewport: {
+      onLayout: ({ nativeEvent }: LayoutChangeEvent) => {
+        placeViewport({ height: nativeEvent.layout.height });
+      },
+      onScroll: ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+        placeViewport({ y: nativeEvent.contentOffset.y });
+      },
+      scrollEventThrottle: 16,
     },
     // After a body edit inserting `inserted`: typing / first in a block opens the menu, and leaving
     // its query or filtering out every command closes it.
@@ -5868,13 +5883,7 @@ function Editor({
       </FormatBar>
       <ScrollView
         contentContainerStyle={styles.content}
-        onLayout={({ nativeEvent }) => {
-          slashMenu.placeViewport({ height: nativeEvent.layout.height });
-        }}
-        onScroll={({ nativeEvent }) => {
-          slashMenu.placeViewport({ y: nativeEvent.contentOffset.y });
-        }}
-        scrollEventThrottle={16}>
+        {...slashMenu.viewport}>
         <ComposerNotices
           closing={closing}
           draft={draft}
