@@ -11,7 +11,11 @@ import {
   font,
   foregroundStyle,
   listRowBackground,
+  listRowInsets,
+  listSectionMargins,
+  listSectionSpacing,
   listStyle,
+  padding,
   scrollContentBackground,
 } from '@expo/ui/swift-ui/modifiers';
 import { profileMailboxes } from '@private-email/mail-core/mailboxes';
@@ -29,6 +33,21 @@ import { useLocalization } from './localization.ts';
 import { usePalette } from './theme.ts';
 
 const device = Platform.OS === 'ios' && Platform.isPad ? 'ipad' : 'iphone';
+// The frames' list metrics: iPad's section edges and row insets, and the footer's gap to Use
+// Standard Order. The system list keeps its other metrics.
+const sides =
+  device === 'ipad'
+    ? [
+        listSectionMargins({ edges: 'leading', length: 27 }),
+        listSectionMargins({ edges: 'trailing', length: 32 }),
+      ]
+    : [];
+const insets = (vertical: number, bottom = vertical) =>
+  device === 'ipad'
+    ? [listRowInsets({ top: vertical, bottom, leading: 14, trailing: 18 })]
+    : [];
+// iPad's wider section margins would move the header and footer off the rows' text.
+const aligned = device === 'ipad' ? [padding({ leading: -6 })] : [];
 
 const styles = StyleSheet.create({
   page: { flex: 1 },
@@ -104,7 +123,8 @@ export function ConnectionOrderSettings({
   const owners = [defaultProfile, ...profiles.map(({ id }) => id)].filter(
     (profile) => profileMailboxes(mailboxes, profile).length > 0,
   );
-  const header = (title: string) => (
+  // The first Profile's header sits lower under the title, as the frames place it.
+  const header = (title: string, first: boolean) => (
     <Text
       modifiers={[
         font({
@@ -112,6 +132,8 @@ export function ConnectionOrderSettings({
           weight: 'semibold',
         }),
         foregroundStyle(colors.textSecondary),
+        ...aligned,
+        ...(first ? [padding({ top: device === 'ipad' ? 9 : 13 })] : []),
       ]}>
       {title}
     </Text>
@@ -136,7 +158,13 @@ export function ConnectionOrderSettings({
             return (
               <Section
                 key={profile}
-                header={header(profileName(t, profile, profiles))}
+                modifiers={[
+                  ...sides,
+                  ...(index === owners.length - 1
+                    ? [listSectionSpacing(4)]
+                    : []),
+                ]}
+                header={header(profileName(t, profile, profiles), index === 0)}
                 footer={
                   index === owners.length - 1 ? (
                     <Text
@@ -146,6 +174,7 @@ export function ConnectionOrderSettings({
                             device === 'ipad' ? 'footnote' : 'subheadline',
                         }),
                         foregroundStyle(colors.textSecondary),
+                        ...aligned,
                       ]}>
                       {t('mailboxes.orderFooter')}
                     </Text>
@@ -170,7 +199,10 @@ export function ConnectionOrderSettings({
                     <VStack
                       alignment="leading"
                       spacing={device === 'ipad' ? 2 : 4}
-                      modifiers={[listRowBackground(colors.fillQuiet)]}>
+                      modifiers={[
+                        listRowBackground(colors.fillQuiet),
+                        ...insets(13, 12.5),
+                      ]}>
                       <Text
                         modifiers={[
                           font({
@@ -195,7 +227,7 @@ export function ConnectionOrderSettings({
             );
           })}
           {owners.length === 0 ? null : (
-            <Section>
+            <Section modifiers={sides}>
               <Button
                 label={t('mailboxes.standardOrder')}
                 modifiers={[
@@ -206,6 +238,7 @@ export function ConnectionOrderSettings({
                   }),
                   foregroundStyle(colors.accentInk),
                   listRowBackground(colors.fillQuiet),
+                  ...insets(13),
                 ]}
                 onPress={() => {
                   void save(owners, store.resetMailboxOrder);
