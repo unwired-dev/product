@@ -233,6 +233,12 @@ import { AccountContext } from './registration-gate.tsx';
 import { ReminderBanner, SendMenu } from './send-reminder.tsx';
 import { windowHost } from './settings-window-client.ts';
 import { ProgressBar } from './sync-status.tsx';
+import {
+  forgetReview,
+  reviewOf,
+  ThankedToast,
+  ThankReview,
+} from './thank-and-reply.tsx';
 import { textStyles, usePalette } from './theme.ts';
 import {
   DraftTranslation,
@@ -4591,6 +4597,13 @@ function Editor({
   const deletion = useRef<'backward' | 'forward' | undefined>(undefined);
   const draft = history.present;
   const signed = useSignatureShown(draft, offered);
+  // Thank and Reply's review, which the Reply All it opened shows until Apply or Keep (#3897).
+  const [thanking, setThanking] = useState(() => reviewOf(opening.id));
+  useEffect(() => {
+    forgetReview(opening.id);
+  }, [opening.id]);
+  // The Draft Apply Changes made, whose toast offers Undo while it is the one shown.
+  const [thanked, setThanked] = useState<Draft>();
   const [closeRecord, journalNow] = useRecoveryJournal(
     draft,
     useCallback(() => {
@@ -6060,6 +6073,26 @@ function Editor({
           arrows={!keys.some(({ key }) => key === 'ArrowDown')}
         />
         <QuotedText quoted={draft.quoted} />
+        <ThankReview
+          draft={draft}
+          people={thanking}
+          disabled={paused}
+          onApply={(apply) => {
+            fromControl();
+            setThanking(undefined);
+            // A change that no longer holds, as after a moved recipient was removed, does nothing.
+            const next = apply(authored.current);
+            if (next !== undefined) {
+              change(next);
+              setThanked(historyNow.current.present);
+              // Edit › Undo reaches the Draft's history from its body.
+              bodyInput.current?.focus();
+            }
+          }}
+          onKeep={() => {
+            setThanking(undefined);
+          }}
+        />
         <DraftAssets
           check={check}
           draft={draft}
@@ -6071,6 +6104,13 @@ function Editor({
           }}
           onRemove={removeAsset}
           onResize={resizeAsset}
+        />
+        <ThankedToast
+          draft={draft}
+          applied={thanked}
+          onUndo={() => {
+            travel(undo);
+          }}
         />
         <View style={styles.fields}>
           <View style={[styles.field, { borderTopColor: colors.separator }]}>

@@ -149,6 +149,23 @@ const syntheticPerformance: Readonly<Record<string, SyntheticGmailMessage>> =
     }),
   );
 
+// The `registration-performance` mailbox also holds Ondřej Beneš's introduction of Lena Fischer to
+// the added Gmail mailbox, read and below the base Inbox, which Thank and Reply answers (#3897).
+const syntheticIntroduction: Readonly<Record<string, SyntheticGmailMessage>> = {
+  '19a0c0ffee000061': {
+    from: 'Ondřej Beneš <ondrej@example.invalid>',
+    subject: 'Intro: Mara, meet Lena',
+    snippet: 'Lena is piloting Kestrel, and I think you two should talk.',
+    internalDate: '1759000000000',
+    labelIds: ['INBOX'],
+    text: 'Lena is piloting Kestrel, and I think you two should talk.',
+    headers: [
+      { name: 'To', value: 'Mara Novak <other@example.invalid>' },
+      { name: 'Cc', value: 'Lena Fischer <lena.fischer@example.invalid>' },
+    ],
+  },
+};
+
 // A calendar of one meeting, from Lena Fischer, holding the event's own lines.
 const meetingCalendar = (event: readonly string[], method = 'REQUEST') =>
   [
@@ -537,7 +554,7 @@ export class SyntheticGoogle extends Context.Service<SyntheticGoogle>()(
           : {}),
         ...(scenario === 'registration-forward' ? syntheticForward : {}),
         ...(scenario === 'registration-performance'
-          ? syntheticPerformance
+          ? { ...syntheticPerformance, ...syntheticIntroduction }
           : {}),
       };
       const threadOf = (id: string) =>

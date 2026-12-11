@@ -1098,6 +1098,114 @@ describe('composing Drafts', () => {
     }
   });
 
+  describe('thank and Reply (#3897)', () => {
+    const ondrej = 'To: Ondřej Beneš <ondrej@example.invalid>';
+    const lena = 'Cc: Lena Fischer <lena@example.invalid>';
+    const thanks = 'Thanks, Ondřej (moving you to Bcc).';
+    const introduction = async (subject = 'Intro: Alex, meet Lena') => {
+      const registration = account(connected(['alex@example.invalid']));
+      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+      const gmail = createSyntheticGmail({ messages: 0 });
+      const message = gmail.deliver({
+        from: 'Ondřej Beneš <ondrej@example.invalid>',
+        subject,
+        content: { text: 'You two should talk about the Kestrel pilot.' },
+        headers: {
+          To: 'alex@example.invalid',
+          Cc: 'Lena Fischer <lena@example.invalid>',
+        },
+      });
+      await render(
+        <ReaderApp
+          drafts={createDrafts(storage.native, registration)}
+          gmail={gmail}
+          message={message}
+          registration={registration}
+        />,
+      );
+    };
+    const more = async () => {
+      await press('More');
+      return menuItems().map(({ title }) => title);
+    };
+    const recipients = () =>
+      [ondrej, lena, 'To: Lena Fischer <lena@example.invalid>'].filter(
+        (name) => screen.queryByRole('button', { name }) !== null,
+      );
+
+    it('leads More for an introduction and reviews the Reply All before changing it', async () => {
+      expect.hasAssertions();
+      await introduction();
+      await expect(more()).resolves.toContain('Print…');
+      expect(menuItems()[0]?.title).toBe('Thank Ondřej and Reply to Lena');
+      await chooseMenuItem('Thank Ondřej and Reply to Lena');
+      await expect(
+        screen.findByText('Review these changes'),
+      ).resolves.toBeOnTheScreen();
+      expect(
+        screen.getByLabelText('Ondřej Beneš, from To to Bcc'),
+      ).toBeTruthy();
+      expect(screen.getByLabelText('Lena Fischer, from Cc to To')).toBeTruthy();
+      expect(screen.getByText(`Adds “${thanks}”`)).toBeOnTheScreen();
+      // Nothing changes until Apply Changes.
+      expect(recipients()).toStrictEqual([ondrej, lena]);
+
+      await press('Apply Changes');
+      expect(screen.queryByText('Review these changes')).toBeNull();
+      expect(recipients()).toStrictEqual([
+        'To: Lena Fischer <lena@example.invalid>',
+      ]);
+      expect(
+        screen.getByRole('button', {
+          name: 'Bcc: Ondřej Beneš <ondrej@example.invalid>',
+        }),
+      ).toBeOnTheScreen();
+      expect(screen.getByLabelText('Message body')).toHaveTextContent(thanks);
+      expect(screen.getByText('Recipients changed')).toBeOnTheScreen();
+
+      // The toast's Undo, after the format bar's, puts everything back in one step.
+      const [, toastUndo] = screen.getAllByRole('button', { name: 'Undo' });
+      await act(async () => {
+        await fireEvent.press(toastUndo!);
+      });
+      expect(recipients()).toStrictEqual([ondrej, lena]);
+      expect(screen.getByLabelText('Message body')).not.toHaveTextContent(
+        thanks,
+      );
+      expect(screen.queryByText('Review these changes')).toBeNull();
+
+      // Redo applies it again, and one Edit › Undo restores the Reply All.
+      await press('Redo');
+      expect(screen.getByLabelText('Message body')).toHaveTextContent(thanks);
+      await act(async () => {
+        await fireEvent.press(
+          screen.getAllByRole('button', { name: 'Undo' })[0]!,
+        );
+      });
+      expect(recipients()).toStrictEqual([ondrej, lena]);
+    });
+
+    it('keeps the recipients on Keep Recipients', async () => {
+      expect.hasAssertions();
+      await introduction();
+      await more();
+      await chooseMenuItem('Thank Ondřej and Reply to Lena');
+      await press('Keep Recipients');
+      expect(screen.queryByText('Review these changes')).toBeNull();
+      expect(recipients()).toStrictEqual([ondrej, lena]);
+      expect(screen.queryByText('Recipients changed')).toBeNull();
+    });
+
+    it('leaves Thank and Reply out of More for a message that is not an introduction', async () => {
+      expect.hasAssertions();
+      await introduction('Kestrel pilot');
+      await expect(more()).resolves.not.toContain(
+        'Thank Ondřej and Reply to Lena',
+      );
+      await dismissMenu();
+    });
+  });
+
   it('keeps forward and backward deletion attached to their marked characters', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));

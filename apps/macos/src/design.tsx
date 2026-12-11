@@ -747,7 +747,8 @@ export function MenuPresence({
   );
 }
 
-// The glass toast above the search bar, with its symbol, message and at most one action.
+// The glass toast above the search bar, with its symbol when it has one, message and at most one
+// action.
 export function Toast({
   open,
   symbol,
@@ -759,7 +760,7 @@ export function Toast({
   onAction,
 }: {
   readonly open: boolean;
-  readonly symbol: string;
+  readonly symbol?: string | undefined;
   readonly message: string;
   // What VoiceOver reads for the message, when the toast shows a shorter one.
   readonly messageLabel?: string;
@@ -790,14 +791,16 @@ export function Toast({
         style={StyleSheet.absoluteFill}>
         <Glass cornerRadius={24} />
       </View>
-      <View
-        collapsable={false}
-        style={styles.toastSymbol}>
-        <SFSymbol
-          name={symbol}
-          color={colors.textPrimary}
-        />
-      </View>
+      {symbol === undefined ? null : (
+        <View
+          collapsable={false}
+          style={styles.toastSymbol}>
+          <SFSymbol
+            name={symbol}
+            color={colors.textPrimary}
+          />
+        </View>
+      )}
       <View
         accessible
         accessibilityRole="text"

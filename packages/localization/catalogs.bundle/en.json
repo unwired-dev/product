@@ -98,6 +98,7 @@
     "reply": "Reply",
     "replyAll": "Reply All",
     "forward": "Forward",
+    "thankAndReply": "Thank {{introducer}} and Reply to {{introduced}}",
     "closeResponses": "Close",
     "respondFailed": "The reply or forward didn’t open. Choose Reply or Forward again."
   },
@@ -1633,7 +1634,14 @@
     },
     "introduction": {
       "thanks": "Thanks, {{name}} (moving you to Bcc).",
-      "thanksUnnamed": "Thanks (moving you to Bcc)."
+      "thanksUnnamed": "Thanks (moving you to Bcc).",
+      "review": "Review these changes",
+      "move": "{{from}} → {{to}}",
+      "moveLabel": "{{name}}, from {{from}} to {{to}}",
+      "adds": "Adds “{{line}}”",
+      "keep": "Keep Recipients",
+      "apply": "Apply Changes",
+      "changed": "Recipients changed"
     },
     "response": {
       "wrote": "On {{date}}, {{sender}} wrote:",
