@@ -328,9 +328,16 @@ export function ConnectionColors({
     store.subscribe,
     store.getSnapshot,
   );
-  // The dragged account, the place it started from and how far the pointer moved it.
-  const [drag, setDrag] =
-    useState<Readonly<{ id: string; from: number; dy: number }>>();
+  // The dragged account, the place it started from, how far the pointer moved it, and its
+  // Profile's order when the drag began, so an order another device saves meanwhile cancels it.
+  const [drag, setDrag] = useState<
+    Readonly<{
+      id: string;
+      from: number;
+      dy: number;
+      order: readonly string[];
+    }>
+  >();
   // The account the keyboard or VoiceOver last moved, and how many times in a row.
   const [moved, setMoved] = useState<Readonly<{ id: string; times: number }>>();
   // The height of an account's row, which a dragged row moves by.
@@ -357,8 +364,12 @@ export function ConnectionColors({
     const place = (from: number, dy: number) =>
       Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / height)));
     // `id` moved from its place to `to`.
-    const arranged = (id: string, to: number) => {
-      const rest = ids.filter((each) => each !== id);
+    const arranged = (
+      id: string,
+      to: number,
+      base: readonly string[] = ids,
+    ) => {
+      const rest = base.filter((each) => each !== id);
       return [...rest.slice(0, to), id, ...rest.slice(to)];
     };
     const dragged = rows.find(({ id }) => id === drag?.id);
@@ -413,15 +424,21 @@ export function ConnectionColors({
               }}
               onDrag={(dy) => {
                 setMoved(undefined);
-                setDrag({ id: mailbox.id, from: start, dy });
+                setDrag({
+                  id: mailbox.id,
+                  from: start,
+                  dy,
+                  order: drag?.id === mailbox.id ? drag.order : ids,
+                });
               }}
               onDrop={(dy) => {
                 setDrag(undefined);
-                if (dy !== undefined && place(start, dy) !== at) {
+                const begun = drag?.id === mailbox.id ? drag.order : ids;
+                if (dy !== undefined && place(start, dy) !== start) {
                   order.arrange(
                     profile,
-                    arranged(mailbox.id, place(start, dy)),
-                    ids,
+                    arranged(mailbox.id, place(start, dy), begun),
+                    begun,
                   );
                 }
               }}
