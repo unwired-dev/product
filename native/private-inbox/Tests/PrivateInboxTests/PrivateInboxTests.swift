@@ -67,6 +67,40 @@ struct PrivateInboxTests {
     #expect(DeviceKeychain.failure(errSecDecode) == .unavailable)
   }
 
+  // A sync failing after the rename replaced the file puts the previous document back, or removes
+  // a first one, so a reread shows the unchanged document the failed commit reports (#3885).
+  @Test func failedSyncAfterReplaceKeepsThePreviousDocument() throws {
+    let service = "dev.unwired.private-inbox.tests.\(UUID().uuidString)"
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let keys = DeviceKeychain(service: service + ".database")
+    defer {
+      try? keys.remove("encryption-key")
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let failing = ProtectedDataSwitch()
+    let store = PrivateInboxStore(
+      directory: directory, service: service, protectedDataAvailable: { true },
+      sync: { url in
+        guard failing.available, url.lastPathComponent == "saved-searches.enc" else { return }
+        failing.available = false
+        throw PrivateInboxError.unavailable
+      })
+    failing.available = true
+    #expect(throws: PrivateInboxError.unavailable) {
+      _ = try store.commitSavedSearchDocument(owner: "owner", expectedRevision: 0, document: "a")
+    }
+    let file = directory.appendingPathComponent("saved-searches.enc")
+    #expect(try store.openSavedSearchDocument(owner: "owner") == (0, nil))
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+    #expect(
+      try store.commitSavedSearchDocument(owner: "owner", expectedRevision: 0, document: "a") == 1)
+    failing.available = true
+    #expect(throws: PrivateInboxError.unavailable) {
+      _ = try store.commitSavedSearchDocument(owner: "owner", expectedRevision: 1, document: "b")
+    }
+    #expect(try store.openSavedSearchDocument(owner: "owner") == (1, "a"))
+  }
+
   @Test func protectedDataLockPreservesStorageAndRetriesAfterUnlock() throws {
     let service = "dev.unwired.private-inbox.tests.\(UUID().uuidString)"
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

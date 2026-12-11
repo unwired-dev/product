@@ -34,6 +34,12 @@ mail, reports locked or unavailable storage, and offers **Try Again**. Returning
 to the foreground also reloads storage. Retry neither resets storage nor recovers
 a permanently lost key. There is no reset or key-export API in the app.
 
+A commit reports success only once the replaced file and its folder have reached the
+drive. If that flush fails after the file was replaced, the store puts the previous file
+back, or removes a first one, before reporting the failure, so a reread shows the
+unchanged state the failure reports
+([#3885](https://github.com/unwired-dev/product/issues/3885)).
+
 Independent windows or native store instances cannot
 overwrite completed changes using an older snapshot. An error never falls back to an in-memory Inbox.
 
