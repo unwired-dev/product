@@ -1239,6 +1239,35 @@ const inboxPagesUpTo = (graph: Graph) => {
   };
 };
 
+// `graph` running `act` once before its first delta read of `folder` after `arm`, and refusing
+// every delta read after `refuse`.
+const deltaReads = (graph: Graph, folder: string, act: () => void) => {
+  let armed = false;
+  let refusing = false;
+  return {
+    native: {
+      ...graph.native,
+      graphRequest: (url, owner) => {
+        const delta = url.includes('/messages/delta');
+        if (delta && refusing) {
+          return Promise.resolve({ status: 503, body: '{}' });
+        }
+        if (delta && armed && url.includes(folder)) {
+          armed = false;
+          act();
+        }
+        return graph.native.graphRequest(url, owner);
+      },
+    } satisfies Graph['native'],
+    arm: () => {
+      armed = true;
+    },
+    refuse: () => {
+      refusing = true;
+    },
+  };
+};
+
 // `graph` answering the Inbox history's next rounds with `answer`, by default a refusal, once `from`
 // names the saved document. The Inbox and its history share Graph's delta link, and the Inbox's own
 // round reads it first.
@@ -1360,32 +1389,44 @@ describe('microsoft downloaded history in lists and search', () => {
     expect(shown(inbox, 'TRASH')).toHaveLength(200);
   });
 
-  it('leaves out of search mail the folder cache saw leave before its history did', async () => {
-    expect.hasAssertions();
-    const graph = createGraph();
-    const ids = delivered(graph, 260, 'inbox').toReversed();
-    const history = laterHistoryRounds(graph);
-    const inbox = createInbox(history.native);
-    await inbox.load();
-    await backfilled(inbox);
-    const scope = await graph.native.openMailbox();
-    history.from(scope.document);
-    // Moved in Outlook: the Inbox's round sees it go, then its history's round is refused.
-    const moved = defined(ids.at(1));
-    graph.move(moved, 'archive');
-    await inbox.load();
-    await vi.waitFor(() => {
-      expect(history.served()).toBe(2);
-    });
+  it.each([
+    ['its delta', (graph: Graph, id: string) => graph.move(id, 'archive')],
+    [
+      'a listing once its link expired',
+      (graph: Graph, id: string) => {
+        graph.expireDelta();
+        graph.move(id, 'archive');
+      },
+    ],
+  ])(
+    'leaves out of search mail the folder cache saw leave before its history did, read by %s',
+    async (_, move) => {
+      expect.hasAssertions();
+      const graph = createGraph();
+      const ids = delivered(graph, 260, 'inbox').toReversed();
+      const history = laterHistoryRounds(graph);
+      const inbox = createInbox(history.native);
+      await inbox.load();
+      await backfilled(inbox);
+      const scope = await graph.native.openMailbox();
+      history.from(scope.document);
+      // Moved in Outlook: the Inbox's round sees it go, then its history's round is refused.
+      const moved = defined(ids.at(1));
+      move(graph, moved);
+      await inbox.load();
+      await vi.waitFor(() => {
+        expect(history.served()).toBe(2);
+      });
 
-    const end = inbox.searchHistory('INBOX');
-    await inbox.showOlder('INBOX', Infinity);
-    end();
+      const end = inbox.searchHistory('INBOX');
+      await inbox.showOlder('INBOX', Infinity);
+      end();
 
-    expect(shown(inbox, 'INBOX')).toStrictEqual(
-      ids.filter((id) => id !== moved),
-    );
-  });
+      expect(shown(inbox, 'INBOX')).toStrictEqual(
+        ids.filter((id) => id !== moved),
+      );
+    },
+  );
 
   it('leaves out of search cached mail its history saw leave before the cache did', async () => {
     expect.hasAssertions();
@@ -1569,6 +1610,46 @@ describe('microsoft downloaded history in lists and search', () => {
       const saved = await inboxHistory(graph);
       expect([saved.changes.length, saved.held]).toStrictEqual([22, 22]);
     });
+  });
+
+  it('keeps a revealed row read when another folder caches a stale copy of it', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const projects = graph.createFolder('Projects');
+    const moved = defined(delivered(graph, 1, 'inbox').at(0));
+    delivered(graph, 260, projects);
+    const reads = deltaReads(graph, projects, () => {
+      graph.move(moved, projects);
+    });
+    const inbox = createInbox(reads.native);
+    await inbox.load();
+    await inbox.openView(projects);
+    await backfilled(inbox);
+    // Moved in Outlook once the Inbox's round ended, so its cache keeps a stale copy.
+    reads.arm();
+    await inbox.load();
+    await vi.waitFor(async () => {
+      const folders = await downloaded(graph);
+      expect(folders.get(projects)).toContain(moved);
+    });
+    await inbox.showOlder(projects, Infinity);
+    const row = defined(
+      ready(inbox.getSnapshot())
+        .views?.find(({ label }) => label === projects)
+        ?.messages.find(({ id }) => id === moved),
+    );
+    expect(row.unread).toBe(true);
+
+    reads.refuse();
+    await inbox.organize(row, gmailAction.read);
+
+    const state = ready(inbox.getSnapshot());
+    expect({
+      pending: state.pending,
+      unread: state.views
+        ?.find(({ label }) => label === projects)
+        ?.messages.find(({ id }) => id === moved)?.unread,
+    }).toStrictEqual({ pending: 0, unread: false });
   });
 
   it('marks read and archives revealed mail, which stays settled after a reload', async () => {

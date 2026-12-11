@@ -149,8 +149,8 @@ saw it as a draft, nor once the history drops the folder because the mailbox no 
 folder shows the row until its own next read replaces or drops it; a moved message counts where it
 went. A move Graph confirms is recorded in its destination folder's history, as a draft when
 its source folder's history last read one or it left Sent Items addressed to nobody, so an older removal there no longer hides it; a confirmed
-flag change, such as Mark as Read, to a message no saved folder holds is recorded in the history of
-the folder it is in, so its downloaded row shows it. The move
+flag change, such as Mark as Read, to a message the saved rows of the folder it is in do not hold
+is recorded in that folder's history, so its downloaded row shows it. The move
 is also recorded as a removal in the history of the folder its saved row was in, and an action
 that finds the message gone records its removal in every folder's history, so it no longer counts
 there before that folder reads again. A folder that still holds the message from before a move made
@@ -240,8 +240,9 @@ all of it, so [saved search](gmail-inbox.md#searching-saved-mail) covers every
 message of the folder this device holds, offline too, without asking Microsoft
 ([#3949](https://github.com/unwired-dev/product/issues/3949)). Each message the folder's
 own round reads is recorded in its history, so search shows the folder as that round found
-it while the history has yet to read the change; a saved message the history saw leave
-first is left out of search until that round drops it from the list.
+it while the history has yet to read the change, and a listing after an expired link records
+what it found returned or gone; a saved message the history saw leave first is left out of search
+until that round drops it from the list.
 A folder never opened on this device shows none of its history until it is listed. A folder says
 that older mail stays in Microsoft until its download is complete and revealed.
 Junk Email and Deleted Items show only their newest 200.

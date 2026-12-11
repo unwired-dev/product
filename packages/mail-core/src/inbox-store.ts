@@ -803,14 +803,17 @@ const withRefills = (
 // Microsoft's folder histories once Graph confirmed `message` in `labels`: the folder it left records
 // its removal, so it no longer counts there before that folder reads again. A folder it moved into
 // records it, so an older removal there no longer hides it, and so does the folder it stays in
-// when no cached row holds it, so its revealed row shows a confirmed flag change: a cached row can
-// lack a draft mark only its history holds. It is recorded as a draft when
-// its folder's history last read one or it is a Sent row addressed to nobody: a row saved before
+// when that folder's cache holds no row of it, so its revealed row shows a confirmed flag change:
+// a cached row can lack a draft mark only its history holds. It is recorded as a draft when its
+// folder's history last read one or it is a Sent row addressed to nobody: a row saved before
 // Graph was asked `isDraft` has no mark, and leaving Sent Items drops its recipients.
 const confirmedIn = (
   history: GraphHistory,
   message: GmailMessage,
-  { labels, cached }: Readonly<{ labels: readonly string[]; cached: boolean }>,
+  {
+    labels,
+    cached,
+  }: Readonly<{ labels: readonly string[]; cached: ReadonlySet<string> }>,
 ): GraphHistory => {
   const read = new Map(
     history.folders
@@ -830,7 +833,7 @@ const confirmedIn = (
     folders: history.folders.map((entry) => {
       const into = labels.includes(entry.folder);
       const from = labelsOf(message).includes(entry.folder);
-      return into !== from || (into && !cached)
+      return into !== from || (into && !cached.has(entry.folder))
         ? {
             ...entry,
             history: recorded(entry.history, [
@@ -877,8 +880,16 @@ const settled = (
       : {
           graphHistory: confirmedIn(document.graphHistory, head.message, {
             labels: confirmed,
-            cached: cachedMessages(document).some(
-              ({ id }) => id === head.message.id,
+            // The folders whose cache holds a row of the message.
+            cached: new Set(
+              [
+                { label: 'INBOX', messages: document.messages },
+                ...(document.views ?? []),
+              ].flatMap(({ label, messages }) =>
+                messages.some(({ id }) => id === head.message.id)
+                  ? [label]
+                  : [],
+              ),
             ),
           }),
         }),

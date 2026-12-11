@@ -496,12 +496,30 @@ export function createGraphReader(
               message === undefined,
             ]),
         );
+        // A cached message newer than the listing's end that it no longer holds has left.
+        const ids = new Set(listed.map(({ id }) => id));
+        const oldest = listed.at(-1)?.receivedAt;
+        const left =
+          until === undefined
+            ? (previous?.messages ?? []).flatMap(({ id, receivedAt }) =>
+                !ids.has(id) &&
+                (next === undefined ||
+                  (oldest !== undefined && receivedAt > oldest))
+                  ? [[id, undefined] as const]
+                  : [],
+              )
+            : [];
         return withRead(
           { ...previous, version: 1, messages: listed, checkpoint },
           view,
-          listed.flatMap((message) =>
-            removed.get(message.id) === true ? [[message.id, message]] : [],
-          ),
+          [
+            ...listed.flatMap((message) =>
+              removed.get(message.id) === true
+                ? [[message.id, message] as const]
+                : [],
+            ),
+            ...left,
+          ],
         );
       }
       url = next;
