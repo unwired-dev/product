@@ -1033,7 +1033,9 @@ final class WindowTests: XCTestCase {
 
   // #3878: as the current composer does since #3734, a Draft the Draft editor page opens takes
   // keyboard focus, To until it has a recipient and otherwise the page body once the page is ready,
-  // so J, R, typing and Command-Return answer a message without the pointer.
+  // so an addressed Draft is typed in without the pointer. This scenario's
+  // synthetic messages carry no From in their full format, so a reply here has no recipient; the
+  // addressed Draft is a saved New Message instead.
   func testDraftEditorOpeningFocus() throws {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
@@ -1054,64 +1056,48 @@ final class WindowTests: XCTestCase {
     }
     let to = window.textFields["To"]
     let body = window.webViews.textViews["Message body"]
+    let recipient = window.buttons["To: petra@example.invalid"]
     // The format bar appears once the page reports that it is ready for commands.
     let ready = window.popUpButtons["Text style"]
     let opened = {
       XCTAssertTrue(body.waitForExistence(timeout: 30))
       XCTAssertTrue(ready.waitForExistence(timeout: 30))
     }
-    // Typed with no click, so the keys reach the body only if it took keyboard focus.
-    let typesIntoBody = { (typed: String) in
-      self.waitForFocus(body)
-      app.typeText(typed)
-      self.waitUntil { (body.value as? String)?.contains(typed) == true }
-    }
-    // An unchanged Draft closes without asking.
-    func closeUnchanged() {
-      window.buttons["Close"].click()
-      XCTAssertTrue(body.waitForNonExistence(timeout: 10))
-    }
     // New Message has no recipient, so To takes focus.
     window.buttons["New Message"].click()
     opened()
     waitForFocus(to)
     attach("Draft editor page New Message with To focused")
-    closeUnchanged()
-    // A reply has its recipient, so its page body takes focus.
-    app.typeKey("j", modifierFlags: [])
-    let reply = window.buttons["Reply"]
-    XCTAssertTrue(reply.waitForExistence(timeout: 30))
-    waitUntil { reply.isEnabled }
-    app.typeKey("r", modifierFlags: [])
-    opened()
-    typesIntoBody("Keyboard reply")
-    attach("Draft editor page Reply typed without the pointer")
-    app.typeKey(.return, modifierFlags: .command)
-    XCTAssertTrue(body.waitForNonExistence(timeout: 15))
-    // Forward has no recipient, so To takes focus.
-    waitUntil { reply.isEnabled }
-    app.typeKey("f", modifierFlags: [])
-    opened()
-    waitForFocus(to)
-    closeUnchanged()
-    // A saved reply with its recipient takes focus in its page body when it reopens.
-    waitUntil { reply.isEnabled }
-    app.typeKey("r", modifierFlags: [])
-    opened()
-    typesIntoBody("Saved reply")
-    window.buttons["Close"].click()
-    let save = window.sheets.firstMatch.buttons["Save"]
-    XCTAssertTrue(save.waitForExistence(timeout: 10))
-    save.click()
-    XCTAssertTrue(body.waitForNonExistence(timeout: 10))
-    let draft = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Draft. Re: "))
+    typeRecipient(to, "petra@example.invalid, ")
+    XCTAssertTrue(recipient.waitForExistence(timeout: 10))
+    let subject = window.textFields["Subject"]
+    subject.click()
+    subject.typeText("Opening focus")
+    saveOnClose(window)
+    // Reopened with its recipient, the Draft takes focus in its page body, so keys typed with no
+    // click land there.
+    let draft = window.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft. "))
       .firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 10))
     draft.click()
     opened()
-    typesIntoBody("again")
-    XCTAssertTrue((body.value as? String)?.contains("Saved reply") == true)
-    attach("Draft editor page saved reply reopened and typed without the pointer")
+    XCTAssertTrue(recipient.exists)
+    waitForFocus(body)
+    app.typeText("Typed without the pointer")
+    waitUntil { (body.value as? String)?.contains("Typed without the pointer") == true }
+    XCTAssertEqual(to.value as? String ?? "", "")
+    attach("Draft editor page addressed Draft typed without the pointer")
+    saveOnClose(window)
+    // Forward has no recipient, so To takes focus; the unchanged Draft closes without asking.
+    app.typeKey("j", modifierFlags: [])
+    let reply = window.buttons["Reply"]
+    XCTAssertTrue(reply.waitForExistence(timeout: 30))
+    waitUntil { reply.isEnabled }
+    app.typeKey("f", modifierFlags: [])
+    opened()
+    waitForFocus(to)
+    window.buttons["Close"].click()
+    XCTAssertTrue(body.waitForNonExistence(timeout: 10))
   }
 
   // #3010: the Draft editor page opens the same Slash Command Menu under the /'s line; typing

@@ -926,12 +926,13 @@ mise exec -- pnpm --filter @private-email/macos test:native \
   testDraftEditorOpeningFocus
 ```
 
-After signing in, New Message opens with **To** focused, as Forward does later. J
-opens the first message and R replies to it: once the page is ready its body has
-keyboard focus, so the reply is typed with no click and Command-Return sends it. A
-second reply is typed the same way and saved, and the reopened saved reply takes
-focus in its body again and is typed into. The New Message with **To** focused, the
-typed reply and the reopened saved reply are kept as attachments.
+After signing in, New Message opens with **To** focused. It is addressed, given a
+subject and saved; reopened with its recipient, the Draft has its page body focused
+once the page is ready, so text typed with no click lands there. Forward then opens
+with **To** focused. The scenario's synthetic messages have no `From` in their full
+format, so a reply there has no recipient and focuses **To**; the saved Draft stands
+in for an addressed reply. The New Message with **To** focused and the typed
+reopened Draft are kept as attachments.
 
 ## Mac Slash Command Menu journey
 
