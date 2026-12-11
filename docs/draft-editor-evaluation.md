@@ -173,7 +173,8 @@ their controls stop accepting input and leave VoiceOver immediately.
   body below the fold, and **Send** stays pressable while it waits for a recipient:
   a press, or Command-Return, scrolls to the field it waits for, To or the field
   whose text it refuses, and focuses it, with its reason
-  ([#3954](https://github.com/unwired-dev/product/issues/3954)).
+  ([#3954](https://github.com/unwired-dev/product/issues/3954)). On iPhone and iPad,
+  Cc and Bcc show while either holds unfinished text, as in the current composer.
 - **Signature.** On every host, a New Message, reply or forward starts with its
   From identity's signature, and the editor shows the current composer's
   [signature](drafts.md) after the page body and above the quoted text
