@@ -286,6 +286,9 @@ export type GmailView = Readonly<{
   limited?: true;
   // Listed only for a search under way, so ordinary lists leave them out (#3791).
   searchOnly?: readonly string[];
+  // Listed for ordinary lists, but left out of a search under way: a Microsoft folder's rows its
+  // history saw leave (#3958).
+  searchLeft?: readonly string[];
 }>;
 
 // Unread messages a list counts, without those listed only for a search under way (#3791).
@@ -318,6 +321,8 @@ export type GmailInboxState =
       readonly messages: readonly GmailMessage[];
       // Inbox messages listed only for a search under way, so ordinary lists leave them out.
       readonly searchOnly?: readonly string[];
+      // Inbox messages a search under way leaves out, which ordinary lists keep.
+      readonly searchLeft?: readonly string[];
       // Online search results the reader can open, kept in memory only until the Inbox closes.
       readonly found?: readonly GmailMessage[];
       readonly sync: Sync;
@@ -1787,10 +1792,14 @@ export function createInboxStore(
       publish(render());
     },
   });
-  // A view's rows listed only for a search under way.
+  // A view's rows listed only for a search under way, and those it leaves out.
   const searchOnly = (label: string) => {
     const ids = reveals.searchOnly(label);
-    return ids.length === 0 ? {} : { searchOnly: ids };
+    const left = reveals.searchLeft(label);
+    return {
+      ...(ids.length === 0 ? {} : { searchOnly: ids }),
+      ...(left.length === 0 ? {} : { searchLeft: left }),
+    };
   };
   // The requested and saved views with the requested changes applied, most recent first, each
   // message claimed for organizing; none when no view was opened.

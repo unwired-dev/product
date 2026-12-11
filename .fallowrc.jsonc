@@ -81,9 +81,9 @@
       "dup:d6bbf228:2",
       "dup:a4489f3b:2",
       "dup:64bfc872:2",
-      // The list hooks' reveal of the searched views' downloaded history (#3787), and the search
-      // of the saved mail their lists leave out (#3791).
-      "dup:153517aa:2",
+      // The list hooks' reveal of the searched views' downloaded history (#3787), the search of
+      // the saved mail their lists leave out (#3791), and their rows' folder lookup (#3958).
+      "dup:f638dc71:2",
       // The apps' sync status, counting unread mail in the list without search-only rows (#3791).
       "dup:cfc1b825:2",
     ],

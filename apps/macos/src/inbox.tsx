@@ -33,6 +33,7 @@ import {
   hasNoMail,
   listLoading,
   spansMailboxes,
+  withoutSearchLeft,
   withoutSearchOnly,
 } from '@private-email/mail-core/mailboxes';
 import { profileName } from '@private-email/mail-core/profile-windows';
@@ -1257,7 +1258,12 @@ export function Inbox({
     return listedIn === inboxFolder ? {} : { folder: listedIn };
   };
   // Searches only the mail saved on this device, so it works offline and asks Gmail nothing.
-  const { results, bodiesSearched } = useSavedResults(listed, searched);
+  // Search leaves out the rows a mailbox's search leaves out, which the list keeps (#3958).
+  const searchable = useMemo(
+    () => withoutSearchLeft(listed, folderOf),
+    [listed, folderOf],
+  );
+  const { results, bodiesSearched } = useSavedResults(searchable, searched);
   // Saved search covers the shown views' downloaded history too.
   const savedAnswered = useSearchedHistory(searched, history, bodiesSearched);
   // Asked again when a result is opened or the reader closes, since opening saves the body.

@@ -1329,14 +1329,19 @@ const laterHistoryRounds = (
 };
 
 describe('microsoft downloaded history in lists and search', () => {
-  // The messages a folder shows; the Inbox is its own list.
-  const shown = (inbox: Inbox, label: string) => {
+  // A folder's list; the Inbox is its own.
+  const listOf = (inbox: Inbox, label: string) => {
     const state = ready(inbox.getSnapshot());
-    return (
-      label === 'INBOX'
-        ? state.messages
-        : (state.views?.find((view) => view.label === label)?.messages ?? [])
-    ).map(({ id }) => id);
+    return label === 'INBOX'
+      ? state
+      : state.views?.find((view) => view.label === label);
+  };
+  // The messages a folder shows; a search under way leaves out those it names as left.
+  const shown = (inbox: Inbox, label: string) => {
+    const list = listOf(inbox, label);
+    return (list?.messages ?? []).flatMap(({ id }) =>
+      list?.searchLeft?.includes(id) === true ? [] : [id],
+    );
   };
 
   const defined = <A>(value: A | undefined) => {
@@ -1473,7 +1478,7 @@ describe('microsoft downloaded history in lists and search', () => {
     expect(searched).toStrictEqual([...ids, ...arrivals].toReversed());
   });
 
-  it('leaves out of search cached mail its history saw leave before the cache did', async () => {
+  it('leaves out of search cached mail its history saw leave before the cache did, which the list keeps (#3958)', async () => {
     expect.hasAssertions();
     const graph = createGraph();
     const ids = delivered(graph, 260, 'inbox').toReversed();
@@ -1498,9 +1503,15 @@ describe('microsoft downloaded history in lists and search', () => {
     const end = inbox.searchHistory('INBOX');
     await inbox.showOlder('INBOX', Infinity);
     const searched = shown(inbox, 'INBOX');
+    // Every window shares the list, so one that is not searching still lists the unread row.
+    const listed = listOf(inbox, 'INBOX');
     end();
 
     expect(searched).toStrictEqual(ids.filter((id) => id !== moved));
+    expect([
+      listed?.messages.find(({ id }) => id === moved)?.unread,
+      listed?.searchLeft,
+    ]).toStrictEqual([true, [moved]]);
   });
 
   it('searches mail a listing found below the newest it saves after its removal was folded', async () => {

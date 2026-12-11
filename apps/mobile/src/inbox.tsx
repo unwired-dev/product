@@ -1270,6 +1270,7 @@ export function Inbox({
     scoped,
     several,
     folder,
+    folderOf: listedFolder,
   });
   const { searching, searched, results, online } = searchState;
   // Search widened to every Inbox lists Inbox mail, whatever view the list shows; in a Unified
