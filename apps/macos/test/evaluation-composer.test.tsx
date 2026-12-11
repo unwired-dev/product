@@ -520,7 +520,7 @@ describe('the Tiptap evaluation composer', () => {
     },
   );
 
-  it('removes an empty Draft on Close, deletes an edited one, and stores a refused Send', async () => {
+  it('removes an empty Draft on Close and deletes an edited one', async () => {
     expect.hasAssertions();
     injectedScripts.length = 0;
     const storage = createSyntheticDrafts(() => 'synthetic-product-account');
@@ -539,22 +539,6 @@ describe('the Tiptap evaluation composer', () => {
     await answer('Don’t Save');
     expect(screen.queryByTestId('message-webview')).toBeNull();
     expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
-
-    // Send without recipients stays open with its reason, and the shown version is stored.
-    await press('New Message');
-    await simulatedPage().typed('Hello');
-    await press('Send');
-    expect(
-      screen.getByText('Add a recipient before sending.'),
-    ).toBeOnTheScreen();
-    expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual([
-      { kind: 'paragraph', spans: [{ text: 'Hello' }] },
-    ]);
-    // Close then has nothing to ask about.
-    await press('Close');
-    expect(sheetShown()).toBeUndefined();
-    expect(screen.queryByTestId('message-webview')).toBeNull();
-    expect(draftsOf(drafts.getSnapshot())).toHaveLength(1);
   });
 
   it('retires a reviewed rewrite and unfinished prompt on a Profile change without losing the page’s unsaved body', async () => {

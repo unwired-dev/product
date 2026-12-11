@@ -111,6 +111,13 @@ their controls stop accepting input and leave VoiceOver immediately.
   **Delete Draft**.
 - **Send.** Stores the Draft as shown and queues it, then closes. A refusal, such as
   no recipients, keeps the editor open with its reason; the Draft stays stored.
+  On Mac, as in the current composer, **Send**, **Send Now**, the palette's **Send**
+  and Command-Return are unavailable while the Draft cannot be sent, and say why
+  before anything is pressed: **Add a recipient to send.** under To, an incomplete
+  address under its field, and the other reasons above the body
+  ([#3909](https://github.com/unwired-dev/product/issues/3909)). A refusal only
+  sending can find, such as a Draft changed in another window, still appears after
+  the press.
   On Mac, **Send** is the current composer's [Send menu](drafts.md#storage-and-isolation)
   ([#3424](https://github.com/unwired-dev/product/issues/3424)): **Send Now** sends
   without the Undo Send Window, and **Remind Me to Send…** saves the Draft as
@@ -777,7 +784,7 @@ Component journeys also cover the composer layout: nothing is stored until **Sav
 Draft**; a refused save keeps the editor open with **Try Again** and still asks on the
 next **Close**; an unchanged Draft closes and an empty one is removed without asking;
 **Delete Draft** removes the Draft; a refused **Send** stays open with its reason and
-stores the shown version; the iPhone Format panel, its keyboard hand-off and Writing
+stores the shown version, and on Mac **Send** waits for a recipient first; the iPhone Format panel, its keyboard hand-off and Writing
 tools; the iPad format bar; and the conversion menu and its accessibility action.
 The Mac component journey substitutes the native close module and checks window
 routing, repeated requests, Cancel, failed Save and successful Save. The native

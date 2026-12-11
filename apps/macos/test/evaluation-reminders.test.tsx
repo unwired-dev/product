@@ -14,7 +14,13 @@ import {
   createSyntheticGmail,
   syntheticConnections,
 } from '@private-email/mail-core/testing/gmail-mailbox';
-import { act, render, screen, waitFor } from '@testing-library/react-native';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react-native';
 
 import { App, alex, registration } from './evaluation-app.tsx';
 import { answer, lastAdded, press, simulatedPage } from './evaluation-page.ts';
@@ -266,18 +272,40 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
     }
   });
 
-  it('refuses a Draft without a recipient before asking to send without a quoted image', async () => {
+  it('keeps Send unavailable without a recipient, and stores the shown version when the Outbox refuses a Send (#3909)', async () => {
     expect.hasAssertions();
-    const sender = await device({ to: [], quoted: cancelledQuote });
+    const sender = await device({ to: [] });
     try {
       await open(sender);
+      // Send waits for a recipient, and To says so before anything is pressed.
+      const blocked = () => ({
+        send: screen.getByRole('button', { name: 'Send' }).props
+          .accessibilityState?.disabled,
+        reason: screen.queryByLabelText('Add a recipient to send.') !== null,
+      });
+      expect(blocked()).toStrictEqual({ send: true, reason: true });
+      await simulatedPage().typed('Hello');
+      await act(async () => {
+        fireEvent.changeText(
+          screen.getByLabelText('To'),
+          'sam@example.invalid',
+        );
+        fireEvent(screen.getByLabelText('To'), 'submitEditing');
+      });
+      expect(blocked()).toStrictEqual({ send: false, reason: false });
+      // A Send the Outbox refuses stays open with its reason, and the shown version is stored.
+      jest.spyOn(sender.drafts, 'admit').mockResolvedValueOnce(false);
       await press('Send', false);
       await acknowledge();
-      await screen.findByText('Add a recipient before sending.');
-      expect({
-        asked: sheetsShown(),
-        quoted: draftsOf(sender.drafts.getSnapshot())[0]?.quoted,
-      }).toStrictEqual({ asked: [], quoted: cancelledQuote });
+      await expect(
+        screen.findByText(
+          'This Draft changed in another window. Review it, then send it again.',
+        ),
+      ).resolves.toBeOnTheScreen();
+      expect(draftsOf(sender.drafts.getSnapshot())[0]).toMatchObject({
+        to: [{ address: 'sam@example.invalid' }],
+        body: [{ kind: 'paragraph', spans: [{ text: 'Hello' }] }],
+      });
     } finally {
       sender.outbox.dispose();
     }

@@ -2635,6 +2635,20 @@ const blockedBy = (
     ? undefined
     : refusal;
 
+// Why Send is unavailable for `draft`, with `running` the imports running now, followed as its
+// mailboxes change.
+export function useSendBlocked(draft: Draft, running: ReadonlySet<string>) {
+  const outbox = useOutbox();
+  const mailboxList = use(MailboxesContext);
+  return blockedBy(
+    useSyncExternalStore(mailboxList.subscribe, () =>
+      outbox.refusal(finishedEntries(draft)),
+    ),
+    draft,
+    running,
+  );
+}
+
 // Before Send and Send Now: asks in a sheet on `root`, once at a time, to leave out the files of
 // `getDraft` that were not added, then calls `send` with the files to remove. With none to leave
 // out, or when something else keeps the Draft from sending, `send` runs at once with none, so that
@@ -4566,18 +4580,10 @@ function Editor({
   // A control that also waits while Save or Send is pending.
   const lockedUnless = (available: boolean) => paused || !available;
   const outbox = useOutbox();
-  // Why Send is unavailable for the Draft shown, followed as its mailboxes change.
-  const mailboxList = use(MailboxesContext);
   // Imports running now; an 'importing' file outside them was interrupted, so Send Now names only
   // a running one.
   const imports = useSyncExternalStore(store.subscribe, store.getImports);
-  const blocked = blockedBy(
-    useSyncExternalStore(mailboxList.subscribe, () =>
-      outbox.refusal(finishedEntries(history.present)),
-    ),
-    history.present,
-    imports,
-  );
+  const blocked = useSendBlocked(history.present, imports);
   useReportDraftSender(history.present.connection);
   const draftReminder = useDraftReminder(
     history.present.id,

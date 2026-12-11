@@ -124,6 +124,7 @@ import {
   useDraftReminder,
   useLeftOutFiles,
   useRecoveryJournal,
+  useSendBlocked,
   useSlashMenu,
 } from './composer.tsx';
 import { askInSheet, MenuPresence, ToolbarButton } from './design.tsx';
@@ -1424,11 +1425,13 @@ function EvaluationEditor({
   // Imports running now; while one is, Send waits and names its file.
   const imports = useSyncExternalStore(store.subscribe, store.getImports);
   const waiting = addingAsset(draft, imports)?.name;
+  // Why Send is unavailable, as in the current composer.
+  const blocked = useSendBlocked(draft, imports);
   const sendButton = (
     <SendMenu
       below={renderToolbar !== undefined}
       disabled={closing === 'saving'}
-      sendable={waiting === undefined}
+      sendable={blocked === undefined}
       waiting={waiting}
       reminder={draftReminder.reminder}
       onSend={() => {
@@ -1467,7 +1470,7 @@ function EvaluationEditor({
             { id: draft.id, subject: draft.subject },
             {
               send: offered(
-                closing !== 'saving' && waiting === undefined,
+                closing !== 'saving' && blocked === undefined,
                 () => {
                   void sendAsking();
                 },
@@ -1563,6 +1566,8 @@ function EvaluationEditor({
           closing={closing}
           draft={draft}
           refused={refused}
+          blocked={blocked}
+          waiting={waiting}
           onClose={() => {
             void saveDraft();
           }}
@@ -1760,6 +1765,7 @@ function EvaluationEditor({
           draft={draft}
           getDraft={getDraft}
           focusTo={addressing}
+          required={blocked === 'recipients'}
           editable={closing !== 'saving' && !sending}
           onChange={changeFields}
           onCaretMove={() => {
