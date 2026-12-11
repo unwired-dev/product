@@ -1479,6 +1479,18 @@ describe('entering Draft recipients', () => {
     expect(empty.draft.to).toStrictEqual([tomas]);
   });
 
+  it('names a Draft addressed To alone without its role on iPhone’s Drafts screen', () => {
+    expect.hasAssertions();
+    const to = [{ name: 'Oliver', address: 'oliver@example.com' }];
+    expect(recipientSummary(english, { ...draft, to }, { bareTo: true })).toBe(
+      'Oliver',
+    );
+    // Any Cc or Bcc keeps every role.
+    expect(
+      recipientSummary(english, { ...draft, to, cc: to }, { bareTo: true }),
+    ).toBe('To Oliver · Cc Oliver');
+  });
+
   it('summarizes recipients by their To, Cc and Bcc roles', () => {
     expect.hasAssertions();
     expect(recipientSummary(english, draft)).toBe('No recipients');
@@ -1509,7 +1521,11 @@ describe('entering Draft recipients', () => {
         return `person-${index}@example.invalid`;
       },
     }));
-    const summary = recipientSummary(english, { ...draft, to: many }, 40);
+    const summary = recipientSummary(
+      english,
+      { ...draft, to: many },
+      { limit: 40 },
+    );
     expect(summary).toBe('To person-0@example.invalid, person-1@ex');
     expect(reads).toBe(2);
     // A shortened row cannot mistake a surrogate cut for an exact-length summary.

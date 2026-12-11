@@ -416,6 +416,9 @@ const framePin = {
 };
 const pinSize = (icon: string, size: number | undefined) =>
   icon === 'pin' ? size : undefined;
+// iPhone's Drafts row draws its `doc` about 12 by 14pt, smaller than the default symbol (#3957).
+const mailboxesSymbolSize = (icon: string) =>
+  icon === 'doc' && compact ? 13.5 : pinSize(icon, framePin.mailboxes);
 
 // What VoiceOver hears for an item's count: unread mail unless the item names it otherwise.
 const countText = (
@@ -478,7 +481,7 @@ function Item({
               <SFSymbol
                 name={icon}
                 color={colors.accentInk}
-                size={pinSize(icon, framePin.mailboxes)}
+                size={mailboxesSymbolSize(icon)}
               />
             </View>
             <Text

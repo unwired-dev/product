@@ -309,7 +309,8 @@ export function DraftListRow({
   const { t } = useLocalization();
   const primaryColor = selected ? colors.accentOnFill : colors.textPrimary;
   const secondaryColor = selected ? colors.accentOnFill : colors.textSecondary;
-  const { subject, recipients, from } = draftSummary(t, draft);
+  // Its VoiceOver label keeps the recipients' roles.
+  const { subject, recipients, from } = draftSummary(t, draft, true);
   const time = useMessageTime(new Date(draft.updatedAt).toISOString(), now);
   // An empty body has no excerpt line, as in the Inbox's Draft rows.
   const preview = previewOf(textOf(draft.body));
