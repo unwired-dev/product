@@ -186,17 +186,23 @@ describe('saved search of IMAP downloaded history', () => {
     end();
   });
 
-  it('keeps a history row an open reader shows after its search ends, until the reader closes', async () => {
+  it('keeps a history row an open reader shows after its search ends, settled, until the reader closes', async () => {
     expect.hasAssertions();
     const imap = createImap();
     fill(imap, 'INBOX', 250);
     const inbox = await opened(imap);
     const end = await searched(inbox, 'INBOX');
-    const { id } = inboxRow(inbox, 'INBOX 10');
+    const row = inboxRow(inbox, 'INBOX 10');
+    const { id } = row;
     const close = inbox.retainMessage(id, Symbol('reader'));
 
     end();
     expect(inbox.message(id)?.subject).toBe('INBOX 10');
+    await inbox.organize(row, { kind: 'read' });
+    await vi.waitFor(() => {
+      expect(ready(inbox.getSnapshot()).pending).toBe(0);
+    });
+    expect(inbox.message(id)?.unread).toBe(false);
     close();
     expect(inbox.message(id)).toBeUndefined();
   });

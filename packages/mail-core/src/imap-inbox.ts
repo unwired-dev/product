@@ -2315,7 +2315,10 @@ export function createImapInbox(
     const history = document?.history?.find(
       (saved) => saved.folder === folder && saved.uidValidity === uidValidity,
     );
-    let left = revised.size;
+    // Mail from the history's UIDNEXT on was not downloaded yet.
+    let left = [...revised.keys()].filter(
+      (uid) => uid < (history?.top ?? 0),
+    ).length;
     for (const { name: replaced } of history?.segments ?? []) {
       if (left === 0) {
         break;
@@ -2720,6 +2723,15 @@ export function createImapInbox(
         ...view,
         messages: settledMessages(view.messages, change, answer),
       });
+    }
+    const shown = readerRows.get(change.message.id);
+    if (shown !== undefined) {
+      const [retained] = settledMessages([shown], change, answer);
+      if (retained === undefined) {
+        readerRows.delete(change.message.id);
+      } else {
+        readerRows.set(change.message.id, retained);
+      }
     }
     const searched = found.get(change.message.id);
     if (searched !== undefined) {
@@ -4582,7 +4594,7 @@ export function createImapInbox(
         historySearches.delete(folder);
         for (const id of readers.keys()) {
           const row = searchedRow(id);
-          if (row !== undefined) {
+          if (row?.folder === folder) {
             readerRows.set(id, row);
           }
         }
