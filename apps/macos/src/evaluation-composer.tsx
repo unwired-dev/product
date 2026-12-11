@@ -291,7 +291,8 @@ const sameEntry = (one: Recipient, other: Recipient) =>
   one.name === other.name;
 // The Draft with each recipient whose field differs between `from` and `to` moved to its place in
 // `to`, while the Draft still has that entry, name and all, in its `from` field; every other
-// recipient stays as it is. All of them leave before any arrives, so each keeps its place.
+// recipient stays as it is. All of them leave before any arrives, and each arrives after the
+// nearest recipient before it in `to` that the Draft still has, so each keeps its place.
 const moved = (draft: Draft, from: Recipients, to: Recipients): Draft => {
   const before = { ...draft, ...from };
   const fields = ['to', 'cc', 'bcc'] as const;
@@ -319,10 +320,26 @@ const moved = (draft: Draft, from: Recipients, to: Recipients): Draft => {
     next[was] = next[was].filter((each) => !sameEntry(each, recipient));
   }
   for (const { recipient, index, field } of moves) {
-    next[field].splice(index, 0, recipient);
+    let at = 0;
+    for (const neighbour of to[field].slice(0, index)) {
+      const found = next[field].findIndex((each) => sameEntry(each, neighbour));
+      if (found !== -1) {
+        at = found + 1;
+      }
+    }
+    next[field].splice(at, 0, recipient);
   }
   return next;
 };
+// The recipients without anyone `touched`, whom Thank and Reply's Undo and Redo then leave alone.
+const without = (
+  recipients: Recipients,
+  touched: (address: string) => boolean,
+): Recipients => ({
+  to: recipients.to.filter(({ address }) => !touched(address)),
+  cc: recipients.cc.filter(({ address }) => !touched(address)),
+  bcc: recipients.bcc.filter(({ address }) => !touched(address)),
+});
 
 // A Command Palette handler while its control is available.
 const offered = (available: boolean, run: () => void) =>
@@ -1209,9 +1226,18 @@ function EvaluationEditor({
   };
   // A Subject edited by hand is the person's: no later Undo or Redo of a template changes it.
   const changeFields = (next: Draft) => {
-    if (next.subject !== authored.current.subject) {
+    const previous = authored.current;
+    if (next.subject !== previous.subject) {
       templateEdits.current = [];
     }
+    // A person removed or moved by hand stays where the person put them.
+    const touched = (address: string) =>
+      recipientRole(previous, address) !== recipientRole(next, address);
+    thankEdits.current = thankEdits.current.map((edit) => ({
+      ...edit,
+      before: without(edit.before, touched),
+      after: without(edit.after, touched),
+    }));
     change(next);
   };
   // fallow-ignore-end code-duplication

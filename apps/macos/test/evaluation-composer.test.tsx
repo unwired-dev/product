@@ -1682,6 +1682,24 @@ describe('the Tiptap evaluation composer', () => {
       ondrej,
       'To: sam@example.invalid',
     ]);
+
+    // Once the person removes and adds back someone Thank and Reply moved, its Undo leaves them be.
+    await report({
+      document: thanked,
+      restored: true,
+      replacements: [applied],
+    });
+    expect(recipients()).toStrictEqual(moved);
+    await press(moved[1]!);
+    await press('Show Cc and Bcc');
+    await act(async () => {
+      await fireEvent.changeText(
+        screen.getByLabelText('Bcc'),
+        'Ondřej Beneš <ondrej@example.invalid>, ',
+      );
+    });
+    await report({ document: reply, restored: true, replacements: [] });
+    expect(recipients()).toStrictEqual([lena, moved[1]]);
   });
 
   it('runs an Insert command or writing tool from the Slash Command Menu once the page removed its query', async () => {

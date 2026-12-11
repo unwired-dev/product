@@ -386,8 +386,9 @@ the current composer's:
   Draft is still the one Apply Changes made, so the page refuses it after an
   edit the host has not seen yet. The page's Undo of that edit, from the toast
   or Command-Z, moves each person back to their place, and its Redo moves them
-  again, while that person's entry is still where the last step left it; a
-  recipient added or re-entered by hand stays ([#3948](https://github.com/unwired-dev/product/issues/3948)).
+  again, after the nearest recipient before them that is still there. A
+  recipient added by hand stays, and so does anyone removed or moved by hand
+  since ([#3948](https://github.com/unwired-dev/product/issues/3948)).
 - **Inline predictions.** On the Mac, WebKit may offer the rest of a word by
   replacing the word before the caret and ending the change at once with a
   `compositionend`. The page cancels that replacement, so the prediction stays
