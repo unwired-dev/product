@@ -405,8 +405,10 @@ function EvaluationEditor({
   >();
   const captureNow = useRef<typeof captured>(undefined);
   const captureGeneration = useRef(0);
-  // Whether the captured Writing tools request is running, so Escape in the body stops it.
+  // Whether the captured Writing tools request is running, so Escape in the body stops it; the ref
+  // is current before React commits, so an Escape right after the result never dismisses it.
   const [assisting, setAssisting] = useState(false);
+  const assistingNow = useRef(false);
   const forget = useCallback(() => {
     captureNow.current = undefined;
     setCaptured(undefined);
@@ -960,7 +962,7 @@ function EvaluationEditor({
     } else if (message.key === 'Escape') {
       // With no menu open, Escape in the body stops a running Writing tools request as its Cancel
       // does; the body losing focus does not.
-      if (assisting && !menus.shown && message.left !== true) {
+      if (assistingNow.current && !menus.shown && message.left !== true) {
         forget();
       }
       menus.close();
@@ -1498,7 +1500,8 @@ function EvaluationEditor({
               onApply={applyCaptured}
               onClose={forget}
               onState={(state) => {
-                setAssisting(state === 'generating');
+                assistingNow.current = state === 'generating';
+                setAssisting(assistingNow.current);
               }}
             />
           </View>

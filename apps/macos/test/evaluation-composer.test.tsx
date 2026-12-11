@@ -1120,7 +1120,7 @@ describe('the Tiptap evaluation composer', () => {
       });
     };
     await batched(edit(1, 'Hi\n'));
-    await batched(edit(2, 'Hi\n/'), { type: 'key', key: 'Escape' });
+    await batched(edit(2, 'Hi\n/'), { type: 'key', key: 'Escape', left: true });
     expect(menu()).toBeNull();
     await batched(edit(3, 'Hi\n'));
     await batched(edit(4, 'Hi\n/'));
