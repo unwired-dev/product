@@ -75,6 +75,10 @@ import { Inbox } from '../src/inbox.tsx';
 import { InboxProvider, ProfileScope } from '../src/mailbox.tsx';
 import { MessageDetail } from '../src/message-detail.tsx';
 import { PinsContext } from '../src/pins.tsx';
+import {
+  createReaderSteps,
+  ReaderStepsContext,
+} from '../src/reader-chrome.tsx';
 import { RegistrationGate } from '../src/registration-gate.tsx';
 import { SelectionPaneHost } from '../src/selection-pane.tsx';
 import { Mailboxes } from '../src/sidebar.tsx';
@@ -805,12 +809,15 @@ async function renderConnected(
   provider: 'gmail' | 'microsoft-graph' = 'gmail',
   {
     windowBar,
+    readerSteps,
     pinsFor,
     unsubscribe,
     toolbar = false,
     covered = false,
   }: Readonly<{
     windowBar?: ReturnType<typeof createWindowBar>;
+    // iPhone's reader steps through the list, as the app shares them over its collapsed columns.
+    readerSteps?: ReturnType<typeof createReaderSteps>;
     // The composer, expanded to the regular-width window, covers the list.
     covered?: boolean;
     // iPhone's system toolbar in place of the floating bar.
@@ -924,7 +931,9 @@ async function renderConnected(
   }
   await render(
     <WindowBarContext value={windowBar}>
-      <Connected />
+      <ReaderStepsContext value={readerSteps}>
+        <Connected />
+      </ReaderStepsContext>
     </WindowBarContext>,
   );
   return {
@@ -2024,6 +2033,57 @@ describe('connected Gmail Inbox', () => {
       columns.restore();
       platform.restore();
     }
+  });
+
+  it('opens the previous and next message from iPhone’s reader, each disabled at the list’s end', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    for (const subject of ['Lunch on Friday', 'Tickets for Lisbon']) {
+      gmail.deliver({ subject });
+    }
+    await renderConnected(gmail.native, 'gmail', {
+      toolbar: true,
+      readerSteps: createReaderSteps(),
+    });
+    await fireEvent.press(
+      await screen.findByRole('button', { name: /Tickets for Lisbon/u }),
+    );
+    await expect(
+      screen.findByRole('header', { name: 'Tickets for Lisbon' }),
+    ).resolves.toBeVisible();
+    // The reader's kept bar, which names Previous and Next.
+    const steps = () => {
+      const chrome = screen.container
+        .queryAll(({ type }) => type === 'UnwiredNavigationChrome')
+        .find(({ props }) => props.nextLabel !== undefined);
+      ok(chrome);
+      return chrome;
+    };
+    expect(steps().props).toMatchObject({
+      previousLabel: 'Previous Message',
+      nextLabel: 'Next Message',
+      previousEnabled: false,
+      nextEnabled: true,
+    });
+
+    await act(async () => {
+      await fireEvent(steps(), 'step', { nativeEvent: { next: true } });
+    });
+    await expect(
+      screen.findByRole('header', { name: 'Lunch on Friday' }),
+    ).resolves.toBeVisible();
+    await waitFor(() => {
+      expect(steps().props).toMatchObject({
+        previousEnabled: true,
+        nextEnabled: false,
+      });
+    });
+    await act(async () => {
+      await fireEvent(steps(), 'step', { nativeEvent: { next: false } });
+    });
+    await expect(
+      screen.findByRole('header', { name: 'Tickets for Lisbon' }),
+    ).resolves.toBeVisible();
   });
 
   it('opens the next and previous search result beside iPad’s reader with Down and Up Arrow in the search field', async () => {

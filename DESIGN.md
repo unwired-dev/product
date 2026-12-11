@@ -278,8 +278,9 @@ styles) so the file stays editable.
   approved [iOS Thread](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2758-445)
   frame draws them.
   On iPhone the navigation bar's system Back returns to the list and shows the
-  mailbox's unread count on a disk beside its chevron, as Mail does; the subject
-  sits on a fixed row beneath the bar.
+  mailbox's unread count on a disk beside its chevron, as Mail does; Previous
+  (`chevron.up`) and Next (`chevron.down`) share one glass capsule at the bar's
+  trailing end; the subject sits on a fixed row beneath the bar.
   No message is tinted while the Thread is simply open; the Selected Message
   takes `accent/selection-subtle` and a 4pt bar only while the Command Palette
   targets it.

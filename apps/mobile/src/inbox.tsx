@@ -138,6 +138,7 @@ import {
   useOutboxView,
 } from './outbox.tsx';
 import { usePinAction, usePinned } from './pins.tsx';
+import { ReaderStepsContext } from './reader-chrome.tsx';
 import {
   AccountContext,
   SettingsCoveredContext,
@@ -1715,10 +1716,8 @@ export function Inbox({
     );
   };
   // fallow-ignore-end code-duplication
-  // On iPad beside the reader, a hardware keyboard's J and K open the message row below or above the
-  // open one, as on the Mac (#3436), and scroll it to the list's middle. With none open, J opens the
-  // first. Down and Up Arrow in the search field do the same (#3858).
-  const moveSelection = (next: boolean, keepFocus = false) => {
+  // The message row below or above the open one; with none open, the first row below.
+  const adjacentRow = (next: boolean) => {
     const step = next ? 1 : -1;
     const messageRows = sections.flatMap(({ key, data }) =>
       data.flatMap((item) =>
@@ -1741,14 +1740,20 @@ export function Inbox({
     const at =
       last === -1 ? messageRows.findIndex((_, index) => isOpen(index)) : last;
     if (at === -1 && !next) {
-      return;
+      return { open: false, target: undefined };
     }
     // A copy of the open message beside it, saved and on the server, is passed over.
     let to = at === -1 ? 0 : at + step;
     while (isOpen(to)) {
       to += step;
     }
-    const target = messageRows[to];
+    return { open: at !== -1, target: messageRows[to] };
+  };
+  // On iPad beside the reader, a hardware keyboard's J and K open the message row below or above the
+  // open one, as on the Mac (#3436), and scroll it to the list's middle. With none open, J opens the
+  // first. Down and Up Arrow in the search field do the same (#3858).
+  const moveSelection = (next: boolean, keepFocus = false) => {
+    const { target } = adjacentRow(next);
     if (target === undefined) {
       return;
     }
@@ -1760,6 +1765,19 @@ export function Inbox({
     };
     scrollToRow(revealing.current);
   };
+  // iPhone's reader steps through the list with Previous and Next (#3926), only from a listed message.
+  const readerSteps = use(ReaderStepsContext);
+  useEffect(() => {
+    const above = adjacentRow(false);
+    const below = adjacentRow(true);
+    readerSteps?.set(
+      {
+        previous: above.open && above.target !== undefined,
+        next: below.open && below.target !== undefined,
+      },
+      moveSelection,
+    );
+  });
   const onMessage = useMessageKeys(
     { beside: beside.beside, visible, selecting: selection.selecting },
     moveSelection,
