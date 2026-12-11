@@ -1651,16 +1651,27 @@ export function Inbox({
     const section = sections.find(({ data }) =>
       data.some((row) => row === item),
     );
-    if (item !== undefined && section !== undefined) {
-      revealing.current = { section: section.key, row: rowKey(item), tries: 0 };
-      scrollToRow(revealing.current);
+    if (item === undefined || section === undefined) {
+      return undefined;
     }
+    const pending = { section: section.key, row: rowKey(item), tries: 0 };
+    revealing.current = pending;
+    scrollToRow(pending);
+    return pending;
   });
   const extended = selection.extended?.at;
   useEffect(() => {
-    if (extended !== undefined) {
-      onExtended();
+    if (extended === undefined) {
+      return undefined;
     }
+    const pending = onExtended();
+    // Ending selecting, or a tap that changes the selection, stops that scroll still trying again,
+    // but not a J or K scroll that came after it.
+    return () => {
+      if (revealing.current === pending) {
+        revealing.current = undefined;
+      }
+    };
   }, [extended]);
   const empty = (
     <EmptyInbox
