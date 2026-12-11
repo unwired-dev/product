@@ -120,13 +120,15 @@ export const recorded = (
   const left = new Set(
     found.flatMap(([id, message]) => (inAllMail(message) ? [] : [id])),
   );
+  const kept = ({ id }: MailboxHistory['changes'][number], index: number) =>
+    index < through || !ids.has(id);
+  const held = history.changes.slice(0, history.held ?? 0).filter(kept).length;
   return withBodies(
     {
-      ...history,
+      ...Struct.omit(history, ['held']),
+      ...(held === 0 ? {} : { held }),
       changes: [
-        ...history.changes.filter(
-          ({ id }, index) => index < through || !ids.has(id),
-        ),
+        ...history.changes.filter(kept),
         ...found.map(([id, message]) =>
           message !== undefined && inAllMail(message)
             ? { id, message }
@@ -221,7 +223,7 @@ export const foldDue = (history: MailboxHistory) =>
   history.folding !== undefined ||
   (history.previous === undefined &&
     history.reconcilingThrough === undefined &&
-    history.changes.length >= foldAt &&
+    history.changes.length - (history.held ?? 0) >= foldAt &&
     (history.current.segments.length > 0 || history.current.complete === true));
 
 // Changed messages no segment held whose receipt falls within a segment's range, as mail restored
@@ -253,7 +255,7 @@ const restoredInto = (
 // from Spam or Trash does. When the last segment is written, mail that arrived after the pass
 // began joins a new first segment. Older mail joins a new last one if the pass is complete or
 // its receipt equals the last segment's oldest; a later page may miss restored mail at that tie.
-// A later page lists the others.
+// The others stay held among the changes until a later fold can place them.
 // fallow-ignore-next-line complexity -- One step writes changed, restored, arrived and older mail into date-ordered segments.
 export const foldStep = Effect.fnUntraced(function* <E>(
   history: MailboxHistory,
@@ -339,12 +341,26 @@ export const foldStep = Effect.fnUntraced(function* <E>(
   const arrived = unheld.filter(
     ({ receivedAt }) => newest === undefined || receivedAt >= newest,
   );
+  const placeable = ({ receivedAt }: GmailMessage) =>
+    pass.complete === true || receivedAt === oldest;
   const older = unheld.filter(
-    ({ receivedAt }) =>
-      newest !== undefined &&
-      receivedAt < newest &&
-      (pass.complete === true || receivedAt === oldest),
+    (message) =>
+      newest !== undefined && message.receivedAt < newest && placeable(message),
   );
+  const later = new Set(
+    history.changes.slice(folding.through).map(({ id }) => id),
+  );
+  // Older mail an incomplete pass cannot place yet, such as mail restored below the segments read,
+  // stays among the changes until a later fold can.
+  const held = unheld
+    .filter(
+      (message) =>
+        newest !== undefined &&
+        message.receivedAt < newest &&
+        !placeable(message),
+    )
+    .filter(({ id }) => !later.has(id))
+    .map((message) => ({ id: message.id, message }));
   if (arrived.length > 0) {
     const name = yield* newName;
     written.push([name, arrived]);
@@ -360,7 +376,8 @@ export const foldStep = Effect.fnUntraced(function* <E>(
       {
         ...(history.total === undefined ? {} : { total: history.total }),
         current: { ...pass, segments: kept },
-        changes: history.changes.slice(folding.through),
+        ...(held.length === 0 ? {} : { held: held.length }),
+        changes: [...held, ...history.changes.slice(folding.through)],
       },
       history.bodies ?? [],
       history.reconciling ?? [],

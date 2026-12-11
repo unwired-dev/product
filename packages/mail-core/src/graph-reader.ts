@@ -365,6 +365,30 @@ type GraphCheckpoint = Extract<
   MailboxDocument['checkpoint'],
   { kind: 'graph-listing' | 'graph-current' }
 >;
+// `document` with the messages a round read of `view` recorded in that folder's history, as Graph
+// says they are now, drafts included, so search shows the folder as it is before the history's own
+// round reads the change.
+const withRead = <D extends MailboxDocument>(
+  document: D,
+  view: string,
+  read: ReadonlyArray<readonly [string, GmailMessage | undefined]>,
+): D => {
+  const history = document.graphHistory;
+  return history === undefined || read.length === 0
+    ? document
+    : {
+        ...document,
+        graphHistory: {
+          ...history,
+          folders: history.folders.map((entry) =>
+            entry.folder === view
+              ? { ...entry, history: recorded(entry.history, read) }
+              : entry,
+          ),
+        },
+      };
+};
+
 type GraphDocument = MailboxDocument &
   Readonly<{ checkpoint: GraphCheckpoint }>;
 const isGraphCheckpoint = (
@@ -443,13 +467,15 @@ export function createGraphReader(
       checkpoint,
       until,
       view,
+      top = cacheLimit,
     }: Readonly<{
       checkpoint: GraphCheckpoint;
       until?: string;
       view: string;
+      top?: number;
     }>,
   ) {
-    let url = graphMessages(view, cacheLimit, until);
+    let url = graphMessages(view, top, until);
     const messages = new Map<string, GmailMessage>();
     // A page may be shorter than $top. Bound even empty or repeated continuation pages.
     for (let pages = 0; pages < cacheLimit; pages += 1) {
@@ -458,16 +484,28 @@ export function createGraphReader(
         messages.set(message.id, folderMessage(message, view));
       }
       const next = page['@odata.nextLink'];
-      if (next === undefined || messages.size >= cacheLimit) {
-        return {
-          ...previous,
-          version: 1,
-          messages: Arr.sort([...messages.values()], newestFirst).slice(
-            0,
-            cacheLimit,
+      if (next === undefined || messages.size >= top) {
+        const all = Arr.sort([...messages.values()], newestFirst);
+        const listed = all.slice(0, cacheLimit);
+        // Graph listed these: one the folder's history last saw leave has returned, and one below the
+        // newest the cache keeps is recorded too, since only the history can show it.
+        const removed = new Map(
+          previous?.graphHistory?.folders
+            .find(({ folder }) => folder === view)
+            ?.history.changes.map(({ id, message }) => [
+              id,
+              message === undefined,
+            ]),
+        );
+        return withRead(
+          { ...previous, version: 1, messages: listed, checkpoint },
+          view,
+          all.flatMap((message, index) =>
+            index >= cacheLimit || removed.get(message.id) === true
+              ? [[message.id, message] as const]
+              : [],
           ),
-          checkpoint,
-        } satisfies MailboxDocument;
+        );
       }
       url = next;
     }
@@ -554,19 +592,26 @@ export function createGraphReader(
     };
     let messages = merged.slice(0, cacheLimit);
     const edge = cacheEdge(document);
+    // The refill reads Graph after the round's changes, so what it finds is recorded after them.
+    const read = withRead(document, view, changed);
+    let { graphHistory } = read;
     // Mail moved in from before the edge can fill the cache past rows Graph never named.
     if (
       edge !== undefined &&
       merged.filter(({ receivedAt }) => receivedAt >= edge).length < cacheLimit
     ) {
       const kept = new Set(merged.map(({ id }) => id));
-      // Filter at the provider so pending newer arrivals cannot crowd older refill rows out.
-      const listed = yield* listGraph(scope, document, {
+      // Filter at the provider so pending newer arrivals cannot crowd older refill rows out, and
+      // list only the free rows past the kept ones it returns again.
+      const listed = yield* listGraph(scope, read, {
         checkpoint: current,
         until: edge,
         view,
+        top:
+          cacheLimit -
+          merged.filter(({ receivedAt }) => receivedAt > edge).length,
       });
-      messages = Arr.sort(
+      const refilled = Arr.sort(
         [
           ...merged,
           ...listed.messages.filter(
@@ -574,10 +619,21 @@ export function createGraphReader(
           ),
         ],
         newestFirst,
-      ).slice(0, cacheLimit);
+      );
+      messages = refilled.slice(0, cacheLimit);
+      // What the refill listed that the cache has no room for, only the history can show.
+      ({ graphHistory } = withRead(
+        listed,
+        view,
+        refilled
+          .slice(cacheLimit)
+          .filter(({ id }) => !kept.has(id))
+          .map((message) => [message.id, message] as const),
+      ));
     }
     const next = {
-      ...document,
+      ...read,
+      ...(graphHistory === undefined ? {} : { graphHistory }),
       messages,
       checkpoint: current,
     } satisfies MailboxDocument;
@@ -608,7 +664,14 @@ export function createGraphReader(
   const advanceRound = Effect.fnUntraced(function* (
     scope: MailboxScope,
     document: MailboxDocument | undefined,
-    view: string,
+    {
+      view,
+      graphHistory,
+    }: Readonly<{
+      view: string;
+      // The folder histories a view's first listing records what it finds in.
+      graphHistory?: GraphHistory;
+    }>,
   ): Effect.fn.Return<
     Option.Option<GraphDocument>,
     SyncFailure | GmailNotFound | GmailInvalidPage
@@ -616,7 +679,19 @@ export function createGraphReader(
     const listing = { kind: 'graph-listing' } as const;
     if (document === undefined || !isGraphCheckpoint(document.checkpoint)) {
       return Option.some(
-        yield* listGraph(scope, document, { checkpoint: listing, view }),
+        yield* listGraph(
+          scope,
+          document ??
+            (graphHistory === undefined
+              ? undefined
+              : {
+                  version: 1,
+                  messages: [],
+                  checkpoint: listing,
+                  graphHistory,
+                }),
+          { checkpoint: listing, view },
+        ),
       );
     }
     const { checkpoint } = document;
@@ -813,11 +888,12 @@ export function createGraphReader(
         }),
       );
     }
-    return advanceRound(scope, document, 'INBOX');
+    return advanceRound(scope, document, { view: 'INBOX' });
   };
 
-  // The next step of a folder view's own round, as for the Inbox, or none once a quiet round saved
-  // its link. A folder never listed is listed first.
+  // The next step of a folder view's own round, as for the Inbox, with the folder histories it
+  // recorded removals in, or none once a quiet round saved its link. A folder never listed is
+  // listed first.
   const advanceView = Effect.fnUntraced(function* (
     scope: MailboxScope,
     entry: Readonly<{
@@ -825,6 +901,7 @@ export function createGraphReader(
       messages: readonly GmailMessage[];
       checkpoint?: GraphCheckpoint;
     }>,
+    graphHistory: GraphHistory | undefined,
   ) {
     if (entry.checkpoint !== undefined && quiet.has(entry.checkpoint)) {
       return Option.none();
@@ -837,14 +914,17 @@ export function createGraphReader(
             version: 1,
             messages: entry.messages,
             checkpoint: entry.checkpoint,
+            ...(graphHistory === undefined ? {} : { graphHistory }),
           },
-      entry.label,
+      {
+        view: entry.label,
+        ...(graphHistory === undefined ? {} : { graphHistory }),
+      },
     );
     return next.pipe(
-      Option.map(({ messages, checkpoint }) => ({
-        label: entry.label,
-        messages,
-        checkpoint,
+      Option.map(({ messages, checkpoint, graphHistory: history }) => ({
+        view: { label: entry.label, messages, checkpoint },
+        graphHistory: history,
       })),
     );
   });
@@ -1065,11 +1145,15 @@ export function createGraphReader(
 
   // The next step of a Microsoft folder's own round. A folder Graph cannot read now, such as a
   // removed one, keeps its saved messages until the next synchronization.
-  const readFolder = (scope: MailboxScope, entry: ViewEntry) => {
+  const readFolder = (
+    scope: MailboxScope,
+    entry: ViewEntry,
+    graphHistory: GraphHistory | undefined,
+  ) => {
     const failed = Effect.sync(() => {
       views.failed.add(entry.label);
     }).pipe(Effect.as(Option.none()));
-    return advanceView(scope, entry).pipe(
+    return advanceView(scope, entry, graphHistory).pipe(
       Effect.catchTags({
         GmailNotFound: () => failed,
         SyncFailure: (failure) =>
@@ -1096,7 +1180,7 @@ export function createGraphReader(
       ({ label }) => !views.failed.has(label),
     );
     for (const entry of readable) {
-      const next = yield* readFolder(scope, entry);
+      const next = yield* readFolder(scope, entry, document.graphHistory);
       // Folder work left after the round's page budget waits for the next synchronization, as the
       // Inbox's does; the progress already committed stays.
       if (Option.isSome(next) && step >= 200) {
@@ -1107,10 +1191,12 @@ export function createGraphReader(
         });
       }
       if (Option.isSome(next)) {
+        const { view: read, graphHistory } = next.value;
         return Option.some<MailboxDocument>({
           ...document,
+          ...(graphHistory === undefined ? {} : { graphHistory }),
           views: (document.views ?? []).map((view) =>
-            view === entry ? { ...view, ...next.value } : view,
+            view === entry ? { ...view, ...read } : view,
           ),
         });
       }
