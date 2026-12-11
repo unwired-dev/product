@@ -1044,6 +1044,44 @@ describe('sending a Draft through the Outbox', () => {
     sending.outbox.dispose();
   });
 
+  it('neither sends nor deletes an edit made while Try Again or Delete returns the message to the Drafts', async () => {
+    expect.hasAssertions();
+    let phone: Device | undefined = undefined;
+    const { server, gmail } = sharedAccount(() => phone);
+    const sending = await sender(server, gmail, 'phone');
+    phone = sending;
+    const retriedId = await addressed(sending, 'First');
+    const deletedId = await addressed(sending, 'Second');
+    gmail.failSend({ status: 400, body: '{}' }, { status: 400, body: '{}' });
+    await sending.outbox.send(() => sending.draft(retriedId));
+    await sending.outbox.send(() => sending.draft(deletedId));
+    later(undoSendWindow);
+    await sending.outbox.process();
+    // Another editor changes the message as soon as it is a Draft again.
+    const editing = sending.drafts.subscribe(() => {
+      for (const returned of sending.list()) {
+        // oxlint-disable-next-line vitest/no-conditional-in-test -- Edit each returned Draft once.
+        if (returned.subject !== 'Edited') {
+          void sending.drafts.update(
+            { ...returned, subject: 'Edited' },
+            returned,
+          );
+        }
+      }
+    });
+
+    const retried = await sending.outbox.retry(retriedId);
+    expect(retried).toMatchObject({ refusal: 'changed' });
+    await expect(sending.outbox.discard(deletedId)).resolves.toBe(false);
+    editing();
+    expect(sending.drafts.getOutbox()).toStrictEqual([]);
+    expect(sending.list().map(({ subject }) => subject)).toStrictEqual([
+      'Edited',
+      'Edited',
+    ]);
+    sending.outbox.dispose();
+  });
+
   it('reads a message as unknown after the app stops while Gmail has it', async () => {
     expect.hasAssertions();
     let phone: Device | undefined = undefined;

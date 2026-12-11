@@ -1791,20 +1791,26 @@ export function createOutbox({
       if (draft === false) {
         return { refusal: 'storage' };
       }
-      const refusal = await self.send(
-        () =>
-          draftOf(drafts.getSnapshot(), draft) ?? { ...entry.draft, id: draft },
-      );
+      // The failed message's content, so an edit made since it returned is refused, not sent.
+      const refusal = await self.send(() => ({ ...entry.draft, id: draft }));
       return refusal === undefined ? undefined : { refusal, draft };
     },
     // Delete for the failed message `id`: returns it to the Drafts and deletes that Draft. Resolves
     // whether it did; a refused deletion leaves the message in the Drafts.
     discard: async (id: string): Promise<boolean> => {
-      if (!failedDraft(entryOf(id))) {
+      const entry = entryOf(id);
+      if (!failedDraft(entry)) {
         return false;
       }
       const draft = await self.undo(id, 'failed');
-      return draft !== false && (await drafts.discard(draft));
+      // An edit made since it returned is kept rather than deleted, and Delete resolves false.
+      return (
+        draft !== false &&
+        (await drafts.discard(draft, {
+          expected: () => ({ ...entry.draft, id: draft }),
+        })) &&
+        draftOf(drafts.getSnapshot(), draft) === undefined
+      );
     },
     // Looks for an unknown message in Gmail's Sent mailbox now, publishing 'checking' at once and
     // 'unconfirmed' when it stays unknown after a lookup, or idle when preparation deferred it.

@@ -293,8 +293,9 @@ it.
   a new attempt, through Send's checks and the Undo Send Window; the failed
   attempt is never changed. A refused Send leaves it in the Drafts and says why.
   **Delete** returns it to the Drafts and deletes that Draft; when storage refuses
-  the deletion it stays in the Drafts. Neither acts on a message another device
-  claimed first, which that device may have sent, on a message that has not
+  the deletion it stays in the Drafts. An edit made to it meanwhile is neither
+  sent nor deleted. **Try Again** never sends a message another device claimed
+  first, which that device may have sent. Neither acts on a message that has not
   failed, or on an Invitation Response or unsubscribe request.
 - After a relaunch, only this device continues its Outbox. A message within the
   Undo Send Window keeps its deadline and Undo. A queued message resumes its claim
