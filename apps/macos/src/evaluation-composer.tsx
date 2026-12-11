@@ -1417,8 +1417,8 @@ function EvaluationEditor({
     <SendingMailbox
       draft={draft}
       editable={editable}
-      // fallow-ignore-next-line code-duplication -- The current composer changes From the same way.
       onChange={(mailbox) => {
+        // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this From change.
         // One edit changes From and the signature that follows it.
         const before = authored.current;
         const next = withSignedSender(before, mailbox);
@@ -1438,6 +1438,7 @@ function EvaluationEditor({
             { queue: true },
           );
         }
+        // fallow-ignore-end code-duplication
       }}
     />
   );
@@ -1783,7 +1784,6 @@ function EvaluationEditor({
                   if (freeze !== undefined) {
                     paused.current?.(freeze);
                   }
-                  // fallow-ignore-end code-duplication
                 }}
                 // Only the page itself loads; every navigation it could start is cancelled.
                 onShouldStartLoadWithRequest={({ url, navigationType }) =>
@@ -1797,6 +1797,7 @@ function EvaluationEditor({
                   styles.page,
                   { backgroundColor: colors.surfaceContent },
                 ]}
+                // fallow-ignore-end code-duplication
               />
             </View>
           )}
