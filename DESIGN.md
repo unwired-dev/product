@@ -383,7 +383,8 @@ content.
 - The iPhone and iPad composers' signature caption fits the `signature` symbol
   to the S1 frames' 16.5 × 12pt box (17.875 × 13pt on iPad), at 9.6pt (10.4pt),
   starting at the body text's edge with the label 6pt after it; the signature
-  text starts at the frames' 4pt gap below the caption, its field adding no top inset
+  text keeps the frames' 4pt gap below the caption, its field adding no top inset and the gap
+  giving back the half of the line's extra leading that UIKit, unlike Figma, draws above the text
   ([#3905](https://github.com/unwired-dev/product/issues/3905)).
 - The iPhone and iPad composer Close question (Delete Draft / Save Draft) is a
   220pt glass panel with `radius.closeQuestion`, `spacing.m` padding and `spacing.s` gaps

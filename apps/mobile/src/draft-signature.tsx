@@ -39,7 +39,10 @@ const sized = (scale: number) =>
       gap: (scale === 1 ? 12 : 14) * scale,
       paddingBottom: 8 * scale,
     },
-    signature: { gap: 4 * scale },
+    // The frames' 4pt gap (4.6pt on iPad) to the text's line box, less the half of its extra
+    // leading that the frames draw above the first line: UIKit draws all of it there, 17pt text
+    // being 20.3pt tall.
+    signature: { gap: 4 * scale - ((scale === 1 ? 22 : 25) - 20.3) / 2 },
     caption: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     // The frames' symbol box, 16.5 × 12pt on iPhone and 17.875 × 13pt on iPad, at the body text's
     // leading edge; the symbol, wider than its point size, is centred in it.
