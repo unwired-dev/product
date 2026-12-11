@@ -6880,8 +6880,13 @@ final class InboxTests: XCTestCase {
     attachScreen("Saved Search results", of: screen, to: self)
 
     if ipad {
-      // Command-F shows the field with the query, still the Saved Search.
-      app.typeKey("f", modifierFlags: .command)
+      // Search Mail shows the field with the query, still the Saved Search. It comes from the
+      // Command Palette: the iPad simulator can drop Command-F here, which
+      // testIPadSearchAndAllInboxesKeys covers.
+      openPalette(app, header: app.buttons["Open Command Palette"])
+      let command = app.textFields["Type a command"]
+      waitForFocus(command)
+      submit("Search Mail", into: command, in: app)
       waitForFocus(field(showing: "garden"))
       XCTAssertTrue(heading("Contracts 2026").waitForExistence(timeout: 10))
       XCTAssertTrue(contracts.isSelected)

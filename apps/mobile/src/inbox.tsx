@@ -11,7 +11,6 @@ import type {
   ContextType,
   ReactElement,
   ReactNode,
-  RefObject,
 } from 'react';
 import type {
   NativeScrollEvent,
@@ -760,6 +759,13 @@ function inboxSections<M>({
   ];
 }
 
+// Search Mail, once the list is ready; an open search, such as a Saved Search's, keeps it while
+// mail is checked.
+const searchMail = (
+  ready: boolean,
+  search: Pick<ReturnType<typeof useInboxSearch>, 'searching' | 'open'>,
+) => (ready || search.searching ? search.open : undefined);
+
 // Whether the list's mailboxes have listed and are checking their servers. A connection All Inboxes
 // leaves out, hidden or not yet known to be shown, says neither, as its mail is not listed: while
 // the preferences are read, All Inboxes is loading, and with every connection hidden, even one
@@ -1065,13 +1071,11 @@ function useOpenedSavedSearch({
   openedSearch,
   savedSearch,
   focusings,
-  field,
 }: Readonly<{
   openedSearch: object | undefined;
   savedSearch: SavedSearch | undefined;
   // Search Mail's requests and the field's focusings so far.
   focusings: number;
-  field: RefObject<TextInputInstance | null>;
 }>) {
   const sidebar = use(SidebarToggleContext);
   const shown = openedSearch === undefined ? undefined : savedSearch;
@@ -1082,32 +1086,9 @@ function useOpenedSavedSearch({
   }
   const revealed =
     asked.openedSearch === openedSearch && focusings !== asked.focusings;
-  const unseen = ipad && sidebar?.shown === true && shown !== undefined;
-  // The unseen field refuses Search Mail's focus, which React Native still counts as given, so it
-  // asks again until the shown field reports its focus.
-  const current = useEffectEvent(() => focusings);
-  useEffect(() => {
-    if (!unseen || !revealed) {
-      return;
-    }
-    const before = current();
-    let tries = 10;
-    const timer = setInterval(() => {
-      tries -= 1;
-      if (current() !== before || tries < 0) {
-        clearInterval(timer);
-        return;
-      }
-      field.current?.blur();
-      field.current?.focus();
-    }, 100);
-    return () => {
-      clearInterval(timer);
-    };
-  }, [unseen, revealed, field]);
   return {
     shown,
-    quiet: unseen && !revealed,
+    quiet: ipad && sidebar?.shown === true && shown !== undefined && !revealed,
   };
 }
 
@@ -1418,7 +1399,6 @@ export function Inbox({
     openedSearch,
     savedSearch,
     focusings: searchState.focusings,
-    field: search,
   });
   const matched = useRef<object>(undefined);
   const endSavedSearch = useEffectEvent(() => {
@@ -1892,7 +1872,7 @@ export function Inbox({
             bar={bar}
             searching={searching}
             onLeave={leave}
-            onSearch={ready ? searchState.open : undefined}
+            onSearch={searchMail(ready, searchState)}
             onView={onView}
             covered={covered}
             chrome={selection.chrome}

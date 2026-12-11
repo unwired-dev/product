@@ -12,6 +12,7 @@ import { spacing } from '@private-email/mail-core/theme';
 import {
   createContext,
   use,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -366,6 +367,8 @@ export function SearchField({
   onQuery,
   onFocus,
   search,
+  unseen = false,
+  focusRequest = 0,
 }: {
   readonly ready: boolean;
   readonly query: string;
@@ -373,6 +376,9 @@ export function SearchField({
   readonly onFocus: () => void;
   // The search field, which the Command Palette's Search Mail focuses.
   readonly search: RefObject<TextInputInstance | null>;
+  // Whether the bar's controls are hidden, and Search Mail's requests so far.
+  readonly unseen?: boolean;
+  readonly focusRequest?: number;
 }) {
   const colors = usePalette();
   // oxlint-disable-next-line react/hook-use-state -- Native text owns edits after this mount seed.
@@ -380,6 +386,17 @@ export function SearchField({
   const { t } = useLocalization();
   const { accessibilityActions, onAccessibilityAction: handlePaletteAction } =
     usePaletteHeader().action;
+  // The unseen field refuses Search Mail's focus, which React Native still counts as given, so the
+  // field asks again once the request has shown it.
+  const asked = useRef({ unseen, focusRequest });
+  useEffect(() => {
+    const before = asked.current;
+    asked.current = { unseen, focusRequest };
+    if (before.unseen && !unseen && focusRequest !== before.focusRequest) {
+      search.current?.blur();
+      search.current?.focus();
+    }
+  }, [unseen, focusRequest, search]);
   if (!ready) {
     return <View style={styles.searchBar} />;
   }
@@ -416,7 +433,7 @@ export function SearchField({
 // Hides the bar, or with 'controls' only its controls, keeping its notices.
 export type BarHidden = boolean | 'controls';
 
-// Unseen controls stay mounted and take no touches, so showing them keeps the field's native view.
+// Unseen controls stay mounted, so Search Mail's focus reaches the field as it shows them.
 const controlsHidden = (hidden: BarHidden) =>
   hidden === 'controls'
     ? ({

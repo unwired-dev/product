@@ -207,7 +207,16 @@ export function InboxBar({
   ready,
   field,
   onMessage,
-  search: { searching, query, queryRequest, setQuery, focused, open, close },
+  search: {
+    searching,
+    query,
+    queryRequest,
+    focusRequest,
+    setQuery,
+    focused,
+    open,
+    close,
+  },
   filter,
   onCompose,
   scope,
@@ -312,6 +321,8 @@ export function InboxBar({
               query={query}
               ready={ready || searching}
               search={field}
+              unseen={hidden === 'controls'}
+              focusRequest={focusRequest}
             />
           </ArrowKeys>
         </View>
