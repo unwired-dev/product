@@ -50,6 +50,8 @@ function NavigationProbe({
   return null;
 }
 
+const authorizeNothing = () => Promise.resolve();
+
 export function App({
   drafts,
   onNavigation,
@@ -60,6 +62,7 @@ export function App({
   gmail,
   sendReminders,
   account = registration,
+  authorizeMailbox = authorizeNothing,
 }: {
   readonly drafts: ReturnType<typeof createDrafts>;
   readonly onNavigation?: (
@@ -79,6 +82,8 @@ export function App({
   readonly sendReminders?: ReturnType<typeof createSendReminders>;
   // The signed-in account's registration, in place of Alex's mailbox alone.
   readonly account?: typeof registration;
+  // Starts a mailbox's authorization again, in place of doing nothing.
+  readonly authorizeMailbox?: (connection: string) => Promise<unknown>;
 }) {
   const mailboxes = useMemo(
     () =>
@@ -96,7 +101,7 @@ export function App({
       value={{
         mailboxes: mailboxesOf(account.getSnapshot().snapshot),
         openAccount: () => undefined,
-        authorizeMailbox: () => Promise.resolve(),
+        authorizeMailbox,
         refreshInbox: (load) => load(),
         account: 'synthetic-product-account',
         profiles: [],

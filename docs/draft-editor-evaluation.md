@@ -175,6 +175,12 @@ their controls stop accepting input and leave VoiceOver immediately.
   whose text it refuses, and focuses it, with its reason
   ([#3954](https://github.com/unwired-dev/product/issues/3954)). On iPhone and iPad,
   Cc and Bcc show while either holds unfinished text, as in the current composer.
+  As in the current composer, a mailbox that needs sign-in again shows the
+  Authorization Needed banner with **Sign In…** under From, where it stays in view
+  as the Draft scrolls: on iPhone and in a compact iPad window under the From row,
+  and on iPad under the header that holds From. At the accessibility text sizes it
+  scrolls with the Draft among the notices instead
+  ([#3951](https://github.com/unwired-dev/product/issues/3951)).
 - **Signature.** On every host, a New Message, reply or forward starts with its
   From identity's signature, and the editor shows the current composer's
   [signature](drafts.md) after the page body and above the quoted text
