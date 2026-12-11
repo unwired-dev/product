@@ -1877,6 +1877,121 @@ final class WindowTests: XCTestCase {
     waitUntil { editor.frame.height == minimumHeight }
   }
 
+  // #3916: the Draft editor page starts a New Message with its From identity's signature after the
+  // page body, as the current composer does. The captures are named after the #850 frames, which
+  // draw the New Message window.
+  func testDraftEditorSignature() throws {
+    try draftEditorSignature(appearance: "Light")
+  }
+
+  func testDraftEditorSignatureDark() throws {
+    try draftEditorSignature(appearance: "Dark")
+  }
+
+  private func draftEditorSignature(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    XCTAssertTrue(window.waitForExistence(timeout: 30))
+    draftEditorSignIn(window)
+    // Settings › Signatures gives the sending identity a signature, stored once Settings closes.
+    app.typeKey(",", modifierFlags: .command)
+    let settings = app.windows["settings-window"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 15))
+    settings.buttons["Signatures"].click()
+    let row = settings.buttons.matching(
+      NSPredicate(format: "label ENDSWITH %@ AND value == %@", "@example.invalid", "None")
+    ).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 15))
+    let address = row.label
+    row.click()
+    let editor = settings.otherElements["Signature for \(address)"].textViews.firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 15))
+    editor.click()
+    editor.typeText("Pat Example")
+    app.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(settings.waitForNonExistence(timeout: 10))
+
+    window.buttons["New Message"].click()
+    XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
+    window.buttons["Expand"].click()
+    let composer = app.windows["composer-window-1"]
+    XCTAssertTrue(composer.waitForExistence(timeout: 15))
+    func attach(_ name: String) {
+      let attachment = XCTAttachment(screenshot: composer.screenshot())
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    let body = composer.webViews.textViews["Message body"]
+    XCTAssertTrue(body.waitForExistence(timeout: 30))
+    let signature = composer.textViews.matching(
+      NSPredicate(format: "value BEGINSWITH %@", "Pat Example")
+    ).firstMatch
+    XCTAssertTrue(signature.waitForExistence(timeout: 15))
+    XCTAssertEqual(signature.label, "Signature for \(address)")
+    body.click()
+    body.typeText("Hi Maya,")
+    app.typeKey(.return, modifierFlags: [])
+    app.typeText("Thursday at 6 pm works for me.")
+    // The caption follows the page body's last line as the S1 frame draws it: 14pt below the
+    // line's 22pt box, with the signature's first line 18pt below the caption's top. The caption is
+    // not an accessibility element, so the gap runs from the line's text (2pt inside its box) to the
+    // signature's text view, whose frame starts 3pt above its first line: 2 + 14 + 18 - 3.
+    let line = webText("Thursday at 6 pm", in: composer)
+    XCTAssertTrue(line.waitForExistence(timeout: 10))
+    let gap = { signature.frame.minY - line.frame.maxY }
+    let placed = NSPredicate { _, _ in abs(gap() - 31) <= 2 }
+    _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: placed, object: nil)], timeout: 15)
+    XCTAssertEqual(gap(), 31, accuracy: 2, "line \(line.frame), signature \(signature.frame)")
+    attach("S1 Signature inserted")
+    // Shift-Tab in the signature returns to the page body, and so does Up Arrow from anywhere in
+    // its first row.
+    signature.click()
+    waitForFocus(signature)
+    app.typeKey("\t", modifierFlags: .shift)
+    waitForFocus(body)
+    signature.click()
+    waitForFocus(signature)
+    app.typeKey(.rightArrow, modifierFlags: .command)
+    app.typeKey(.upArrow, modifierFlags: [])
+    waitForFocus(body)
+    // An edit makes it the Draft's own, under the Edited signature caption.
+    signature.click()
+    app.typeKey(.rightArrow, modifierFlags: .command)
+    app.typeText(" · away until 2 December")
+    waitUntil { signature.label == "Edited signature" }
+    attach("S1 Edited signature")
+    // Command-Z in the signature changes nothing: the Mac keeps no text field Undo.
+    app.typeKey("z", modifierFlags: .command)
+    XCTAssertEqual(signature.value as? String, "Pat Example · away until 2 December")
+    // From its second row Up Arrow stays in the signature, taking the caret up a row.
+    app.typeKey(.return, modifierFlags: [])
+    app.typeText("Mobile")
+    app.typeKey(.upArrow, modifierFlags: [])
+    app.typeKey(.rightArrow, modifierFlags: .command)
+    app.typeText("!")
+    waitUntil { signature.value as? String == "Pat Example · away until 2 December!\nMobile" }
+    // With a selection from its start into the second row, Up Arrow stays in the signature too.
+    app.typeKey("a", modifierFlags: .command)
+    app.typeKey(.upArrow, modifierFlags: [])
+    app.typeKey(.rightArrow, modifierFlags: .command)
+    app.typeText("?")
+    waitUntil { signature.value as? String == "Pat Example · away until 2 December!?\nMobile" }
+    app.typeKey(.upArrow, modifierFlags: [])
+    waitForFocus(body)
+    XCTAssertEqual(app.state, .runningForeground)
+  }
+
   // #3261: the Draft editor page nests list items as the current composer does: the format bar,
   // Format › Increase Indent and Decrease Indent, and Tab and Shift-Tab, one Undo step each.
   func testDraftEditorListIndent() throws {
