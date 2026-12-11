@@ -134,7 +134,8 @@ transport and known native exit gaps.
   ([#3975](https://github.com/unwired-dev/product/issues/3975)) and the Mac
   ([#3966](https://github.com/unwired-dev/product/issues/3966)) it sits at the
   bottom of the sidebar above **Settings**, and the list's subtitle counts the
-  Drafts. A Draft chosen there opens in the composer: beside the list on the Mac,
+  Drafts. Choosing **Drafts** ends a search, and on iPad the Drafts screen offers
+  no **Filter**. A Draft chosen there opens in the composer: beside the list on the Mac,
   and as a Draft opens elsewhere on iPhone and iPad. Each row there is
   drawn as a message row: recipients and time, subject, excerpt, then the **From**
   line, and a conflicting copy adds its **DRAFT · CONFLICT** label below. The
