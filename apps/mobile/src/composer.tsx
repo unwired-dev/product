@@ -2697,7 +2697,7 @@ export function useBlockedSend({
 
 // Once Cc or Bcc is shown or holds a recipient or text, both stay shown for the Draft, so they can
 // say why Send waits.
-const copiesShownOf = (draft: Draft) =>
+export const copiesShownOf = (draft: Draft) =>
   draft.copies === true ||
   draft.cc.length + draft.bcc.length > 0 ||
   entryOf(draft, 'cc') !== '' ||

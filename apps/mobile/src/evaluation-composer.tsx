@@ -138,7 +138,7 @@ import {
   useTemplateItems,
 } from './composer.tsx';
 import { DroppedAssistance } from './draft-assistance.tsx';
-import { DraftSignature, useSignatureShown } from './draft-signature.tsx';
+import { DraftSignature } from './draft-signature.tsx';
 import {
   PhoneControls,
   phoneControlsInset,
@@ -1778,15 +1778,16 @@ function EvaluationEditor({
   const phone = layout.size === 'compact' ? shown : undefined;
   // On iPhone the fields follow the body below the fold, and a Send that waits for a recipient
   // scrolls to and focuses the field it waits for, as in the current composer.
-  const signed = useSignatureShown(draft, offered);
   const below = useFieldsBelowBody({
     regular: layout.size === 'regular',
     pillShown: phoneControlsInset(phone, open) > 0,
-    signed,
+    // Only the sheet's body sizing reads it, which the page does itself.
+    signed: false,
     shown: draft,
     blocked: blocked.blocked,
     saving: closing === 'saving',
   });
+  const { onBlockedPress } = below;
   useNoticesInView({
     scrollRef: below.scrollRef,
     closing,
@@ -1817,7 +1818,7 @@ function EvaluationEditor({
           if (blocked.blocked === undefined) {
             void sendAsking();
           } else {
-            below.onBlockedPress?.();
+            onBlockedPress?.();
           }
         }}>
         <View style={s.fill}>
@@ -1889,7 +1890,7 @@ function EvaluationEditor({
                 onSend={(delay) => {
                   void sendAsking(delay);
                 }}
-                onBlockedPress={below.onBlockedPress}
+                onBlockedPress={onBlockedPress}
                 onRemind={remind}
               />
             }
@@ -1919,7 +1920,9 @@ function EvaluationEditor({
               onContentSizeChange={(_width, height) => {
                 below.measureContent(height);
               }}
-              onScrollBeginDrag={below.stopRevealing}
+              onScrollBeginDrag={() => {
+                below.stopRevealing();
+              }}
               onScroll={({ nativeEvent }) => {
                 below.measureScroll(nativeEvent.contentOffset.y);
                 placeSlash.current?.();

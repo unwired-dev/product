@@ -7263,6 +7263,25 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(shown.exists)
     waitUntil({ self.pageReady(app) }, timeout: 30)
     attachScreen("Draft editor sheet reopened", of: capture, to: self)
+    // #3954: the fields follow the page below the fold. On iPhone, Send without a recipient
+    // scrolls to To and focuses it, with its reason, above the keyboard; iPad keeps it unavailable.
+    let send = app.buttons["Send"]
+    if pad {
+      XCTAssertFalse(send.isEnabled)
+    } else {
+      let to = app.textFields["To"]
+      let editor = app.scrollViews.containing(NSPredicate(format: "label == %@", "Subject"))
+        .firstMatch
+      XCTAssertGreaterThanOrEqual(to.frame.minY, editor.frame.maxY)
+      send.tap()
+      waitForFocus(to)
+      XCTAssertGreaterThanOrEqual(to.frame.minY, editor.frame.minY)
+      XCTAssertLessThanOrEqual(to.frame.maxY, editor.frame.maxY)
+      let reason = app.staticTexts["Add a recipient to send."].firstMatch
+      XCTAssertTrue(reason.exists)
+      XCTAssertLessThanOrEqual(reason.frame.maxY, editor.frame.maxY)
+      attachScreen("Draft editor Send asks for a recipient", of: capture, to: self)
+    }
     // The reopened Draft is unchanged, so the swipe closes it without asking.
     swipeDown()
     XCTAssertTrue(composer.waitForNonExistence(timeout: 10))

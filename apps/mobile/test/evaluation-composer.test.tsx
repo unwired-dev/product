@@ -495,6 +495,43 @@ describe('the Tiptap evaluation composer', () => {
     }
   });
 
+  it('shows Cc for text a Draft opens with there, so a blocked Send can focus it on iPhone', async () => {
+    expect.hasAssertions();
+    const focus = jest.spyOn(TextInput.prototype, 'focus');
+    try {
+      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+      const drafts = createDrafts(storage.native, registration);
+      await drafts.load();
+      await drafts.create({ id: alex, address: 'alex@example.invalid' });
+      const [created] = draftsOf(drafts.getSnapshot());
+      ok(created, 'Expected the created Draft');
+      // As a mailto link with an incomplete Cc address opens it.
+      await drafts.update(
+        {
+          ...created,
+          to: [{ address: 'sam@example.invalid' }],
+          entries: { cc: 'kim@example' },
+        },
+        created,
+      );
+      await render(<App drafts={drafts} />);
+      await press(/^Draft\./u);
+      await simulatedPage().report({});
+      expect(screen.getByLabelText('Cc')).toHaveProp('value', 'kim@example');
+      focus.mockClear();
+      await act(async () => {
+        await fireEvent.press(screen.getByRole('button', { name: 'Send' }));
+      });
+      expect(
+        focus.mock.contexts.map(
+          (input: Component<TextInputProps>) => input.props.accessibilityLabel,
+        ),
+      ).toStrictEqual(['Cc']);
+    } finally {
+      focus.mockRestore();
+    }
+  });
+
   it('keeps Send unavailable without a recipient in the regular layout', async () => {
     expect.hasAssertions();
     const storage = createSyntheticDrafts(() => 'synthetic-product-account');

@@ -1906,8 +1906,12 @@ opens the page in the system sheet over the Inbox, whose rows are out of reach. 
 untouched sheet down closes it. In a second New Message, with two paragraphs typed into the page,
 the swipe asks in a system alert with **Delete Draft**, **Save Draft** and **Cancel** while the
 sheet and its text stay; **Cancel** keeps both, and on the next swipe **Save Draft** closes the sheet. The Inbox then lists the Draft, which
-reopens in the page with its text, and a swipe closes it without asking. The captures "Draft
-editor sheet asks before closing" and "Draft editor sheet reopened", and on iPad "Draft editor
+reopens in the page with its text. On iPhone, where its fields follow the page below the fold,
+**Send** without a recipient focuses To and brings it, with **Add a recipient to send.**, into
+view above the keyboard; on iPad **Send** stays unavailable
+([#3954](https://github.com/unwired-dev/product/issues/3954)). A swipe then closes the unchanged
+Draft without asking. The captures "Draft editor sheet asks before closing", "Draft editor sheet
+reopened", on iPhone "Draft editor Send asks for a recipient", and on iPad "Draft editor
 sheet compact window", are named with the appearance; iPad's show the whole screen around the
 narrowed window.
 

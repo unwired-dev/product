@@ -35,6 +35,7 @@ import {
   CloseButton,
   ComposerLayoutContext,
   composerStyles,
+  copiesShownOf,
   fieldSlop,
   layoutStyles,
   padTemplateSections,
@@ -473,9 +474,8 @@ export function DraftFields({
   const { t } = useLocalization();
   const { size } = use(ComposerLayoutContext);
   const sized = layoutStyles[size];
-  // Once Cc or Bcc is shown or holds a recipient, both stay shown for the Draft.
-  const copiesShown =
-    draft.copies === true || draft.cc.length + draft.bcc.length > 0;
+  // Once Cc or Bcc is shown or holds a recipient or text, both stay shown for the Draft.
+  const copiesShown = copiesShownOf(draft);
   const recipients = (field: 'to' | 'cc' | 'bcc', trailing?: ReactNode) => (
     <Recipients
       draft={draft}
