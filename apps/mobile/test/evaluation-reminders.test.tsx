@@ -21,7 +21,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react-native';
-import { Alert } from 'react-native';
+import { Alert, ScrollView } from 'react-native';
 
 import { App, alex, registration } from './evaluation-app.tsx';
 import {
@@ -226,9 +226,9 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
         'tour.mov, Not added: too large for Drafts on this device',
       );
 
-      // Without a recipient the Outbox's refusal comes first, with no question and no removal.
+      // Without a recipient Send waits for one, with no question and no removal.
       await commandReturn();
-      await screen.findByText('Add a recipient before sending.');
+      await screen.findByText('Add a recipient to send.');
       await act(async () => {
         await fireEvent.changeText(
           screen.getByLabelText('To'),
@@ -466,10 +466,13 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
     try {
       await open(sender);
       await simulatedPage().typed('Seats');
-      // Without a recipient the Outbox refuses, as for a tap, and the Draft stays open.
+      // Without a recipient Send is unavailable, so Command-Return does nothing and To asks for one.
       await commandReturn();
-      await screen.findByText('Add a recipient before sending.');
-      expect(sender.drafts.getOutbox()).toStrictEqual([]);
+      expect({
+        asked: screen.queryByText('Add a recipient to send.') !== null,
+        refused: screen.queryByText('Add a recipient before sending.'),
+        outbox: sender.drafts.getOutbox(),
+      }).toStrictEqual({ asked: true, refused: null, outbox: [] });
       await act(async () => {
         await fireEvent.changeText(
           screen.getByLabelText('To'),
@@ -484,6 +487,52 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
       // As Send with its Undo Send Window, rather than Send Now.
       expect(sender.drafts.getOutbox()).toStrictEqual([
         expect.objectContaining({ id: sender.id, state: 'waiting' }),
+      ]);
+    } finally {
+      sender.outbox.dispose();
+    }
+  });
+
+  it('says why Send waits for an address among the notices before Send is pressed', async () => {
+    expect.hasAssertions();
+    const sender = await device({ to: ['žofie@example.invalid'] });
+    try {
+      await open(sender);
+      const reason =
+        'An address in this message uses characters this app cannot send yet. Use a plain email address.';
+      const send = screen.getByRole('button', { name: 'Send' });
+      expect(screen.getByText(reason)).toBeOnTheScreen();
+      expect(send).toBeDisabled();
+      expect(send).toHaveProp('accessibilityHint', reason);
+      expect(sendMenuItem('Send Now')).toMatchObject({ disabled: true });
+    } finally {
+      sender.outbox.dispose();
+    }
+  });
+
+  it('keeps a Send the Outbox refuses open with its reason, storing the version shown', async () => {
+    expect.hasAssertions();
+    const sender = await device();
+    jest.spyOn(sender.outbox, 'send').mockResolvedValue('storage');
+    try {
+      await open(sender);
+      await simulatedPage().typed('Seats');
+      // The reason heads the content, which scrolls back to it on each refusal, even when the same
+      // reason already shows (#3421).
+      const scrollTo = jest.mocked(ScrollView.prototype.scrollTo);
+      scrollTo.mockClear();
+      await press('Send');
+      expect(
+        screen.getByText(
+          'This message wasn’t sent. It stays open. Choose Send to try again.',
+        ),
+      ).toBeOnTheScreen();
+      expect(scrollTo).toHaveBeenCalledWith({ y: 0 });
+      scrollTo.mockClear();
+      await press('Send');
+      expect(scrollTo).toHaveBeenCalledWith({ y: 0 });
+      expect(draftsOf(sender.drafts.getSnapshot())[0]?.body).toStrictEqual([
+        paragraph('Seats'),
       ]);
     } finally {
       sender.outbox.dispose();

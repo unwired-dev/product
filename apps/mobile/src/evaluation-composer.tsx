@@ -127,6 +127,7 @@ import {
   sendNowOf,
   slashPickers,
   SlashMenuPanel,
+  useBlockedSend,
   useBodyRecipients,
   useDraftReminder,
   useNoticeCount,
@@ -153,7 +154,6 @@ import {
   useReportDraftSender,
 } from './mail-assistance-lifetime.ts';
 import { ProfileMailAssistanceGate } from './mail-assistance.tsx';
-import { useMailboxList } from './mailbox-state.ts';
 import {
   useDraftStore,
   useDrafts,
@@ -546,52 +546,39 @@ function useKeeping(saved: boolean) {
 // edits the body, and native controls format it, add files and offer writing tools. Nothing is
 // saved until the person chooses Save Draft on Close, as in Mail; Delete Draft removes the Draft.
 // Unsaved edits are journaled to a composer recovery record, as in the current composer (ADR 0077).
-// Send: a tap sends, and a long press opens its menu of Send Now and Remind Me to Send…. Send
-// Now, with a `delay` of 0, is dimmed while Send can't send; Send refuses with its reason.
-// fallow-ignore-next-line complexity -- The Send menu suite covers each branch.
+// Send: a tap sends, and a long press opens its menu of Send Now and Remind Me to Send…. Send and
+// Send Now, with a `delay` of 0, are unavailable while the Outbox would refuse the Draft, as in the
+// current composer, and VoiceOver reads why with Send.
 function PageSend({
   draft,
+  blocked,
   saving,
   reminder,
   onSend,
   onRemind,
 }: {
   readonly draft: Draft;
+  readonly blocked: ReturnType<typeof useBlockedSend>;
   readonly saving: boolean;
   readonly reminder: SendReminder | undefined;
   readonly onSend: (delay?: number) => void;
   readonly onRemind: (dueAt: number, timeZone: string) => void;
 }) {
-  const { t } = useLocalization();
   const store = useDraftStore();
   const running = useSyncExternalStore(store.subscribe, store.getImports);
-  const outbox = useOutbox();
-  const mailboxList = useMailboxList();
-  const refusal = useSyncExternalStore(mailboxList.subscribe, () =>
-    outbox.refusal(finishedEntries(draft)),
-  );
-  // Files that were not added leave Send Now available, which asks to send without them; one
-  // still being added keeps it unavailable.
-  const waiting = addingAsset(draft, running);
-  const blocked =
-    refusal === 'assets' && waiting === undefined ? undefined : refusal;
   return (
     <SendMenu
       popover={use(ComposerLayoutContext).size === 'regular'}
       stored={reminder?.dueAt}
       disabled={saving}
-      sendNow={sendNowOf(blocked, saving, waiting)}
+      sendNow={sendNowOf(blocked.blocked, saving, addingAsset(draft, running))}
       onSendNow={() => {
         onSend(0);
       }}
       onRemind={onRemind}>
       <SendButton
-        disabled={saving || waiting !== undefined}
-        hint={
-          waiting === undefined
-            ? undefined
-            : t('drafts.assets.stillImporting', { name: waiting.name })
-        }
+        disabled={saving || blocked.blocked !== undefined}
+        hint={blocked.reason}
         onPress={() => {
           onSend();
         }}
@@ -726,6 +713,9 @@ function EvaluationEditor({
   const [inSignature, setInSignature] = useState(false);
   // Why the last Send left this Draft here.
   const [refused, setRefused] = useState<SendRefusal>();
+  // Why Send is unavailable now. The page keeps Send in its header, with no docked reply footer,
+  // so To asks for a recipient in every presentation.
+  const blocked = useBlockedSend({ shown: draft, draft, docked: false });
   const [noticed, notice] = useNoticeCount();
   const scrollRef = useRef<ScrollViewInstance>(null);
   useNoticesInView({ scrollRef, closing, noticed });
@@ -1800,8 +1790,8 @@ function EvaluationEditor({
         style={s.fill}
         paused={closing === 'saving'}
         onSend={() => {
-          // As a tap on Send, which is unavailable while Close asks.
-          if (asking.current === undefined) {
+          // As a tap on Send, which is unavailable while Close asks or the Draft cannot be sent.
+          if (asking.current === undefined && blocked.blocked === undefined) {
             void sendAsking();
           }
         }}>
@@ -1868,6 +1858,7 @@ function EvaluationEditor({
             send={
               <PageSend
                 draft={draft}
+                blocked={blocked}
                 saving={closing === 'saving'}
                 reminder={draftReminder.reminder}
                 onSend={(delay) => {
@@ -1906,6 +1897,7 @@ function EvaluationEditor({
               <ComposerNotices
                 closing={closing}
                 draft={draft}
+                blocked={blocked.notice}
                 refused={refused}
                 onClose={() => {
                   void saveDraft();
@@ -2151,6 +2143,7 @@ function EvaluationEditor({
               <DraftFields
                 draft={draft}
                 getDraft={getDraft}
+                required={blocked.blocked === 'recipients'}
                 editable={editable}
                 onChange={changeFields}
                 onCaretMove={() => {
