@@ -145,13 +145,15 @@ describe('iPhone Mailboxes', () => {
     );
     await drafts.load();
     const first = await drafts.create({ id, address });
-    // A Draft addressed To alone names its recipients without the role.
+    // A Draft addressed To alone names its recipients without the role, and a conflicting copy
+    // keeps its label.
     const [created] = draftsOf(drafts.getSnapshot());
     ok(created, 'Expected the created Draft');
     await drafts.update(
       {
         ...created,
         to: [{ name: 'Oliver', address: 'oliver@example.invalid' }],
+        conflict: true,
       },
       created,
     );
@@ -192,7 +194,7 @@ describe('iPhone Mailboxes', () => {
       </AccountContext>,
     );
     const row = 'Draft. No subject. No recipients. From alex@example.invalid';
-    const oliver = /^Draft\. No subject\. To Oliver\./u;
+    const oliver = /^Conflicting Draft.*To Oliver/u;
     const draftsRow = await screen.findByRole('button', { name: 'Drafts' });
     expect(draftsRow).toHaveAccessibilityValue({ text: '1 Draft' });
     expect(screen.queryByRole('button', { name: oliver })).toBeNull();
@@ -202,6 +204,7 @@ describe('iPhone Mailboxes', () => {
     expect(screen.getByRole('header', { name: /^Drafts/u })).toBeVisible();
     const listed = screen.getByRole('button', { name: oliver });
     expect(within(listed).getByText('Oliver')).toBeVisible();
+    expect(within(listed).getByText('DRAFT · CONFLICT')).toBeVisible();
     await act(async () => {
       await fireEvent.press(listed);
     });

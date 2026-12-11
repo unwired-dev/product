@@ -361,6 +361,10 @@ export function DraftListRow({
         style={[styles.mailbox, { color: secondaryColor }]}>
         {t('drafts.from', { from })}
       </Text>
+      <ConflictLine
+        draft={draft}
+        selected={selected}
+      />
       {selected || beforeDivider ? null : (
         <View
           testID="row-separator"
@@ -368,6 +372,31 @@ export function DraftListRow({
         />
       )}
     </Pressable>
+  );
+}
+
+// A conflicting copy keeps its visible label, as the Inbox's Draft row shows it.
+function ConflictLine({
+  draft,
+  selected,
+}: {
+  readonly draft: Draft;
+  readonly selected: boolean;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  if (draft.conflict !== true) {
+    return null;
+  }
+  return (
+    <Text
+      numberOfLines={1}
+      style={[
+        styles.mailbox,
+        { color: selected ? colors.accentOnFill : colors.accentInk },
+      ]}>
+      {t('drafts.conflictBadge')}
+    </Text>
   );
 }
 

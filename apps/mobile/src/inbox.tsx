@@ -254,6 +254,37 @@ const rowContent = (item: Parameters<typeof rowKey>[0]) => {
 const about = (t: Translate, address: string | undefined, text: string) =>
   address === undefined ? text : t('inbox.about', { address, text });
 
+// A Draft in the list: a message row on iPhone's Drafts screen, otherwise the Inbox's Draft row.
+function ListedDraft({
+  item,
+  onDraftsScreen,
+  now,
+  onOpen,
+  selected,
+}: {
+  readonly item: DraftItem;
+  readonly onDraftsScreen: boolean;
+  readonly now: number;
+  readonly onOpen: (id: string) => Promise<void>;
+  readonly selected: boolean;
+}) {
+  return onDraftsScreen ? (
+    <DraftListRow
+      draft={item.draft}
+      now={now}
+      onOpen={onOpen}
+      selected={selected}
+      beforeDivider={item.beforeDivider === true}
+    />
+  ) : (
+    <DraftRow
+      draft={item.draft}
+      onOpen={onOpen}
+      selected={selected}
+    />
+  );
+}
+
 // A Gmail mailbox whose grant was refused asks for access again; the Sync Status Capsule reports
 // progress and other failures.
 function SyncNotice({ address }: { readonly address: string | undefined }) {
@@ -2237,24 +2268,15 @@ export function Inbox({
                   />
                 );
               }
-              if ('draft' in item) {
-                return draftsShown ? (
-                  <DraftListRow
-                    draft={item.draft}
-                    now={now}
-                    onOpen={openDraft}
-                    selected={composing === item.draft.id}
-                    beforeDivider={Boolean(item.beforeDivider)}
-                  />
-                ) : (
-                  <DraftRow
-                    draft={item.draft}
-                    onOpen={openDraft}
-                    selected={composing === item.draft.id}
-                  />
-                );
-              }
-              return (
+              return 'draft' in item ? (
+                <ListedDraft
+                  item={item}
+                  onDraftsScreen={draftsShown}
+                  now={now}
+                  onOpen={openDraft}
+                  selected={composing === item.draft.id}
+                />
+              ) : (
                 <MovingRow
                   motion={motion.motionOf(rowKey(item))}
                   onSettled={() => {

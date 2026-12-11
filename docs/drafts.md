@@ -134,7 +134,7 @@ transport and known native exit gaps.
   on relaunch like any other view
   ([#3957](https://github.com/unwired-dev/product/issues/3957)). Each iPhone row is
   drawn as a message row: recipients and time, subject, excerpt, then the **From**
-  line. On iPad and Mac a **From** line always shows the sending address, followed by a
+  line, and a conflicting copy adds its **DRAFT · CONFLICT** label below. On iPad and Mac a **From** line always shows the sending address, followed by a
   one-line excerpt from the start of the body when its plain-text form is nonempty.
   Block breaks become spaces, including empty blocks; whitespace is preserved.
   The subject, recipient summary, From address and body excerpt show bounded
