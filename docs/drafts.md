@@ -83,6 +83,8 @@ transport and known native exit gaps.
   Profile. When that overlay already holds another Draft, Save Draft first asks;
   **Save Other Draft and Return** saves that Draft to Drafts and brings this one
   in, and Cancel leaves both where they are. **Cancel** keeps the window open.
+  The [Draft editor page](draft-editor-evaluation.md) composer does the same
+  ([#3899](https://github.com/unwired-dev/product/issues/3899)).
   Quitting, and closing a New Message window a notification opened, ask as an
   Inbox window's composer does. Several New Message windows can be open, and AppKit
   does not restore them. A New Message window closes if its Product Account is
@@ -99,13 +101,17 @@ transport and known native exit gaps.
   opens as the window's width then calls for. Each window has one composer.
   On iPhone and iPad, where the body comes before Subject, To and Cc, a Draft the
   composer opens takes keyboard focus in its body once, so a reply is typed at once
-  ([#3748](https://github.com/unwired-dev/product/issues/3748)). On iPhone, focusing
+  ([#3748](https://github.com/unwired-dev/product/issues/3748)), and the
+  [Draft editor page](draft-editor-evaluation.md) composer focuses its page body
+  once the page is ready ([#3871](https://github.com/unwired-dev/product/issues/3871)). On iPhone, focusing
   To, Cc or Bcc scrolls only as far as it must to show the field's entry above the
   keyboard, then its reason as space allows.
   On the Mac, a Draft the composer opens takes keyboard focus once: **To** while it
   has no recipient, as a New Message or Forward does, and otherwise the body, as a
   Reply or a saved Draft with a recipient does
-  ([#3734](https://github.com/unwired-dev/product/issues/3734)).
+  ([#3734](https://github.com/unwired-dev/product/issues/3734)); the Mac's
+  [Draft editor page](draft-editor-evaluation.md) composer does the same, focusing its
+  page body once the page is ready ([#3878](https://github.com/unwired-dev/product/issues/3878)).
   The floating search and New Message bar hides while composing. On Mac,
   **Search Mail** reveals it without closing the Draft; New Message remains
   available through the Command Palette and asks before switching the
@@ -594,7 +600,10 @@ be, unless Keep Edited Signature kept the Draft without one; Try Again adds the
 signature once it reads, and Send stays available. With a hardware keyboard,
 Down Arrow from the body's last line moves into the signature; on Mac and iPad,
 Tab outside a list does too, and Shift-Tab moves back. A signature holds no Inline Image, so Insert Image is
-unavailable while it has the caret.
+unavailable while it has the caret. On iPhone and iPad the
+[Draft editor page](draft-editor-evaluation.md) composer starts its Drafts with the
+signature too and shows it after the page body, with the same banner and warning
+([#3902](https://github.com/unwired-dev/product/issues/3902)); the Mac one does not yet.
 
 A [Mail Template](domain/messages-and-delivery.md) has a name, a subject and a
 body ([#2022](https://github.com/unwired-dev/product/issues/2022), a first slice
@@ -1136,8 +1145,19 @@ editor's content is preserved and response preparation stops.
   (moving you to Bcc)." without a display name. There is no plan once the Draft
   no longer holds both people. The plan's `apply` makes the change on the Draft
   as it is when the person applies it, keeping anything typed during the
-  review, and gives nothing when the moves or line reviewed would differ by then. The menus, the review and Undo on each platform
-  come in later slices.
+  review, and gives nothing when the moves or line reviewed would differ by then.
+  On the Mac ([#3897](https://github.com/unwired-dev/product/issues/3897)), the
+  reader's ⋯ menu lists **Thank Ondřej and Reply to Lena** first for an
+  introduction with one possible introducer, and nothing for several. It opens
+  the Reply All Draft with **Review these changes** below the quoted message:
+  each move, the line it adds, **Keep Recipients** and **Apply Changes**. Only
+  the composer that first opens the Draft shows the review, and nothing changes
+  until Apply Changes. Apply is one step of the composer's history, so the
+  **Recipients changed** toast's **Undo**, or one Command-Z in the body, where
+  Apply Changes returns focus, restores the Draft; the toast closes at the next
+  change. A change that no longer holds
+  only closes the review. Choosing who made an introduction, the thank-you line
+  setting and iPhone and iPad come in later slices.
 
 `startResponse` in `@private-email/mail-core/responses` performs these steps for
 both hosts; `withSender` in `@private-email/mail-core/drafts` changes a Draft's

@@ -147,6 +147,40 @@ struct DraftSyncTests {
     #expect(templateTombstone["version"] as? Int == 2)
     #expect(templateTombstone["template"] is NSNull)
 
+    // A Saved Search record is ciphertext under its own opaque identifier, holding neither its name
+    // nor its query; a Mail Template record moved there does not open, and a removal leaves a sealed
+    // tombstone.
+    let search =
+      #"{"search":{"id":"search-1","profile":"work","name":"Private search name","query":"from:secret-query","view":{}},"write":"w"}"#
+    let savedSearch = try await phone.push(
+      SavedSearchRecord(id: "search-1", version: 1, content: search), expected: nil)
+    let savedSearch1 = try #require(savedSearch["updatedAt"] as? Double)
+    let searchIdentifier = try phone.identifier(SavedSearchRecord.self, "search-1")
+    #expect(
+      searchIdentifier.hasPrefix("profile-saved-search.") && !searchIdentifier.contains("search-1"))
+    let sealedSearch = try #require(backend.records[owner]?[searchIdentifier])
+    let searchCiphertext = try #require(
+      Data(base64Encoded: sealedSearch.encryptedPayload.ciphertextBase64))
+    #expect(searchCiphertext.range(of: Data("Private search name".utf8)) == nil)
+    #expect(searchCiphertext.range(of: Data("secret-query".utf8)) == nil)
+    let movedSearch = try phone.identifier(SavedSearchRecord.self, "search-2")
+    backend.records[owner]?[movedSearch] = StoredPayload(
+      payloadIdentifier: movedSearch, encryptedPayload: sealedTemplate.encryptedPayload,
+      updatedAt: written1)
+    let searches = try await mac.pull(SavedSearchRecord.self, known: ["search-2"])
+    #expect(searches["unreadable"] as? [String] == ["search-2"])
+    let searchRecords = try #require(searches["records"] as? [[String: Any]])
+    #expect(searchRecords.count == 1)
+    #expect(searchRecords.first?["search"] as? String == search)
+    let removedSearch = try await mac.push(
+      SavedSearchRecord(id: "search-1", version: 2, content: nil), expected: savedSearch1)
+    #expect(removedSearch["committed"] as? Bool == true)
+    let searchTombstone = try #require(
+      (try await phone.pull(SavedSearchRecord.self, known: [])["records"] as? [[String: Any]])?
+        .first { $0["id"] as? String == "search-1" })
+    #expect(searchTombstone["version"] as? Int == 2)
+    #expect(searchTombstone["search"] is NSNull)
+
     // A Profile's Blocked Senders record is ciphertext under an identifier that names neither the
     // Profile nor a sender, and a template record moved there does not open.
     let senders =

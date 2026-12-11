@@ -177,8 +177,9 @@ async function open(
       if (decoded.type === 'paste' || decoded.type === 'drop') {
         requests.push(decoded.type);
       } else if (decoded.type === 'key') {
-        keys.push(decoded.key);
-      } else {
+        // The Escape posted as the body loses focus is marked, as it stops no request.
+        keys.push(decoded.left === true ? 'left' : decoded.key);
+      } else if (decoded.type !== 'height') {
         posted.push(decoded);
       }
     },
@@ -695,13 +696,27 @@ describe('the Tiptap evaluation page', () => {
     );
     // Leaving the body closes the menu as Escape does.
     editor.view.dom.dispatchEvent(new FocusEvent('blur'));
-    expect(page.keys).toStrictEqual([...keys, 'Escape']);
+    expect(page.keys).toStrictEqual([...keys, 'left']);
     // Leaving it still closes a menu the host opened as the body left.
     page.command({ type: 'menu', open: false });
     press(page, 'Enter');
     editor.view.dom.dispatchEvent(new FocusEvent('blur'));
-    expect(page.keys).toStrictEqual([...keys, 'Escape', 'Escape']);
+    expect(page.keys).toStrictEqual([...keys, 'left', 'left']);
     expect(textBodyOf(page)).toStrictEqual(paragraphs('/he', ''));
+  });
+
+  it('hands only Escape to the host while No Matches shows or a Writing tools request runs', async () => {
+    expect.hasAssertions();
+    const page = await open(paragraphs('Hello'));
+    const { editor } = page;
+    editor.commands.setTextSelection(nth(textblocks(editor), 0).to);
+    page.command({ type: 'menu', open: 'escape' });
+    expect(press(page, 'Escape')).toBe(true);
+    expect(press(page, 'Tab')).not.toBe(true);
+    press(page, 'Enter');
+    editor.view.dom.dispatchEvent(new FocusEvent('blur'));
+    expect(page.keys).toStrictEqual(['Escape', 'left']);
+    expect(textBodyOf(page)).toStrictEqual(paragraphs('Hello', ''));
   });
 
   it('indents only the selected list items', async () => {

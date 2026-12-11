@@ -52,6 +52,7 @@ import {
   Dimensions,
   Keyboard,
   Linking,
+  SectionList,
   StyleSheet,
   useWindowDimensions,
   View,
@@ -1719,12 +1720,19 @@ describe('connected Gmail Inbox', () => {
       ),
     ).toStrictEqual([true, true, true]);
 
-    // Archive asks Gmail once, ends selecting, and one toast reports both with one Undo.
-    await act(async () => {
-      await fireEvent(toolbar, 'selectionItem', {
-        nativeEvent: { id: 'archive' },
+    // iPhone's selection offers no Pin, so a hardware keyboard's Shift-L does nothing; its E
+    // presses Archive, which asks Gmail once, ends selecting, and one toast reports both with one
+    // Undo.
+    const organizeKey = async (kind: 'archive' | 'pin') => {
+      await act(async () => {
+        await screen
+          .getByTestId('selection-organize-keys')
+          .props.onOrganize({ nativeEvent: { kind } });
       });
-    });
+    };
+    await organizeKey('pin');
+    expect(screen.getByText('2 Selected')).toBeVisible();
+    await organizeKey('archive');
     expect(chrome.props.doneLabel).toBeUndefined();
     await waitFor(() => {
       expect(gmail.labelsOf(lunch)).not.toContain('INBOX');
@@ -1795,6 +1803,136 @@ describe('connected Gmail Inbox', () => {
     expect(chrome.props.doneLabel).toBeUndefined();
     expect(screen.queryByText('3 Selected')).toBeNull();
     expect(keys().props).toMatchObject({ selectionKeys: false });
+  });
+
+  it('extends the selection down and up with a hardware keyboard’s Shift-Down and Shift-Up, from the row last tapped or extended to, and scrolls to it', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({ subject: 'Lunch on Friday' });
+    gmail.deliver({ subject: 'Tickets for Lisbon' });
+    gmail.deliver({ subject: 'Saturday, by the river?', unread: false });
+    await renderConnected(gmail.native, 'gmail', { toolbar: true });
+    await screen.findByRole('button', { name: /Lunch on Friday/u });
+    const chrome = screen.container
+      .queryAll(({ type }) => type === 'UnwiredNavigationChrome')
+      .find(({ props }) => props.backLabel !== undefined);
+    ok(chrome);
+    const key = async (name: 'extendDown' | 'extendUp' | 'done') => {
+      await act(async () => {
+        await screen
+          .getByTestId('selection-keys', { includeHiddenElements: true })
+          .props.onSelectionKey({ nativeEvent: { key: name } });
+      });
+    };
+    const startSelecting = async () => {
+      await act(async () => {
+        await fireEvent(chrome, 'menuSelect', {
+          nativeEvent: { id: 'select' },
+        });
+      });
+    };
+    // The subject of the row each scroll targets, read from the list as it stood then.
+    const scrolled: unknown[] = [];
+    const scroll = jest
+      .spyOn(SectionList.prototype, 'scrollToLocation')
+      .mockImplementation(function (
+        this: SectionList,
+        { sectionIndex, itemIndex },
+      ) {
+        scrolled.push(
+          this.props.sections[sectionIndex]?.data[itemIndex - 1]?.message
+            ?.subject,
+        );
+      });
+    try {
+      // With no row tapped, Shift-Down selects the first message row.
+      await startSelecting();
+      await key('extendDown');
+      expect(screen.getByText('1 Selected')).toBeVisible();
+      expect(
+        screen.getByRole('button', { name: /Saturday, by the river\?/u }),
+      ).toBeSelected();
+      await key('done');
+
+      // From a tapped row Shift-Down selects the row below; at the list's end it changes nothing.
+      await startSelecting();
+      await fireEvent.press(
+        screen.getByRole('button', { name: /Tickets for Lisbon/u }),
+      );
+      await key('extendDown');
+      await key('extendDown');
+      expect(screen.getByText('2 Selected')).toBeVisible();
+      expect(
+        screen.getByRole('button', { name: /Lunch on Friday/u }),
+      ).toBeSelected();
+      // Shift-Up passes back over a selected row, which stays selected, to the one above it.
+      await key('extendUp');
+      await key('extendUp');
+      expect(screen.getByText('3 Selected')).toBeVisible();
+      await key('extendUp');
+      expect(screen.getByText('3 Selected')).toBeVisible();
+      await key('done');
+
+      // With no row tapped, Shift-Up selects the last message row.
+      await startSelecting();
+      await key('extendUp');
+      expect(screen.getByText('1 Selected')).toBeVisible();
+      expect(
+        screen.getByRole('button', { name: /Lunch on Friday/u }),
+      ).toBeSelected();
+      // Command-A keeps that last row, so Shift-Down at the list's end still changes nothing.
+      await act(async () => {
+        await screen
+          .getByTestId('selection-keys', { includeHiddenElements: true })
+          .props.onSelectionKey({ nativeEvent: { key: 'selectAll' } });
+      });
+      await key('extendDown');
+      expect(screen.getByText('3 Selected')).toBeVisible();
+      expect(scrolled).toStrictEqual([
+        'Saturday, by the river?',
+        'Lunch on Friday',
+        'Tickets for Lisbon',
+        'Saturday, by the river?',
+        'Lunch on Friday',
+      ]);
+      await key('done');
+
+      // A row not measured yet is tried again while its extension lasts; a tap or Escape stops that.
+      const fail = () =>
+        act(() => {
+          scrolled.length = 0;
+          screen.container
+            .queryAll(
+              ({ props }) => props.onScrollToIndexFailed !== undefined,
+            )[0]
+            ?.props.onScrollToIndexFailed({
+              averageItemLength: 80,
+              highestMeasuredFrameIndex: 0,
+              index: 3,
+            });
+        });
+      const retried = async () => {
+        await act(() => jest.advanceTimersByTimeAsync(150));
+        return scrolled;
+      };
+      await startSelecting();
+      await key('extendUp');
+      jest.useFakeTimers();
+      await fail();
+      await expect(retried()).resolves.toStrictEqual(['Lunch on Friday']);
+      await fail();
+      await fireEvent.press(
+        screen.getByRole('button', { name: /Tickets for Lisbon/u }),
+      );
+      await expect(retried()).resolves.toStrictEqual([]);
+      await key('extendDown');
+      await fail();
+      await key('done');
+      await expect(retried()).resolves.toStrictEqual([]);
+    } finally {
+      jest.useRealTimers();
+      scroll.mockRestore();
+    }
   });
 
   it('opens the next and previous message beside iPad’s reader with a hardware keyboard’s J and K', async () => {
@@ -2062,6 +2200,66 @@ describe('connected Gmail Inbox', () => {
         expect(gmail.labelsOf(lunch)).toContain('INBOX');
       });
       expect(gmail.labelsOf(lisbon)).toContain('INBOX');
+    } finally {
+      platform.restore();
+    }
+  });
+
+  it('deletes the messages selected beside iPad’s reader with a hardware keyboard’s Delete, and takes E and Delete only while the selection offers them', async () => {
+    expect.hasAssertions();
+    const platform = jest.replaceProperty(
+      jest.requireActual<{ ipad: typeof ipad }>('../src/inbox-styles.ts'),
+      'ipad',
+      true,
+    );
+    try {
+      const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+      const lunch = gmail.deliver({ subject: 'Lunch on Friday' });
+      gmail.deliver({ subject: 'Tickets for Lisbon' });
+      await renderConnected(gmail.native, 'gmail', {
+        windowBar: createWindowBar(),
+      });
+      await screen.findByRole('button', { name: /Lunch on Friday/u });
+      // The native view taking E, Delete and Shift-L, which the Inbox shows only while selecting.
+      const keys = () => screen.queryByTestId('selection-organize-keys');
+      const press = async (kind: 'archive' | 'trash') => {
+        const view = keys();
+        ok(view !== null);
+        await act(async () => {
+          await view.props.onOrganize({ nativeEvent: { kind } });
+        });
+      };
+      expect(keys()).toBeNull();
+      await fireEvent.press(screen.getByRole('button', { name: 'Select' }));
+
+      // With nothing selected the selection offers neither, so the keys do nothing.
+      await press('archive');
+      await press('trash');
+      expect(screen.getByText('0 of 2 selected')).toBeVisible();
+
+      // The Command Palette over the Inbox takes the keys away.
+      const [heading] = screen.container.queryAll(({ props }) =>
+        props.accessibilityActions?.some(
+          ({ name }: { name: string }) => name === 'openCommandPalette',
+        ),
+      );
+      ok(heading);
+      await openPalette(heading);
+      expect(keys()).toBeNull();
+      await fireEvent.press(
+        openedPalette().getByRole('button', { name: 'Cancel' }),
+      );
+
+      // Delete moves the selection to Trash, as the pane's Delete does, and ends selecting.
+      await fireEvent.press(
+        screen.getByRole('button', { name: /Lunch on Friday/u }),
+      );
+      await press('trash');
+      expect(keys()).toBeNull();
+      await waitFor(() => {
+        expect(gmail.labelsOf(lunch)).toContain('TRASH');
+      });
+      expect(screen.getByText('Moved 1 Message to Trash')).toBeVisible();
     } finally {
       platform.restore();
     }
@@ -5222,6 +5420,34 @@ describe('pinning', () => {
       await expect(pins.pins([alex])).resolves.toHaveLength(2);
     } finally {
       failed.mockRestore();
+      platform.restore();
+    }
+  });
+
+  it('pins the messages selected beside iPad’s reader with a hardware keyboard’s Shift-L', async () => {
+    expect.hasAssertions();
+    const platform = jest.replaceProperty(
+      jest.requireActual<{ ipad: typeof ipad }>('../src/inbox-styles.ts'),
+      'ipad',
+      true,
+    );
+    try {
+      const { pins, rowsPinned } = await selectBesideReader(() =>
+        Promise.resolve(),
+      );
+      await act(async () => {
+        await screen
+          .getByTestId('selection-organize-keys')
+          .props.onOrganize({ nativeEvent: { kind: 'pin' } });
+      });
+      await waitFor(() => {
+        expect([
+          rowsPinned(),
+          screen.queryByTestId('selection-pane'),
+        ]).toStrictEqual([2, null]);
+      });
+      await expect(pins.pins([alex])).resolves.toHaveLength(2);
+    } finally {
       platform.restore();
     }
   });

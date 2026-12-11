@@ -4825,6 +4825,12 @@ final class InboxTests: XCTestCase {
     where UIDevice.current.userInterfaceIdiom == .pad && screen == "Mailboxes"
       && issue.element?.elementType == .searchField && label == "Search senders and subjects":
       return "React Native search field, which grows with the text size (#3519)"
+    // Settings › Accounts' Use Standard Order, a SwiftUI button, which grows with the text size all
+    // the same: testConnectionOrder measures it (#3864).
+    case .dynamicType
+    where screen == "Accounts" && issue.element?.elementType == .button
+      && label == "Use Standard Order":
+      return "Use Standard Order, which grows with the text size (#3864)"
     // The iPad message list's Select, a SwiftUI glass button, which grows with the text size all
     // the same: verifyMailboxesEditLargestText measures it (#3727).
     case .dynamicType
@@ -5383,6 +5389,92 @@ final class InboxTests: XCTestCase {
     XCTAssertEqual(addLink.frame.minX, newTemplate.frame.minX, accuracy: 1)
     let editor = app.textViews["Body of Lease follow-up"]
     XCTAssertLessThanOrEqual(addLink.frame.maxX, editor.frame.maxX + 2)
+  }
+
+  // #3864: Settings › Accounts lists the Primary Profile's Gmail and Microsoft connections in the
+  // order they were added; in edit mode a drag moves Microsoft first, and Use Standard Order
+  // returns Gmail to the top.
+  func testConnectionOrder() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    // An app screenshot clips the landscape iPad window to its portrait bounds.
+    let screen: any XCUIScreenshotProviding = pad ? XCUIScreen.main : app
+    if pad {
+      rotate(app, to: .landscapeLeft)
+      app.buttons["Settings"].firstMatch.tap()
+    } else {
+      app.buttons["Back to Mailboxes"].tap()
+      app.buttons["Account"].tap()
+    }
+    openSettings("Email Accounts", in: app)
+    addMailbox("Microsoft 365 and Outlook", in: app)
+    XCTAssertTrue(text("casey@example.invalid", in: app).waitForExistence(timeout: 15))
+    openSettings("Accounts", in: app)
+    let gmail = text("other@example.invalid", in: app)
+    let microsoft = text("casey@example.invalid", in: app)
+    XCTAssertTrue(gmail.waitForExistence(timeout: 15))
+    XCTAssertLessThan(gmail.frame.minY, microsoft.frame.minY)
+    attachScreen(pad ? "P1 Connections" : "I1 Connections", of: screen, to: self)
+    app.buttons["Edit"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Done"].firstMatch.waitForExistence(timeout: 10))
+    attachScreen(pad ? "P3 Editing order" : "I3 Editing", of: screen, to: self)
+    // The system list's reorder handle sits at the row's trailing edge.
+    let handle = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reorder"))
+    XCTAssertEqual(handle.count, 2)
+    // A slow drag that holds above the first handle lets the list settle on the new position.
+    handle.element(boundBy: 1).press(
+      forDuration: 0.1, thenDragTo: handle.element(boundBy: 0), withVelocity: .slow,
+      thenHoldForDuration: 0.5)
+    waitUntil { microsoft.frame.minY < gmail.frame.minY }
+    app.buttons["Done"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 10))
+    // The stored order keeps Microsoft first once the save lets Use Standard Order act again.
+    let standard = app.buttons["Use Standard Order"]
+    waitUntil { standard.isEnabled }
+    XCTAssertLessThan(microsoft.frame.minY, gmail.frame.minY)
+    standard.tap()
+    waitUntil { gmail.frame.minY < microsoft.frame.minY }
+    try audit(app, "Accounts")
+    // Use Standard Order grows with the text size, which the audit misses for the hosted button.
+    let height = standard.frame.height
+    XCTAssertGreaterThan(height, 0)
+    app.terminate()
+    app.launchArguments += [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ]
+    app.launch()
+    let accounts = app.buttons["Accounts"]
+    if pad {
+      waitWithoutWelcome(
+        for: accounts, app.buttons["Show Sidebar"], app.buttons["Hide Sidebar"], in: app)
+      if !accounts.exists {
+        showSidebar(app)
+        app.buttons["Settings"].firstMatch.tap()
+      }
+    } else {
+      let back = app.buttons["Back to Mailboxes"]
+      waitWithoutWelcome(for: accounts, back, in: app)
+      if !accounts.exists {
+        back.tap()
+        app.buttons["Account"].tap()
+      }
+    }
+    openSettings("Accounts", in: app)
+    // At this size the list builds the button's row only once it scrolls into view.
+    XCTAssertTrue(gmail.waitForExistence(timeout: 15))
+    for _ in 0..<10 where !(standard.exists && standard.isHittable) { app.swipeUp() }
+    XCTAssertTrue(standard.isHittable)
+    XCTAssertGreaterThan(standard.frame.height, height * 1.5)
+    attachScreen("Accounts at the largest text size", of: screen, to: self)
   }
 
   // #2898: on iPhone a Gmail reader's Reply, Labels, New Label and Move sheets each stay in place
@@ -6101,6 +6193,42 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 10))
     XCTAssertTrue(select.waitForExistence(timeout: 10))
     XCTAssertFalse(rowan.isSelected)
+    // #3877: while selecting, Shift-Down selects the row below the one last tapped. With none
+    // tapped, Shift-Up selects the last row, and again the row above it.
+    select.tap()
+    rowan.tap()
+    XCTAssertTrue(text("1 Message Selected", in: app).waitForExistence(timeout: 10))
+    app.typeKey(.downArrow, modifierFlags: .shift)
+    XCTAssertTrue(text("2 Messages Selected", in: app).waitForExistence(timeout: 10))
+    XCTAssertTrue(rowan.isSelected)
+    attachScreen("iPad Shift-Down Extend Selection", of: screen, to: self)
+    app.typeKey(".", modifierFlags: .command)
+    XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 10))
+    select.tap()
+    XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 10))
+    app.typeKey(.upArrow, modifierFlags: .shift)
+    XCTAssertTrue(text("1 Message Selected", in: app).waitForExistence(timeout: 10))
+    app.typeKey(.upArrow, modifierFlags: .shift)
+    XCTAssertTrue(text("2 Messages Selected", in: app).waitForExistence(timeout: 10))
+    app.typeKey(".", modifierFlags: .command)
+    XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 10))
+    // #3869: while selecting, a hardware keyboard's Shift-L presses the pane's Pin and E its
+    // toolbar's Archive.
+    select.tap()
+    rowan.tap()
+    ada.tap()
+    XCTAssertTrue(text("2 Messages Selected", in: app).waitForExistence(timeout: 10))
+    app.typeKey("l", modifierFlags: .shift)
+    XCTAssertTrue(pinnedRowan.waitForExistence(timeout: 15))
+    XCTAssertTrue(pinnedAda.waitForExistence(timeout: 15))
+    XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 10))
+    select.tap()
+    pinnedRowan.tap()
+    XCTAssertTrue(text("1 Message Selected", in: app).waitForExistence(timeout: 10))
+    app.typeKey("e", modifierFlags: [])
+    XCTAssertTrue(text("Archived 1 Message", in: app).waitForExistence(timeout: 15))
+    XCTAssertTrue(pinnedRowan.waitForNonExistence(timeout: 15))
+    attachScreen("iPad Bulk Archive (E)", of: screen, to: self)
   }
 
   // #3742: beside iPad's reader, a hardware keyboard's J and K open the message row below or above
@@ -7748,6 +7876,149 @@ final class InboxTests: XCTestCase {
         NSPredicate(format: "label ENDSWITH %@", ". Sending soon")
       ).firstMatch.waitForExistence(timeout: 10))
     attachScreen("Outbox after Draft editor page Command-Return", of: app, to: self)
+  }
+
+  // #3871: as the current composer does since #3748, a Draft the Draft editor page opens (New
+  // Message, a reopened saved Draft, Reply) takes keyboard focus in its page body once the page is
+  // ready, so hardware keys type into it without a tap.
+  func testDraftEditorOpeningFocus() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    signInToDraftEditor(app)
+    let phone = UIDevice.current.userInterfaceIdiom == .phone
+    if !phone {
+      // The iPad Compose Editing frames are Landscape.
+      XCUIDevice.shared.orientation = .landscapeLeft
+      waitUntil { app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height }
+    }
+    // The app's own screenshot draws a Landscape iPad sideways.
+    let screen: any XCUIScreenshotProviding = phone ? app : XCUIScreen.main
+    let body = app.webViews.textViews["Message body"]
+    let opensFocused = { (name: String) in
+      XCTAssertTrue(body.waitForExistence(timeout: 30))
+      self.waitUntil({ self.pageReady(app) }, timeout: 30)
+      self.waitUntil({ self.hasFocus(body) }, timeout: 15)
+      // iPhone's frames draw the software keyboard up with the caret in the body.
+      if phone { XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10)) }
+      attachScreen(name, of: screen, to: self)
+    }
+    // Digits, since the body capitalizes its first letter.
+    let types = { (typed: String) in
+      self.press(typed, in: app)
+      self.waitUntil({ (body.value as? String)?.contains(typed) == true }, timeout: 30)
+    }
+    app.buttons["New Message"].tap()
+    opensFocused("Draft editor page New Message with its body focused")
+    types("71")
+    saveOnClose(app)
+    let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft.")).firstMatch
+    XCTAssertTrue(draft.waitForExistence(timeout: 20))
+    draft.tap()
+    opensFocused("Draft editor page saved Draft with its body focused")
+    XCTAssertTrue((body.value as? String)?.contains("71") == true)
+    // The unchanged Draft closes without asking.
+    app.buttons["Close"].tap()
+    waitUntil { app.webViews.count == 0 }
+    let row = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
+    XCTAssertTrue(row.waitForExistence(timeout: 20))
+    row.tap()
+    // iPhone drops a Reply tap that lands while the reader is still being pushed.
+    XCTAssertTrue(webText("seed order", in: app).waitForExistence(timeout: 15))
+    app.buttons["Reply"].firstMatch.tap()
+    if phone {
+      let sheet = app.scrollViews.containing(.button, identifier: "Reply All").firstMatch
+      XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+      sheet.buttons["Reply"].tap()
+    }
+    opensFocused("Draft editor page Reply with its body focused")
+    types("12")
+    if !phone { XCUIDevice.shared.orientation = .portrait }
+  }
+
+  // #3902: as the current composer does since #3422, the Draft editor page starts a New Message
+  // with its From identity's signature, which shows after the page body under its caption.
+  func testDraftEditorSignature() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    signInToDraftEditor(app)
+    // Settings › Signatures gives the sending identity a signature, as the Settings journey does.
+    let phone = UIDevice.current.userInterfaceIdiom == .phone
+    let account = app.buttons[phone ? "Account" : "Settings"]
+    if !phone { showSidebar(app) }
+    if phone && (!account.waitForExistence(timeout: 5) || !account.isHittable) {
+      app.buttons["Back to Mailboxes"].tap()
+    }
+    XCTAssertTrue(account.waitForExistence(timeout: 10))
+    account.tap()
+    openSettings("Signatures", in: app)
+    let unsigned = app.buttons.matching(
+      NSPredicate(format: "label ENDSWITH %@ AND value == %@", "@example.invalid", "None")
+    ).firstMatch
+    XCTAssertTrue(unsigned.waitForExistence(timeout: 15))
+    let address = unsigned.label
+    let identity = app.buttons[address]
+    identity.tap()
+    let editor = app.textViews.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Signature for \(address)")
+    ).firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 10))
+    editor.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    press("Pat Example", in: app)
+    waitUntil { editor.value as? String == "Pat Example" }
+    // Tapping outside the field leaves the editor, which stores the signature.
+    text("Edit “\(address)”", in: app).tap()
+    waitUntil { identity.value as? String == "Pat Example" }
+    app.buttons[settingsExit].tap()
+
+    app.buttons["New Message"].tap()
+    let body = app.webViews.textViews["Message body"]
+    XCTAssertTrue(body.waitForExistence(timeout: 30))
+    waitUntil({ self.pageReady(app) }, timeout: 30)
+    let signature = app.textViews["Signature for \(address)"]
+    XCTAssertTrue(signature.waitForExistence(timeout: 10))
+    XCTAssertEqual(signature.value as? String, "Pat Example")
+    XCTAssertGreaterThanOrEqual(signature.frame.minY, body.frame.maxY - 1)
+    attachScreen("Draft editor page New Message with its signature", of: app, to: self)
+    // A page body edit keeps the signature, which Save Draft stores with the Draft.
+    waitUntil({ self.hasFocus(body) }, timeout: 15)
+    pressText("71", into: body, in: app)
+    // The caption follows the page body's last line as the approved S1 frames draw it: 12pt below
+    // on iPhone and 16pt on iPad, with the space after the signature growing instead.
+    let line = body.staticTexts["71"].firstMatch
+    // The caption's text and its container share one frame.
+    let caption = app.staticTexts["Signature for \(address)"].firstMatch
+    XCTAssertTrue(line.waitForExistence(timeout: 10))
+    let gap = { caption.frame.minY - line.frame.maxY }
+    let placed = NSPredicate { _, _ in abs(gap() - (phone ? 12 : 16)) <= 3 }
+    _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: placed, object: nil)], timeout: 15)
+    XCTAssertEqual(gap(), phone ? 12 : 16, accuracy: 3)
+    attachScreen("Draft editor page signature after the last line", of: app, to: self)
+    // A last line in a list keeps the same gap: the list's bottom margin does not add to it.
+    body.typeText("\n- 72")
+    let item = webText("72", in: app)
+    XCTAssertTrue(item.waitForExistence(timeout: 30))
+    let listGap = { caption.frame.minY - item.frame.maxY }
+    let listPlaced = NSPredicate { _, _ in abs(listGap() - (phone ? 12 : 16)) <= 3 }
+    _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: listPlaced, object: nil)], timeout: 15)
+    XCTAssertEqual(listGap(), phone ? 12 : 16, accuracy: 3)
+    saveOnClose(app)
+    let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft.")).firstMatch
+    XCTAssertTrue(draft.waitForExistence(timeout: 20))
+    draft.tap()
+    XCTAssertTrue(signature.waitForExistence(timeout: 30))
+    XCTAssertEqual(signature.value as? String, "Pat Example")
+    attachScreen("Draft editor page saved Draft with its signature", of: app, to: self)
   }
 
   // #2892: in the 442pt portrait docked reply, a list's longer Text style title truncates and the

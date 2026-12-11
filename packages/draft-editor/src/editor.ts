@@ -449,7 +449,7 @@ const selectTableBefore = ({ state, view }: TiptapEditor) => {
 };
 
 // Whether the host's Slash Command Menu or Recipient Suggestions show, or, 'escape', only Recipient
-// Suggestions' No Matches, which takes Escape alone.
+// Suggestions' No Matches or a running Writing tools request, which take Escape alone.
 let menuOpen: boolean | 'escape' = false;
 
 // The block kinds of every selected textblock.
@@ -1413,13 +1413,17 @@ const DraftBehavior = Extension.create<unknown, { typing: boolean }>({
   addStorage: () => ({ typing: false }),
 });
 
+// A computed length in CSS pixels; the test DOM computes none.
+const px = (value: string) => Number(value.replace(/px$/u, ''));
+
 // While the host's Slash Command Menu or Recipient Suggestions show, Return, Tab, Up Arrow, Down
 // Arrow and Escape reach the host, which chooses, moves or closes, instead of editing, ahead of every
-// other key handler; while No Matches shows, only Escape.
-// Leaving the body closes the menu as Escape does, even one the host opened as the body left.
-const postKey = (key: string) => {
+// other key handler; while No Matches shows, or a Writing tools request runs, only Escape.
+// Leaving the body closes the menu as Escape does, even one the host opened as the body left; that
+// Escape is marked `left`, so it stops no request.
+const postKey = (key: string, left?: true) => {
   globalThis.ReactNativeWebView?.postMessage(
-    JSON.stringify({ type: 'key', key }),
+    JSON.stringify({ type: 'key', key, ...(left ? { left } : {}) }),
   );
 };
 const menuKey = (key: string) => {
@@ -1434,7 +1438,7 @@ const SlashMenuKeys = Extension.create({
   name: 'slashMenuKeys',
   priority: 1100,
   onBlur: () => {
-    postKey('Escape');
+    postKey('Escape', true);
   },
   addKeyboardShortcuts: () =>
     Object.fromEntries(
@@ -1540,6 +1544,32 @@ export function mountEditor(): (() => void) | undefined {
     }
   }
   let revision = 0;
+  // Reports where the body's last line ends whenever that changes; see the `height` message.
+  let height = 0;
+  const measure = () => {
+    const root = element.querySelector('.ProseMirror');
+    if (root === null) {
+      return;
+    }
+    // From the first block's top margin to the last block's bottom margin, whatever the page's own
+    // height, which its minimum height and end space follow.
+    const { firstElementChild: first, lastElementChild: last } = root;
+    const { paddingTop, paddingBottom } = getComputedStyle(root);
+    const content =
+      first === null || last === null
+        ? 0
+        : last.getBoundingClientRect().bottom +
+          px(getComputedStyle(last).marginBottom) -
+          first.getBoundingClientRect().top +
+          px(getComputedStyle(first).marginTop);
+    const next = Math.ceil(content + px(paddingTop) + px(paddingBottom));
+    if (next !== height) {
+      height = next;
+      const message = JSON.stringify({ type: 'height', height });
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- The native bridge, not a window.
+      ReactNativeWebView?.postMessage(message);
+    }
+  };
   const post = (
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Tiptap's editor is a class; this only reads it.
     editor: TiptapEditor,
@@ -1665,6 +1695,7 @@ export function mountEditor(): (() => void) | undefined {
     },
     onTransaction: ({ editor: current, transaction }) => {
       post(current, transaction);
+      measure();
     },
   });
   // Replaces the whole body, for the revision it was computed from, as one undoable edit.
@@ -1830,11 +1861,16 @@ export function mountEditor(): (() => void) | undefined {
   };
   globalThis.addEventListener('scroll', follow, { passive: true });
   globalThis.addEventListener('resize', follow);
+  // A resize rewraps the body, and an image's load changes its height.
+  globalThis.addEventListener('resize', measure);
+  editor.view.dom.addEventListener('load', measure, true);
   // The host offers its controls once the page reports, so no command arrives before this.
   post(editor, editor.state.tr);
+  measure();
   return () => {
     globalThis.removeEventListener('scroll', follow);
     globalThis.removeEventListener('resize', follow);
+    globalThis.removeEventListener('resize', measure);
     editor.destroy();
   };
 }

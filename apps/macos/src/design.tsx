@@ -476,8 +476,9 @@ type SheetQuestion = Readonly<{
   symbol?: Readonly<{ name: string; color: ColorValue; tile?: ColorValue }>;
   // A complete selectable text below the detail that scrolls beyond a few lines.
   passage?: string;
-  // A focused text field's placeholder; see askForText.
+  // A focused text field's placeholder, and the text it starts with; see askForText.
   field?: string;
+  text?: string;
 }>;
 
 interface NativeAlert extends TurboModule {
@@ -551,8 +552,8 @@ export const askInSheet = (
   question: Omit<SheetQuestion, 'field'>,
 ) => sheet(anchor, question, isAlertChoice);
 
-// Asks as askInSheet does, with a focused text field showing `field` as its placeholder; `answer`
-// resolves the chosen button's index with the field's text.
+// Asks as askInSheet does, with a focused text field showing `field` as its placeholder and holding
+// any `text`; `answer` resolves the chosen button's index with the field's text.
 export const askForText = (
   anchor: View | null,
   question: SheetQuestion & { readonly field: string },
@@ -747,7 +748,8 @@ export function MenuPresence({
   );
 }
 
-// The glass toast above the search bar, with its symbol, message and at most one action.
+// The glass toast above the search bar, with its symbol when it has one, message and at most one
+// action.
 export function Toast({
   open,
   symbol,
@@ -759,7 +761,7 @@ export function Toast({
   onAction,
 }: {
   readonly open: boolean;
-  readonly symbol: string;
+  readonly symbol?: string | undefined;
   readonly message: string;
   // What VoiceOver reads for the message, when the toast shows a shorter one.
   readonly messageLabel?: string;
@@ -790,14 +792,16 @@ export function Toast({
         style={StyleSheet.absoluteFill}>
         <Glass cornerRadius={24} />
       </View>
-      <View
-        collapsable={false}
-        style={styles.toastSymbol}>
-        <SFSymbol
-          name={symbol}
-          color={colors.textPrimary}
-        />
-      </View>
+      {symbol === undefined ? null : (
+        <View
+          collapsable={false}
+          style={styles.toastSymbol}>
+          <SFSymbol
+            name={symbol}
+            color={colors.textPrimary}
+          />
+        </View>
+      )}
       <View
         accessible
         accessibilityRole="text"

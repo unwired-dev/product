@@ -5,7 +5,6 @@ import type { NativeHostModule } from '@private-email/mail-core/host';
 import type { NativeWindowPlaces } from '@private-email/mail-core/profile-windows';
 import type { TurboModule } from 'react-native';
 
-import { editorPage } from '@private-email/draft-editor/page';
 import { createHost } from '@private-email/mail-core/host';
 import { TurboModuleRegistry } from 'react-native';
 
@@ -63,6 +62,7 @@ export const {
   sendReminders,
   blockedSenders,
   pins,
+  savedSearches,
   unsubscribe,
   inboxPreferences,
   readingPreferences,
@@ -83,6 +83,6 @@ export const {
   reportingNative,
   initialReportingState,
   translate: () => localization.i18n.t,
-  // The evaluation editor shows no signature, so its Drafts start without one.
-  signed: editorPage === undefined,
+  // Both the composer and the Draft editor page show the signature, so new Drafts start with one.
+  signed: true,
 });
