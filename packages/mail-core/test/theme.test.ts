@@ -88,6 +88,7 @@ const codeOnly = new Set([
   // Single values with no variable yet.
   'fillBanner',
   'textDetail',
+  'textOnGlass',
   // The frames' Apple `Labels/Secondary`, outside the Unwired collection.
   'labelSecondary',
   'labelTertiary',

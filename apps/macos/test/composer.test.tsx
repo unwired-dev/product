@@ -1859,6 +1859,8 @@ describe('composing Drafts', () => {
 
     // Tab moves into the signature and Shift-Tab returns.
     const focus = jest.spyOn(TextInput.prototype, 'focus');
+    // The preset's TextInput mock keeps focus calls from earlier tests.
+    focus.mockClear();
     const bodyField = screen.getByLabelText('Message body');
     expect(bodyField.props.keyDownEvents).toContainEqual(
       expect.objectContaining({ key: 'Tab', shiftKey: false }),

@@ -2,7 +2,10 @@ import type { Draft, Recipient } from '@private-email/mail-core/drafts';
 import type { ReactNode } from 'react';
 
 import { firstNameOf } from '@private-email/mail-core/drafts';
-import { thankAndReply } from '@private-email/mail-core/introductions';
+import {
+  introductionOf,
+  thankAndReply,
+} from '@private-email/mail-core/introductions';
 import { radius, spacing, typography } from '@private-email/mail-core/theme';
 import {
   createContext,
@@ -70,6 +73,24 @@ export type Introduced = Readonly<{
   introduced: Recipient;
 }>;
 
+// The introducer a received message from `self`'s point of view lets Thank and Reply thank, and the
+// person they introduced. Several possible introducers need M1's question first, which the Mac does
+// not ask yet.
+export const thankedIn = (
+  message: Parameters<typeof introductionOf>[0],
+  self: string,
+  identities: readonly string[],
+): Introduced | undefined => {
+  const introduction = introductionOf(message, { self, identities });
+  if (introduction === undefined) {
+    return undefined;
+  }
+  const [introducer, ...others] = introduction.introducers;
+  return others.length > 0
+    ? undefined
+    : { introducer, introduced: introduction.introduced };
+};
+
 // The reply Drafts Thank and Reply opened, whose composer reviews the change before anything moves.
 const reviews = new Map<string, Introduced>();
 
@@ -85,7 +106,7 @@ export const forgetReview = (draft: string) => {
 };
 
 // How the reader names a person: their first name, or their address without a display name.
-export const calledBy = ({ name, address }: Recipient) =>
+const calledBy = ({ name, address }: Recipient) =>
   (name === undefined ? undefined : firstNameOf(name)) ?? address;
 
 // More's Thank and Reply, which the reader's response controls offer to its toolbar.
@@ -113,7 +134,8 @@ export const useThankMenu = (): readonly PopUpItem[] => {
   return item === undefined ? [] : [item];
 };
 
-// Offers More's Thank and Reply for the reader's open message `target` while it shows.
+// Offers More's Thank and Reply for the reader's open message `target` while it shows and is an
+// introduction Thank and Reply answers.
 export function OfferThankAndReply({
   target,
   people,
@@ -121,21 +143,26 @@ export function OfferThankAndReply({
   onThank,
 }: {
   readonly target: string;
-  readonly people: Introduced;
+  readonly people: Introduced | undefined;
   readonly disabled: boolean;
   readonly onThank: (people: Introduced) => void;
 }) {
   const { t } = useLocalization();
   const setItem = use(ThankMenu)?.offer;
   const thank = useEffectEvent(() => {
-    onThank(people);
+    if (people !== undefined) {
+      onThank(people);
+    }
   });
-  const title = t('message.thankAndReply', {
-    introducer: calledBy(people.introducer),
-    introduced: calledBy(people.introduced),
-  });
+  const title =
+    people === undefined
+      ? undefined
+      : t('message.thankAndReply', {
+          introducer: calledBy(people.introducer),
+          introduced: calledBy(people.introduced),
+        });
   useEffect(() => {
-    if (setItem === undefined) {
+    if (setItem === undefined || title === undefined) {
       return undefined;
     }
     setItem({

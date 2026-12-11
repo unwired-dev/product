@@ -24,7 +24,6 @@ import {
   listedMessage,
   threadMessages,
 } from '@private-email/mail-core/inbox-store';
-import { introductionOf } from '@private-email/mail-core/introductions';
 import { startResponse } from '@private-email/mail-core/responses';
 import { spacing } from '@private-email/mail-core/theme';
 import Clipboard from '@react-native-clipboard/clipboard';
@@ -104,6 +103,7 @@ import {
   OfferThankAndReply,
   ThankAndReplyScope,
   offerReview,
+  thankedIn,
 } from './thank-and-reply.tsx';
 import { textStyles, usePalette } from './theme.ts';
 import { MessageTranslation } from './translation.tsx';
@@ -512,22 +512,14 @@ function ResponseActions({
   const received = t('message.received', {
     date: dateFormat.format(new Date(message.receivedAt)),
   });
-  const introduction = introductionOf(
+  const thanked = thankedIn(
     { subject: message.subject, headers: source.headers },
-    {
-      self: sender.address,
-      // Only the sending Mail Profile's own addresses are this person's.
-      identities: mailboxes
-        .filter(({ profile }) => profile === sender.profile)
-        .map(({ address }) => address),
-    },
+    sender.address,
+    // Only the sending Mail Profile's own addresses are this person's.
+    mailboxes
+      .filter(({ profile }) => profile === sender.profile)
+      .map(({ address }) => address),
   );
-  const [introducer, ...others] = introduction?.introducers ?? [];
-  // Several possible introducers need M1's question first, which the Mac does not ask yet.
-  const thanked =
-    introduction === undefined || introducer === undefined || others.length > 0
-      ? undefined
-      : { introducer, introduced: introduction.introduced };
   // Thank and Reply starts Reply All, whose composer reviews the change before anything moves.
   const start = async (kind: ResponseKind, people?: Introduced) => {
     if (
@@ -600,16 +592,14 @@ function ResponseActions({
           })
         }
       />
-      {thanked === undefined ? null : (
-        <OfferThankAndReply
-          target={commandTarget(mailbox?.id, message).id}
-          people={thanked}
-          disabled={pending !== undefined}
-          onThank={(people) => {
-            void start('replyAll', people);
-          }}
-        />
-      )}
+      <OfferThankAndReply
+        target={commandTarget(mailbox?.id, message).id}
+        people={thanked}
+        disabled={pending !== undefined}
+        onThank={(people) => {
+          void start('replyAll', people);
+        }}
+      />
       <ResponseKeys
         start={(kind) => {
           const action = actions.find(([each]) => each === kind);
