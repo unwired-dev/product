@@ -115,6 +115,10 @@ their controls stop accepting input and leave VoiceOver immediately.
   Send names that file. When files were **Not added**, Send first asks **Send without N
   attachments?** in a sheet. **Send Without Them** removes each in the page, as one edit per file, then sends
   ([#3806](https://github.com/unwired-dev/product/issues/3806)).
+  Command-Return from the page body runs File's hidden **Send**, as from the current
+  composer's fields; the page hands the key back to the app's menu rather than
+  cancelling it, as ProseMirror does with every Return
+  ([#3880](https://github.com/unwired-dev/product/issues/3880)).
   On iPhone and iPad, **Send** is the current composer's [Send menu](drafts.md#storage-and-isolation)
   ([#3427](https://github.com/unwired-dev/product/issues/3427)): a long press offers
   **Send Now**, which sends without the Undo Send Window, and **Remind Me to Send…**,

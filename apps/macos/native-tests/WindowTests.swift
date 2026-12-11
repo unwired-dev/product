@@ -2262,6 +2262,45 @@ final class WindowTests: XCTestCase {
     XCTAssertEqual(titles, ["Restore", "Discard"])
   }
 
+  // #3880: with the Draft editor page's body focused, Return still edits the page and
+  // Command-Return sends the addressed Draft, as File's hidden Send does in the current composer.
+  func testDraftEditorSendKey() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    XCTAssertTrue(window.waitForExistence(timeout: 30))
+    draftEditorSignIn(window)
+
+    window.buttons["New Message"].click()
+    let body = window.webViews.textViews["Message body"]
+    XCTAssertTrue(body.waitForExistence(timeout: 15))
+    // The toolbar appears once the page is ready and moves the page down; focus it after that.
+    XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
+    typeRecipient(window.textFields["To"], "petra@example.invalid, ")
+    XCTAssertTrue(window.buttons["To: petra@example.invalid"].waitForExistence(timeout: 10))
+    let subject = window.textFields["Subject"]
+    subject.click()
+    subject.typeText("Sent from the page")
+    body.click()
+    waitForFocus(body)
+    app.typeText("First line")
+    app.typeKey(.return, modifierFlags: [])
+    app.typeText("Second line")
+    XCTAssertTrue(webText("Second line", in: window).waitForExistence(timeout: 10))
+    // Return made a second paragraph.
+    XCTAssertEqual(webText("First line", in: window).value as? String, "First line")
+    app.typeKey(.return, modifierFlags: .command)
+    XCTAssertTrue(body.waitForNonExistence(timeout: 10))
+    // The message waits out its Undo Send Window in the Outbox.
+    XCTAssertTrue(window.buttons["Outbox"].waitForExistence(timeout: 5))
+  }
+
   // #2933: a force quit keeps the Draft editor page's unsaved edits, which Restore reopens in the
   // page after the relaunch; Discard removes them, so the next launch offers nothing.
   func testDraftEditorRecoveryAfterForceQuit() throws {

@@ -1108,6 +1108,21 @@ Command-Return leaves the Draft open; the File menu shows no Send item. Once
 `jordan@example.invalid` is added, Command-Return with Subject focused closes the
 composer, and the sidebar's **Outbox** holds the message for its Undo Send Window.
 
+The `testDraftEditorSendKey` journey checks the same key in the Draft editor
+page's body, in a `registration-draft-editor` `Testing` build
+([#3880](https://github.com/unwired-dev/product/issues/3880)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testDraftEditorSendKey
+```
+
+After signing in, a New Message gets `petra@example.invalid` and a Subject. In
+the focused page body, Return starts a second paragraph, and Command-Return then
+closes the page; the sidebar's **Outbox** holds the message for its Undo Send
+Window.
+
 ## Mac Don’t Suggest This Address journey
 
 The `testDontSuggestAddress` journey uses the same `registration-performance`
