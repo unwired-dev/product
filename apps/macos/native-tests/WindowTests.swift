@@ -1083,9 +1083,14 @@ final class WindowTests: XCTestCase {
     window.buttons["New Message"].click()
     XCTAssertTrue(body.waitForExistence(timeout: 15))
     XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
+    subject.click()
+    subject.typeText("Kept Draft")
     body.click()
     body.typeText("Kept in Drafts")
     waitUntil { body.value as? String == "Kept in Drafts" }
+    // The caret goes to the end of the window's body, where typing resumes after Cancel.
+    windowBody.click()
+    windowBody.typeKey(.downArrow, modifierFlags: .command)
     composer.typeKey("w", modifierFlags: .command)
     XCTAssertTrue(question.buttons["Save Draft"].waitForExistence(timeout: 10))
     question.buttons["Save Draft"].click()
@@ -1096,6 +1101,7 @@ final class WindowTests: XCTestCase {
     busy.buttons["Cancel"].click()
     XCTAssertTrue(busy.waitForNonExistence(timeout: 10))
     XCTAssertEqual(body.value as? String, "Kept in Drafts")
+    waitForFocus(windowBody)
     app.typeText("!")
     waitUntil { windowBody.value as? String == "Returned from its own window!" }
     composer.typeKey("w", modifierFlags: .command)
@@ -1108,10 +1114,15 @@ final class WindowTests: XCTestCase {
     XCTAssertEqual(window.textFields["Subject"].value as? String, "Back to the Inbox")
     attach(window, "Back in its Inbox window")
     // The other Draft kept its page body: it reopens with it.
+    window.buttons["Close"].click()
+    XCTAssertTrue(body.waitForNonExistence(timeout: 10))
     let other = window.buttons.matching(
-      NSPredicate(format: "label CONTAINS %@", "Kept in Drafts")
+      NSPredicate(format: "label CONTAINS %@", "Kept Draft")
     ).firstMatch
     XCTAssertTrue(other.waitForExistence(timeout: 15))
+    other.click()
+    XCTAssertTrue(body.waitForExistence(timeout: 15))
+    waitUntil { body.value as? String == "Kept in Drafts" }
   }
 
   // #3010: the Draft editor page opens the same Slash Command Menu under the /'s line; typing
