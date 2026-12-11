@@ -6,6 +6,7 @@ import type { SemanticDocument } from '@private-email/mail-core/semantic-documen
 import type { KeyboardEvent } from 'react-native';
 
 import { commandScript } from '@private-email/draft-editor/messages';
+import { rewriteInput } from '@private-email/mail-core/assistance';
 import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
 import { createMailTemplates } from '@private-email/mail-core/mail-templates';
 import { defaultProfile } from '@private-email/mail-core/registration';
@@ -454,7 +455,9 @@ describe('the Tiptap evaluation composer', () => {
       registration,
     );
     // The model's input for each Writing tools request.
-    const asked = jest.fn(mock.assistance.rewrite);
+    const asked = jest.fn((_request: string, _input: string) =>
+      mock.assistance.rewrite(),
+    );
     await render(
       <AssistanceContext value={{ ...mock.assistance, rewrite: asked }}>
         <TranslationContext value={mock.translation}>
@@ -487,10 +490,10 @@ describe('the Tiptap evaluation composer', () => {
     await report({ selection: { start: 10, end: 16 } });
     await press('Rewrite your current text again');
     expect(screen.queryByText(dropped)).toBeNull();
-    expect(JSON.parse(asked.mock.lastCall?.[1] ?? '')).toStrictEqual({
-      operation: 'proofread',
-      authoredText: 'sunday',
-    });
+    expect(asked).toHaveBeenLastCalledWith(
+      expect.any(String),
+      rewriteInput('sunday', 'proofread')?.text,
+    );
     await screen.findByText(syntheticRewrite);
     await typed('lets meet monday');
     expect(screen.getByText(dropped)).toBeOnTheScreen();
