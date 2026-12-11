@@ -161,17 +161,20 @@ const pageStyle = `document.documentElement.style.cssText = '--draft-inset-top: 
 
 // The Slash Command Menu and the Body Recipient Shortcut's Recipient Suggestions, as in the current
 // composer: their rows follow the body and selection the page reports, they hang from the line the
-// page reports, and the page hands them their keys while they show.
+// page reports, and the page hands them their keys while they show. While a Writing tools request
+// runs (`assisting`) and neither shows, the page hands Escape alone, which stops it.
 function usePageMenus(
   draft: Draft,
   page: PageState | undefined,
   {
     paused,
     busy,
+    assisting,
     run,
   }: Readonly<{
     paused: boolean;
     busy: Readonly<{ current: boolean }>;
+    assisting: boolean;
     run: (command: Command) => void;
   }>,
 ) {
@@ -180,9 +183,9 @@ function usePageMenus(
   const slash = useSlashMenu(draft, selection, options);
   const recipients = useBodyRecipients(draft, selection, options);
   const ready = page !== undefined;
-  // No Matches takes Escape alone, so Return and Tab still edit.
+  // No Matches, or a running request, takes Escape alone, so Return and Tab still edit.
   let handed: boolean | 'escape' =
-    recipients.shown === undefined ? false : 'escape';
+    recipients.shown === undefined && !assisting ? false : 'escape';
   if (slash.shown !== undefined || recipients.choosing) {
     handed = true;
   }
@@ -198,6 +201,7 @@ function usePageMenus(
   return {
     slash,
     recipients,
+    shown: slash.shown !== undefined || recipients.shown !== undefined,
     close,
     // Moving the caret without an edit, or into a table, closes them; a scroll reports the same
     // selection.
@@ -401,6 +405,8 @@ function EvaluationEditor({
   >();
   const captureNow = useRef<typeof captured>(undefined);
   const captureGeneration = useRef(0);
+  // Whether the captured Writing tools request is running, so Escape in the body stops it.
+  const [assisting, setAssisting] = useState(false);
   const forget = useCallback(() => {
     captureNow.current = undefined;
     setCaptured(undefined);
@@ -554,6 +560,7 @@ function EvaluationEditor({
   const menus = usePageMenus(draft, pageState, {
     paused: closing === 'saving' || sending,
     busy,
+    assisting,
     run,
   });
   const { slash: slashMenu, recipients: recipientMenu } = menus;
@@ -951,6 +958,11 @@ function EvaluationEditor({
       // as files dropped on the current composer are.
       void add('drop', false);
     } else if (message.key === 'Escape') {
+      // With no menu open, Escape in the body stops a running Writing tools request as its Cancel
+      // does; the body losing focus does not.
+      if (assisting && !menus.shown && message.left !== true) {
+        forget();
+      }
       menus.close();
     } else if (recipientMenu.shown === undefined) {
       // The keys the page hands over while the Slash Command Menu or Recipient Suggestions show.
@@ -1485,6 +1497,9 @@ function EvaluationEditor({
               translation={translation}
               onApply={applyCaptured}
               onClose={forget}
+              onState={(request) => {
+                setAssisting(request === 'generating');
+              }}
             />
           </View>
         )}

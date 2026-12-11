@@ -75,6 +75,8 @@ const PageMessageSchema = Schema.fromJsonString(
     Schema.Struct({
       type: Schema.Literal('key'),
       key: Schema.Literals(['Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'Escape']),
+      // The Escape the body posts as it loses focus, which closes a menu but stops no request.
+      left: Schema.optionalKey(Schema.Literal(true)),
     }),
   ]),
 );
@@ -107,7 +109,8 @@ export type Command =
   // A numbered `editable: false` asks the page to name that request in its frozen report.
   | Readonly<{ type: 'editable'; editable: boolean; request?: number }>
   // Whether the Slash Command Menu or Recipient Suggestions show, so the page hands their keys to
-  // the host; 'escape' while Recipient Suggestions show No Matches, which take Escape alone.
+  // the host; 'escape' while Recipient Suggestions show No Matches, or a Writing tools request
+  // runs, which take Escape alone.
   | Readonly<{ type: 'menu'; open: boolean | 'escape' }>
   | Readonly<{
       type: 'replace';

@@ -274,6 +274,10 @@ the current composer's:
   one edit that one **Undo** reverts and **Redo** restores; surrounding formatting is
   kept. A result for an earlier body revision is never applied: any edit retires the
   capture, and the page refuses a replacement computed from another revision.
+  On the Mac, while a request runs and no menu shows, the page hands Escape to the
+  host, which stops the request and closes its card as **Cancel** does, leaving the
+  Draft unchanged. The body losing focus stops nothing
+  ([#3903](https://github.com/unwired-dev/product/issues/3903)).
 - **Slash Command Menu.** On iPhone and iPad a `/` typed first in a body block
   opens the current composer's [Slash Command Menu](drafts.md#composing)
   ([#2952](https://github.com/unwired-dev/product/issues/2952)) with the same rows,

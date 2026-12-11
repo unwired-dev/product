@@ -1,6 +1,7 @@
 import { ok } from 'node:assert/strict';
 
 import type { Command } from '@private-email/draft-editor/messages';
+import type { NativeAssistance } from '@private-email/mail-core/assistance';
 import type { Draft } from '@private-email/mail-core/drafts';
 import type { SemanticDocument } from '@private-email/mail-core/semantic-document';
 
@@ -535,6 +536,73 @@ describe('the Tiptap evaluation composer', () => {
     expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual([
       { kind: 'paragraph', spans: [{ text: 'Keep this unsaved body' }] },
     ]);
+  });
+
+  it('stops a running Writing tools request on Escape in the page body, but not when the body loses focus', async () => {
+    expect.hasAssertions();
+    injectedScripts.length = 0;
+    const asked: string[] = [];
+    const cancelled: string[] = [];
+    const native: NativeAssistance = {
+      availability: () => Promise.resolve('available'),
+      summarize: () => Promise.reject(new Error('unused')),
+      rewrite: (request) => {
+        asked.push(request);
+        // oxlint-disable-next-line promise/avoid-new -- Never settles: the request keeps running.
+        return new Promise(() => undefined);
+      },
+      suggestReply: () => Promise.reject(new Error('unused')),
+      cancel: (request) => {
+        cancelled.push(request);
+        return Promise.resolve(null);
+      },
+    };
+    await render(
+      <AssistanceContext value={native}>
+        <App
+          drafts={createDrafts(
+            createSyntheticDrafts(() => 'synthetic-product-account').native,
+            registration,
+          )}
+        />
+      </AssistanceContext>,
+    );
+    await press('New Message');
+    const page = simulatedPage();
+    await page.report({});
+    await page.typed('Keep this body');
+    const key = async (data: Readonly<{ key: string; left?: true }>) => {
+      await act(async () => {
+        await fireEvent(screen.getByTestId('message-webview'), 'message', {
+          nativeEvent: { data: JSON.stringify({ type: 'key', ...data }) },
+        });
+      });
+    };
+    const card = () => screen.queryByText('Rewriting on this Mac…');
+    const handsEscape = commandScript({ type: 'menu', open: 'escape' });
+    expect(injectedScripts).not.toContain(handsEscape);
+    await press('Writing tools');
+    await chooseMenuItem('Rewrite');
+    await screen.findByText('Rewriting on this Mac…');
+    expect(asked).toHaveLength(1);
+    // While it runs, the page hands Escape alone to the host.
+    expect(lastCommand()).toBe(handsEscape);
+
+    // The body losing focus stops nothing.
+    await key({ key: 'Escape', left: true });
+    expect(card()).toBeOnTheScreen();
+    expect(cancelled).toStrictEqual([]);
+
+    // Escape in the body stops it as Cancel does, leaving the body as it was.
+    await key({ key: 'Escape' });
+    await waitFor(() => {
+      expect(card()).toBeNull();
+    });
+    expect(cancelled).toStrictEqual(asked);
+    expect(lastCommand()).toBe(commandScript({ type: 'menu', open: false }));
+    expect(
+      injectedScripts.filter((script) => script.includes('"replace"')),
+    ).toStrictEqual([]);
   });
 
   it('formats through page commands and applies reviewed writing tools as one page edit', async () => {
