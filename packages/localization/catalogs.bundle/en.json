@@ -464,6 +464,8 @@
     "moveDown": "Move Down",
     "orderFailed": "The accounts couldn’t be reordered",
     "orderTryAgain": "They keep their order on every device. Check your connection and try again.",
+    "orderFooter": "Tap Edit, then drag to reorder within a Profile. Order and colors sync to your other devices.",
+    "standardOrder": "Use Standard Order",
     "preferencesFailed": "Which accounts All Inboxes shows couldn’t be read. Choose Try Again to read them again.",
     "collapsed": "Collapsed",
     "allMail": "All Mail",

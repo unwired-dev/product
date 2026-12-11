@@ -1,3 +1,4 @@
+import type { SettingsDestination } from '@private-email/mail-core/settings-destinations';
 import type { ReactElement, ReactNode, RefObject } from 'react';
 import type {
   ScrollViewInstance,
@@ -32,6 +33,7 @@ import {
   shapes,
   tint,
 } from '@expo/ui/swift-ui/modifiers';
+import { settingsSections } from '@private-email/mail-core/settings-destinations';
 import {
   ipadListScale,
   radius,
@@ -67,6 +69,8 @@ import {
 import { useLocalization } from './localization.ts';
 import { textStyles, useLargeText, usePalette } from './theme.ts';
 
+export type { SettingsDestination } from '@private-email/mail-core/settings-destinations';
+
 // Settings destinations this client supports; the others follow their owning issues.
 // The Settings content's scroll view, which a request scrolls to what it reveals.
 export const SettingsScroll = createContext<
@@ -75,54 +79,6 @@ export const SettingsScroll = createContext<
 
 // Whether a row draws its own hairline; an action row draws it outside its button.
 const RowHairline = createContext(true);
-
-export type SettingsDestination =
-  | 'account'
-  | 'mailboxes'
-  | 'profiles'
-  | 'signatures'
-  | 'templates'
-  | 'notifications'
-  | 'blockedSenders'
-  | 'reading'
-  | 'appearance'
-  | 'language'
-  | 'privacy'
-  | 'errorReporting';
-
-// The groups below the account item, in the design's order.
-const sections = [
-  {
-    title: 'accounts',
-    items: [
-      { id: 'mailboxes', icon: 'at' },
-      { id: 'profiles', icon: 'person.crop.rectangle.stack' },
-    ],
-  },
-  { title: 'mail', items: [{ id: 'reading', icon: 'text.book.closed' }] },
-  {
-    title: 'composing',
-    items: [
-      { id: 'signatures', icon: 'signature' },
-      { id: 'templates', icon: 'doc.on.doc' },
-    ],
-  },
-  {
-    title: 'automation',
-    items: [
-      { id: 'notifications', icon: 'bell' },
-      { id: 'blockedSenders', icon: 'hand.raised.slash' },
-    ],
-  },
-  {
-    title: 'application',
-    items: [
-      { id: 'appearance', icon: 'paintbrush' },
-      { id: 'language', icon: 'translate' },
-      { id: 'privacy', icon: 'hand.raised' },
-    ],
-  },
-] as const;
 
 // iPad uses a two-column workspace; iPhone pushes one destination over the list of them.
 export const settingsColumns = Platform.OS === 'ios' && Platform.isPad;
@@ -833,7 +789,7 @@ export function SettingsWorkspace({
                       onDestination('account');
                     }}
                   />
-                  {sections.map((section) => (
+                  {settingsSections.map((section) => (
                     <Fragment key={section.title}>
                       <Text
                         accessibilityRole="header"
@@ -964,7 +920,7 @@ export function SettingsWorkspace({
             </View>
           </SettingsActionRow>
         </RowHairline>
-        {sections.map((section) => (
+        {settingsSections.map((section) => (
           <SettingsGroup
             key={section.title}
             variant="navigation">
