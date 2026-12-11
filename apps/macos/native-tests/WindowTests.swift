@@ -1134,6 +1134,7 @@ final class WindowTests: XCTestCase {
     // The other Draft kept its page body: it reopens with it.
     window.buttons["Close"].click()
     XCTAssertTrue(body.waitForNonExistence(timeout: 10))
+    showDrafts(window)
     let other = window.buttons.matching(
       NSPredicate(format: "label CONTAINS %@", "Kept Draft")
     ).firstMatch
@@ -4127,6 +4128,8 @@ final class WindowTests: XCTestCase {
     evaluationLinkJourney(app)
     window.buttons["Close"].click()
     waitUntil { window.webViews.count == 0 }
+    // Reopening the Draft left the window on Drafts; the message is in the Inbox.
+    window.buttons["All Inboxes"].click()
     window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Garden plans for spring"))
       .firstMatch.click()
     window.buttons["Reply"].click()
