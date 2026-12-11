@@ -1214,8 +1214,12 @@
     "notSavedDetail": "This Mac couldn’t save the search. Try again.",
     "notRenamed": "Search Not Renamed",
     "notRenamedDetail": "This Mac couldn’t rename the search. Try again.",
+    "notRenamedDetail_iphone": "This iPhone couldn’t rename the search. Try again.",
+    "notRenamedDetail_ipad": "This iPad couldn’t rename the search. Try again.",
     "notDeleted": "Search Not Deleted",
-    "notDeletedDetail": "This Mac couldn’t delete the search. Try again."
+    "notDeletedDetail": "This Mac couldn’t delete the search. Try again.",
+    "notDeletedDetail_iphone": "This iPhone couldn’t delete the search. Try again.",
+    "notDeletedDetail_ipad": "This iPad couldn’t delete the search. Try again."
   },
   "filters": {
     "filter": "Filter",

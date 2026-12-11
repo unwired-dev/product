@@ -82,10 +82,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeAreaView } from 'react-native-screens/experimental';
 
 import type { InboxMailbox } from './private-storage.ts';
+import type { SavedSearch } from './saved-searches.tsx';
 import type { SettingsDestination } from './settings.tsx';
 
 import { RegisterCommands, usePaletteHeader } from './command-palette.tsx';
 import {
+  ContextMenu,
   GlassGroup,
   MenuButton,
   NavigationChrome,
@@ -104,6 +106,7 @@ import { useMailboxes, useProfile, useReloadMailboxes } from './mailbox.tsx';
 import { useProfileOutbox } from './outbox.tsx';
 import { ProfileMonogram, promptNewProfile } from './profile-settings.tsx';
 import { AccountContext } from './registration-gate.tsx';
+import { useSavedSearchActions } from './saved-searches.tsx';
 import { SidebarToggle, SidebarToggleContext } from './sidebar-toggle.tsx';
 import { limited } from './sync-status.tsx';
 import {
@@ -593,6 +596,7 @@ function FolderRows({
   mailbox,
   folders,
   onView,
+  viewShown,
 }: {
   readonly mailbox: InboxMailbox;
   readonly folders: ReadonlyArray<
@@ -604,6 +608,8 @@ function FolderRows({
     }>
   >;
   readonly onView: (view: MailboxView) => void;
+  // False while a Saved Search shows in place of the view.
+  readonly viewShown: boolean;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -652,7 +658,7 @@ function FolderRows({
                 })}
                 count={unread}
                 status={failure}
-                selected={selected}
+                selected={viewShown && selected}
                 onPress={() => {
                   onView({
                     mailbox: mailbox.id,
@@ -1371,6 +1377,7 @@ function Favorites({
   onOutbox,
   unread,
   allSelected,
+  viewShown,
   editing,
   onDragging,
 }: {
@@ -1381,6 +1388,8 @@ function Favorites({
   // All Inboxes' unread count, and whether it is selected.
   readonly unread: number;
   readonly allSelected: boolean;
+  // False while a Saved Search shows in place of the view.
+  readonly viewShown: boolean;
   readonly editing: boolean;
   readonly onDragging: (dragging: boolean) => void;
 }) {
@@ -1460,7 +1469,7 @@ function Favorites({
         <Item
           icon="tray.and.arrow.up"
           label={t('outbox.heading')}
-          selected={view.outbox === true}
+          selected={viewShown && view.outbox === true}
           onPress={onOutbox}
         />
       </>
@@ -1478,7 +1487,7 @@ function Favorites({
                 icon={icon}
                 label={title}
                 count={unread}
-                selected={allSelected && view.outbox !== true}
+                selected={viewShown && allSelected && view.outbox !== true}
                 onPress={() => {
                   onView({});
                 }}
@@ -1491,7 +1500,7 @@ function Favorites({
                   row: title,
                   mailbox: t('mailboxes.allMailboxes'),
                 })}
-                selected={showsFavorite(view, row)}
+                selected={viewShown && showsFavorite(view, row)}
                 onPress={() => {
                   onView(favoriteView(row));
                 }}
@@ -1506,20 +1515,119 @@ function Favorites({
   );
 }
 
+// The Profile's Saved Searches under their header, absent while it has none, each with Rename… and
+// Delete Search in its context menu, as the frames draw it: no symbols, Delete Search set apart.
+function SavedSearchRows({
+  searches,
+  shown,
+  editing,
+  onOpen,
+}: {
+  readonly searches: readonly SavedSearch[] | undefined;
+  readonly shown: SavedSearch | undefined;
+  // Edit Favorites lists only what it edits.
+  readonly editing: boolean;
+  readonly onOpen: ((search: SavedSearch) => void) | undefined;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  const mailboxes = useMailboxes();
+  const actions = useSavedSearchActions();
+  // A Saved Search of an IMAP folder opens the folder, as choosing the folder does.
+  const open = (search: SavedSearch) => {
+    const mailbox = mailboxes.find(({ id }) => id === search.view.mailbox);
+    if (search.view.folder !== undefined && mailbox !== undefined) {
+      const { inbox } = mailbox;
+      if ('openFolder' in inbox) {
+        void inbox.openFolder(search.view.folder);
+      }
+    }
+    onOpen?.(search);
+  };
+  if (editing || searches === undefined || searches.length === 0) {
+    return null;
+  }
+  return (
+    <>
+      <SectionHeader label={t('savedSearches.heading')} />
+      <View
+        style={
+          compact && [styles.group, { backgroundColor: colors.fillQuiet }]
+        }>
+        {searches.map((search, index) => (
+          <Fragment key={search.id}>
+            {compact && index > 0 ? (
+              <View
+                style={[
+                  styles.separator,
+                  { backgroundColor: colors.separator },
+                ]}
+              />
+            ) : null}
+            <ContextMenu
+              sections={[
+                {
+                  items: [
+                    {
+                      key: 'rename-search',
+                      title: t('savedSearches.rename'),
+                      symbol: '',
+                      run: () => {
+                        actions.rename(search);
+                      },
+                    },
+                  ],
+                },
+                {
+                  items: [
+                    {
+                      key: 'delete-search',
+                      title: t('savedSearches.delete'),
+                      symbol: '',
+                      destructive: true,
+                      run: () => actions.remove(search),
+                    },
+                  ],
+                },
+              ]}>
+              <Item
+                icon="magnifyingglass"
+                label={search.name}
+                selected={shown?.id === search.id}
+                onPress={() => {
+                  open(search);
+                }}
+              />
+            </ContextMenu>
+          </Fragment>
+        ))}
+      </View>
+    </>
+  );
+}
+
 // The Mailboxes of the window's Profile: every Inbox together, the Unified Mailboxes with the
-// Outbox after Sent while it holds a message, then each Mailbox Connection with its folders, and
-// Settings last.
+// Outbox after Sent while it holds a message, then each Mailbox Connection with its folders, the
+// Saved Searches, and Settings last.
 export function Mailboxes({
   view,
   onView,
   onSelect = onView,
   onOutbox,
+  savedSearches,
+  savedSearch,
+  onSavedSearch,
   onProfile,
   onCompose,
   bar,
 }: {
   readonly view: MailboxView;
   readonly onView: (view: MailboxView) => void;
+  // The Profile's Saved Searches, and the one the list shows in place of the view, which then shows
+  // as unselected.
+  readonly savedSearches?: readonly SavedSearch[];
+  readonly savedSearch?: SavedSearch | undefined;
+  readonly onSavedSearch?: (search: SavedSearch) => void;
   // Selects `view` without opening its list, as when Favorites hides the selected Unified Mailbox.
   readonly onSelect?: (view: MailboxView) => void;
   // Shows the Outbox, ending a search, each time it is chosen; Mailboxes without it offer none.
@@ -1559,6 +1667,7 @@ export function Mailboxes({
     (sum, entry) => sum + ('section' in entry ? entry.section.unread : 0),
     0,
   );
+  const viewShown = savedSearch === undefined;
   const [dragging, setDragging] = useState(false);
   const { list, edge, onScroll, onContentSizeChange, onLayout } =
     useEdgeScroll();
@@ -1745,6 +1854,7 @@ export function Mailboxes({
                 onHidden={leave}
                 unread={unread}
                 allSelected={sidebar.allSelected}
+                viewShown={viewShown}
                 editing={editing}
                 onDragging={setDragging}
                 {...(onOutbox === undefined ? {} : { onOutbox })}
@@ -1795,6 +1905,7 @@ export function Mailboxes({
                             folders,
                           )}
                           onView={onView}
+                          viewShown={viewShown}
                         />
                       </Fragment>
                     );
@@ -1831,7 +1942,7 @@ export function Mailboxes({
                             row: t('inbox.title'),
                             mailbox: connection.address,
                           })}
-                          selected={selected}
+                          selected={viewShown && selected}
                           onPress={() => {
                             // IMAP needs its password entered again in Settings' Email Accounts.
                             if (imap) {
@@ -1846,6 +1957,12 @@ export function Mailboxes({
                   );
                 })
               )}
+              <SavedSearchRows
+                searches={savedSearches}
+                shown={savedSearch}
+                editing={editing}
+                onOpen={onSavedSearch}
+              />
             </ScrollView>
           </EdgeScrollContext>
           {compact && onCompose !== undefined ? (

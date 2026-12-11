@@ -719,6 +719,9 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
 @property (nonatomic) NSInteger shownFocusRequest;
 // A focus request waiting for the field to show, as a reader on iPhone returns to the Inbox.
 @property (nonatomic) BOOL focusPending;
+@property (nonatomic) NSInteger shownQueryRequest;
+// A Saved Search's query waiting for the field to show, as the list returns over Mailboxes.
+@property (nonatomic) BOOL queryPending;
 // The column's navigation, which shows the toolbar and moves it with the column.
 @property (nonatomic, weak) UINavigationController *navigation;
 @property (nonatomic, weak) UIViewController *screen;
@@ -730,6 +733,8 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
 @property (nonatomic, copy) NSString *paletteLabel;
 @property (nonatomic) BOOL searching;
 @property (nonatomic) NSInteger focusRequest;
+@property (nonatomic, copy) NSString *query;
+@property (nonatomic) NSInteger queryRequest;
 @property (nonatomic) BOOL covered;
 @property (nonatomic) BOOL ready;
 @property (nonatomic) BOOL filtered;
@@ -809,6 +814,7 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
     [self updateField];
     [self.navigation setToolbarHidden:self.covered animated:NO];
   }
+  [self showQueryWhenShown];
   // The toolbar hosts the field anew on the next turn, after attaching and after a pushed screen
   // returns, dropping its label and actions.
   __weak UnwiredSearchToolbarView *weakSelf = self;
@@ -837,6 +843,30 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
     }
     view.focusPending = NO;
     [view.search.searchBar becomeFirstResponder];
+  });
+}
+
+// Opens search with the requested query in the field on the next turn, once it is in the window and
+// any push or pop has ended, leaving the keyboard down.
+- (void)showQueryWhenShown
+{
+  if (!self.queryPending) return;
+  __weak UnwiredSearchToolbarView *weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    UnwiredSearchToolbarView *view = weakSelf;
+    if (view == nil || !view.queryPending || view.window == nil) return;
+    id<UIViewControllerTransitionCoordinator> transition = view.navigation.transitionCoordinator;
+    if (transition != nil) {
+      [transition animateAlongsideTransition:nil
+                                  completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+                                    [weakSelf showQueryWhenShown];
+                                  }];
+      return;
+    }
+    view.queryPending = NO;
+    view.search.active = YES;
+    view.search.searchBar.text = view.text;
+    [view.search.searchBar resignFirstResponder];
   });
 }
 
@@ -898,6 +928,16 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
     if (!mounting) {
       self.focusPending = YES;
       [self focusWhenShown];
+    }
+  }
+  if (self.queryRequest != self.shownQueryRequest) {
+    self.shownQueryRequest = self.queryRequest;
+    // A Saved Search shows its query as already typed; a toolbar mounting later opens no search.
+    if (!mounting) {
+      self.text = self.query ?: @"";
+      self.search.searchBar.text = self.text;
+      self.queryPending = YES;
+      [self showQueryWhenShown];
     }
   }
   if (self.searching == self.shownSearching) return;
@@ -1115,6 +1155,8 @@ RCT_EXPORT_VIEW_PROPERTY(searchLabel, NSString)
 RCT_EXPORT_VIEW_PROPERTY(paletteLabel, NSString)
 RCT_EXPORT_VIEW_PROPERTY(searching, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(focusRequest, NSInteger)
+RCT_EXPORT_VIEW_PROPERTY(query, NSString)
+RCT_EXPORT_VIEW_PROPERTY(queryRequest, NSInteger)
 RCT_EXPORT_VIEW_PROPERTY(covered, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(ready, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(filtered, BOOL)

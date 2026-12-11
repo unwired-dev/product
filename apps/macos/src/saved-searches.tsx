@@ -2,6 +2,7 @@ import type { SavedSearch } from '@private-email/mail-core/saved-searches';
 import type { View } from 'react-native';
 
 import { randomId } from '@private-email/mail-core/mail-templates';
+import { watchedSavedSearches } from '@private-email/mail-core/saved-searches';
 import {
   createContext,
   use,
@@ -18,46 +19,7 @@ import { useProfile } from './mailbox.tsx';
 import { savedSearches } from './registration.ts';
 
 export type { SavedSearch } from '@private-email/mail-core/saved-searches';
-
-type Store = Pick<
-  typeof savedSearches,
-  'searches' | 'save' | 'rename' | 'remove' | 'synchronize'
->;
-
-// A Saved Search store that tells every window when a change through it ends, so each reads its
-// Profile's Saved Searches again.
-export function watchedSavedSearches(store: Store) {
-  const listeners = new Set<() => void>();
-  // Resolves whether storage made the change, and tells the listeners either way.
-  const changed = async (change: () => Promise<boolean>) => {
-    let done = false;
-    try {
-      done = await change();
-    } catch {
-      // A storage call that rejects made no change.
-    }
-    for (const listener of listeners) {
-      listener();
-    }
-    return done;
-  };
-  return {
-    searches: store.searches,
-    synchronize: store.synchronize,
-    save: (profile: string, search: Omit<SavedSearch, 'profile'>) =>
-      changed(() => store.save(profile, search)),
-    rename: (profile: string, id: string, name: string) =>
-      changed(() => store.rename(profile, id, name)),
-    remove: (profile: string, id: string, shown?: SavedSearch) =>
-      changed(() => store.remove(profile, id, shown)),
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
-}
+export { watchedSavedSearches } from '@private-email/mail-core/saved-searches';
 
 export const SavedSearchesContext = createContext(
   watchedSavedSearches(savedSearches),

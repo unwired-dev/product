@@ -66,6 +66,7 @@ import type { OrganizeKey } from './design.tsx';
 import type { RowAction } from './inbox-rows.tsx';
 import type { useGmailSearch } from './mailbox.tsx';
 import type { InboxMailbox } from './private-storage.ts';
+import type { SavedSearch } from './saved-searches.tsx';
 import type { MailboxView } from './sidebar.tsx';
 
 import { PaletteHint, useCommandPalette } from './command-palette.tsx';
@@ -199,6 +200,12 @@ interface InboxProps {
   // Each new value ends a search and scrolls to the top of the Outbox, as when View in Outbox shows
   // it.
   readonly outboxShown?: object | undefined;
+  // Each new value searches the list for a Saved Search's query, as choosing it in Mailboxes does;
+  // `savedSearch` is that Saved Search as it is now, which heads its results. Changing or ending
+  // the search calls `onSavedSearchEnded`.
+  readonly openedSearch?: Readonly<{ query: string }> | undefined;
+  readonly savedSearch?: SavedSearch | undefined;
+  readonly onSavedSearchEnded?: (() => void) | undefined;
   // Whether the composer, expanded to the regular-width window, covers the list.
   readonly covered?: boolean;
 }
@@ -1062,6 +1069,9 @@ export function Inbox({
   view = allInboxes,
   onView = keepView,
   outboxShown,
+  openedSearch,
+  savedSearch,
+  onSavedSearchEnded,
   covered,
 }: InboxProps) {
   const reporting = use(ErrorReportingContext);
@@ -1296,6 +1306,31 @@ export function Inbox({
     scrolledFor.current = outboxShown;
     scrollToOutbox();
   }, [outboxShown, searching]);
+  // A Saved Search chosen in Mailboxes searches for its query. Once the field has shown it, other
+  // text or a closed search makes it an ordinary search.
+  const searchFor = useEffectEvent((query: string) => {
+    searchState.searchFor(query);
+  });
+  useEffect(() => {
+    if (openedSearch !== undefined) {
+      searchFor(openedSearch.query);
+    }
+  }, [openedSearch]);
+  const matched = useRef<object>(undefined);
+  const endSavedSearch = useEffectEvent(() => {
+    onSavedSearchEnded?.();
+  });
+  useEffect(() => {
+    if (openedSearch === undefined) {
+      return;
+    }
+    if (searchState.query === openedSearch.query) {
+      matched.current = openedSearch;
+    } else if (matched.current === openedSearch) {
+      matched.current = undefined;
+      endSavedSearch();
+    }
+  }, [openedSearch, searchState.query]);
   // Rows render again when the selection or a result's saved state changes.
   const rows = useMemo(
     () => ({ selected, saved, composing }),
@@ -1839,6 +1874,19 @@ export function Inbox({
               if (searching && section.key === 'saved') {
                 const count =
                   (results?.length ?? 0) + (online.found?.results.length ?? 0);
+                if (savedSearch !== undefined && openedSearch !== undefined) {
+                  return results === undefined ? null : (
+                    <Text
+                      accessibilityLiveRegion="polite"
+                      accessibilityRole="header"
+                      style={[
+                        styles.resultsHeader,
+                        { color: colors.textSecondary },
+                      ]}>
+                      {`${savedSearch.name} · ${t('savedSearches.subtitle', { count })}`}
+                    </Text>
+                  );
+                }
                 return count > 0 ? (
                   <Text
                     accessibilityLabel={t('search.topResultsLabel', {

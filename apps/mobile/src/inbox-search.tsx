@@ -114,6 +114,8 @@ export function useInboxSearch(
   const [all, setAll] = useState(false);
   // Counts Search Mail's requests to focus a field that React Native doesn't own.
   const [focusRequest, setFocusRequest] = useState(0);
+  // Counts the searches a Saved Search starts, each showing its query in the field.
+  const [queryRequest, setQueryRequest] = useState(0);
   // A filtered Inbox shows a Search button, so its field appears only once search opens.
   useEffect(() => {
     if (opened) {
@@ -168,6 +170,12 @@ export function useInboxSearch(
       setOpened(true);
     },
     focusRequest,
+    queryRequest,
+    // Searches for `text` as typing it would, and shows it in the field.
+    searchFor: (text: string) => {
+      type(text);
+      setQueryRequest((count) => count + 1);
+    },
     open: () => {
       setOpened(true);
       setFocusRequest((count) => count + 1);
@@ -193,7 +201,7 @@ export function InboxBar({
   ready,
   field,
   onMessage,
-  search: { searching, query, setQuery, focused, open, close },
+  search: { searching, query, queryRequest, setQuery, focused, open, close },
   filter,
   onCompose,
   scope,
@@ -282,8 +290,11 @@ export function InboxBar({
               onMessage?.(key === 'ArrowDown', true);
             }}>
             <SearchField
-              // Match the mount seed to the native field's readiness lifetime.
-              key={ready || searching ? 'field' : 'placeholder'}
+              // Match the mount seed to the native field's readiness lifetime, and seed it again
+              // with a Saved Search's query.
+              key={
+                ready || searching ? `field\n${queryRequest}` : 'placeholder'
+              }
               onFocus={() => {
                 showList?.();
                 focused();
@@ -310,7 +321,15 @@ const toolbarEdge = StyleSheet.create({ edge: { left: 0, right: 0 } });
 export function InboxToolbar({
   hidden,
   ready,
-  search: { searching, focusRequest, setQuery, focused, close },
+  search: {
+    searching,
+    query,
+    focusRequest,
+    queryRequest,
+    setQuery,
+    focused,
+    close,
+  },
   filter,
   onCompose,
   scope,
@@ -395,6 +414,8 @@ export function InboxToolbar({
             filteredBy={t('filters.filteredBy')}
             filtered={label !== undefined}
             focusRequest={focusRequest}
+            query={query}
+            queryRequest={queryRequest}
             onCompose={() => message?.compose()}
             onFilterOpen={onOpen}
             onFilterToggle={onToggle}
