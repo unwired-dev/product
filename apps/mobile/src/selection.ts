@@ -40,7 +40,7 @@ function useListSelection(keys: readonly string[], scope: string) {
       scope: string;
       chosen: ReadonlySet<string>;
       // The row last tapped or extended to, which Shift-Down and Shift-Up extend from.
-      last?: string;
+      last?: string | undefined;
       // Set anew by each Shift-Down or Shift-Up, which scrolls `last` into view.
       extended?: object;
       // The latest Pin or Unpin of the selection, which alone may narrow it once storage answers.
@@ -67,8 +67,13 @@ function useListSelection(keys: readonly string[], scope: string) {
     end: () => {
       setState(undefined);
     },
+    // Keeps the row Shift-Down and Shift-Up extend from.
     selectAll: (all: boolean) => {
-      setState({ scope, chosen: new Set(all ? keys : []) });
+      setState((current) => ({
+        scope,
+        chosen: new Set(all ? keys : []),
+        last: current?.last,
+      }));
     },
     // A tap selects or deselects its row.
     toggle: (key: string) => {

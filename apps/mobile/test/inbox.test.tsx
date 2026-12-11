@@ -1844,6 +1844,14 @@ describe('connected Gmail Inbox', () => {
       expect(
         screen.getByRole('button', { name: /Lunch on Friday/u }),
       ).toBeSelected();
+      // Command-A keeps that last row, so Shift-Down at the list's end still changes nothing.
+      await act(async () => {
+        await screen
+          .getByTestId('selection-keys', { includeHiddenElements: true })
+          .props.onSelectionKey({ nativeEvent: { key: 'selectAll' } });
+      });
+      await key('extendDown');
+      expect(screen.getByText('3 Selected')).toBeVisible();
       expect(scrolled).toStrictEqual([
         'Saturday, by the river?',
         'Lunch on Friday',
