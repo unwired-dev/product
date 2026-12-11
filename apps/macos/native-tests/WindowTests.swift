@@ -1031,6 +1031,76 @@ final class WindowTests: XCTestCase {
     attach(window.screenshot(), "Page reminder removed")
   }
 
+  // #3878: as the current composer does since #3734, a Draft the Draft editor page opens takes
+  // keyboard focus, To until it has a recipient and otherwise the page body once the page is ready,
+  // so an addressed Draft is typed in without the pointer. This scenario's
+  // synthetic messages carry no From in their full format, so a reply here has no recipient; the
+  // addressed Draft is a saved New Message instead.
+  func testDraftEditorOpeningFocus() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    XCTAssertTrue(window.waitForExistence(timeout: 30))
+    draftEditorSignIn(window)
+    func attach(_ name: String) {
+      let attachment = XCTAttachment(screenshot: window.screenshot())
+      attachment.name = name
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    let to = window.textFields["To"]
+    let body = window.webViews.textViews["Message body"]
+    let recipient = window.buttons["To: petra@example.invalid"]
+    // The format bar appears once the page reports that it is ready for commands.
+    let ready = window.popUpButtons["Text style"]
+    let opened = {
+      XCTAssertTrue(body.waitForExistence(timeout: 30))
+      XCTAssertTrue(ready.waitForExistence(timeout: 30))
+    }
+    // New Message has no recipient, so To takes focus.
+    window.buttons["New Message"].click()
+    opened()
+    waitForFocus(to)
+    attach("Draft editor page New Message with To focused")
+    typeRecipient(to, "petra@example.invalid, ")
+    XCTAssertTrue(recipient.waitForExistence(timeout: 10))
+    let subject = window.textFields["Subject"]
+    subject.click()
+    subject.typeText("Opening focus")
+    saveOnClose(window)
+    // Reopened with its recipient, the Draft takes focus in its page body, so keys typed with no
+    // click land there.
+    let draft = window.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft. "))
+      .firstMatch
+    XCTAssertTrue(draft.waitForExistence(timeout: 10))
+    draft.click()
+    opened()
+    XCTAssertTrue(recipient.exists)
+    waitForFocus(body)
+    app.typeText("Typed without the pointer")
+    waitUntil { (body.value as? String)?.contains("Typed without the pointer") == true }
+    XCTAssertEqual(to.value as? String ?? "", "")
+    attach("Draft editor page addressed Draft typed without the pointer")
+    saveOnClose(window)
+    // Forward has no recipient, so To takes focus; the unchanged Draft closes without asking.
+    app.typeKey("j", modifierFlags: [])
+    let reply = window.buttons["Reply"]
+    XCTAssertTrue(reply.waitForExistence(timeout: 30))
+    waitUntil { reply.isEnabled }
+    app.typeKey("f", modifierFlags: [])
+    opened()
+    XCTAssertTrue((window.textFields["Subject"].value as? String ?? "").hasPrefix("Fwd: "))
+    waitForFocus(to)
+    window.buttons["Close"].click()
+    XCTAssertTrue(body.waitForNonExistence(timeout: 10))
+  }
+
   // #3010: the Draft editor page opens the same Slash Command Menu under the /'s line; typing
   // filters it, Down and Return set the block as one page edit, one Undo restores the typed query,
   // and Escape closes the menu, keeping the text.
@@ -2262,6 +2332,45 @@ final class WindowTests: XCTestCase {
     XCTAssertEqual(titles, ["Restore", "Discard"])
   }
 
+  // #3880: with the Draft editor page's body focused, Return still edits the page and
+  // Command-Return sends the addressed Draft, as File's hidden Send does in the current composer.
+  func testDraftEditorSendKey() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    XCTAssertTrue(window.waitForExistence(timeout: 30))
+    draftEditorSignIn(window)
+
+    window.buttons["New Message"].click()
+    let body = window.webViews.textViews["Message body"]
+    XCTAssertTrue(body.waitForExistence(timeout: 15))
+    // The toolbar appears once the page is ready and moves the page down; focus it after that.
+    XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
+    typeRecipient(window.textFields["To"], "petra@example.invalid, ")
+    XCTAssertTrue(window.buttons["To: petra@example.invalid"].waitForExistence(timeout: 10))
+    let subject = window.textFields["Subject"]
+    subject.click()
+    subject.typeText("Sent from the page")
+    body.click()
+    waitForFocus(body)
+    app.typeText("First line")
+    app.typeKey(.return, modifierFlags: [])
+    app.typeText("Second line")
+    XCTAssertTrue(webText("Second line", in: window).waitForExistence(timeout: 10))
+    // Return made a second paragraph.
+    XCTAssertEqual(webText("First line", in: window).value as? String, "First line")
+    app.typeKey(.return, modifierFlags: .command)
+    XCTAssertTrue(body.waitForNonExistence(timeout: 10))
+    // The message waits out its Undo Send Window in the Outbox.
+    XCTAssertTrue(window.buttons["Outbox"].waitForExistence(timeout: 5))
+  }
+
   // #2933: a force quit keeps the Draft editor page's unsaved edits, which Restore reopens in the
   // page after the relaunch; Discard removes them, so the next launch offers nothing.
   func testDraftEditorRecoveryAfterForceQuit() throws {
@@ -2615,6 +2724,125 @@ final class WindowTests: XCTestCase {
     window.buttons["Search Mail, Command F"].click()
     XCTAssertTrue(query.waitForNonExistence(timeout: 10))
     XCTAssertTrue(window.textFields["Search senders and subjects"].exists)
+  }
+
+  // #3875: Save Search… on a search's results names it in a sheet; the sidebar's Saved Searches
+  // section reopens it under its name, and its context menu renames and deletes it. The captures
+  // are named after the frames: "Search Results" (85:10128, 85:31156) and "Saved Search menu"
+  // (1299:33677, 1299:34062).
+  func testSavedSearches() throws {
+    try savedSearches(appearance: "Light")
+  }
+
+  func testSavedSearchesDark() throws {
+    try savedSearches(appearance: "Dark")
+  }
+
+  private func savedSearches(appearance: String) throws {
+    continueAfterFailure = false
+    executionTimeAllowance = 600
+    let env = ProcessInfo.processInfo.environment
+    XCTAssertEqual(env["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    func attach(_ name: String, _ screenshot: XCUIScreenshot) {
+      let attachment = XCTAttachment(screenshot: screenshot)
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    func row(_ subject: String) -> XCUIElement {
+      window.buttons.matching(NSPredicate(format: "label CONTAINS %@", subject)).firstMatch
+    }
+    // A sidebar row, which its context menu's host may repeat.
+    func savedRow(_ name: String) -> XCUIElement { window.buttons[name].firstMatch }
+    // The frames' 1280×800 window. A drag can end several points short, so a short drag repeats.
+    for _ in 0..<3
+    where abs(window.frame.width - 1280) > 5 || abs(window.frame.height - 800) > 5 {
+      let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+        .withOffset(CGVector(dx: -2, dy: -2))
+      corner.click(
+        forDuration: 0.2,
+        thenDragTo: corner.withOffset(
+          CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
+        withVelocity: .slow, thenHoldForDuration: 0.5)
+    }
+    XCTAssertEqual(window.frame.width, 1280, accuracy: 5)
+    XCTAssertEqual(window.frame.height, 800, accuracy: 5)
+    window.buttons["All Inboxes"].click()
+    // The mock connections list more folders than the frames; collapsing the Microsoft section
+    // keeps the Saved Searches section on screen, as the frames show it.
+    let microsoft = window.buttons.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Microsoft · ")
+    ).firstMatch
+    microsoft.click()
+    waitUntil { microsoft.value as? String == "Collapsed" }
+    let search = window.textFields["Search senders and subjects"]
+    let sheet = window.sheets.firstMatch
+    // Saves the search for `query` as `name`.
+    func save(_ query: String, as name: String) {
+      search.click()
+      waitForFocus(search)
+      app.typeKey("a", modifierFlags: .command)
+      app.typeText(query)
+      let saveSearch = window.buttons["Save Search…"]
+      XCTAssertTrue(saveSearch.waitForExistence(timeout: 15))
+      saveSearch.click()
+      XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+      sheet.textFields.firstMatch.typeText(name)
+      sheet.buttons["Save"].click()
+      XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
+      XCTAssertTrue(savedRow(name).waitForExistence(timeout: 15))
+    }
+    save("Outlook update 00", as: "Outlook updates")
+    save("Gmail update 00", as: "Gmail updates")
+    row("Gmail update 001").click()
+    XCTAssertTrue(window.buttons["Pin"].waitForExistence(timeout: 15))
+    attach("Search Results", window.screenshot())
+
+    // Choosing one shows its results under its name, with the search field hidden.
+    savedRow("Gmail updates").click()
+    let subtitle = window.descendants(matching: .any).matching(
+      NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "Saved search · ", "Saved search · ")
+    ).firstMatch
+    XCTAssertTrue(subtitle.waitForExistence(timeout: 15))
+    XCTAssertTrue(search.waitForNonExistence(timeout: 10))
+    row("Gmail update 001").click()
+    XCTAssertTrue(window.buttons["Pin"].waitForExistence(timeout: 15))
+    savedRow("Gmail updates").rightClick()
+    let rename = app.menuItems["Rename…"]
+    XCTAssertTrue(rename.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.menuItems["Delete Search"].exists)
+    // The menu is its own window, so the screen holds it.
+    attach("Saved Search menu", XCUIScreen.main.screenshot())
+
+    // Rename… starts from the name.
+    rename.click()
+    XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+    XCTAssertEqual(sheet.textFields.firstMatch.value as? String, "Gmail updates")
+    app.typeKey("a", modifierFlags: .command)
+    sheet.textFields.firstMatch.typeText("Gmail news")
+    sheet.buttons["Rename"].click()
+    XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(savedRow("Gmail news").waitForExistence(timeout: 15))
+
+    // Delete Search removes it; Search then shows the field again.
+    savedRow("Gmail news").rightClick()
+    let delete = app.menuItems["Delete Search"]
+    XCTAssertTrue(delete.waitForExistence(timeout: 5))
+    delete.click()
+    XCTAssertTrue(savedRow("Gmail news").waitForNonExistence(timeout: 15))
+    XCTAssertTrue(savedRow("Outlook updates").exists)
+    runCommand("Search Mail", in: app)
+    XCTAssertTrue(search.waitForExistence(timeout: 10))
+    XCTAssertEqual(search.value as? String, "Gmail update 00")
   }
 
   struct Event: Decodable {

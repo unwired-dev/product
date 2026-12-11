@@ -60,6 +60,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
   private let attachments: URL
   private let keychain: DeviceKeychain
   private let protectedDataAvailable: @Sendable () -> Bool
+  private let sync: @Sendable (URL) throws -> Void
   // The Bounded Encrypted Body Cache's device-wide limit, in stored bytes.
   private let bodyLimit: Int
   private let attachmentLimit: Int
@@ -102,7 +103,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
     directory: URL, service: String, attachments: URL? = nil,
     protectedDataAvailable: @escaping @Sendable () -> Bool,
     bodyLimit: Int = 500 * 1024 * 1024, attachmentLimit: Int = 250 * 1024 * 1024,
-    remoteLimit: Int = 250 * 1024 * 1024
+    remoteLimit: Int = 250 * 1024 * 1024, sync: @escaping @Sendable (URL) throws -> Void = fullSync
   ) {
     self.directory = directory
     self.attachments = attachments ?? directory.appendingPathComponent("attachments")
@@ -111,6 +112,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
     self.remoteLimit = remoteLimit
     keychain = DeviceKeychain(service: service + ".database")
     self.protectedDataAvailable = protectedDataAvailable
+    self.sync = sync
   }
 
   private static func protectedDataAvailability() -> @Sendable () -> Bool {
@@ -1342,20 +1344,43 @@ public final class PrivateInboxStore: @unchecked Sendable {
       plaintext, using: SymmetricKey(data: key), authenticating: authenticating)
     guard let encrypted = box.combined else { throw PrivateInboxError.unavailable }
     let file = directory.appendingPathComponent(name)
-    #if os(iOS)
-      try encrypted.write(to: file, options: [.atomic, .completeFileProtection])
-    #else
-      try encrypted.write(to: file, options: .atomic)
-    #endif
+    let folder = file.deletingLastPathComponent()
+    let previous: Data?
+    do {
+      previous = try Data(contentsOf: file)
+    } catch CocoaError.fileReadNoSuchFile {
+      previous = nil
+    }
+    try replace(file, with: encrypted)
     // A fulfilled mutation means ciphertext and the rename that replaced the file have reached
-    // the drive, before publishing it to windows.
-    try fullSync(file)
-    try fullSync(file.deletingLastPathComponent())
+    // the drive, before publishing it to windows. A failed one tries to put the previous file
+    // back, so a reread shows the unchanged file the failure reports.
+    do {
+      try sync(file)
+      try sync(folder)
+    } catch {
+      if let previous {
+        try? replace(file, with: previous)
+        try? sync(file)
+      } else {
+        try? FileManager.default.removeItem(at: file)
+      }
+      try? sync(folder)
+      throw error
+    }
+  }
+
+  private func replace(_ file: URL, with data: Data) throws {
+    #if os(iOS)
+      try data.write(to: file, options: [.atomic, .completeFileProtection])
+    #else
+      try data.write(to: file, options: .atomic)
+    #endif
   }
 
   // Darwin's fsync leaves data in the drive cache; F_FULLFSYNC flushes it, falling back to fsync
   // only where the file system does not support it. An I/O error is a failed write.
-  private func fullSync(_ url: URL) throws {
+  private static func fullSync(_ url: URL) throws {
     let descriptor = Darwin.open(url.path, O_RDONLY)
     guard descriptor >= 0 else { throw PrivateInboxError.unavailable }
     defer { close(descriptor) }

@@ -34,6 +34,7 @@ import {
 
 import type { OpenDraft, Recovered, ReturnTo } from './composer.tsx';
 import type { Selection } from './inbox.tsx';
+import type { SavedSearch } from './saved-searches.tsx';
 import type { DomainSender } from './settings-window-client.ts';
 import type { MailboxView } from './sidebar.tsx';
 
@@ -79,6 +80,7 @@ import {
   SettingsGate,
 } from './registration-gate.tsx';
 import { native, registration } from './registration.ts';
+import { useSavedSearches } from './saved-searches.tsx';
 import { SelectionOrReader } from './selection.tsx';
 import { settingsHost, windowHost } from './settings-window-client.ts';
 import { useSettingsRequest } from './settings-window.ts';
@@ -533,6 +535,48 @@ function SidebarToggle({
   );
 }
 
+// The Saved Search a window's list shows, found by id among its Profile's Saved Searches, so a
+// rename or deletion in any window reaches it. Opening one shows its view searched for its query
+// through `searchRef`, the list's search; choosing a view closes it and ends its search.
+function useSavedSearchView(setView: (view: MailboxView) => void) {
+  const searches = useSavedSearches();
+  const searchRef = useRef<(text: string) => void>(undefined);
+  const [openId, setOpenId] = useState<string>();
+  const savedSearch = searches.find(({ id }) => id === openId);
+  // Deleted, or another Profile's.
+  if (openId !== undefined && savedSearch === undefined) {
+    setOpenId(undefined);
+  }
+  const shown = useRef(false);
+  useLayoutEffect(() => {
+    shown.current = savedSearch !== undefined;
+  });
+  const showView = useCallback(
+    (next: MailboxView) => {
+      if (shown.current) {
+        setOpenId(undefined);
+        searchRef.current?.('');
+      }
+      setView(next);
+    },
+    [setView],
+  );
+  return {
+    searches,
+    searchRef,
+    savedSearch,
+    showView,
+    openSavedSearch: (search: SavedSearch) => {
+      setView(search.view);
+      setOpenId(search.id);
+      searchRef.current?.(search.query);
+    },
+    closeSavedSearch: () => {
+      setOpenId(undefined);
+    },
+  };
+}
+
 function WindowContents({
   windowId,
   initialDraft,
@@ -592,12 +636,18 @@ function WindowContents({
   // Half the sidebar's visible width, which only the floating bar follows through the animation.
   const barOffset = useMemo(() => createBarOffset(), []);
   const [toolbarWidth, setToolbarWidth] = useState(0);
-  // Set each time View in Outbox shows the Outbox, which ends a search that would hide it.
-  const endSearchRef = useRef<() => void>(undefined);
+  const {
+    searches,
+    searchRef,
+    savedSearch,
+    showView,
+    openSavedSearch,
+    closeSavedSearch,
+  } = useSavedSearchView(setView);
   const showOutbox = useCallback(() => {
-    setView({ outbox: true });
-    endSearchRef.current?.();
-  }, [setView]);
+    showView({ outbox: true });
+    searchRef.current?.('');
+  }, [showView, searchRef]);
   // AppKit owns the sidebar's collapse, including by window resizing; the toggle follows it.
   const [collapsed, setCollapsed] = useState(false);
   const inbox = useMailboxes().find(
@@ -663,7 +713,7 @@ function WindowContents({
         open: (target, reply, current) => {
           if (target.profile === profile) {
             setComposing(undefined);
-            setView({});
+            showView({});
             setSelected({ mailbox: target.mailbox, id: target.id });
           } else {
             onOpenProfile(target);
@@ -696,7 +746,7 @@ function WindowContents({
     onOpenProfile,
     registry,
     setSelected,
-    setView,
+    showView,
     showOutbox,
   ]);
   // Opening a Draft from either pane shows it in the window's composer, over the reader.
@@ -751,7 +801,10 @@ function WindowContents({
               <Mailboxes
                 toggle={collapsed ? undefined : toggle}
                 view={view}
-                onView={setView}
+                onView={showView}
+                savedSearches={searches}
+                savedSearch={savedSearch}
+                onSavedSearch={openSavedSearch}
                 onProfile={(next) => {
                   void switchProfile(next);
                 }}
@@ -862,9 +915,11 @@ function WindowContents({
                     setComposing(undefined);
                     setSelected(selection);
                   }}
-                  onView={setView}
+                  onView={showView}
                   view={view}
-                  endSearchRef={endSearchRef}
+                  searchRef={searchRef}
+                  savedSearch={savedSearch}
+                  onSavedSearchClosed={closeSavedSearch}
                 />
               </BarOffsetContext>
             </View>

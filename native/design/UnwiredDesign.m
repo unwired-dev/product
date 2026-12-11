@@ -1773,8 +1773,8 @@ static NSScrollView *UnwiredPassage(NSString *text)
 
 // The first button is the default. `cancel`, the last unless given, answers Escape, and
 // `destructive` reads as destructive. A `symbol` replaces the app icon, and a `passage` shows
-// below the detail. A `field` placeholder adds a focused text field, and the answer becomes
-// `{ index, text }`.
+// below the detail. A `field` placeholder adds a focused text field holding any `text`, and the
+// answer becomes `{ index, text }`.
 RCT_EXPORT_METHOD(show:(nonnull NSNumber *)anchor
                   request:(nonnull NSNumber *)request
                   question:(NSDictionary *)question
@@ -1819,7 +1819,7 @@ RCT_EXPORT_METHOD(show:(nonnull NSNumber *)anchor
   if (RCTNilIfNull(question[@"passage"])) alert.accessoryView = UnwiredPassage(UnwiredBridgeText(question[@"passage"]));
   NSTextField *field = nil;
   if (RCTNilIfNull(question[@"field"])) {
-    field = [NSTextField textFieldWithString:@""];
+    field = [NSTextField textFieldWithString:RCTNilIfNull(question[@"text"]) ? UnwiredBridgeText(question[@"text"]) : @""];
     field.placeholderString = [RCTConvert NSString:question[@"field"]];
     field.accessibilityLabel = field.placeholderString;
     field.frame = NSMakeRect(0, 0, 220, NSHeight(field.frame));

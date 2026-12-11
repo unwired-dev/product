@@ -54,6 +54,7 @@ import {
 import { useAddMailboxDetail } from './add-mailbox.tsx';
 import { AppearanceSettings } from './appearance-settings.tsx';
 import { BlockedSenderSettings } from './blocked-senders.tsx';
+import { ConnectionOrderSettings } from './connection-order.tsx';
 import { ArrowKeys, Button, Glass, Notice } from './design.tsx';
 import {
   ErrorReportingContext,
@@ -487,14 +488,14 @@ function pageDetail(
   };
 }
 
-// Edit for a destination that is an editable list, Blocked Senders; `editing` names the
-// destination Edit switched to edit mode, so leaving it ends editing.
+// Edit for a destination that is an editable list, Blocked Senders or Accounts; `editing` names
+// the destination Edit switched to edit mode, so leaving it ends editing.
 function listEdit(
   destination: SettingsDestination | undefined,
   editing: SettingsDestination | undefined,
   onEditing: (editing: SettingsDestination | undefined) => void,
 ) {
-  return destination === 'blockedSenders'
+  return destination === 'blockedSenders' || destination === 'connections'
     ? {
         editing: editing === destination,
         onEdit: (edit: boolean) => {
@@ -502,6 +503,34 @@ function listEdit(
         },
       }
     : undefined;
+}
+
+// The editable list `destination` shows: Blocked Senders, or Accounts' connection order.
+function EditableList({
+  destination,
+  editing,
+  profiles,
+  mailboxes,
+  store,
+}: {
+  readonly destination: SettingsDestination | undefined;
+  readonly editing: boolean;
+  readonly profiles: readonly MailProfile[];
+  readonly mailboxes: RegistrationScreen['mailboxes'];
+  readonly store: Registration;
+}) {
+  return destination === 'connections' ? (
+    <ConnectionOrderSettings
+      mailboxes={mailboxes}
+      store={store}
+      editing={editing}
+    />
+  ) : (
+    <BlockedSenderSettings
+      profiles={profiles}
+      editing={editing}
+    />
+  );
 }
 
 // Settings, one destination at a time: over the connected Inbox, or as its account page while
@@ -558,8 +587,10 @@ function SettingsPage({
       addMailbox.close();
     }
   }
+  const [editing, setEditing] = useState<SettingsDestination>();
   const navigate = (next: typeof destination) => {
     setRepair(undefined);
+    setEditing(undefined);
     trustedDevice.forget();
     addMailbox.close();
     setDestination(next);
@@ -574,7 +605,6 @@ function SettingsPage({
       },
     },
   );
-  const [editing, setEditing] = useState<SettingsDestination>();
   const { copy, actions, identity } = screen;
   if (snapshot.kind === 'signed-out' || identity === undefined) {
     return null;
@@ -657,9 +687,12 @@ function SettingsPage({
           onDestination={navigate}
         />
         {edit === undefined ? null : (
-          <BlockedSenderSettings
-            profiles={profilesOf(snapshot)}
+          <EditableList
+            destination={selectedDestination}
             editing={edit.editing}
+            profiles={profilesOf(snapshot)}
+            mailboxes={screen.mailboxes}
+            store={store}
           />
         )}
         {actions.settings && selectedDestination !== undefined ? (

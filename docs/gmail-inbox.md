@@ -251,13 +251,23 @@ windows' lists and the unread counts leave them out, and once the query is clear
 A **Saved Search** keeps a name, the query as typed and the view it searches, for one
 Mail Profile; the All Inboxes view searches every mailbox of the Profile. The shared
 host's `savedSearches` store (mail-core's `createHost`) lists a Profile's Saved Searches, adds
-one or replaces the one with its id (so renaming is a save) and removes one. It
+one or replaces the one with its id, renames one it still holds and removes one. It
 refuses a blank name or query, a view field it does not know and another Profile's id,
 and a stored one naming such a field lists nothing rather than All Inboxes. Saving works offline and
 without a verified Product Sign-In session. They are kept encrypted on this device
 ([#3865](https://github.com/unwired-dev/product/issues/3865); see
-[Private Inbox storage](private-inbox-storage.md)) and are not synchronized yet. Save
-Search…, the sidebar's Saved Searches section and reopening one are later
+[Private Inbox storage](private-inbox-storage.md)) and are not synchronized yet.
+
+On Mac ([#3875](https://github.com/unwired-dev/product/issues/3875)), a search's results
+start with **Top Hits** and **Save Search…**, which asks for a name in a sheet and saves the
+query with the view searched. The sidebar lists the Profile's Saved Searches in a
+**Saved Searches** section after the Mailbox Connections, in every window of the Profile.
+Choosing one shows its view searched for its query, titled with its name and counting its
+results, with the search field hidden and no other sidebar row selected; Search reveals the
+field again with the query, and choosing another view ends the search. Its context menu
+offers **Rename…**, which asks with the name filled in, and **Delete Search**. A save, rename
+or deletion that storage refuses says so in a sheet. iPhone and iPad, Edit Search… and
+copying a Saved Search's link are later
 [#847](https://github.com/unwired-dev/product/issues/847) slices.
 
 ## Filtering the Inbox
@@ -732,6 +742,12 @@ provider is asked and no toast or Undo follows: once this device's storage keeps
 selecting ends and the rows show their Pin. Messages whose Threads storage refused stay selected,
 and one alert explains the refusal, counting the refused Threads when the change covered more than
 one Thread storage did not already hold as asked.
+While selecting on iPhone and iPad, a hardware keyboard's E and Delete press **Archive** and
+**Delete**, and on iPad Shift-L presses **Pin** (or **Unpin**), exactly as tapping them does and
+only while the selection offers them; iPhone's selection offers no Pin, so there Shift-L does
+nothing ([#3869](https://github.com/unwired-dev/product/issues/3869)). Like the reader's keys,
+they still type, or delete, in a focused field, and do nothing while the Command Palette or
+Settings covers the Inbox or a sheet or popover is open.
 Opening a message, as from a notification, ends selecting, and so does anything that hides the
 selection's controls or its toast: a window narrowed to compact width, a Draft docked beside the
 list, or Mailboxes taking the list's place at the accessibility text sizes; each also withholds

@@ -915,6 +915,25 @@ Reminder** removes it. The menus, the banner and the page after the removal are
 kept as attachments. It sets Light; `testDraftEditorSendReminderDark` runs it in
 Dark.
 
+## Mac Draft editor opening focus journey
+
+The `testDraftEditorOpeningFocus` journey uses the same build
+([#3878](https://github.com/unwired-dev/product/issues/3878)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testDraftEditorOpeningFocus
+```
+
+After signing in, New Message opens with **To** focused. It is addressed, given a
+subject and saved; reopened with its recipient, the Draft has its page body focused
+once the page is ready, so text typed with no click lands there. Forward then opens
+with **To** focused. The scenario's synthetic messages have no `From` in their full
+format, so a reply there has no recipient and focuses **To**; the saved Draft stands
+in for an addressed reply. The New Message with **To** focused and the typed
+reopened Draft are kept as attachments.
+
 ## Mac Slash Command Menu journey
 
 The `testSlashCommandMenu` journey and its `Dark` variant use the same
@@ -1107,6 +1126,21 @@ In a New Message with a subject but no recipient, Send is unavailable and
 Command-Return leaves the Draft open; the File menu shows no Send item. Once
 `jordan@example.invalid` is added, Command-Return with Subject focused closes the
 composer, and the sidebar's **Outbox** holds the message for its Undo Send Window.
+
+The `testDraftEditorSendKey` journey checks the same key in the Draft editor
+page's body, in a `registration-draft-editor` `Testing` build
+([#3880](https://github.com/unwired-dev/product/issues/3880)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testDraftEditorSendKey
+```
+
+After signing in, a New Message gets `petra@example.invalid` and a Subject. In
+the focused page body, Return starts a second paragraph, and Command-Return then
+closes the page; the sidebar's **Outbox** holds the message for its Undo Send
+Window.
 
 ## Mac Don’t Suggest This Address journey
 
@@ -1443,6 +1477,21 @@ follow-up opens again with its saved subject. The captures "No templates", "New 
 relaunches at the largest text size in portrait: Add Link starts its row with New Template and stays
 inside the editor, captured as "P1 Templates at the largest text size".
 
+## iPhone and iPad connection order journey
+
+`testConnectionOrder` runs on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testConnectionOrder`
+([#3864](https://github.com/unwired-dev/product/issues/3864)). It connects the synthetic Gmail
+mailbox, adds Microsoft 365 from Email Accounts and opens Settings › Accounts, which lists Gmail
+before Microsoft; iPad shows Settings in landscape, as its P1 frame does. Edit shows each row's
+reorder handle, and dragging Microsoft's handle above Gmail's moves it first. After Done, Use
+Standard Order returns Gmail to the top. The captures "I1 Connections" and "I3 Editing" (iPad:
+"P1 Connections" and "P3 Editing order") are named with the appearance. The accessibility audit
+accepts its Dynamic Type finding only for Use Standard Order, a SwiftUI button the audit cannot
+measure: the journey relaunches at the largest text size, scrolls to the button, checks that it is
+hittable and more than 1.5 times its default height, and captures "Accounts at the largest text
+size".
+
 ## iPhone and iPad New Label journey
 
 `testNewLabel` runs on a `registration-declined` Release build with
@@ -1597,9 +1646,13 @@ Command-period, which the Simulator delivers as Escape, ends selecting
 ([#3861](https://github.com/unwired-dev/product/issues/3861)). Selecting again with one row
 tapped, Shift-Down selects the row below it ("2 Messages Selected"); selecting once more with none
 tapped, Shift-Up selects the last row and then the row above it
-([#3877](https://github.com/unwired-dev/product/issues/3877)). The captures "iPad Inbox
-with Select", "iPad Bulk Selection", "iPad Bulk Undo", "iPad Bulk Selection Unpin", "iPad
-Command-A Select All" and "iPad Shift-Down Extend Selection" are named with the appearance.
+([#3877](https://github.com/unwired-dev/product/issues/3877)). Selecting both again, Shift-L pins
+them as **Pin** does, and with one of them selected E archives it as **Archive** does, "Archived 1
+Message" ([#3869](https://github.com/unwired-dev/product/issues/3869)); Delete is left to the
+Inbox's Jest suite, as XCUITest's `typeKey` delivers no Delete on the iOS 27 Simulator. The
+captures "iPad Inbox with Select", "iPad Bulk Selection", "iPad Bulk Undo", "iPad Bulk Selection
+Unpin", "iPad Command-A Select All", "iPad Shift-Down Extend Selection" and "iPad Bulk Archive (E)"
+are named with the appearance.
 
 `testIPadNextPreviousMessage` runs on iPad on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testIPadNextPreviousMessage`
@@ -1844,6 +1897,17 @@ the reply's body takes focus too, and hardware key presses type into it with no 
 Draft** closes it, and the reopened saved Draft keeps its text and takes focus in its body again.
 The captures "New Message with its body focused" and "Reply with its body focused" are named with
 the appearance.
+
+`testDraftEditorOpeningFocus` runs the same journey in the Draft editor page
+([#3871](https://github.com/unwired-dev/product/issues/3871)) on a
+`registration-draft-editor` Release build with `UNWIRED_JOURNEY=testDraftEditorOpeningFocus`.
+After signing in it opens New Message, whose page body takes keyboard focus once the page is
+ready, on iPhone with the keyboard up, and types into it with hardware key presses and no tap.
+**Save Draft** closes it, and the reopened saved Draft keeps its text and takes focus again. A
+reply started from the reader, through iPhone's Reply sheet, takes focus and is typed into the
+same way. The captures "Draft editor page New Message with its body focused", "Draft editor page
+saved Draft with its body focused" and "Draft editor page Reply with its body focused" are named
+with the appearance.
 
 ## iPhone and iPad composer Command-Return journey
 

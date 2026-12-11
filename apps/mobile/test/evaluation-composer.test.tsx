@@ -464,7 +464,13 @@ describe('the Tiptap evaluation composer', () => {
     const sent = (command: Command) => commandScript(command);
     // No control can send a command before the page reports that it is ready.
     expect(screen.queryByRole('button', { name: 'Format' })).toBeNull();
+    const focused = () =>
+      injectedScripts.filter((script) => script === sent({ type: 'focus' }))
+        .length;
+    expect(focused()).toBe(0);
     await report({});
+    // The opened Draft's body takes keyboard focus once the page is ready (#3871).
+    expect(focused()).toBe(1);
     // Format replaces the keyboard with the panel; each control sends one command.
     await press('Format');
     expect(lastCommand()).toBe(sent({ type: 'blur' }));
@@ -493,6 +499,8 @@ describe('the Tiptap evaluation composer', () => {
       kind: 'numbered',
       indents: { outdent: false, indent: true },
     });
+    // A later report never moves focus again.
+    expect(focused()).toBe(1);
     // The page says which of them the selected list items allow.
     expect(screen.getByRole('button', { name: 'Outdent' })).toBeDisabled();
     await press('Indent');

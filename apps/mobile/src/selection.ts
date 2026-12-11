@@ -13,6 +13,8 @@ import {
 } from '@private-email/mail-core/bulk-selection';
 import { useEffect, useState } from 'react';
 
+import type { OrganizeKey } from './design.tsx';
+
 import { useLocalization } from './localization.ts';
 import { usePinMessages } from './pins.tsx';
 import { usePalette } from './theme.ts';
@@ -461,6 +463,19 @@ export function useInboxSelection<Item extends Listed>({
       },
     }),
     selecting: selection.selecting,
+    // While selecting, a hardware keyboard's E and Delete press Archive and Delete while the
+    // selection offers them, and Shift-L the pane's Pin, as on the Mac (#3746, #3869).
+    organize: selection.selecting
+      ? (kind: OrganizeKey) => {
+          if (kind !== 'pin') {
+            if (offers.includes(kind)) {
+              change(kind);
+            }
+          } else if (beside && pinning.item.enabled) {
+            pinning.pin();
+          }
+        }
+      : undefined,
     // While selecting, a hardware keyboard's Command-A selects every message, never deselecting,
     // Escape ends selecting, as Done does (#3861), and Shift-Down and Shift-Up extend it (#3877).
     keys: selection.selecting

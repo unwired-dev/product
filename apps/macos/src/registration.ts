@@ -11,6 +11,7 @@ export {
   gmailMailboxes,
   drafts,
   mailTemplates,
+  savedSearches,
   sendReminders,
   blockedSenders,
   pins,
