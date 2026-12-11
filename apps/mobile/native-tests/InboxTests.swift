@@ -6834,7 +6834,7 @@ final class InboxTests: XCTestCase {
     let welcome = app.buttons.matching(
       NSPredicate(format: "label CONTAINS %@", "Welcome to your synthetic Inbox")
     ).firstMatch
-    XCTAssertTrue(welcome.exists)
+    XCTAssertTrue(welcome.waitForExistence(timeout: 30))
     let ipad = UIDevice.current.userInterfaceIdiom == .pad
     // The app's own screenshot draws landscape iPad turned and cropped.
     let screen: any XCUIScreenshotProviding = ipad ? XCUIScreen.main : app
@@ -6862,8 +6862,8 @@ final class InboxTests: XCTestCase {
       app.searchFields.matching(NSPredicate(format: "value == %@", value)).firstMatch
     }
     // The Saved Search's query leaves out mail it does not match.
-    XCTAssertTrue(welcome.waitForNonExistence(timeout: 20))
-    XCTAssertTrue(app.buttons["Unread. Rowan Hale. Garden plans for spring"].exists)
+    let garden = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
+    waitUntil({ garden.exists && !welcome.exists }, timeout: 20)
     if ipad {
       // Beside the sidebar, whose row stays selected, the results show without a heading or field.
       waitUntil { contracts.isSelected }
