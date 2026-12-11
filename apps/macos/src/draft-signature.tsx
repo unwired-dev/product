@@ -71,8 +71,8 @@ const backTab = {
   ctrlKey: false,
   metaKey: false,
 };
-// Up Arrow from the first line, which returns to the Draft editor page's body.
-const upFromTop = { ...backTab, key: 'ArrowUp', shiftKey: false };
+// Up Arrow at the signature's start, which returns to the Draft editor page's body.
+const upFromStart = { ...backTab, key: 'ArrowUp', shiftKey: false };
 const signatureKeys = [
   backTab,
   ...['z', 'Z'].flatMap((key) =>
@@ -127,8 +127,8 @@ export function DraftSignature({
   // Command-Z, or with Shift Redo, through the Draft's history; without it the signature has no
   // Undo, as Edit › Undo never reaches a text view.
   readonly onUndo?: (redo: boolean) => void;
-  // Shift-Tab in the signature, and without `onUndo` Up Arrow from its first line, which return to
-  // the body.
+  // Shift-Tab in the signature, and without `onUndo` Up Arrow at its start, which return to the
+  // body.
   readonly onBack: () => void;
   readonly input?: RefObject<TextInput | null>;
   // Names the signature for Down Arrow from the body's last line, while `arrows` are the body's
@@ -141,8 +141,9 @@ export function DraftSignature({
   const account = use(AccountContext);
   const identity = account?.mailboxes.find(({ id }) => id === draft.connection);
   const [placed, setPlaced] = useState<Selection>();
-  // Whether the caret sits on the first line, where Up Arrow leaves for the page body.
-  const [top, setTop] = useState(true);
+  // Whether the caret sits at the start, where Up Arrow leaves for the page body. Elsewhere Up
+  // Arrow stays the text view's, which takes it up a row or, from the first row, to the start.
+  const [atStart, setAtStart] = useState(false);
   const selectionNow = useRef<Selection>({ start: 0, end: 0 });
   // Where the caret lands after a typed change, ahead of its selection event.
   const caret = useRef<number>(undefined);
@@ -159,6 +160,9 @@ export function DraftSignature({
       );
       caret.current = undefined;
       shownText.current = signatureText;
+      setAtStart(
+        selectionNow.current.start === 0 && selectionNow.current.end === 0,
+      );
     }
   }, [signatureText]);
   // The Try Again whose read adds the connection's signature, if the Draft still awaits one, and
@@ -206,7 +210,7 @@ export function DraftSignature({
       }
     }, 0);
   };
-  const pageKeys = top ? [backTab, upFromTop] : [backTab];
+  const pageKeys = atStart ? [backTab, upFromStart] : [backTab];
   const keys = onUndo === undefined ? pageKeys : signatureKeys;
   const kept = t('drafts.signature.kept');
   // Each From change that raises the banner is heard, even when the last one raised it too.
@@ -299,10 +303,7 @@ export function DraftSignature({
               caret.current = undefined;
               selectionNow.current = next;
               setPlaced(undefined);
-              setTop(
-                next.start === next.end &&
-                  !shownText.current.slice(0, next.start).includes('\n'),
-              );
+              setAtStart(next.start === 0 && next.end === 0);
             }}
             scrollEnabled={false}
             selection={placed}

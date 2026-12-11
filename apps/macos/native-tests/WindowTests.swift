@@ -1817,12 +1817,16 @@ final class WindowTests: XCTestCase {
     _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: placed, object: nil)], timeout: 15)
     XCTAssertEqual(gap(), 34, accuracy: 3, "line \(line.frame), signature \(signature.frame)")
     attach("S1 Signature inserted")
-    // Shift-Tab in the signature, and Up Arrow from its first line, return to the page body.
+    // Shift-Tab in the signature returns to the page body, and so does Up Arrow at its start. From
+    // within its first row Up Arrow first takes the caret to the start, as in any text view.
     signature.click()
     waitForFocus(signature)
     app.typeKey("\t", modifierFlags: .shift)
     waitForFocus(body)
     signature.click()
+    waitForFocus(signature)
+    app.typeKey(.rightArrow, modifierFlags: .command)
+    app.typeKey(.upArrow, modifierFlags: [])
     waitForFocus(signature)
     app.typeKey(.upArrow, modifierFlags: [])
     waitForFocus(body)

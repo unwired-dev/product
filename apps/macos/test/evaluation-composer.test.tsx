@@ -2151,7 +2151,7 @@ describe('the Tiptap evaluation composer', () => {
       screen.getByTestId('message-webview').props
         .injectedJavaScriptBeforeContentLoaded,
     ).toContain(
-      "--draft-inset-bottom: 17px; --draft-inset-x: 32px; --draft-font-size: 15px; --draft-line-height: calc(22 / 15); --draft-paragraph-gap: 0; --draft-text: light-dark(rgba(0, 0, 0, 0.85), rgba(255, 255, 255, 0.85))'; document.documentElement.toggleAttribute('data-draft-flush-end', true);",
+      "--draft-inset-bottom: 14px; --draft-inset-x: 32px; --draft-font-size: 15px; --draft-line-height: calc(22 / 15); --draft-paragraph-gap: 0; --draft-text: light-dark(rgba(0, 0, 0, 0.85), rgba(255, 255, 255, 0.85))'; document.documentElement.toggleAttribute('data-draft-flush-end', true);",
     );
     // The page ends where it reports its last line does, so the signature follows that line.
     const webview = screen.getByTestId('message-webview');
@@ -2171,7 +2171,7 @@ describe('the Tiptap evaluation composer', () => {
       'Signature for other@example.invalid',
     );
     expect(signature).toHaveTextContent('Other Person');
-    // Shift-Tab in the signature, and Up Arrow from its first line, return to the page body.
+    // Shift-Tab in the signature, and Up Arrow at its start, return to the page body.
     const back = (key: string) => ({
       key,
       shiftKey: key === 'Tab',
@@ -2179,6 +2179,14 @@ describe('the Tiptap evaluation composer', () => {
       ctrlKey: false,
       metaKey: false,
     });
+    const select = async (start: number, end: number) => {
+      await act(async () => {
+        fireEvent(signature, 'selectionChange', {
+          nativeEvent: { selection: { start, end } },
+        });
+      });
+    };
+    await select(0, 0);
     expect(signature.props.keyDownEvents).toStrictEqual([
       back('Tab'),
       back('ArrowUp'),
@@ -2191,12 +2199,10 @@ describe('the Tiptap evaluation composer', () => {
       2,
       commandScript({ type: 'focus' }),
     ]);
-    // A selection keeps Up Arrow the field's own.
-    await act(async () => {
-      fireEvent(signature, 'selectionChange', {
-        nativeEvent: { selection: { start: 0, end: 5 } },
-      });
-    });
+    // Elsewhere, and with a selection, Up Arrow stays the field's own.
+    await select(1, 1);
+    expect(signature.props.keyDownEvents).toStrictEqual([back('Tab')]);
+    await select(0, 5);
     expect(signature.props.keyDownEvents).toStrictEqual([back('Tab')]);
     // S3: an edited signature stays through a From change, which offers the identity's instead.
     await act(async () => {

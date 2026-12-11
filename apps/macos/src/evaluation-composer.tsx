@@ -160,6 +160,7 @@ import { TranslationContext } from './translation.tsx';
 const s = composerStyles;
 // The regular composer's minimum body height.
 const bodyHeight = 160;
+const signedInset = 14;
 const styles = StyleSheet.create({
   controls: { zIndex: 1 },
   scroll: { flexGrow: 1 },
@@ -169,10 +170,11 @@ const styles = StyleSheet.create({
 });
 
 // The body as the current composer draws it: Reading Body's 22pt lines at 15pt, 32pt in, in the
-// primary text colour, with no space between paragraphs beyond their lines. Below a signed Draft's
-// last line, the space leaves its signature's caption where the current composer does (#3916).
+// primary text colour, with no space between paragraphs beyond their lines. A signed Draft's page
+// ends 14pt below its last line's box, where the approved S1 frames put the signature's caption
+// (#3916).
 const pageStyle = (signed: boolean) =>
-  `document.documentElement.style.cssText = '--draft-inset-top: ${s.body.paddingTop}px; ${signed ? `--draft-inset-bottom: ${s.signedBody.paddingBottom}px; ` : ''}--draft-inset-x: ${s.body.paddingHorizontal}px; --draft-font-size: ${s.body.fontSize}px; --draft-line-height: calc(${s.body.lineHeight} / ${s.body.fontSize}); --draft-paragraph-gap: 0; --draft-text: light-dark(${palette.light.textPrimary}, ${palette.dark.textPrimary})'; document.documentElement.toggleAttribute('data-draft-flush-end', ${signed});`;
+  `document.documentElement.style.cssText = '--draft-inset-top: ${s.body.paddingTop}px; ${signed ? `--draft-inset-bottom: ${signedInset}px; ` : ''}--draft-inset-x: ${s.body.paddingHorizontal}px; --draft-font-size: ${s.body.fontSize}px; --draft-line-height: calc(${s.body.lineHeight} / ${s.body.fontSize}); --draft-paragraph-gap: 0; --draft-text: light-dark(${palette.light.textPrimary}, ${palette.dark.textPrimary})'; document.documentElement.toggleAttribute('data-draft-flush-end', ${signed});`;
 
 // The signature's caret moves, which the current composer follows for its Undo history; the page
 // keeps its own.
