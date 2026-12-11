@@ -1033,7 +1033,7 @@ final class WindowTests: XCTestCase {
 
   // #3899: in the Draft editor page, Expand moves the Draft into a New Message window, whose
   // Command-W asks Save this Draft?; Save Draft returns the Draft, page body included, to the
-  // Inbox window's overlay.
+  // Inbox window's overlay, after saving the Draft open there.
   func testDraftEditorNewMessageReturn() throws {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
@@ -1078,14 +1078,40 @@ final class WindowTests: XCTestCase {
     question.buttons["Cancel"].click()
     XCTAssertTrue(question.waitForNonExistence(timeout: 10))
     XCTAssertTrue(windowBody.exists)
+    // Another Draft open in the Inbox window is saved first, page body included, then the
+    // returning Draft takes its place.
+    window.buttons["New Message"].click()
+    XCTAssertTrue(body.waitForExistence(timeout: 15))
+    XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
+    body.click()
+    body.typeText("Kept in Drafts")
+    waitUntil { body.value as? String == "Kept in Drafts" }
     composer.typeKey("w", modifierFlags: .command)
     XCTAssertTrue(question.buttons["Save Draft"].waitForExistence(timeout: 10))
     question.buttons["Save Draft"].click()
-    XCTAssertTrue(composer.waitForNonExistence(timeout: 10))
-    XCTAssertTrue(body.waitForExistence(timeout: 15))
-    waitUntil { body.value as? String == "Returned from its own window" }
+    let busy = window.sheets.firstMatch
+    XCTAssertTrue(busy.buttons["Save Other Draft and Return"].waitForExistence(timeout: 10))
+    attach(window, "Inbox window has a Draft open")
+    // Cancel there leaves both Drafts in place, and typing goes back to the window's body.
+    busy.buttons["Cancel"].click()
+    XCTAssertTrue(busy.waitForNonExistence(timeout: 10))
+    XCTAssertEqual(body.value as? String, "Kept in Drafts")
+    app.typeText("!")
+    waitUntil { windowBody.value as? String == "Returned from its own window!" }
+    composer.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(question.buttons["Save Draft"].waitForExistence(timeout: 10))
+    question.buttons["Save Draft"].click()
+    XCTAssertTrue(busy.buttons["Save Other Draft and Return"].waitForExistence(timeout: 10))
+    busy.buttons["Save Other Draft and Return"].click()
+    XCTAssertTrue(composer.waitForNonExistence(timeout: 15))
+    waitUntil { body.value as? String == "Returned from its own window!" }
     XCTAssertEqual(window.textFields["Subject"].value as? String, "Back to the Inbox")
     attach(window, "Back in its Inbox window")
+    // The other Draft kept its page body: it reopens with it.
+    let other = window.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Kept in Drafts")
+    ).firstMatch
+    XCTAssertTrue(other.waitForExistence(timeout: 15))
   }
 
   // #3010: the Draft editor page opens the same Slash Command Menu under the /'s line; typing

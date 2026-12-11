@@ -915,6 +915,26 @@ Reminder** removes it. The menus, the banner and the page after the removal are
 kept as attachments. It sets Light; `testDraftEditorSendReminderDark` runs it in
 Dark.
 
+## Mac Draft editor New Message return journey
+
+The `testDraftEditorNewMessageReturn` journey uses the same build
+([#3899](https://github.com/unwired-dev/product/issues/3899)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testDraftEditorNewMessageReturn
+```
+
+After signing in, a New Message gets a Subject and body text, and **Expand** moves
+it into its New Message window. Command-W there asks **Save this Draft?**, and
+**Cancel** keeps the window. With another Draft typed in the Inbox window, **Save
+Draft** asks there to save that Draft first; **Cancel** leaves both Drafts in place
+and typing goes back to the New Message window's body. **Save Other Draft and
+Return** then closes the New Message window, and its Draft, page body included,
+opens in the Inbox window, while the other Draft is listed with its body. The
+question sheets and the returned Draft are kept as attachments.
+
 ## Mac Slash Command Menu journey
 
 The `testSlashCommandMenu` journey and its `Dark` variant use the same

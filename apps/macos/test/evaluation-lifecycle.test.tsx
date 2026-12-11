@@ -1,5 +1,7 @@
 import { ok } from 'node:assert/strict';
 
+import type { TableDocument } from '@private-email/mail-core/semantic-document';
+import type { ComponentProps } from 'react';
 import type { TurboModule } from 'react-native';
 
 import { commandScript } from '@private-email/draft-editor/messages';
@@ -699,140 +701,6 @@ describe('evaluation composer lifetime', () => {
     }
   });
 
-  it('returns a New Message window’s Draft to its Inbox window, whose open Draft saves first (#3899)', async () => {
-    expect.hasAssertions();
-    const menu: TurboModule &
-      Readonly<{
-        addListener: () => void;
-        removeListeners: () => void;
-        saveFocus: () => void;
-        restoreFocus: () => void;
-        setComposerIndents: () => void;
-        guardClose: () => void;
-        finishClose: ReturnType<typeof jest.fn>;
-      }> = {
-      addListener: () => undefined,
-      removeListeners: () => undefined,
-      saveFocus: () => undefined,
-      restoreFocus: () => undefined,
-      setComposerIndents: () => undefined,
-      guardClose: () => undefined,
-      finishClose: jest.fn(),
-    };
-    const registry = commandModule(menu);
-    try {
-      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
-      const drafts = createDrafts(storage.native, registration);
-      const taken: string[] = [];
-      // The Inbox window takes the Draft unless the person cancels there.
-      let accepts = true;
-      const returnTo = jest.fn(async () =>
-        accepts
-          ? (id: string) => {
-              taken.push(id);
-            }
-          : undefined,
-      );
-      const opened: Array<OpenDraft | undefined> = [];
-      await render(
-        <App
-          drafts={drafts}
-          returnTo={returnTo}
-          onOpenDraft={(draft) => {
-            opened.push(draft);
-          }}
-        />,
-      );
-      await press('New Message');
-      await simulatedPage().typed('Back to the Inbox');
-      await act(async () => {
-        fireEvent.changeText(screen.getByLabelText('Subject'), 'Returning');
-      });
-      const closeWindow = async (quitting?: boolean) => {
-        await act(async () => {
-          DeviceEventEmitter.emit('windowShouldClose', {
-            window: 'inbox-window-',
-            ...(quitting === undefined ? {} : { quitting }),
-          });
-        });
-        await simulatedPage().report({ frozen: true });
-      };
-      // Quit leaves the Draft in Drafts, so it asks the editor's usual question.
-      await closeWindow(true);
-      expect(sheetShown()?.title).toBe(
-        'Do you want to save this message as a draft?',
-      );
-      await answer('Cancel');
-      // Closing the window asks to return the Draft; Cancel keeps it open.
-      await closeWindow();
-      expect(sheetShown()).toStrictEqual({
-        title: 'Save this Draft?',
-        detail: expect.stringContaining('Returning'),
-        buttons: ['Save Draft', 'Discard Draft', 'Cancel'],
-        symbol: { name: 'square.and.pencil', color: expect.anything() },
-      });
-      await answer('Cancel');
-      expect(screen.getByTestId('message-webview')).toBeOnTheScreen();
-      // Cancel in the Inbox window keeps the Draft here, unsaved.
-      accepts = false;
-      await closeWindow();
-      await answer('Save Draft');
-      expect(returnTo).toHaveBeenCalledTimes(1);
-      expect(screen.getByTestId('message-webview')).toBeOnTheScreen();
-      expect(draftsOf(drafts.getSnapshot())[0]?.subject).toBe('');
-      // A save storage refuses keeps the Draft here, and Try Again returns it.
-      accepts = true;
-      await closeWindow();
-      storage.setLocked(true);
-      await answer('Save Draft');
-      expect(screen.getByText(/could not be saved/u)).toBeOnTheScreen();
-      expect(taken).toStrictEqual([]);
-      storage.setLocked(false);
-      await press('Try Again');
-      await waitFor(() => {
-        expect(screen.queryByTestId('message-webview')).toBeNull();
-      });
-      const [saved] = draftsOf(drafts.getSnapshot());
-      ok(saved);
-      expect(taken).toStrictEqual([saved.id]);
-      expect(saved).toMatchObject({
-        subject: 'Returning',
-        body: [{ kind: 'paragraph', spans: [{ text: 'Back to the Inbox' }] }],
-      });
-      // An open page composer saves its page's body when a returning Draft asks it to.
-      await press(/^Draft\./u);
-      await simulatedPage().typed('Saved for the returning Draft');
-      const open = opened.at(-1);
-      ok(open);
-      expect(open.title()).toBe('Returning');
-      let saving: Promise<boolean> = Promise.resolve(false);
-      await act(async () => {
-        saving = open.save();
-      });
-      await simulatedPage().report({ frozen: true });
-      await expect(saving).resolves.toBe(true);
-      expect(screen.queryByTestId('message-webview')).toBeNull();
-      expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual([
-        {
-          kind: 'paragraph',
-          spans: [{ text: 'Saved for the returning Draft' }],
-        },
-      ]);
-      expect(opened.at(-1)).toBeUndefined();
-      // Discard Draft deletes the Draft and closes the window without returning it.
-      await press(/^Draft\./u);
-      await closeWindow();
-      await answer('Discard Draft');
-      await waitFor(() => {
-        expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
-      });
-      expect(menu.finishClose).toHaveBeenLastCalledWith('inbox-window-', true);
-      expect(taken).toHaveLength(1);
-    } finally {
-      registry.mockRestore();
-    }
-  });
-
   it('offers Format › Increase Indent and Decrease Indent as the page reports, for this page only', async () => {
     expect.hasAssertions();
     const indents = jest.fn<undefined, [string, boolean, boolean]>();
@@ -890,5 +758,174 @@ describe('evaluation composer lifetime', () => {
     } finally {
       registry.mockRestore();
     }
+  });
+});
+
+// A New Message window's page composer returns its Draft to the Inbox window (#3899).
+describe('evaluation composer in a New Message window', () => {
+  const menu: TurboModule &
+    Readonly<{
+      addListener: () => void;
+      removeListeners: () => void;
+      saveFocus: () => void;
+      restoreFocus: () => void;
+      setComposerIndents: () => void;
+      guardClose: () => void;
+      finishClose: ReturnType<typeof jest.fn>;
+    }> = {
+    addListener: () => undefined,
+    removeListeners: () => undefined,
+    saveFocus: () => undefined,
+    restoreFocus: () => undefined,
+    setComposerIndents: () => undefined,
+    guardClose: () => undefined,
+    finishClose: jest.fn(),
+  };
+  // Runs `body` with the native menu boundary that Command-W and Quit reach.
+  const inWindow = async (body: () => Promise<void>) => {
+    menu.finishClose.mockClear();
+    const registry = commandModule(menu);
+    try {
+      await body();
+    } finally {
+      registry.mockRestore();
+    }
+  };
+  const finalBody: TableDocument = [
+    { kind: 'paragraph', spans: [{ text: 'Final words' }] },
+  ];
+  // Opens a New Message with a Subject and body text in a window that returns its Draft.
+  const opened = async (props: Omit<ComponentProps<typeof App>, 'drafts'>) => {
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await render(
+      <App
+        drafts={drafts}
+        {...props}
+      />,
+    );
+    await press('New Message');
+    await simulatedPage().typed('Back to the Inbox');
+    await act(async () => {
+      fireEvent.changeText(screen.getByLabelText('Subject'), 'Returning');
+    });
+    return { storage, drafts };
+  };
+  // Command-W, or Quit with `quitting`, after which the page reports its frozen body.
+  const closeWindow = async (event: Readonly<{ quitting?: boolean }> = {}) => {
+    await act(async () => {
+      DeviceEventEmitter.emit('windowShouldClose', {
+        window: 'inbox-window-',
+        ...event,
+      });
+    });
+    await simulatedPage().report({ frozen: true });
+  };
+
+  it('asks to return the Draft when its window closes, and the usual question on Quit', async () => {
+    expect.hasAssertions();
+    await inWindow(async () => {
+      const returnTo = jest.fn<Promise<undefined>, []>();
+      await opened({ returnTo });
+      await closeWindow({ quitting: true });
+      expect(sheetShown()?.title).toBe(
+        'Do you want to save this message as a draft?',
+      );
+      await answer('Cancel');
+      await closeWindow();
+      expect(sheetShown()).toStrictEqual({
+        title: 'Save this Draft?',
+        detail: expect.stringContaining('Returning'),
+        buttons: ['Save Draft', 'Discard Draft', 'Cancel'],
+        symbol: { name: 'square.and.pencil', color: expect.anything() },
+      });
+      // Cancel keeps the window open with its Draft.
+      await answer('Cancel');
+      expect(screen.getByTestId('message-webview')).toBeOnTheScreen();
+      expect(returnTo).not.toHaveBeenCalled();
+    });
+  });
+
+  it('hands the Draft with its final body to the Inbox window, after Try Again when storage refused', async () => {
+    expect.hasAssertions();
+    await inWindow(async () => {
+      const take = jest.fn<undefined, [string]>();
+      const { storage, drafts } = await opened({
+        returnTo: async () => take,
+      });
+      await closeWindow();
+      storage.setLocked(true);
+      await answer('Save Draft');
+      expect(screen.getByText(/could not be saved/u)).toBeOnTheScreen();
+      expect(take).not.toHaveBeenCalled();
+      storage.setLocked(false);
+      await press('Try Again', false);
+      await simulatedPage().report({ frozen: true, document: finalBody });
+      await waitFor(() => {
+        expect(screen.queryByTestId('message-webview')).toBeNull();
+      });
+      const [saved] = draftsOf(drafts.getSnapshot());
+      ok(saved);
+      expect(take.mock.calls).toStrictEqual([[saved.id]]);
+      expect(saved).toMatchObject({ subject: 'Returning', body: finalBody });
+    });
+  });
+
+  it('keeps the Draft unsaved and refocuses its page when the Inbox window keeps it out', async () => {
+    expect.hasAssertions();
+    await inWindow(async () => {
+      const returnTo = jest.fn(async () => undefined);
+      const { drafts } = await opened({ returnTo });
+      await closeWindow();
+      await answer('Save Draft');
+      expect(returnTo.mock.calls).toStrictEqual([[]]);
+      expect(screen.getByTestId('message-webview')).toBeOnTheScreen();
+      // Editing resumes with the keyboard in the page.
+      expect(injectedScripts.slice(-2)).toContain(
+        commandScript({ type: 'focus' }),
+      );
+      expect(draftsOf(drafts.getSnapshot())[0]?.subject).toBe('');
+    });
+  });
+
+  it('deletes the Draft on Discard Draft without returning it', async () => {
+    expect.hasAssertions();
+    await inWindow(async () => {
+      const returnTo = jest.fn<Promise<undefined>, []>();
+      const { drafts } = await opened({ returnTo });
+      await closeWindow();
+      await answer('Discard Draft');
+      await waitFor(() => {
+        expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
+      });
+      expect(menu.finishClose).toHaveBeenLastCalledWith('inbox-window-', true);
+      expect(returnTo).not.toHaveBeenCalled();
+    });
+  });
+
+  it('saves the final body of the Inbox window’s open page before a returning Draft takes its place', async () => {
+    expect.hasAssertions();
+    await inWindow(async () => {
+      const shown: Array<OpenDraft | undefined> = [];
+      const { drafts } = await opened({
+        onOpenDraft: (draft) => {
+          shown.push(draft);
+        },
+      });
+      const open = shown.at(-1);
+      ok(open);
+      expect(open.title()).toBe('Returning');
+      let settled: boolean | undefined = undefined;
+      let saving: Promise<boolean> = Promise.resolve(false);
+      await act(async () => {
+        saving = open.save().then((done) => (settled = done));
+      });
+      // The save waits for the page's final body.
+      expect(settled).toBeUndefined();
+      await simulatedPage().report({ frozen: true, document: finalBody });
+      await expect(saving).resolves.toBe(true);
+      expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual(finalBody);
+      expect(shown.at(-1)).toBeUndefined();
+    });
   });
 });
