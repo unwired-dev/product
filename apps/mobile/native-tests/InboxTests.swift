@@ -1845,6 +1845,13 @@ final class InboxTests: XCTestCase {
   // #3957: iPhone lists Drafts on the Drafts screen, which the last row of Mailboxes opens, and no
   // longer in the Inbox; iPad lists them in the Inbox. On iPhone this shows the Drafts screen from
   // Mailboxes, the Inbox or a reader over it.
+  // iPhone returns from the Drafts screen to All Inboxes through Mailboxes.
+  private func showAllInboxes(_ app: XCUIApplication) {
+    guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+    app.buttons["Back to Mailboxes"].tap()
+    app.buttons["All Inboxes"].tap()
+  }
+
   private func showDrafts(_ app: XCUIApplication) {
     guard UIDevice.current.userInterfaceIdiom == .phone else { return }
     // A connection's own Drafts folder has no Draft count.
@@ -3226,6 +3233,7 @@ final class InboxTests: XCTestCase {
     // An unchanged Draft closes without asking.
     app.buttons["Close"].tap()
     waitUntil { app.webViews.count == 0 }
+    showAllInboxes(app)
     replyJourney(app)
     inlineImageJourney(app)
   }
@@ -8134,10 +8142,7 @@ final class InboxTests: XCTestCase {
     // The unchanged Draft closes without asking.
     app.buttons["Close"].tap()
     waitUntil { app.webViews.count == 0 }
-    if phone {
-      app.buttons["Back to Mailboxes"].tap()
-      app.buttons["All Inboxes"].tap()
-    }
+    showAllInboxes(app)
     let row = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
     XCTAssertTrue(row.waitForExistence(timeout: 20))
     row.tap()

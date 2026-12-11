@@ -204,6 +204,7 @@ describe('iPhone Mailboxes', () => {
     });
     expect(screen.queryByRole('button', { name: 'Drafts' })).toBeNull();
   });
+  /* oxlint-enable vitest/max-expects */
 
   it('shows a connection that needs sign-in beside its header and in a banner above its folders', async () => {
     expect.hasAssertions();

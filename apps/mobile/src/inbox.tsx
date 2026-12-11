@@ -850,6 +850,7 @@ function listedDraftsView(
     account,
     profile,
     chosen,
+    loaded,
     canCompose,
     searching,
     now,
@@ -859,6 +860,8 @@ function listedDraftsView(
     account: ContextType<typeof AccountContext>;
     profile: string;
     chosen: boolean;
+    // Whether the Drafts store has loaded: until then its notice, not an empty state, shows.
+    loaded: boolean;
     canCompose: boolean;
     searching: boolean;
     now: number;
@@ -887,7 +890,7 @@ function listedDraftsView(
       title: t('drafts.heading'),
       subtitle: profileName(t, profile, account?.profiles ?? []),
       footer:
-        owned.length === 0 ? (
+        loaded && owned.length === 0 ? (
           <EmptyInbox
             title={t('drafts.empty')}
             detail={t('drafts.emptyDetail')}
@@ -1432,6 +1435,7 @@ export function Inbox({
     account,
     profile,
     chosen: view.drafts === true,
+    loaded: draftState.kind === 'ready',
     canCompose: onCompose !== undefined,
     searching,
     now,
