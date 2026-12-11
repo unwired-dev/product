@@ -1738,6 +1738,10 @@ describe('the Tiptap evaluation composer', () => {
       attachments: [],
     });
     await screen.findByLabelText('chart.png, Importing…');
+    // Named above the body while it imports, next to why the Draft cannot send yet (#3909).
+    const importing =
+      '“chart.png” is still importing. Wait for it, or remove it, to send.';
+    expect(screen.getByLabelText(importing)).toBeOnTheScreen();
     // Typing while the import completes keeps the edit, and the page's older copy of the asset
     // cannot undo its completion.
     await report({
@@ -1751,6 +1755,7 @@ describe('the Tiptap evaluation composer', () => {
     await act(async () => {
       storage.releaseImports();
     });
+    expect(screen.queryByLabelText(importing)).toBeNull();
     await report({
       document: body(
         { text: 'Hi ' },

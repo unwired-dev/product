@@ -11,6 +11,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from '@testing-library/react-native';
 
@@ -167,19 +168,21 @@ describe('the Tiptap evaluation composer’s Draft commands', () => {
         images: [],
         attachments: [{ name: 'plan.pdf' }],
       });
-      // Send refuses as the Send button does, and stores the shown version.
+      // Send queues the shown version in the Undo Send Window, as the Send button does.
       await simulatedPage().typed('Hello');
       await addRecipient();
-      jest.spyOn(drafts, 'admit').mockResolvedValueOnce(false);
       await run(await openPalette(), 'Send, Command Return');
       await simulatedPage().report({ frozen: true, undo: false });
-      await expect(
-        screen.findByText(
-          'This Draft changed in another window. Review it, then send it again.',
-        ),
-      ).resolves.toBeOnTheScreen();
-      expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual([
-        { kind: 'paragraph', spans: [{ text: 'Hello' }] },
+      await waitFor(() => {
+        expect(screen.queryByTestId('message-webview')).toBeNull();
+      });
+      expect(drafts.getOutbox()).toStrictEqual([
+        expect.objectContaining({
+          state: 'waiting',
+          draft: expect.objectContaining({
+            body: [{ kind: 'paragraph', spans: [{ text: 'Hello' }] }],
+          }),
+        }),
       ]);
     } finally {
       outbox?.dispose();

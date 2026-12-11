@@ -110,7 +110,8 @@ their controls stop accepting input and leave VoiceOver immediately.
   On iPhone and iPad the editor has no **Compose actions** menu: **Close** offers
   **Delete Draft**.
 - **Send.** Stores the Draft as shown and queues it, then closes. A refusal, such as
-  no recipients, keeps the editor open with its reason; the Draft stays stored.
+  a Draft changed in another window, keeps the editor open with its reason; the
+  Draft stays stored.
   On Mac, as in the current composer, **Send**, **Send Now**, the palette's **Send**
   and Command-Return are unavailable while the Draft cannot be sent, and say why
   before anything is pressed: **Add a recipient to send.** under To, an incomplete
