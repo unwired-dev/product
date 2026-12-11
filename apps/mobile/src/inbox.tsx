@@ -66,6 +66,7 @@ import type { OrganizeKey } from './design.tsx';
 import type { RowAction } from './inbox-rows.tsx';
 import type { useGmailSearch } from './mailbox.tsx';
 import type { InboxMailbox } from './private-storage.ts';
+import type { SavedSearch } from './saved-searches.tsx';
 import type { MailboxView } from './sidebar.tsx';
 
 import { PaletteHint, useCommandPalette } from './command-palette.tsx';
@@ -199,6 +200,12 @@ interface InboxProps {
   // Each new value ends a search and scrolls to the top of the Outbox, as when View in Outbox shows
   // it.
   readonly outboxShown?: object | undefined;
+  // Each new value searches the list for a Saved Search's query, as choosing it in Mailboxes does;
+  // `savedSearch` is that Saved Search as it is now, which heads its results. Changing or ending
+  // the search calls `onSavedSearchEnded`.
+  readonly openedSearch?: Readonly<{ query: string }> | undefined;
+  readonly savedSearch?: SavedSearch | undefined;
+  readonly onSavedSearchEnded?: (() => void) | undefined;
   // Whether the composer, expanded to the regular-width window, covers the list.
   readonly covered?: boolean;
 }
@@ -752,6 +759,13 @@ function inboxSections<M>({
   ];
 }
 
+// Search Mail, once the list is ready; an open search, such as a Saved Search's, keeps it while
+// mail is checked.
+const searchMail = (
+  ready: boolean,
+  search: Pick<ReturnType<typeof useInboxSearch>, 'searching' | 'open'>,
+) => (ready || search.searching ? search.open : undefined);
+
 // Whether the list's mailboxes have listed and are checking their servers. A connection All Inboxes
 // leaves out, hidden or not yet known to be shown, says neither, as its mail is not listed: while
 // the preferences are read, All Inboxes is loading, and with every connection hidden, even one
@@ -1049,6 +1063,78 @@ function useRestoredSelection(
   }, [onRestoredSelection, settled, has]);
 }
 
+// The opened Saved Search as it is now, once its search has started. Beside iPad's shown sidebar,
+// which keeps its row selected, it lists its results without a heading or the search field, as the
+// approved frames draw it, until Search Mail, or focusing the field where it shows, reveals the
+// field with its query.
+function useOpenedSavedSearch({
+  openedSearch,
+  savedSearch,
+  focusings,
+}: Readonly<{
+  openedSearch: object | undefined;
+  savedSearch: SavedSearch | undefined;
+  // Search Mail's requests and the field's focusings so far.
+  focusings: number;
+}>) {
+  const sidebar = use(SidebarToggleContext);
+  const shown = openedSearch === undefined ? undefined : savedSearch;
+  // The count when the Saved Search opened.
+  const [asked, setAsked] = useState({ openedSearch, focusings });
+  if (asked.openedSearch !== openedSearch) {
+    setAsked({ openedSearch, focusings });
+  }
+  const revealed =
+    asked.openedSearch === openedSearch && focusings !== asked.focusings;
+  return {
+    shown,
+    quiet: ipad && sidebar?.shown === true && shown !== undefined && !revealed,
+  };
+}
+
+// Search's results open with Top Results, or with an opened Saved Search's name and count once
+// the downloaded results are read.
+function ResultsHeading({
+  results,
+  online = 0,
+  savedSearch,
+  quiet,
+  scope,
+}: {
+  readonly results: number | undefined;
+  readonly online: number | undefined;
+  readonly savedSearch: SavedSearch | undefined;
+  readonly quiet: boolean;
+  readonly scope: string;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  const count = (results ?? 0) + online;
+  if (savedSearch !== undefined) {
+    return results === undefined || quiet ? null : (
+      <Text
+        accessibilityLiveRegion="polite"
+        accessibilityRole="header"
+        style={[
+          styles.resultsHeader,
+          styles.savedSearchHeader,
+          { color: colors.textSecondary },
+        ]}>
+        {`${savedSearch.name} · ${t('savedSearches.subtitle', { count })}`}
+      </Text>
+    );
+  }
+  return count > 0 ? (
+    <Text
+      accessibilityLabel={t('search.topResultsLabel', { count, scope })}
+      accessibilityLiveRegion="polite"
+      accessibilityRole="header"
+      style={[styles.resultsHeader, { color: colors.textSecondary }]}>
+      {t('search.topResults')}
+    </Text>
+  ) : null;
+}
+
 export function Inbox({
   visible,
   selected,
@@ -1062,6 +1148,9 @@ export function Inbox({
   view = allInboxes,
   onView = keepView,
   outboxShown,
+  openedSearch,
+  savedSearch,
+  onSavedSearchEnded,
   covered,
 }: InboxProps) {
   const reporting = use(ErrorReportingContext);
@@ -1296,6 +1385,36 @@ export function Inbox({
     scrolledFor.current = outboxShown;
     scrollToOutbox();
   }, [outboxShown, searching]);
+  // A Saved Search chosen in Mailboxes searches its view for its query. Once the field has shown
+  // it, other text, a closed search or a widened scope makes it an ordinary search.
+  const searchFor = useEffectEvent((query: string) => {
+    searchState.searchFor(query);
+  });
+  useEffect(() => {
+    if (openedSearch !== undefined) {
+      searchFor(openedSearch.query);
+    }
+  }, [openedSearch]);
+  const { shown: shownSearch, quiet } = useOpenedSavedSearch({
+    openedSearch,
+    savedSearch,
+    focusings: searchState.focusings,
+  });
+  const matched = useRef<object>(undefined);
+  const endSavedSearch = useEffectEvent(() => {
+    onSavedSearchEnded?.();
+  });
+  useEffect(() => {
+    if (openedSearch === undefined) {
+      return;
+    }
+    if (searchState.query === openedSearch.query && !searchState.searchesAll) {
+      matched.current = openedSearch;
+    } else if (matched.current === openedSearch) {
+      matched.current = undefined;
+      endSavedSearch();
+    }
+  }, [openedSearch, searchState.query, searchState.searchesAll]);
   // Rows render again when the selection or a result's saved state changes.
   const rows = useMemo(
     () => ({ selected, saved, composing }),
@@ -1753,7 +1872,7 @@ export function Inbox({
             bar={bar}
             searching={searching}
             onLeave={leave}
-            onSearch={ready ? searchState.open : undefined}
+            onSearch={searchMail(ready, searchState)}
             onView={onView}
             covered={covered}
             chrome={selection.chrome}
@@ -1837,25 +1956,19 @@ export function Inbox({
               }
               const [first] = section.data;
               if (searching && section.key === 'saved') {
-                const count =
-                  (results?.length ?? 0) + (online.found?.results.length ?? 0);
-                return count > 0 ? (
-                  <Text
-                    accessibilityLabel={t('search.topResultsLabel', {
-                      count,
-                      scope: searchState.searchesAll
+                return (
+                  <ResultsHeading
+                    results={results?.length}
+                    online={online.found?.results.length}
+                    savedSearch={shownSearch}
+                    quiet={quiet}
+                    scope={
+                      searchState.searchesAll
                         ? t('inbox.allInboxes')
-                        : scopeName,
-                    })}
-                    accessibilityLiveRegion="polite"
-                    accessibilityRole="header"
-                    style={[
-                      styles.resultsHeader,
-                      { color: colors.textSecondary },
-                    ]}>
-                    {t('search.topResults')}
-                  </Text>
-                ) : null;
+                        : scopeName
+                    }
+                  />
+                );
               }
               return section.key === 'saved' ||
                 section === topSection ||
@@ -2060,6 +2173,8 @@ export function Inbox({
             onMessage={onMessage}
             filter={filtering}
             hidden={composing !== undefined}
+            quiet={quiet}
+            savedSearch={shownSearch}
             notice={
               <>
                 {outboxActions.toast}
@@ -2201,8 +2316,14 @@ function InboxControls({
   stickyOffset,
   paused,
   selection,
+  quiet,
+  savedSearch,
   ...props
-}: Parameters<typeof InboxBar>[0] & {
+}: Omit<Parameters<typeof InboxBar>[0], 'hidden'> & {
+  readonly hidden: boolean;
+  // An opened Saved Search, which iPad lists without the bar while `quiet`.
+  readonly quiet: boolean;
+  readonly savedSearch: SavedSearch | undefined;
   readonly toolbar: boolean;
   readonly sticky: boolean;
   readonly stickyOffset: number;
@@ -2215,6 +2336,7 @@ function InboxControls({
         {...props}
         paused={paused}
         selection={selection}
+        savedName={savedSearch?.name}
         onCompose={props.onCompose}
       />
     );
@@ -2224,7 +2346,10 @@ function InboxControls({
       enabled={sticky}
       opened={stickyOffset}
       testID="keyboard-bar">
-      <InboxBar {...props} />
+      <InboxBar
+        {...props}
+        hidden={props.hidden || (quiet && 'controls')}
+      />
     </KeyboardLift>
   );
 }

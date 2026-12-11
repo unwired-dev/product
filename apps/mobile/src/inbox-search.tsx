@@ -27,6 +27,7 @@ import {
   View,
 } from 'react-native';
 
+import type { BarHidden } from './inbox-bar.tsx';
 import type { useInboxFilter } from './inbox-filters.tsx';
 import type { InboxMailbox } from './private-storage.ts';
 
@@ -114,6 +115,10 @@ export function useInboxSearch(
   const [all, setAll] = useState(false);
   // Counts Search Mail's requests to focus a field that React Native doesn't own.
   const [focusRequest, setFocusRequest] = useState(0);
+  // Counts the field's focus requests and focusings, which show an iPad Saved Search's field.
+  const [focusings, setFocusings] = useState(0);
+  // Counts the searches a Saved Search starts, each showing its query in the field.
+  const [queryRequest, setQueryRequest] = useState(0);
   // A filtered Inbox shows a Search button, so its field appears only once search opens.
   useEffect(() => {
     if (opened) {
@@ -166,8 +171,17 @@ export function useInboxSearch(
     searchesAll,
     focused: () => {
       setOpened(true);
+      setFocusings((count) => count + 1);
     },
     focusRequest,
+    focusings: focusRequest + focusings,
+    queryRequest,
+    // Searches the shown view for `text` as typing it would, and shows it in the field.
+    searchFor: (text: string) => {
+      setAll(false);
+      type(text);
+      setQueryRequest((count) => count + 1);
+    },
     open: () => {
       setOpened(true);
       setFocusRequest((count) => count + 1);
@@ -193,14 +207,23 @@ export function InboxBar({
   ready,
   field,
   onMessage,
-  search: { searching, query, setQuery, focused, open, close },
+  search: {
+    searching,
+    query,
+    queryRequest,
+    focusRequest,
+    setQuery,
+    focused,
+    open,
+    close,
+  },
   filter,
   onCompose,
   scope,
   notice,
   listNotice,
 }: {
-  readonly hidden: boolean;
+  readonly hidden: BarHidden;
   readonly ready: boolean;
   readonly field: RefObject<TextInputInstance | null>;
   readonly onMessage?:
@@ -282,8 +305,11 @@ export function InboxBar({
               onMessage?.(key === 'ArrowDown', true);
             }}>
             <SearchField
-              // Match the mount seed to the native field's readiness lifetime.
-              key={ready || searching ? 'field' : 'placeholder'}
+              // Match the mount seed to the native field's readiness lifetime, and seed it again
+              // with a Saved Search's query.
+              key={
+                ready || searching ? `field\n${queryRequest}` : 'placeholder'
+              }
               onFocus={() => {
                 showList?.();
                 focused();
@@ -295,6 +321,8 @@ export function InboxBar({
               query={query}
               ready={ready || searching}
               search={field}
+              unseen={hidden === 'controls'}
+              focusRequest={focusRequest}
             />
           </ArrowKeys>
         </View>
@@ -310,7 +338,15 @@ const toolbarEdge = StyleSheet.create({ edge: { left: 0, right: 0 } });
 export function InboxToolbar({
   hidden,
   ready,
-  search: { searching, focusRequest, setQuery, focused, close },
+  search: {
+    searching,
+    query,
+    focusRequest,
+    queryRequest,
+    setQuery,
+    focused,
+    close,
+  },
   filter,
   onCompose,
   scope,
@@ -318,6 +354,7 @@ export function InboxToolbar({
   listNotice,
   paused,
   selection,
+  savedName,
 }: {
   readonly hidden: boolean;
   readonly ready: boolean;
@@ -343,6 +380,8 @@ export function InboxToolbar({
         'selectionItems' | 'onSelectionItem'
       >
     | undefined;
+  // The opened Saved Search's name, which the field shows until editing begins.
+  readonly savedName?: string | undefined;
 }) {
   const { t } = useLocalization();
   const colors = usePalette();
@@ -395,6 +434,9 @@ export function InboxToolbar({
             filteredBy={t('filters.filteredBy')}
             filtered={label !== undefined}
             focusRequest={focusRequest}
+            query={query}
+            queryRequest={queryRequest}
+            savedName={savedName}
             onCompose={() => message?.compose()}
             onFilterOpen={onOpen}
             onFilterToggle={onToggle}

@@ -12,6 +12,7 @@ import { spacing } from '@private-email/mail-core/theme';
 import {
   createContext,
   use,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -55,6 +56,7 @@ const listContentEdge = 286 + 1 + spacing.l;
 export const LeadingRoomContext = createContext<number | undefined>(undefined);
 
 const styles = StyleSheet.create({
+  unseen: { opacity: 0 },
   newMessage: {
     width: barHeight,
     height: barHeight,
@@ -365,6 +367,8 @@ export function SearchField({
   onQuery,
   onFocus,
   search,
+  unseen = false,
+  focusRequest = 0,
 }: {
   readonly ready: boolean;
   readonly query: string;
@@ -372,6 +376,9 @@ export function SearchField({
   readonly onFocus: () => void;
   // The search field, which the Command Palette's Search Mail focuses.
   readonly search: RefObject<TextInputInstance | null>;
+  // Whether the bar's controls are hidden, and Search Mail's requests so far.
+  readonly unseen?: boolean;
+  readonly focusRequest?: number;
 }) {
   const colors = usePalette();
   // oxlint-disable-next-line react/hook-use-state -- Native text owns edits after this mount seed.
@@ -379,6 +386,18 @@ export function SearchField({
   const { t } = useLocalization();
   const { accessibilityActions, onAccessibilityAction: handlePaletteAction } =
     usePaletteHeader().action;
+  // The unseen field refuses Search Mail's focus, which React Native still counts as given, so the
+  // field asks again once the request has shown it. The field asks, not its parent: WindowBarHost
+  // commits the field and the bar's visibility together, so only here is the shown field known.
+  const asked = useRef({ unseen, focusRequest });
+  useEffect(() => {
+    const before = asked.current;
+    asked.current = { unseen, focusRequest };
+    if (before.unseen && !unseen && focusRequest !== before.focusRequest) {
+      search.current?.blur();
+      search.current?.focus();
+    }
+  }, [unseen, focusRequest, search]);
   if (!ready) {
     return <View style={styles.searchBar} />;
   }
@@ -412,13 +431,26 @@ export function SearchField({
   );
 }
 
+// Hides the bar, or with 'controls' only its controls, keeping its notices.
+export type BarHidden = boolean | 'controls';
+
+// Unseen controls stay mounted, so the field can ask for Search Mail's focus again once shown.
+const controlsHidden = (hidden: BarHidden) =>
+  hidden === 'controls'
+    ? ({
+        pointerEvents: 'none',
+        accessibilityElementsHidden: true,
+        importantForAccessibility: 'no-hide-descendants',
+      } as const)
+    : {};
+
 // A regular-width window's bottom edge, which shows the Inbox's floating bar across the window
 // rather than over the list column. Compact layouts provide none and keep the bar in the list.
 export function createWindowBar() {
-  // A hidden bar stays mounted so its controls keep their commands.
+  // A hidden bar stays mounted so its controls keep their commands; 'controls' keeps its notices.
   let bar: Readonly<{
     content: ReactNode;
-    hidden: boolean;
+    hidden: BarHidden;
     notice: ReactNode;
   }> | null = null;
   // How far a docked keyboard raises the bar.
@@ -435,7 +467,11 @@ export function createWindowBar() {
   };
   // Each setter notifies only when its value changes, since callers set it on every render.
   return {
-    show: (content: ReactNode, hidden = false, notice: ReactNode = null) => {
+    show: (
+      content: ReactNode,
+      hidden: BarHidden = false,
+      notice: ReactNode = null,
+    ) => {
       if (
         content === null
           ? bar === null
@@ -589,9 +625,11 @@ export function WindowBarHost({
       <View
         pointerEvents="box-none"
         testID="window-bar"
+        {...controlsHidden(bar.hidden)}
         style={[
           styles.windowBar,
-          { bottom, display: bar.hidden ? 'none' : 'flex' },
+          { bottom, display: bar.hidden === true ? 'none' : 'flex' },
+          bar.hidden === 'controls' && styles.unseen,
         ]}>
         {bar.content}
       </View>
@@ -601,7 +639,7 @@ export function WindowBarHost({
           styles.notice,
           {
             bottom: bottom + barHeight + spacing.m,
-            display: bar.hidden ? 'none' : 'flex',
+            display: bar.hidden === true ? 'none' : 'flex',
           },
         ]}>
         {bar.notice}
@@ -627,7 +665,7 @@ export function FloatingBar({
   edge,
   children,
 }: {
-  readonly hidden?: boolean;
+  readonly hidden?: BarHidden;
   // The leading control centers together with the field, as a filtered Inbox's does.
   readonly centered?: boolean;
   readonly leading: ReactNode;
@@ -706,9 +744,11 @@ export function FloatingBar({
       {windowBar === undefined ? (
         <View
           pointerEvents="box-none"
+          {...controlsHidden(hidden)}
           style={[
             styles.bottomBar,
-            { bottom: bottomInset, display: hidden ? 'none' : 'flex' },
+            { bottom: bottomInset, display: hidden === true ? 'none' : 'flex' },
+            hidden === 'controls' && styles.unseen,
           ]}>
           {leading}
           {children}
@@ -717,7 +757,7 @@ export function FloatingBar({
       ) : null}
       <BarNotices
         bottom={noticeBottom + barHeight + spacing.m}
-        hidden={hidden}>
+        hidden={hidden === true}>
         {listNotice}
         {windowBar === undefined ? notice : null}
       </BarNotices>

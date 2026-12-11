@@ -274,8 +274,22 @@ Choosing one shows its view searched for its query, titled with its name and cou
 results, with the search field hidden and no other sidebar row selected; Search reveals the
 field again with the query, and choosing another view ends the search. Its context menu
 offers **Rename…**, which asks with the name filled in, and **Delete Search**. A save, rename
-or deletion that storage refuses says so in a sheet. iPhone and iPad, Edit Search… and
-copying a Saved Search's link are later
+or deletion that storage refuses says so in a sheet.
+
+On iPhone and iPad ([#3907](https://github.com/unwired-dev/product/issues/3907)), Mailboxes
+lists the Profile's Saved Searches the same way, under a **Saved Searches** header after the
+Mailbox Connections, each with a magnifying glass; the section is absent while the Profile has
+none and during Edit. Choosing one shows its view searched for its query and selects its row
+alone. On iPhone the results are headed with its name and "Saved search · N results", and the
+search field shows its name with the keyboard down; editing the field starts from the query, and
+focusing it alone keeps the Saved Search. Beside iPad's shown sidebar the results show without a
+heading or the floating bar, as the approved frames draw them; Search Mail or Command-F shows the
+field with the query and the heading, which also show while the sidebar is hidden. An open
+search, a Saved Search's included, keeps Search Mail while its mail is still being checked. Other
+text in the field, closing search or choosing a view makes it an ordinary search again. Its context menu offers **Rename…**, which asks in the system text
+prompt with the name filled in, and **Delete Search**; a blank name or a refused write changes
+nothing and says so in an alert. Save Search… on iPhone and iPad, Edit Search… and copying a
+Saved Search's link are later
 [#847](https://github.com/unwired-dev/product/issues/847) slices.
 
 ## Filtering the Inbox

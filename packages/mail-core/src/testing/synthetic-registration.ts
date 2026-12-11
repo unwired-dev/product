@@ -205,6 +205,18 @@ export const answer = (
   );
 };
 
+// The approved frames' Saved Searches; Contracts 2026 finds the synthetic Inbox's Garden plans (#3907).
+export const syntheticSavedSearches = [
+  {
+    id: 'synthetic-contracts',
+    name: 'Contracts 2026',
+    query: 'garden',
+    view: {},
+  },
+  { id: 'synthetic-flights', name: 'Flights', query: 'train', view: {} },
+  { id: 'synthetic-mum', name: 'From Mum', query: 'shipped', view: {} },
+];
+
 // Replaces the production module in registration Mock Mail Session bundles: every request the
 // native relay forwards is answered, or refused.
 export const answerSyntheticRegistration = (

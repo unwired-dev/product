@@ -1,3 +1,5 @@
+import type { SavedSearch } from './saved-searches.ts';
+
 // The native relay of a registration Mock Mail Session: the real vault asks it for each synthetic
 // provider and backend answer. Values cross as JSON; credentials and keys stay native.
 export interface SyntheticRegistrationRelay {
@@ -14,4 +16,10 @@ export interface SyntheticRegistrationRelay {
 // Only registration Mock Mail Session bundles substitute the synthetic layers that answer it.
 export const answerSyntheticRegistration:
   | ((relay: SyntheticRegistrationRelay) => void)
+  | undefined = undefined;
+
+// The Saved Searches a registration Mock Mail Session's Profile starts with, as another device
+// would have saved them, so captures reach the Saved Searches section; other builds have none.
+export const syntheticSavedSearches:
+  | ReadonlyArray<Omit<SavedSearch, 'profile'>>
   | undefined = undefined;

@@ -45,6 +45,7 @@ import {
 import { Split } from 'react-native-screens/experimental';
 
 import type { Selection } from '../src/inbox.tsx';
+import type { SavedSearch } from '../src/saved-searches.tsx';
 import type { MailboxView } from '../src/sidebar.tsx';
 
 import { restoreAppearance } from '../src/appearance-settings.tsx';
@@ -87,6 +88,7 @@ import { createWindowProfileChoices } from '../src/profile-choices.ts';
 import { ReaderPaneWidthContext } from '../src/reader-chrome.tsx';
 import { AccountContext, RegistrationGate } from '../src/registration-gate.tsx';
 import { native, registration, start } from '../src/registration.ts';
+import { useOpenedSavedSearch } from '../src/saved-searches.tsx';
 import { useKeptPlace, useScenePlace } from '../src/scene-place.ts';
 import { SelectionPaneHost } from '../src/selection-pane.tsx';
 import {
@@ -342,14 +344,19 @@ function floatingComposer({
   ];
 }
 
-// Mailboxes, whose choice of a Mailbox or the Outbox then shows its list by `onOpen`.
+// Mailboxes, whose choice of a Mailbox, the Outbox or a Saved Search then shows its list by
+// `onOpen`.
 function OpeningMailboxes({
   onOpen,
   onView,
   onOutbox,
+  onSavedSearch,
   ...props
 }: ComponentProps<typeof Mailboxes> & {
   readonly onOutbox: () => void;
+  readonly onSavedSearch: NonNullable<
+    ComponentProps<typeof Mailboxes>['onSavedSearch']
+  >;
   readonly onOpen: () => void;
 }) {
   return (
@@ -361,6 +368,10 @@ function OpeningMailboxes({
       }}
       onOutbox={() => {
         onOutbox();
+        onOpen();
+      }}
+      onSavedSearch={(search) => {
+        onSavedSearch(search);
         onOpen();
       }}
     />
@@ -567,6 +578,7 @@ function MailShell({
   // Set each time View in Outbox or Mailboxes shows the Outbox, which ends a search that would list
   // mail instead.
   const [outboxShown, setOutboxShown] = useState<object>();
+  const saved = useOpenedSavedSearch();
 
   // A collapsed split view keeps showing a column until told otherwise, so leaving the reader
   // returns to the message list.
@@ -612,17 +624,34 @@ function MailShell({
     });
   }
 
+  function handleSavedSearchEnded() {
+    saved.end();
+  }
+
+  // Choosing a view in Mailboxes ends a Saved Search.
+  function handleView(next: MailboxView) {
+    saved.end();
+    setView(next);
+  }
+
   // Mailboxes in its column or, at the accessibility text sizes, in the list's (#2193).
   const mailboxes = {
     view,
     onProfile: (profile: string) => {
       void switchProfile(profile);
     },
-    onView: setView,
-    onSelect: setView,
+    onView: handleView,
+    onSelect: handleView,
     onOutbox: () => {
+      saved.end();
       setView({ outbox: true });
       setOutboxShown({});
+    },
+    savedSearches: saved.searches,
+    savedSearch: saved.shown,
+    onSavedSearch: (search: SavedSearch) => {
+      setView(search.view);
+      saved.open(search);
     },
     onCompose: compose,
     bar,
@@ -631,6 +660,7 @@ function MailShell({
   const recovery = useRecoveryOffer(draft, compose);
 
   function showOutbox() {
+    saved.end();
     setView({ outbox: true });
     setOutboxShown({});
     sidebarToggle.hideInList();
@@ -837,7 +867,7 @@ function MailShell({
                                   }
                                 : undefined
                             }
-                            onView={setView}
+                            onView={handleView}
                             selected={
                               id === undefined || mailbox === undefined
                                 ? undefined
@@ -849,6 +879,9 @@ function MailShell({
                             }
                             view={view}
                             outboxShown={outboxShown}
+                            openedSearch={saved.opened}
+                            savedSearch={saved.shown}
+                            onSavedSearchEnded={handleSavedSearchEnded}
                             covered={coversList(expanded, draft)}
                           />
                         </ListColumn>
