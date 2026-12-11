@@ -599,10 +599,8 @@ function EvaluationEditor({
   };
   // The field that takes keyboard focus when the Draft opens: To until it has a recipient, then
   // the page body, so a reply is typed at once, as in the current composer (#3734, #3878).
-  // oxlint-disable-next-line react/hook-use-state -- Focus follows the Draft as it opened, once.
-  const [addressing] = useState(
-    () => opening.to.length + opening.cc.length + opening.bcc.length === 0,
-  );
+  const addressing =
+    opening.to.length + opening.cc.length + opening.bcc.length === 0;
   useEffect(() => {
     if (!ready) {
       return;

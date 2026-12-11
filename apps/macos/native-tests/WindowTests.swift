@@ -1062,13 +1062,13 @@ final class WindowTests: XCTestCase {
     }
     // Typed with no click, so the keys reach the body only if it took keyboard focus.
     let typesIntoBody = { (typed: String) in
+      self.waitForFocus(body)
       app.typeText(typed)
       self.waitUntil { (body.value as? String)?.contains(typed) == true }
     }
-    let dontSave = window.sheets.firstMatch.buttons["Don’t Save"]
-    func closeUnsaved() {
+    // An unchanged Draft closes without asking.
+    func closeUnchanged() {
       window.buttons["Close"].click()
-      if dontSave.waitForExistence(timeout: 5) { dontSave.click() }
       XCTAssertTrue(body.waitForNonExistence(timeout: 10))
     }
     // New Message has no recipient, so To takes focus.
@@ -1076,7 +1076,7 @@ final class WindowTests: XCTestCase {
     opened()
     waitForFocus(to)
     attach("Draft editor page New Message with To focused")
-    closeUnsaved()
+    closeUnchanged()
     // A reply has its recipient, so its page body takes focus.
     app.typeKey("j", modifierFlags: [])
     let reply = window.buttons["Reply"]
@@ -1093,7 +1093,7 @@ final class WindowTests: XCTestCase {
     app.typeKey("f", modifierFlags: [])
     opened()
     waitForFocus(to)
-    closeUnsaved()
+    closeUnchanged()
     // A saved reply with its recipient takes focus in its page body when it reopens.
     waitUntil { reply.isEnabled }
     app.typeKey("r", modifierFlags: [])
