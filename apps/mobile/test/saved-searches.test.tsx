@@ -307,9 +307,12 @@ describe('iPhone Saved Searches', () => {
       await Promise.resolve();
     });
     expect(screen.queryByRole('button', { name: 'Leases' })).toBeNull();
-    expect(
-      screen.getByRole('button', { name: 'Alex’s contracts' }),
-    ).toBeVisible();
+    // Without any, the section is absent.
+    await choose('Alex’s contracts', 'Delete Search');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole('header', { name: 'Saved Searches' })).toBeNull();
     expect(alert.mock.calls).toStrictEqual([
       ['Search Not Renamed', 'Enter a name for the search.'],
       [

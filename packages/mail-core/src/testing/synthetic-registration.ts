@@ -200,7 +200,7 @@ export const answer = (
   );
 };
 
-// The approved frames' Saved Searches, each finding one of the synthetic Inbox's messages (#3907).
+// The approved frames' Saved Searches; Contracts 2026 finds the synthetic Inbox's Garden plans (#3907).
 export const syntheticSavedSearches = [
   {
     id: 'synthetic-contracts',
