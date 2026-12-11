@@ -10,8 +10,9 @@ import type { ReactElement } from 'react';
 import { profileMailboxes } from '@private-email/mail-core/mailboxes';
 import { profileName } from '@private-email/mail-core/profile-windows';
 import {
-  defaultProfile,
+  orderedProfiles,
   profilesOf,
+  refusedOrders,
 } from '@private-email/mail-core/registration';
 import { spacing } from '@private-email/mail-core/theme';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -137,13 +138,7 @@ export function useConnectionOrder(store: Registration) {
   ) => {
     setFailed(undefined);
     setSaving(true);
-    const refused: string[] = [];
-    for (const profile of profiles) {
-      await change(profile);
-      if (store.getSnapshot().orderFailure === profile) {
-        refused.push(profile);
-      }
-    }
+    const refused = await refusedOrders(store, profiles, change);
     setDropped(undefined);
     setSaving(false);
     if (refused.length > 0) {
@@ -346,9 +341,7 @@ export function ConnectionColors({
     return null;
   }
   const profiles = profilesOf(snapshot);
-  const owners = [defaultProfile, ...profiles.map(({ id }) => id)].filter(
-    (profile) => profileMailboxes(mailboxes, profile).length > 0,
-  );
+  const owners = orderedProfiles(profiles, mailboxes);
   const fixed = busy || order.saving;
   const groups = owners.map((profile, index) => {
     const stored = profileMailboxes(mailboxes, profile);

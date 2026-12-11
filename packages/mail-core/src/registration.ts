@@ -48,6 +48,32 @@ export const microsoftMailAvailable = Schema.is(
   Schema.Struct({ microsoftMail: Schema.Literal(true) }),
 );
 
+// The Mail Profiles that own one of `mailboxes`, the default Profile first: the groups whose order
+// Settings › Accounts arranges.
+export const orderedProfiles = (
+  profiles: ReadonlyArray<Readonly<{ id: string }>>,
+  mailboxes: ReadonlyArray<Readonly<{ profile: string }>>,
+) =>
+  [defaultProfile, ...profiles.map(({ id }) => id)].filter((profile) =>
+    mailboxes.some((mailbox) => mailbox.profile === profile),
+  );
+
+// Makes `change` for each of `profiles` in turn and returns those whose order the store refused.
+export const refusedOrders = async (
+  store: Readonly<{ getSnapshot: () => Readonly<{ orderFailure?: string }> }>,
+  profiles: readonly string[],
+  change: (profile: string) => Promise<unknown>,
+) => {
+  const refused: string[] = [];
+  for (const profile of profiles) {
+    await change(profile);
+    if (store.getSnapshot().orderFailure === profile) {
+      refused.push(profile);
+    }
+  }
+  return refused;
+};
+
 export {
   MailProviderSchema,
   PrivateSyncStateSchema,
