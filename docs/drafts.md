@@ -83,6 +83,8 @@ transport and known native exit gaps.
   Profile. When that overlay already holds another Draft, Save Draft first asks;
   **Save Other Draft and Return** saves that Draft to Drafts and brings this one
   in, and Cancel leaves both where they are. **Cancel** keeps the window open.
+  The [Draft editor page](draft-editor-evaluation.md) composer does the same
+  ([#3899](https://github.com/unwired-dev/product/issues/3899)).
   Quitting, and closing a New Message window a notification opened, ask as an
   Inbox window's composer does. Several New Message windows can be open, and AppKit
   does not restore them. A New Message window closes if its Product Account is

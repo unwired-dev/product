@@ -1031,6 +1031,63 @@ final class WindowTests: XCTestCase {
     attach(window.screenshot(), "Page reminder removed")
   }
 
+  // #3899: in the Draft editor page, Expand moves the Draft into a New Message window, whose
+  // Command-W asks Save this Draft?; Save Draft returns the Draft, page body included, to the
+  // Inbox window's overlay.
+  func testDraftEditorNewMessageReturn() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    XCTAssertTrue(window.waitForExistence(timeout: 30))
+    draftEditorSignIn(window)
+    func attach(_ element: XCUIElement, _ name: String) {
+      let attachment = XCTAttachment(screenshot: element.screenshot())
+      attachment.name = "#3899 \(name)"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    window.buttons["New Message"].click()
+    let body = window.webViews.textViews["Message body"]
+    XCTAssertTrue(body.waitForExistence(timeout: 15))
+    XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
+    let subject = window.textFields["Subject"]
+    subject.click()
+    subject.typeText("Back to the Inbox")
+    body.click()
+    body.typeText("Returned from its own window")
+    waitUntil { body.value as? String == "Returned from its own window" }
+    window.buttons["Expand"].click()
+    let composer = app.windows["composer-window-1"]
+    XCTAssertTrue(composer.waitForExistence(timeout: 15))
+    let windowBody = composer.webViews.textViews["Message body"]
+    XCTAssertTrue(windowBody.waitForExistence(timeout: 15))
+    waitUntil { windowBody.value as? String == "Returned from its own window" }
+    XCTAssertTrue(body.waitForNonExistence(timeout: 10))
+    // Cancel keeps the window open with its Draft.
+    let question = composer.sheets.firstMatch
+    composer.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(question.buttons["Save Draft"].waitForExistence(timeout: 10))
+    XCTAssertTrue(question.buttons["Discard Draft"].exists)
+    attach(composer, "Close the New Message window")
+    question.buttons["Cancel"].click()
+    XCTAssertTrue(question.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(windowBody.exists)
+    composer.typeKey("w", modifierFlags: .command)
+    XCTAssertTrue(question.buttons["Save Draft"].waitForExistence(timeout: 10))
+    question.buttons["Save Draft"].click()
+    XCTAssertTrue(composer.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(body.waitForExistence(timeout: 15))
+    waitUntil { body.value as? String == "Returned from its own window" }
+    XCTAssertEqual(window.textFields["Subject"].value as? String, "Back to the Inbox")
+    attach(window, "Back in its Inbox window")
+  }
+
   // #3010: the Draft editor page opens the same Slash Command Menu under the /'s line; typing
   // filters it, Down and Return set the block as one page edit, one Undo restores the typed query,
   // and Escape closes the menu, keeping the text.
