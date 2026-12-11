@@ -55,6 +55,7 @@ const listContentEdge = 286 + 1 + spacing.l;
 export const LeadingRoomContext = createContext<number | undefined>(undefined);
 
 const styles = StyleSheet.create({
+  unseen: { opacity: 0 },
   newMessage: {
     width: barHeight,
     height: barHeight,
@@ -415,6 +416,16 @@ export function SearchField({
 // Hides the bar, or with 'controls' only its controls, keeping its notices.
 export type BarHidden = boolean | 'controls';
 
+// Unseen controls stay mounted, so Search Mail's focus reaches the field as it shows them.
+const controlsHidden = (hidden: BarHidden) =>
+  hidden === 'controls'
+    ? ({
+        pointerEvents: 'none',
+        accessibilityElementsHidden: true,
+        importantForAccessibility: 'no-hide-descendants',
+      } as const)
+    : {};
+
 // A regular-width window's bottom edge, which shows the Inbox's floating bar across the window
 // rather than over the list column. Compact layouts provide none and keep the bar in the list.
 export function createWindowBar() {
@@ -596,9 +607,11 @@ export function WindowBarHost({
       <View
         pointerEvents="box-none"
         testID="window-bar"
+        {...controlsHidden(bar.hidden)}
         style={[
           styles.windowBar,
-          { bottom, display: bar.hidden ? 'none' : 'flex' },
+          { bottom, display: bar.hidden === true ? 'none' : 'flex' },
+          bar.hidden === 'controls' && styles.unseen,
         ]}>
         {bar.content}
       </View>
@@ -713,9 +726,11 @@ export function FloatingBar({
       {windowBar === undefined ? (
         <View
           pointerEvents="box-none"
+          {...controlsHidden(hidden)}
           style={[
             styles.bottomBar,
-            { bottom: bottomInset, display: hidden ? 'none' : 'flex' },
+            { bottom: bottomInset, display: hidden === true ? 'none' : 'flex' },
+            hidden === 'controls' && styles.unseen,
           ]}>
           {leading}
           {children}

@@ -11,7 +11,6 @@ import type {
   ContextType,
   ReactElement,
   ReactNode,
-  RefObject,
 } from 'react';
 import type {
   NativeScrollEvent,
@@ -1059,17 +1058,15 @@ function useRestoredSelection(
 
 // The opened Saved Search as it is now, once its search has started. Beside iPad's shown sidebar,
 // which keeps its row selected, it lists its results without a heading or the search field, as the
-// approved frames draw it, until Search Mail shows the field with its query.
+// approved frames draw it, until Search Mail shows and focuses the field with its query.
 function useOpenedSavedSearch({
   openedSearch,
   savedSearch,
   focusRequest,
-  field,
 }: Readonly<{
   openedSearch: object | undefined;
   savedSearch: SavedSearch | undefined;
   focusRequest: number;
-  field: RefObject<TextInputInstance | null>;
 }>) {
   const sidebar = use(SidebarToggleContext);
   const shown = openedSearch === undefined ? undefined : savedSearch;
@@ -1080,18 +1077,6 @@ function useOpenedSavedSearch({
   }
   const revealed =
     asked.openedSearch === openedSearch && focusRequest !== asked.focusRequest;
-  // The window bar shows the field on its next render, after which it takes focus.
-  useEffect(() => {
-    if (!revealed) {
-      return;
-    }
-    const frame = requestAnimationFrame(() => {
-      field.current?.focus();
-    });
-    return () => {
-      cancelAnimationFrame(frame);
-    };
-  }, [revealed, field]);
   return {
     shown,
     quiet: ipad && sidebar?.shown === true && shown !== undefined && !revealed,
@@ -1405,7 +1390,6 @@ export function Inbox({
     openedSearch,
     savedSearch,
     focusRequest: searchState.focusRequest,
-    field: search,
   });
   const matched = useRef<object>(undefined);
   const endSavedSearch = useEffectEvent(() => {
