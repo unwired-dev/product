@@ -6,6 +6,7 @@ import type { SemanticDocument } from '@private-email/mail-core/semantic-documen
 import type { KeyboardEvent } from 'react-native';
 
 import { commandScript } from '@private-email/draft-editor/messages';
+import { rewriteInput } from '@private-email/mail-core/assistance';
 import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
 import { createMailTemplates } from '@private-email/mail-core/mail-templates';
 import { defaultProfile } from '@private-email/mail-core/registration';
@@ -443,6 +444,121 @@ describe('the Tiptap evaluation composer', () => {
     await page.report({ frozen: true });
     expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual([
       { kind: 'paragraph', spans: [{ text: 'Keep this unsaved body' }] },
+    ]);
+  });
+
+  it('says when a page edit drops a rewrite and rewrites the current text again', async () => {
+    expect.hasAssertions();
+    const mock = createMockMailSession('open-read-relaunch');
+    const drafts = createDrafts(
+      createSyntheticDrafts(() => 'synthetic-product-account').native,
+      registration,
+    );
+    // The model's input for each Writing tools request.
+    const asked = jest.fn((_request: string, _input: string) =>
+      mock.assistance.rewrite(),
+    );
+    await render(
+      <AssistanceContext value={{ ...mock.assistance, rewrite: asked }}>
+        <TranslationContext value={mock.translation}>
+          <App drafts={drafts} />
+        </TranslationContext>
+      </AssistanceContext>,
+    );
+    await press('New Message');
+    const { report, typed } = simulatedPage();
+    await report({});
+    await typed('lets meet friday');
+    const dropped =
+      'Your Draft changed while this rewrite was being made, so it wasn’t used. Your text is as you left it.';
+    // A report that leaves the body as it was, as adding an attachment does, closes the review
+    // without the card.
+    await chooseWritingTool('Proofread the message body');
+    await screen.findByText(syntheticRewrite);
+    await typed('lets meet friday');
+    expect(screen.queryByText(syntheticRewrite)).toBeNull();
+    expect(screen.queryByText(dropped)).toBeNull();
+    // An edit in the page while the result waits to be used drops it, and the review says so.
+    await chooseWritingTool('Proofread the message body');
+    await screen.findByText(syntheticRewrite);
+    await typed('lets meet saturday');
+    expect(screen.queryByText(syntheticRewrite)).toBeNull();
+    expect(screen.getByText(dropped)).toBeOnTheScreen();
+    // Further edits keep the card; Rewrite Again runs the same tool on the page's current text
+    // and selection.
+    await typed('lets meet sunday');
+    await report({ selection: { start: 10, end: 16 } });
+    await press('Rewrite your current text again');
+    expect(screen.queryByText(dropped)).toBeNull();
+    expect(asked).toHaveBeenLastCalledWith(
+      expect.any(String),
+      rewriteInput('sunday', 'proofread')?.text,
+    );
+    await screen.findByText(syntheticRewrite);
+    await typed('lets meet monday');
+    expect(screen.getByText(dropped)).toBeOnTheScreen();
+    // With no text left to rewrite, Rewrite Again is unavailable, as in the menu.
+    await typed(' ');
+    expect(
+      screen.getByLabelText('Rewrite your current text again'),
+    ).toBeDisabled();
+    await typed('lets meet monday');
+    await press('Close this notice');
+    expect(screen.queryByText(dropped)).toBeNull();
+    // A rewrite already closed, and a translation, close without the card.
+    await chooseWritingTool('Rewrite the message body');
+    await screen.findByText(syntheticRewrite);
+    await press('Keep your text and close this suggestion');
+    await typed('lets meet tuesday');
+    await report({ selection: { start: 0, end: 4 } });
+    await chooseWritingTool('Translate the selected text');
+    await translateInto('German');
+    await screen.findByText(syntheticTranslation);
+    await typed('lets meet wednesday');
+    expect(screen.queryByText(syntheticTranslation)).toBeNull();
+    expect(screen.queryByText(dropped)).toBeNull();
+  });
+
+  it('cancels a rewrite still being made when the page edits the body and says so', async () => {
+    expect.hasAssertions();
+    const mock = createMockMailSession('open-read-relaunch');
+    const drafts = createDrafts(
+      createSyntheticDrafts(() => 'synthetic-product-account').native,
+      registration,
+    );
+    // The model holds its answer until the test gives it.
+    const answer = Promise.withResolvers<unknown>();
+    const asked = jest.fn((_request: string, _input: string) => answer.promise);
+    const cancel = jest.fn((_request: string) => Promise.resolve(null));
+    await render(
+      <AssistanceContext value={{ ...mock.assistance, rewrite: asked, cancel }}>
+        <TranslationContext value={mock.translation}>
+          <App drafts={drafts} />
+        </TranslationContext>
+      </AssistanceContext>,
+    );
+    await press('New Message');
+    const { report, typed } = simulatedPage();
+    await report({});
+    await typed('lets meet friday');
+    await chooseWritingTool('Rewrite the message body');
+    await typed('lets meet saturday');
+    expect(
+      screen.getByText(
+        'Your Draft changed while this rewrite was being made, so it wasn’t used. Your text is as you left it.',
+      ),
+    ).toBeOnTheScreen();
+    expect(cancel).toHaveBeenCalledWith(asked.mock.lastCall?.[0]);
+    // Its late answer is never offered, and the edited body is kept.
+    await act(async () => {
+      answer.resolve(syntheticRewrite);
+      await answer.promise;
+    });
+    expect(screen.queryByText(syntheticRewrite)).toBeNull();
+    await chooseClose('Save Draft', false);
+    await report({ frozen: true });
+    expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual([
+      { kind: 'paragraph', spans: [{ text: 'lets meet saturday' }] },
     ]);
   });
 
