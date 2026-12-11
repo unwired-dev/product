@@ -214,8 +214,9 @@ results for changed details on Mac, and on iPhone and iPad.
   accessibility announcement of that message; native VoiceOver qualification is still pending.
   **Rewrite Again** runs the same tool on the current text and selection, as the Writing tools menu does,
   and is unavailable when no text is left to rewrite; **Close** dismisses the card. On iPhone the two
-  buttons share the card's width. The Mac Draft editor page composer shows the same card for an edit in its
-  page ([#3898](https://github.com/unwired-dev/product/issues/3898)).
+  buttons share the card's width. The Draft editor page composer shows the same card for an edit in its
+  page, on iPhone and iPad ([#3893](https://github.com/unwired-dev/product/issues/3893)) and on the Mac
+  ([#3898](https://github.com/unwired-dev/product/issues/3898)).
   A failed, refused, cancelled or clarification request has no result to drop,
   so an edit closes it without the card, as do Send and applying or keeping a result.
 - When the model cannot edit the text without guessing a material fact or intent, **Rewrite**, **Expand

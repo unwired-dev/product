@@ -1,6 +1,8 @@
+import type { SettingsDestination } from '@private-email/mail-core/settings-destinations';
 import type { ReactElement, ReactNode, Ref, RefObject } from 'react';
 import type { PressableProps, ScrollViewProps } from 'react-native';
 
+import { settingsSections } from '@private-email/mail-core/settings-destinations';
 import { radius, spacing } from '@private-email/mail-core/theme';
 import {
   createContext,
@@ -25,56 +27,9 @@ import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
 import { textStyles, usePalette } from './theme.ts';
 
-// The Settings destinations this client supports; the others follow their owning issues.
-export type SettingsDestination =
-  | 'account'
-  | 'mailboxes'
-  | 'profiles'
-  | 'connections'
-  | 'reading'
-  | 'signatures'
-  | 'templates'
-  | 'notifications'
-  | 'blockedSenders'
-  | 'appearance'
-  | 'language'
-  | 'privacy'
-  | 'errorReporting';
+export type { SettingsDestination } from '@private-email/mail-core/settings-destinations';
 
-// The sidebar's groups below the account item, in the design's order.
-const sections = [
-  {
-    title: 'accounts',
-    items: [
-      { id: 'mailboxes', icon: 'at' },
-      { id: 'profiles', icon: 'person.crop.rectangle.stack' },
-      { id: 'connections', icon: 'tray.2' },
-    ],
-  },
-  { title: 'mail', items: [{ id: 'reading', icon: 'text.book.closed' }] },
-  {
-    title: 'composing',
-    items: [
-      { id: 'signatures', icon: 'signature' },
-      { id: 'templates', icon: 'doc.on.doc' },
-    ],
-  },
-  {
-    title: 'automation',
-    items: [
-      { id: 'notifications', icon: 'bell' },
-      { id: 'blockedSenders', icon: 'hand.raised.slash' },
-    ],
-  },
-  {
-    title: 'application',
-    items: [
-      { id: 'appearance', icon: 'paintbrush' },
-      { id: 'language', icon: 'translate' },
-      { id: 'privacy', icon: 'hand.raised' },
-    ],
-  },
-] as const;
+// The Settings destinations this client supports; the others follow their owning issues.
 
 // A push button in a Settings row; `title` is its visible text when the label names its target.
 export type SettingsButton = (
@@ -591,7 +546,7 @@ export function SettingsWindow({
                   </Text>
                 </View>
               </Pressable>
-              {sections.map((section) => (
+              {settingsSections.map((section) => (
                 <Fragment key={section.title}>
                   <Label
                     accessibilityRole="header"
