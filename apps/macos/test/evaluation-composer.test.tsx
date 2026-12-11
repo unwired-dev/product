@@ -546,10 +546,10 @@ describe('the Tiptap evaluation composer', () => {
     const native: NativeAssistance = {
       availability: () => Promise.resolve('available'),
       summarize: () => Promise.reject(new Error('unused')),
+      // Never settles: the request keeps running.
       rewrite: (request) => {
         asked.push(request);
-        // oxlint-disable-next-line promise/avoid-new -- Never settles: the request keeps running.
-        return new Promise(() => undefined);
+        return Promise.withResolvers<unknown>().promise;
       },
       suggestReply: () => Promise.reject(new Error('unused')),
       cancel: (request) => {
@@ -745,7 +745,7 @@ describe('the Tiptap evaluation composer', () => {
       document: [{ kind: 'quote', spans: [{ text: replaced }] }],
       selection: { start: 5, end: replaced.length },
     });
-    const beforeGenerate = lastCommand();
+    const beforeGenerate = injectedScripts.length;
     await press('Writing tools');
     await chooseMenuItem('Generate a Draft…');
     await fireEvent.changeText(
@@ -754,7 +754,11 @@ describe('the Tiptap evaluation composer', () => {
     );
     await press('Generate a draft from this description');
     await screen.findByText(syntheticRewrite);
-    expect(lastCommand()).toBe(beforeGenerate);
+    // Only the Escape handover while it ran reaches the page before Insert.
+    expect(injectedScripts.slice(beforeGenerate)).toStrictEqual([
+      sent({ type: 'menu', open: 'escape' }),
+      sent({ type: 'menu', open: false }),
+    ]);
     await press('Insert this draft at the cursor');
     const inserted = `${replaced}${syntheticRewrite}`;
     expect(lastCommand()).toBe(

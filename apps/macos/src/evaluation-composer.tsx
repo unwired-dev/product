@@ -1497,8 +1497,8 @@ function EvaluationEditor({
               translation={translation}
               onApply={applyCaptured}
               onClose={forget}
-              onState={(request) => {
-                setAssisting(request === 'generating');
+              onState={(state) => {
+                setAssisting(state === 'generating');
               }}
             />
           </View>
