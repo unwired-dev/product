@@ -1806,20 +1806,23 @@ export function createImapInbox(
   // drops those its history no longer names. A missing segment lists nothing; a failed read keeps
   // the rows read before, so the listed results stay searchable.
   const searchReads = Semaphore.makeUnsafe(1);
+  // The segments the folder's committed history names now: a commit may rename one during a read.
+  const segmentNames = (name: string) =>
+    (
+      document?.history?.find(({ folder }) => folder === name)?.segments ?? []
+    ).map((segment) => segment.name);
   const readSearched = (name: string) =>
     searchReads.withPermit(
       Effect.gen(function* () {
         const scope = opened;
         const known = searchedSegments.get(name);
-        const names = (
-          document?.history?.find(({ folder }) => folder === name)?.segments ??
-          []
-        ).map((segment) => segment.name);
         if (scope === undefined || known === undefined) {
           return;
         }
         const read = new Map<string, readonly ImapMessage[]>();
-        for (const segment of names.filter((each) => !known.has(each))) {
+        for (const segment of segmentNames(name).filter(
+          (each) => !known.has(each),
+        )) {
           const rows = yield* storedSegment(scope, segment).pipe(
             Effect.map(Option.getOrElse((): readonly ImapMessage[] => [])),
             Effect.catchIf(
@@ -1836,7 +1839,7 @@ export function createImapInbox(
         const kept =
           current === undefined || !owns(scope)
             ? undefined
-            : keptSegments(names, current, read);
+            : keptSegments(segmentNames(name), current, read);
         if (kept !== undefined) {
           searchedSegments.set(name, kept);
           render();

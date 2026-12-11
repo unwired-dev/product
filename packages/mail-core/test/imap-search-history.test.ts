@@ -164,6 +164,44 @@ describe('saved search of IMAP downloaded history', () => {
     end();
   });
 
+  it('keeps a row settled while the search reads another segment in the history it lists', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 800);
+    const inbox = await opened(imap);
+    const read = imap.native.openMailboxSegment;
+    const started = Promise.withResolvers<undefined>();
+    const resume = Promise.withResolvers<undefined>();
+    // The older segment fails once, and its retry waits while Mark as Read settles.
+    vi.spyOn(imap.native, 'openMailboxSegment')
+      .mockImplementationOnce(read)
+      .mockRejectedValueOnce(new Error('Synthetic damaged segment'))
+      .mockImplementationOnce(async (scope, name) => {
+        started.resolve(undefined);
+        await resume.promise;
+        return read(scope, name);
+      });
+    const end = await searched(inbox, 'INBOX');
+    const retried = inbox.showOlder('INBOX', Infinity);
+    await started.promise;
+    await inbox.organize(inboxRow(inbox, 'INBOX 400'), { kind: 'read' });
+    await vi.waitFor(() => {
+      expect(ready(inbox.getSnapshot()).pending).toBe(0);
+    });
+
+    const lengths: number[] = [];
+    const unsubscribe = inbox.subscribe(() => {
+      lengths.push(ready(inbox.getSnapshot()).messages.length);
+    });
+    resume.resolve(undefined);
+    await retried;
+    unsubscribe();
+    // Never published without the segment the change rewrote.
+    expect(new Set(lengths)).toStrictEqual(new Set([800]));
+    expect(inboxRow(inbox, 'INBOX 400').unread).toBe(false);
+    end();
+  });
+
   it('leaves the cached rows and every other segment searchable when one segment cannot be read', async () => {
     expect.hasAssertions();
     const imap = createImap();

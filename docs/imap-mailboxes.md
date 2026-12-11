@@ -419,9 +419,8 @@ failure pauses both kinds of work until the next Inbox synchronization.
 While a saved search of a cached folder is under way, the folder lists its downloaded history
 too, so search covers every message of it this device holds, also offline
 ([#3977](https://github.com/unwired-dev/product/issues/3977)). The history is read from this
-device's encrypted segments only, the segments a commit adds or renames as they change, and is
-kept in memory only while the search lasts; nothing is asked of the server and nothing new is
-stored. Each folder lists only its own history at its cached UIDVALIDITY, without the rows a
+device's encrypted segments only, the segments a commit adds or renames as they change;
+nothing is asked of the server and nothing new is stored. Each folder lists only its own history at its cached UIDVALIDITY, without the rows a
 read or move marked gone. Only the search results show these rows: other windows' lists and the
 unread counts leave them out, as for [Gmail](gmail-inbox.md#searching-saved-mail). A
 history row shows read state and the star as downloaded, or as changed here since: a change
