@@ -161,12 +161,10 @@ export function createHistoryReveals<E>({
     const frontier = frontierOf(entry, history, oldest);
     const within = (message: GmailMessage) =>
       frontier === undefined || message.receivedAt >= frontier;
-    // Gmail's search shows every stored message the view holds, even one dated among the cached
-    // rows that its next synchronization has yet to list; a scroll only extends the list below
-    // them. A Microsoft folder's cache is read before its history, so among its rows it is current.
-    const graph = snapshot()?.document?.graphHistory !== undefined;
+    // Search shows every stored message the view holds, even one dated among the cached rows that
+    // its next synchronization has yet to list; a scroll only extends the list below them.
     const below = (message: GmailMessage) =>
-      (entry.target === Infinity && !graph) ||
+      entry.target === Infinity ||
       oldest === undefined ||
       message.receivedAt <= oldest;
     // Mail arriving while a pass lists can move a message onto the next page as well.

@@ -1215,9 +1215,14 @@ describe('microsoft historical metadata backfill', () => {
   });
 });
 
-// Graph refuses the Inbox history's next round once `refuse` names the saved document. The Inbox
-// and its history share Graph's delta link, and the Inbox's own round reads it first.
-const refusingHistoryRound = (graph: Graph) => {
+// `graph` answering the Inbox history's next rounds with `answer`, by default a refusal, once `from`
+// names the saved document. The Inbox and its history share Graph's delta link, and the Inbox's own
+// round reads it first.
+const laterHistoryRounds = (
+  graph: Graph,
+  answer: Graph['native']['graphRequest'] = () =>
+    Promise.resolve({ status: 503, body: '{}' }),
+) => {
   let link: string | undefined = undefined;
   let served = 0;
   return {
@@ -1227,13 +1232,13 @@ const refusingHistoryRound = (graph: Graph) => {
         if (url === link) {
           served += 1;
           if (served > 1) {
-            return Promise.resolve({ status: 503, body: '{}' });
+            return answer(url, owner);
           }
         }
         return graph.native.graphRequest(url, owner);
       },
     } satisfies Graph['native'],
-    refuse: (document: string | null | undefined) => {
+    from: (document: string | null | undefined) => {
       link = savedLinks(document ?? '').graphHistory.folders.find(
         ({ folder }) => folder === 'INBOX',
       )?.link;
@@ -1325,12 +1330,12 @@ describe('microsoft downloaded history in lists and search', () => {
     expect.hasAssertions();
     const graph = createGraph();
     const ids = delivered(graph, 260, 'inbox').toReversed();
-    const history = refusingHistoryRound(graph);
+    const history = laterHistoryRounds(graph);
     const inbox = createInbox(history.native);
     await inbox.load();
     await backfilled(inbox);
     const scope = await graph.native.openMailbox();
-    history.refuse(scope.document);
+    history.from(scope.document);
     // Moved in Outlook: the Inbox's round sees it go, then its history's round is refused.
     const moved = defined(ids.at(1));
     graph.move(moved, 'archive');
@@ -1346,6 +1351,35 @@ describe('microsoft downloaded history in lists and search', () => {
     expect(shown(inbox, 'INBOX')).toStrictEqual(
       ids.filter((id) => id !== moved),
     );
+  });
+
+  it('searches mail its history saved after the folder cache had listed', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const ids = delivered(graph, 260, 'inbox').toReversed();
+    // Delivered between the Inbox's round and its history's, which saves it.
+    let arrival: string | undefined = undefined;
+    const history = laterHistoryRounds(graph, (url, owner) => {
+      arrival ??= graph.deliver({ subject: 'Between rounds' });
+      return graph.native.graphRequest(url, owner);
+    });
+    const inbox = createInbox(history.native);
+    await inbox.load();
+    await backfilled(inbox);
+    const scope = await graph.native.openMailbox();
+    history.from(scope.document);
+    await inbox.load();
+    await vi.waitFor(async () => {
+      const folders = await downloaded(graph);
+      expect(folders.get('INBOX')).toContain(arrival);
+    });
+    expect(shown(inbox, 'INBOX')).toStrictEqual(ids.slice(0, 200));
+
+    const end = inbox.searchHistory('INBOX');
+    await inbox.showOlder('INBOX', Infinity);
+    end();
+
+    expect(shown(inbox, 'INBOX')).toStrictEqual([arrival, ...ids]);
   });
 
   it('marks read and archives revealed mail, which stays settled after a reload', async () => {

@@ -576,10 +576,26 @@ export function createGraphReader(
         newestFirst,
       ).slice(0, cacheLimit);
     }
+    // The folder's history records the removals this round saw, so its search never lists one
+    // again before the history's own round reads it.
+    const left = changed.filter(([, message]) => message === undefined);
+    const history = document.graphHistory;
     const next = {
       ...document,
       messages,
       checkpoint: current,
+      ...(history === undefined || left.length === 0
+        ? {}
+        : {
+            graphHistory: {
+              ...history,
+              folders: history.folders.map((entry) =>
+                entry.folder === view
+                  ? { ...entry, history: recorded(entry.history, left) }
+                  : entry,
+              ),
+            },
+          }),
     } satisfies MailboxDocument;
     if (view === 'INBOX') {
       arrivals.set(next, deltaArrivals(document, changed));
@@ -816,8 +832,9 @@ export function createGraphReader(
     return advanceRound(scope, document, 'INBOX');
   };
 
-  // The next step of a folder view's own round, as for the Inbox, or none once a quiet round saved
-  // its link. A folder never listed is listed first.
+  // The next step of a folder view's own round, as for the Inbox, with the folder histories it
+  // recorded removals in, or none once a quiet round saved its link. A folder never listed is
+  // listed first.
   const advanceView = Effect.fnUntraced(function* (
     scope: MailboxScope,
     entry: Readonly<{
@@ -825,6 +842,7 @@ export function createGraphReader(
       messages: readonly GmailMessage[];
       checkpoint?: GraphCheckpoint;
     }>,
+    graphHistory: GraphHistory | undefined,
   ) {
     if (entry.checkpoint !== undefined && quiet.has(entry.checkpoint)) {
       return Option.none();
@@ -837,14 +855,14 @@ export function createGraphReader(
             version: 1,
             messages: entry.messages,
             checkpoint: entry.checkpoint,
+            ...(graphHistory === undefined ? {} : { graphHistory }),
           },
       entry.label,
     );
     return next.pipe(
-      Option.map(({ messages, checkpoint }) => ({
-        label: entry.label,
-        messages,
-        checkpoint,
+      Option.map(({ messages, checkpoint, graphHistory: history }) => ({
+        view: { label: entry.label, messages, checkpoint },
+        graphHistory: history,
       })),
     );
   });
@@ -1065,11 +1083,15 @@ export function createGraphReader(
 
   // The next step of a Microsoft folder's own round. A folder Graph cannot read now, such as a
   // removed one, keeps its saved messages until the next synchronization.
-  const readFolder = (scope: MailboxScope, entry: ViewEntry) => {
+  const readFolder = (
+    scope: MailboxScope,
+    entry: ViewEntry,
+    graphHistory: GraphHistory | undefined,
+  ) => {
     const failed = Effect.sync(() => {
       views.failed.add(entry.label);
     }).pipe(Effect.as(Option.none()));
-    return advanceView(scope, entry).pipe(
+    return advanceView(scope, entry, graphHistory).pipe(
       Effect.catchTags({
         GmailNotFound: () => failed,
         SyncFailure: (failure) =>
@@ -1096,7 +1118,7 @@ export function createGraphReader(
       ({ label }) => !views.failed.has(label),
     );
     for (const entry of readable) {
-      const next = yield* readFolder(scope, entry);
+      const next = yield* readFolder(scope, entry, document.graphHistory);
       // Folder work left after the round's page budget waits for the next synchronization, as the
       // Inbox's does; the progress already committed stays.
       if (Option.isSome(next) && step >= 200) {
@@ -1107,10 +1129,12 @@ export function createGraphReader(
         });
       }
       if (Option.isSome(next)) {
+        const { view: read, graphHistory } = next.value;
         return Option.some<MailboxDocument>({
           ...document,
+          ...(graphHistory === undefined ? {} : { graphHistory }),
           views: (document.views ?? []).map((view) =>
-            view === entry ? { ...view, ...next.value } : view,
+            view === entry ? { ...view, ...read } : view,
           ),
         });
       }
