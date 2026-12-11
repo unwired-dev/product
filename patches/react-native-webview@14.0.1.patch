@@ -369,7 +369,7 @@ index 3890426..eb25add 100644
  }
  
  - (void)cookiesDidChangeInCookieStore:(WKHTTPCookieStore *)cookieStore
-@@ -1677,6 +1858,9 @@ - (void)requestFocus
+@@ -1677,5 +1858,8 @@ - (void)requestFocus
  {
  #if !TARGET_OS_OSX
    [_webView becomeFirstResponder];
@@ -378,7 +378,6 @@ index 3890426..eb25add 100644
 +  [_webView.window makeFirstResponder:_webView];
  #endif // !TARGET_OS_OSX
  }
- 
 @@ -1844,6 +2028,13 @@ - (void)syncCookiesToWebView:(void (^)(void))completion {
  
  - (void)resetupScripts:(WKWebViewConfiguration *)wkWebViewConfig {

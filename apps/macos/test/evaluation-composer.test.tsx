@@ -188,28 +188,26 @@ describe('the Tiptap evaluation composer', () => {
     await simulatedPage().report({});
     expect(screen.getByLabelText('To')).toHaveProp('autoFocus', true);
     expect([focused(), focusRequests.count]).toStrictEqual([0, 0]);
-    const [draft] = draftsOf(drafts.getSnapshot());
-    ok(draft, 'Expected a Draft');
-    await act(async () => {
-      await drafts.update(
-        {
-          ...draft,
-          to: [{ name: 'Rowan Hale', address: 'rowan@example.invalid' }],
-        },
-        draft,
-      );
-    });
+    // A recipient added while the Draft is open leaves the focus where it opened.
+    await fireEvent.changeText(
+      screen.getByLabelText('To'),
+      'rowan@example.invalid, ',
+    );
+    expect(
+      screen.getByRole('button', { name: 'To: rowan@example.invalid' }),
+    ).toBeOnTheScreen();
+    expect([focused(), focusRequests.count]).toStrictEqual([0, 0]);
     await press('Close');
+    await answer('Save');
     // A Draft with a recipient focuses its body once the page is ready: the web view becomes the
     // window's first responder, then the page focuses its body (#3878).
     await press(/^Draft\./u);
     expect(screen.getByLabelText('To')).toHaveProp('autoFocus', false);
     expect([focused(), focusRequests.count]).toStrictEqual([0, 0]);
-    const { typed } = simulatedPage();
-    await typed('Thanks');
+    await simulatedPage().report({});
     expect([focused(), focusRequests.count]).toStrictEqual([1, 1]);
     // Later reports never move focus again.
-    await typed('Thanks, Rowan');
+    await simulatedPage().typed('Thanks, Rowan');
     expect([focused(), focusRequests.count]).toStrictEqual([1, 1]);
   });
 

@@ -1095,6 +1095,7 @@ final class WindowTests: XCTestCase {
     waitUntil { reply.isEnabled }
     app.typeKey("f", modifierFlags: [])
     opened()
+    XCTAssertTrue((window.textFields["Subject"].value as? String ?? "").hasPrefix("Fwd: "))
     waitForFocus(to)
     window.buttons["Close"].click()
     XCTAssertTrue(body.waitForNonExistence(timeout: 10))
