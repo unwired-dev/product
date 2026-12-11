@@ -208,6 +208,23 @@ export function useInboxSearch(
   };
 }
 
+// Whether the list is filtered, and whether the bar offers Filter: only while the list is ready
+// and no search is open, and never where Filter has no rows to narrow.
+const filterState = ({
+  on,
+  filterable,
+  ready,
+  searching,
+}: Readonly<{
+  on: boolean;
+  filterable: boolean;
+  ready: boolean;
+  searching: boolean;
+}>) => ({
+  filtered: on && filterable,
+  offered: filterable && ready && !searching,
+});
+
 // The floating bar. Unfiltered: Filter, the search field and New Message. Filtered: what the Inbox
 // is filtered by, then Search and New Message; a regular-width window keeps its field instead.
 // Searching: the field and Close. The field keeps its place in each, so focusing it never
@@ -254,7 +271,12 @@ export function InboxBar({
   const header = usePaletteHeader();
   const inWindow = use(WindowBarContext) !== undefined;
   const bottomInset = useBarBottomInset();
-  const filtered = filter.on && filterable;
+  const { filtered, offered } = filterState({
+    on: filter.on,
+    filterable,
+    ready,
+    searching,
+  });
   const compact = filtered && !searching && !inWindow;
   // Searching or filtering acts on the list, so it shows where Mailboxes takes its place (#2193).
   const showList = use(SidebarToggleContext)?.showList;
@@ -293,11 +315,7 @@ export function InboxBar({
       notice={notice}
       listNotice={listNotice}
       bottomInset={bottomInset}
-      leading={
-        searching || !ready || !filterable ? null : (
-          <InboxFilterButton state={listFilter} />
-        )
-      }
+      leading={offered ? <InboxFilterButton state={listFilter} /> : null}
       trailing={trailing}>
       {compact ? <BarSpacer /> : null}
       {compact ? (

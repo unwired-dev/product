@@ -2203,6 +2203,7 @@ export function Inbox({
                 { section, topSection },
                 (row) => motion.motionOf(rowKey(row)),
               );
+              // fallow-ignore-start code-duplication -- The Mac's Inbox list shows Outbox and Draft rows the same way: the apps share no UI package.
               if ('outbox' in item) {
                 const { draft, invitation } = item.outbox;
                 return (
@@ -2231,6 +2232,7 @@ export function Inbox({
                   beforeDivider={item.beforeDivider}
                 />
               ) : (
+                // fallow-ignore-end code-duplication
                 <MovingRow
                   motion={motion.motionOf(rowKey(item))}
                   onSettled={() => {
