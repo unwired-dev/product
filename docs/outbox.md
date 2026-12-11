@@ -150,7 +150,9 @@ it.
   **Checking…** beside an activity indicator, and VoiceOver hears **Checking
   attachments** once. A checked file returns to its size. The check stops at the
   first file that does not verify; that file shows why, such as **Damaged on this
-  device**, and nothing sends until Send is pressed again. iPhone and iPad
+  device**, and nothing sends until Send is pressed again. The Mac
+  [Draft editor page](draft-editor-evaluation.md) composer does the same
+  ([#3913](https://github.com/unwired-dev/product/issues/3913)). iPhone and iPad
   do not show this yet; they remain a follow-up of
   [#1092](https://github.com/unwired-dev/product/issues/1092).
 - If a mailbox changes its address, **From** keeps the Draft's original address

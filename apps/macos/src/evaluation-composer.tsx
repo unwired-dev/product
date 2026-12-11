@@ -126,6 +126,7 @@ import {
   useLeftOutFiles,
   useRecoveryJournal,
   useSendBlocked,
+  useSendCheck,
   useSlashMenu,
 } from './composer.tsx';
 import { MenuPresence, ToolbarButton } from './design.tsx';
@@ -394,6 +395,8 @@ function EvaluationEditor({
   // Why the last Send left this Draft here.
   const [refused, setRefused] = useState<SendRefusal>();
   const [sending, setSending] = useState(false);
+  // The files Send is checking, as the current composer shows them.
+  const [check, setCheck] = useSendCheck();
   // Save, Don't Save and Send each finish before another starts.
   const busy = useRef(false);
   // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this freeze.
@@ -1153,6 +1156,7 @@ function EvaluationEditor({
       store.release(rebind);
     }
     setSending(false);
+    setCheck(undefined);
     answerLeave(closed);
     if (!closed) {
       run({ type: 'editable', editable: true });
@@ -1281,7 +1285,7 @@ function EvaluationEditor({
           id: cleanup.target(),
           ...(authored.current.conflict ? { conflict: true as const } : {}),
         }),
-        undefined,
+        setCheck,
         delay,
       );
       cleanup.forget();
@@ -1751,6 +1755,7 @@ function EvaluationEditor({
         />
         <QuotedText quoted={draft.quoted} />
         <DraftAssets
+          check={check}
           draft={owned}
           editable={shown !== undefined}
           onCancel={(id) => {

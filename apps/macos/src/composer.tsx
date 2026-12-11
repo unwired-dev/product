@@ -1818,6 +1818,19 @@ function usePreview(
   };
 }
 
+// The files Send is checking, which VoiceOver hears about once.
+export function useSendCheck() {
+  const { t } = useLocalization();
+  const [check, setCheck] = useState<SendCheck>();
+  useOutcomeAnnouncement(
+    check !== undefined && check.size > 0
+      ? t('drafts.assets.checking')
+      : undefined,
+    false,
+  );
+  return [check, setCheck] as const;
+}
+
 // A file's status; while Send reads it, Checking… beside an indeterminate spinner.
 function AssetStatus({
   checking,
@@ -4746,13 +4759,7 @@ function Editor({
   const [closing, setClosing] = useState<Closing>();
   // Why the last Send left this Draft here.
   const [refused, setRefused] = useState<SendRefusal>();
-  const [check, setCheck] = useState<SendCheck>();
-  useOutcomeAnnouncement(
-    check !== undefined && check.size > 0
-      ? t('drafts.assets.checking')
-      : undefined,
-    false,
-  );
+  const [check, setCheck] = useSendCheck();
   // While Save or Send is pending the editor accepts no edits, so nothing typed then is lost.
   const [paused, setPaused] = useState(false);
   // Native callbacks can arrive before the disabled props commit.
