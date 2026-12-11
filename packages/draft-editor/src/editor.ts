@@ -449,7 +449,7 @@ const selectTableBefore = ({ state, view }: TiptapEditor) => {
 };
 
 // Whether the host's Slash Command Menu or Recipient Suggestions show, or, 'escape', only Recipient
-// Suggestions' No Matches, which takes Escape alone.
+// Suggestions' No Matches or a running Writing tools request, which take Escape alone.
 let menuOpen: boolean | 'escape' = false;
 
 // The block kinds of every selected textblock.
@@ -1418,11 +1418,12 @@ const px = (value: string) => Number(value.replace(/px$/u, ''));
 
 // While the host's Slash Command Menu or Recipient Suggestions show, Return, Tab, Up Arrow, Down
 // Arrow and Escape reach the host, which chooses, moves or closes, instead of editing, ahead of every
-// other key handler; while No Matches shows, only Escape.
-// Leaving the body closes the menu as Escape does, even one the host opened as the body left.
-const postKey = (key: string) => {
+// other key handler; while No Matches shows, or a Writing tools request runs, only Escape.
+// Leaving the body closes the menu as Escape does, even one the host opened as the body left; that
+// Escape is marked `left`, so it stops no request.
+const postKey = (key: string, left?: true) => {
   globalThis.ReactNativeWebView?.postMessage(
-    JSON.stringify({ type: 'key', key }),
+    JSON.stringify({ type: 'key', key, ...(left ? { left } : {}) }),
   );
 };
 const menuKey = (key: string) => {
@@ -1437,7 +1438,7 @@ const SlashMenuKeys = Extension.create({
   name: 'slashMenuKeys',
   priority: 1100,
   onBlur: () => {
-    postKey('Escape');
+    postKey('Escape', true);
   },
   addKeyboardShortcuts: () =>
     Object.fromEntries(

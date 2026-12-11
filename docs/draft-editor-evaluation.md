@@ -314,6 +314,10 @@ the current composer's:
   stale-result card, with **Rewrite Again** on the page's current text and
   selection, on iPhone and iPad ([#3893](https://github.com/unwired-dev/product/issues/3893))
   and on the Mac ([#3898](https://github.com/unwired-dev/product/issues/3898)).
+  On the Mac, while a request runs and no menu shows, the page hands Escape to the
+  host, which stops the request and closes its card as **Cancel** does, leaving the
+  Draft unchanged. The body losing focus stops nothing
+  ([#3903](https://github.com/unwired-dev/product/issues/3903)).
 - **Slash Command Menu.** On iPhone and iPad a `/` typed first in a body block
   opens the current composer's [Slash Command Menu](drafts.md#composing)
   ([#2952](https://github.com/unwired-dev/product/issues/2952)) with the same rows,
