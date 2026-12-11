@@ -10,6 +10,7 @@ import { rewriteInput } from '@private-email/mail-core/assistance';
 import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
 import { createMailTemplates } from '@private-email/mail-core/mail-templates';
 import { defaultProfile } from '@private-email/mail-core/registration';
+import { typedBody } from '@private-email/mail-core/responses';
 import { imagesOf, textOf } from '@private-email/mail-core/semantic-document';
 import { createSyntheticDrafts } from '@private-email/mail-core/testing/drafts';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
@@ -19,6 +20,7 @@ import {
   syntheticRewrite,
   syntheticTranslation,
 } from '@private-email/mail-core/testing/mock-session';
+import { syntheticMailboxes } from '@private-email/mail-core/testing/registration-vault';
 import {
   act,
   fireEvent,
@@ -33,6 +35,7 @@ import {
   DeviceEventEmitter,
   Keyboard,
   ScrollView,
+  StyleSheet,
 } from 'react-native';
 
 import { ComposerLayoutContext } from '../src/composer.tsx';
@@ -102,6 +105,16 @@ const choose = async (
     select({ nativeEvent: { id: item.id } });
   });
 };
+// The native view taking a hardware keyboard's arrow keys around a rendered field.
+const arrowKeysAround = (element: Parameters<typeof fireEvent>[0]) => {
+  let node = element.parent;
+  while (node !== null && node.type !== 'UnwiredArrowKeys') {
+    node = node.parent;
+  }
+  ok(node, 'Expected the field’s key view');
+  return node;
+};
+
 // Mail Templates stored on this device for the synthetic account.
 function templateStore(readable = () => true) {
   const state = { revision: 0, document: null as string | null };
@@ -127,6 +140,33 @@ const lease = {
     { kind: 'paragraph', spans: [{ text: 'Thursday works', marks: ['bold'] }] },
   ],
 } as const;
+// fallow-ignore-start code-duplication -- The current composer's suite signs its mailboxes the same way.
+// Alex's and Other's mailboxes, each with its own signature.
+const signedAccount = {
+  ...registration,
+  getSnapshot: () => ({
+    ...registration.getSnapshot(),
+    snapshot: {
+      ...registration.getSnapshot().snapshot,
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          signature: typedBody('Alex Morgan'),
+        },
+        {
+          id: syntheticMailboxes['other@example.invalid'],
+          address: 'other@example.invalid',
+          state: 'connected',
+          signature: typedBody('Other Person'),
+        },
+      ]),
+    },
+  }),
+};
+const signatureKept = 'You edited this signature, so it wasn’t replaced.';
+// fallow-ignore-end code-duplication
 const saveBlocked =
   'This Draft could not be saved, so it stays open. Try again, or discard it.';
 // Reopens a saved Draft while its native import is pending, then completes it before an exit.
@@ -197,7 +237,7 @@ describe('the Tiptap evaluation composer', () => {
       }),
     ]).toStrictEqual([false]);
     expect(page.props.injectedJavaScriptBeforeContentLoaded).toBe(
-      'window.draftEditor = {"document":[{"kind":"paragraph","spans":[]}],"attachments":[],"label":"Message body"}; document.documentElement.style.cssText = \'--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17); --draft-display: flex; --draft-end-space: max(0px, calc(100vh - 126px)); --draft-paragraph-gap: 0; --draft-text: light-dark(rgba(0, 0, 0, 0.85), rgba(255, 255, 255, 0.85)); --draft-caret: light-dark(#3A3D44, #6A6E78)\'; true;',
+      'window.draftEditor = {"document":[{"kind":"paragraph","spans":[]}],"attachments":[],"label":"Message body"}; document.documentElement.style.cssText = \'--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17); --draft-display: flex; --draft-end-space: max(0px, calc(100vh - 126px)); --draft-paragraph-gap: 0; --draft-text: light-dark(rgba(0, 0, 0, 0.85), rgba(255, 255, 255, 0.85)); --draft-caret: light-dark(#3A3D44, #6A6E78)\'; document.documentElement.toggleAttribute(\'data-draft-flush-end\', false); true;',
     );
 
     // Edits stay in the editor: nothing is saved, and no saving status is shown.
@@ -2056,10 +2096,10 @@ describe('the Tiptap evaluation composer', () => {
     await report({});
     expect(menuGroups('Add files')).toStrictEqual([
       [
-        ['Attach File', 'doc', undefined],
-        ['Attach Photo', 'photo', undefined],
-        ['Insert Image', 'photo.on.rectangle', undefined],
-        ['Paste Image', 'doc.on.doc', undefined],
+        ['Attach File', 'doc', false],
+        ['Attach Photo', 'photo', false],
+        ['Insert Image', 'photo.on.rectangle', false],
+        ['Paste Image', 'doc.on.doc', false],
       ],
       [['Insert Template…', 'doc.on.doc', undefined]],
     ]);
@@ -2408,5 +2448,106 @@ describe('the Tiptap evaluation composer', () => {
         imagesOf(textOf(stored.body)).map(({ state }) => state),
       ).toStrictEqual(['complete']);
     });
+  });
+
+  it("starts a Draft with its From identity's signature after the page body and follows From changes", async () => {
+    expect.hasAssertions();
+    injectedScripts.length = 0;
+    const platform = jest.replaceProperty(
+      jest.requireActual<{ ipad: boolean }>('../src/inbox-styles.ts'),
+      'ipad',
+      true,
+    );
+    try {
+      // As the app's host makes them, Drafts start with their From identity's signature.
+      const drafts = createDrafts(
+        createSyntheticDrafts(() => 'synthetic-product-account').native,
+        signedAccount,
+        undefined,
+        { signed: true },
+      );
+      await render(
+        <App
+          drafts={drafts}
+          account={signedAccount}
+        />,
+      );
+      await press('New Message');
+      const { typed, report } = simulatedPage();
+      await screen.findByTestId('message-webview');
+      await report({});
+      // S1: the signature follows the page body under a caption naming its identity.
+      const first = screen.getByLabelText('Signature for alex@example.invalid');
+      expect(first).toHaveTextContent('Alex Morgan');
+      // The page ends where it reports its last line does, so the signature follows that line; on
+      // iPhone a short page, as one a regular window left, still ends its last line 122pt down.
+      const webview = screen.getByTestId('message-webview');
+      await act(async () => {
+        await fireEvent(webview, 'message', {
+          nativeEvent: { data: JSON.stringify({ type: 'height', height: 60 }) },
+        });
+      });
+      expect(StyleSheet.flatten(webview.parent?.props.style)).toMatchObject({
+        flexBasis: 135,
+      });
+      // A signature holds no Inline Image, so Insert Image waits until it loses the caret.
+      const insertImage = () => menuGroups('Add files')?.[0]?.[2];
+      await fireEvent(first, 'focus');
+      expect(insertImage()).toStrictEqual([
+        'Insert Image',
+        'photo.on.rectangle',
+        true,
+      ]);
+      await fireEvent(first, 'blur');
+      expect(insertImage()).toStrictEqual([
+        'Insert Image',
+        'photo.on.rectangle',
+        false,
+      ]);
+      // S2: changing From swaps an unedited signature.
+      await chooseFrom(
+        'Send from alex@example.invalid',
+        'Send from other@example.invalid',
+      );
+      const signature = screen.getByLabelText(
+        'Signature for other@example.invalid',
+      );
+      expect(signature).toHaveTextContent('Other Person');
+      // On iPad, Shift-Tab in the signature returns to the page body.
+      const keys = arrowKeysAround(signature);
+      expect(keys.props).toMatchObject({ backTab: true, undo: false });
+      await act(async () => {
+        keys.props.onTab({ nativeEvent: { shift: true } });
+      });
+      expect(lastCommand()).toBe(commandScript({ type: 'focus' }));
+      // S3: an edited signature stays through a From change, which offers the identity's instead.
+      await fireEvent.changeText(signature, 'Other');
+      expect(screen.getByLabelText('Edited signature')).toBeOnTheScreen();
+      expect(screen.queryByText(signatureKept)).not.toBeOnTheScreen();
+      await chooseFrom(
+        'Send from other@example.invalid',
+        'Send from alex@example.invalid',
+      );
+      expect(screen.getByText(signatureKept)).toBeOnTheScreen();
+      expect(screen.getByLabelText('Edited signature')).toHaveTextContent(
+        'Other',
+      );
+      await press('Replace Signature');
+      expect(screen.queryByText(signatureKept)).not.toBeOnTheScreen();
+      expect(
+        screen.getByLabelText('Signature for alex@example.invalid'),
+      ).toHaveTextContent('Alex Morgan');
+      // A page body edit keeps the signature, and Save Draft stores both.
+      await typed('Hello');
+      await chooseClose('Save Draft');
+      const [saved] = draftsOf(drafts.getSnapshot());
+      expect(saved?.body).toStrictEqual([
+        { kind: 'paragraph', spans: [{ text: 'Hello' }] },
+      ]);
+      expect(saved?.signature).toStrictEqual(typedBody('Alex Morgan'));
+      expect(saved?.from).toBe('alex@example.invalid');
+    } finally {
+      platform.restore();
+    }
   });
 });

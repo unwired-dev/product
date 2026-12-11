@@ -56,7 +56,12 @@ iPhone's body, and a resize between the layouts restyles the open page. Its text
 caret `accent/fill`, and a paragraph adds no space beyond its lines, so a greeting,
 an empty line and the caret sit on three consecutive lines, as the
 [#2071 frames](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2216-14274)
-draw them ([#3540](https://github.com/unwired-dev/product/issues/3540)). On the
+draw them ([#3540](https://github.com/unwired-dev/product/issues/3540)). A signed
+Draft's page ends 13pt below its last line on iPhone and 10.5pt on iPad, whatever
+its last block, and on
+iPhone no higher than 135pt, which places its signature's caption as the S1
+frames draw it
+([#3902](https://github.com/unwired-dev/product/issues/3902)). On the
 Mac the body is drawn as the current composer's: 32pt in, in Reading Body's 22pt
 lines at 15pt, in `text/primary`, with no space between paragraphs beyond their
 lines. On every host a bullet is the body font's `•` and a list follows a
@@ -144,6 +149,19 @@ their controls stop accepting input and leave VoiceOver immediately.
   **Send without N attachments?** in the current composer's alert. **Send Without Them**
   removes each in the page, as one edit per file, then sends
   ([#3849](https://github.com/unwired-dev/product/issues/3849)).
+- **Signature.** On iPhone and iPad, a New Message, reply or forward starts with its
+  From identity's signature, and the editor shows the current composer's
+  [signature](drafts.md) after the page body and above the quoted text
+  ([#3902](https://github.com/unwired-dev/product/issues/3902)). As in the current
+  composer and the approved S1 frames, a signed Draft's page ends after its last line,
+  which the page reports, so the caption follows that line and the space after the
+  signature grows; a longer body scrolls in the page above the signature. The editor
+  shows its caption, its
+  editing, the banner a From change raises for an edited signature, and the warning
+  with **Try Again** when the signature cannot be read. On iPad, Shift-Tab in the
+  signature returns to the page body. Tab in the page does not reach the signature,
+  and Command-Z in the signature stays the field's own, apart from the page's Undo.
+  The Mac editor's Drafts still start without a signature, which it does not show.
 - **Leaving.** Opening another Draft, **New Message** or received mail
   asks the same question first, on iPhone and iPad in a system alert; it leaves once the Draft is saved, deleted or
   unchanged. On Mac, Command-W, the window's close button and Quit ask too, and the

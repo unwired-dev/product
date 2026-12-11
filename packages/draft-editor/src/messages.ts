@@ -70,6 +70,9 @@ const PageMessageSchema = Schema.fromJsonString(
         }),
       ),
     }),
+    // Where the body's last line ends, padding included, apart from the empty space the page's
+    // minimum height adds, so a host that sizes the page to it can show what follows right after.
+    Schema.Struct({ type: Schema.Literal('height'), height: Schema.Finite }),
     Schema.Struct({ type: Schema.Literal('paste') }),
     Schema.Struct({ type: Schema.Literal('drop') }),
     Schema.Struct({
