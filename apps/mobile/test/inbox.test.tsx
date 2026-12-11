@@ -1,4 +1,5 @@
 import { ok } from 'node:assert/strict';
+import { setTimeout as wait } from 'node:timers/promises';
 
 import type { NativeGmailMailbox } from '@private-email/mail-core/inbox-store';
 import type { NativePins, Pins } from '@private-email/mail-core/pins';
@@ -1859,6 +1860,39 @@ describe('connected Gmail Inbox', () => {
         'Saturday, by the river?',
         'Lunch on Friday',
       ]);
+      await key('done');
+
+      // A row not measured yet is tried again while its extension lasts; a tap or Escape stops that.
+      const fail = () =>
+        act(() => {
+          screen.container
+            .queryAll(
+              ({ props }) => props.onScrollToIndexFailed !== undefined,
+            )[0]
+            ?.props.onScrollToIndexFailed({
+              averageItemLength: 80,
+              highestMeasuredFrameIndex: 0,
+              index: 3,
+            });
+        });
+      const retried = async () => {
+        scrolled.length = 0;
+        await act(() => wait(150));
+        return scrolled;
+      };
+      await startSelecting();
+      await key('extendUp');
+      await fail();
+      await expect(retried()).resolves.toStrictEqual(['Lunch on Friday']);
+      await fail();
+      await fireEvent.press(
+        screen.getByRole('button', { name: /Tickets for Lisbon/u }),
+      );
+      await expect(retried()).resolves.toStrictEqual([]);
+      await key('extendDown');
+      await fail();
+      await key('done');
+      await expect(retried()).resolves.toStrictEqual([]);
     } finally {
       scroll.mockRestore();
     }
