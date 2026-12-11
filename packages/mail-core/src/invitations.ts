@@ -15,6 +15,7 @@ import type { BodyDocument } from './message-body.ts';
 import type { Outbox, OutboxSnapshotEntry } from './outbox.ts';
 import type { MailProvider } from './registration-snapshot.ts';
 
+import { firstNameOf } from './drafts.ts';
 import { imapPresetOf } from './imap-setup.ts';
 import { listedMessage } from './inbox-store.ts';
 import {
@@ -37,6 +38,9 @@ export type InvitationDetails = Readonly<{
   end?: InvitationTime;
   location?: string;
   organizer: Recipient;
+  // The IANA zone a timed start names with its TZID, the organizer's own as far as the invitation
+  // tells; a UTC or all-day start names none.
+  zone?: string;
   // Every meeting's start, the first included, when the invitation is a weekly series.
   starts?: readonly number[];
   // The original start of the one meeting of a series the invitation is for (its RECURRENCE-ID),
@@ -554,12 +558,16 @@ const detailsOf = (
   }
   const summary = find(event, 'SUMMARY');
   const location = find(event, 'LOCATION');
+  const dtstart = find(event, 'DTSTART');
+  const zone =
+    start.allDay || dtstart === undefined ? undefined : zoneOf(dtstart);
   return {
     ...(summary === undefined ? {} : { summary: text(summary.value) }),
     start,
     ...(end === null ? {} : { end }),
     ...(location === undefined ? {} : { location: text(location.value) }),
     organizer,
+    ...(zone === undefined ? {} : { zone }),
     ...series,
     ...(recurrence === null || series.starts !== undefined
       ? {}
@@ -1740,6 +1748,60 @@ export const invitationWas = (
       earlier,
     ),
   });
+
+// The place an IANA zone names, such as Lisbon for Europe/Lisbon; a zone without one names itself.
+const placeOf = (zone: string) =>
+  zone.includes('/') && !zone.startsWith('Etc/')
+    ? (zone.split('/').at(-1) ?? zone).replaceAll('_', ' ')
+    : zone;
+
+// The meeting's time for the organizer, beneath the device's: "Your time (Prague). For Lena in
+// Lisbon: 13:00–14:00.", with the day too when theirs differs. Undefined for an all-day or UTC
+// start, or when the organizer's clock reads the same as the device's.
+export function invitationOrganizerTime(
+  t: Translate,
+  formats: InvitationFormats,
+  { zone, start, end, organizer }: InvitationDetails,
+): string | undefined {
+  const { locale, timeZone: yours } = formats.time.resolvedOptions();
+  if (zone === undefined || start.allDay || yours === undefined) {
+    return undefined;
+  }
+  const inZone = (options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat(locale, { ...options, timeZone: zone });
+  const theirs: InvitationFormats = {
+    ...formats,
+    day: inZone({ ...days, year: 'numeric' }),
+    time: inZone({ hour: 'numeric', minute: '2-digit' }),
+    weekday: new Intl.DateTimeFormat('en-US', {
+      weekday: 'short',
+      timeZone: zone,
+    }),
+  };
+  const times = end === undefined ? [start.at] : [start.at, end.at];
+  const read = ({ day: date, time }: InvitationFormats) =>
+    times.map((at) => `${date.format(at)} ${time.format(at)}`).join();
+  if (read(theirs) === read(formats)) {
+    return undefined;
+  }
+  // On the device's one day, only the organizer's times; otherwise their days as well.
+  const oneDay =
+    new Set(
+      times.flatMap((at) => [theirs.day.format(at), formats.day.format(at)]),
+    ).size === 1;
+  const [from, to] = times.map((at) => theirs.time.format(at));
+  const when = !oneDay
+    ? invitationWhen(t, theirs, { start, ...(end && { end }) })
+    : to === undefined
+      ? from
+      : t('invitation.times', { start: from, end: to });
+  return t('invitation.organizerTime', {
+    yours: placeOf(yours),
+    name: (organizer.name && firstNameOf(organizer.name)) ?? organizer.address,
+    place: placeOf(zone),
+    when,
+  });
+}
 
 // An offline device or a refused sign-in, which the mailbox's sync names before anything is sent.
 const blockedBy = (sync: string | undefined) => {

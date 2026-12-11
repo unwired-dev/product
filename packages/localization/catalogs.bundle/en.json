@@ -859,6 +859,8 @@
     "dateTime": "{{date}}, {{time}}",
     "timeRange": "{{date}}, {{start}}–{{end}}",
     "dateRange": "{{start}} – {{end}}",
+    "times": "{{start}}–{{end}}",
+    "organizerTime": "Your time ({{yours}}). For {{name}} in {{place}}: {{when}}.",
     "weekdays_SU": "Sundays",
     "weekdays_MO": "Mondays",
     "weekdays_TU": "Tuesdays",

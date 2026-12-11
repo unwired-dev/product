@@ -19,6 +19,13 @@ separately.
   **Where**, **Organizer** and **Invited**. The end comes from `DTEND` or
   `DURATION`. The calendar attachment stays listed
   below the body.
+- When the start names a time zone (`TZID`, or the Windows zone Exchange writes)
+  whose clock differs from this device's, **When** adds the organizer's time
+  beneath it, such as _Your time (Prague). For Lena in Lisbon: 13:00–14:00._, with
+  their days too when the meeting falls on other days for them. The start's zone
+  stands for the organizer's, the place is the zone's city, and the name is the
+  organizer's first name, or their address without one. A UTC or all-day start,
+  or a zone whose clock reads as this device's, adds no line.
 - The card offers **Accept**, **Maybe** and **Decline** only when the invitation
   names the opened mailbox's address as an attendee. Nothing is sent until the
   person chooses. For any other attendee list it says **You can’t respond from
@@ -269,8 +276,7 @@ mail server** for a reviewed provider, **The mail server** for any other.
   without the card; a later open retries temporary failures. A rejected Gmail
   grant still asks for sign-in. A storage lock, removed mailbox or stale mailbox
   generation keeps that body unavailable.
-- The card does not show the organizer's own time zone, and the chosen button
-  does not show a spinner while sending, nor stand out while an IMAP response
+- The chosen button does not show a spinner while sending, nor stand out while an IMAP response
   waits in the Outbox; the status row does. The Mac card's buttons are AppKit push
   buttons, which hold no spinner, and the iPhone and iPad card matches the Mac.
 

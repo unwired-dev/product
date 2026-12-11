@@ -36,6 +36,7 @@ import {
   imapServer,
   invitationProvider,
   invitationOf,
+  invitationOrganizerTime,
   invitationResponses,
   createInvitationFormats,
   invitationResponding,
@@ -188,6 +189,7 @@ function Details({
   const { t } = useLocalization();
   const formats = useFormats();
   const when = invitationWhen(t, formats, details);
+  const theirs = invitationOrganizerTime(t, formats, details);
   const repeats =
     unanswerable === 'ambiguous'
       ? undefined
@@ -258,10 +260,17 @@ function Details({
       <View style={styles.details}>
         <DetailRow
           label={t('invitation.when')}
-          spoken={[when, repeats, was].filter((line) => line !== undefined)}>
+          spoken={[when, theirs, repeats, was].filter(
+            (line) => line !== undefined,
+          )}>
           <Text style={[styles.text, { color: colors.textPrimary }]}>
             {when}
           </Text>
+          {theirs === undefined ? null : (
+            <Text style={[styles.text, { color: colors.textSecondary }]}>
+              {theirs}
+            </Text>
+          )}
           {repeats === undefined ? null : (
             <Text style={[styles.text, { color: colors.textSecondary }]}>
               {repeats}
