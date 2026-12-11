@@ -118,6 +118,9 @@ const MailboxHistorySchema = Schema.Struct({
       message: Schema.optionalKey(GmailMessageSchema),
     }),
   ),
+  // How many of the first changes a fold kept because its incomplete pass could not place them yet;
+  // they alone never start another fold.
+  held: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   // A fold in progress: changes before `through` are written into segments before `segment`;
   // `found` names those already written, and `newest` is the pass's newest receipt.
   folding: Schema.optionalKey(

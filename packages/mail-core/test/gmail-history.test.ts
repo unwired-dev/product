@@ -951,6 +951,50 @@ describe('gmail history backfill', () => {
     expect(listedUnread(ready(inbox.getSnapshot()))).toBe(unread);
   });
 
+  it('keeps restored mail older than a paused backfill has read searchable after a fold', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 600, 0);
+    const oldest = at(everything, -1);
+    gmail.archive(oldest);
+    gmail.failPage('300', { code: 'unavailable' });
+    const inbox = createInbox(gmail.native);
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(ready(inbox.getSnapshot()).history?.paused).toBe(true);
+    });
+    gmail.setLabel(oldest, 'INBOX', true);
+    gmail.failPage('300', { code: 'unavailable' });
+    await inbox.load();
+    // Enough read changes to fold them into the segments while the pass stays paused.
+    for (const id of everything.slice(0, 210)) {
+      gmail.markRead(id);
+    }
+    gmail.failPage('300', { code: 'unavailable' });
+    await inbox.load();
+    const changes = () =>
+      Schema.decodeSync(
+        Schema.fromJsonString(
+          Schema.Struct({
+            history: Schema.Struct({ changes: Schema.Array(Schema.Unknown) }),
+          }),
+        ),
+      )(saved(gmail)).history.changes;
+    await vi.waitFor(
+      () => {
+        expect(changes().length).toBeLessThan(200);
+      },
+      { interval: 1 },
+    );
+
+    const end = inbox.searchHistory('INBOX');
+    await inbox.showOlder('INBOX', Infinity);
+    const searched = ids(shown(inbox, 'INBOX'));
+    end();
+
+    expect(searched).toStrictEqual([...everything.slice(0, 300), oldest]);
+  });
+
   it('searches the segments a pass after an expired history ID saved before it completes', async () => {
     expect.hasAssertions();
     const gmail = createGmail();

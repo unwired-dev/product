@@ -185,8 +185,9 @@ in the list as scrolling to its end would, without asking Gmail
 [its own](microsoft-mail.md#historical-metadata-backfill) in the same way
 ([#3949](https://github.com/unwired-dev/product/issues/3949)). While the backfill is paused or
 being replaced, search also covers the mail this device saved that the list cannot show yet:
-mail synchronization returned to the view that is older than the history read so far, and the
-pages a pass after an expired history ID has saved. Only the search results show them: other
+mail synchronization returned to the view that is older than the history read so far, which
+stays saved until the backfill reaches its date, and the pages a pass after an expired history
+ID has saved. Only the search results show them: other
 windows' lists and the unread counts leave them out, and once the query is cleared the list again ends where its downloaded mail stops, so its
 **Downloading older mail…** month stays true
 ([#3791](https://github.com/unwired-dev/product/issues/3791)). Other mail is reached by
