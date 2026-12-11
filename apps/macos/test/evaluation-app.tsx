@@ -13,7 +13,7 @@ import {
 import { syntheticMailboxes } from '@private-email/mail-core/testing/registration-vault';
 import { useMemo, useState } from 'react';
 
-import type { Recovered } from '../src/composer.tsx';
+import type { OpenDraft, Recovered, ReturnTo } from '../src/composer.tsx';
 
 import { DraftComposer } from '../src/evaluation-composer.tsx';
 import { Inbox } from '../src/inbox.tsx';
@@ -59,6 +59,8 @@ export function App({
   gmail,
   sendReminders,
   account = registration,
+  returnTo,
+  onOpenDraft,
 }: {
   readonly drafts: ReturnType<typeof createDrafts>;
   readonly onNavigation?: (
@@ -78,6 +80,9 @@ export function App({
   readonly sendReminders?: ReturnType<typeof createSendReminders>;
   // The signed-in account's registration, in place of Alex's mailbox alone.
   readonly account?: typeof registration;
+  // A New Message window's way back to an Inbox window, and an Inbox window's open Draft.
+  readonly returnTo?: ReturnTo;
+  readonly onOpenDraft?: (draft: OpenDraft | undefined) => void;
 }) {
   const mailboxes = useMemo(
     () =>
@@ -123,6 +128,8 @@ export function App({
               setComposing(undefined);
             }}
             onRebind={setComposing}
+            returnTo={returnTo}
+            onOpenDraft={onOpenDraft}
             {...(onExpand === undefined
               ? {}
               : {

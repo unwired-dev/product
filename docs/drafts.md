@@ -83,6 +83,8 @@ transport and known native exit gaps.
   Profile. When that overlay already holds another Draft, Save Draft first asks;
   **Save Other Draft and Return** saves that Draft to Drafts and brings this one
   in, and Cancel leaves both where they are. **Cancel** keeps the window open.
+  The [Draft editor page](draft-editor-evaluation.md) composer does the same
+  ([#3899](https://github.com/unwired-dev/product/issues/3899)).
   Quitting, and closing a New Message window a notification opened, ask as an
   Inbox window's composer does. Several New Message windows can be open, and AppKit
   does not restore them. A New Message window closes if its Product Account is
@@ -1144,8 +1146,19 @@ editor's content is preserved and response preparation stops.
   (moving you to Bcc)." without a display name. There is no plan once the Draft
   no longer holds both people. The plan's `apply` makes the change on the Draft
   as it is when the person applies it, keeping anything typed during the
-  review, and gives nothing when the moves or line reviewed would differ by then. The menus, the review and Undo on each platform
-  come in later slices.
+  review, and gives nothing when the moves or line reviewed would differ by then.
+  On the Mac ([#3897](https://github.com/unwired-dev/product/issues/3897)), the
+  reader's ⋯ menu lists **Thank Ondřej and Reply to Lena** first for an
+  introduction with one possible introducer, and nothing for several. It opens
+  the Reply All Draft with **Review these changes** below the quoted message:
+  each move, the line it adds, **Keep Recipients** and **Apply Changes**. Only
+  the composer that first opens the Draft shows the review, and nothing changes
+  until Apply Changes. Apply is one step of the composer's history, so the
+  **Recipients changed** toast's **Undo**, or one Command-Z in the body, where
+  Apply Changes returns focus, restores the Draft; the toast closes at the next
+  change. A change that no longer holds
+  only closes the review. Choosing who made an introduction, the thank-you line
+  setting and iPhone and iPad come in later slices.
 
 `startResponse` in `@private-email/mail-core/responses` performs these steps for
 both hosts; `withSender` in `@private-email/mail-core/drafts` changes a Draft's

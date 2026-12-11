@@ -148,6 +148,7 @@ export function DraftFields({
   draft,
   getDraft,
   focusTo,
+  required,
   editable,
   onChange,
   onCaretMove,
@@ -156,6 +157,8 @@ export function DraftFields({
   readonly getDraft: () => Draft;
   // Whether To takes keyboard focus when it opens.
   readonly focusTo: boolean;
+  // Whether To says Send needs a recipient.
+  readonly required: boolean;
   readonly editable: boolean;
   readonly onChange: (draft: Draft) => void;
   readonly onCaretMove: () => void;
@@ -169,6 +172,7 @@ export function DraftFields({
       editable={editable}
       field={field}
       focusOnOpen={field === 'to' && focusTo}
+      required={field === 'to' && required}
       onChange={onChange}
       onCaretMove={onCaretMove}
       trailing={trailing}

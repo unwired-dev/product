@@ -115,7 +115,15 @@ their controls stop accepting input and leave VoiceOver immediately.
   On iPhone and iPad the editor has no **Compose actions** menu: **Close** offers
   **Delete Draft**.
 - **Send.** Stores the Draft as shown and queues it, then closes. A refusal, such as
-  no recipients, keeps the editor open with its reason; the Draft stays stored.
+  a Draft changed in another window, keeps the editor open with its reason; the
+  Draft stays stored.
+  On Mac, as in the current composer, **Send**, **Send Now**, the palette's **Send**
+  and Command-Return are unavailable while the Draft cannot be sent, and say why
+  before anything is pressed: **Add a recipient to send.** under To, an incomplete
+  address under its field, and the other reasons above the body
+  ([#3909](https://github.com/unwired-dev/product/issues/3909)). A refusal only
+  sending can find, such as a Draft changed in another window, still appears after
+  the press.
   On Mac, **Send** is the current composer's [Send menu](drafts.md#storage-and-isolation)
   ([#3424](https://github.com/unwired-dev/product/issues/3424)): **Send Now** sends
   without the Undo Send Window, and **Remind Me to Send…** saves the Draft as
@@ -170,6 +178,13 @@ their controls stop accepting input and leave VoiceOver immediately.
   unchanged. On Mac, Command-W, the window's close button and Quit ask too, and the
   window closes after **Save** or **Don’t Save**. Quit continues through any other
   open editors and then stops the app; **Cancel** or a failed finish cancels Quit.
+  In a **New Message** window, closing the window asks the current composer's
+  **Save this Draft?** instead, even for an unchanged Draft: **Save Draft** saves the
+  page's final body and reopens the Draft in the Inbox window it was expanded from,
+  as [Drafts](drafts.md#composing) describes, **Discard Draft** deletes it, and a save
+  storage refuses keeps it in the window, where **Try Again** returns it. An Inbox
+  window's editor asked to make way saves its page's body first
+  ([#3899](https://github.com/unwired-dev/product/issues/3899)).
   **Account** follows the separate [Settings navigation contract](gmail-inbox.md#settings).
 - **Removal elsewhere.** A Draft deleted on another device or in another window while
   open keeps this editor's version and its attachment and image bytes; **Save Draft**
@@ -310,6 +325,10 @@ the current composer's:
   stale-result card, with **Rewrite Again** on the page's current text and
   selection, on iPhone and iPad ([#3893](https://github.com/unwired-dev/product/issues/3893))
   and on the Mac ([#3898](https://github.com/unwired-dev/product/issues/3898)).
+  On the Mac, while a request runs and no menu shows, the page hands Escape to the
+  host, which stops the request and closes its card as **Cancel** does, leaving the
+  Draft unchanged. The body losing focus stops nothing
+  ([#3903](https://github.com/unwired-dev/product/issues/3903)).
 - **Slash Command Menu.** On iPhone and iPad a `/` typed first in a body block
   opens the current composer's [Slash Command Menu](drafts.md#composing)
   ([#2952](https://github.com/unwired-dev/product/issues/2952)) with the same rows,
@@ -798,7 +817,7 @@ Component journeys also cover the composer layout: nothing is stored until **Sav
 Draft**; a refused save keeps the editor open with **Try Again** and still asks on the
 next **Close**; an unchanged Draft closes and an empty one is removed without asking;
 **Delete Draft** removes the Draft; a refused **Send** stays open with its reason and
-stores the shown version; the iPhone Format panel, its keyboard hand-off and Writing
+stores the shown version, and on Mac **Send** waits for a recipient first; the iPhone Format panel, its keyboard hand-off and Writing
 tools; the iPad format bar; and the conversion menu and its accessibility action.
 The Mac component journey substitutes the native close module and checks window
 routing, repeated requests, Cancel, failed Save and successful Save. The native
