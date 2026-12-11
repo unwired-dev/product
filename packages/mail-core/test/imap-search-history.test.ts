@@ -89,7 +89,6 @@ describe('saved search of IMAP downloaded history', () => {
     const state = ready(inbox.getSnapshot());
     // Newest first, each folder's own history only, and nothing asked of the server.
     expect(subjects(state.messages)).toStrictEqual(range('INBOX', 299, 0));
-    expect(state.searchOnly).toHaveLength(100);
     expect(
       subjects(
         state.messages.filter(({ id }) => state.searchOnly?.includes(id)),
@@ -98,10 +97,14 @@ describe('saved search of IMAP downloaded history', () => {
     expect(imap.server.reads).toHaveLength(reads);
 
     end();
-    expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
-      range('INBOX', 299, 100),
-    );
-    expect(ready(inbox.getSnapshot()).searchOnly).toBeUndefined();
+    const after = ready(inbox.getSnapshot());
+    expect({
+      subjects: subjects(after.messages),
+      searchOnly: after.searchOnly,
+    }).toStrictEqual({
+      subjects: range('INBOX', 299, 100),
+      searchOnly: undefined,
+    });
   });
 
   it('lists a searched folder’s history without the rows a read found gone', async () => {
@@ -148,10 +151,9 @@ describe('saved search of IMAP downloaded history', () => {
     end();
     end = await searched(inbox, 'INBOX');
     expect(inboxRow(inbox, 'INBOX 10').unread).toBe(false);
-    expect(subjects(ready(inbox.getSnapshot()).messages)).not.toContain(
-      'INBOX 20',
+    expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
+      range('INBOX', 249, 0).filter((subject) => subject !== 'INBOX 20'),
     );
-    expect(ready(inbox.getSnapshot()).messages).toHaveLength(249);
     end();
   });
 

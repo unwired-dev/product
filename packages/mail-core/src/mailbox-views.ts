@@ -1048,12 +1048,20 @@ const folderMessages = (mailbox: BrowsableMailbox, name: string) => {
   );
 };
 
-// The rows an IMAP Inbox or folder lists only for a saved search; it leaves none out.
-const imapListed = (
+// The rows a mailbox's Inbox or folder names under `key`. An IMAP one lists rows only for a saved
+// search and leaves none out.
+const listedUnder = (
   key: 'searchOnly' | 'searchLeft',
-  { inbox, state }: BrowsableMailbox,
+  mailbox: BrowsableMailbox,
   folder: string,
 ) => {
+  const gmail = gmailMailbox(mailbox)?.state;
+  if (gmail !== undefined) {
+    return folder === inboxFolder
+      ? gmail[key]
+      : gmail.views?.find((view) => view.label === folder)?.[key];
+  }
+  const { inbox, state } = mailbox;
   if (key !== 'searchOnly' || !('openFolder' in inbox)) {
     return undefined;
   }
@@ -1081,15 +1089,8 @@ const withoutListed = <
   folderOf: (mailbox: string, id: string) => string,
 ) => {
   const named = ({ mailbox, message, folder: own }: E) => {
-    const state = gmailMailbox(mailbox)?.state;
     const folder = own ?? folderOf(mailbox.id, message.id);
-    const ids =
-      state === undefined
-        ? imapListed(key, mailbox, folder)
-        : folder === inboxFolder
-          ? state[key]
-          : state.views?.find((view) => view.label === folder)?.[key];
-    return ids?.includes(message.id) === true;
+    return listedUnder(key, mailbox, folder)?.includes(message.id) === true;
   };
   return entries.some(named)
     ? entries.filter((entry) => !named(entry))

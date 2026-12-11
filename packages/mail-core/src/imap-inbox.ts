@@ -946,6 +946,24 @@ const settle = (
 
 type Failure = Readonly<Pick<ImapFailure, 'kind' | 'diagnostic'>>;
 
+// The segments `names` lists, with the rows already read or just read; undefined when they are
+// the segments already held.
+const keptSegments = (
+  names: readonly string[],
+  current: ReadonlyMap<string, readonly ImapMessage[]>,
+  read: ReadonlyMap<string, readonly ImapMessage[]>,
+) => {
+  const kept = new Map(
+    names.flatMap((segment) => {
+      const rows = current.get(segment) ?? read.get(segment);
+      return rows === undefined ? [] : [[segment, rows] as const];
+    }),
+  );
+  return kept.size === current.size &&
+    [...kept.keys()].every((segment) => current.has(segment))
+    ? undefined
+    : kept;
+};
 // Refused or transient server access, which the Inbox states rather than logs.
 const expected = (kind: ImapFailure['kind']) =>
   kind === 'authentication' || kind === 'retry' || kind === 'interrupted';
@@ -1288,7 +1306,7 @@ export function createImapInbox(
   };
   let searchedIndex:
     | Readonly<{
-        sources: readonly (readonly ImapMessage[])[];
+        sources: ReadonlyArray<readonly ImapMessage[]>;
         rows: ReadonlyMap<string, ImapMessage>;
       }>
     | undefined = undefined;
@@ -1711,14 +1729,15 @@ export function createImapInbox(
     reportBlocked();
     shownStatus = authenticationRejected ? 'authentication' : next;
     const { messages = [], synchronizedAt } = cacheOf(inboxFolder) ?? {};
-    const listed = withHistory(inboxFolder, messages);
+    const { messages: listed, ...searched } = withHistory(
+      inboxFolder,
+      messages,
+    );
     state = {
       kind: 'ready',
       address: opened.address,
-      messages: projected(listed.messages, changes()),
-      ...(listed.searchOnly === undefined
-        ? {}
-        : { searchOnly: listed.searchOnly }),
+      messages: projected(listed, changes()),
+      ...searched,
       ...(found.size === 0
         ? {}
         : { found: [...found.values()].map(projectMessage) }),
@@ -1757,6 +1776,80 @@ export function createImapInbox(
     }
     folderViews.set(name, view);
     notify();
+  };
+
+  // Still the mailbox the caller read, though a restore may have renewed its generation.
+  const owns = (scope: Scope) =>
+    !forgotten &&
+    scope.lifetime === lifetime &&
+    opened !== undefined &&
+    sameMailbox(opened, scope);
+  const storedSegment = Effect.fnUntraced(function* (
+    scope: Pick<Scope, 'address' | 'generation'>,
+    name: string,
+  ) {
+    const { document: text } = yield* decodeCachedBody(
+      yield* call(() => native.openMailboxSegment(scope, name)),
+    ).pipe(Effect.mapError(malformed));
+    return text === null
+      ? Option.none()
+      : Option.some(
+          yield* decodeSegment(text).pipe(Effect.mapError(malformed)),
+        );
+  });
+  // Reads the searched folder's history segments it has not read yet, from this device only, and
+  // drops those its history no longer names. A missing segment lists nothing; a failed read keeps
+  // the rows read before, so the listed results stay searchable.
+  const searchReads = Semaphore.makeUnsafe(1);
+  const readSearched = (name: string) =>
+    searchReads.withPermit(
+      Effect.gen(function* () {
+        const scope = opened;
+        const known = searchedSegments.get(name);
+        const names = (
+          document?.history?.find(({ folder }) => folder === name)?.segments ??
+          []
+        ).map((segment) => segment.name);
+        if (scope === undefined || known === undefined) {
+          return;
+        }
+        const read = new Map<string, readonly ImapMessage[]>();
+        for (const segment of names.filter((each) => !known.has(each))) {
+          read.set(
+            segment,
+            Option.getOrElse(
+              yield* storedSegment(scope, segment),
+              (): readonly ImapMessage[] => [],
+            ),
+          );
+        }
+        const current = searchedSegments.get(name);
+        const kept =
+          current === undefined || !owns(scope)
+            ? undefined
+            : keptSegments(names, current, read);
+        if (kept !== undefined) {
+          searchedSegments.set(name, kept);
+          render();
+        }
+      }).pipe(
+        Effect.catchTag('ImapFailure', ({ kind, diagnostic }) =>
+          expected(kind) || closesAccess(kind)
+            ? Effect.void
+            : Effect.logError('IMAP history search failed:', diagnostic),
+        ),
+      ),
+    );
+  // Reads the segments a commit added to or renamed in a searched folder's history.
+  const refreshSearched = () => {
+    for (const [name, read] of searchedSegments) {
+      const unread = document?.history
+        ?.find(({ folder }) => folder === name)
+        ?.segments.some((segment) => !read.has(segment.name));
+      if (unread === true) {
+        void runLogged(readSearched(name));
+      }
+    }
   };
 
   // Opens the cache through `read`: the connection's own open, or one several connections share.
@@ -2160,81 +2253,6 @@ export function createImapInbox(
     cause: 'segment',
     diagnostic: 'history segment missing',
   });
-  const storedSegment = Effect.fnUntraced(function* (
-    scope: Pick<Scope, 'address' | 'generation'>,
-    name: string,
-  ) {
-    const { document: text } = yield* decodeCachedBody(
-      yield* call(() => native.openMailboxSegment(scope, name)),
-    ).pipe(Effect.mapError(malformed));
-    return text === null
-      ? Option.none()
-      : Option.some(
-          yield* decodeSegment(text).pipe(Effect.mapError(malformed)),
-        );
-  });
-  // Reads the searched folder's history segments it has not read yet, from this device only, and
-  // drops those its history no longer names. A missing segment lists nothing; a failed read keeps
-  // the rows read before, so the listed results stay searchable.
-  const searchReads = Semaphore.makeUnsafe(1);
-  const readSearched = (name: string) =>
-    searchReads.withPermit(
-      Effect.gen(function* () {
-        const scope = opened;
-        const known = searchedSegments.get(name);
-        const names = (
-          document?.history?.find(({ folder }) => folder === name)?.segments ??
-          []
-        ).map((segment) => segment.name);
-        if (scope === undefined || known === undefined) {
-          return;
-        }
-        const read = new Map<string, readonly ImapMessage[]>();
-        for (const segment of names.filter((each) => !known.has(each))) {
-          read.set(
-            segment,
-            Option.getOrElse(
-              yield* storedSegment(scope, segment),
-              (): readonly ImapMessage[] => [],
-            ),
-          );
-        }
-        const current = searchedSegments.get(name);
-        if (current === undefined || !owns(scope)) {
-          return;
-        }
-        const kept = new Map(
-          names.flatMap((segment) => {
-            const rows = current.get(segment) ?? read.get(segment);
-            return rows === undefined ? [] : [[segment, rows] as const];
-          }),
-        );
-        if (
-          kept.size !== current.size ||
-          [...kept.keys()].some((segment) => !current.has(segment))
-        ) {
-          searchedSegments.set(name, kept);
-          render();
-        }
-      }).pipe(
-        Effect.catchTag('ImapFailure', ({ kind, diagnostic }) =>
-          expected(kind) || closesAccess(kind)
-            ? Effect.void
-            : Effect.logError('IMAP history search failed:', diagnostic),
-        ),
-      ),
-    );
-  // Reads the segments a commit added to or renamed in a searched folder's history.
-  const refreshSearched = () => {
-    for (const [name, read] of searchedSegments) {
-      const unread = document?.history
-        ?.find(({ folder }) => folder === name)
-        ?.segments.some((segment) => !read.has(segment.name));
-      if (unread === true) {
-        void runLogged(readSearched(name));
-      }
-    }
-  };
   // A checkpoint's segment must be readable before an expunge check can replace it.
   const readSegment = (scope: Scope, name: string) =>
     storedSegment(scope, name).pipe(
@@ -3191,12 +3209,6 @@ export function createImapInbox(
     scope.lifetime === lifetime &&
     opened?.address === scope.address &&
     opened.generation === scope.generation;
-  // Still the mailbox the caller read, though a restore may have renewed its generation.
-  const owns = (scope: Scope) =>
-    !forgotten &&
-    scope.lifetime === lifetime &&
-    opened !== undefined &&
-    sameMailbox(opened, scope);
   const listed = (id: string) =>
     document?.mailboxes.some(({ cache }) =>
       cache.messages.some((message) => message.id === id),
