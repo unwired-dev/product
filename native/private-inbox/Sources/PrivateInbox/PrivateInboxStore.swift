@@ -1345,12 +1345,16 @@ public final class PrivateInboxStore: @unchecked Sendable {
     guard let encrypted = box.combined else { throw PrivateInboxError.unavailable }
     let file = directory.appendingPathComponent(name)
     let folder = file.deletingLastPathComponent()
-    let existed = FileManager.default.fileExists(atPath: file.path)
-    let previous = existed ? try? Data(contentsOf: file) : nil
+    let previous: Data?
+    do {
+      previous = try Data(contentsOf: file)
+    } catch CocoaError.fileReadNoSuchFile {
+      previous = nil
+    }
     try replace(file, with: encrypted)
     // A fulfilled mutation means ciphertext and the rename that replaced the file have reached
-    // the drive, before publishing it to windows. A failed one puts the previous file back, so a
-    // reread shows the unchanged file the failure reports.
+    // the drive, before publishing it to windows. A failed one tries to put the previous file
+    // back, so a reread shows the unchanged file the failure reports.
     do {
       try sync(file)
       try sync(folder)
@@ -1358,7 +1362,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
       if let previous {
         try? replace(file, with: previous)
         try? sync(file)
-      } else if !existed {
+      } else {
         try? FileManager.default.removeItem(at: file)
       }
       try? sync(folder)
