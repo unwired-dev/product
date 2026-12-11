@@ -1251,17 +1251,11 @@ final class InboxTests: XCTestCase {
     XCTAssertFalse(app.buttons["Outbox"].exists)
     app.buttons["All Inboxes"].tap()
     XCTAssertTrue(rowan.waitForExistence(timeout: 10))
-    // #3975: Primary's Drafts screen leaves out Work's Draft. Its count comes from the same Drafts,
-    // so without a count the Primary Profile has none to list.
-    let counted = app.buttons.matching(
-      NSPredicate(format: "label == %@ AND value MATCHES %@", "Drafts", "[0-9]+ Drafts?")
-    ).firstMatch
-    if counted.waitForExistence(timeout: 5) {
-      showDrafts(app)
-      XCTAssertFalse(draft.waitForExistence(timeout: 5))
-      showAllInboxes(app)
-      XCTAssertTrue(rowan.waitForExistence(timeout: 10))
-    }
+    // #3975: Primary's Drafts screen leaves out Work's Draft.
+    showDrafts(app)
+    XCTAssertFalse(draft.waitForExistence(timeout: 5))
+    showAllInboxes(app)
+    XCTAssertTrue(rowan.waitForExistence(timeout: 10))
     // Synthetic Graph holds the Work report a minute after the Undo Send Window.
     XCTAssertLessThan(
       Date().timeIntervalSince(sentAt), 70, "The Primary Profile was checked after Work's send")
@@ -1303,7 +1297,10 @@ final class InboxTests: XCTestCase {
     // The Draft belongs to its mailbox's Profile, so it returns with the mailbox.
     moveMailbox("casey@example.invalid", from: "Work", to: "Primary Profile", primary, app)
     XCTAssertTrue(jordan.waitForExistence(timeout: 20))
+    showDrafts(app)
     XCTAssertTrue(draft.waitForExistence(timeout: 10))
+    showAllInboxes(app)
+    XCTAssertTrue(jordan.waitForExistence(timeout: 10))
     // Delivery has taken Work's message, so no Outbox returns with the mailbox.
     XCTAssertTrue(outbox.waitForNonExistence(timeout: 90))
     XCTAssertFalse(sending.exists)
@@ -1868,13 +1865,15 @@ final class InboxTests: XCTestCase {
   // collapses it behind the list's Back. The row then selects its view, which a compact window
   // shows in place of the sidebar.
   private func chooseInSidebar(_ row: XCUIElement, _ app: XCUIApplication) {
-    if !row.waitForExistence(timeout: 5) || !row.isHittable {
-      let back = app.navigationBars.buttons.matching(
-        NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Back", "Back,")
-      ).firstMatch
-      if back.exists && back.isHittable { back.tap() } else { showSidebar(app) }
+    let back = app.navigationBars.buttons.matching(
+      NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Back", "Back,")
+    ).firstMatch
+    let hittable = { (element: XCUIElement) in element.exists && element.isHittable }
+    // A reader in a compact window is two Backs from the sidebar.
+    for _ in 0..<3 where !(row.waitForExistence(timeout: 5) && row.isHittable) {
+      if hittable(back) { back.tap() } else { showSidebar(app) }
     }
-    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    waitUntil { hittable(row) }
     row.tap()
     waitUntil { !row.exists || row.isSelected || !row.isHittable }
   }
@@ -1883,10 +1882,8 @@ final class InboxTests: XCTestCase {
   // Mailboxes and the iPad sidebar's row above Settings open. This shows it from Mailboxes, the
   // Inbox or a reader over it.
   private func showDrafts(_ app: XCUIApplication) {
-    // A connection's own Drafts folder has no Draft count.
-    let row = app.buttons.matching(
-      NSPredicate(format: "label == %@ AND value MATCHES %@", "Drafts", "[0-9]+ Drafts?")
-    ).firstMatch
+    // A connection's own Drafts folder adds its mailbox to the label.
+    let row = app.buttons.matching(NSPredicate(format: "label == %@", "Drafts")).firstMatch
     if UIDevice.current.userInterfaceIdiom == .pad {
       chooseInSidebar(row, app)
       return
