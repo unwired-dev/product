@@ -15,6 +15,7 @@ import { inboxFolder } from '@private-email/mail-core/imap-inbox';
 import {
   inboxMessages,
   inboxUnlisted,
+  withoutSearchLeft,
 } from '@private-email/mail-core/mailboxes';
 import { spacing } from '@private-email/mail-core/theme';
 import { use, useDeferredValue, useEffect, useMemo, useState } from 'react';
@@ -96,11 +97,14 @@ export function useInboxSearch(
     scoped,
     several,
     folder,
+    folderOf,
   }: Readonly<{
     mailboxes: readonly InboxMailbox[];
     shown: readonly InboxMailbox[];
     // The shown mailbox's or folder's messages.
     listed: Parameters<typeof searchMessages<InboxMailbox>>[0];
+    // The folder or view each listed message is in.
+    folderOf: (mailbox: string, id: string) => string;
     history: Parameters<typeof useSearchedHistory>[1];
     profile: string;
     scoped: ViewScope;
@@ -133,9 +137,16 @@ export function useInboxSearch(
     (several || (folder !== undefined && folder !== inboxFolder));
   const searchesAll = widens && all;
   const everyInbox = useMemo(() => ({ profile }), [profile]);
+  // Search leaves out the rows a mailbox's search leaves out, which the list keeps (#3958).
   const searchable = useMemo(
-    () => (searchesAll ? inboxMessages(mailboxes, everyInbox) : listed),
-    [searchesAll, mailboxes, everyInbox, listed],
+    () =>
+      searchesAll
+        ? withoutSearchLeft(
+            inboxMessages(mailboxes, everyInbox),
+            () => inboxFolder,
+          )
+        : withoutSearchLeft(listed, folderOf),
+    [searchesAll, mailboxes, everyInbox, listed, folderOf],
   );
   // Searches only the mail saved on this device, so it works offline and asks Gmail nothing.
   const { results, bodiesSearched } = useSavedResults(searchable, searched);

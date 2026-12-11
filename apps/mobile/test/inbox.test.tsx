@@ -1305,6 +1305,39 @@ describe('connected Gmail Inbox', () => {
     ).resolves.toBeVisible();
   });
 
+  it('leaves out of a search the mail it leaves out, which the list shows (#3958)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    const left = gmail.deliver({ subject: 'Café by the river' });
+    gmail.deliver({ subject: 'Café on the hill' });
+    const store = createInboxStore(savedOnly(gmail.native));
+    const inbox = searchLeaving(store, left);
+    try {
+      await inbox.load();
+      await render(
+        <InboxProvider mailboxes={singleMailbox(inbox, 'work-mailbox')}>
+          <Inbox
+            selected={undefined}
+            onSelect={() => undefined}
+          />
+        </InboxProvider>,
+      );
+      await screen.findByRole('button', { name: /Café by the river/u });
+      const field = screen.getByLabelText('Search senders and subjects');
+      await fireEvent(field, 'focus');
+      await fireEvent.changeText(field, 'cafe');
+      await expect(
+        screen.findByRole('button', { name: /Café on the hill/u }),
+      ).resolves.toBeVisible();
+      expect(
+        screen.queryByRole('button', { name: /Café by the river/u }),
+      ).toBeNull();
+    } finally {
+      await cleanup();
+      store.forget();
+    }
+  });
+
   it('never shows a delayed online answer for a query the person has since replaced', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
@@ -5536,3 +5569,25 @@ describe('window bar', () => {
     ]).toStrictEqual([0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1]);
   });
 });
+
+// `store`, whose Inbox names `left` as mail a search leaves out, as a Microsoft folder's search
+// leaves out mail its history saw leave before the cache did.
+function searchLeaving(
+  store: ReturnType<typeof createInboxStore>,
+  left: string,
+) {
+  let source = store.getSnapshot();
+  let shown = source;
+  return {
+    ...store,
+    getSnapshot: () => {
+      const state = store.getSnapshot();
+      if (state !== source) {
+        source = state;
+        shown =
+          state.kind === 'ready' ? { ...state, searchLeft: [left] } : state;
+      }
+      return shown;
+    },
+  };
+}

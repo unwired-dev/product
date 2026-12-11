@@ -232,6 +232,32 @@ function useRetainedView(mailbox: InboxMailbox | undefined, folder: string) {
   }, [store, folder]);
 }
 
+// The folder each listed row is in: its own in a Unified Mailbox or Pins, or else the chosen one.
+const folderLookup = (
+  entries:
+    | ReadonlyArray<
+        Readonly<{
+          mailbox: Readonly<{ id: string }>;
+          message: Readonly<{ id: string }>;
+          folder: string;
+        }>
+      >
+    | undefined,
+  chosen: string,
+) => {
+  if (entries === undefined) {
+    return (_mailbox: string, _id: string) => chosen;
+  }
+  const folders = new Map(
+    entries.map(({ mailbox, message, folder }) => [
+      `${mailbox.id}\n${message.id}`,
+      folder,
+    ]),
+  );
+  return (mailbox: string, id: string) =>
+    folders.get(`${mailbox}\n${id}`) ?? inboxFolder;
+};
+
 // The list a window shows: the Unified Mailbox or Pins it chose, or else its chosen mailbox's
 // folder. `folderOf` names the folder or view a row is listed in, which its actions are those of.
 export function useListedMailbox<E>(
@@ -249,18 +275,11 @@ export function useListedMailbox<E>(
   const unified = useUnifiedMailbox(shown, role);
   const pins = usePinsMailbox(shown, options.view.pins === true);
   const listedEntries = pins?.entries ?? unified?.entries;
-  const rowFolder = useMemo(
-    () =>
-      new Map(
-        listedEntries?.map(({ mailbox, message, folder }) => [
-          `${mailbox.id}\n${message.id}`,
-          folder,
-        ]),
-      ),
-    [listedEntries],
+  // Kept between renders, so the search entries built from it are too.
+  const folderOf = useMemo(
+    () => folderLookup(listedEntries, chosen.folder),
+    [listedEntries, chosen.folder],
   );
-  const folderOf = (mailbox: string, id: string) =>
-    rowFolder.get(`${mailbox}\n${id}`) ?? inboxFolder;
   if (options.view.pins === true) {
     return {
       ...chosen,
@@ -279,7 +298,7 @@ export function useListedMailbox<E>(
     return {
       ...chosen,
       missing: [],
-      folderOf: (_mailbox: string, _id: string) => chosen.folder,
+      folderOf,
     };
   }
   // Reaching the end reveals each Gmail mailbox's older downloaded mail with the role.

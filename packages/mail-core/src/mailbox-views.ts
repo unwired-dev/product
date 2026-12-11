@@ -1031,6 +1031,34 @@ const folderMessages = (mailbox: BrowsableMailbox, name: string) => {
   );
 };
 
+// Entries without the rows their mailbox's Inbox or view names under `key`; the same entries
+// when it names none. A Unified Mailbox's row names its own folder: a Microsoft message keeps its
+// ID when it moves, so two of its rows can share one.
+const withoutListed = <
+  E extends Readonly<{
+    mailbox: BrowsableMailbox & Readonly<{ id: string }>;
+    message: Readonly<{ id: string }>;
+    folder?: string;
+  }>,
+>(
+  key: 'searchOnly' | 'searchLeft',
+  entries: readonly E[],
+  folderOf: (mailbox: string, id: string) => string,
+) => {
+  const named = ({ mailbox, message, folder: own }: E) => {
+    const state = gmailMailbox(mailbox)?.state;
+    const folder = own ?? folderOf(mailbox.id, message.id);
+    const ids =
+      folder === inboxFolder
+        ? state?.[key]
+        : state?.views?.find((view) => view.label === folder)?.[key];
+    return ids?.includes(message.id) === true;
+  };
+  return entries.some(named)
+    ? entries.filter((entry) => !named(entry))
+    : entries;
+};
+
 // A window's ordinary list: its entries without the rows a mailbox lists only for a search under
 // way, in this window or another, so the list stays contiguous with its downloaded mail (#3791).
 // Pins list their rows whatever a search lists.
@@ -1038,25 +1066,26 @@ export const withoutSearchOnly = <
   E extends Readonly<{
     mailbox: BrowsableMailbox & Readonly<{ id: string }>;
     message: Readonly<{ id: string }>;
+    folder?: string;
   }>,
 >(
   entries: readonly E[],
   folderOf: (mailbox: string, id: string) => string,
   pins: boolean | undefined,
-) => {
-  const searchOnly = ({ mailbox, message }: E) => {
-    const state = gmailMailbox(mailbox)?.state;
-    const folder = folderOf(mailbox.id, message.id);
-    const ids =
-      folder === inboxFolder
-        ? state?.searchOnly
-        : state?.views?.find((view) => view.label === folder)?.searchOnly;
-    return ids?.includes(message.id) === true;
-  };
-  return pins !== true && entries.some(searchOnly)
-    ? entries.filter((entry) => !searchOnly(entry))
-    : entries;
-};
+) => (pins === true ? entries : withoutListed('searchOnly', entries, folderOf));
+
+// The entries a search matches: without the rows a mailbox's search under way leaves out, which
+// ordinary lists keep, so a search in one window leaves the others' lists as they were (#3958).
+export const withoutSearchLeft = <
+  E extends Readonly<{
+    mailbox: BrowsableMailbox & Readonly<{ id: string }>;
+    message: Readonly<{ id: string }>;
+    folder?: string;
+  }>,
+>(
+  entries: readonly E[],
+  folderOf: (mailbox: string, id: string) => string,
+) => withoutListed('searchLeft', entries, folderOf);
 
 // Whether a mailbox has listed nothing yet in one of its folders or views.
 export const folderUnlisted = (mailbox: BrowsableMailbox, name: string) =>
