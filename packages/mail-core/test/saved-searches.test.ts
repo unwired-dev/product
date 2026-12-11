@@ -131,9 +131,6 @@ describe('stored Saved Searches', () => {
     await expect(store.rename('primary', contracts.id, ' ')).resolves.toBe(
       false,
     );
-    // A Saved Search as `searches` lists it saves as it is.
-    const [listed] = (await store.searches('primary'))!;
-    await expect(store.save('primary', listed!)).resolves.toBe(true);
     await expect(store.remove('primary', fromMum.id)).resolves.toBe(true);
     // A rename asked before another window removed it leaves it removed.
     await expect(store.rename('primary', fromMum.id, 'Mum')).resolves.toBe(
@@ -289,6 +286,31 @@ describe('synchronized Saved Searches', () => {
     await mac.synchronize();
     await phone.synchronize();
     await expect(phone.searches('primary')).resolves.toStrictEqual([]);
+  });
+
+  it('removes a Saved Search only while it is the version shown, never one another device wrote', async () => {
+    expect.hasAssertions();
+    const { mac, phone } = devices();
+    await mac.save('primary', contracts);
+    await mac.synchronize();
+    await phone.synchronize();
+    const [shown] = (await mac.searches('primary'))!;
+    // A Saved Search as `searches` lists it saves as it is.
+    await expect(mac.save('primary', shown!)).resolves.toBe(true);
+    await phone.save('primary', { ...contracts, name: 'Leases' });
+    await phone.synchronize();
+    await mac.synchronize();
+    await expect(mac.remove('primary', contracts.id, shown)).resolves.toBe(
+      false,
+    );
+    await expect(mac.searches('primary')).resolves.toStrictEqual([
+      { ...synced(contracts), name: 'Leases' },
+    ]);
+    const [current] = (await mac.searches('primary'))!;
+    await expect(mac.remove('primary', contracts.id, current)).resolves.toBe(
+      true,
+    );
+    await expect(mac.searches('primary')).resolves.toStrictEqual([]);
   });
 
   it('keeps an offline save pending and publishes it once Private Sync is back', async () => {

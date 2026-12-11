@@ -131,8 +131,20 @@ export function createSavedSearches(
       name.trim() === ''
         ? Promise.resolve(false)
         : items.update(profile, id, (search) => ({ ...search, name })),
-    // Removes `profile`'s Saved Search `id`. Resolves whether storage no longer holds it.
-    remove: items.remove,
+    // Removes `profile`'s Saved Search `id`, given `shown`, only while it is still the version shown,
+    // so a removal never takes a version another device wrote meanwhile. Resolves whether storage
+    // no longer holds it.
+    remove: (profile: string, id: string, shown?: SavedSearch) =>
+      items.remove(
+        profile,
+        id,
+        (current) =>
+          shown === undefined ||
+          current === undefined ||
+          (current.name === shown.name &&
+            current.query === shown.query &&
+            JSON.stringify(current.view) === JSON.stringify(shown.view)),
+      ),
     // Merges Private Sync into this device's Saved Searches and publishes this device's changes;
     // resolves once no pass is running.
     synchronize: items.synchronize,

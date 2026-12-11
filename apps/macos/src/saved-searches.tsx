@@ -24,20 +24,10 @@ type Store = Pick<
   'searches' | 'save' | 'rename' | 'remove' | 'synchronize'
 >;
 
-// A Saved Search store that tells every window when a change through it ends, and again when the
-// Private Sync pass the change starts ends, which can move the change to a conflict copy, so each
-// reads its Profile's Saved Searches again.
+// A Saved Search store that tells every window when a change through it ends, so each reads its
+// Profile's Saved Searches again.
 export function watchedSavedSearches(store: Store) {
   const listeners = new Set<() => void>();
-  const tell = () => {
-    for (const listener of listeners) {
-      listener();
-    }
-  };
-  const synchronized = async () => {
-    await store.synchronize();
-    tell();
-  };
   // Resolves whether storage made the change, and tells the listeners either way.
   const changed = async (change: () => Promise<boolean>) => {
     let done = false;
@@ -46,9 +36,8 @@ export function watchedSavedSearches(store: Store) {
     } catch {
       // A storage call that rejects made no change.
     }
-    tell();
-    if (done) {
-      void synchronized();
+    for (const listener of listeners) {
+      listener();
     }
     return done;
   };
@@ -59,8 +48,8 @@ export function watchedSavedSearches(store: Store) {
       changed(() => store.save(profile, search)),
     rename: (profile: string, id: string, name: string) =>
       changed(() => store.rename(profile, id, name)),
-    remove: (profile: string, id: string) =>
-      changed(() => store.remove(profile, id)),
+    remove: (profile: string, id: string, shown?: SavedSearch) =>
+      changed(() => store.remove(profile, id, shown)),
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {
@@ -202,7 +191,7 @@ export function useSavedSearchActions(
   };
   const remove = async (search: SavedSearch) => {
     report(
-      await store.remove(search.profile, search.id),
+      await store.remove(search.profile, search.id, search),
       t('savedSearches.notDeleted'),
       t('savedSearches.notDeletedDetail'),
     );

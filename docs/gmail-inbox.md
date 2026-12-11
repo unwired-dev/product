@@ -263,7 +263,8 @@ Inbox opens, returns to the foreground or leaves it, and each change, a rename i
 publishes at once when it can. On Mac, each window's Saved Searches section reads them again once
 the pass it starts on opening or on returning to the app ends. Each listed Saved Search says whether it has a change Private Sync does not hold yet. A
 Saved Search changed on two devices keeps the first one written under its id and this
-device's edit as a conflict copy; a removal yields to an edit made elsewhere.
+device's edit as a conflict copy; a removal yields to an edit made elsewhere, and removing a
+Saved Search as a window showed it removes nothing once another device's version has replaced it.
 
 On Mac ([#3875](https://github.com/unwired-dev/product/issues/3875)), a search's results
 start with **Top Hits** and **Save Search…**, which asks for a name in a sheet and saves the

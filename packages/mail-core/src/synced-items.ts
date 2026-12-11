@@ -549,10 +549,17 @@ export function createSyncedItems<Item extends Owned, Encoded>(
           ? undefined
           : withItems(document, withItem(document.items, change(current)));
       }),
-    // Removes `profile`'s item `id`. Resolves whether storage no longer holds it.
-    remove: (profile: string, id: string) =>
+    // Removes `profile`'s item `id` while `accepts` the item stored under that id now. Resolves
+    // whether storage no longer holds it.
+    remove: (
+      profile: string,
+      id: string,
+      accepts: (current: Item | undefined) => boolean = () => true,
+    ) =>
       changingThenPublishing((document) =>
-        withItems(document, withoutItem(document.items, profile, id)),
+        accepts(document.items.find((each) => each.id === id))
+          ? withItems(document, withoutItem(document.items, profile, id))
+          : undefined,
       ),
     // Merges Private Sync into this device's items and publishes this device's changes; resolves
     // once no pass is running.

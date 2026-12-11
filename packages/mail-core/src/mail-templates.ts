@@ -337,7 +337,7 @@ export function createMailTemplates(
         : Promise.resolve(false);
     },
     // Removes `profile`'s template `id`. Resolves whether storage no longer holds it.
-    remove: items.remove,
+    remove: (profile: string, id: string) => items.remove(profile, id),
     // Merges Private Sync into this device's templates and publishes this device's changes;
     // resolves once no pass is running.
     synchronize: items.synchronize,
