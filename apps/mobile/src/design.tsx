@@ -710,7 +710,7 @@ export function ArrowKeys({
   readonly onBack?: () => void;
   readonly down?: boolean;
   readonly onDown?: () => void;
-  readonly onUndo?: (redo: boolean) => void;
+  readonly onUndo?: ((redo: boolean) => void) | undefined;
   readonly onPalette?: () => void;
   readonly onMessage?: ((next: boolean) => void) | undefined;
   readonly onMove?: (() => void) | undefined;

@@ -1912,6 +1912,16 @@ same way. The captures "Draft editor page New Message with its body focused", "D
 saved Draft with its body focused" and "Draft editor page Reply with its body focused" are named
 with the appearance.
 
+`testDraftEditorSignature` runs on a `registration-draft-editor` Release build with
+`UNWIRED_JOURNEY=testDraftEditorSignature`
+([#3902](https://github.com/unwired-dev/product/issues/3902)). After signing in it gives the
+sending identity the signature "Pat Example" in Settings › Signatures, then opens New Message,
+whose signature shows after the page body under "Signature for {address}". The page body is
+typed into, and the caption sits 12pt below the body's last line on iPhone and 16pt on iPad, as
+the approved S1 frames draw it, captured as "Draft editor page signature after the last line".
+**Save Draft** closes it, and the reopened saved Draft keeps the signature. The
+captures are named with the appearance.
+
 ## iPhone and iPad composer Command-Return journey
 
 `testComposerCommandReturn` runs on a `registration-declined` Release build with

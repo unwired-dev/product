@@ -178,7 +178,7 @@ async function open(
         requests.push(decoded.type);
       } else if (decoded.type === 'key') {
         keys.push(decoded.key);
-      } else {
+      } else if (decoded.type !== 'height') {
         posted.push(decoded);
       }
     },
