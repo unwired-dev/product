@@ -190,6 +190,7 @@ export function ThankReview({
   draft,
   people,
   disabled,
+  applicable = true,
   onApply,
   onKeep,
 }: {
@@ -197,6 +198,8 @@ export function ThankReview({
   // The people under review, until Apply Changes or Keep Recipients.
   readonly people: Introduced | undefined;
   readonly disabled: boolean;
+  // Whether Apply Changes can make its edit now; Keep Recipients does not wait for it.
+  readonly applicable?: boolean;
   readonly onApply: (apply: (current: Draft) => Draft | undefined) => void;
   readonly onKeep: () => void;
 }) {
@@ -264,7 +267,7 @@ export function ThankReview({
               <Button
                 fill="accent"
                 label={t('drafts.introduction.apply')}
-                disabled={disabled}
+                disabled={disabled || !applicable}
                 onPress={() => {
                   onApply(plan.apply);
                 }}

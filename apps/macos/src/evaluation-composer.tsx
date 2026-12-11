@@ -289,18 +289,32 @@ const addressed = ({ to, cc, bcc }: Draft): Recipients => ({ to, cc, bcc });
 const sameEntry = (one: Recipient, other: Recipient) =>
   one.address.toLowerCase() === other.address.toLowerCase() &&
   one.name === other.name;
-// The Draft with each recipient whose field differs between `from` and `to` moved to its place in
-// `to`, while the Draft still has that entry, name and all, in its `from` field; every other
+// The Draft with each of `people` whose field or place differs between `from` and `to` moved to its
+// place in `to`, while the Draft still has that entry, name and all, in its `from` field; every other
 // recipient stays as it is. All of them leave before any arrives, and each arrives after the
 // nearest recipient before it in `to` that the Draft still has, so each keeps its place.
-const moved = (draft: Draft, from: Recipients, to: Recipients): Draft => {
+const moved = (
+  draft: Draft,
+  {
+    from,
+    to,
+    people,
+  }: Readonly<{ from: Recipients; to: Recipients; people: Introduced }>,
+): Draft => {
   const before = { ...draft, ...from };
   const fields = ['to', 'cc', 'bcc'] as const;
   const moves = fields.flatMap((field) =>
     to[field].flatMap((recipient, index) => {
       const was = recipientRole(before, recipient.address);
+      const address = recipient.address.toLowerCase();
+      const reviewed = [people.introducer, people.introduced].some(
+        (person) => person.address.toLowerCase() === address,
+      );
+      const stays =
+        was === field && from[field][index]?.address.toLowerCase() === address;
       return was === undefined ||
-        was === field ||
+        !reviewed ||
+        stays ||
         recipientRole(draft, recipient.address) !== was ||
         !draft[was].some((each) => sameEntry(each, recipient))
         ? []
@@ -1120,14 +1134,14 @@ function EvaluationEditor({
       after: addressed(next),
       people,
     };
+    // A selection in a table, whose offsets leave its cells out, becomes a caret after the line.
+    const { start, end } =
+      reported.table === true ? { start: 0, end: 0 } : reported.selection;
     run({
       type: 'replace',
       revision: reported.revision,
       document: next.body,
-      selection: {
-        start: reported.selection.start + added,
-        end: reported.selection.end + added,
-      },
+      selection: { start: start + added, end: end + added },
     });
     // Command-Z reaches the page's history from its body.
     view.current?.requestFocus();
@@ -1135,9 +1149,13 @@ function EvaluationEditor({
   };
   // Moves the recipients Apply Changes moved `from` one place `to` the other, each while it is still
   // where Apply Changes or its Undo left it.
-  const moveRecipients = (from: Recipients, to: Recipients) => {
+  const moveRecipients = (
+    from: Recipients,
+    to: Recipients,
+    people: Introduced,
+  ) => {
     const latest = authored.current;
-    const next = moved(latest, from, to);
+    const next = moved(latest, { from, to, people });
     if (next !== latest) {
       change(next);
     }
@@ -1149,7 +1167,7 @@ function EvaluationEditor({
     const pending = thankNext.current;
     thankNext.current = undefined;
     if (pending !== undefined && pending.revision === next.replaced) {
-      moveRecipients(pending.before, pending.after);
+      moveRecipients(pending.before, pending.after, pending.people);
       thankEdits.current.push({ ...pending, applied: true });
       setThanked(authored.current);
       return;
@@ -1166,9 +1184,9 @@ function EvaluationEditor({
     )) {
       edit.applied = !edit.applied;
       if (edit.applied) {
-        moveRecipients(edit.before, edit.after);
+        moveRecipients(edit.before, edit.after, edit.people);
       } else {
-        moveRecipients(edit.after, edit.before);
+        moveRecipients(edit.after, edit.before, edit.people);
       }
     }
   };
@@ -1813,7 +1831,8 @@ function EvaluationEditor({
         <ThankReview
           draft={draft}
           people={thanking}
-          disabled={locked || shown === undefined}
+          disabled={locked}
+          applicable={shown !== undefined}
           onApply={applyThanks}
           onKeep={() => {
             setThanking(undefined);

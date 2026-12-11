@@ -1702,6 +1702,76 @@ describe('the Tiptap evaluation composer', () => {
     expect(recipients()).toStrictEqual([lena, moved[1]]);
   });
 
+  it('puts the introduced person first in To, as the current composer does, and back with Undo (#3948)', async () => {
+    expect.hasAssertions();
+    injectedScripts.length = 0;
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await drafts.load();
+    await drafts.create({ id: alex, address: 'alex@example.invalid' });
+    const [created] = draftsOf(drafts.getSnapshot());
+    ok(created, 'Expected a Draft');
+    const introducer = {
+      name: 'Ondřej Beneš',
+      address: 'ondrej@example.invalid',
+    };
+    const introduced = {
+      name: 'Lena Fischer',
+      address: 'lena@example.invalid',
+    };
+    const reply: SemanticDocument = [
+      { kind: 'paragraph', spans: [{ text: 'Sounds good' }] },
+    ];
+    await drafts.update(
+      {
+        ...created,
+        to: [introducer, { address: 'bob@example.invalid' }, introduced],
+        body: reply,
+      },
+      created,
+    );
+    offerReview(created.id, { introducer, introduced });
+    await render(<App drafts={drafts} />);
+    await press(/^Draft\./u);
+    const { report, revision } = simulatedPage();
+    // A caret in a table, whose offsets leave its cells out, goes after the line.
+    await report({ selection: { start: 4, end: 4 }, table: true });
+    const thanks = 'Thanks, Ondřej (moving you to Bcc).';
+    const thanked: SemanticDocument = [
+      { kind: 'paragraph', spans: [{ text: thanks }] },
+      ...reply,
+    ];
+    const applied = revision();
+    await press('Apply Changes');
+    expect(injectedScripts.at(-2)).toBe(
+      commandScript({
+        type: 'replace',
+        revision: applied,
+        document: thanked,
+        selection: { start: thanks.length + 1, end: thanks.length + 1 },
+      }),
+    );
+    const order = () =>
+      screen
+        .getAllByRole('button', { name: /^(?:To|Bcc): /u })
+        .map((button) => button.props.accessibilityLabel);
+    await report({ document: thanked, replaced: applied });
+    const moved = order();
+    await report({ document: reply, restored: true, replacements: [] });
+    expect({ moved, undone: order() }).toStrictEqual({
+      moved: [
+        'To: Lena Fischer <lena@example.invalid>',
+        'To: bob@example.invalid',
+        'Bcc: Ondřej Beneš <ondrej@example.invalid>',
+      ],
+      undone: [
+        'To: Ondřej Beneš <ondrej@example.invalid>',
+        'To: bob@example.invalid',
+        'To: Lena Fischer <lena@example.invalid>',
+      ],
+    });
+  });
+
   it('runs an Insert command or writing tool from the Slash Command Menu once the page removed its query', async () => {
     expect.hasAssertions();
     injectedScripts.length = 0;

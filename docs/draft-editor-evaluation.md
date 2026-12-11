@@ -377,10 +377,12 @@ the current composer's:
   composer's **Review these changes** over the top of the page body; nothing
   changes until **Apply Changes**, and **Keep Recipients** dismisses it.
   **Apply Changes** makes the thank-you line the body's first paragraph in the
-  body revision the page reported, as one page edit, and moves the introducer to
-  Bcc and the introduced person to To once the page reports that edit, then
-  returns focus to the page and shows the **Recipients changed** toast. Apply
-  Changes waits until the page is ready, and a page that refused the line
+  body revision the page reported, as one page edit, keeping the caret where it
+  was, or after the line when it was in a table, and moves the introducer to
+  Bcc and the introduced person to the front of To once the page reports that
+  edit, then returns focus to the page and shows the **Recipients changed**
+  toast. Apply Changes waits until the page is ready, while Keep Recipients
+  does not, and a page that refused the line
   because its body changed first shows the review again. The toast's **Undo**
   runs the page's Undo for the body revision the page reported last, while the
   Draft is still the one Apply Changes made, so the page refuses it after an
