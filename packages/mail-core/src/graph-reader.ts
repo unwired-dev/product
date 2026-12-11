@@ -901,7 +901,10 @@ export function createGraphReader(
             checkpoint: entry.checkpoint,
             ...(graphHistory === undefined ? {} : { graphHistory }),
           },
-      { view: entry.label, graphHistory },
+      {
+        view: entry.label,
+        ...(graphHistory === undefined ? {} : { graphHistory }),
+      },
     );
     return next.pipe(
       Option.map(({ messages, checkpoint, graphHistory: history }) => ({
