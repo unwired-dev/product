@@ -125,8 +125,9 @@ describe('stored Saved Searches', () => {
     const { store } = storage();
     await store.save('primary', contracts);
     await store.save('primary', fromMum);
+    const [listed] = (await store.searches('primary'))!;
     await expect(
-      store.save('primary', { ...contracts, name: 'Leases' }),
+      store.save('primary', { ...listed!, name: 'Leases' }),
     ).resolves.toBe(true);
     await expect(store.remove('primary', fromMum.id)).resolves.toBe(true);
     await expect(store.searches('primary')).resolves.toStrictEqual([

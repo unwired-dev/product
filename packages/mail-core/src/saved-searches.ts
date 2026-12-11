@@ -114,8 +114,14 @@ export function createSavedSearches(
     searches: items.items,
     // Adds a Saved Search to `profile`, or replaces its Saved Search with the same id, which is how
     // it is renamed. Resolves whether storage holds it; a blank name or query, or an id native code
-    // could not publish, is never stored.
-    save: (profile: string, search: Omit<SavedSearch, 'profile'>) =>
+    // could not publish, is never stored. A Saved Search as `searches` lists it saves as it is.
+    save: (
+      profile: string,
+      {
+        pending: _pending,
+        ...search
+      }: Omit<SavedSearch, 'profile'> & Readonly<{ pending?: boolean }>,
+    ) =>
       Option.match(decodeSavedSearch({ ...search, profile }, strict), {
         onNone: () => Promise.resolve(false),
         onSome: (saved) => items.save(saved),
