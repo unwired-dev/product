@@ -1048,20 +1048,24 @@ const folderMessages = (mailbox: BrowsableMailbox, name: string) => {
   );
 };
 
-// The rows a mailbox's Inbox or folder names under `key`. An IMAP one lists rows only for a saved
-// search and leaves none out.
-const listedUnder = (
+// The rows a Gmail or Microsoft Inbox or view names under `key`.
+const gmailListed = (
   key: 'searchOnly' | 'searchLeft',
   mailbox: BrowsableMailbox,
   folder: string,
 ) => {
-  const gmail = gmailMailbox(mailbox)?.state;
-  if (gmail !== undefined) {
-    return folder === inboxFolder
-      ? gmail[key]
-      : gmail.views?.find((view) => view.label === folder)?.[key];
-  }
-  const { inbox, state } = mailbox;
+  const state = gmailMailbox(mailbox)?.state;
+  return folder === inboxFolder
+    ? state?.[key]
+    : state?.views?.find((view) => view.label === folder)?.[key];
+};
+
+// The rows an IMAP Inbox or folder lists only for a saved search; it leaves none out.
+const imapListed = (
+  key: 'searchOnly' | 'searchLeft',
+  { inbox, state }: BrowsableMailbox,
+  folder: string,
+) => {
   if (key !== 'searchOnly' || !('openFolder' in inbox)) {
     return undefined;
   }
@@ -1072,6 +1076,14 @@ const listedUnder = (
   }
   const view = inbox.folder(folder);
   return view.kind === 'ready' ? view.searchOnly : undefined;
+};
+
+// Each named list once as a set: a search can name a folder's whole downloaded history.
+const listedSets = new WeakMap<readonly string[], ReadonlySet<string>>();
+const listedSet = (ids: readonly string[]) => {
+  const known = listedSets.get(ids) ?? new Set(ids);
+  listedSets.set(ids, known);
+  return known;
 };
 
 // Entries without the rows their mailbox's Inbox or view names under `key`; the same entries
@@ -1090,7 +1102,10 @@ const withoutListed = <
 ) => {
   const named = ({ mailbox, message, folder: own }: E) => {
     const folder = own ?? folderOf(mailbox.id, message.id);
-    return listedUnder(key, mailbox, folder)?.includes(message.id) === true;
+    const ids = (
+      gmailMailbox(mailbox) === undefined ? imapListed : gmailListed
+    )(key, mailbox, folder);
+    return ids !== undefined && listedSet(ids).has(message.id);
   };
   return entries.some(named)
     ? entries.filter((entry) => !named(entry))

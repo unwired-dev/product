@@ -137,6 +137,12 @@ describe('saved search of IMAP downloaded history', () => {
     const read = inboxRow(inbox, 'INBOX 10');
     const archived = inboxRow(inbox, 'INBOX 20');
     expect(read.unread).toBe(true);
+    // The search's rows settle without reading their segments again.
+    const segments = vi
+      .spyOn(imap.native, 'openMailboxSegment')
+      .mockRejectedValue(
+        Object.assign(new Error('Synthetic offline'), { code: 'offline' }),
+      );
 
     await inbox.organize(read, { kind: 'read' });
     await inbox.organize(archived, { kind: 'archive', destination: 'Archive' });
@@ -144,10 +150,11 @@ describe('saved search of IMAP downloaded history', () => {
       expect(ready(inbox.getSnapshot()).pending).toBe(0);
     });
     expect(inboxRow(inbox, 'INBOX 10').unread).toBe(false);
-    expect(subjects(ready(inbox.getSnapshot()).messages)).not.toContain(
-      'INBOX 20',
+    expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
+      range('INBOX', 249, 0).filter((subject) => subject !== 'INBOX 20'),
     );
 
+    segments.mockRestore();
     end();
     end = await searched(inbox, 'INBOX');
     expect(inboxRow(inbox, 'INBOX 10').unread).toBe(false);
@@ -157,20 +164,23 @@ describe('saved search of IMAP downloaded history', () => {
     end();
   });
 
-  it('leaves the cached rows searchable when the history cannot be read', async () => {
+  it('leaves the cached rows and every other segment searchable when one segment cannot be read', async () => {
     expect.hasAssertions();
     const imap = createImap();
-    fill(imap, 'INBOX', 250);
+    fill(imap, 'INBOX', 800);
     const inbox = await opened(imap);
-    vi.spyOn(imap.native, 'openMailboxSegment').mockRejectedValue(
-      Object.assign(new Error('Synthetic offline'), { code: 'offline' }),
+    vi.spyOn(imap.native, 'openMailboxSegment').mockRejectedValueOnce(
+      new Error('Synthetic damaged segment'),
     );
 
     await searched(inbox, 'INBOX');
 
-    expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
-      range('INBOX', 249, 50),
-    );
-    expect(ready(inbox.getSnapshot()).searchOnly).toBeUndefined();
+    // The newest segment, INBOX 799 down to 300, is the one that fails.
+    const state = ready(inbox.getSnapshot());
+    expect(subjects(state.messages)).toStrictEqual([
+      ...range('INBOX', 799, 600),
+      ...range('INBOX', 299, 0),
+    ]);
+    expect(state.searchOnly).toHaveLength(300);
   });
 });
