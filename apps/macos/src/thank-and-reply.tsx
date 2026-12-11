@@ -24,11 +24,18 @@ import { textStyles, usePalette } from './theme.ts';
 // The M3 card: 380pt wide, centred, with 16pt padding and 10pt between its lines. A narrower
 // composer narrows it and stacks its buttons once they no longer fit side by side.
 const styles = StyleSheet.create({
+  // M3's card floats 12pt below the body's top, over the body, so the address fields stay in view.
+  reviewAnchor: { height: 0, zIndex: 1 },
+  review: {
+    position: 'absolute',
+    top: spacing.m,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+  },
   card: {
-    alignSelf: 'center',
     width: 380,
     maxWidth: '100%',
-    marginTop: spacing.m,
     padding: spacing.l,
     gap: 10,
     borderRadius: radius.alertMac,
@@ -147,8 +154,8 @@ export function OfferThankAndReply({
   return null;
 }
 
-// M3's Review these changes: each recipient Thank and Reply moves and the line it adds, above the
-// address fields. Nothing changes until Apply Changes.
+// M3's Review these changes: each recipient Thank and Reply moves and the line it adds, floating
+// over the top of the body. Nothing changes until Apply Changes.
 export function ThankReview({
   draft,
   people,
@@ -172,60 +179,68 @@ export function ThankReview({
   }
   const field = (name: 'to' | 'cc' | 'bcc') => t(`drafts.fields.${name}`);
   return (
-    <View style={styles.card}>
-      <View
-        collapsable={false}
-        style={StyleSheet.absoluteFill}>
-        <Glass cornerRadius={radius.alertMac} />
-      </View>
-      <Label
-        accessibilityRole="header"
-        style={[styles.title, { color: colors.textPrimary }]}>
-        {t('drafts.introduction.review')}
-      </Label>
-      {plan.moves.map(({ recipient, from, to }) => (
-        <View
-          key={recipient.address}
-          accessible
-          accessibilityLabel={t('drafts.introduction.moveLabel', {
-            name: recipient.name ?? recipient.address,
-            from: field(from),
-            to: field(to),
-          })}
-          style={styles.move}>
-          <Text
-            numberOfLines={1}
-            style={[styles.text, styles.name, { color: colors.textPrimary }]}>
-            {recipient.name ?? recipient.address}
-          </Text>
-          <Text style={[styles.text, { color: colors.textSecondary }]}>
-            {t('drafts.introduction.move', {
-              from: field(from),
-              to: field(to),
-            })}
-          </Text>
-        </View>
-      ))}
-      <Label style={[styles.text, { color: colors.textSecondary }]}>
-        {t('drafts.introduction.adds', { line: plan.line })}
-      </Label>
-      <View style={styles.buttons}>
-        <View style={styles.button}>
-          <Button
-            label={t('drafts.introduction.keep')}
-            disabled={disabled}
-            onPress={onKeep}
-          />
-        </View>
-        <View style={styles.button}>
-          <Button
-            fill="accent"
-            label={t('drafts.introduction.apply')}
-            disabled={disabled}
-            onPress={() => {
-              onApply(plan.apply);
-            }}
-          />
+    <View style={styles.reviewAnchor}>
+      <View style={styles.review}>
+        <View style={styles.card}>
+          <View
+            collapsable={false}
+            style={StyleSheet.absoluteFill}>
+            <Glass cornerRadius={radius.alertMac} />
+          </View>
+          <Label
+            accessibilityRole="header"
+            style={[styles.title, { color: colors.textOnGlass }]}>
+            {t('drafts.introduction.review')}
+          </Label>
+          {plan.moves.map(({ recipient, from, to }) => (
+            <View
+              key={recipient.address}
+              accessible
+              accessibilityLabel={t('drafts.introduction.moveLabel', {
+                name: recipient.name ?? recipient.address,
+                from: field(from),
+                to: field(to),
+              })}
+              style={styles.move}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.text,
+                  styles.name,
+                  { color: colors.textOnGlass },
+                ]}>
+                {recipient.name ?? recipient.address}
+              </Text>
+              <Text style={[styles.text, { color: colors.textDetail }]}>
+                {t('drafts.introduction.move', {
+                  from: field(from),
+                  to: field(to),
+                })}
+              </Text>
+            </View>
+          ))}
+          <Label style={[styles.text, { color: colors.textDetail }]}>
+            {t('drafts.introduction.adds', { line: plan.line })}
+          </Label>
+          <View style={styles.buttons}>
+            <View style={styles.button}>
+              <Button
+                label={t('drafts.introduction.keep')}
+                disabled={disabled}
+                onPress={onKeep}
+              />
+            </View>
+            <View style={styles.button}>
+              <Button
+                fill="accent"
+                label={t('drafts.introduction.apply')}
+                disabled={disabled}
+                onPress={() => {
+                  onApply(plan.apply);
+                }}
+              />
+            </View>
+          </View>
         </View>
       </View>
     </View>

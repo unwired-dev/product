@@ -5949,6 +5949,26 @@ function Editor({
             />
           </View>
         )}
+        <ThankReview
+          draft={draft}
+          people={thanking}
+          disabled={paused}
+          onApply={(apply) => {
+            fromControl();
+            setThanking(undefined);
+            // A change that no longer holds, as after a moved recipient was removed, does nothing.
+            const next = apply(authored.current);
+            if (next !== undefined) {
+              change(next);
+              setThanked(historyNow.current.present);
+              // Command-Z reaches the Draft's history from its body.
+              bodyInput.current?.focus();
+            }
+          }}
+          onKeep={() => {
+            setThanking(undefined);
+          }}
+        />
         <TextInput
           accessibilityLabel={t('drafts.body')}
           // As in the frames, the body draws no focus ring, which would cross its menus.
@@ -6073,26 +6093,6 @@ function Editor({
           arrows={!keys.some(({ key }) => key === 'ArrowDown')}
         />
         <QuotedText quoted={draft.quoted} />
-        <ThankReview
-          draft={draft}
-          people={thanking}
-          disabled={paused}
-          onApply={(apply) => {
-            fromControl();
-            setThanking(undefined);
-            // A change that no longer holds, as after a moved recipient was removed, does nothing.
-            const next = apply(authored.current);
-            if (next !== undefined) {
-              change(next);
-              setThanked(historyNow.current.present);
-              // Command-Z reaches the Draft's history from its body.
-              bodyInput.current?.focus();
-            }
-          }}
-          onKeep={() => {
-            setThanking(undefined);
-          }}
-        />
         <DraftAssets
           check={check}
           draft={draft}
