@@ -378,7 +378,8 @@ the current composer's:
   changes until **Apply Changes**, and **Keep Recipients** dismisses it.
   **Apply Changes** makes the thank-you line the body's first paragraph in the
   body revision the page reported, as one page edit, keeping the caret where it
-  was, or after the line when it was in a table, and moves the introducer to
+  was, or at the end of the line when it was in a
+  table, and moves the introducer to
   Bcc and the introduced person to the front of To once the page reports that
   edit, then returns focus to the page and shows the **Recipients changed**
   toast. Apply Changes waits until the page is ready, while Keep Recipients
@@ -386,7 +387,8 @@ the current composer's:
   because its body changed first shows the review again. The toast's **Undo**
   runs the page's Undo for the body revision the page reported last, while the
   Draft is still the one Apply Changes made, so the page refuses it after an
-  edit the host has not seen yet. The page's Undo of that edit, from the toast
+  edit the host has not seen yet, and
+  the toast closes if the page stops. The page's Undo of that edit, from the toast
   or Command-Z, moves each person back to their place, and its Redo moves them
   again, after the nearest recipient before them that is still there. A
   recipient added by hand stays, and so does anyone removed or moved by hand

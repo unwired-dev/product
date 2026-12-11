@@ -1734,7 +1734,7 @@ describe('the Tiptap evaluation composer', () => {
     await render(<App drafts={drafts} />);
     await press(/^Draft\./u);
     const { report, revision } = simulatedPage();
-    // A caret in a table, whose offsets leave its cells out, goes after the line.
+    // A caret in a table, whose offsets leave its cells out, goes to the end of the line.
     await report({ selection: { start: 4, end: 4 }, table: true });
     const thanks = 'Thanks, Ondřej (moving you to Bcc).';
     const thanked: SemanticDocument = [
@@ -1748,7 +1748,7 @@ describe('the Tiptap evaluation composer', () => {
         type: 'replace',
         revision: applied,
         document: thanked,
-        selection: { start: thanks.length + 1, end: thanks.length + 1 },
+        selection: { start: thanks.length, end: thanks.length },
       }),
     );
     const order = () =>

@@ -589,11 +589,15 @@ function EvaluationEditor({
   ) {
     setCaptured(undefined);
   }
+  // The Draft Apply Changes made, whose toast offers Undo while it is the one shown.
+  const [thanked, setThanked] = useState<Draft>();
   const stop = () => {
     pageStopped.current = true;
     paused.current?.(false);
     pageNow.current = undefined;
     forget();
+    // The page can no longer undo Thank and Reply's line, so its toast goes.
+    setThanked(undefined);
     setStopped(true);
   };
   // Whether a replacement waits for the page's next body report, which names only its base
@@ -1087,8 +1091,6 @@ function EvaluationEditor({
   };
   // Thank and Reply's review, which the Reply All it opened shows until Apply or Keep (#3948).
   const [thanking, setThanking] = useThankReview(opening.id);
-  // The Draft Apply Changes made, whose toast offers Undo while it is the one shown.
-  const [thanked, setThanked] = useState<Draft>();
   // Apply Changes' recipients, by the revision its line's replacement was computed from: the
   // recipients it moves once the page reports that edit, and back with its Undo. `applied` while
   // the page shows the line.
@@ -1134,9 +1136,10 @@ function EvaluationEditor({
       after: addressed(next),
       people,
     };
-    // A selection in a table, whose offsets leave its cells out, becomes a caret after the line.
+    // A selection in a table, whose offsets leave its cells out, becomes a caret at the end of the
+    // line, before its paragraph break.
     const { start, end } =
-      reported.table === true ? { start: 0, end: 0 } : reported.selection;
+      reported.table === true ? { start: -1, end: -1 } : reported.selection;
     run({
       type: 'replace',
       revision: reported.revision,
