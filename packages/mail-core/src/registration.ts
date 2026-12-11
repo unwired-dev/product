@@ -48,6 +48,32 @@ export const microsoftMailAvailable = Schema.is(
   Schema.Struct({ microsoftMail: Schema.Literal(true) }),
 );
 
+// The Mail Profiles that own one of `mailboxes`, the default Profile first: the groups whose order
+// Settings › Accounts arranges.
+export const orderedProfiles = (
+  profiles: ReadonlyArray<Readonly<{ id: string }>>,
+  mailboxes: ReadonlyArray<Readonly<{ profile: string }>>,
+) =>
+  [defaultProfile, ...profiles.map(({ id }) => id)].filter((profile) =>
+    mailboxes.some((mailbox) => mailbox.profile === profile),
+  );
+
+// Makes `change` for each of `profiles` in turn and returns those whose order the store refused.
+export const refusedOrders = async (
+  store: Readonly<{ getSnapshot: () => Readonly<{ orderFailure?: string }> }>,
+  profiles: readonly string[],
+  change: (profile: string) => Promise<unknown>,
+) => {
+  const refused: string[] = [];
+  for (const profile of profiles) {
+    await change(profile);
+    if (store.getSnapshot().orderFailure === profile) {
+      refused.push(profile);
+    }
+  }
+  return refused;
+};
+
 export {
   MailProviderSchema,
   PrivateSyncStateSchema,
@@ -796,7 +822,7 @@ export function createRegistration(
       );
       return authorized;
     },
-    // Resolves true only once a Microsoft connection's own account granted the mailbox settings
+    // Resolves true only once a Microsoft or Gmail connection's own account granted the settings
     // access a settings feature needs. A cancelled, declined or failed request changes nothing and
     // shows no failure: the caller says what it could not do.
     authorizeMailboxSettings: async (
@@ -807,7 +833,13 @@ export function createRegistration(
       await execute(
         request(native.authorizeMailboxSettings(connection, access)).pipe(
           Effect.map((snapshot) => {
-            authorized = usable(snapshot, connection);
+            // Only the connection's own reachable mailbox can read or save its settings.
+            authorized =
+              snapshot.kind === 'connected' &&
+              mailboxesOf(snapshot).some(
+                (mailbox) =>
+                  mailbox.id === connection && mailbox.state === 'connected',
+              );
             return snapshot;
           }),
         ),

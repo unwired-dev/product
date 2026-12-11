@@ -98,13 +98,17 @@ describe('microsoft registration flow', () => {
       )?.credential;
     const saved = credential();
 
-    // Only a saved Microsoft connection is asked.
-    for (const other of ['synthetic-connection-alex', 'removed-connection']) {
-      await expect(store.authorizeMailboxSettings(other, 'read')).resolves.toBe(
-        false,
-      );
-    }
+    // A removed connection asks nothing, and a Gmail one never asks Microsoft.
+    await expect(
+      store.authorizeMailboxSettings('removed-connection', 'read'),
+    ).resolves.toBe(false);
+    await store.authorizeMailboxSettings('synthetic-connection-alex', 'write');
     expect(microsoft.settings).toStrictEqual([]);
+    // Reading a Gmail connection's settings needs its own mailbox reachable, whatever the others.
+    await vault.markMailbox('synthetic-connection-alex', 'cached');
+    await expect(
+      store.authorizeMailboxSettings('synthetic-connection-alex', 'read'),
+    ).resolves.toBe(false);
     // A cancelled or declined consent, a grant without the settings scope, or another account
     // keeps the connection, its grant and mail as they were, and shows no failure.
     microsoft.grantsSettings = false;

@@ -41,6 +41,13 @@ ends selecting, as **Select All** and **Done** do; the window takes neither key 
 the message row below or above the one last tapped or extended to
 ([#3877](https://github.com/unwired-dev/product/issues/3877)).
 
+Command-Z does what the Inbox's Undo toast does after Archive, Delete, Move to Spam, Not Spam,
+Move or a change to selected messages, as the Mac's Edit › Undo does
+([#3852](https://github.com/unwired-dev/product/issues/3852)). Where All Inboxes shows a toast for
+each connection, it undoes the newest change; without a toast offering Undo it does nothing. A
+focused text field keeps Command-Z, and the key does nothing while Settings, a sheet, the Command
+Palette, a composer, or a reader covering the Inbox and its toasts is open.
+
 Production launches offer [Apple](apple-registration.md) or [Google](google-registration.md)
 registration; the first mailbox is chosen separately: Gmail, [Microsoft mail](microsoft-mail.md) when configured for this build, or an IMAP login. Either sign-in can later be [linked](linked-sign-in.md)
 as the other sign-in method. A new account [initializes Private Sync](private-product-sync.md):

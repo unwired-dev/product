@@ -135,6 +135,10 @@ their controls stop accepting input and leave VoiceOver immediately.
   Send names that file. When files were **Not added**, Send first asks **Send without N
   attachments?** in a sheet. **Send Without Them** removes each in the page, as one edit per file, then sends
   ([#3806](https://github.com/unwired-dev/product/issues/3806)).
+  While Send checks the Draft's files, each file not yet checked shows **Checking…**,
+  VoiceOver hears **Checking attachments** once, and a file that fails the check
+  shows why, as in the [current Mac composer](outbox.md)
+  ([#3913](https://github.com/unwired-dev/product/issues/3913)).
   Command-Return from the page body runs File's hidden **Send**, as from the current
   composer's fields; the page hands the key back to the app's menu rather than
   cancelling it, as ProseMirror does with every Return
@@ -157,6 +161,14 @@ their controls stop accepting input and leave VoiceOver immediately.
   **Send without N attachments?** in the current composer's alert. **Send Without Them**
   removes each in the page, as one edit per file, then sends
   ([#3849](https://github.com/unwired-dev/product/issues/3849)).
+  As in the current composer, **Send**, **Send Now** and Command-Return are
+  unavailable while the Outbox would refuse the Draft before Send, and VoiceOver
+  reads why with **Send**. To says **Add a recipient to send.** while the Draft
+  has no recipient. The page keeps **Send** in its header, so a docked iPad reply
+  says it under To too. The other reasons, and a file still being added, show
+  among the notices above the body before **Send** is pressed. Too large, changed
+  elsewhere and storage refusals still appear only after **Send**
+  ([#3911](https://github.com/unwired-dev/product/issues/3911)).
 - **Signature.** On every host, a New Message, reply or forward starts with its
   From identity's signature, and the editor shows the current composer's
   [signature](drafts.md) after the page body and above the quoted text

@@ -1370,7 +1370,12 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 ```
 
 It first captures Settings › Accounts with both mailboxes in the Primary Profile, one
-card of two rows. It then creates a Work Profile and moves the Microsoft mailbox there,
+card of two rows. It drags the Microsoft row, added first, onto the Gmail row's place, so
+Microsoft moves below it there and in the Inbox sidebar, and captures "M1 Accounts, reordered". **Use
+Standard Order**, which the synthetic Convex refuses once, keeps that order and shows the
+toast "The accounts couldn’t be reordered", captured as "M2 Order, save failed"; **Try
+Again** returns Microsoft above Gmail
+([#3891](https://github.com/unwired-dev/product/issues/3891)). It then creates a Work Profile and moves the Microsoft mailbox there,
 so Settings › Accounts lists both Profiles, each account without a color. It chooses Blue for the
 Gmail mailbox from its pop-up's AppKit menu, then Teal, which the session's synthetic
 Convex refuses once: the row stays Blue and the M2 toast says "Couldn’t save Teal. Gmail
@@ -1741,6 +1746,14 @@ It connects the synthetic Gmail mailbox; once **New Message** is enabled, Comman
 composer, which the journey closes and deletes; it opens a message and Command-N opens a composer
 from the reader too. The captures "New Message (Command-N)" and "New Message from a reader
 (Command-N)", prefixed with the device kind, are named with the appearance.
+
+`testIPadUndoKey` runs on iPad on a `registration-declined` Release build with
+`UNWIRED_JOURNEY=testIPadUndoKey`
+([#3852](https://github.com/unwired-dev/product/issues/3852)); iPhone skips it. In landscape it
+connects the synthetic Gmail mailbox, opens Rowan Hale's message and archives it. Command-Z with
+the search field focused leaves the message archived; after Close Search, Command-Z with no field
+focused brings it back to the list, as the toast's Undo does. The capture "iPad Undo (Command-Z)"
+is named with the appearance.
 
 `testMailLink` runs on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testMailLink` ([#3493](https://github.com/unwired-dev/product/issues/3493)).

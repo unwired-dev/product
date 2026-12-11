@@ -2191,6 +2191,115 @@ describe('the Tiptap evaluation composer', () => {
       ).toStrictEqual(['complete']);
     });
   });
+  it('shows Checking… on each file Send checks and keeps a damaged one to remove (#3913)', async () => {
+    expect.hasAssertions();
+    const announce = jest.mocked(AccessibilityInfo.announceForAccessibility);
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await drafts.load();
+    await drafts.create({ id: alex, address: 'alex@example.invalid' });
+    const [created] = draftsOf(drafts.getSnapshot());
+    ok(created, 'Expected the created Draft');
+    const files = ['plan.pdf', 'scan.pdf'].map((name) => {
+      storage.addFile(`file:///${name}`, name.slice(0, 4));
+      return drafts.prepare({ name, type: 'application/pdf' });
+    });
+    await drafts.update(
+      {
+        ...created,
+        to: [{ address: 'sam@example.invalid' }],
+        attachments: files,
+      },
+      created,
+    );
+    for (const file of files) {
+      await drafts.importAsset(file, {
+        kind: 'file',
+        uri: `file:///${file.name}`,
+      });
+    }
+    const mailboxes = createMailboxes(
+      syntheticConnections({ [alex]: createSyntheticGmail({ messages: 1 }) }),
+      registration,
+    );
+    await mailboxes.load();
+    const outbox = createOutbox({
+      drafts,
+      mailboxes,
+      registration: { ...registration, resume: () => Promise.resolve() },
+      claims: storage.delivery,
+    });
+    try {
+      await render(
+        <App
+          drafts={drafts}
+          outbox={outbox}
+        />,
+      );
+      await press(/^Draft\./u);
+      await simulatedPage().report({});
+      await screen.findByLabelText('plan.pdf, 4 bytes');
+      await screen.findByLabelText('scan.pdf, 4 bytes');
+      announce.mockClear();
+      // Each file's check finishes only when the test lets it.
+      const read = storage.native.readDraftAsset;
+      const reads: Array<Readonly<{ id: string; finish: () => void }>> = [];
+      jest
+        .spyOn(storage.native, 'readDraftAsset')
+        .mockImplementation(async (...args) => {
+          // oxlint-disable-next-line promise/avoid-new -- Hold each check until the test finishes it.
+          await new Promise((resolve) => {
+            reads.push({ id: args[1].id, finish: () => resolve(undefined) });
+          });
+          return read(...args);
+        });
+      const finishRead = async () => {
+        const next = reads.shift();
+        ok(next, 'Expected a file being checked');
+        await act(async () => {
+          next.finish();
+          await Promise.resolve();
+        });
+      };
+
+      await press('Send');
+
+      await expect(
+        screen.findByLabelText('plan.pdf, Checking…'),
+      ).resolves.toBeOnTheScreen();
+      expect(screen.getByLabelText('scan.pdf, Checking…')).toBeOnTheScreen();
+      for (const name of ['Remove plan.pdf', 'Remove scan.pdf']) {
+        expect(screen.getByRole('button', { name })).toBeDisabled();
+      }
+      expect(announce).toHaveBeenCalledWith('Checking attachments');
+
+      await finishRead();
+      await expect(
+        screen.findByLabelText('plan.pdf, 4 bytes'),
+      ).resolves.toBeOnTheScreen();
+      expect(screen.getByLabelText('scan.pdf, Checking…')).toBeOnTheScreen();
+
+      const [scan] = reads;
+      ok(scan, 'Expected scan.pdf being checked');
+      storage.damage(scan.id);
+      await finishRead();
+      await expect(
+        screen.findByLabelText('scan.pdf, 4 bytes · Damaged on this device'),
+      ).resolves.toBeOnTheScreen();
+      expect(screen.getByLabelText('plan.pdf, 4 bytes')).toBeOnTheScreen();
+      for (const name of ['Remove plan.pdf', 'Remove scan.pdf']) {
+        expect(screen.getByRole('button', { name })).toBeEnabled();
+      }
+      expect(
+        announce.mock.calls.filter(
+          ([words]) => words === 'Checking attachments',
+        ),
+      ).toHaveLength(1);
+      expect(drafts.getOutbox()).toStrictEqual([]);
+    } finally {
+      outbox.dispose();
+    }
+  });
 
   it("starts a Draft with its From identity's signature after the page body and follows From changes", async () => {
     expect.hasAssertions();

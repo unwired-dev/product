@@ -192,7 +192,8 @@ extension ProductRegistrationReceipt {
 }
 
 @MainActor protocol GoogleRegistrationProvider {
-  func signIn(mail: Bool, hint: String?) async throws -> GoogleRegistrationIdentity
+  // An interactive sign-in; `mail` asks for Gmail and `settings` also for its settings scope.
+  func signIn(mail: Bool, hint: String?, settings: Bool) async throws -> GoogleRegistrationIdentity
   func refresh(_ credential: Data) async throws -> GoogleRegistrationIdentity
   func verifyGmail(_ identity: GoogleRegistrationIdentity) async throws -> GmailRegistrationReceipt
   // One Gmail API request with this identity's access token: a read, or a `method` request with
@@ -359,6 +360,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
 // operation named by its purpose.
 @MainActor final class RegistrationStore {
   static let gmailScope = "https://www.googleapis.com/auth/gmail.modify"
+  // Asked for only when the person edits Gmail's Out of Office (#3917).
+  static let gmailSettingsScope = "https://www.googleapis.com/auth/gmail.settings.basic"
   let keys: DeviceKeychain
   let deployment: String
   let clientID: String
@@ -539,7 +542,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   {
     switch signInProvider {
     case .google:
-      let identity = try await provider.signIn(mail: false, hint: hint)
+      let identity = try await provider.signIn(mail: false, hint: hint, settings: false)
       return ProductSignInIdentity(
         provider: .google, subject: identity.subject, idToken: identity.idToken,
         credential: identity.credential, contactEmail: nil)
@@ -703,7 +706,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     switch existing?.mailProvider ?? added {
     case .gmail:
       let hint = existing?.subject ?? (suggest && saved.provider == .google ? saved.subject : nil)
-      grant = .google(try await provider.signIn(mail: true, hint: hint))
+      grant = .google(try await provider.signIn(mail: true, hint: hint, settings: false))
     case .microsoftGraph:
       grant = .microsoft(
         try await microsoftProvider().signIn(hint: existing?.address, settings: nil))
@@ -715,27 +718,42 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     return ["scopes": grant.scopes.sorted()]
   }
 
-  // Asks a saved Microsoft connection's own account for a mailbox settings grant and saves the
-  // grant to that connection in place, as a refresh does, only when it still reads mail and holds
-  // the asked access for the same account. Its receipt stays, so the open Inbox stays its own. One
-  // operation, so no other authorization comes between consent and save.
+  // Asks a saved Microsoft or Gmail connection's own account for a mailbox settings grant and
+  // saves the grant to that connection in place, as a refresh does, only when it still reads mail
+  // and holds the asked access for the same account. Its receipt stays, so the open Inbox stays
+  // its own. One operation, so no other authorization comes between consent and save. Gmail's mail
+  // grant already reads its settings, so only an edit asks Google, for `gmail.settings.basic`.
   func authorizeMailboxSettings(_ id: String, access: MailboxSettingsAccess) async throws {
-    guard let connection = try saved().connection(id),
-      connection.receipt.mailProvider == .microsoftGraph
-    else { throw RegistrationError.unavailable }
-    let microsoft = try microsoftProvider()
-    let identity = try await microsoft.signIn(hint: connection.receipt.address, settings: access)
-    let readsMail = identity.scopes.contains {
-      $0.lowercased().hasSuffix("mail.read") || $0.lowercased().hasSuffix("mail.readwrite")
-    }
-    guard readsMail, access.granted(by: identity.scopes) else { throw RegistrationError.declined }
-    let receipt = try await microsoft.verify(identity)
-    var saved = try saved()
-    guard MailboxConnection.id(receipt) == id, saved.connection(id) != nil else {
+    guard let connection = try saved().connection(id) else { throw RegistrationError.unavailable }
+    let credential: Data
+    switch connection.receipt.mailProvider {
+    case .gmail:
+      guard access == .write else { return }
+      let gmail = try await provider.signIn(
+        mail: true, hint: connection.receipt.subject, settings: true)
+      guard gmail.scopes.isSuperset(of: [Self.gmailScope, Self.gmailSettingsScope]) else {
+        throw RegistrationError.declined
+      }
+      guard gmail.subject == connection.receipt.subject else { throw RegistrationError.unavailable }
+      credential = gmail.credential
+    case .microsoftGraph:
+      let microsoft = try microsoftProvider()
+      let identity = try await microsoft.signIn(hint: connection.receipt.address, settings: access)
+      let readsMail = identity.scopes.contains {
+        $0.lowercased().hasSuffix("mail.read") || $0.lowercased().hasSuffix("mail.readwrite")
+      }
+      guard readsMail, access.granted(by: identity.scopes) else { throw RegistrationError.declined }
+      guard MailboxConnection.id(try await microsoft.verify(identity)) == id else {
+        throw RegistrationError.unavailable
+      }
+      credential = identity.credential
+    case .imap:
       throw RegistrationError.unavailable
     }
+    var saved = try saved()
+    guard saved.connection(id) != nil else { throw RegistrationError.unavailable }
     saved.update(id) {
-      $0.credential = identity.credential
+      $0.credential = credential
       $0.authorizationNeeded = nil
     }
     try save(saved)

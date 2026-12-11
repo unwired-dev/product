@@ -2638,7 +2638,7 @@ export const askLeftOut = (
     );
   });
 
-function useBlockedSend({
+export function useBlockedSend({
   shown,
   draft,
   docked,

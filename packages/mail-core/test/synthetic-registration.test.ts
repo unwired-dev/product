@@ -92,7 +92,7 @@ describe('the synthetic backend keeps its state across launches', () => {
     expect.hasAssertions();
     const ask = launch('registration-declined', { state: null });
     for (const [operation, payload] of [
-      ['google.signIn', { mail: false, hint: null }],
+      ['google.signIn', { mail: false, hint: null, settings: false }],
       ['apple.signIn', {}],
       ['microsoft.signIn', { hint: null, settings: null }],
       ['convex.connect', { identity, deviceIdentifier: 'installation-1' }],

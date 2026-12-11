@@ -683,9 +683,9 @@ export function createRegistrationFlow(
     );
   });
 
-  // Asks a saved Microsoft connection's own account for a mailbox settings grant and renews that
-  // connection's grant in place, as a refresh does, so its open Inbox keeps working. Any failure,
-  // or another account, leaves everything as it was.
+  // Asks a saved Microsoft or Gmail connection's own account for a mailbox settings grant and
+  // renews that connection's grant in place, as a refresh does, so its open Inbox keeps working.
+  // Any failure, or another account, leaves everything as it was.
   const authorizeMailboxSettings = Effect.fnUntraced(function* (
     connection: string,
     access: MailboxSettingsAccess,
@@ -695,7 +695,8 @@ export function createRegistrationFlow(
     if (
       value.product === undefined ||
       value.product.pending ||
-      existing?.provider !== 'microsoft-graph'
+      (existing?.provider !== 'microsoft-graph' &&
+        existing?.provider !== 'gmail')
     ) {
       return yield* failWith('unavailable');
     }
@@ -1056,7 +1057,8 @@ export function createRegistrationFlow(
     // Authorizes one Mailbox Connection's provider again, with the same account.
     authorizeMailbox: (connection: string) =>
       program(authorizeMailbox(connection, 'gmail', false)),
-    // Asks a Microsoft connection for a mailbox settings grant when a settings feature needs it.
+    // Asks a Microsoft or Gmail connection for a mailbox settings grant when a settings feature
+    // needs it.
     authorizeMailboxSettings: (
       connection: string,
       access: MailboxSettingsAccess,

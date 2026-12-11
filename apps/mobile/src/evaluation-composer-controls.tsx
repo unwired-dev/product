@@ -450,12 +450,15 @@ export function DraftFields({
   draft,
   getDraft,
   editable,
+  required,
   onChange,
   onCaretMove,
 }: {
   readonly draft: Draft;
   readonly getDraft: () => Draft;
   readonly editable: boolean;
+  // Whether Send waits for a recipient, which To then asks for.
+  readonly required: boolean;
   readonly onChange: (draft: Draft) => void;
   readonly onCaretMove: () => void;
 }) {
@@ -472,6 +475,7 @@ export function DraftFields({
       getDraft={getDraft}
       editable={editable}
       field={field}
+      required={required && field === 'to'}
       onChange={onChange}
       onCaretMove={onCaretMove}
       trailing={trailing}

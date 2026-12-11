@@ -43,7 +43,9 @@ import { BlockedSenderSettings } from './blocked-senders.tsx';
 import {
   ConnectionColors,
   ConnectionColorToast,
+  ConnectionOrderToast,
   useConnectionColors,
+  useConnectionOrder,
 } from './connection-colors.tsx';
 import { Button, Notice } from './design.tsx';
 import {
@@ -476,6 +478,7 @@ function SettingsPage({
   const approves = screen.privateSync.approvesDevices;
   const trustedDevice = useTrustedDeviceDetail({ screen, store });
   const connectionColors = useConnectionColors(store);
+  const connectionOrder = useConnectionOrder(store);
   // A request's destination wins; otherwise Settings opens Account & Devices.
   const [destination, setDestination] = useState<SettingsDestination>(
     () => request?.destination ?? 'account',
@@ -542,12 +545,18 @@ function SettingsPage({
         leave={leave}
         list={blockedSendersList(destination, actions.settings, snapshot)}
         toast={
-          <ConnectionColorToast
-            {...connectionColors}
-            destination={destination}
-            mailboxes={screen.mailboxes}
-            store={store}
-          />
+          <>
+            <ConnectionColorToast
+              {...connectionColors}
+              destination={destination}
+              mailboxes={screen.mailboxes}
+              store={store}
+            />
+            <ConnectionOrderToast
+              {...connectionOrder}
+              destination={destination}
+            />
+          </>
         }
         accessory={
           <>
@@ -629,6 +638,7 @@ function SettingsPage({
           destination={destination}
           screen={screen}
           store={store}
+          order={connectionOrder}
           {...connectionColors}
         />
         {destination === 'account' ? (

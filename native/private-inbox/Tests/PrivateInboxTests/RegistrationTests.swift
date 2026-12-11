@@ -26,12 +26,23 @@ import Testing
       idToken: "synthetic-id-token-" + subject, accessToken: "synthetic-access-token",
       scopes: scopes)
   }
-  func signIn(mail: Bool, hint: String?) async throws -> GoogleRegistrationIdentity {
+  // Whether each sign-in asked for the Gmail settings scope, and whether Google grants it.
+  var settings: [Bool] = []
+  var grantsSettings = true
+  // The credential each refresh renewed.
+  var refreshed: [Data] = []
+  func signIn(mail: Bool, hint: String?, settings: Bool) async throws -> GoogleRegistrationIdentity {
     hints.append(hint)
+    self.settings.append(settings)
     if let outcome { throw outcome }
-    return value(subject)
+    guard settings else { return value(subject) }
+    return GoogleRegistrationIdentity(
+      subject: subject, credential: Data("\(subject)#settings".utf8),
+      idToken: "synthetic-id-token-" + subject, accessToken: "synthetic-access-token",
+      scopes: grantsSettings ? scopes.union([RegistrationStore.gmailSettingsScope]) : scopes)
   }
   func refresh(_ credential: Data) async throws -> GoogleRegistrationIdentity {
+    refreshed.append(credential)
     guard let saved = String(data: credential, encoding: .utf8)?.split(separator: "#").first
     else {
       throw RegistrationError.invalidIdentity

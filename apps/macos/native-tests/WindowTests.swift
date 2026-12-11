@@ -1607,7 +1607,8 @@ final class WindowTests: XCTestCase {
   }
 
   // #3802: Settings › Accounts lists each Mail Profile's accounts under its name and colors one
-  // from its pop-up's AppKit menu; that account's unread dots then take the Color.
+  // from its pop-up's AppKit menu; that account's unread dots then take the Color. #3891: a drag
+  // reorders a Profile's accounts and Use Standard Order returns them.
   func testConnectionColors() throws {
     try connectionColors(appearance: "Light")
   }
@@ -1648,6 +1649,31 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(row("Microsoft, casey@example.invalid, No color").exists)
     XCTAssertFalse(text("Work", in: settings).exists)
     attach("M1 Accounts, one Profile", settings.screenshot())
+    // #3891: Microsoft, added first, dragged onto Gmail's place moves below it, here and in the
+    // sidebar.
+    let gmail = row("Gmail, other@example.invalid, No color")
+    let microsoft = row("Microsoft, casey@example.invalid, No color")
+    let gmailInbox = window.buttons["Inbox. In other@example.invalid"]
+    let microsoftInbox = window.buttons["Inbox. In casey@example.invalid"]
+    func gmailFirst() -> Bool {
+      gmail.frame.minY < microsoft.frame.minY && gmailInbox.frame.minY < microsoftInbox.frame.minY
+    }
+    func microsoftFirst() -> Bool {
+      microsoft.frame.minY < gmail.frame.minY && microsoftInbox.frame.minY < gmailInbox.frame.minY
+    }
+    XCTAssertTrue(microsoftFirst())
+    let standard = settings.buttons["Use Standard Order"]
+    XCTAssertTrue(standard.isEnabled)
+    microsoft.click(forDuration: 0.2, thenDragTo: gmail)
+    waitUntil { gmailFirst() && standard.isEnabled }
+    attach("M1 Accounts, reordered", settings.screenshot())
+    // The mock session refuses the standard order once: the order stays, and a toast offers Try Again.
+    standard.click()
+    XCTAssertTrue(row("The accounts couldn’t be reordered").waitForExistence(timeout: 15))
+    XCTAssertTrue(gmailFirst())
+    attach("M2 Order, save failed", settings.screenshot())
+    settings.buttons["Try Again"].click()
+    waitUntil { microsoftFirst() }
     // The Microsoft mailbox moves to a Work Profile, so the page lists two Profiles.
     settings.buttons["Profiles"].click()
     settings.buttons["Add Profile…"].click()

@@ -177,7 +177,9 @@ registration store already offers these operations:
   commits through compare-and-set, and one that does not commit changes nothing:
   the store reports it as `orderFailure` with the Profile, or `colorFailure` with
   the connection. The Mac's Settings › Accounts chooses a connection's Color
-  ([#3802](https://github.com/unwired-dev/product/issues/3802)), and iPhone and iPad
+  ([#3802](https://github.com/unwired-dev/product/issues/3802)) and arranges the
+  connections within each Profile
+  ([#3891](https://github.com/unwired-dev/product/issues/3891)), and iPhone and iPad
   arrange the order in Settings › Accounts
   ([#3864](https://github.com/unwired-dev/product/issues/3864)); the rest is tracked in
   [#1669](https://github.com/unwired-dev/product/issues/1669).

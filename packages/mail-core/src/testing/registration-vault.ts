@@ -12,6 +12,7 @@ import type {
 
 import {
   createSyntheticDevice,
+  gmailScope,
   syntheticMailboxes,
 } from './registration-device.ts';
 import { admitSyntheticInstallation } from './registration-product-sync-backend.ts';
@@ -50,8 +51,9 @@ export type { SyntheticProductSync } from './registration-product-sync.ts';
 // registration flow. It keeps what native code keeps from TypeScript: credentials, tokens and
 // provider subjects stay here, and every operation behaves as its native counterpart does.
 
-const reject = (code: string): Promise<never> =>
-  Promise.reject(Object.assign(new Error(`Synthetic ${code}`), { code }));
+const failure = (code: string) =>
+  Object.assign(new Error(`Synthetic ${code}`), { code });
+const reject = (code: string): Promise<never> => Promise.reject(failure(code));
 const opens = (
   record: Readonly<SavedRecord> | undefined,
   signedIn: Readonly<Identity>,
@@ -665,40 +667,58 @@ export function createSyntheticVault(
       live.authorization = { provider, subject, scopes: source.scopes };
       return { scopes: source.scopes };
     },
-    // As native code: only a saved Microsoft connection is asked, and only its own account's
-    // grant holding the settings scope renews it.
+    // As native code: only a saved Microsoft or Gmail connection is asked, Gmail only to edit, and
+    // only its own account's grant holding the settings scope renews it.
     authorizeMailboxSettings: (id, access) =>
       attempt(() => {
         const connection = saved().connections.find(
           ({ provider, subject, address }) =>
             connectionId(provider, subject, address) === id,
         );
-        if (connection?.provider !== 'microsoft-graph') {
+        if (connection?.provider === 'gmail' && access === 'read') {
+          return null;
+        }
+        if (connection === undefined || connection.provider === 'imap') {
           throw Object.assign(new Error('Synthetic'), { code: 'unavailable' });
         }
-        microsoft.hints.push(connection.address);
-        microsoft.settings.push(access);
-        // As native code: a fully qualified Graph scope counts too.
-        const readsMail = microsoft.scopes.some((scope) =>
-          /mail\.read(?:write)?$/iu.test(scope),
-        );
-        let code = microsoft.outcome;
-        if (code === undefined && (!microsoft.grantsSettings || !readsMail)) {
-          code = 'declined';
-        } else if (code === undefined && !microsoft.mailboxAvailable) {
-          code = 'gmail-unavailable';
-        } else if (
-          code === undefined &&
-          microsoft.subject !== connection.subject
-        ) {
-          code = 'unavailable';
+        // As native code: Gmail must keep its mail scope and its own account, and a fully qualified
+        // Graph scope counts too.
+        const asked =
+          connection.provider === 'gmail'
+            ? {
+                source: google,
+                hint: connection.subject,
+                readsMail: google.scopes.includes(gmailScope),
+                available: true,
+                account: googleAccount(connection.subject),
+              }
+            : {
+                source: microsoft,
+                hint: connection.address,
+                readsMail: microsoft.scopes.some((scope) =>
+                  /mail\.read(?:write)?$/iu.test(scope),
+                ),
+                available: microsoft.mailboxAvailable,
+                account: microsoft.subject,
+              };
+        const { source } = asked;
+        source.hints.push(asked.hint);
+        source.settings.push(access);
+        if (source.outcome !== undefined) {
+          throw failure(source.outcome);
         }
-        if (code !== undefined) {
-          throw Object.assign(new Error('Synthetic'), { code });
+        if (!source.grantsSettings || !asked.readsMail) {
+          throw failure('declined');
+        }
+        if (!asked.available) {
+          throw failure('gmail-unavailable');
+        }
+        if (asked.account !== connection.subject) {
+          throw failure('unavailable');
         }
         connection.credential += 1;
         delete connection.authorizationNeeded;
-        microsoft.revokedGrants.delete(connection.subject);
+        source.revokedGrants.delete(connection.subject);
         verified.add(id);
         cached.delete(id);
         return null;

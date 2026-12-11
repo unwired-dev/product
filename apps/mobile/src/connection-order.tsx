@@ -21,8 +21,9 @@ import {
 import { profileMailboxes } from '@private-email/mail-core/mailboxes';
 import { profileName } from '@private-email/mail-core/profile-windows';
 import {
-  defaultProfile,
+  orderedProfiles,
   profilesOf,
+  refusedOrders,
 } from '@private-email/mail-core/registration';
 import { spacing } from '@private-email/mail-core/theme';
 import { useState, useSyncExternalStore } from 'react';
@@ -106,13 +107,7 @@ export function ConnectionOrderSettings({
   ) => {
     setFailed(undefined);
     setSaving(true);
-    const refused: string[] = [];
-    for (const profile of profiles) {
-      await change(profile);
-      if (store.getSnapshot().orderFailure === profile) {
-        refused.push(profile);
-      }
-    }
+    const refused = await refusedOrders(store, profiles, change);
     setDropped(undefined);
     setSaving(false);
     if (refused.length > 0) {
@@ -120,9 +115,7 @@ export function ConnectionOrderSettings({
     }
   };
   const profiles = profilesOf(snapshot);
-  const owners = [defaultProfile, ...profiles.map(({ id }) => id)].filter(
-    (profile) => profileMailboxes(mailboxes, profile).length > 0,
-  );
+  const owners = orderedProfiles(profiles, mailboxes);
   // The first Profile's header sits lower under the title, as the frames place it.
   const header = (title: string, first: boolean) => (
     <Text
