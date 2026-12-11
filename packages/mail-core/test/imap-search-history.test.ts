@@ -203,7 +203,7 @@ describe('saved search of IMAP downloaded history', () => {
     const inbox = await opened(imap);
     await inbox.openFolder('Archive');
     let end = await searched(inbox, 'Archive');
-    const { id } = readyView(inbox.folder('Archive')).messages.at(-1) ?? {};
+    const id = readyView(inbox.folder('Archive')).messages.at(-1)?.id;
     end();
     // Opening other folders evicts the Archive cache; its history stays downloaded.
     for (const name of others) {
