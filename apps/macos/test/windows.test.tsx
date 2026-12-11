@@ -10,7 +10,7 @@ import type {
   Registration,
 } from '@private-email/mail-core/registration';
 import type { ComponentProps, ReactNode } from 'react';
-import type { AppStateStatus, TurboModule } from 'react-native';
+import type { TurboModule } from 'react-native';
 
 import { createBlockedSenders } from '@private-email/mail-core/blocked-senders';
 import {
@@ -1935,17 +1935,9 @@ describe('mac window selection with the shared mock mailbox', () => {
 
   it('lists a Saved Search another device saved once the app becomes active again', async () => {
     expect.hasAssertions();
-    const listeners = new Set<(state: AppStateStatus) => void>();
-    const activation = jest
-      .spyOn(AppState, 'addEventListener')
-      .mockImplementation((_type, listener) => {
-        listeners.add(listener);
-        return {
-          remove: () => {
-            listeners.delete(listener);
-          },
-        };
-      });
+    // The React Native preset's AppState mock records each window's listener.
+    const subscriptions = jest.mocked(AppState.addEventListener);
+    const earlier = subscriptions.mock.calls.length;
     const server = createSyntheticProductSync();
     // Two Trusted Devices of the synthetic account, sharing Private Sync.
     const device = () => {
@@ -1970,38 +1962,36 @@ describe('mac window selection with the shared mock mailbox', () => {
     const mac = device();
     const phone = device();
     const read = jest.spyOn(mac, 'searches');
-    try {
-      const app = await render(
-        <SavedSearchesContext value={watchedSavedSearches(mac)}>
-          <Windows
-            first
-            second={false}
-          />
-        </SavedSearchesContext>,
-      );
-      const first = within(await app.findByTestId('inbox-window-first'));
-      await first.findByRole('button', { name: maya });
-      const [profile] = read.mock.lastCall!;
-      await phone.save(profile, {
-        id: 'phone-search',
-        name: 'Maya mail',
-        query: 'maya',
-        view: {},
-      });
-      await phone.synchronize();
-      expect(first.queryByText('Saved Searches')).toBeNull();
-      await act(async () => {
-        for (const listener of listeners) {
-          listener('active');
-        }
-        await delay(0);
-      });
-      await expect(
-        first.findByRole('button', { name: 'Maya mail' }),
-      ).resolves.toBeOnTheScreen();
-    } finally {
-      activation.mockRestore();
-    }
+    const app = await render(
+      <SavedSearchesContext value={watchedSavedSearches(mac)}>
+        <Windows
+          first
+          second={false}
+        />
+      </SavedSearchesContext>,
+    );
+    const first = within(await app.findByTestId('inbox-window-first'));
+    await first.findByRole('button', { name: maya });
+    const [profile] = read.mock.lastCall!;
+    await phone.save(profile, {
+      id: 'phone-search',
+      name: 'Maya mail',
+      query: 'maya',
+      view: {},
+    });
+    await phone.synchronize();
+    expect(first.queryByText('Saved Searches')).toBeNull();
+    await act(async () => {
+      for (const [, listener] of subscriptions.mock.calls
+        .slice(earlier)
+        .filter(([type]) => type === 'change')) {
+        listener('active');
+      }
+      await delay(0);
+    });
+    await expect(
+      first.findByRole('button', { name: 'Maya mail' }),
+    ).resolves.toBeOnTheScreen();
   });
 
   it('saves no blank name and reports a save storage refuses, listing nothing', async () => {

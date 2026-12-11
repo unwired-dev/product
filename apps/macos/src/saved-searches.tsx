@@ -24,10 +24,20 @@ type Store = Pick<
   'searches' | 'save' | 'rename' | 'remove' | 'synchronize'
 >;
 
-// A Saved Search store that tells every window when a change through it ends, so each reads its
-// Profile's Saved Searches again.
+// A Saved Search store that tells every window when a change through it ends, and again when the
+// Private Sync pass the change starts ends, which can move the change to a conflict copy, so each
+// reads its Profile's Saved Searches again.
 export function watchedSavedSearches(store: Store) {
   const listeners = new Set<() => void>();
+  const tell = () => {
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+  const synchronized = async () => {
+    await store.synchronize();
+    tell();
+  };
   // Resolves whether storage made the change, and tells the listeners either way.
   const changed = async (change: () => Promise<boolean>) => {
     let done = false;
@@ -36,8 +46,9 @@ export function watchedSavedSearches(store: Store) {
     } catch {
       // A storage call that rejects made no change.
     }
-    for (const listener of listeners) {
-      listener();
+    tell();
+    if (done) {
+      void synchronized();
     }
     return done;
   };
