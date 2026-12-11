@@ -19,6 +19,7 @@ import {
   threadRows,
   unifiedFolders,
   unifiedMailbox,
+  withoutSearchLeft,
 } from '@private-email/mail-core/mailboxes';
 import { pinnedThread } from '@private-email/mail-core/pins';
 import { defaultProfile } from '@private-email/mail-core/registration';
@@ -480,6 +481,46 @@ describe('unified mailboxes across connections', () => {
       expect(gmail.labelsOf(id)).toContain(kept);
     },
   );
+
+  it('leaves out of search only the row of the folder whose search leaves it out (#3958)', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 50 });
+    const id = graph.deliver({ subject: 'Moved back', folder: 'inbox' });
+    const inbox = createInboxStore(graph.native, {
+      provider: 'microsoft-graph',
+    });
+    await inbox.load();
+    const state = inbox.getSnapshot();
+    assert.ok(state.kind === 'ready');
+    const [message] = state.messages;
+    assert.ok(message !== undefined);
+    // Moved from Archive back to the Inbox, keeping its ID: Archive's search leaves it out.
+    const mailbox = {
+      id: 'graph',
+      provider: 'microsoft-graph' as const,
+      inbox,
+      state: {
+        ...state,
+        views: [
+          {
+            label: 'Archive',
+            messages: [message],
+            status: 'current' as const,
+            searchLeft: [id],
+          },
+        ],
+      },
+    };
+    const entries = [
+      { mailbox, message, folder: 'Archive' },
+      { mailbox, message, folder: 'INBOX' },
+    ];
+    inbox.forget();
+
+    expect(withoutSearchLeft(entries, () => 'Archive')).toStrictEqual([
+      entries[1],
+    ]);
+  });
 
   it('moves Microsoft Sent mail out of its source folder', async () => {
     expect.hasAssertions();

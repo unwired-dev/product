@@ -626,6 +626,50 @@ describe('message list', () => {
     }
   });
 
+  it('leaves out of a search the mail it leaves out, which another window keeps listing (#3958)', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const left = gmail.deliver({ subject: 'Café by the river' });
+    gmail.deliver({ subject: 'Café on the hill' });
+    const store = createInboxStore(gmail.native);
+    const inbox = searchLeaving(store, left);
+    try {
+      await inbox.load();
+      await render(
+        <InboxProvider mailboxes={singleMailbox(inbox, 'work-mailbox')}>
+          <View testID="searching-window">
+            <Inbox
+              onSelect={() => undefined}
+              selected={undefined}
+            />
+          </View>
+          <View testID="listing-window">
+            <Inbox
+              onSelect={() => undefined}
+              selected={undefined}
+            />
+          </View>
+        </InboxProvider>,
+      );
+      const searching = within(screen.getByTestId('searching-window'));
+      const listing = within(screen.getByTestId('listing-window'));
+      await listing.findByText('Café by the river');
+      await fireEvent.changeText(
+        searching.getByLabelText('Search senders and subjects'),
+        'cafe',
+      );
+      await expect(
+        searching.findByText('Café on the hill'),
+      ).resolves.toBeVisible();
+      expect(searching.queryByText('Café by the river')).toBeNull();
+      expect(listing.getByText('Café by the river')).toBeVisible();
+      expect(listing.getByText(/unread/u)).toHaveTextContent(/ 2 unread /u);
+    } finally {
+      await cleanup();
+      store.forget();
+    }
+  });
+
   it('keeps listing a match arrivals push out of the saved Inbox into the downloaded history (#3787)', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
@@ -1081,3 +1125,25 @@ describe('message list', () => {
     }
   });
 });
+
+// `store`, whose Inbox names `left` as mail a search leaves out, as a Microsoft folder's search
+// leaves out mail its history saw leave before the cache did.
+function searchLeaving(
+  store: ReturnType<typeof createInboxStore>,
+  left: string,
+) {
+  let source = store.getSnapshot();
+  let shown = source;
+  return {
+    ...store,
+    getSnapshot: () => {
+      const state = store.getSnapshot();
+      if (state !== source) {
+        source = state;
+        shown =
+          state.kind === 'ready' ? { ...state, searchLeft: [left] } : state;
+      }
+      return shown;
+    },
+  };
+}

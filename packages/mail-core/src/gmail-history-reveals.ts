@@ -33,6 +33,8 @@ interface Reveal {
   replacement: { names: string[]; messages: GmailMessage[] };
   // The rows last rendered only for search, which ordinary lists leave out.
   searched: readonly string[];
+  // The cached rows last rendered that search leaves out, which ordinary lists keep.
+  left: readonly string[];
 }
 
 // Mail is in chronological order down to the read segments' frontier; once every segment of a
@@ -221,16 +223,21 @@ export function createHistoryReveals<E>({
     entry.searched = searched.map(({ id }) => id);
     // A Microsoft folder's search leaves out the cached rows its history last saw leave, which the
     // cache keeps until its own next read: a removal still among the changes, or one a fold wrote,
-    // which marks the row `left`, unless a later change records the message there again.
+    // which marks the row `left`, unless a later change records the message there again. The list
+    // keeps them, since every window shares it (#3958).
     const removed = new Map(
       history.changes.map(({ id, message }) => [id, message === undefined]),
     );
-    const kept =
+    entry.left =
       searches.has(label) && snapshot()?.document?.graphHistory !== undefined
-        ? cached.filter(({ id, left }) => !(removed.get(id) ?? left === true))
-        : cached;
+        ? cached
+            .filter(({ id, left }) => removed.get(id) ?? left === true)
+            .map(({ id }) => id)
+        : [];
     const rows = [...older, ...searched];
-    return rows.length === 0 ? kept : Arr.sort([...kept, ...rows], newestFirst);
+    return rows.length === 0
+      ? cached
+      : Arr.sort([...cached, ...rows], newestFirst);
   };
   // Adds a read segment's messages the view can show, and moves the frontier to its oldest
   // receipt. Segments of a pass still listing can overlap, so the frontier is the oldest seen.
@@ -400,6 +407,9 @@ export function createHistoryReveals<E>({
     // The rows a view's last render showed only for search.
     searchOnly: (label: string) =>
       searches.has(label) ? (reveals.get(label)?.searched ?? []) : [],
+    // The rows a view's last render showed that search leaves out.
+    searchLeft: (label: string) =>
+      searches.has(label) ? (reveals.get(label)?.left ?? []) : [],
     revealedAll,
     revealAll,
     // Starts a search of a view, which also shows the saved mail its list leaves out; the returned
@@ -449,6 +459,7 @@ export function createHistoryReveals<E>({
         shown: [],
         replacement: { names: [], messages: [] },
         searched: [],
+        left: [],
       };
       // A pending scroll keeps its target, but search's unlimited request outgrows it.
       const visible =
