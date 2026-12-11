@@ -14,6 +14,7 @@ export {
   sendReminders,
   blockedSenders,
   pins,
+  savedSearches,
   unsubscribe,
   inboxPreferences,
   readingPreferences,

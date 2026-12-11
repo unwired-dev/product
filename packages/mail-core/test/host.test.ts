@@ -218,6 +218,9 @@ function syntheticHost(reporting?: NativeErrorReporting, productSync = false) {
       Promise.resolve({ owner: 'account', revision: 0, document: null }),
     commitSavedSearches: (owner, expectedRevision) =>
       Promise.resolve({ owner, revision: expectedRevision + 1 }),
+    pullSavedSearches: (owner) =>
+      Promise.resolve({ owner, records: [], unreadable: [] }),
+    pushSavedSearch: (owner) => Promise.resolve({ owner, committed: false }),
     openMailTemplates: () =>
       Promise.resolve({ owner: 'account', revision: 0, document: null }),
     commitMailTemplates: (owner, expectedRevision) =>
