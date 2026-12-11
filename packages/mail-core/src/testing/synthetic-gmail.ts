@@ -309,6 +309,8 @@ const syntheticInvitation: Readonly<Record<string, SyntheticGmailMessage>> = {
 };
 
 const gmailScope = 'https://www.googleapis.com/auth/gmail.modify';
+const gmailSettingsScope =
+  'https://www.googleapis.com/auth/gmail.settings.basic';
 const mailbox = 'synthetic-alternate-mailbox';
 const LabelChange = Schema.fromJsonString(
   Schema.Struct({
@@ -553,7 +555,12 @@ export class SyntheticGoogle extends Context.Service<SyntheticGoogle>()(
       const signIn = Effect.fn('SyntheticGoogle.signIn')(function* (
         mail: boolean,
         hint: string | null,
+        settings: boolean,
       ) {
+        // Editing Out of Office: Google grants the hinted account its settings scope (#3917).
+        if (mail && settings && hint !== null) {
+          return { subject: hint, scopes: [gmailScope, gmailSettingsScope] };
+        }
         if (!mail) {
           return identity('synthetic-product-subject', false);
         }

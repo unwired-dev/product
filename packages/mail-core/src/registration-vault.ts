@@ -435,7 +435,7 @@ export type MailboxChange = Readonly<{
   published?: true;
 }>;
 
-// A mailbox settings grant a settings feature asks Microsoft for: reading or editing.
+// A mailbox settings grant a settings feature asks Microsoft or Gmail for: reading or editing.
 export type MailboxSettingsAccess = 'read' | 'write';
 
 export interface NativeRegistrationVault {
@@ -585,8 +585,9 @@ export interface NativeRegistrationVault {
     suggest: boolean,
     provider: MailGrantProvider,
   ) => Promise<unknown>;
-  // Asks a saved Microsoft connection's own account for that mailbox settings grant and saves it to
-  // the connection in place, only when granted for the same account; otherwise nothing changes.
+  // Asks a saved Microsoft or Gmail connection's own account for that mailbox settings grant and
+  // saves it to the connection in place, only when granted for the same account; otherwise nothing
+  // changes. Gmail's mail grant reads its settings, so Gmail is asked only to edit them.
   readonly authorizeMailboxSettings: (
     connection: string,
     access: MailboxSettingsAccess,

@@ -110,8 +110,13 @@ const seams: Readonly<
   >
 > = {
   'google.signIn': seam(
-    Schema.Struct({ mail: Schema.Boolean, hint: Text }),
-    ({ google }, { mail, hint }) => google.signIn(mail, hint),
+    Schema.Struct({
+      mail: Schema.Boolean,
+      hint: Text,
+      settings: Schema.Boolean,
+    }),
+    ({ google }, { mail, hint, settings }) =>
+      google.signIn(mail, hint, settings),
   ),
   'google.refresh': seam(Subject, ({ google }, { subject }) =>
     google.refresh(subject),

@@ -509,6 +509,44 @@ extension PrivateInboxTests {
     #expect(refusedSave["body"] as? String == refusal)
     google.gmailResponse = answered
     #expect(revocationQueries == queriesBeforeReads + 4)
+    // Editing asks the connection's own account for `gmail.settings.basic` beside Gmail and saves
+    // the grant in place only when both are granted for that account; reading asks nothing, and no
+    // other sign-in asks for it (#3917).
+    try await store.authorizeMailboxSettings(first, access: .read)
+    #expect(google.settings.allSatisfy { !$0 })
+    google.grantsSettings = false
+    await #expect(throws: RegistrationError.declined) {
+      try await store.authorizeMailboxSettings(first, access: .write)
+    }
+    google.grantsSettings = true
+    let mailScopes = google.scopes
+    google.scopes = []
+    await #expect(throws: RegistrationError.declined) {
+      try await store.authorizeMailboxSettings(first, access: .write)
+    }
+    google.scopes = mailScopes
+    google.subject = "synthetic-other-subject"
+    await #expect(throws: RegistrationError.unavailable) {
+      try await store.authorizeMailboxSettings(first, access: .write)
+    }
+    google.subject = firstSubject
+    google.outcome = .cancelled
+    await #expect(throws: RegistrationError.cancelled) {
+      try await store.authorizeMailboxSettings(first, access: .write)
+    }
+    google.outcome = nil
+    _ = try await store.gmailSaveVacation(
+      vacation: [:], connection: first, address: google.address,
+      generation: store.generation(firstSubject))
+    #expect(google.refreshed.last != Data("\(firstSubject)#settings".utf8))
+    try await store.authorizeMailboxSettings(first, access: .write)
+    #expect(google.hints.suffix(5) == Array(repeating: firstSubject, count: 5))
+    #expect(google.settings.suffix(5) == Array(repeating: true, count: 5))
+    // The open Inbox's next save renews the new grant, with no new generation.
+    _ = try await store.gmailSaveVacation(
+      vacation: [:], connection: first, address: google.address,
+      generation: store.generation(firstSubject))
+    #expect(google.refreshed.last == Data("\(firstSubject)#settings".utf8))
     // Failed revalidation leaves the action unsent; cached read availability cannot authorize it.
     validationUnavailable = true
     let writesBeforeFailure = google.gmailRequests.count

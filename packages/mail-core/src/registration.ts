@@ -796,7 +796,7 @@ export function createRegistration(
       );
       return authorized;
     },
-    // Resolves true only once a Microsoft connection's own account granted the mailbox settings
+    // Resolves true only once a Microsoft or Gmail connection's own account granted the settings
     // access a settings feature needs. A cancelled, declined or failed request changes nothing and
     // shows no failure: the caller says what it could not do.
     authorizeMailboxSettings: async (

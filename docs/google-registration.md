@@ -213,16 +213,22 @@ Google requirements below were checked on 2026-10-25.
 
 ### What the hosts request
 
-| Request               | Scopes                                                                                                | Google classification |
-| --------------------- | ----------------------------------------------------------------------------------------------------- | --------------------- |
-| Product Sign-In       | `email` and `profile`, which GoogleSignIn 10.0.0 adds to every sign-in, and the OpenID ID token       | Non-sensitive         |
-| Gmail mailbox consent | The same sign-in plus `https://www.googleapis.com/auth/gmail.modify` (`RegistrationStore.gmailScope`) | Restricted            |
+| Request                | Scopes                                                                                                                                                                                               | Google classification |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| Product Sign-In        | `email` and `profile`, which GoogleSignIn 10.0.0 adds to every sign-in, and the OpenID ID token                                                                                                      | Non-sensitive         |
+| Gmail mailbox consent  | The same sign-in plus `https://www.googleapis.com/auth/gmail.modify` (`RegistrationStore.gmailScope`)                                                                                                | Restricted            |
+| Gmail settings consent | Gmail mailbox consent plus `https://www.googleapis.com/auth/gmail.settings.basic` (`RegistrationStore.gmailSettingsScope`), only when the person edits [Out of Office](gmail-inbox.md#out-of-office) | Restricted            |
 
 Google's consent screen lists these as `openid`, `.../auth/userinfo.email`,
 `.../auth/userinfo.profile` and `.../auth/gmail.modify`. Configure exactly these
 four scopes. The SDK sends `include_granted_scopes`, so a grant can include scopes
 given to the same client earlier. Mailbox verification also accepts
 `https://mail.google.com/` in such a grant, but the hosts never request it.
+
+`gmail.settings.basic` ([#3917](https://github.com/unwired-dev/product/issues/3917))
+is a fifth scope that the verified production authorization does not list yet.
+Until the owner adds it to the consent screen and Google verifies it, each
+TestFlight archive's findings record reports it as an `unverified-google-scope`.
 
 `gmail.modify` is the narrowest single scope for the shipped behavior: reading
 metadata and bodies, history synchronization, archive, label, read state and

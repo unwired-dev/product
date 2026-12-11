@@ -347,8 +347,9 @@ shows them yet.
   renews the verified grant on that connection in place, as a refresh does, in one
   native operation, and resolves true only when the grant holds the asked access; the
   open Inbox's next category or automatic-replies request uses it. It neither renews
-  the Product Sign-In nor runs Product Sync. A Gmail, IMAP or removed connection, or a
-  removed device, asks nothing. A cancelled, declined or failed request, a grant
+  the Product Sign-In nor runs Product Sync. An IMAP or removed connection, or a removed
+  device, asks nothing, and a Gmail connection asks
+  [Google](gmail-inbox.md#out-of-office) instead. A cancelled, declined or failed request, a grant
   without that scope or without reading mail, or another account resolves false and
   changes nothing: the connection keeps its grant and address, mail stays available
   and no failure shows. The first sign-in and authorizing a connection again still ask

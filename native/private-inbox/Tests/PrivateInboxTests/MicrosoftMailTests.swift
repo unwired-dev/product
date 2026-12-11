@@ -436,11 +436,12 @@ extension PrivateInboxTests {
       url: categories, connection: id, address: "casey@example.invalid", generation: generation)
     #expect(microsoft.refreshed.last == Data("microsoft-read".utf8))
     let asked = microsoft.settings.count
-    for other in ["missing", MailboxConnection.id(subject: "synthetic-product-subject")] {
-      await #expect(throws: RegistrationError.unavailable) {
-        try await store.authorizeMailboxSettings(other, access: .write)
-      }
+    // A removed connection asks nothing, and a Gmail one never asks Microsoft.
+    await #expect(throws: RegistrationError.unavailable) {
+      try await store.authorizeMailboxSettings("missing", access: .write)
     }
+    try await store.authorizeMailboxSettings(
+      MailboxConnection.id(subject: "synthetic-product-subject"), access: .read)
     #expect(microsoft.settings.count == asked)
     // Editing needs the ReadWrite grant: a Read grant keeps the saved one, and ReadWrite also reads.
     microsoft.grantedSettings = .read

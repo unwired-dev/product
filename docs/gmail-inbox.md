@@ -382,10 +382,22 @@ so `from:a+b@example.com` keeps its plus sign.
 [#1697](https://github.com/unwired-dev/product/issues/1697), reads a Gmail mailbox's vacation
 responder, Gmail's name for Out of Office, and
 [#3092](https://github.com/unwired-dev/product/issues/3092) saves a change to it. No screen
-shows it yet, and nothing asks for `gmail.settings.basic` yet.
+shows it yet.
 
 - **Grant.** The read uses the mailbox's existing `gmail.modify` grant, as the owner decided on
-  26 November 2026. Saving a change will ask for `gmail.settings.basic` separately.
+  26 November 2026. The save needs `gmail.settings.basic` as well, which Google is asked for
+  only when the person chooses to edit Out of Office. No other sign-in asks for it, and a
+  refresh keeps it once granted.
+- **Asking for it.** The registration store's `authorizeMailboxSettings(connection, 'write')`
+  ([#3917](https://github.com/unwired-dev/product/issues/3917)), the entry point Microsoft's
+  [settings grant](microsoft-mail.md#out-of-office) uses, runs a saved Gmail connection's Google
+  authorization again with its account as the hint, asking for `gmail.modify` and
+  `gmail.settings.basic`. When Google grants both for the same account, native code renews the
+  connection's grant in place, as a refresh does, and the request resolves true; the open
+  Inbox's next save uses it. `'read'` asks Google nothing and resolves as the connection's usable
+  state. A cancelled, declined or failed request, a grant missing either scope, or another
+  account resolves false and changes nothing: the connection keeps its grant and mail, and no
+  Authorization Needed shows.
 - **Read.** The open Inbox's `outOfOffice()` asks Gmail for `settings/vacation`, the only
   settings resource native code lets a Gmail read reach. The answer is decoded as Gmail stores
   it: whether it is on, the subject, the plain-text and HTML message, the contacts-only and
