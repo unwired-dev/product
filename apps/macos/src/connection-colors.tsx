@@ -434,7 +434,12 @@ export function ConnectionColors({
               onDrop={(dy) => {
                 setDrag(undefined);
                 const begun = drag?.id === mailbox.id ? drag.order : ids;
-                if (dy !== undefined && place(start, dy) !== start) {
+                // An order or a connection another device changed meanwhile cancels the drop.
+                if (
+                  dy !== undefined &&
+                  place(start, dy) !== start &&
+                  begun.join('\n') === ids.join('\n')
+                ) {
                   order.arrange(
                     profile,
                     arranged(mailbox.id, place(start, dy), begun),
