@@ -279,10 +279,13 @@ or deletion that storage refuses says so in a sheet.
 On iPhone and iPad ([#3907](https://github.com/unwired-dev/product/issues/3907)), Mailboxes
 lists the Profile's Saved Searches the same way, under a **Saved Searches** header after the
 Mailbox Connections, each with a magnifying glass; the section is absent while the Profile has
-none and during Edit. Choosing one shows its view searched for its query, with the query in the
-search field and the keyboard down, headed with its name and "Saved search · N results"; its row
-shows selected and no other. Other text in the field, closing search or choosing a view makes it
-an ordinary search again. Its context menu offers **Rename…**, which asks in the system text
+none and during Edit. Choosing one shows its view searched for its query and selects its row
+alone. On iPhone the results are headed with its name and "Saved search · N results", and the
+search field shows its name with the keyboard down; editing the field starts from the query, and
+focusing it alone keeps the Saved Search. Beside iPad's shown sidebar the results show without a
+heading or the floating bar, as the approved frames draw them; Search Mail or Command-F shows the
+field with the query and the heading, which also show while the sidebar is hidden. Other
+text in the field, closing search or choosing a view makes it an ordinary search again. Its context menu offers **Rename…**, which asks in the system text
 prompt with the name filled in, and **Delete Search**; a blank name or a refused write changes
 nothing and says so in an alert. Save Search… on iPhone and iPad, Edit Search… and copying a
 Saved Search's link are later

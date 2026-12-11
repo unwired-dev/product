@@ -724,6 +724,9 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
 @property (nonatomic) BOOL queryPending;
 // Search opened for a Saved Search, whose keyboard stays down once presenting ends.
 @property (nonatomic) BOOL keyboardDown;
+// The opened Saved Search's name, which the field shows in its query's place until editing begins.
+@property (nonatomic, copy) NSString *savedName;
+@property (nonatomic) BOOL resting;
 // The column's navigation, which shows the toolbar and moves it with the column.
 @property (nonatomic, weak) UINavigationController *navigation;
 @property (nonatomic, weak) UIViewController *screen;
@@ -784,6 +787,12 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
     _search.searchBar.autocorrectionType = UITextAutocorrectionTypeNo;
     _text = @"";
     _composeEnabled = YES;
+    [_search.searchBar.searchTextField addTarget:self
+                                          action:@selector(fieldBegan)
+                                forControlEvents:UIControlEventEditingDidBegin];
+    [_search.searchBar.searchTextField addTarget:self
+                                          action:@selector(fieldEnded)
+                                forControlEvents:UIControlEventEditingDidEnd];
     // Search hides the navigation bar's title, so the field takes its downward swipe to the Command
     // Palette.
     _swipe = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(swipePalette)];
@@ -866,7 +875,7 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
       return;
     }
     view.queryPending = NO;
-    view.search.searchBar.text = view.text;
+    view.search.searchBar.text = view.shownText;
     if (view.search.active) {
       [view.search.searchBar resignFirstResponder];
     } else {
@@ -942,16 +951,23 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
     // A Saved Search shows its query as already typed; a toolbar mounting later opens no search.
     if (!mounting) {
       self.text = self.query ?: @"";
-      self.search.searchBar.text = self.text;
+      self.resting = self.savedName.length > 0;
+      self.search.searchBar.text = self.shownText;
       self.queryPending = YES;
       [self showQueryWhenShown];
     }
+  }
+  // A renamed Saved Search shows its new name; an ended one shows its query.
+  if (self.resting && ![self.search.searchBar.text isEqualToString:self.savedName ?: @""]) {
+    self.resting = self.savedName.length > 0;
+    self.search.searchBar.text = self.shownText;
   }
   if (self.searching == self.shownSearching) return;
   self.shownSearching = self.searching;
   if (!self.searching) {
     // Closing search empties the field, as Close does in the Inbox's own bar.
     self.text = @"";
+    self.resting = NO;
     self.search.searchBar.text = @"";
     self.keyboardDown = NO;
     self.search.active = NO;
@@ -1117,6 +1133,27 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
   return [[UIBarButtonItem alloc] initWithCustomView:button];
 }
 
+- (NSString *)shownText
+{
+  return self.resting ? self.savedName : self.text;
+}
+
+// Editing a Saved Search starts from its query, which focusing alone leaves its own.
+- (void)fieldBegan
+{
+  if (self.keyboardDown || !self.resting) return;
+  self.resting = NO;
+  self.search.searchBar.text = self.text;
+}
+
+- (void)fieldEnded
+{
+  if (self.resting || self.savedName.length == 0 || !self.search.active) return;
+  if (![self.search.searchBar.text isEqualToString:self.text]) return;
+  self.resting = YES;
+  self.search.searchBar.text = self.savedName;
+}
+
 - (void)toggleFilter
 {
   if (self.onFilterToggle) self.onFilterToggle(@{});
@@ -1153,6 +1190,11 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
 - (void)updateSearchResultsForSearchController:(UISearchController *)searchController
 {
   NSString *text = searchController.searchBar.text ?: @"";
+  if (self.resting) {
+    if ([text isEqualToString:self.savedName]) return;
+    // Clearing the name edits the query.
+    self.resting = NO;
+  }
   if ([text isEqualToString:self.text]) return;
   self.text = text;
   if (self.onSearchText) self.onSearchText(@{@"text" : text});
@@ -1171,6 +1213,7 @@ RCT_EXPORT_VIEW_PROPERTY(searching, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(focusRequest, NSInteger)
 RCT_EXPORT_VIEW_PROPERTY(query, NSString)
 RCT_EXPORT_VIEW_PROPERTY(queryRequest, NSInteger)
+RCT_EXPORT_VIEW_PROPERTY(savedName, NSString)
 RCT_EXPORT_VIEW_PROPERTY(covered, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(ready, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(filtered, BOOL)

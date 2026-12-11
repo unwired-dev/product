@@ -11,6 +11,7 @@ import type {
   ContextType,
   ReactElement,
   ReactNode,
+  RefObject,
 } from 'react';
 import type {
   NativeScrollEvent,
@@ -1056,24 +1057,67 @@ function useRestoredSelection(
   }, [onRestoredSelection, settled, has]);
 }
 
+// The opened Saved Search as it is now, once its search has started. Beside iPad's shown sidebar,
+// which keeps its row selected, it lists its results without a heading or the search field, as the
+// approved frames draw it, until Search Mail shows the field with its query.
+function useOpenedSavedSearch({
+  openedSearch,
+  savedSearch,
+  focusRequest,
+  field,
+}: Readonly<{
+  openedSearch: object | undefined;
+  savedSearch: SavedSearch | undefined;
+  focusRequest: number;
+  field: RefObject<TextInputInstance | null>;
+}>) {
+  const sidebar = use(SidebarToggleContext);
+  const shown = openedSearch === undefined ? undefined : savedSearch;
+  // Search Mail's request count when the Saved Search opened.
+  const [asked, setAsked] = useState({ openedSearch, focusRequest });
+  if (asked.openedSearch !== openedSearch) {
+    setAsked({ openedSearch, focusRequest });
+  }
+  const revealed =
+    asked.openedSearch === openedSearch && focusRequest !== asked.focusRequest;
+  // The window bar shows the field on its next render, after which it takes focus.
+  useEffect(() => {
+    if (!revealed) {
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      field.current?.focus();
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [revealed, field]);
+  return {
+    shown,
+    quiet: ipad && sidebar?.shown === true && shown !== undefined && !revealed,
+  };
+}
+
 // Search's results open with Top Results, or with an opened Saved Search's name and count once
 // the downloaded results are read.
 function ResultsHeading({
   results,
   online = 0,
   savedSearch,
+  quiet,
   scope,
 }: {
   readonly results: number | undefined;
   readonly online: number | undefined;
   readonly savedSearch: SavedSearch | undefined;
+  readonly quiet: boolean;
   readonly scope: string;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
   const count = (results ?? 0) + online;
   if (savedSearch !== undefined) {
-    return results === undefined ? null : (
+    return results === undefined || quiet ? null : (
       <Text
         accessibilityLiveRegion="polite"
         accessibilityRole="header"
@@ -1357,6 +1401,12 @@ export function Inbox({
       searchFor(openedSearch.query);
     }
   }, [openedSearch]);
+  const { shown: shownSearch, quiet } = useOpenedSavedSearch({
+    openedSearch,
+    savedSearch,
+    focusRequest: searchState.focusRequest,
+    field: search,
+  });
   const matched = useRef<object>(undefined);
   const endSavedSearch = useEffectEvent(() => {
     onSavedSearchEnded?.();
@@ -1917,9 +1967,8 @@ export function Inbox({
                   <ResultsHeading
                     results={results?.length}
                     online={online.found?.results.length}
-                    savedSearch={
-                      openedSearch === undefined ? undefined : savedSearch
-                    }
+                    savedSearch={shownSearch}
+                    quiet={quiet}
                     scope={
                       searchState.searchesAll
                         ? t('inbox.allInboxes')
@@ -2131,6 +2180,8 @@ export function Inbox({
             onMessage={onMessage}
             filter={filtering}
             hidden={composing !== undefined}
+            quiet={quiet}
+            savedSearch={shownSearch}
             notice={
               <>
                 {outboxActions.toast}
@@ -2272,8 +2323,13 @@ function InboxControls({
   stickyOffset,
   paused,
   selection,
+  quiet,
+  savedSearch,
   ...props
 }: Parameters<typeof InboxBar>[0] & {
+  // An opened Saved Search, which iPad lists without the bar while `quiet`.
+  readonly quiet: boolean;
+  readonly savedSearch: SavedSearch | undefined;
   readonly toolbar: boolean;
   readonly sticky: boolean;
   readonly stickyOffset: number;
@@ -2286,6 +2342,7 @@ function InboxControls({
         {...props}
         paused={paused}
         selection={selection}
+        savedName={savedSearch?.name}
         onCompose={props.onCompose}
       />
     );
@@ -2295,7 +2352,10 @@ function InboxControls({
       enabled={sticky}
       opened={stickyOffset}
       testID="keyboard-bar">
-      <InboxBar {...props} />
+      <InboxBar
+        {...props}
+        hidden={props.hidden || quiet}
+      />
     </KeyboardLift>
   );
 }

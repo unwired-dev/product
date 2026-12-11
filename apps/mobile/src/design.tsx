@@ -170,6 +170,9 @@ interface SearchToolbarProps {
   // Saved Search does.
   readonly query: string;
   readonly queryRequest: number;
+  // The opened Saved Search's name, which the field shows in its query's place until editing
+  // begins.
+  readonly savedName?: string | undefined;
   // Hides the toolbar while a screen such as the composer covers the Inbox.
   readonly covered: boolean;
   // Shows Filter once the Inbox has mail to narrow.

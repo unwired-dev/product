@@ -338,6 +338,7 @@ export function InboxToolbar({
   listNotice,
   paused,
   selection,
+  savedName,
 }: {
   readonly hidden: boolean;
   readonly ready: boolean;
@@ -363,6 +364,8 @@ export function InboxToolbar({
         'selectionItems' | 'onSelectionItem'
       >
     | undefined;
+  // The opened Saved Search's name, which the field shows until editing begins.
+  readonly savedName?: string | undefined;
 }) {
   const { t } = useLocalization();
   const colors = usePalette();
@@ -417,6 +420,7 @@ export function InboxToolbar({
             focusRequest={focusRequest}
             query={query}
             queryRequest={queryRequest}
+            savedName={savedName}
             onCompose={() => message?.compose()}
             onFilterOpen={onOpen}
             onFilterToggle={onToggle}

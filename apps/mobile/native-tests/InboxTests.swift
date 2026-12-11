@@ -6854,20 +6854,38 @@ final class InboxTests: XCTestCase {
         NSPredicate(format: "label BEGINSWITH %@", "\(name) · Saved search · ")
       ).firstMatch
     }
-    XCTAssertTrue(heading("Contracts 2026").waitForExistence(timeout: 20))
-    XCTAssertTrue(app.buttons["Unread. Rowan Hale. Garden plans for spring"].exists)
-    XCTAssertFalse(heading("Contracts 2026").label.hasSuffix("No results"))
-    // The field shows the query, with the keyboard down.
-    let query = NSPredicate(format: "value == %@", "garden")
-    waitUntil {
-      app.searchFields.matching(query).count + app.textFields.matching(query).count > 0
+    func field(showing value: String) -> XCUIElement {
+      app.searchFields.matching(NSPredicate(format: "value == %@", value)).firstMatch
+    }
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 20))
+    if ipad {
+      // Beside the sidebar, whose row stays selected, the results show without a heading or field.
+      waitUntil { contracts.isSelected }
+      XCTAssertFalse(heading("Contracts 2026").exists)
+      let search = app.searchFields["Search senders and subjects"]
+      XCTAssertFalse(search.exists && search.isHittable)
+    } else {
+      XCTAssertTrue(heading("Contracts 2026").waitForExistence(timeout: 20))
+      XCTAssertFalse(heading("Contracts 2026").label.hasSuffix("No results"))
+      // The field shows the Saved Search's name, with the keyboard down.
+      XCTAssertTrue(field(showing: "Contracts 2026").waitForExistence(timeout: 10))
     }
     XCTAssertEqual(app.keyboards.count, 0)
-    if ipad { waitUntil { contracts.isSelected } }
     attachScreen("Saved Search results", of: screen, to: self)
 
-    // iPhone's open search hides Back; closing it makes the search ordinary.
-    if !ipad {
+    if ipad {
+      // Command-F shows the field with the query, still the Saved Search.
+      app.typeKey("f", modifierFlags: .command)
+      waitForFocus(field(showing: "garden"))
+      XCTAssertTrue(heading("Contracts 2026").waitForExistence(timeout: 10))
+      XCTAssertTrue(contracts.isSelected)
+    } else {
+      // Editing starts from the query; focusing alone keeps the Saved Search.
+      field(showing: "Contracts 2026").tap()
+      XCTAssertTrue(field(showing: "garden").waitForExistence(timeout: 10))
+      XCTAssertTrue(heading("Contracts 2026").exists)
+      // iPhone's open search hides Back; closing it makes the search ordinary.
       closeSearch(app).tap()
       XCTAssertTrue(heading("Contracts 2026").waitForNonExistence(timeout: 10))
     }

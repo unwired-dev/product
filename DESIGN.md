@@ -832,7 +832,9 @@ These frame sizes differ from the device on purpose. Here the system wins:
   artwork (`at` 19 × 19.5pt, `bell` 18 × 19pt). The app keeps the symbols'
   natural proportions, as #2088 requires: at 15pt their ink matches the frames'
   16pt height, and runs up to about 5pt narrower
-  ([#2783](https://github.com/unwired-dev/product/issues/2783)).
+  ([#2783](https://github.com/unwired-dev/product/issues/2783)). Mailboxes'
+  rows are Settings Rows too, such as a Saved Search's `magnifyingglass`
+  ([#3907](https://github.com/unwired-dev/product/issues/3907)).
 - **Mac quiet push buttons:** AppKit draws a quiet push button's bezel, such as
   Try Again and Close on a Writing tools card, with a slightly stronger tint than the frames'
   `fill/quiet` (#E8DCD8 for #EEE2DE on the Light on-device surface, #493430 for
