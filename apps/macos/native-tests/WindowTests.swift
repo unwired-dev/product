@@ -1476,16 +1476,19 @@ final class WindowTests: XCTestCase {
     func gmailFirst() -> Bool {
       gmail.frame.minY < microsoft.frame.minY && gmailInbox.frame.minY < microsoftInbox.frame.minY
     }
+    func microsoftFirst() -> Bool {
+      microsoft.frame.minY < gmail.frame.minY && microsoftInbox.frame.minY < gmailInbox.frame.minY
+    }
     XCTAssertTrue(gmailFirst())
     let standard = settings.buttons["Use Standard Order"]
     XCTAssertTrue(standard.isEnabled)
     gmail.click(forDuration: 0.2, thenDragTo: microsoft)
-    waitUntil { !gmailFirst() && standard.isEnabled }
+    waitUntil { microsoftFirst() && standard.isEnabled }
     attach("M1 Accounts, reordered", settings.screenshot())
     // The mock session refuses the standard order once: the order stays, and a toast offers Try Again.
     standard.click()
     XCTAssertTrue(row("The accounts couldn’t be reordered").waitForExistence(timeout: 15))
-    XCTAssertFalse(gmailFirst())
+    XCTAssertTrue(microsoftFirst())
     attach("M2 Order, save failed", settings.screenshot())
     settings.buttons["Try Again"].click()
     waitUntil { gmailFirst() }

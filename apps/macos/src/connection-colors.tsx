@@ -154,6 +154,10 @@ export function useConnectionOrder(store: Registration) {
     dropped,
     saving,
     failed,
+    // Closes the toast of a refused order, such as when a later change fails.
+    dismiss: () => {
+      setFailed(undefined);
+    },
     // Arranges `profile`'s accounts in `order`, unless their order changed since `from`.
     arrange: (
       profile: string,
@@ -240,7 +244,7 @@ function OrderRow({
       enableFocusRing={false}
       keyDownEvents={moveKeys}
       onKeyDown={({ nativeEvent: { key, altKey, metaKey } }) => {
-        if (altKey && metaKey) {
+        if (altKey && metaKey && (key === 'ArrowUp' || key === 'ArrowDown')) {
           const by = key === 'ArrowUp' ? -1 : 1;
           if (by === -1 ? moves.up : moves.down) {
             onMove(by);
@@ -450,6 +454,7 @@ export function ConnectionColors({
                       checked: color === mailbox.color,
                       run: () => {
                         if (color !== mailbox.color) {
+                          order.dismiss();
                           choose(mailbox.id, color);
                         }
                       },
