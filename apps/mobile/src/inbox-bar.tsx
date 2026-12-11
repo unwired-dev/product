@@ -387,7 +387,8 @@ export function SearchField({
   const { accessibilityActions, onAccessibilityAction: handlePaletteAction } =
     usePaletteHeader().action;
   // The unseen field refuses Search Mail's focus, which React Native still counts as given, so the
-  // field asks again once the request has shown it.
+  // field asks again once the request has shown it. The field asks, not its parent: WindowBarHost
+  // commits the field and the bar's visibility together, so only here is the shown field known.
   const asked = useRef({ unseen, focusRequest });
   useEffect(() => {
     const before = asked.current;
@@ -433,7 +434,7 @@ export function SearchField({
 // Hides the bar, or with 'controls' only its controls, keeping its notices.
 export type BarHidden = boolean | 'controls';
 
-// Unseen controls stay mounted, so Search Mail's focus reaches the field as it shows them.
+// Unseen controls stay mounted, so the field can ask for Search Mail's focus again once shown.
 const controlsHidden = (hidden: BarHidden) =>
   hidden === 'controls'
     ? ({

@@ -6880,9 +6880,9 @@ final class InboxTests: XCTestCase {
     attachScreen("Saved Search results", of: screen, to: self)
 
     if ipad {
-      // Search Mail shows the field with the query, still the Saved Search. It comes from the
-      // Command Palette: the iPad simulator can drop Command-F here, which
-      // testIPadSearchAndAllInboxesKeys covers.
+      // The Command Palette's Search Mail focuses the field of an open Saved Search, with its
+      // query, and keeps the Saved Search. The iPad simulator can drop Command-F here;
+      // testIPadSearchAndAllInboxesKeys covers Command-F from an ordinary mailbox.
       openPalette(app, header: app.buttons["Open Command Palette"])
       let command = app.textFields["Type a command"]
       waitForFocus(command)
