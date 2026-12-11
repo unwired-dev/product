@@ -1646,12 +1646,16 @@ to add or remove it", and its toolbar's Archive stays dimmed. Tapping two rows s
 selected again, both pinned, the pane offers **Unpin**, which unpins them. Selecting once more
 with one row tapped, a hardware keyboard's Command-A selects every message (**Deselect All**) and
 Command-period, which the Simulator delivers as Escape, ends selecting
-([#3861](https://github.com/unwired-dev/product/issues/3861)). Selecting both again, Shift-L pins
+([#3861](https://github.com/unwired-dev/product/issues/3861)). Selecting again with one row
+tapped, Shift-Down selects the row below it ("2 Messages Selected"); selecting once more with none
+tapped, Shift-Up selects the last row and then the row above it
+([#3877](https://github.com/unwired-dev/product/issues/3877)). Selecting both again, Shift-L pins
 them as **Pin** does, and with one of them selected E archives it as **Archive** does, "Archived 1
 Message" ([#3869](https://github.com/unwired-dev/product/issues/3869)); Delete is left to the
 Inbox's Jest suite, as XCUITest's `typeKey` delivers no Delete on the iOS 27 Simulator. The
 captures "iPad Inbox with Select", "iPad Bulk Selection", "iPad Bulk Undo", "iPad Bulk Selection
-Unpin", "iPad Command-A Select All" and "iPad Bulk Archive (E)" are named with the appearance.
+Unpin", "iPad Command-A Select All", "iPad Shift-Down Extend Selection" and "iPad Bulk Archive (E)"
+are named with the appearance.
 
 `testIPadNextPreviousMessage` runs on iPad on a `registration-declined` Release build with
 `UNWIRED_JOURNEY=testIPadNextPreviousMessage`

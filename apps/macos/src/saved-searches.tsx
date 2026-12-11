@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { AppState } from 'react-native';
 
 import { askForText, askInSheet } from './design.tsx';
 import { useLocalization } from './localization.ts';
@@ -20,7 +21,7 @@ export type { SavedSearch } from '@private-email/mail-core/saved-searches';
 
 type Store = Pick<
   typeof savedSearches,
-  'searches' | 'save' | 'rename' | 'remove'
+  'searches' | 'save' | 'rename' | 'remove' | 'synchronize'
 >;
 
 // A Saved Search store that tells every window when a change through it ends, so each reads its
@@ -42,12 +43,13 @@ export function watchedSavedSearches(store: Store) {
   };
   return {
     searches: store.searches,
+    synchronize: store.synchronize,
     save: (profile: string, search: Omit<SavedSearch, 'profile'>) =>
       changed(() => store.save(profile, search)),
     rename: (profile: string, id: string, name: string) =>
       changed(() => store.rename(profile, id, name)),
-    remove: (profile: string, id: string) =>
-      changed(() => store.remove(profile, id)),
+    remove: (profile: string, id: string, shown?: SavedSearch) =>
+      changed(() => store.remove(profile, id, shown)),
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {
@@ -61,8 +63,9 @@ export const SavedSearchesContext = createContext(
   watchedSavedSearches(savedSearches),
 );
 
-// The window's Profile's Saved Searches, read again after each change. A read that fails keeps
-// what was read last for the Profile.
+// The window's Profile's Saved Searches, read again after each change and after Private Sync, on
+// opening and on returning to the app, brings other devices' changes. A read that fails keeps what
+// was read last for the Profile.
 export function useSavedSearches() {
   const store = use(SavedSearchesContext);
   const profile = useProfile();
@@ -78,13 +81,24 @@ export function useSavedSearches() {
         setRead({ profile, searches });
       }
     };
+    const synchronized = async () => {
+      await store.synchronize();
+      await reading();
+    };
     void reading();
+    void synchronized();
     const stop = store.subscribe(() => {
       void reading();
+    });
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void synchronized();
+      }
     });
     return () => {
       current = false;
       stop();
+      subscription.remove();
     };
   }, [store, profile]);
   return read?.profile === profile ? read.searches : [];
@@ -177,7 +191,7 @@ export function useSavedSearchActions(
   };
   const remove = async (search: SavedSearch) => {
     report(
-      await store.remove(search.profile, search.id),
+      await store.remove(search.profile, search.id, search),
       t('savedSearches.notDeleted'),
       t('savedSearches.notDeletedDetail'),
     );

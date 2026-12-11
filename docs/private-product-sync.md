@@ -321,6 +321,11 @@ Each [Mail Template](drafts.md) synchronizes as a sealed `profile-template.` rec
 under an identifier derived from the template's, holding its Profile, name, subject,
 body, any To, Cc and Bcc recipients and a random write identifier, with a sealed tombstone once removed. Writes use compare-and-set, and a
 record that does not open under its own template's identifier is never adopted.
+Each [Saved Search](gmail-inbox.md#saved-searches)
+([#3884](https://github.com/unwired-dev/product/issues/3884)) synchronizes the same way, as a
+sealed `profile-saved-search.` record under an identifier derived from the search's, holding
+its Profile, name, query as typed, view and a random write identifier, so its name and query
+reach Convex only as ciphertext.
 Each Draft's [Send Reminder](drafts.md)
 ([#2830](https://github.com/unwired-dev/product/issues/2830)) synchronizes as a sealed
 `send-reminder.` record under an identifier derived from its Mail Profile's and Draft's,

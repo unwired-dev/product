@@ -284,11 +284,11 @@ the current composer's:
   result replaces exactly the captured text in the page as
   one edit that one **Undo** reverts and **Redo** restores; surrounding formatting is
   kept. A result for an earlier body revision is never applied: any edit retires the
-  capture, and the page refuses a replacement computed from another revision. On
-  iPhone and iPad an edit in the page that drops a text tool's result shows the
-  current composer's stale-result card, with **Rewrite Again** on the page's current
-  text and selection ([#3893](https://github.com/unwired-dev/product/issues/3893));
-  the Mac page composer still closes the review without it.
+  capture, and the page refuses a replacement computed from another revision. An
+  edit in the page that drops a text tool's result shows the current composer's
+  stale-result card, with **Rewrite Again** on the page's current text and
+  selection, on iPhone and iPad ([#3893](https://github.com/unwired-dev/product/issues/3893))
+  and on the Mac ([#3898](https://github.com/unwired-dev/product/issues/3898)).
   On the Mac, while a request runs and no menu shows, the page hands Escape to the
   host, which stops the request and closes its card as **Cancel** does, leaving the
   Draft unchanged. The body losing focus stops nothing
