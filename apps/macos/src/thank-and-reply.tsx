@@ -17,6 +17,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { PopUpItem } from './composer-controls.tsx';
 
 import { Button, Glass, Toast } from './design.tsx';
+import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
 import { textStyles, usePalette } from './theme.ts';
 
@@ -177,11 +178,11 @@ export function ThankReview({
         style={StyleSheet.absoluteFill}>
         <Glass cornerRadius={radius.alertMac} />
       </View>
-      <Text
+      <Label
         accessibilityRole="header"
         style={[styles.title, { color: colors.textPrimary }]}>
         {t('drafts.introduction.review')}
-      </Text>
+      </Label>
       {plan.moves.map(({ recipient, from, to }) => (
         <View
           key={recipient.address}
@@ -205,9 +206,9 @@ export function ThankReview({
           </Text>
         </View>
       ))}
-      <Text style={[styles.text, { color: colors.textSecondary }]}>
+      <Label style={[styles.text, { color: colors.textSecondary }]}>
         {t('drafts.introduction.adds', { line: plan.line })}
-      </Text>
+      </Label>
       <View style={styles.buttons}>
         <View style={styles.button}>
           <Button

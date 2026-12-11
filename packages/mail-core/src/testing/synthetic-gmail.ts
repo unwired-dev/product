@@ -159,7 +159,9 @@ const syntheticIntroduction: Readonly<Record<string, SyntheticGmailMessage>> = {
     internalDate: '1759000000000',
     labelIds: ['INBOX'],
     text: 'Lena is piloting Kestrel, and I think you two should talk.',
+    // The opened message's own From names the introducer; the listing reads the summary's first.
     headers: [
+      { name: 'From', value: 'Ondřej Beneš <ondrej@example.invalid>' },
       { name: 'To', value: 'Mara Novak <other@example.invalid>' },
       { name: 'Cc', value: 'Lena Fischer <lena.fischer@example.invalid>' },
     ],
