@@ -37,6 +37,7 @@ import { ArrowKeys, NavigationChrome } from './design.tsx';
 import { WindowBarContext } from './inbox-bar.tsx';
 import { barMenuInset, ipad, styles } from './inbox-styles.ts';
 import { useLocalization } from './localization.ts';
+import { undoNewest } from './organize-status.tsx';
 import { SettingsCoveredContext } from './registration-gate.tsx';
 import { SidebarToggle, SidebarToggleContext } from './sidebar-toggle.tsx';
 import { useLargeText, usePalette } from './theme.ts';
@@ -191,23 +192,36 @@ export function SearchScope({
 
 // A hardware keyboard's Command-F runs Search Mail, Command-1 shows All Inboxes (#3437) and
 // Command-N runs New Message while the palette offers it (#2174), as on the Mac, outside the Command
-// Palette, Settings and a compact window's New Message sheet. The receiver stays mounted under them:
-// one mounted while iPhone's reader covers the Inbox would be out of the window, which takes no keys.
+// Palette, Settings and a compact window's New Message sheet. Command-Z runs the newest Undo toast's
+// Undo, as Edit › Undo does on the Mac (#2188), outside them and a reader or composer that hides the
+// toasts. The receiver stays mounted under them: one mounted while iPhone's reader covers the Inbox
+// would be out of the window, which takes no keys.
 function InboxKeys({
   search,
   show,
-  composing,
+  detail,
 }: Readonly<{
   search: (() => Promise<void>) | undefined;
   show: (view: MailboxView) => Promise<void>;
-  composing: boolean;
+  detail: 'reader' | 'composer' | undefined;
 }>) {
   const registry = useCommandRegistry();
-  const covered = useInboxCovered(composing);
+  const covered = useInboxCovered(detail === 'composer');
+  // The compact window, whose composer is a sheet.
+  const compact = use(WindowBarContext) === undefined;
+  // A composer, or a reader in the compact window, hides the toasts.
+  const toasts =
+    !covered && (detail === undefined || (detail === 'reader' && !compact));
   return (
     <ArrowKeys
       testID="inbox-keys"
       onInboxKey={(key) => {
+        if (key === 'undo') {
+          if (toasts) {
+            undoNewest();
+          }
+          return;
+        }
         if (covered) {
           return;
         }
@@ -341,7 +355,7 @@ export function InboxHeading({
       <InboxKeys
         search={search}
         show={show}
-        composing={detail === 'composer'}
+        detail={detail}
       />
       <RegisterCommands
         offer={() =>

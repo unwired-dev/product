@@ -657,8 +657,8 @@ type ResponseKey = 'reply' | 'replyAll' | 'forward';
 // E, Delete and Shift-L.
 export type OrganizeKey = 'archive' | 'trash' | 'pin';
 
-// Command-F, Command-1 and Command-N.
-export type InboxKey = 'search' | 'allInboxes' | 'newMessage';
+// Command-F, Command-1, Command-N and Command-Z.
+export type InboxKey = 'search' | 'allInboxes' | 'newMessage' | 'undo';
 
 // Command-A, Escape or Command-period, and Shift-Down and Shift-Up.
 export type SelectionKey = 'selectAll' | 'done' | 'extendDown' | 'extendUp';
@@ -675,7 +675,7 @@ export type SelectionKey = 'selectAll' | 'done' | 'extendDown' | 'extendUp';
 // `reply`, `replyAll` and `forward`. While `onOrganize` is given, E, Delete and Shift-L the same
 // way, as `archive`, `trash` and `pin`. While `onMove` is given, V the same way.
 // While `onInboxKey` is given, Command-F, Command-1 and Command-N from anywhere in the window with
-// nothing presented over it.
+// nothing presented over it, and Command-Z the same way while no field takes it.
 // While `onSelectionKey` is given, Command-A, Escape or Command-period, Shift-Down and Shift-Up the
 // same way, Command-A and the Shift arrows only while no field takes them; otherwise the window
 // leaves them to whatever takes them.
