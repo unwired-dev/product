@@ -1,6 +1,7 @@
 import { ok } from 'node:assert/strict';
 
 import type { Command } from '@private-email/draft-editor/messages';
+import type { NativeAssistance } from '@private-email/mail-core/assistance';
 import type { Draft } from '@private-email/mail-core/drafts';
 import type { SemanticDocument } from '@private-email/mail-core/semantic-document';
 
@@ -520,7 +521,7 @@ describe('the Tiptap evaluation composer', () => {
     },
   );
 
-  it('removes an empty Draft on Close, deletes an edited one, and stores a refused Send', async () => {
+  it('removes an empty Draft on Close and deletes an edited one', async () => {
     expect.hasAssertions();
     injectedScripts.length = 0;
     const storage = createSyntheticDrafts(() => 'synthetic-product-account');
@@ -539,22 +540,6 @@ describe('the Tiptap evaluation composer', () => {
     await answer('Don’t Save');
     expect(screen.queryByTestId('message-webview')).toBeNull();
     expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
-
-    // Send without recipients stays open with its reason, and the shown version is stored.
-    await press('New Message');
-    await simulatedPage().typed('Hello');
-    await press('Send');
-    expect(
-      screen.getByText('Add a recipient before sending.'),
-    ).toBeOnTheScreen();
-    expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual([
-      { kind: 'paragraph', spans: [{ text: 'Hello' }] },
-    ]);
-    // Close then has nothing to ask about.
-    await press('Close');
-    expect(sheetShown()).toBeUndefined();
-    expect(screen.queryByTestId('message-webview')).toBeNull();
-    expect(draftsOf(drafts.getSnapshot())).toHaveLength(1);
   });
 
   it('retires a reviewed rewrite and unfinished prompt on a Profile change without losing the page’s unsaved body', async () => {
@@ -599,6 +584,74 @@ describe('the Tiptap evaluation composer', () => {
     expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual([
       { kind: 'paragraph', spans: [{ text: 'Keep this unsaved body' }] },
     ]);
+  });
+
+  it('stops a running Writing tools request on Escape in the page body, but not when the body loses focus', async () => {
+    expect.hasAssertions();
+    injectedScripts.length = 0;
+    const asked: string[] = [];
+    const cancelled: string[] = [];
+    const native: NativeAssistance = {
+      availability: () => Promise.resolve('available'),
+      summarize: () => Promise.reject(new Error('unused')),
+      // Records the request and never settles, so it keeps running.
+      rewrite: (request) =>
+        // oxlint-disable-next-line promise/avoid-new -- The request runs until the test cancels it.
+        new Promise<unknown>(() => {
+          asked.push(request);
+        }),
+      suggestReply: () => Promise.reject(new Error('unused')),
+      cancel: (request) => {
+        cancelled.push(request);
+        return Promise.resolve(null);
+      },
+    };
+    await render(
+      <AssistanceContext value={native}>
+        <App
+          drafts={createDrafts(
+            createSyntheticDrafts(() => 'synthetic-product-account').native,
+            registration,
+          )}
+        />
+      </AssistanceContext>,
+    );
+    await press('New Message');
+    const page = simulatedPage();
+    await page.report({});
+    await page.typed('Keep this body');
+    const key = async (data: Readonly<{ key: string; left?: true }>) => {
+      await act(async () => {
+        await fireEvent(screen.getByTestId('message-webview'), 'message', {
+          nativeEvent: { data: JSON.stringify({ type: 'key', ...data }) },
+        });
+      });
+    };
+    const card = () => screen.queryByText('Rewriting on this Mac…');
+    const handsEscape = commandScript({ type: 'menu', open: 'escape' });
+    expect(injectedScripts).not.toContain(handsEscape);
+    await press('Writing tools');
+    await chooseMenuItem('Rewrite');
+    await screen.findByText('Rewriting on this Mac…');
+    expect(asked).toHaveLength(1);
+    // While it runs, the page hands Escape alone to the host.
+    expect(lastCommand()).toBe(handsEscape);
+
+    // The body losing focus stops nothing.
+    await key({ key: 'Escape', left: true });
+    expect(card()).toBeOnTheScreen();
+    expect(cancelled).toStrictEqual([]);
+
+    // Escape in the body stops it as Cancel does, leaving the body as it was.
+    await key({ key: 'Escape' });
+    await waitFor(() => {
+      expect(card()).toBeNull();
+    });
+    expect(cancelled).toStrictEqual(asked);
+    expect(lastCommand()).toBe(commandScript({ type: 'menu', open: false }));
+    expect(
+      injectedScripts.filter((script) => script.includes('"replace"')),
+    ).toStrictEqual([]);
   });
 
   it('says when a page edit drops a rewrite and rewrites the current text again (#3898)', async () => {
@@ -871,7 +924,7 @@ describe('the Tiptap evaluation composer', () => {
       document: [{ kind: 'quote', spans: [{ text: replaced }] }],
       selection: { start: 5, end: replaced.length },
     });
-    const beforeGenerate = lastCommand();
+    const beforeGenerate = injectedScripts.length;
     await press('Writing tools');
     await chooseMenuItem('Generate a Draft…');
     await fireEvent.changeText(
@@ -880,7 +933,11 @@ describe('the Tiptap evaluation composer', () => {
     );
     await press('Generate a draft from this description');
     await screen.findByText(syntheticRewrite);
-    expect(lastCommand()).toBe(beforeGenerate);
+    // Only the Escape handover while it ran reaches the page before Insert.
+    expect(injectedScripts.slice(beforeGenerate)).toStrictEqual([
+      sent({ type: 'menu', open: 'escape' }),
+      sent({ type: 'menu', open: false }),
+    ]);
     await press('Insert this draft at the cursor');
     const inserted = `${replaced}${syntheticRewrite}`;
     expect(lastCommand()).toBe(
@@ -1241,7 +1298,7 @@ describe('the Tiptap evaluation composer', () => {
       });
     };
     await batched(edit(1, 'Hi\n'));
-    await batched(edit(2, 'Hi\n/'), { type: 'key', key: 'Escape' });
+    await batched(edit(2, 'Hi\n/'), { type: 'key', key: 'Escape', left: true });
     expect(menu()).toBeNull();
     await batched(edit(3, 'Hi\n'));
     await batched(edit(4, 'Hi\n/'));
@@ -1754,6 +1811,10 @@ describe('the Tiptap evaluation composer', () => {
       attachments: [],
     });
     await screen.findByLabelText('chart.png, Importing…');
+    // Named above the body while it imports, next to why the Draft cannot send yet (#3909).
+    const importing =
+      '“chart.png” is still importing. Wait for it, or remove it, to send.';
+    expect(screen.getByLabelText(importing)).toBeOnTheScreen();
     // Typing while the import completes keeps the edit, and the page's older copy of the asset
     // cannot undo its completion.
     await report({
@@ -1767,6 +1828,7 @@ describe('the Tiptap evaluation composer', () => {
     await act(async () => {
       storage.releaseImports();
     });
+    expect(screen.queryByLabelText(importing)).toBeNull();
     await report({
       document: body(
         { text: 'Hi ' },

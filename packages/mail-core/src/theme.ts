@@ -77,6 +77,8 @@ export const palette = {
     textDisabled: '#60626A',
     // A grouped row's second line, as the iPhone and iPad Settings Row draws it.
     textDetail: 'rgba(0, 0, 0, 0.6)',
+    // Opaque text on a Mac review card's glass, as the #1676 Thank and Reply frames draw it.
+    textOnGlass: '#000000',
     // Mac Apple Labels/Secondary (50% black Light / 55% white Dark), outside the Unwired collection.
     labelSecondary: 'rgba(0, 0, 0, 0.5)',
     // A row's disclosure chevron, such as a Trusted Device's.
@@ -109,6 +111,10 @@ export const palette = {
     // Glass menu panels, such as the Command Palette: AppKit's glass blurs what lies beneath, and
     // this fill over it lets some of that show through. Over a plain reader the two make the
     // frames' glass fill, as measured: AppKit's glass alone is lighter than the frames' fill.
+    // A larger glass card floating over content, as Thank and Reply's review: the frames' rim is a
+    // full point darker at the sides, and the glass casts the small controls' shadow.
+    macCardGlassShadow:
+      '-1px 0px 0px 0px rgba(0, 0, 0, 0.13), 1px 0px 0px 0px rgba(0, 0, 0, 0.13), 0px 2px 8px rgba(0, 0, 0, 0.08)',
     macPanelGlassFill: 'rgba(246, 246, 246, 0.7)',
     // The tint under iPhone and iPad Liquid Glass, measured on iOS 27 so glass over the content
     // surface renders the frames' glass fill: #F8F8F8 in Light, #1A1A1A in Dark.
@@ -177,6 +183,7 @@ export const palette = {
     textSecondary: '#B0B0B5',
     textDisabled: '#A2A5AE',
     textDetail: 'rgba(255, 255, 255, 0.6)',
+    textOnGlass: '#FFFFFF',
     labelSecondary: 'rgba(255, 255, 255, 0.55)',
     labelTertiary: 'rgba(255, 255, 255, 0.25)',
     surfaceContent: '#1E1E1E',
@@ -196,6 +203,8 @@ export const palette = {
     // still.
     macPanelGlassEdge:
       '-1.25px 0px 0px -0.75px rgba(0, 0, 0, 0.66), 1.25px 0px 0px -0.75px rgba(0, 0, 0, 0.66), 0px -0.5px 0px 0px rgba(0, 0, 0, 1), 0px 0.5px 0px 0px rgba(0, 0, 0, 1), inset 0px 41px 0px -40px rgba(255, 255, 255, 0.14), inset 0px -41px 0px -40px rgba(255, 255, 255, 0.065), inset 0px 40px 10px -40px rgba(255, 255, 255, 0.05), inset 0px -40px 10px -40px rgba(255, 255, 255, 0.11)',
+    macCardGlassShadow:
+      '-1px 0px 0px 0px rgba(0, 0, 0, 0.36), 1px 0px 0px 0px rgba(0, 0, 0, 0.36), 0px 2px 8px rgba(0, 0, 0, 0.3)',
     macPanelGlassFill: 'rgba(14, 14, 14, 0.7)',
     glassTint: '#3B3B3B',
     fillQuiet: 'rgba(255, 255, 255, 0.06)',
