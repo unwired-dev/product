@@ -164,13 +164,18 @@ import { textStyles, usePalette } from './theme.ts';
 import { TranslationContext } from './translation.tsx';
 
 const s = composerStyles;
+// A Writing tools card at the page text's inset, as the frames place it.
+const reviewInset = StyleSheet.create({
+  compact: { paddingHorizontal: 20 },
+  regular: { paddingHorizontal: padInset },
+});
 const styles = StyleSheet.create({
   scroll: { flexGrow: 1 },
   // The regular composer's minimum body height.
   // Over the fields below, for the Slash Command Menu.
   body: { flex: 1, minHeight: 160, zIndex: 1 },
   page: { flex: 1, backgroundColor: 'transparent' },
-  review: { paddingHorizontal: spacing.l, paddingTop: spacing.m },
+  review: { paddingTop: spacing.m },
   // The Slash Command Menu floats over the body, from the caret's line.
   slashLine: {
     position: 'absolute',
@@ -579,11 +584,12 @@ function PageDroppedAssistance({
   readonly onRewrite: (tool: TextTool) => void;
   readonly onClose: () => void;
 }) {
+  const { size } = use(ComposerLayoutContext);
   if (dropped === undefined) {
     return null;
   }
   return (
-    <View style={styles.review}>
+    <View style={[styles.review, reviewInset[size]]}>
       <DroppedAssistance
         purpose={dropped}
         rewritable={rewritableIn(body, page)}
@@ -1853,7 +1859,7 @@ function EvaluationEditor({
                 </Text>
               ) : null}
               {captured === undefined ? null : (
-                <View style={styles.review}>
+                <View style={[styles.review, reviewInset[layout.size]]}>
                   <CapturedAssistance
                     key={captured.id}
                     captured={captured}

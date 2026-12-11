@@ -519,6 +519,49 @@ describe('the Tiptap evaluation composer', () => {
     expect(screen.queryByText(dropped)).toBeNull();
   });
 
+  it('cancels a rewrite still being made when the page edits the body and says so', async () => {
+    expect.hasAssertions();
+    const mock = createMockMailSession('open-read-relaunch');
+    const drafts = createDrafts(
+      createSyntheticDrafts(() => 'synthetic-product-account').native,
+      registration,
+    );
+    // The model holds its answer until the test gives it.
+    const answer = Promise.withResolvers<unknown>();
+    const asked = jest.fn((_request: string, _input: string) => answer.promise);
+    const cancel = jest.fn((_request: string) => Promise.resolve(null));
+    await render(
+      <AssistanceContext value={{ ...mock.assistance, rewrite: asked, cancel }}>
+        <TranslationContext value={mock.translation}>
+          <App drafts={drafts} />
+        </TranslationContext>
+      </AssistanceContext>,
+    );
+    await press('New Message');
+    const { report, typed } = simulatedPage();
+    await report({});
+    await typed('lets meet friday');
+    await chooseWritingTool('Rewrite the message body');
+    await typed('lets meet saturday');
+    expect(
+      screen.getByText(
+        'Your Draft changed while this rewrite was being made, so it wasn’t used. Your text is as you left it.',
+      ),
+    ).toBeOnTheScreen();
+    expect(cancel).toHaveBeenCalledWith(asked.mock.lastCall?.[0]);
+    // Its late answer is never offered, and the edited body is kept.
+    await act(async () => {
+      answer.resolve(syntheticRewrite);
+      await answer.promise;
+    });
+    expect(screen.queryByText(syntheticRewrite)).toBeNull();
+    await chooseClose('Save Draft', false);
+    await report({ frozen: true });
+    expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual([
+      { kind: 'paragraph', spans: [{ text: 'lets meet saturday' }] },
+    ]);
+  });
+
   it('formats through the Format panel and applies reviewed writing tools as one page edit', async () => {
     expect.hasAssertions();
     injectedScripts.length = 0;
