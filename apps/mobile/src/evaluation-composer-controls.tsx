@@ -16,7 +16,11 @@ import type {
   GeneratePromptState,
   LinkEditorState,
 } from './composer-controls.tsx';
-import type { Presentation, useTemplateItems } from './composer.tsx';
+import type {
+  Presentation,
+  useFieldsBelowBody,
+  useTemplateItems,
+} from './composer.tsx';
 
 import { Action } from './action.tsx';
 import { CommandInput, InSheet, usePaletteHeader } from './command-palette.tsx';
@@ -31,6 +35,7 @@ import {
   CloseButton,
   ComposerLayoutContext,
   composerStyles,
+  copiesShownOf,
   fieldSlop,
   layoutStyles,
   padTemplateSections,
@@ -451,6 +456,7 @@ export function DraftFields({
   getDraft,
   editable,
   required,
+  below,
   onChange,
   onCaretMove,
 }: {
@@ -459,6 +465,8 @@ export function DraftFields({
   readonly editable: boolean;
   // Whether Send waits for a recipient, which To then asks for.
   readonly required: boolean;
+  // The fields a blocked Send on iPhone scrolls to and focuses, as in the current composer.
+  readonly below: ReturnType<typeof useFieldsBelowBody>;
   readonly onChange: (draft: Draft) => void;
   readonly onCaretMove: () => void;
 }) {
@@ -466,15 +474,19 @@ export function DraftFields({
   const { t } = useLocalization();
   const { size } = use(ComposerLayoutContext);
   const sized = layoutStyles[size];
-  // Once Cc or Bcc is shown or holds a recipient, both stay shown for the Draft.
-  const copiesShown =
-    draft.copies === true || draft.cc.length + draft.bcc.length > 0;
+  // Once Cc or Bcc is shown or holds a recipient or text, both stay shown for the Draft.
+  const copiesShown = copiesShownOf(draft);
   const recipients = (field: 'to' | 'cc' | 'bcc', trailing?: ReactNode) => (
     <Recipients
       draft={draft}
       getDraft={getDraft}
       editable={editable}
       field={field}
+      ref={{ to: below.toRef, cc: below.ccRef, bcc: below.bccRef }[field]}
+      block={below.blocks[field]}
+      revealed={below.revealed(field)}
+      onFocus={below.handleFieldFocus}
+      onBlur={below.handleFieldBlur}
       required={required && field === 'to'}
       onChange={onChange}
       onCaretMove={onCaretMove}

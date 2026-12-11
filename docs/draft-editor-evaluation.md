@@ -151,7 +151,7 @@ their controls stop accepting input and leave VoiceOver immediately.
   with **Change** and **Remove Reminder**, and sending, **Delete Draft** or closing an
   empty Draft removes it. With a hardware keyboard, Command-Return from the page or
   any of the editor's fields presses **Send**, as a tap does; it does nothing while
-  **Send** is unavailable or the save question is open, and types nothing into the
+  the save question is open, and types nothing into the
   page ([#3807](https://github.com/unwired-dev/product/issues/3807)).
   As in the current composer, a Draft the editor opens takes keyboard focus in its
   page body once, when the page is ready, so a reply is typed at once; on iPhone the
@@ -169,6 +169,12 @@ their controls stop accepting input and leave VoiceOver immediately.
   among the notices above the body before **Send** is pressed. Too large, changed
   elsewhere and storage refusals still appear only after **Send**
   ([#3911](https://github.com/unwired-dev/product/issues/3911)).
+  On iPhone, as in the current composer, Subject, To, and Cc and Bcc follow the
+  body below the fold, and **Send** stays pressable while it waits for a recipient:
+  a press, or Command-Return, scrolls to the field it waits for, To or the field
+  whose text it refuses, and focuses it, with its reason
+  ([#3954](https://github.com/unwired-dev/product/issues/3954)). On iPhone and iPad,
+  Cc and Bcc show while either holds unfinished text, as in the current composer.
 - **Signature.** On every host, a New Message, reply or forward starts with its
   From identity's signature, and the editor shows the current composer's
   [signature](drafts.md) after the page body and above the quoted text

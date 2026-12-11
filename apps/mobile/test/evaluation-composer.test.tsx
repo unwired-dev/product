@@ -3,7 +3,8 @@ import { ok } from 'node:assert/strict';
 import type { Command } from '@private-email/draft-editor/messages';
 import type { Draft } from '@private-email/mail-core/drafts';
 import type { SemanticDocument } from '@private-email/mail-core/semantic-document';
-import type { KeyboardEvent } from 'react-native';
+import type { Component } from 'react';
+import type { KeyboardEvent, TextInputProps } from 'react-native';
 
 import { commandScript } from '@private-email/draft-editor/messages';
 import { rewriteInput } from '@private-email/mail-core/assistance';
@@ -36,6 +37,7 @@ import {
   Keyboard,
   ScrollView,
   StyleSheet,
+  TextInput,
 } from 'react-native';
 
 import { ComposerLayoutContext } from '../src/composer.tsx';
@@ -392,7 +394,7 @@ describe('the Tiptap evaluation composer', () => {
     },
   );
 
-  it('removes an empty Draft on Close, deletes an edited one, and keeps Send unavailable without a recipient', async () => {
+  it('removes an empty Draft on Close, deletes an edited one, and says Send waits for a recipient', async () => {
     expect.hasAssertions();
     injectedScripts.length = 0;
     const storage = createSyntheticDrafts(() => 'synthetic-product-account');
@@ -416,7 +418,6 @@ describe('the Tiptap evaluation composer', () => {
     await press('New Message');
     await simulatedPage().typed('Hello');
     const send = screen.getByRole('button', { name: 'Send' });
-    expect(send).toBeDisabled();
     expect(send).toHaveProp('accessibilityHint', 'Add a recipient to send.');
     expect(screen.getByText('Add a recipient to send.')).toBeOnTheScreen();
     await act(async () => {
@@ -432,6 +433,120 @@ describe('the Tiptap evaluation composer', () => {
       'accessibilityHint',
       'This mailbox cannot send now. Choose another mailbox to send from.',
     );
+  });
+
+  it('takes a Send that waits for a recipient to the field it waits for on iPhone, as the current composer does', async () => {
+    expect.hasAssertions();
+    const focus = jest.spyOn(TextInput.prototype, 'focus');
+    // The fields focused, by name: each call's receiver is the mocked input.
+    const focused = () =>
+      focus.mock.contexts.map(
+        (input: Component<TextInputProps>) => input.props.accessibilityLabel,
+      );
+    try {
+      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+      const drafts = createDrafts(storage.native, registration);
+      await render(<App drafts={drafts} />);
+      await press('New Message');
+      await simulatedPage().typed('Hello');
+      const send = () => screen.getByRole('button', { name: 'Send' });
+      // Send stays pressable and names the reason; pressing it focuses To, which says it too.
+      expect(send()).toBeEnabled();
+      expect(send()).toHaveProp(
+        'accessibilityHint',
+        'Add a recipient to send.',
+      );
+      focus.mockClear();
+      await act(async () => {
+        await fireEvent.press(send());
+      });
+      expect(focused()).toStrictEqual(['To']);
+      expect(screen.getByText('Add a recipient to send.')).toBeOnTheScreen();
+      // Command-Return from the page does the same, and sends nothing.
+      const freeze = lastFreeze();
+      focus.mockClear();
+      await commandReturn(false);
+      expect(focused()).toStrictEqual(['To']);
+      expect(lastFreeze()).toBe(freeze);
+      // Unfinished text still being typed in Cc: Send focuses Cc, which then says why.
+      await fireEvent.changeText(
+        screen.getByLabelText('To'),
+        'sam@example.invalid',
+      );
+      await fireEvent(screen.getByLabelText('To'), 'submitEditing');
+      await press('Show Cc and Bcc');
+      await fireEvent.changeText(screen.getByLabelText('Cc'), 'kim@example');
+      // A valid address still being typed in To leaves Cc the field Send waits for.
+      await fireEvent.changeText(
+        screen.getByLabelText('To'),
+        'lee@example.invalid',
+      );
+      const incomplete =
+        '“kim@example” is not a complete address. Correct it to send.';
+      expect(screen.queryByText(incomplete)).toBeNull();
+      focus.mockClear();
+      await act(async () => {
+        await fireEvent.press(send());
+      });
+      expect(focused()).toStrictEqual(['Cc']);
+      expect(screen.getByText(incomplete)).toBeOnTheScreen();
+    } finally {
+      focus.mockRestore();
+    }
+  });
+
+  it('shows Cc for text a Draft opens with there, so a blocked Send can focus it on iPhone', async () => {
+    expect.hasAssertions();
+    const focus = jest.spyOn(TextInput.prototype, 'focus');
+    try {
+      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+      const drafts = createDrafts(storage.native, registration);
+      await drafts.load();
+      await drafts.create({ id: alex, address: 'alex@example.invalid' });
+      const [created] = draftsOf(drafts.getSnapshot());
+      ok(created, 'Expected the created Draft');
+      // As a mailto link with an incomplete Cc address opens it.
+      await drafts.update(
+        {
+          ...created,
+          to: [{ address: 'sam@example.invalid' }],
+          entries: { cc: 'kim@example' },
+        },
+        created,
+      );
+      await render(<App drafts={drafts} />);
+      await press(/^Draft\./u);
+      await simulatedPage().report({});
+      expect(screen.getByLabelText('Cc')).toHaveProp('value', 'kim@example');
+      focus.mockClear();
+      await act(async () => {
+        await fireEvent.press(screen.getByRole('button', { name: 'Send' }));
+      });
+      expect(
+        focus.mock.contexts.map(
+          (input: Component<TextInputProps>) => input.props.accessibilityLabel,
+        ),
+      ).toStrictEqual(['Cc']);
+    } finally {
+      focus.mockRestore();
+    }
+  });
+
+  it('keeps Send unavailable without a recipient in the regular layout', async () => {
+    expect.hasAssertions();
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await render(
+      <ComposerLayoutContext
+        value={{ size: 'regular', avoidKeyboard: false, top: 0 }}>
+        <App drafts={drafts} />
+      </ComposerLayoutContext>,
+    );
+    await press('New Message');
+    await simulatedPage().typed('Hello');
+    const send = screen.getByRole('button', { name: 'Send' });
+    expect(send).toBeDisabled();
+    expect(send).toHaveProp('accessibilityHint', 'Add a recipient to send.');
   });
 
   it('offers to try deleting again when storage rejects Delete Draft', async () => {
@@ -2127,12 +2242,11 @@ describe('the Tiptap evaluation composer', () => {
     await screen.findByLabelText('chart.png, Importing…');
     // Send waits for the file and says so.
     const send = screen.getByRole('button', { name: 'Send' });
-    expect(send).toBeDisabled();
     expect(send).toHaveProp(
       'accessibilityHint',
       'Add a recipient to send. “chart.png” is still importing. Wait for it, or remove it, to send.',
     );
-    // Command-Return does nothing while Send waits for the file, as a tap does.
+    // Command-Return sends nothing while Send waits, as a tap does.
     const freeze = lastFreeze();
     await commandReturn(false);
     expect(lastFreeze()).toBe(freeze);

@@ -2697,7 +2697,7 @@ export function useBlockedSend({
 
 // Once Cc or Bcc is shown or holds a recipient or text, both stay shown for the Draft, so they can
 // say why Send waits.
-const copiesShownOf = (draft: Draft) =>
+export const copiesShownOf = (draft: Draft) =>
   draft.copies === true ||
   draft.cc.length + draft.bcc.length > 0 ||
   entryOf(draft, 'cc') !== '' ||
@@ -5104,7 +5104,7 @@ const bodyTabs = (listed: boolean, choosing: boolean, signed: boolean) =>
 // body, or the space after quoted text, grows until the fields start below the fold, and up to the
 // floating pill's space keeps the last attachment clear of the pill. Pressing Send while it waits
 // for a recipient scrolls to the fields and focuses the one it waits for.
-function useFieldsBelowBody({
+export function useFieldsBelowBody({
   regular,
   pillShown,
   signed,
