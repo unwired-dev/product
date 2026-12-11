@@ -77,6 +77,22 @@ const choose = async (
     select({ nativeEvent: { id: item.id } });
   });
 };
+// Drops `files` on the element labelled `label`, as AppKit delivers a drop to the nearest view
+// that takes file drags.
+const drop = async (
+  label: string,
+  files: ReadonlyArray<{ name: string; type: string; uri: string }>,
+) => {
+  let fiber = screen.getByLabelText(label).unstable_fiber;
+  while (fiber !== null && fiber.memoizedProps?.onDrop === undefined) {
+    fiber = fiber.return;
+  }
+  ok(fiber, 'Expected a view that takes file drops');
+  const handler: (event: object) => void = fiber.memoizedProps.onDrop;
+  await act(async () => {
+    handler({ nativeEvent: { dataTransfer: { files } } });
+  });
+};
 // The scrolling area holding `element`.
 function scrollOf(
   element: ReturnType<typeof screen.getByText> | null,
@@ -449,6 +465,14 @@ describe('the Tiptap evaluation composer', () => {
     await page.typed('Last queued edit');
     await page.report({ frozen: true });
     expect(screen.getByLabelText('Subject')).toHaveProp('editable', false);
+    // A file dropped while saving is not attached or imported.
+    const sent = lastSent();
+    storage.addFile('file:///brief.txt', 'brief');
+    await drop('Subject', [
+      { uri: 'file:///brief.txt', name: 'brief.txt', type: 'text/plain' },
+    ]);
+    expect(lastSent()).toStrictEqual(sent);
+    expect(storage.assets()).toHaveLength(0);
     await act(async () => {
       storage.release();
     });
@@ -1675,6 +1699,13 @@ describe('the Tiptap evaluation composer', () => {
       });
     });
     const dropped = lastAdded();
+    // Files dropped elsewhere on the composer, such as on Subject, are attached too, as on the
+    // current composer.
+    storage.addFile('file:///photo.png', 'photo');
+    await drop('Subject', [
+      { uri: 'file:///photo.png', name: 'photo.png', type: 'image/png' },
+    ]);
+    const droppedOutside = lastAdded();
     // The page can name only assets the host gave it.
     const forged = {
       id: 'forged000001',
@@ -1701,6 +1732,10 @@ describe('the Tiptap evaluation composer', () => {
         images: dropped.images,
         attachments: dropped.attachments.map(({ name }) => name),
       },
+      droppedOutside: {
+        images: droppedOutside.images,
+        attachments: droppedOutside.attachments.map(({ name }) => name),
+      },
       removed,
       stored: draftsOf(drafts.getSnapshot())[0],
     }).toMatchObject({
@@ -1709,6 +1744,7 @@ describe('the Tiptap evaluation composer', () => {
       resized: commandScript({ type: 'resize', id: chart.id, width: 1024 }),
       pasted: ['Pasted image'],
       dropped: { images: [], attachments: ['scan.png'] },
+      droppedOutside: { images: [], attachments: ['photo.png'] },
       removed: { type: 'remove', id: plan.id },
       stored: {
         body: body({ text: 'Hi ' }),

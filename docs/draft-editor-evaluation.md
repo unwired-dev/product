@@ -409,8 +409,11 @@ again, and **Remove**.
   ([#2929](https://github.com/unwired-dev/product/issues/2929)). The page never reads
   pasted or dropped file data. Files dropped on the page are attached on Mac, where
   native code reads them from the drag pasteboard as the current composer attaches
-  files dropped on it ([#2950](https://github.com/unwired-dev/product/issues/2950));
-  iPhone and iPad refuse them. A paste that
+  files dropped on it ([#2950](https://github.com/unwired-dev/product/issues/2950)).
+  Files dropped anywhere else on the Mac page composer, such as on **Subject**, are
+  attached too, as in the current composer
+  ([#3890](https://github.com/unwired-dev/product/issues/3890)). iPhone and iPad
+  refuse them. A paste that
   carries an image beside text is treated as an image paste, so its text is not
   pasted; paste the text separately. Text and supported formatting without images
   paste as before. A copied or cut Inline Image pastes back
@@ -840,6 +843,12 @@ native code reads the file URLs of the drag from the drag pasteboard and imports
 as Attachments, images included, through the same import as **Attach Files…**.
 iPhone and iPad ignore the request, since native code there cannot read a drop on
 the page.
+
+[#3890](https://github.com/unwired-dev/product/issues/3890) attaches files dropped
+anywhere else on the Mac page composer, as the current composer does: the
+composer's own view takes file drags, and the dropped files go through the same
+import. Drops on the page still reach only the page, so a file is attached once,
+and a drop while the Draft saves or sends adds nothing.
 
 The `testDraftEditorFileDrop` journey
 ([Mac Draft editor file drop journey](native-journeys.md#mac-draft-editor-file-drop-journey))

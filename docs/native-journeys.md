@@ -893,7 +893,10 @@ After signing in, a New Message gets body text. The journey writes `drop-note.tx
 to a new folder in the test runner's temporary folder, shows it in Finder, moves
 Finder's window below the page and drags the file's row onto the body. The file
 becomes an Attachment whose bytes verify, and the body keeps its text and no image.
-After **Save**, a relaunch and reopening the Draft, the Attachment is still listed.
+It then drags `subject-note.txt` onto **Subject**, outside the page: that file becomes
+an Attachment too, `drop-note.txt` stays listed once, and Subject and the body are
+unchanged ([#3890](https://github.com/unwired-dev/product/issues/3890)).
+After **Save**, a relaunch and reopening the Draft, both Attachments are still listed.
 The dropped and reopened page are kept as attachments; the journey closes its Finder
 window and removes the folder.
 

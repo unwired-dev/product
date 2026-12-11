@@ -5,6 +5,7 @@ import type {
 import type { CapturedDraftText } from '@private-email/mail-core/assistance';
 import type {
   Draft,
+  PickedFile,
   PickSource,
   Recipient,
   SlashCommand,
@@ -112,6 +113,7 @@ import {
   runSlash,
   SendingMailbox,
   slashEdit,
+  transferred,
   useBodyRecipients,
   useIndentMenu,
   useDraftReminder,
@@ -486,22 +488,15 @@ function EvaluationEditor({
       }),
     [store],
   );
-  // Files the person chose become Attachments, and images placed inline go at the page's
-  // selection, or at `at` while the body is the one it was chosen in, as one edit in the page;
-  // native code then imports their bytes.
-  const add = async (
-    from: PickSource,
+  // Whether files can be added now: the page runs, and the Draft is neither saving nor sending.
+  const adding = () => mounted.current && !pageStopped.current && !busy.current;
+  // Files become Attachments, and images placed inline go at the page's selection, or at `at`, as
+  // one edit in the page; native code then imports their bytes.
+  const addFiles = (
+    files: readonly PickedFile[],
     inline: boolean,
     at?: Readonly<{ revision: number; offset: number }>,
   ) => {
-    const files = await store.pick(
-      from,
-      () =>
-        mounted.current &&
-        !pageStopped.current &&
-        !busy.current &&
-        (at === undefined || at.revision === bodyRevision.current),
-    );
     // A pasted image has no name of its own, as in the current composer.
     const imports = files.map((picked) => {
       const file =
@@ -529,6 +524,23 @@ function EvaluationEditor({
     for (const { asset, file } of imports) {
       void store.importAsset(asset, file.source, { keep: true });
     }
+  };
+  // Files the person chose, placed inline at `at` while the body is the one they were chosen in.
+  const add = async (
+    from: PickSource,
+    inline: boolean,
+    at?: Readonly<{ revision: number; offset: number }>,
+  ) => {
+    addFiles(
+      await store.pick(
+        from,
+        () =>
+          adding() &&
+          (at === undefined || at.revision === bodyRevision.current),
+      ),
+      inline,
+      at,
+    );
   };
   // Remove and Cancel already queued when Save Draft or Send starts leave the frozen version alone.
   const removeAsset = (id: string) => {
@@ -1364,6 +1376,20 @@ function EvaluationEditor({
     <View
       ref={root}
       collapsable={false}
+      // Files dropped anywhere on the composer are attached, as in the current composer; the page
+      // takes the drops on it itself.
+      draggedTypes={['fileUrl']}
+      onDrop={({ nativeEvent }) => {
+        if (adding() && pageNow.current !== undefined) {
+          addFiles(
+            transferred(
+              t('drafts.assets.pastedImage'),
+              nativeEvent.dataTransfer,
+            ),
+            false,
+          );
+        }
+      }}
       style={[s.fill, { backgroundColor: colors.surfaceContent }]}>
       {/* The palette offers each Draft control while it is available, with the same handler. */}
       <RegisterCommands
