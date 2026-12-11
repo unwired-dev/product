@@ -576,21 +576,26 @@ export function createGraphReader(
         newestFirst,
       ).slice(0, cacheLimit);
     }
-    // The folder's history records each message this round read, which Graph says is or is not a
-    // draft, so search shows the folder as it is before the history's own round reads the change.
+    // The folder's history records each message this round saw leave or come in, which Graph says
+    // is or is not a draft, so search shows the folder as it is before the history's own round reads
+    // the change. A change to a cached row waits for that round, so it never crowds the journal.
+    const cached = new Set(document.messages.map(({ id }) => id));
+    const moved = changed.filter(
+      ([id, message]) => message === undefined || !cached.has(id),
+    );
     const history = document.graphHistory;
     const next = {
       ...document,
       messages,
       checkpoint: current,
-      ...(history === undefined || changed.length === 0
+      ...(history === undefined || moved.length === 0
         ? {}
         : {
             graphHistory: {
               ...history,
               folders: history.folders.map((entry) =>
                 entry.folder === view
-                  ? { ...entry, history: recorded(entry.history, changed) }
+                  ? { ...entry, history: recorded(entry.history, moved) }
                   : entry,
               ),
             },

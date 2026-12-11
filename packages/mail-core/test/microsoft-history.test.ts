@@ -1353,6 +1353,36 @@ describe('microsoft downloaded history in lists and search', () => {
     );
   });
 
+  it('leaves out of search cached mail its history saw leave before the cache did', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const ids = delivered(graph, 260, 'inbox').toReversed();
+    // Deleted in Outlook after the Inbox's round, before its history's.
+    const moved = defined(ids.at(1));
+    const history = laterHistoryRounds(graph, (url, owner) => {
+      graph.move(moved, 'deleteditems');
+      return graph.native.graphRequest(url, owner);
+    });
+    const inbox = createInbox(history.native);
+    await inbox.load();
+    await backfilled(inbox);
+    const scope = await graph.native.openMailbox();
+    history.from(scope.document);
+    await inbox.load();
+    await vi.waitFor(async () => {
+      const folders = await downloaded(graph);
+      expect(folders.get('INBOX')).not.toContain(moved);
+    });
+    expect(shown(inbox, 'INBOX')).toStrictEqual(ids.slice(0, 200));
+
+    const end = inbox.searchHistory('INBOX');
+    await inbox.showOlder('INBOX', Infinity);
+    const searched = shown(inbox, 'INBOX');
+    end();
+
+    expect(searched).toStrictEqual(ids.filter((id) => id !== moved));
+  });
+
   it('searches mail the folder cache saw return before its history did', async () => {
     expect.hasAssertions();
     const graph = createGraph();
