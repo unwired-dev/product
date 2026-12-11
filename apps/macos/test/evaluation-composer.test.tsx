@@ -2171,30 +2171,33 @@ describe('the Tiptap evaluation composer', () => {
       'Signature for other@example.invalid',
     );
     expect(signature).toHaveTextContent('Other Person');
-    // Shift-Tab in the signature returns to the page body; Command-Z stays the field's own.
+    // Shift-Tab in the signature, and Up Arrow from its first line, return to the page body.
+    const back = (key: string) => ({
+      key,
+      shiftKey: key === 'Tab',
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+    });
     expect(signature.props.keyDownEvents).toStrictEqual([
-      {
-        key: 'Tab',
-        shiftKey: true,
-        altKey: false,
-        ctrlKey: false,
-        metaKey: false,
-      },
+      back('Tab'),
+      back('ArrowUp'),
     ]);
     focusRequests.count = 0;
-    await fireEvent(signature, 'keyDown', {
-      nativeEvent: {
-        key: 'Tab',
-        shiftKey: true,
-        altKey: false,
-        ctrlKey: false,
-        metaKey: false,
-      },
-    });
+    for (const key of ['Tab', 'ArrowUp']) {
+      await fireEvent(signature, 'keyDown', { nativeEvent: back(key) });
+    }
     expect([focusRequests.count, lastCommand()]).toStrictEqual([
-      1,
+      2,
       commandScript({ type: 'focus' }),
     ]);
+    // A selection keeps Up Arrow the field's own.
+    await act(async () => {
+      fireEvent(signature, 'selectionChange', {
+        nativeEvent: { selection: { start: 0, end: 5 } },
+      });
+    });
+    expect(signature.props.keyDownEvents).toStrictEqual([back('Tab')]);
     // S3: an edited signature stays through a From change, which offers the identity's instead.
     await act(async () => {
       fireEvent.changeText(signature, 'Other');

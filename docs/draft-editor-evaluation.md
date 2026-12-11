@@ -161,9 +161,10 @@ their controls stop accepting input and leave VoiceOver immediately.
   editing, the banner a From change raises for an edited signature, and the warning
   with **Try Again** when the signature cannot be read. On the Mac the page ends 17pt
   below its last line, as the current Mac composer's body does. On iPad and Mac,
-  Shift-Tab in the signature returns to the page body. Tab and Down Arrow in the page
-  do not reach the signature, and Command-Z in the signature stays the field's own,
-  apart from the page's Undo.
+  Shift-Tab in the signature returns to the page body, and on the Mac so does Up Arrow
+  from its first line. Tab and Down Arrow in the page do not reach the signature.
+  Command-Z in the signature stays the field's own on iPhone and iPad, apart from the
+  page's Undo; on the Mac, which keeps no text field Undo, it does nothing there.
 - **Leaving.** Opening another Draft, **New Message** or received mail
   asks the same question first, on iPhone and iPad in a system alert; it leaves once the Draft is saved, deleted or
   unchanged. On Mac, Command-W, the window's close button and Quit ask too, and the

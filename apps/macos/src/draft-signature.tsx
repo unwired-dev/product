@@ -71,6 +71,8 @@ const backTab = {
   ctrlKey: false,
   metaKey: false,
 };
+// Up Arrow from the first line, which returns to the Draft editor page's body.
+const upFromTop = { ...backTab, key: 'ArrowUp', shiftKey: false };
 const signatureKeys = [
   backTab,
   ...['z', 'Z'].flatMap((key) =>
@@ -122,9 +124,11 @@ export function DraftSignature({
   readonly onMove: () => void;
   // Replace, Remove or Keep answered the banner a From change raised.
   readonly onSettle: () => void;
-  // Command-Z, or with Shift Redo, through the Draft's history; without it the field keeps them.
+  // Command-Z, or with Shift Redo, through the Draft's history; without it the signature has no
+  // Undo, as Edit › Undo never reaches a text view.
   readonly onUndo?: (redo: boolean) => void;
-  // Shift-Tab in the signature, which returns to the body.
+  // Shift-Tab in the signature, and without `onUndo` Up Arrow from its first line, which return to
+  // the body.
   readonly onBack: () => void;
   readonly input?: RefObject<TextInput | null>;
   // Names the signature for Down Arrow from the body's last line, while `arrows` are the body's
@@ -137,6 +141,8 @@ export function DraftSignature({
   const account = use(AccountContext);
   const identity = account?.mailboxes.find(({ id }) => id === draft.connection);
   const [placed, setPlaced] = useState<Selection>();
+  // Whether the caret sits on the first line, where Up Arrow leaves for the page body.
+  const [top, setTop] = useState(true);
   const selectionNow = useRef<Selection>({ start: 0, end: 0 });
   // Where the caret lands after a typed change, ahead of its selection event.
   const caret = useRef<number>(undefined);
@@ -200,7 +206,8 @@ export function DraftSignature({
       }
     }, 0);
   };
-  const keys = onUndo === undefined ? [backTab] : signatureKeys;
+  const pageKeys = top ? [backTab, upFromTop] : [backTab];
+  const keys = onUndo === undefined ? pageKeys : signatureKeys;
   const kept = t('drafts.signature.kept');
   // Each From change that raises the banner is heard, even when the last one raised it too.
   useOutcomeAnnouncement(
@@ -255,7 +262,7 @@ export function DraftSignature({
               ) {
                 return;
               }
-              if (key === 'Tab') {
+              if (key === 'Tab' || key === 'ArrowUp') {
                 onBack();
               } else {
                 onUndo?.(shiftKey);
@@ -292,6 +299,10 @@ export function DraftSignature({
               caret.current = undefined;
               selectionNow.current = next;
               setPlaced(undefined);
+              setTop(
+                next.start === next.end &&
+                  !shownText.current.slice(0, next.start).includes('\n'),
+              );
             }}
             scrollEnabled={false}
             selection={placed}
