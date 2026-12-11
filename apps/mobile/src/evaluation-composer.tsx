@@ -21,7 +21,7 @@ import type {
 } from '@private-email/mail-core/semantic-document';
 import type { SendReminder } from '@private-email/mail-core/send-reminders';
 import type { ComponentProps, ReactNode } from 'react';
-import type { ScrollViewInstance, ViewInstance } from 'react-native';
+import type { ViewInstance } from 'react-native';
 
 import {
   commandScript,
@@ -129,6 +129,7 @@ import {
   SlashMenuPanel,
   useBlockedSend,
   useBodyRecipients,
+  useFieldsBelowBody,
   useDraftReminder,
   useNoticeCount,
   useNoticesInView,
@@ -137,7 +138,7 @@ import {
   useTemplateItems,
 } from './composer.tsx';
 import { DroppedAssistance } from './draft-assistance.tsx';
-import { DraftSignature } from './draft-signature.tsx';
+import { DraftSignature, useSignatureShown } from './draft-signature.tsx';
 import {
   PhoneControls,
   phoneControlsInset,
@@ -555,6 +556,7 @@ function PageSend({
   saving,
   reminder,
   onSend,
+  onBlockedPress,
   onRemind,
 }: {
   readonly draft: Draft;
@@ -562,6 +564,7 @@ function PageSend({
   readonly saving: boolean;
   readonly reminder: SendReminder | undefined;
   readonly onSend: (delay?: number) => void;
+  readonly onBlockedPress: (() => void) | undefined;
   readonly onRemind: (dueAt: number, timeZone: string) => void;
 }) {
   const store = useDraftStore();
@@ -582,6 +585,7 @@ function PageSend({
         onPress={() => {
           onSend();
         }}
+        onBlockedPress={onBlockedPress}
       />
     </SendMenu>
   );
@@ -717,8 +721,6 @@ function EvaluationEditor({
   // so To asks for a recipient in every presentation.
   const blocked = useBlockedSend({ shown: draft, draft, docked: false });
   const [noticed, notice] = useNoticeCount();
-  const scrollRef = useRef<ScrollViewInstance>(null);
-  useNoticesInView({ scrollRef, closing, noticed });
   const [sending, setSending] = useState(false);
   // Save Draft, Delete Draft and Send each finish before another starts.
   const busy = useRef(false);
@@ -1774,6 +1776,23 @@ function EvaluationEditor({
     signature: signatureHeight,
   });
   const phone = layout.size === 'compact' ? shown : undefined;
+  // On iPhone the fields follow the body below the fold, and a Send that waits for a recipient
+  // scrolls to and focuses the field it waits for, as in the current composer.
+  const signed = useSignatureShown(draft, offered);
+  const below = useFieldsBelowBody({
+    regular: layout.size === 'regular',
+    pillShown: phoneControlsInset(phone, open) > 0,
+    signed,
+    shown: draft,
+    blocked: blocked.blocked,
+    saving: closing === 'saving',
+  });
+  useNoticesInView({
+    scrollRef: below.scrollRef,
+    closing,
+    noticed,
+    stopRevealing: below.stopRevealing,
+  });
   const retained = useRetainedControls(
     pageState,
     shown !== undefined,
@@ -1790,9 +1809,15 @@ function EvaluationEditor({
         style={s.fill}
         paused={closing === 'saving'}
         onSend={() => {
-          // As a tap on Send, which is unavailable while Close asks or the Draft cannot be sent.
-          if (asking.current === undefined && blocked.blocked === undefined) {
+          // As a tap on Send: it sends, or while Send is unavailable shows what it waits for, and
+          // waits for Close's question.
+          if (asking.current !== undefined) {
+            return;
+          }
+          if (blocked.blocked === undefined) {
             void sendAsking();
+          } else {
+            below.onBlockedPress?.();
           }
         }}>
         <View style={s.fill}>
@@ -1864,6 +1889,7 @@ function EvaluationEditor({
                 onSend={(delay) => {
                   void sendAsking(delay);
                 }}
+                onBlockedPress={below.onBlockedPress}
                 onRemind={remind}
               />
             }
@@ -1883,11 +1909,21 @@ function EvaluationEditor({
             room, as in landscape; the iPhone controls float over them above the keyboard. */}
           <View
             ref={viewport}
-            onLayout={() => placeSlash.current?.()}
+            onLayout={({ nativeEvent }) => {
+              below.measureVisible(nativeEvent.layout.height);
+              placeSlash.current?.();
+            }}
             style={s.fill}>
             <ScrollView
-              ref={scrollRef}
-              onScroll={() => placeSlash.current?.()}
+              ref={below.scrollRef}
+              onContentSizeChange={(_width, height) => {
+                below.measureContent(height);
+              }}
+              onScrollBeginDrag={below.stopRevealing}
+              onScroll={({ nativeEvent }) => {
+                below.measureScroll(nativeEvent.contentOffset.y);
+                placeSlash.current?.();
+              }}
               scrollEventThrottle={16}
               contentContainerStyle={[
                 styles.scroll,
@@ -2145,6 +2181,7 @@ function EvaluationEditor({
                 getDraft={getDraft}
                 required={blocked.blocked === 'recipients'}
                 editable={editable}
+                below={below}
                 onChange={changeFields}
                 onCaretMove={() => {
                   setOpen(undefined);
