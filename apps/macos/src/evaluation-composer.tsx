@@ -125,6 +125,7 @@ import {
   useDraftReminder,
   useLeftOutFiles,
   useRecoveryJournal,
+  useSendBlocked,
   useSlashMenu,
 } from './composer.tsx';
 import { MenuPresence, ToolbarButton } from './design.tsx';
@@ -1434,11 +1435,13 @@ function EvaluationEditor({
   // Imports running now; while one is, Send waits and names its file.
   const imports = useSyncExternalStore(store.subscribe, store.getImports);
   const waiting = addingAsset(draft, imports)?.name;
+  // Why Send is unavailable, as in the current composer.
+  const blocked = useSendBlocked(draft, imports);
   const sendButton = (
     <SendMenu
       below={renderToolbar !== undefined}
       disabled={closing === 'saving'}
-      sendable={waiting === undefined}
+      sendable={blocked === undefined}
       waiting={waiting}
       reminder={draftReminder.reminder}
       onSend={() => {
@@ -1477,7 +1480,7 @@ function EvaluationEditor({
             { id: draft.id, subject: draft.subject },
             {
               send: offered(
-                closing !== 'saving' && waiting === undefined,
+                closing !== 'saving' && blocked === undefined,
                 () => {
                   void sendAsking();
                 },
@@ -1562,17 +1565,13 @@ function EvaluationEditor({
       {/* The body, files and fields scroll together in a short window. */}
       <ScrollView
         contentContainerStyle={styles.scroll}
-        onLayout={({ nativeEvent }) => {
-          slashMenu.placeViewport({ height: nativeEvent.layout.height });
-        }}
-        onScroll={({ nativeEvent }) => {
-          slashMenu.placeViewport({ y: nativeEvent.contentOffset.y });
-        }}
-        scrollEventThrottle={16}>
+        {...slashMenu.viewport}>
         <ComposerNotices
           closing={closing}
           draft={draft}
           refused={refused}
+          blocked={blocked}
+          waiting={waiting}
           onClose={() => {
             tryAgain();
           }}
@@ -1772,6 +1771,7 @@ function EvaluationEditor({
           draft={draft}
           getDraft={getDraft}
           focusTo={addressing}
+          required={blocked === 'recipients'}
           editable={closing !== 'saving' && !sending}
           onChange={changeFields}
           onCaretMove={() => {
