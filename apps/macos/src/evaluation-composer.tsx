@@ -14,7 +14,7 @@ import type {
   SlashCommand,
 } from '@private-email/mail-core/drafts';
 import type { MailTemplate } from '@private-email/mail-core/mail-templates';
-import type { SendCheck, SendRefusal } from '@private-email/mail-core/outbox';
+import type { SendRefusal } from '@private-email/mail-core/outbox';
 import type {
   Link,
   Selection,
@@ -124,14 +124,10 @@ import {
   useDraftReminder,
   useLeftOutFiles,
   useRecoveryJournal,
+  useSendCheck,
   useSlashMenu,
 } from './composer.tsx';
-import {
-  askInSheet,
-  MenuPresence,
-  ToolbarButton,
-  useOutcomeAnnouncement,
-} from './design.tsx';
+import { askInSheet, MenuPresence, ToolbarButton } from './design.tsx';
 import { DroppedAssistance } from './draft-assistance.tsx';
 import {
   copiesShown,
@@ -384,13 +380,7 @@ function EvaluationEditor({
   const [refused, setRefused] = useState<SendRefusal>();
   const [sending, setSending] = useState(false);
   // The files Send is checking, as the current composer shows them.
-  const [check, setCheck] = useState<SendCheck>();
-  useOutcomeAnnouncement(
-    check !== undefined && check.size > 0
-      ? t('drafts.assets.checking')
-      : undefined,
-    false,
-  );
+  const [check, setCheck] = useSendCheck();
   // Save, Don't Save and Send each finish before another starts.
   const busy = useRef(false);
   // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this freeze.
