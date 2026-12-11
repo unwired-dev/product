@@ -1963,13 +1963,15 @@ final class WindowTests: XCTestCase {
     row.click()
     let more = window.menuButtons["More"]
     XCTAssertTrue(more.waitForExistence(timeout: 15))
-    // Thank and Reply joins More once the message's headers load, as Reply All becomes available.
-    let replyAll = window.buttons["Reply All"]
-    XCTAssertTrue(replyAll.waitForExistence(timeout: 15))
-    waitUntil { replyAll.isEnabled }
-    more.click()
+    // Thank and Reply joins More once the message's headers load; a menu opened before then lacks
+    // it, so close it and open More again.
     let item = app.menuItems["Thank Ondřej and Reply to Lena"]
-    XCTAssertTrue(item.waitForExistence(timeout: 10))
+    for _ in 0..<5 {
+      more.click()
+      if item.waitForExistence(timeout: 3) { break }
+      app.typeKey(.escape, modifierFlags: [])
+    }
+    XCTAssertTrue(item.isEnabled)
     attach("M2 More with Thank and Reply")
     item.click()
 

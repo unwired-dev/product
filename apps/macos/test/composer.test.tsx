@@ -1174,7 +1174,7 @@ describe('composing Drafts', () => {
       );
       expect(screen.queryByText('Review these changes')).toBeNull();
 
-      // Redo applies it again, and one Edit › Undo restores the Reply All.
+      // Redo applies it again, and the format bar's Undo restores the Reply All in one step.
       await press('Redo');
       expect(screen.getByLabelText('Message body')).toHaveTextContent(thanks);
       await act(async () => {
