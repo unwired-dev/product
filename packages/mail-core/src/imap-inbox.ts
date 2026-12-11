@@ -1332,8 +1332,11 @@ export function createImapInbox(
     }
     return searchedIndex.rows.get(id);
   };
+  // History rows an open reader shows after their search ended, until it closes.
+  const readerRows = new Map<string, ImapMessage>();
   // Another mailbox, or none, reads each searched folder's history again.
   const forgetSearched = () => {
+    readerRows.clear();
     for (const name of searchedSegments.keys()) {
       searchedSegments.set(name, new Map());
     }
@@ -2742,20 +2745,18 @@ export function createImapInbox(
   };
 
   // Commits the answer. The downloaded row of a message that left its folder keeps no recipients;
-  // that of one its folder's cache does not list keeps a changed flag, as saved search shows it.
+  // that of one whose flag changed keeps the change, which saved search shows once the cache no
+  // longer lists it.
   const commitSettled = Effect.fnUntraced(function* (
     change: ImapPending,
     answer: Answer,
   ) {
     const scope = opened;
     const { action, message } = change;
-    const uncached =
-      cacheOf(message.folder)?.messages.some(({ id }) => id === message.id) !==
-      true;
     let revise: ((row: ImapMessage) => ImapMessage) | undefined = undefined;
     if (leftFolder(answer)) {
       revise = withoutRecipients;
-    } else if (answer.outcome === 'stored' && !moves(action) && uncached) {
+    } else if (answer.outcome === 'stored' && !moves(action)) {
       revise = (row) => withFlag(row, action);
     }
     const row =
@@ -3244,6 +3245,7 @@ export function createImapInbox(
         ),
       ].find((message) => message.id === id) ??
       searchedRow(id) ??
+      readerRows.get(id) ??
       found.get(id);
     return shown === undefined ? undefined : projectMessage(shown);
   };
@@ -4578,6 +4580,12 @@ export function createImapInbox(
           return;
         }
         historySearches.delete(folder);
+        for (const id of readers.keys()) {
+          const row = searchedRow(id);
+          if (row !== undefined) {
+            readerRows.set(id, row);
+          }
+        }
         searchedSegments.delete(folder);
         shownHistory.delete(folder);
         render();
@@ -4741,6 +4749,7 @@ export function createImapInbox(
         const count = (readers.get(id) ?? 1) - 1;
         if (count <= 0) {
           readers.delete(id);
+          readerRows.delete(id);
           attachments.discard(id);
           remoteContent.release(id);
           bodies.delete(id);

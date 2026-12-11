@@ -164,6 +164,43 @@ describe('saved search of IMAP downloaded history', () => {
     end();
   });
 
+  it('keeps Mark as Read on a cached row in its downloaded row once newer mail evicts it', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 250);
+    const inbox = await opened(imap);
+    await inbox.organize(inboxRow(inbox, 'INBOX 240'), { kind: 'read' });
+    await vi.waitFor(() => {
+      expect(ready(inbox.getSnapshot()).pending).toBe(0);
+    });
+    for (let index = 0; index < 200; index += 1) {
+      imap.deliver('INBOX', { subject: `Newer ${index}` });
+    }
+    await inbox.load();
+    expect(subjects(ready(inbox.getSnapshot()).messages)).not.toContain(
+      'INBOX 240',
+    );
+
+    const end = await searched(inbox, 'INBOX');
+    expect(inboxRow(inbox, 'INBOX 240').unread).toBe(false);
+    end();
+  });
+
+  it('keeps a history row an open reader shows after its search ends, until the reader closes', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 250);
+    const inbox = await opened(imap);
+    const end = await searched(inbox, 'INBOX');
+    const { id } = inboxRow(inbox, 'INBOX 10');
+    const close = inbox.retainMessage(id, Symbol('reader'));
+
+    end();
+    expect(inbox.message(id)?.subject).toBe('INBOX 10');
+    close();
+    expect(inbox.message(id)).toBeUndefined();
+  });
+
   it('keeps a row settled while the search reads another segment in the history it lists', async () => {
     expect.hasAssertions();
     const imap = createImap();

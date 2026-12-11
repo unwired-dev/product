@@ -424,9 +424,10 @@ nothing is asked of the server and nothing new is stored. Each folder lists only
 read or move marked gone. Only the search results show these rows: other windows' lists and the
 unread counts leave them out, as for [Gmail](gmail-inbox.md#searching-saved-mail). A
 history row shows read state and the star as downloaded, or as changed here since: a change
-the server confirms for a message its folder's cache does not list is saved in its downloaded
-row too. A change another client makes to such a message is not seen in its downloaded row,
-which no later pass reads again. A segment that cannot be read leaves the cached messages searched. Scrolling past a
+the server confirms is saved in the message's downloaded row too, so it still shows once the
+cache no longer lists the message. A change another client makes is not seen in a downloaded
+row, which no later pass reads again. A reader opened on a history row keeps showing it after
+the search ends. A segment that cannot be read leaves the cached messages searched. Scrolling past a
 folder's cached messages still shows only those messages.
 
 ## Reading
