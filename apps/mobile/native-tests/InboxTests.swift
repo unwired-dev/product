@@ -4825,6 +4825,12 @@ final class InboxTests: XCTestCase {
     where UIDevice.current.userInterfaceIdiom == .pad && screen == "Mailboxes"
       && issue.element?.elementType == .searchField && label == "Search senders and subjects":
       return "React Native search field, which grows with the text size (#3519)"
+    // Settings › Accounts' Use Standard Order, a SwiftUI button, which grows with the text size all
+    // the same: testConnectionOrder measures it (#3864).
+    case .dynamicType
+    where screen == "Accounts" && issue.element?.elementType == .button
+      && label == "Use Standard Order":
+      return "Use Standard Order, which grows with the text size (#3864)"
     // The iPad message list's Select, a SwiftUI glass button, which grows with the text size all
     // the same: verifyMailboxesEditLargestText measures it (#3727).
     case .dynamicType
@@ -5383,6 +5389,92 @@ final class InboxTests: XCTestCase {
     XCTAssertEqual(addLink.frame.minX, newTemplate.frame.minX, accuracy: 1)
     let editor = app.textViews["Body of Lease follow-up"]
     XCTAssertLessThanOrEqual(addLink.frame.maxX, editor.frame.maxX + 2)
+  }
+
+  // #3864: Settings › Accounts lists the Primary Profile's Gmail and Microsoft connections in the
+  // order they were added; in edit mode a drag moves Microsoft first, and Use Standard Order
+  // returns Gmail to the top.
+  func testConnectionOrder() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    // An app screenshot clips the landscape iPad window to its portrait bounds.
+    let screen: any XCUIScreenshotProviding = pad ? XCUIScreen.main : app
+    if pad {
+      rotate(app, to: .landscapeLeft)
+      app.buttons["Settings"].firstMatch.tap()
+    } else {
+      app.buttons["Back to Mailboxes"].tap()
+      app.buttons["Account"].tap()
+    }
+    openSettings("Email Accounts", in: app)
+    addMailbox("Microsoft 365 and Outlook", in: app)
+    XCTAssertTrue(text("casey@example.invalid", in: app).waitForExistence(timeout: 15))
+    openSettings("Accounts", in: app)
+    let gmail = text("other@example.invalid", in: app)
+    let microsoft = text("casey@example.invalid", in: app)
+    XCTAssertTrue(gmail.waitForExistence(timeout: 15))
+    XCTAssertLessThan(gmail.frame.minY, microsoft.frame.minY)
+    attachScreen(pad ? "P1 Connections" : "I1 Connections", of: screen, to: self)
+    app.buttons["Edit"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Done"].firstMatch.waitForExistence(timeout: 10))
+    attachScreen(pad ? "P3 Editing order" : "I3 Editing", of: screen, to: self)
+    // The system list's reorder handle sits at the row's trailing edge.
+    let handle = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reorder"))
+    XCTAssertEqual(handle.count, 2)
+    // A slow drag that holds above the first handle lets the list settle on the new position.
+    handle.element(boundBy: 1).press(
+      forDuration: 0.1, thenDragTo: handle.element(boundBy: 0), withVelocity: .slow,
+      thenHoldForDuration: 0.5)
+    waitUntil { microsoft.frame.minY < gmail.frame.minY }
+    app.buttons["Done"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 10))
+    // The stored order keeps Microsoft first once the save lets Use Standard Order act again.
+    let standard = app.buttons["Use Standard Order"]
+    waitUntil { standard.isEnabled }
+    XCTAssertLessThan(microsoft.frame.minY, gmail.frame.minY)
+    standard.tap()
+    waitUntil { gmail.frame.minY < microsoft.frame.minY }
+    try audit(app, "Accounts")
+    // Use Standard Order grows with the text size, which the audit misses for the hosted button.
+    let height = standard.frame.height
+    XCTAssertGreaterThan(height, 0)
+    app.terminate()
+    app.launchArguments += [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ]
+    app.launch()
+    let accounts = app.buttons["Accounts"]
+    if pad {
+      waitWithoutWelcome(
+        for: accounts, app.buttons["Show Sidebar"], app.buttons["Hide Sidebar"], in: app)
+      if !accounts.exists {
+        showSidebar(app)
+        app.buttons["Settings"].firstMatch.tap()
+      }
+    } else {
+      let back = app.buttons["Back to Mailboxes"]
+      waitWithoutWelcome(for: accounts, back, in: app)
+      if !accounts.exists {
+        back.tap()
+        app.buttons["Account"].tap()
+      }
+    }
+    openSettings("Accounts", in: app)
+    // At this size the list builds the button's row only once it scrolls into view.
+    XCTAssertTrue(gmail.waitForExistence(timeout: 15))
+    for _ in 0..<10 where !(standard.exists && standard.isHittable) { app.swipeUp() }
+    XCTAssertTrue(standard.isHittable)
+    XCTAssertGreaterThan(standard.frame.height, height * 1.5)
+    attachScreen("Accounts at the largest text size", of: screen, to: self)
   }
 
   // #2898: on iPhone a Gmail reader's Reply, Labels, New Label and Move sheets each stay in place
@@ -6101,6 +6193,23 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 10))
     XCTAssertTrue(select.waitForExistence(timeout: 10))
     XCTAssertFalse(rowan.isSelected)
+    // #3869: while selecting, a hardware keyboard's Shift-L presses the pane's Pin and E its
+    // toolbar's Archive.
+    select.tap()
+    rowan.tap()
+    ada.tap()
+    XCTAssertTrue(text("2 Messages Selected", in: app).waitForExistence(timeout: 10))
+    app.typeKey("l", modifierFlags: .shift)
+    XCTAssertTrue(pinnedRowan.waitForExistence(timeout: 15))
+    XCTAssertTrue(pinnedAda.waitForExistence(timeout: 15))
+    XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 10))
+    select.tap()
+    pinnedRowan.tap()
+    XCTAssertTrue(text("1 Message Selected", in: app).waitForExistence(timeout: 10))
+    app.typeKey("e", modifierFlags: [])
+    XCTAssertTrue(text("Archived 1 Message", in: app).waitForExistence(timeout: 15))
+    XCTAssertTrue(pinnedRowan.waitForNonExistence(timeout: 15))
+    attachScreen("iPad Bulk Archive (E)", of: screen, to: self)
   }
 
   // #3742: beside iPad's reader, a hardware keyboard's J and K open the message row below or above

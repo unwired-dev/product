@@ -538,6 +538,17 @@ export function createSyncedItems<Item extends Owned, Encoded>(
               : undefined,
           )
         : Promise.resolve(false),
+    // Replaces `profile`'s item `id` with what `change` makes of it. Resolves whether storage holds
+    // the result; nothing is stored while `profile` holds no item `id`.
+    update: (profile: string, id: string, change: (current: Item) => Item) =>
+      changingThenPublishing((document) => {
+        const current = document.items.find(
+          (each) => each.id === id && each.profile === profile,
+        );
+        return current === undefined
+          ? undefined
+          : withItems(document, withItem(document.items, change(current)));
+      }),
     // Removes `profile`'s item `id`. Resolves whether storage no longer holds it.
     remove: (profile: string, id: string) =>
       changingThenPublishing((document) =>

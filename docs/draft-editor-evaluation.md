@@ -67,6 +67,13 @@ draw them ([#3266](https://github.com/unwired-dev/product/issues/3266)).
 On iPad, **From** sits beside **Send**. They wrap together below the title,
 command input and expand control when the reading pane is narrow.
 
+On the Mac, as in the current Mac composer, a Draft the editor opens takes keyboard
+focus once: **To** while it has no recipient, as a New Message or Forward does, and
+otherwise the page body once the page is ready, as a Reply or a saved Draft with a
+recipient does. The web view first becomes the window's first responder, since
+AppKit sends typed keys there rather than to the page's focused element
+([#3878](https://github.com/unwired-dev/product/issues/3878)).
+
 Save and Send feedback, errors and assistance reviews scroll with the body, files
 and fields, so they can scroll away in a short window or above the keyboard.
 On iPhone, the floating menus remain interactive when a short landscape viewport
@@ -115,6 +122,10 @@ their controls stop accepting input and leave VoiceOver immediately.
   Send names that file. When files were **Not added**, Send first asks **Send without N
   attachments?** in a sheet. **Send Without Them** removes each in the page, as one edit per file, then sends
   ([#3806](https://github.com/unwired-dev/product/issues/3806)).
+  Command-Return from the page body runs File's hidden **Send**, as from the current
+  composer's fields; the page hands the key back to the app's menu rather than
+  cancelling it, as ProseMirror does with every Return
+  ([#3880](https://github.com/unwired-dev/product/issues/3880)).
   On iPhone and iPad, **Send** is the current composer's [Send menu](drafts.md#storage-and-isolation)
   ([#3427](https://github.com/unwired-dev/product/issues/3427)): a long press offers
   **Send Now**, which sends without the Undo Send Window, and **Remind Me to Send…**,

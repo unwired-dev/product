@@ -159,6 +159,10 @@ const styles = StyleSheet.create({
 // primary text colour, with no space between paragraphs beyond their lines.
 const pageStyle = `document.documentElement.style.cssText = '--draft-inset-top: ${s.body.paddingTop}px; --draft-inset-x: ${s.body.paddingHorizontal}px; --draft-font-size: ${s.body.fontSize}px; --draft-line-height: calc(${s.body.lineHeight} / ${s.body.fontSize}); --draft-paragraph-gap: 0; --draft-text: light-dark(${palette.light.textPrimary}, ${palette.dark.textPrimary})';`;
 
+// Command-Return goes to File's hidden Send, as from the current composer's fields: ProseMirror
+// cancels every Return, so WebKit would never pass the unhandled key equivalent on to the menu.
+const sendKey = `addEventListener('keydown', (event) => { if (event.key === 'Enter' && event.metaKey && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.isComposing) event.stopPropagation(); }, true);`;
+
 // The Slash Command Menu and the Body Recipient Shortcut's Recipient Suggestions, as in the current
 // composer: their rows follow the body and selection the page reports, they hang from the line the
 // page reports, and the page hands them their keys while they show.
@@ -597,14 +601,27 @@ function EvaluationEditor({
       start: choice.query.start,
     };
   };
+  // The field that takes keyboard focus when the Draft opens: To until it has a recipient, then
+  // the page body, so a reply is typed at once, as in the current composer (#3734, #3878).
+  const addressing =
+    opening.to.length + opening.cc.length + opening.bcc.length === 0;
   useEffect(() => {
-    if (ready && previews.current.size > 0) {
+    if (!ready) {
+      return;
+    }
+    if (previews.current.size > 0) {
       run({
         type: 'previews',
         previews: Object.fromEntries(previews.current),
       });
     }
-  }, [ready, run]);
+    if (!addressing) {
+      // AppKit sends typed keys to the window's first responder, so the web view takes it before
+      // the page focuses its body.
+      view.current?.requestFocus();
+      run({ type: 'focus' });
+    }
+  }, [addressing, ready, run]);
   const capture = (
     request: CaptureRequest,
     target?: TranslationLanguage,
@@ -974,7 +991,7 @@ function EvaluationEditor({
   // oxlint-disable-next-line react/hook-use-state -- Injected once, before the page's script.
   const [injected] = useState(
     () =>
-      `${pageTypingProbe()}window.draftEditor = ${JSON.stringify({ document: opening.body, attachments: opening.attachments ?? [], label: t('drafts.body') })}; ${pageStyle} true;`,
+      `${pageTypingProbe()}window.draftEditor = ${JSON.stringify({ document: opening.body, attachments: opening.attachments ?? [], label: t('drafts.body') })}; ${pageStyle} ${sendKey} true;`,
   );
   // Entries still being typed become recipients; an invalid one keeps the Draft here.
   const finishEntries = () => {
@@ -1628,6 +1645,7 @@ function EvaluationEditor({
         <DraftFields
           draft={draft}
           getDraft={getDraft}
+          focusTo={addressing}
           editable={closing !== 'saving' && !sending}
           onChange={changeFields}
           onCaretMove={() => {

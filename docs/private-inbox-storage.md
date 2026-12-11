@@ -34,6 +34,13 @@ mail, reports locked or unavailable storage, and offers **Try Again**. Returning
 to the foreground also reloads storage. Retry neither resets storage nor recovers
 a permanently lost key. There is no reset or key-export API in the app.
 
+A commit reports success only once the replaced file and its folder have reached the
+drive. If that flush fails after the file was replaced, the store puts the previous file
+back, or removes a first one, before reporting the failure, so a reread shows the
+unchanged state the failure reports. The restore is best effort: if it fails too, a
+reread shows the new file
+([#3885](https://github.com/unwired-dev/product/issues/3885)).
+
 Independent windows or native store instances cannot
 overwrite completed changes using an older snapshot. An error never falls back to an in-memory Inbox.
 
@@ -170,9 +177,10 @@ registration store already offers these operations:
   commits through compare-and-set, and one that does not commit changes nothing:
   the store reports it as `orderFailure` with the Profile, or `colorFailure` with
   the connection. The Mac's Settings › Accounts chooses a connection's Color
-  ([#3802](https://github.com/unwired-dev/product/issues/3802)); arranging
-  connections is not offered yet
-  ([#1669](https://github.com/unwired-dev/product/issues/1669)).
+  ([#3802](https://github.com/unwired-dev/product/issues/3802)), and iPhone and iPad
+  arrange the order in Settings › Accounts
+  ([#3864](https://github.com/unwired-dev/product/issues/3864)); the rest is tracked in
+  [#1669](https://github.com/unwired-dev/product/issues/1669).
 - **Default Sending Identity**
   ([#2018](https://github.com/unwired-dev/product/issues/2018)) needs Private Sync.
   Choosing one names a connection the Profile owns, and its primary address, which

@@ -112,8 +112,7 @@ export function createSavedSearches(
     // `profile`'s Saved Searches, each saying whether it has a change Private Sync does not hold
     // yet, or undefined while storage cannot read them.
     searches: items.items,
-    // Adds a Saved Search to `profile`, or replaces its Saved Search with the same id, which is how
-    // it is renamed. Resolves whether storage holds it; a blank name or query, or an id native code
+    // Adds a Saved Search to `profile`, or replaces its Saved Search with the same id. Resolves whether storage holds it; a blank name or query, or an id native code
     // could not publish, is never stored. A Saved Search as `searches` lists it saves as it is.
     save: (
       profile: string,
@@ -126,6 +125,12 @@ export function createSavedSearches(
         onNone: () => Promise.resolve(false),
         onSome: (saved) => items.save(saved),
       }),
+    // Renames `profile`'s Saved Search `id`. Resolves whether storage holds the new name; a blank
+    // name, or a Saved Search removed meanwhile, is never stored.
+    rename: (profile: string, id: string, name: string) =>
+      name.trim() === ''
+        ? Promise.resolve(false)
+        : items.update(profile, id, (search) => ({ ...search, name })),
     // Removes `profile`'s Saved Search `id`. Resolves whether storage no longer holds it.
     remove: items.remove,
     // Merges Private Sync into this device's Saved Searches and publishes this device's changes;

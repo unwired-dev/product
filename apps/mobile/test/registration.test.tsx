@@ -23,6 +23,7 @@ import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mai
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 import {
   createRegistrationScenario,
+  createTwoProfileRegistration,
   syntheticSecondTrustedDevice,
   syntheticTrustedDevice,
 } from '@private-email/mail-core/testing/registration-scenarios';
@@ -3144,6 +3145,92 @@ describe('product registration', () => {
     ).resolves.toBeVisible();
   });
   /* oxlint-enable vitest/max-expects */
+
+  it('reorders each Profile’s accounts in Settings › Accounts, returns them to the standard order, and retries a failed save', async () => {
+    /* oxlint-disable vitest/max-expects -- One journey proves the per-Profile groups, a move, the standard order and a failed save retried. */
+    expect.hasAssertions();
+    const { registration, sync, vault, work } =
+      await createTwoProfileRegistration();
+    await registration.addMailbox('microsoft-graph');
+    const store = createRegistration(vault);
+    await render(
+      <RegistrationGate
+        store={started(store)}
+        preview={false}>
+        <ConnectedInbox />
+      </RegistrationGate>,
+    );
+    const order = (profile: string) =>
+      mailboxesOf(store.getSnapshot().snapshot)
+        .filter((mailbox) => mailbox.profile === profile)
+        .map(({ address }) => address);
+    const move = async (address: string, actionName: string) => {
+      const text = await screen.findByText(address);
+      const row = text.parent;
+      assert.ok(row);
+      await act(async () => {
+        await fireEvent(row, 'accessibilityAction', {
+          nativeEvent: { actionName },
+        });
+      });
+    };
+    const press = async (name: string) => {
+      await act(async () => {
+        await fireEvent.press(await screen.findByRole('button', { name }));
+      });
+    };
+    await openAccount();
+    await openSettings('Accounts');
+    // Each Profile lists its own accounts, in their order.
+    await expect(screen.findByText('Primary Profile')).resolves.toBeVisible();
+    expect(screen.getByText('Work')).toBeVisible();
+    expect(
+      screen.getByText(
+        'Tap Edit, then drag to reorder within a Profile. Order and colors sync to your other devices.',
+      ),
+    ).toBeVisible();
+    expect(order(defaultProfile)).toStrictEqual([
+      'alex@example.invalid',
+      'casey@example.invalid',
+    ]);
+    // Rows move only in edit mode, within their Profile.
+    await expect(
+      screen.findByText('alex@example.invalid'),
+    ).resolves.toBeVisible();
+    expect(
+      screen.getByText('alex@example.invalid').parent?.props
+        .accessibilityActions,
+    ).toStrictEqual([]);
+    await press('Edit');
+    await move('alex@example.invalid', 'moveDown');
+    await waitFor(() => {
+      expect(order(defaultProfile)).toStrictEqual([
+        'casey@example.invalid',
+        'alex@example.invalid',
+      ]);
+    });
+    expect(order(work)).toStrictEqual(['other@example.invalid']);
+    await press('Done');
+    // Offline, Use Standard Order changes nothing and offers Try Again.
+    sync.offline = true;
+    await press('Use Standard Order');
+    await expect(
+      screen.findByText('The accounts couldn’t be reordered'),
+    ).resolves.toBeVisible();
+    expect(order(defaultProfile)).toStrictEqual([
+      'casey@example.invalid',
+      'alex@example.invalid',
+    ]);
+    sync.offline = false;
+    await press('Try Again');
+    await waitFor(() => {
+      expect(order(defaultProfile)).toStrictEqual([
+        'alex@example.invalid',
+        'casey@example.invalid',
+      ]);
+    });
+    /* oxlint-enable vitest/max-expects */
+  });
 
   /* oxlint-disable vitest/max-expects -- One journey blocks a domain, lists it and unblocks it. */
   it('blocks the sender’s exact domain from the sender menu’s sheet, exempting contacts there, and unblocks it in Settings', async () => {
