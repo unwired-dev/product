@@ -63,6 +63,7 @@ export const {
   sendReminders,
   blockedSenders,
   pins,
+  savedSearches,
   unsubscribe,
   inboxPreferences,
   readingPreferences,

@@ -256,7 +256,13 @@ refuses a blank name or query, a view field it does not know and another Profile
 and a stored one naming such a field lists nothing rather than All Inboxes. Saving works offline and
 without a verified Product Sign-In session. They are kept encrypted on this device
 ([#3865](https://github.com/unwired-dev/product/issues/3865); see
-[Private Inbox storage](private-inbox-storage.md)) and are not synchronized yet. Save
+[Private Inbox storage](private-inbox-storage.md)) and synchronize with the account's other
+Trusted Devices through [Private Sync](private-product-sync.md)
+([#3884](https://github.com/unwired-dev/product/issues/3884)): `synchronize` runs when the
+Inbox opens, returns to the foreground or leaves it, and each change publishes at once when it
+can. Each listed Saved Search says whether it has a change Private Sync does not hold yet. A
+Saved Search changed on two devices keeps the first one written under its id and this
+device's edit as a conflict copy; a removal yields to an edit made elsewhere. Save
 Search…, the sidebar's Saved Searches section and reopening one are later
 [#847](https://github.com/unwired-dev/product/issues/847) slices.
 

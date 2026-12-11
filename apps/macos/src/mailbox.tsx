@@ -49,6 +49,7 @@ import {
   mailTemplates as defaultMailTemplates,
   outbox as defaultOutbox,
   pins,
+  savedSearches,
   sendReminders as defaultSendReminders,
 } from './registration.ts';
 
@@ -135,7 +136,7 @@ export function InboxProvider({
   const navigation = useMemo(() => createComposerNavigation(), []);
   useEffect(() => {
     // Returning picks up other devices' Draft, Mail Template, Blocked Sender, Send Reminder, Inbox,
-    // reading and compose preference and Pin changes; leaving publishes this device's.
+    // reading and compose preference, Pin and Saved Search changes; leaving publishes this device's.
     const sync = () => {
       void drafts.syncInBackground();
       void mailTemplates.synchronize();
@@ -145,6 +146,7 @@ export function InboxProvider({
       void readingPreferences.synchronize();
       void composePreferences.synchronize();
       void pins.synchronize();
+      void savedSearches.synchronize();
     };
     // fallow-ignore-next-line code-duplication -- iPhone and iPad's Inbox keeps its own copy: the apps share no UI package.
     void drafts.load();
@@ -156,6 +158,7 @@ export function InboxProvider({
     void readingPreferences.synchronize();
     void composePreferences.synchronize();
     void pins.synchronize();
+    void savedSearches.synchronize();
     return followOnce(drafts, sync, (latest) => {
       const subscription = AppState.addEventListener('change', (state) => {
         if (state === 'active' || state === 'background') {

@@ -614,7 +614,9 @@ The account's **Saved Searches**
 window places, in their own sealed `saved-searches.enc` document that no other
 document opens as. TypeScript decodes each Saved Search's Mail Profile, name,
 query and view; another account reads none, and every account purge removes the
-document. They are not synchronized yet; see
+document. The document also keeps each Saved Search's last synchronized record and
+the writes this device sent, so they synchronize as `profile-saved-search.` records
+([#3884](https://github.com/unwired-dev/product/issues/3884)); see
 [Saved Searches](gmail-inbox.md#saved-searches).
 
 The account's **Send Reminders**

@@ -154,10 +154,26 @@ struct SendReminderRecord: SyncedRecord, Equatable {
   }
 }
 
+// One Saved Search's Product Sync record; the search's JSON names the Mail Profile that owns it.
+struct SavedSearchRecord: SyncedRecord, Equatable {
+  static let kind = "profile-saved-search"
+  static let field = "search"
+  static let schemaVersion = 1
+  let id: String
+  let version: Int
+  let search: String?
+  var content: String? { search }
+  init(id: String, version: Int, content: String?) {
+    self.id = id
+    self.version = version
+    search = content
+  }
+}
+
 // The signed-in Trusted Device's Product Sync of its Drafts, Mail Templates, Send Reminders,
-// Blocked Senders, Inbox preferences and Pins: everything it needs, read once under the
-// registration gate, so network work runs without holding Draft storage or Gmail. TypeScript merges
-// them; this only seals, opens and moves records and asset chunks.
+// Blocked Senders, Inbox preferences, Pins and Saved Searches: everything it needs, read once under
+// the registration gate, so network work runs without holding Draft storage or Gmail. TypeScript
+// merges them; this only seals, opens and moves records and asset chunks.
 @MainActor struct DraftSync {
   // Chunks stay well within a Convex document once sealed and base64-encoded.
   static let chunkSize = 512 * 1024
