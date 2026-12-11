@@ -1058,25 +1058,27 @@ function useRestoredSelection(
 
 // The opened Saved Search as it is now, once its search has started. Beside iPad's shown sidebar,
 // which keeps its row selected, it lists its results without a heading or the search field, as the
-// approved frames draw it, until Search Mail shows and focuses the field with its query.
+// approved frames draw it, until Search Mail, or focusing the field where it shows, reveals the
+// field with its query.
 function useOpenedSavedSearch({
   openedSearch,
   savedSearch,
-  focusRequest,
+  focusings,
 }: Readonly<{
   openedSearch: object | undefined;
   savedSearch: SavedSearch | undefined;
-  focusRequest: number;
+  // Search Mail's requests and the field's focusings so far.
+  focusings: number;
 }>) {
   const sidebar = use(SidebarToggleContext);
   const shown = openedSearch === undefined ? undefined : savedSearch;
-  // Search Mail's request count when the Saved Search opened.
-  const [asked, setAsked] = useState({ openedSearch, focusRequest });
+  // The count when the Saved Search opened.
+  const [asked, setAsked] = useState({ openedSearch, focusings });
   if (asked.openedSearch !== openedSearch) {
-    setAsked({ openedSearch, focusRequest });
+    setAsked({ openedSearch, focusings });
   }
   const revealed =
-    asked.openedSearch === openedSearch && focusRequest !== asked.focusRequest;
+    asked.openedSearch === openedSearch && focusings !== asked.focusings;
   return {
     shown,
     quiet: ipad && sidebar?.shown === true && shown !== undefined && !revealed,
@@ -1389,7 +1391,7 @@ export function Inbox({
   const { shown: shownSearch, quiet } = useOpenedSavedSearch({
     openedSearch,
     savedSearch,
-    focusRequest: searchState.focusRequest,
+    focusings: searchState.focusings,
   });
   const matched = useRef<object>(undefined);
   const endSavedSearch = useEffectEvent(() => {

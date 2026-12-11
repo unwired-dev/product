@@ -115,6 +115,8 @@ export function useInboxSearch(
   const [all, setAll] = useState(false);
   // Counts Search Mail's requests to focus a field that React Native doesn't own.
   const [focusRequest, setFocusRequest] = useState(0);
+  // Counts the field's focus requests and focusings, which show an iPad Saved Search's field.
+  const [focusings, setFocusings] = useState(0);
   // Counts the searches a Saved Search starts, each showing its query in the field.
   const [queryRequest, setQueryRequest] = useState(0);
   // A filtered Inbox shows a Search button, so its field appears only once search opens.
@@ -169,8 +171,10 @@ export function useInboxSearch(
     searchesAll,
     focused: () => {
       setOpened(true);
+      setFocusings((count) => count + 1);
     },
     focusRequest,
+    focusings: focusRequest + focusings,
     queryRequest,
     // Searches the shown view for `text` as typing it would, and shows it in the field.
     searchFor: (text: string) => {
