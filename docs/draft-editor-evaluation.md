@@ -109,8 +109,9 @@ their controls stop accepting input and leave VoiceOver immediately.
   **Discard Draft**, which asks first.
   On iPhone and iPad the editor has no **Compose actions** menu: **Close** offers
   **Delete Draft**.
-- **Send.** Stores the Draft as shown and queues it, then closes. A refusal, such as
-  no recipients, keeps the editor open with its reason; the Draft stays stored.
+- **Send.** Stores the Draft as shown and queues it, then closes. A refusal keeps
+  the editor open with its reason; the Draft stays stored. On Mac that includes a
+  Draft with no recipients.
   On Mac, **Send** is the current composer's [Send menu](drafts.md#storage-and-isolation)
   ([#3424](https://github.com/unwired-dev/product/issues/3424)): **Send Now** sends
   without the Undo Send Window, and **Remind Me to Send…** saves the Draft as
