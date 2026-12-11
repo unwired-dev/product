@@ -124,15 +124,22 @@ interface NavigationChromeProps extends Pick<ViewProps, 'testID'> {
   readonly accent?: ColorValue | undefined;
   readonly onSelectAll?: (() => void) | undefined;
   readonly onDone?: (() => void) | undefined;
+  // Previous and Next message at the trailing end, each shown with its label and disabled when off.
+  readonly previousLabel?: string | undefined;
+  readonly nextLabel?: string | undefined;
+  readonly previousEnabled?: boolean | undefined;
+  readonly nextEnabled?: boolean | undefined;
+  readonly onStep?: ((next: boolean) => void) | undefined;
 }
 
 const NativeNavigationChrome = requireNativeComponent<
   ViewProps &
-    Omit<NavigationChromeProps, 'menu'> & {
+    Omit<NavigationChromeProps, 'menu' | 'onStep'> & {
       readonly menuSections: ReturnType<typeof menuState>['sections'];
       readonly onMenuSelect: (
         event: NativeSyntheticEvent<{ id: string }>,
       ) => void;
+      readonly onStep: (event: NativeSyntheticEvent<{ next: boolean }>) => void;
     }
 >('UnwiredNavigationChrome');
 
@@ -142,6 +149,7 @@ const noMenu: readonly MenuSection[] = [];
 // names its system Back, whose bar shows the children as its title.
 export function NavigationChrome({
   menu: sections = noMenu,
+  onStep,
   ...props
 }: NavigationChromeProps) {
   const menu = menuState(sections);
@@ -151,6 +159,9 @@ export function NavigationChrome({
       menuSections={menu.sections}
       onMenuSelect={({ nativeEvent }) => {
         void menu.runs.get(nativeEvent.id)?.();
+      }}
+      onStep={({ nativeEvent }) => {
+        onStep?.(nativeEvent.next);
       }}
       style={{ position: 'absolute', width: 0, height: 0 }}
     />

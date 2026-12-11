@@ -85,7 +85,11 @@ import {
   openOutboxAfterSwitch,
 } from '../src/outbox-taps.ts';
 import { createWindowProfileChoices } from '../src/profile-choices.ts';
-import { ReaderPaneWidthContext } from '../src/reader-chrome.tsx';
+import {
+  createReaderSteps,
+  ReaderPaneWidthContext,
+  ReaderStepsContext,
+} from '../src/reader-chrome.tsx';
 import { AccountContext, RegistrationGate } from '../src/registration-gate.tsx';
 import { native, registration, start } from '../src/registration.ts';
 import { useOpenedSavedSearch } from '../src/saved-searches.tsx';
@@ -499,6 +503,8 @@ function MailShell({
   const colors = usePalette();
   // A regular-width window shows the Inbox's floating bar across its bottom edge.
   const windowBar = useMemo(() => createWindowBar(), []);
+  // iPhone's reader steps through the Inbox's list with Previous and Next.
+  const readerSteps = useMemo(() => createReaderSteps(), []);
   // The composer sits outside the split view's screens, so it keeps clear of the system bars here.
   const insets = useSafeAreaInsets();
   const { id, mailbox, folder, draft } = useGlobalSearchParams<{
@@ -775,123 +781,127 @@ function MailShell({
             <ReaderSenderContext
               value={{ sender: readerSender, setSender: setReaderSender }}>
               <ReaderPaneWidthContext value={setReaderWidth}>
-                <SidebarToggleContext value={sidebarToggle.value}>
-                  <Split.Host
-                    ref={splitView}
-                    testID="mail-split"
-                    // The iPad frames: a floating sidebar inset 8pt, beside a 391pt list (the Mac columns
-                    // at 1.15×). The system's 1pt column separators place the list at x287 and the
-                    // reader at x679, as the frames do.
-                    // UIKit would keep the reader 448pt wide in portrait, narrowing the list to 385pt.
-                    columnMetrics={{
-                      preferredPrimaryColumnWidthOrFraction: 286,
-                      preferredSupplementaryColumnWidthOrFraction: 391,
-                      minimumSecondaryColumnWidth: 442,
-                    }}
-                    displayModeButtonVisibility="never"
-                    onDisplayModeWillChange={({ nativeEvent }) => {
-                      sidebarToggle.follow(nativeEvent.nextDisplayMode);
-                    }}
-                    onCollapse={() => {
-                      setCollapsed(true);
-                    }}
-                    onExpand={() => {
-                      setCollapsed(false);
-                    }}
-                    style={styles.fill}
-                    // Both sidebars beside the reader in landscape; portrait hides Mailboxes until Show
-                    // Sidebar brings it back beside the list.
-                    preferredDisplayMode={sidebarToggle.displayMode}
-                    preferredSplitBehavior="tile"
-                    // The sidebar draws its own floating glass panel over the window's surface.
-                    primaryBackgroundStyle="none"
-                    topColumnForCollapsing={
-                      reading ? 'secondary' : 'supplementary'
-                    }>
-                    <Split.Column
-                      testID="mailboxes-column"
-                      onDidAppear={followBack}>
-                      <SafeAreaProvider>
-                        <SidebarToggleContext value={sidebarToggle.column}>
-                          <OpeningMailboxes
-                            {...mailboxes}
-                            onOpen={() => {
-                              // On iPhone a Mailbox opens its list; beside it, the list is already shown.
-                              splitView.current?.show('supplementary');
-                            }}
-                          />
-                        </SidebarToggleContext>
-                      </SafeAreaProvider>
-                    </Split.Column>
-                    <Split.Column
-                      testID="inbox-column"
-                      onWillDisappear={() => {
-                        setInboxVisible(false);
+                <ReaderStepsContext value={bar ? readerSteps : undefined}>
+                  <SidebarToggleContext value={sidebarToggle.value}>
+                    <Split.Host
+                      ref={splitView}
+                      testID="mail-split"
+                      // The iPad frames: a floating sidebar inset 8pt, beside a 391pt list (the Mac columns
+                      // at 1.15×). The system's 1pt column separators place the list at x287 and the
+                      // reader at x679, as the frames do.
+                      // UIKit would keep the reader 448pt wide in portrait, narrowing the list to 385pt.
+                      columnMetrics={{
+                        preferredPrimaryColumnWidthOrFraction: 286,
+                        preferredSupplementaryColumnWidthOrFraction: 391,
+                        minimumSecondaryColumnWidth: 442,
                       }}
-                      onDidAppear={() => {
-                        setInboxVisible(true);
-                        followBack();
-                      }}>
-                      <SafeAreaProvider>
-                        <ListColumn
-                          inList={sidebarToggle.inList}
-                          mailboxes={
+                      displayModeButtonVisibility="never"
+                      onDisplayModeWillChange={({ nativeEvent }) => {
+                        sidebarToggle.follow(nativeEvent.nextDisplayMode);
+                      }}
+                      onCollapse={() => {
+                        setCollapsed(true);
+                      }}
+                      onExpand={() => {
+                        setCollapsed(false);
+                      }}
+                      style={styles.fill}
+                      // Both sidebars beside the reader in landscape; portrait hides Mailboxes until Show
+                      // Sidebar brings it back beside the list.
+                      preferredDisplayMode={sidebarToggle.displayMode}
+                      preferredSplitBehavior="tile"
+                      // The sidebar draws its own floating glass panel over the window's surface.
+                      primaryBackgroundStyle="none"
+                      topColumnForCollapsing={
+                        reading ? 'secondary' : 'supplementary'
+                      }>
+                      <Split.Column
+                        testID="mailboxes-column"
+                        onDidAppear={followBack}>
+                        <SafeAreaProvider>
+                          <SidebarToggleContext value={sidebarToggle.column}>
                             <OpeningMailboxes
                               {...mailboxes}
                               onOpen={() => {
-                                sidebarToggle.hideInList();
+                                // On iPhone a Mailbox opens its list; beside it, the list is already shown.
+                                splitView.current?.show('supplementary');
                               }}
                             />
-                          }>
-                          <Inbox
-                            visible={inboxVisible}
-                            composing={draft}
-                            onClose={closeReader}
-                            onRestoredSelection={onRestoredSelection}
-                            bar={bar}
-                            onCompose={compose}
-                            onSelect={selectMessage}
-                            onSelectBehindComposer={
-                              regular && overlay !== undefined
-                                ? (selection) => {
-                                    // A message chosen in the Inbox clears the previous one's view.
-                                    const next = {
-                                      ...selection,
-                                      folder: selection.folder,
-                                    };
-                                    reader.current = {
-                                      ...reader.current,
-                                      ...next,
-                                    };
-                                    router.setParams(next);
-                                  }
-                                : undefined
-                            }
-                            onView={handleView}
-                            selected={
-                              id === undefined || mailbox === undefined
-                                ? undefined
-                                : {
-                                    mailbox,
-                                    id,
-                                    ...(folder === undefined ? {} : { folder }),
-                                  }
-                            }
-                            view={view}
-                            outboxShown={outboxShown}
-                            openedSearch={saved.opened}
-                            savedSearch={saved.shown}
-                            onSavedSearchEnded={handleSavedSearchEnded}
-                            covered={coversList(expanded, draft)}
-                          />
-                        </ListColumn>
-                      </SafeAreaProvider>
-                    </Split.Column>
-                    <Split.Column>
-                      <ReadingColumn windowBar={windowBar} />
-                    </Split.Column>
-                  </Split.Host>
-                </SidebarToggleContext>
+                          </SidebarToggleContext>
+                        </SafeAreaProvider>
+                      </Split.Column>
+                      <Split.Column
+                        testID="inbox-column"
+                        onWillDisappear={() => {
+                          setInboxVisible(false);
+                        }}
+                        onDidAppear={() => {
+                          setInboxVisible(true);
+                          followBack();
+                        }}>
+                        <SafeAreaProvider>
+                          <ListColumn
+                            inList={sidebarToggle.inList}
+                            mailboxes={
+                              <OpeningMailboxes
+                                {...mailboxes}
+                                onOpen={() => {
+                                  sidebarToggle.hideInList();
+                                }}
+                              />
+                            }>
+                            <Inbox
+                              visible={inboxVisible}
+                              composing={draft}
+                              onClose={closeReader}
+                              onRestoredSelection={onRestoredSelection}
+                              bar={bar}
+                              onCompose={compose}
+                              onSelect={selectMessage}
+                              onSelectBehindComposer={
+                                regular && overlay !== undefined
+                                  ? (selection) => {
+                                      // A message chosen in the Inbox clears the previous one's view.
+                                      const next = {
+                                        ...selection,
+                                        folder: selection.folder,
+                                      };
+                                      reader.current = {
+                                        ...reader.current,
+                                        ...next,
+                                      };
+                                      router.setParams(next);
+                                    }
+                                  : undefined
+                              }
+                              onView={handleView}
+                              selected={
+                                id === undefined || mailbox === undefined
+                                  ? undefined
+                                  : {
+                                      mailbox,
+                                      id,
+                                      ...(folder === undefined
+                                        ? {}
+                                        : { folder }),
+                                    }
+                              }
+                              view={view}
+                              outboxShown={outboxShown}
+                              openedSearch={saved.opened}
+                              savedSearch={saved.shown}
+                              onSavedSearchEnded={handleSavedSearchEnded}
+                              covered={coversList(expanded, draft)}
+                            />
+                          </ListColumn>
+                        </SafeAreaProvider>
+                      </Split.Column>
+                      <Split.Column>
+                        <ReadingColumn windowBar={windowBar} />
+                      </Split.Column>
+                    </Split.Host>
+                  </SidebarToggleContext>
+                </ReaderStepsContext>
               </ReaderPaneWidthContext>
             </ReaderSenderContext>
           </ShowOutboxContext>

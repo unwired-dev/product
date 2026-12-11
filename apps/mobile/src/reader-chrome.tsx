@@ -9,7 +9,7 @@ import {
   typography,
 } from '@private-email/mail-core/theme';
 import { setStringAsync } from 'expo-clipboard';
-import { createContext, use } from 'react';
+import { createContext, use, useSyncExternalStore } from 'react';
 import {
   DynamicColorIOS as dynamicColorIOS,
   Platform,
@@ -46,6 +46,49 @@ export function ReaderPane({ children, ...props }: ViewProps) {
     </View>
   );
 }
+
+// Whether the list has a message above and below the open one, and the move to it, which iPhone's
+// Inbox shares with the reader shown over it.
+type ReaderSteps = Readonly<{ previous: boolean; next: boolean }>;
+const noSteps: ReaderSteps = { previous: false, next: false };
+
+const stayPut = () => undefined;
+
+export function createReaderSteps() {
+  let steps = noSteps;
+  let move: (next: boolean) => void = stayPut;
+  const listeners = new Set<() => void>();
+  return {
+    // Notifies only when a step turns on or off, since the Inbox sets it on every render.
+    set: (next: ReaderSteps, onMove: (next: boolean) => void) => {
+      move = onMove;
+      if (next.previous === steps.previous && next.next === steps.next) {
+        return;
+      }
+      steps = next;
+      for (const listener of listeners) {
+        listener();
+      }
+    },
+    move: (next: boolean) => {
+      move(next);
+    },
+    get: () => steps,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+export const ReaderStepsContext = createContext<
+  ReturnType<typeof createReaderSteps> | undefined
+>(undefined);
+
+const noSubscription = () => () => undefined;
+const getNoSteps = () => noSteps;
 
 // The iPad reader sets the sender and address on one line at the list's 1.15× scale, the date
 // beside it and the recipients beneath, as the frames draw them.
@@ -98,10 +141,16 @@ const styles = StyleSheet.create({
 });
 
 // The navigation bar of a reader shown alone, whose system Back shows the mailbox's unread count.
-// Its children, such as a compact iPad window's command input, are the bar's title.
+// Its children, such as a compact iPad window's command input, are the bar's title. On iPhone,
+// Previous and Next at its trailing end open the list's message above or below (#3926).
 export function ReaderBar({ children }: { readonly children?: ReactNode }) {
   const state = useInbox();
   const { t } = useLocalization();
+  const stepper = use(ReaderStepsContext);
+  const steps = useSyncExternalStore(
+    stepper?.subscribe ?? noSubscription,
+    stepper?.get ?? getNoSteps,
+  );
   const unread = state.kind === 'ready' ? listedUnread(state) : 0;
   const count = unread > 99 ? '99+' : String(unread);
   return (
@@ -113,6 +162,15 @@ export function ReaderBar({ children }: { readonly children?: ReactNode }) {
           : t('message.backUnread', { count: unread })
       }
       backCount={unread === 0 ? '' : count}
+      {...(stepper === undefined
+        ? {}
+        : {
+            previousLabel: t('native.previousMessage'),
+            nextLabel: t('native.nextMessage'),
+            previousEnabled: steps.previous,
+            nextEnabled: steps.next,
+            onStep: stepper.move,
+          })}
       surface={dynamicColorIOS({
         light: palette.light.surfaceContent,
         dark: palette.dark.surfaceContent,
