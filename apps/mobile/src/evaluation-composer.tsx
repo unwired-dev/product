@@ -5,6 +5,7 @@ import type {
 import type {
   CapturedDraftText,
   DraftTextPurpose,
+  TextTool,
 } from '@private-email/mail-core/assistance';
 import type {
   Draft,
@@ -31,6 +32,7 @@ import {
 } from '@private-email/draft-editor/messages';
 import { editorPage } from '@private-email/draft-editor/page';
 import {
+  canRewrite,
   canSuggestReply,
   captureDraftText,
   capturePrompt,
@@ -131,6 +133,7 @@ import {
   useSlashMenu,
   useTemplateItems,
 } from './composer.tsx';
+import { DroppedAssistance } from './draft-assistance.tsx';
 import {
   PhoneControls,
   phoneControlsInset,
@@ -557,6 +560,42 @@ function PageSend({
   );
 }
 
+// The current composer's stale-result card, while an edit in the page has dropped a text tool's
+// result; Rewrite Again runs the tool on the selection the page reports, outside a table.
+function PageDroppedAssistance({
+  dropped,
+  body,
+  page,
+  onRewrite,
+  onClose,
+}: {
+  readonly dropped: TextTool | undefined;
+  readonly body: Draft['body'];
+  readonly page: PageState | undefined;
+  readonly onRewrite: (tool: TextTool) => void;
+  readonly onClose: () => void;
+}) {
+  if (dropped === undefined) {
+    return null;
+  }
+  return (
+    <View style={styles.review}>
+      <DroppedAssistance
+        purpose={dropped}
+        rewritable={
+          page !== undefined &&
+          page.table !== true &&
+          canRewrite(body, page.selection)
+        }
+        onRewrite={() => {
+          onRewrite(dropped);
+        }}
+        onClose={onClose}
+      />
+    </View>
+  );
+}
+
 function EvaluationEditor({
   page,
   initial,
@@ -706,6 +745,10 @@ function EvaluationEditor({
       }
     };
   }, [rebind, store]);
+  // The text tool whose result an edit in the page dropped, until Rewrite Again or Close, and the
+  // capture whose request is running or whose result waits to be used.
+  const [dropped, setDropped] = useState<TextTool>();
+  const pendingNow = useRef<number>(undefined);
   // Body text captured for an explicitly requested translation, rewrite or reply suggestion, until
   // its result is applied or the original kept.
   const profile = use(MailAssistanceProfileContext);
@@ -717,8 +760,21 @@ function EvaluationEditor({
   const forget = useCallback(() => {
     captureNow.current = undefined;
     setCaptured(undefined);
+    setDropped(undefined);
   }, []);
   const assistanceEnabled = useMailAssistanceLifetime(forget);
+  // Editing again retires captured text, as in the current composer, and says so when it drops a
+  // text tool's result.
+  const retire = () => {
+    const dropping = captureNow.current;
+    if (dropping === undefined) {
+      return;
+    }
+    forget();
+    if (isTextTool(dropping.purpose) && pendingNow.current === dropping.id) {
+      setDropped(dropping.purpose);
+    }
+  };
   const assistance = use(AssistanceContext);
   const translation = use(TranslationContext);
   const generatePrompt = usePagePrompt({
@@ -899,6 +955,7 @@ function EvaluationEditor({
     };
     captureNow.current = next;
     setCaptured(next);
+    setDropped(undefined);
     // On iPad a text tool's review takes the whole window, as Expand does.
     if (isTextTool(next.purpose) && !expanded) {
       onExpand?.();
@@ -1800,9 +1857,21 @@ function EvaluationEditor({
                     translation={translation}
                     onApply={applyCaptured}
                     onClose={forget}
+                    onPending={(pending) => {
+                      pendingNow.current = pending ? captured.id : undefined;
+                    }}
                   />
                 </View>
               )}
+              <PageDroppedAssistance
+                dropped={dropped}
+                body={draft.body}
+                page={pageState}
+                onRewrite={capture}
+                onClose={() => {
+                  setDropped(undefined);
+                }}
+              />
               {stopped ? (
                 <View style={s.fill} />
               ) : (
@@ -1865,8 +1934,7 @@ function EvaluationEditor({
                       }
                       bodyRevision.current = next.revision;
                       replacing.current = false;
-                      // Editing again retires captured text, as in the current composer.
-                      forget();
+                      retire();
                       const previous = authored.current;
                       const { body, attachments } = knownAssets(known.current, {
                         document: reported,

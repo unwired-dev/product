@@ -446,6 +446,61 @@ describe('the Tiptap evaluation composer', () => {
     ]);
   });
 
+  it('says when a page edit drops a rewrite and rewrites the current text again', async () => {
+    expect.hasAssertions();
+    const mock = createMockMailSession('open-read-relaunch');
+    const drafts = createDrafts(
+      createSyntheticDrafts(() => 'synthetic-product-account').native,
+      registration,
+    );
+    await render(
+      <AssistanceContext value={mock.assistance}>
+        <TranslationContext value={mock.translation}>
+          <App drafts={drafts} />
+        </TranslationContext>
+      </AssistanceContext>,
+    );
+    await press('New Message');
+    const { report, typed } = simulatedPage();
+    await report({});
+    await typed('lets meet friday');
+    const dropped =
+      'Your Draft changed while this rewrite was being made, so it wasn’t used. Your text is as you left it.';
+    // An edit in the page while the rewrite waits to be used drops it, and the review says so.
+    await chooseWritingTool('Rewrite the message body');
+    await screen.findByText(syntheticRewrite);
+    await typed('lets meet saturday');
+    expect(screen.queryByText(syntheticRewrite)).toBeNull();
+    expect(screen.getByText(dropped)).toBeOnTheScreen();
+    // Further edits keep the card; Rewrite Again starts over from the page's current text.
+    await typed('lets meet sunday');
+    await press('Rewrite your current text again');
+    expect(screen.queryByText(dropped)).toBeNull();
+    await screen.findByText(syntheticRewrite);
+    await typed('lets meet monday');
+    expect(screen.getByText(dropped)).toBeOnTheScreen();
+    // With no text left to rewrite, Rewrite Again is unavailable, as in the menu.
+    await typed(' ');
+    expect(
+      screen.getByLabelText('Rewrite your current text again'),
+    ).toBeDisabled();
+    await typed('lets meet monday');
+    await press('Close this notice');
+    expect(screen.queryByText(dropped)).toBeNull();
+    // A rewrite already closed, and a translation, close without the card.
+    await chooseWritingTool('Rewrite the message body');
+    await screen.findByText(syntheticRewrite);
+    await press('Keep your text and close this suggestion');
+    await typed('lets meet tuesday');
+    await report({ selection: { start: 0, end: 4 } });
+    await chooseWritingTool('Translate the selected text');
+    await translateInto('German');
+    await screen.findByText(syntheticTranslation);
+    await typed('lets meet wednesday');
+    expect(screen.queryByText(syntheticTranslation)).toBeNull();
+    expect(screen.queryByText(dropped)).toBeNull();
+  });
+
   it('formats through the Format panel and applies reviewed writing tools as one page edit', async () => {
     expect.hasAssertions();
     injectedScripts.length = 0;
