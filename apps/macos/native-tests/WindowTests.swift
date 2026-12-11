@@ -1807,15 +1807,15 @@ final class WindowTests: XCTestCase {
     app.typeKey(.return, modifierFlags: [])
     app.typeText("Thursday at 6 pm works for me.")
     // The caption follows the page body's last line as the S1 frame draws it: 14pt below the
-    // line's 22pt box, with the signature text 18pt below the caption's top. The caption is not an
-    // accessibility element, so the gap runs from the line's text (2pt inside its box) to the
-    // signature text: 2 + 14 + 18.
+    // line's 22pt box, with the signature's first line 18pt below the caption's top. The caption is
+    // not an accessibility element, so the gap runs from the line's text (2pt inside its box) to the
+    // signature's text view, whose frame starts 3pt above its first line: 2 + 14 + 18 - 3.
     let line = webText("Thursday at 6 pm", in: composer)
     XCTAssertTrue(line.waitForExistence(timeout: 10))
     let gap = { signature.frame.minY - line.frame.maxY }
-    let placed = NSPredicate { _, _ in abs(gap() - 34) <= 3 }
+    let placed = NSPredicate { _, _ in abs(gap() - 31) <= 2 }
     _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: placed, object: nil)], timeout: 15)
-    XCTAssertEqual(gap(), 34, accuracy: 3, "line \(line.frame), signature \(signature.frame)")
+    XCTAssertEqual(gap(), 31, accuracy: 2, "line \(line.frame), signature \(signature.frame)")
     attach("S1 Signature inserted")
     // Shift-Tab in the signature returns to the page body, and so does Up Arrow at its start. From
     // within its first row Up Arrow first takes the caret to the start, as in any text view.
