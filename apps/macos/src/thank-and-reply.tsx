@@ -98,11 +98,14 @@ export const offerReview = (draft: string, people: Introduced) => {
   reviews.set(draft, people);
 };
 
-export const reviewOf = (draft: string) => reviews.get(draft);
-
-// Only the composer that first opens the Draft reviews it.
-export const forgetReview = (draft: string) => {
-  reviews.delete(draft);
+// The review the Draft opened with, shown until Apply or Keep. Only the composer that first opens
+// the Draft reviews it.
+export const useThankReview = (draft: string) => {
+  const [review, setReview] = useState(() => reviews.get(draft));
+  useEffect(() => {
+    reviews.delete(draft);
+  }, [draft]);
+  return [review, setReview] as const;
 };
 
 // How the reader names a person: their first name, or their address without a display name.
@@ -187,6 +190,7 @@ export function ThankReview({
   draft,
   people,
   disabled,
+  applicable = true,
   onApply,
   onKeep,
 }: {
@@ -194,6 +198,8 @@ export function ThankReview({
   // The people under review, until Apply Changes or Keep Recipients.
   readonly people: Introduced | undefined;
   readonly disabled: boolean;
+  // Whether Apply Changes can make its edit now; Keep Recipients does not wait for it.
+  readonly applicable?: boolean;
   readonly onApply: (apply: (current: Draft) => Draft | undefined) => void;
   readonly onKeep: () => void;
 }) {
@@ -261,7 +267,7 @@ export function ThankReview({
               <Button
                 fill="accent"
                 label={t('drafts.introduction.apply')}
-                disabled={disabled}
+                disabled={disabled || !applicable}
                 onPress={() => {
                   onApply(plan.apply);
                 }}

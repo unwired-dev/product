@@ -36,6 +36,7 @@ import { AccessibilityInfo, StyleSheet } from 'react-native';
 
 import { MailAssistanceProfileContext } from '../src/mail-assistance-lifetime.ts';
 import { AssistanceContext } from '../src/message-summary.tsx';
+import { offerReview } from '../src/thank-and-reply.tsx';
 import { TranslationContext } from '../src/translation.tsx';
 import { App, alex, registration } from './evaluation-app.tsx';
 import {
@@ -1579,6 +1580,225 @@ describe('the Tiptap evaluation composer', () => {
       appleContacts.granted = false;
       appleContacts.addresses = [];
     }
+  });
+
+  it('reviews Thank and Reply, then applies its line as one page edit whose Undo puts the recipients back (#3948)', async () => {
+    expect.hasAssertions();
+    injectedScripts.length = 0;
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await drafts.load();
+    await drafts.create({
+      id: alex,
+      address: 'alex@example.invalid',
+    });
+    const [created] = draftsOf(drafts.getSnapshot());
+    ok(created, 'Expected a Draft');
+    const introducer = {
+      name: 'Ondřej Beneš',
+      address: 'ondrej@example.invalid',
+    };
+    const introduced = {
+      name: 'Lena Fischer',
+      address: 'lena@example.invalid',
+    };
+    const paragraph = (text: string) => ({
+      kind: 'paragraph' as const,
+      spans: [{ text }],
+    });
+    const reply: SemanticDocument = [paragraph('Sounds good')];
+    await drafts.update(
+      {
+        ...created,
+        to: [{ address: 'bob@example.invalid' }, introducer],
+        cc: [introduced],
+        body: reply,
+      },
+      created,
+    );
+    // Thank and Reply's Reply All, as the reader's More opens it.
+    offerReview(created.id, { introducer, introduced });
+    await render(<App drafts={drafts} />);
+    await press(/^Draft\./u);
+    const { report, revision } = simulatedPage();
+    await report({ selection: { start: 0, end: 0 } });
+    const thanks = 'Thanks, Ondřej (moving you to Bcc).';
+    const ondrej = 'To: Ondřej Beneš <ondrej@example.invalid>';
+    const lena = 'Cc: Lena Fischer <lena@example.invalid>';
+    const moved = [
+      'To: Lena Fischer <lena@example.invalid>',
+      'Bcc: Ondřej Beneš <ondrej@example.invalid>',
+    ];
+    const recipients = () =>
+      [ondrej, lena, ...moved].filter(
+        (name) => screen.queryByRole('button', { name }) !== null,
+      );
+
+    // The M3 review: nothing changes until Apply Changes.
+    expect(screen.getByText('Review these changes')).toBeOnTheScreen();
+    expect(
+      screen.getByLabelText('Ondřej Beneš, from To to Bcc'),
+    ).toBeOnTheScreen();
+    expect(screen.getByText(`Adds “${thanks}”`)).toBeOnTheScreen();
+    expect(recipients()).toStrictEqual([ondrej, lena]);
+
+    // A page that refused the line, after an edit the host had not seen yet, shows the review again.
+    await press('Apply Changes');
+    expect(screen.queryByText('Review these changes')).toBeNull();
+    await report({ document: reply, selection: { start: 0, end: 0 } });
+    expect(screen.getByText('Review these changes')).toBeOnTheScreen();
+    expect(recipients()).toStrictEqual([ondrej, lena]);
+
+    // Apply Changes sends the line as one replacement of the reported revision; the recipients
+    // move once the page reports that edit, with the Recipients changed toast.
+    const thanked: SemanticDocument = [paragraph(thanks), ...reply];
+    const applied = revision();
+    await press('Apply Changes');
+    expect(screen.queryByText('Review these changes')).toBeNull();
+    expect(injectedScripts.slice(-2)).toStrictEqual([
+      commandScript({
+        type: 'replace',
+        revision: applied,
+        document: thanked,
+        selection: { start: thanks.length + 1, end: thanks.length + 1 },
+      }),
+      commandScript({ type: 'focus' }),
+    ]);
+    expect(recipients()).toStrictEqual([ondrej, lena]);
+    await report({
+      document: thanked,
+      selection: { start: thanks.length + 1, end: thanks.length + 1 },
+      replaced: applied,
+    });
+    expect(recipients()).toStrictEqual(moved);
+    expect(screen.getByText('Recipients changed')).toBeOnTheScreen();
+    const acknowledged = revision();
+
+    // The toast's Undo asks the page to undo; the page's Undo puts the recipients back, and its
+    // Redo moves them again.
+    const [, toastUndo] = screen.getAllByRole('button', { name: 'Undo' });
+    await act(async () => {
+      await fireEvent.press(toastUndo!);
+    });
+    expect(lastCommand()).toBe(
+      commandScript({ type: 'undo', revision: acknowledged }),
+    );
+    await report({ document: reply, restored: true, replacements: [] });
+    expect(recipients()).toStrictEqual([ondrej, lena]);
+    await report({
+      document: thanked,
+      restored: true,
+      replacements: [applied],
+    });
+    expect(recipients()).toStrictEqual(moved);
+
+    // A recipient added by hand since stays through a later Undo, which still moves both people back.
+    await act(async () => {
+      await fireEvent.changeText(
+        screen.getByLabelText('To'),
+        'sam@example.invalid, ',
+      );
+    });
+    await report({ document: reply, restored: true, replacements: [] });
+    expect(recipients()).toStrictEqual([ondrej, lena]);
+    // Each person goes back to their place among the others.
+    expect(
+      screen
+        .getAllByRole('button', { name: /^To: /u })
+        .map((button) => button.props.accessibilityLabel),
+    ).toStrictEqual([
+      'To: bob@example.invalid',
+      ondrej,
+      'To: sam@example.invalid',
+    ]);
+
+    // Once the person removes and adds back someone Thank and Reply moved, its Undo leaves them be.
+    await report({
+      document: thanked,
+      restored: true,
+      replacements: [applied],
+    });
+    expect(recipients()).toStrictEqual(moved);
+    await press(moved[1]!);
+    await press('Show Cc and Bcc');
+    await act(async () => {
+      await fireEvent.changeText(
+        screen.getByLabelText('Bcc'),
+        'Ondřej Beneš <ondrej@example.invalid>, ',
+      );
+    });
+    await report({ document: reply, restored: true, replacements: [] });
+    expect(recipients()).toStrictEqual([lena, moved[1]]);
+  });
+
+  it('puts the introduced person first in To, as the current composer does, and back with Undo (#3948)', async () => {
+    expect.hasAssertions();
+    injectedScripts.length = 0;
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await drafts.load();
+    await drafts.create({ id: alex, address: 'alex@example.invalid' });
+    const [created] = draftsOf(drafts.getSnapshot());
+    ok(created, 'Expected a Draft');
+    const introducer = {
+      name: 'Ondřej Beneš',
+      address: 'ondrej@example.invalid',
+    };
+    const introduced = {
+      name: 'Lena Fischer',
+      address: 'lena@example.invalid',
+    };
+    const reply: SemanticDocument = [
+      { kind: 'paragraph', spans: [{ text: 'Sounds good' }] },
+    ];
+    await drafts.update(
+      {
+        ...created,
+        to: [introducer, { address: 'bob@example.invalid' }, introduced],
+        body: reply,
+      },
+      created,
+    );
+    offerReview(created.id, { introducer, introduced });
+    await render(<App drafts={drafts} />);
+    await press(/^Draft\./u);
+    const { report, revision } = simulatedPage();
+    // A caret in a table, whose offsets leave its cells out, goes to the end of the line.
+    await report({ selection: { start: 4, end: 4 }, table: true });
+    const thanks = 'Thanks, Ondřej (moving you to Bcc).';
+    const thanked: SemanticDocument = [
+      { kind: 'paragraph', spans: [{ text: thanks }] },
+      ...reply,
+    ];
+    const applied = revision();
+    await press('Apply Changes');
+    expect(injectedScripts.at(-2)).toBe(
+      commandScript({
+        type: 'replace',
+        revision: applied,
+        document: thanked,
+        selection: { start: thanks.length, end: thanks.length },
+      }),
+    );
+    const order = () =>
+      screen
+        .getAllByRole('button', { name: /^(?:To|Bcc): /u })
+        .map((button) => button.props.accessibilityLabel);
+    await report({ document: thanked, replaced: applied });
+    const moved = order();
+    await report({ document: reply, restored: true, replacements: [] });
+    expect({ moved, undone: order() }).toStrictEqual({
+      moved: [
+        'To: Lena Fischer <lena@example.invalid>',
+        'To: bob@example.invalid',
+        'Bcc: Ondřej Beneš <ondrej@example.invalid>',
+      ],
+      undone: [
+        'To: Ondřej Beneš <ondrej@example.invalid>',
+        'To: bob@example.invalid',
+        'To: Lena Fischer <lena@example.invalid>',
+      ],
+    });
   });
 
   it('runs an Insert command or writing tool from the Slash Command Menu once the page removed its query', async () => {

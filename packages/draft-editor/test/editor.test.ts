@@ -1475,12 +1475,23 @@ describe('the Tiptap evaluation page', () => {
     const refused = bodyOf(page);
     page.command({ type: 'replace', revision, document: result, selection });
     const applied = [bodyOf(page), page.posted.at(-1)?.selection];
-    page.command({ type: 'undo' });
+    // An Undo for an earlier revision is refused, as after a later edit the host has not seen.
+    const replaced = nth(page.posted, -1).revision;
+    page.command({ type: 'undo', revision: replaced - 1 });
+    const kept = bodyOf(page);
+    page.command({ type: 'undo', revision: replaced });
     const undone = bodyOf(page);
     page.command({ type: 'redo' });
-    expect({ refused, applied, undone, redone: bodyOf(page) }).toStrictEqual({
+    expect({
+      refused,
+      applied,
+      kept,
+      undone,
+      redone: bodyOf(page),
+    }).toStrictEqual({
       refused: undefined,
       applied: [result, selection],
+      kept: result,
       undone: opened,
       redone: result,
     });

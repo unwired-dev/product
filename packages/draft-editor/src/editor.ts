@@ -1754,6 +1754,12 @@ export function mountEditor(): (() => void) | undefined {
     });
     editor.view.dispatch(tr);
   };
+  // Undo, unless it names a body revision the page has moved past since.
+  const undo = (command: Extract<Command, { type: 'undo' }>) => {
+    if (command.revision === undefined || command.revision === revision) {
+      editor.commands.undo();
+    }
+  };
   // Images go inline at the selection and the rest become Attachments, as one edit. While the
   // selection has a table or is in one, every file becomes an Attachment.
   const add = (command: Extract<Command, { type: 'add' }>) => {
@@ -1841,7 +1847,7 @@ export function mountEditor(): (() => void) | undefined {
     } else if (command.type === 'indent') {
       indentItems(editor, command.direction);
     } else if (command.type === 'undo') {
-      editor.commands.undo();
+      undo(command);
     } else if (command.type === 'redo') {
       editor.commands.redo();
     } else if (command.type === 'blur') {
