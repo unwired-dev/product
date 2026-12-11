@@ -482,6 +482,7 @@ export function ConnectionColors({
           }}>
           <SettingsRow
             title={t('mailboxes.standardOrder')}
+            titleTone="accent"
             disabled={fixed}
           />
         </SettingsRowButton>
