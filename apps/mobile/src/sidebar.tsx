@@ -1667,7 +1667,8 @@ function DraftsRow({
         { backgroundColor: colors.fillQuiet },
       ]}>
       <DraftsItem
-        selected={viewShown && view.drafts === true}
+        view={view}
+        viewShown={viewShown}
         onPress={onPress}
       />
     </View>
@@ -1677,11 +1678,14 @@ function DraftsRow({
 // The Drafts item, with the number of the Profile's Drafts: iPhone ends Mailboxes with it, and
 // iPad pins it above Settings (#3975).
 function DraftsItem({
-  selected,
+  view,
+  viewShown,
   onPress,
 }: {
-  readonly selected: boolean;
-  readonly onPress: () => void;
+  readonly view: MailboxView;
+  readonly viewShown: boolean;
+  // None where Mailboxes offers no Drafts.
+  readonly onPress: (() => void) | undefined;
 }) {
   const { t } = useLocalization();
   const account = use(AccountContext);
@@ -1692,13 +1696,16 @@ function DraftsItem({
     account,
     profile,
   }).drafts.length;
+  if (onPress === undefined) {
+    return null;
+  }
   return (
     <Item
       icon="doc"
       label={t('drafts.heading')}
       count={count}
       countValue={t('drafts.count', { count })}
-      selected={selected}
+      selected={viewShown && view.drafts === true}
       onPress={onPress}
     />
   );
@@ -2091,12 +2098,11 @@ export function Mailboxes({
           ) : null}
           {compact || account === undefined ? null : (
             <View style={[styles.footer, { borderTopColor: colors.separator }]}>
-              {onDrafts === undefined ? null : (
-                <DraftsItem
-                  selected={viewShown && view.drafts === true}
-                  onPress={onDrafts}
-                />
-              )}
+              <DraftsItem
+                view={view}
+                viewShown={viewShown}
+                onPress={onDrafts}
+              />
               <Item
                 icon="gearshape"
                 label={t('settings.title')}

@@ -153,6 +153,7 @@ async function hiddenAccount(
 }
 
 describe('iPad Mailboxes', () => {
+  /* oxlint-disable vitest/max-expects -- One journey follows Drafts from the row and its count to the Drafts screen, the composer and a new Draft. */
   it('pins Drafts and their count above Settings, which lists the Drafts the Inbox no longer shows', async () => {
     expect.hasAssertions();
     const address = 'alex@example.invalid';
@@ -238,6 +239,7 @@ describe('iPad Mailboxes', () => {
       screen.getByRole('button', { name: 'Drafts' }),
     ).toHaveAccessibilityValue({ text: '2 Drafts' });
   });
+  /* oxlint-enable vitest/max-expects */
 
   it('hides Mailboxes again after a swipe shows them over the Portrait default', async () => {
     expect.hasAssertions();
