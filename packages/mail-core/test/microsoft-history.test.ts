@@ -100,6 +100,21 @@ const savedHistory = Schema.decodeUnknownSync(
     }),
   ),
 );
+// Each folder history's delta link, once its round ended.
+const savedLinks = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      graphHistory: Schema.Struct({
+        folders: Schema.Array(
+          Schema.Struct({
+            folder: Schema.String,
+            link: Schema.optionalKey(Schema.String),
+          }),
+        ),
+      }),
+    }),
+  ),
+);
 const segmentIds = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Array(Schema.Struct({ id: Schema.String }))),
 );
@@ -1277,6 +1292,48 @@ describe('microsoft downloaded history in lists and search', () => {
 
     await inbox.showOlder('TRASH', Infinity);
     expect(shown(inbox, 'TRASH')).toHaveLength(200);
+  });
+
+  it('leaves out of search mail the folder cache saw leave before its history did', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const ids = delivered(graph, 260, 'inbox').toReversed();
+    // The Inbox and its history share Graph's delta link; the Inbox's round reads it first.
+    let historyLink: string | undefined = undefined;
+    let served = 0;
+    const inbox = createInbox({
+      ...graph.native,
+      graphRequest: (url, owner) => {
+        if (url === historyLink) {
+          served += 1;
+          if (served > 1) {
+            return Promise.resolve({ status: 503, body: '{}' });
+          }
+        }
+        return graph.native.graphRequest(url, owner);
+      },
+    });
+    await inbox.load();
+    await backfilled(inbox);
+    const scope = await graph.native.openMailbox();
+    historyLink = savedLinks(scope.document ?? '').graphHistory.folders.find(
+      ({ folder }) => folder === 'INBOX',
+    )?.link;
+    // Moved in Outlook: the Inbox's round sees it go, then its history's round is refused.
+    const moved = defined(ids.at(1));
+    graph.move(moved, 'archive');
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(served).toBe(2);
+    });
+
+    const end = inbox.searchHistory('INBOX');
+    await inbox.showOlder('INBOX', Infinity);
+    end();
+
+    expect(shown(inbox, 'INBOX')).toStrictEqual(
+      ids.filter((id) => id !== moved),
+    );
   });
 
   it('marks read and archives revealed mail, which stays settled after a reload', async () => {
