@@ -1806,15 +1806,16 @@ final class WindowTests: XCTestCase {
     body.typeText("Hi Maya,")
     app.typeKey(.return, modifierFlags: [])
     app.typeText("Thursday at 6 pm works for me.")
-    // The caption follows the page body's last line, 14pt below it as the S1 frame draws it.
+    // The caption follows the page body's last line as the S1 frame draws it: 14pt below the
+    // line's 22pt box, with the signature text 18pt below the caption's top. The caption is not an
+    // accessibility element, so the gap runs from the line's text (2pt inside its box) to the
+    // signature text: 2 + 14 + 18.
     let line = webText("Thursday at 6 pm", in: composer)
     XCTAssertTrue(line.waitForExistence(timeout: 10))
-    let caption = composer.staticTexts["Signature for \(address)"].firstMatch
-    XCTAssertTrue(caption.waitForExistence(timeout: 10))
-    let gap = { caption.frame.minY - line.frame.maxY }
-    let placed = NSPredicate { _, _ in abs(gap() - 14) <= 4 }
+    let gap = { signature.frame.minY - line.frame.maxY }
+    let placed = NSPredicate { _, _ in abs(gap() - 34) <= 3 }
     _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: placed, object: nil)], timeout: 15)
-    XCTAssertEqual(gap(), 14, accuracy: 4, "line \(line.frame), caption \(caption.frame)")
+    XCTAssertEqual(gap(), 34, accuracy: 3, "line \(line.frame), signature \(signature.frame)")
     attach("S1 Signature inserted")
     // Shift-Tab in the signature, and Up Arrow from its first line, return to the page body.
     signature.click()
