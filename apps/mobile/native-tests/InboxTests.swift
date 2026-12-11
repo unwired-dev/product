@@ -6909,7 +6909,7 @@ final class InboxTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
-    XCTAssertEqual(UIDevice.current.userInterfaceIdiom, .phone)
+    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "The Drafts screen is iPhone's")
     let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
     addTeardownBlock { if app.state != .notRunning { app.terminate() } }
     app.launch()
