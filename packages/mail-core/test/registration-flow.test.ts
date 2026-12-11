@@ -534,4 +534,65 @@ describe('registration flow', () => {
       }).restore(),
     ).rejects.toMatchObject({ code: 'unavailable' });
   });
+
+  it('asks a Gmail connection for its settings scope only to edit Out of Office and renews only its grant', async () => {
+    expect.hasAssertions();
+    const { vault, flow, relaunch, device, google } = launch();
+    await flow.signIn('google');
+    await flow.addMailbox('gmail', false);
+    const alex = 'synthetic-connection-alex';
+    // Neither adding a mailbox nor authorizing it again asks for the settings scope.
+    await flow.authorizeMailbox(alex);
+    const connected = await flow.snapshot();
+    const store = createRegistration(vault);
+    const credential = () =>
+      device.record?.connections.find(
+        ({ address }) => address === google.address,
+      )?.credential;
+    const saved = credential();
+
+    // The mail grant already reads Out of Office, so reading asks Google nothing.
+    await expect(store.authorizeMailboxSettings(alex, 'read')).resolves.toBe(
+      true,
+    );
+    expect(google.settings).toStrictEqual([]);
+    // A cancelled or declined consent, a grant without the settings or mail scope, or another
+    // account keeps the connection, its grant and mail as they were, and shows no failure.
+    google.grantsSettings = false;
+    for (const outcome of ['cancelled', 'declined', undefined]) {
+      google.outcome = outcome;
+      await expect(store.authorizeMailboxSettings(alex, 'write')).resolves.toBe(
+        false,
+      );
+    }
+    google.grantsSettings = true;
+    google.scopes = [];
+    await expect(store.authorizeMailboxSettings(alex, 'write')).resolves.toBe(
+      false,
+    );
+    google.scopes = [gmailScope];
+    const { subject } = google;
+    google.subject = 'synthetic-other-subject';
+    await expect(store.authorizeMailboxSettings(alex, 'write')).resolves.toBe(
+      false,
+    );
+    google.subject = subject;
+    expect(credential()).toBe(saved);
+    await expect(relaunch().snapshot()).resolves.toStrictEqual(connected);
+    expect(store.getSnapshot()).toMatchObject({ busy: false, failed: false });
+
+    // Granted, the connection's own account renews its grant in place, replacing a revoked
+    // grant and a pending authorization.
+    google.revokedGrants.add(subject);
+    await vault.markMailbox(alex, 'authorization');
+    await expect(store.authorizeMailboxSettings(alex, 'write')).resolves.toBe(
+      true,
+    );
+    expect(google.settings).toStrictEqual(
+      Array.from({ length: 6 }, () => 'write'),
+    );
+    expect(google.hints.at(-1)).toBe(subject);
+    expect(credential()).toBe(Number(saved) + 1);
+    await expect(relaunch().restore()).resolves.toStrictEqual(connected);
+  });
 });

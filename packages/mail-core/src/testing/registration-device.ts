@@ -7,7 +7,7 @@ import type {
   SyncVault,
 } from './registration-vault-state.ts';
 
-const gmailScope = 'https://www.googleapis.com/auth/gmail.modify';
+export const gmailScope = 'https://www.googleapis.com/auth/gmail.modify';
 
 // The synthetic Google mailboxes and the Microsoft one, with the opaque connection IDs native code
 // would give them.
@@ -65,6 +65,9 @@ export function createSyntheticDevice() {
     mailRefusals: new Map<string, string>(),
     // Accounts whose saved grant Google refuses at its next refresh, until they sign in again.
     revokedGrants: new Set<string>(),
+    // The Gmail settings grant each sign-in asked for, and whether Google grants it.
+    settings: [] as string[],
+    grantsSettings: true,
   };
   // Microsoft's sign-in and Graph mailbox, for Microsoft mail only.
   const microsoft = {

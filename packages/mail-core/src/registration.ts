@@ -822,7 +822,7 @@ export function createRegistration(
       );
       return authorized;
     },
-    // Resolves true only once a Microsoft connection's own account granted the mailbox settings
+    // Resolves true only once a Microsoft or Gmail connection's own account granted the settings
     // access a settings feature needs. A cancelled, declined or failed request changes nothing and
     // shows no failure: the caller says what it could not do.
     authorizeMailboxSettings: async (
@@ -833,7 +833,13 @@ export function createRegistration(
       await execute(
         request(native.authorizeMailboxSettings(connection, access)).pipe(
           Effect.map((snapshot) => {
-            authorized = usable(snapshot, connection);
+            // Only the connection's own reachable mailbox can read or save its settings.
+            authorized =
+              snapshot.kind === 'connected' &&
+              mailboxesOf(snapshot).some(
+                (mailbox) =>
+                  mailbox.id === connection && mailbox.state === 'connected',
+              );
             return snapshot;
           }),
         ),

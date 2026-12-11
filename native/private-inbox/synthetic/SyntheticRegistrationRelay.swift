@@ -241,8 +241,9 @@
         accessToken: "synthetic-mail-access",
         scopes: Set(reply["scopes"] as? [String] ?? []))
     }
-    func signIn(mail: Bool, hint: String?) async throws -> GoogleRegistrationIdentity {
-      try identity(await ask("google.signIn", ["mail": mail, "hint": hint ?? NSNull()]))
+    func signIn(mail: Bool, hint: String?, settings: Bool) async throws -> GoogleRegistrationIdentity {
+      try identity(
+        await ask("google.signIn", ["mail": mail, "hint": hint ?? NSNull(), "settings": settings]))
     }
     func refresh(_ credential: Data) async throws -> GoogleRegistrationIdentity {
       guard let subject = String(data: credential, encoding: .utf8), subject.hasPrefix("synthetic-")

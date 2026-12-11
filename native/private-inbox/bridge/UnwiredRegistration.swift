@@ -105,10 +105,12 @@ import os
       scopes: Set(user.grantedScopes ?? []))
   }
 
-  func signIn(mail: Bool, hint: String?) async throws -> GoogleRegistrationIdentity {
+  func signIn(mail: Bool, hint: String?, settings: Bool) async throws -> GoogleRegistrationIdentity {
     GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: clientID)
     let nonce = UUID().uuidString + UUID().uuidString
-    let scopes = mail ? [RegistrationStore.gmailScope] : []
+    let scopes =
+      (mail ? [RegistrationStore.gmailScope] : [])
+      + (settings ? [RegistrationStore.gmailSettingsScope] : [])
     // The SDK's transient cache is cleared after copying into our device-only Keychain.
     defer { GIDSignIn.sharedInstance.signOut() }
     let result: GIDSignInResult
