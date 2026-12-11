@@ -6880,6 +6880,13 @@ final class InboxTests: XCTestCase {
     attachScreen("Saved Search results", of: screen, to: self)
 
     if ipad {
+      // The sidebar row's menu opens over the quiet results, as the frame shows it.
+      contracts.press(forDuration: 1.2)
+      XCTAssertTrue(app.buttons["Rename…"].waitForExistence(timeout: 10))
+      XCTAssertTrue(app.buttons["Delete Search"].exists)
+      attachScreen("Saved Search context menu", of: screen, to: self)
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)).tap()
+      XCTAssertTrue(app.buttons["Rename…"].waitForNonExistence(timeout: 10))
       // The Command Palette's Search Mail focuses the field of an open Saved Search, with its
       // query, and keeps the Saved Search. The iPad simulator can drop Command-F here;
       // testIPadSearchAndAllInboxesKeys covers Command-F from an ordinary mailbox.
@@ -6907,7 +6914,7 @@ final class InboxTests: XCTestCase {
     let rename = app.buttons["Rename…"]
     XCTAssertTrue(rename.waitForExistence(timeout: 10))
     XCTAssertTrue(app.buttons["Delete Search"].exists)
-    attachScreen("Saved Search context menu", of: screen, to: self)
+    if !ipad { attachScreen("Saved Search context menu", of: screen, to: self) }
     rename.tap()
     let prompt = app.alerts["Rename Search"]
     XCTAssertTrue(prompt.waitForExistence(timeout: 10))
