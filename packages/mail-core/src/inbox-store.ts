@@ -28,6 +28,7 @@ import type {
   GraphHistory,
   InvitationResponse,
   MailboxDocument,
+  MailboxHistory,
   MailboxScope,
   PendingAction,
 } from './mailbox-document.ts';
@@ -1090,33 +1091,89 @@ export const reportArrivals = Effect.fnUntraced(function* <M>(
   }
 });
 
+// Messages outside the cached views whose bodies downloaded history keeps: Gmail's All Mail, or
+// each Microsoft folder's.
+const historyBodies = (document: MailboxDocument | undefined) => [
+  ...keptBodies(document?.history),
+  ...(document?.graphHistory?.folders ?? []).flatMap(({ history }) =>
+    keptBodies(history),
+  ),
+];
+
+// `document` with `change` applied to the downloaded history `label` reveals: Gmail's All Mail, or
+// that Microsoft folder's.
+const withHistoryOf = (
+  document: MailboxDocument,
+  label: string,
+  change: (history: MailboxHistory) => MailboxHistory,
+): MailboxDocument => {
+  if (document.graphHistory !== undefined) {
+    return {
+      ...document,
+      graphHistory: {
+        ...document.graphHistory,
+        folders: document.graphHistory.folders.map((entry) =>
+          entry.folder === label
+            ? { ...entry, history: change(entry.history) }
+            : entry,
+        ),
+      },
+    };
+  }
+  return document.history === undefined
+    ? document
+    : { ...document, history: change(document.history) };
+};
+
 // History bodies a reader kept since `base` was read stay kept, unless `next` saw their message
-// leave All Mail or completed a pass they were still waiting for.
+// leave the history or completed a pass they were still waiting for.
+const keptIn = (
+  base: MailboxHistory | undefined,
+  saved: MailboxHistory | undefined,
+  next: MailboxHistory,
+) => {
+  const known = new Set(keptBodies(base));
+  const changed = new Map(next.changes.map(({ id, message }) => [id, message]));
+  return keepingBodies(
+    next,
+    [
+      ...(saved?.bodies ?? []),
+      ...(next.reconcilingThrough === undefined
+        ? []
+        : (saved?.reconciling ?? [])),
+    ].filter(
+      (id) =>
+        !known.has(id) && (!changed.has(id) || changed.get(id) !== undefined),
+    ),
+  );
+};
 const keptSince = (
   base: MailboxDocument | undefined,
   saved: MailboxDocument,
   next: MailboxDocument,
 ) => {
-  if (next.history === undefined) {
-    return {};
-  }
-  const known = new Set(keptBodies(base?.history));
-  const changed = new Map(
-    next.history.changes.map(({ id, message }) => [id, message]),
-  );
+  const folderOf = (document: MailboxDocument | undefined, folder: string) =>
+    document?.graphHistory?.folders.find((entry) => entry.folder === folder)
+      ?.history;
   return {
-    history: keepingBodies(
-      next.history,
-      [
-        ...(saved.history?.bodies ?? []),
-        ...(next.history.reconcilingThrough === undefined
-          ? []
-          : (saved.history?.reconciling ?? [])),
-      ].filter(
-        (id) =>
-          !known.has(id) && (!changed.has(id) || changed.get(id) !== undefined),
-      ),
-    ),
+    ...(next.history === undefined
+      ? {}
+      : { history: keptIn(base?.history, saved.history, next.history) }),
+    ...(next.graphHistory === undefined
+      ? {}
+      : {
+          graphHistory: {
+            ...next.graphHistory,
+            folders: next.graphHistory.folders.map((entry) => ({
+              ...entry,
+              history: keptIn(
+                folderOf(base, entry.folder),
+                folderOf(saved, entry.folder),
+                entry.history,
+              ),
+            })),
+          },
+        }),
   };
 };
 
@@ -2107,7 +2164,7 @@ export function createInboxStore(
                 ...(document === undefined ? [] : cachedMessages(document)).map(
                   ({ id }) => id,
                 ),
-                ...keptBodies(document?.history),
+                ...historyBodies(document),
               ],
               // Other views' bodies stay, but only the Inbox's recent working set is protected.
               recentWorkingSet(document?.messages ?? [], reference),
@@ -2669,33 +2726,49 @@ export function createInboxStore(
   const keepsBody = (id: string) =>
     shown?.document !== undefined &&
     (cachedMessages(shown.document).some((message) => message.id === id) ||
-      keptBodies(shown.document.history).includes(id));
-  // Older mail scrolling revealed from downloaded history; the history keeps its body once stored.
-  const revealedHistory = (id: string) =>
-    shown?.document?.history !== undefined && listed(id) && !keepsBody(id);
+      historyBodies(shown.document).includes(id));
+  // The list whose downloaded history scrolling revealed older mail from; the history keeps its
+  // body once stored. Junk Email and Deleted Items have no history, as Spam and Trash reveal none.
+  const revealedIn = (id: string) => {
+    const document = shown?.document;
+    return state.kind === 'ready' && document !== undefined && !keepsBody(id)
+      ? [
+          { label: 'INBOX', messages: state.messages },
+          ...(state.views ?? []),
+        ].find(
+          ({ label, messages }) =>
+            historyOf(document, label) !== undefined &&
+            messages.some((message) => message.id === id),
+        )?.label
+      : undefined;
+  };
 
   // Records a stored history body in the saved document, so retention keeps it until its message
-  // leaves All Mail. Bodies the budget evicted are forgotten meanwhile.
+  // leaves All Mail, or the Microsoft folder that revealed it. Bodies the budget evicted are
+  // forgotten meanwhile.
   const keepHistoryBody = Effect.fnUntraced(function* (
     cache: Cache,
     document: MailboxDocument,
-    { id, reading }: Readonly<{ id: string; reading: number }>,
+    {
+      id,
+      label,
+      reading,
+    }: Readonly<{ id: string; label: string; reading: number }>,
   ) {
-    if (document.history === undefined) {
-      return;
-    }
-    const history = keepingBodies(document.history, [id]);
+    const keeping = withHistoryOf(document, label, (history) =>
+      keepingBodies(history, [id]),
+    );
     const reply = yield* Effect.tryPromise({
-      try: () => native.listMessageBodies(cache, keptBodies(history)),
+      try: () =>
+        native.listMessageBodies(cache, keptBodies(historyOf(keeping, label))),
       catch: (cause) => rejected(cause, 'failed'),
     });
     const { stored } = yield* decodeStoredBodies(reply).pipe(
       Effect.mapError((error) => malformed(error, 'failed')),
     );
-    const next = {
-      ...document,
-      history: storedBodies(history, new Set(stored)),
-    };
+    const next = withHistoryOf(keeping, label, (history) =>
+      storedBodies(history, new Set(stored)),
+    );
     // Body admission and its retention record share one metadata revision. A concurrent
     // deletion or reconciliation must refuse this record instead of adopting the body again.
     const saved = yield* commit(cache, next);
@@ -2744,8 +2817,8 @@ export function createInboxStore(
               );
             }
             // A commit can move a still-readable message out of the saved views while this waits.
-            const keeping = fromReader && revealedHistory(document.id);
-            return keeping || keepsBody(document.id)
+            const revealing = fromReader ? revealedIn(document.id) : undefined;
+            return revealing !== undefined || keepsBody(document.id)
               ? protectedBodies.pipe(
                   Effect.flatMap((protectedIds) =>
                     Effect.tryPromise({
@@ -2774,12 +2847,13 @@ export function createInboxStore(
                         }).pipe(
                           Effect.andThen(shared.cache.changed),
                           Effect.andThen(
-                            keeping
-                              ? keepHistoryBody(current.scope, savedDocument, {
+                            revealing === undefined
+                              ? Effect.void
+                              : keepHistoryBody(current.scope, savedDocument, {
                                   id: document.id,
+                                  label: revealing,
                                   reading,
-                                })
-                              : Effect.void,
+                                }),
                           ),
                         )
                       : Effect.void,

@@ -475,7 +475,9 @@ saved cached views keep bodies while they stay in those views. A message reveale
 only from [downloaded history](gmail-inbox.md#historical-metadata-backfill) keeps
 the body opened from it until the message leaves All Mail or a new history pass
 completes without listing it
-([#1385](https://github.com/unwired-dev/product/issues/1385)); the mailbox document
+([#1385](https://github.com/unwired-dev/product/issues/1385)), or, for Microsoft mail, leaves
+the folder whose history revealed it
+([#3961](https://github.com/unwired-dev/product/issues/3961)); the mailbox document
 names those bodies, so pruning keeps them and they reopen offline. Bodies are bound to
 their Google account, mailbox and message, so a saved body moved to another
 message or mailbox fails to open. A damaged or mismatched body reads as absent and is removed only when writes
