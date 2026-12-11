@@ -72,6 +72,7 @@ import {
   historyRequest,
   nextHistoryFolder,
   historySegmentNames,
+  searchedHistory,
 } from './imap-history.ts';
 import {
   applyFolderRead,
@@ -359,6 +360,8 @@ export type ImapFolderView =
       readonly kind: 'ready';
       readonly messages: readonly ImapMessage[];
       readonly status: Sync;
+      // Listed only for a saved search under way, so ordinary lists leave them out.
+      readonly searchOnly?: readonly string[];
     };
 
 // The latest organizing outcome: shown at once, or refused by the server.
@@ -383,6 +386,8 @@ export type ImapInboxState =
       readonly address: string;
       // The Inbox folder's messages, newest first, with changes not yet applied by the server.
       readonly messages: readonly ImapMessage[];
+      // Inbox messages listed only for a saved search under way, so ordinary lists leave them out.
+      readonly searchOnly?: readonly string[];
       // Online search results the reader can open, kept in memory only until the Inbox closes.
       readonly found?: readonly ImapMessage[];
       readonly status: Sync;
@@ -1248,6 +1253,93 @@ export function createImapInbox(
     | undefined = undefined;
   // Online search results, by message ID, held for the reader until the Inbox closes.
   const found = new Map<string, ImapMessage>();
+  // Saved searches under way in each folder, which also list its downloaded history, and the
+  // segments of that history read for them, by name; a renamed segment is read again (#3977).
+  const historySearches = new Map<string, number>();
+  const searchedSegments = new Map<
+    string,
+    ReadonlyMap<string, readonly ImapMessage[]>
+  >();
+  // Each searched folder's shown history rows, and all of them by ID, kept while their sources do.
+  const shownHistory = new Map<
+    string,
+    Readonly<{
+      document: ImapDocument | undefined;
+      read: ReadonlyMap<string, readonly ImapMessage[]>;
+      rows: readonly ImapMessage[];
+    }>
+  >();
+  const historyRows = (name: string): readonly ImapMessage[] => {
+    const read = searchedSegments.get(name);
+    if (read === undefined) {
+      return [];
+    }
+    const memo = shownHistory.get(name);
+    if (
+      memo !== undefined &&
+      memo.document === document &&
+      memo.read === read
+    ) {
+      return memo.rows;
+    }
+    const rows = searchedHistory(document, name, read);
+    shownHistory.set(name, { document, read, rows });
+    return rows;
+  };
+  let searchedIndex:
+    | Readonly<{
+        sources: readonly (readonly ImapMessage[])[];
+        rows: ReadonlyMap<string, ImapMessage>;
+      }>
+    | undefined = undefined;
+  const searchedRow = (id: string) => {
+    const sources = [...searchedSegments.keys()].map(historyRows);
+    if (
+      searchedIndex === undefined ||
+      sources.length !== searchedIndex.sources.length ||
+      sources.some((rows, index) => rows !== searchedIndex?.sources[index])
+    ) {
+      searchedIndex = {
+        sources,
+        rows: new Map(sources.flat().map((message) => [message.id, message])),
+      };
+    }
+    return searchedIndex.rows.get(id);
+  };
+  // Another mailbox, or none, reads each searched folder's history again.
+  const forgetSearched = () => {
+    for (const name of searchedSegments.keys()) {
+      searchedSegments.set(name, new Map());
+    }
+  };
+  // A folder's messages with the history rows its saved search lists, newest first.
+  const withHistory = (name: string, messages: readonly ImapMessage[]) => {
+    const listed = new Set(messages.map(({ id }) => id));
+    const rows = historyRows(name).filter(({ id }) => !listed.has(id));
+    return rows.length === 0
+      ? { messages }
+      : {
+          messages: newestFirst([...messages, ...rows]),
+          searchOnly: rows.map(({ id }) => id),
+        };
+  };
+  const searchedViews = new WeakMap<
+    ImapFolderView,
+    Readonly<{ rows: readonly ImapMessage[]; view: ImapFolderView }>
+  >();
+  const withSearched = (name: string, view: ImapFolderView) => {
+    const rows = historyRows(name);
+    if (view.kind !== 'ready' || rows.length === 0) {
+      return view;
+    }
+    const memo = searchedViews.get(view);
+    if (memo?.rows === rows) {
+      return memo.view;
+    }
+    const next = { ...view, ...withHistory(name, view.messages) };
+    searchedViews.set(view, { rows, view: next });
+    return next;
+  };
   // Messages a confirmed change moved or removed. A server never reuses a UID within its
   // UIDVALIDITY, so a search answer that still lists one was read before the change.
   // ponytail: grows with the moves confirmed while the Inbox is open.
@@ -1619,10 +1711,14 @@ export function createImapInbox(
     reportBlocked();
     shownStatus = authenticationRejected ? 'authentication' : next;
     const { messages = [], synchronizedAt } = cacheOf(inboxFolder) ?? {};
+    const listed = withHistory(inboxFolder, messages);
     state = {
       kind: 'ready',
       address: opened.address,
-      messages: projected(messages, changes()),
+      messages: projected(listed.messages, changes()),
+      ...(listed.searchOnly === undefined
+        ? {}
+        : { searchOnly: listed.searchOnly }),
       ...(found.size === 0
         ? {}
         : { found: [...found.values()].map(projectMessage) }),
@@ -1684,6 +1780,7 @@ export function createImapInbox(
     if (opened !== undefined && !sameMailbox(opened, cache)) {
       found.clear();
       gone.clear();
+      forgetSearched();
     }
     opened = {
       address: cache.address,
@@ -1695,6 +1792,7 @@ export function createImapInbox(
     interrupted = false;
     document = stored;
     retireSuperseded();
+    refreshSearched();
     // Reopening refreshes no other folder, so one whose last read failed keeps saying so.
     const previous = new Map(folderViews);
     folderViews.clear();
@@ -1762,6 +1860,7 @@ export function createImapInbox(
     opened = { ...scope, revision: reply.revision };
     document = next;
     retireSuperseded();
+    refreshSearched();
   });
 
   // Keeps the relocations the opened cache saved, in their order, then this run's others, which it
@@ -2074,6 +2173,68 @@ export function createImapInbox(
           yield* decodeSegment(text).pipe(Effect.mapError(malformed)),
         );
   });
+  // Reads the searched folder's history segments it has not read yet, from this device only, and
+  // drops those its history no longer names. A missing segment lists nothing; a failed read keeps
+  // the rows read before, so the listed results stay searchable.
+  const searchReads = Semaphore.makeUnsafe(1);
+  const readSearched = (name: string) =>
+    searchReads.withPermit(
+      Effect.gen(function* () {
+        const scope = opened;
+        const known = searchedSegments.get(name);
+        const names = (
+          document?.history?.find(({ folder }) => folder === name)?.segments ??
+          []
+        ).map((segment) => segment.name);
+        if (scope === undefined || known === undefined) {
+          return;
+        }
+        const read = new Map<string, readonly ImapMessage[]>();
+        for (const segment of names.filter((each) => !known.has(each))) {
+          read.set(
+            segment,
+            Option.getOrElse(
+              yield* storedSegment(scope, segment),
+              (): readonly ImapMessage[] => [],
+            ),
+          );
+        }
+        const current = searchedSegments.get(name);
+        if (current === undefined || !owns(scope)) {
+          return;
+        }
+        const kept = new Map(
+          names.flatMap((segment) => {
+            const rows = current.get(segment) ?? read.get(segment);
+            return rows === undefined ? [] : [[segment, rows] as const];
+          }),
+        );
+        if (
+          kept.size !== current.size ||
+          [...kept.keys()].some((segment) => !current.has(segment))
+        ) {
+          searchedSegments.set(name, kept);
+          render();
+        }
+      }).pipe(
+        Effect.catchTag('ImapFailure', ({ kind, diagnostic }) =>
+          expected(kind) || closesAccess(kind)
+            ? Effect.void
+            : Effect.logError('IMAP history search failed:', diagnostic),
+        ),
+      ),
+    );
+  // Reads the segments a commit added to or renamed in a searched folder's history.
+  const refreshSearched = () => {
+    for (const [name, read] of searchedSegments) {
+      const unread = document?.history
+        ?.find(({ folder }) => folder === name)
+        ?.segments.some((segment) => !read.has(segment.name));
+      if (unread === true) {
+        void runLogged(readSearched(name));
+      }
+    }
+  };
   // A checkpoint's segment must be readable before an expunge check can replace it.
   const readSegment = (scope: Scope, name: string) =>
     storedSegment(scope, name).pipe(
@@ -2242,6 +2403,7 @@ export function createImapInbox(
       folderViews.clear();
       found.clear();
       gone.clear();
+      forgetSearched();
       selectionReference = undefined;
       discardAttachments();
       remoteContent.releaseAll();
@@ -2504,6 +2666,20 @@ export function createImapInbox(
         messages: settledMessages(view.messages, change, answer),
       });
     }
+    const read = searchedSegments.get(change.message.folder);
+    if (read !== undefined) {
+      searchedSegments.set(
+        change.message.folder,
+        new Map(
+          [...read].map(([name, rows]) => [
+            name,
+            rows.some(({ id }) => id === change.message.id)
+              ? settledMessages(rows, change, answer)
+              : rows,
+          ]),
+        ),
+      );
+    }
     const searched = found.get(change.message.id);
     if (searched !== undefined) {
       const [retained] = settledMessages([searched], change, answer);
@@ -2527,19 +2703,30 @@ export function createImapInbox(
     }
   };
 
-  // Commits the answer. The downloaded row of a message that left its folder keeps no recipients.
+  // Commits the answer. The downloaded row of a message that left its folder keeps no recipients;
+  // that of one its folder's cache does not list keeps a changed flag, as saved search shows it.
   const commitSettled = Effect.fnUntraced(function* (
     change: ImapPending,
     answer: Answer,
   ) {
     const scope = opened;
+    const { action, message } = change;
+    const uncached =
+      cacheOf(message.folder)?.messages.some(({ id }) => id === message.id) !==
+      true;
+    let revise: ((row: ImapMessage) => ImapMessage) | undefined = undefined;
+    if (leftFolder(answer)) {
+      revise = withoutRecipients;
+    } else if (answer.outcome === 'stored' && !moves(action) && uncached) {
+      revise = (row) => withFlag(row, action);
+    }
     const row =
-      scope === undefined || !leftFolder(answer)
+      scope === undefined || revise === undefined
         ? undefined
         : yield* revisedSegments(
             scope,
-            change.message,
-            new Map([[change.message.uid, withoutRecipients]]),
+            message,
+            new Map([[message.uid, revise]]),
           );
     if (document === undefined) {
       return yield* new ImapFailure({
@@ -3023,7 +3210,9 @@ export function createImapInbox(
         ...[...folderViews.values()].flatMap((view) =>
           view.kind === 'ready' ? view.messages : [],
         ),
-      ].find((message) => message.id === id) ?? found.get(id);
+      ].find((message) => message.id === id) ??
+      searchedRow(id) ??
+      found.get(id);
     return shown === undefined ? undefined : projectMessage(shown);
   };
   // Holds saved messages the store does not hold yet for the reader, as search results are, and
@@ -4307,7 +4496,7 @@ export function createImapInbox(
       const recorded = folderViews.get(name);
       const messages = cacheOf(name)?.messages;
       if (recorded !== undefined || messages === undefined) {
-        return projectView(recorded ?? loadingFolder);
+        return projectView(withSearched(name, recorded ?? loadingFolder));
       }
       const cached = cachedViews.get(messages) ?? {
         kind: 'ready',
@@ -4315,7 +4504,7 @@ export function createImapInbox(
         status: 'current',
       };
       cachedViews.set(messages, cached);
-      return projectView(cached);
+      return projectView(withSearched(name, cached));
     },
     organize: (
       message: ImapMessage,
@@ -4337,6 +4526,37 @@ export function createImapInbox(
     discardPending,
     // The shared online-search contract's name; IMAP has no further pages.
     searchGmail: (query: string) => search(query),
+    // Starts a saved search of a folder: while it lasts, `showOlder(folder, Infinity)` reads the
+    // folder's downloaded history, which its listing then shows as `searchOnly`. The returned
+    // function ends it. Searches keep counting across the Inbox's reloads.
+    searchHistory: (folder: string) => {
+      historySearches.set(folder, (historySearches.get(folder) ?? 0) + 1);
+      if (!searchedSegments.has(folder)) {
+        searchedSegments.set(folder, new Map());
+      }
+      let ended = false;
+      return () => {
+        if (ended) {
+          return;
+        }
+        ended = true;
+        const count = (historySearches.get(folder) ?? 1) - 1;
+        if (count > 0) {
+          historySearches.set(folder, count);
+          return;
+        }
+        historySearches.delete(folder);
+        searchedSegments.delete(folder);
+        shownHistory.delete(folder);
+        render();
+      };
+    },
+    // Settles once a searched folder shows its whole downloaded history. Scrolling past an IMAP
+    // folder's cached messages reveals none yet, so other requests settle at once.
+    showOlder: (folder: string, count?: number) =>
+      count === Infinity && searchedSegments.has(folder)
+        ? runLogged(readSearched(folder))
+        : Promise.resolve(),
     send: submit,
     fileSent,
     findSent,
@@ -4577,6 +4797,7 @@ export function createImapInbox(
       limited.clear();
       found.clear();
       gone.clear();
+      forgetSearched();
       selectionReference = undefined;
       queued = [];
       withdrawals = new Set();

@@ -1,0 +1,174 @@
+import type {
+  ImapFolderView,
+  ImapInboxState,
+} from '@private-email/mail-core/imap-inbox';
+
+import { createImapInbox } from '@private-email/mail-core/imap-inbox';
+import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
+
+import { withNativeHistory } from './native-history-store.ts';
+
+// Saved search of an IMAP folder's downloaded history (#3977), through the real store and the
+// native encrypted history store.
+const createImap = () => {
+  const imap = withNativeHistory(createSyntheticImap());
+  imap.addFolder('Archive', ['archive']);
+  return imap;
+};
+type Imap = ReturnType<typeof createImap>;
+type Inbox = ReturnType<typeof createImapInbox>;
+
+const ready = (state: ImapInboxState) => {
+  if (state.kind !== 'ready') {
+    throw new Error(`Expected a ready IMAP Inbox, received ${state.kind}`);
+  }
+  return state;
+};
+const readyView = (view: ImapFolderView) => {
+  if (view.kind !== 'ready') {
+    throw new Error(`Expected a ready IMAP folder, received ${view.kind}`);
+  }
+  return view;
+};
+
+// Delivers `count` messages to the folder, oldest first, and returns their UIDs.
+const fill = (imap: Imap, folder: string, count: number) =>
+  Array.from({ length: count }, (_, index) =>
+    imap.deliver(folder, { subject: `${folder} ${index}` }),
+  );
+
+const opened = async (imap: Imap) => {
+  const inbox = createImapInbox(imap.native);
+  await inbox.load();
+  await vi.waitFor(
+    () => {
+      expect(ready(inbox.getSnapshot()).history?.complete).toBe(true);
+    },
+    { timeout: 30_000 },
+  );
+  return inbox;
+};
+
+// Starts a saved search of the folder and waits for its whole downloaded history.
+const searched = async (inbox: Inbox, folder: string) => {
+  const end = inbox.searchHistory(folder);
+  await inbox.showOlder(folder, Infinity);
+  return end;
+};
+
+const subjects = (messages: ReadonlyArray<{ subject: string }>) =>
+  messages.map(({ subject }) => subject);
+// The subjects `folder <from>` down to `folder <to>`, newest first.
+const range = (folder: string, from: number, to: number) =>
+  Array.from(
+    { length: from - to + 1 },
+    (_, index) => `${folder} ${from - index}`,
+  );
+const inboxRow = (inbox: Inbox, subject: string) => {
+  const row = ready(inbox.getSnapshot()).messages.find(
+    (message) => message.subject === subject,
+  );
+  if (row === undefined) {
+    throw new Error(`Expected ${subject} in the Inbox`);
+  }
+  return row;
+};
+
+describe('saved search of IMAP downloaded history', () => {
+  it('lists the Inbox’s whole downloaded history from this device only while a search lasts', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 300);
+    fill(imap, 'Archive', 50);
+    const inbox = await opened(imap);
+    expect(ready(inbox.getSnapshot()).messages).toHaveLength(200);
+    const reads = imap.server.reads.length;
+
+    const end = await searched(inbox, 'INBOX');
+
+    const state = ready(inbox.getSnapshot());
+    // Newest first, each folder's own history only, and nothing asked of the server.
+    expect(subjects(state.messages)).toStrictEqual(range('INBOX', 299, 0));
+    expect(state.searchOnly).toHaveLength(100);
+    expect(
+      subjects(
+        state.messages.filter(({ id }) => state.searchOnly?.includes(id)),
+      ),
+    ).toStrictEqual(range('INBOX', 99, 0));
+    expect(imap.server.reads).toHaveLength(reads);
+
+    end();
+    expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
+      range('INBOX', 299, 100),
+    );
+    expect(ready(inbox.getSnapshot()).searchOnly).toBeUndefined();
+  });
+
+  it('lists a searched folder’s history without the rows a read found gone', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 10);
+    const archived = fill(imap, 'Archive', 250);
+    const inbox = await opened(imap);
+    await inbox.openFolder('Archive');
+    // A read of the cached folder finds its newest message gone and marks its downloaded row.
+    imap.expunge('Archive', Number(archived.at(-1)));
+    await inbox.openFolder('Archive');
+
+    await searched(inbox, 'Archive');
+
+    const view = readyView(inbox.folder('Archive'));
+    expect(subjects(view.messages)).toStrictEqual(range('Archive', 248, 0));
+    expect(view.searchOnly).toHaveLength(50);
+    expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
+      range('INBOX', 9, 0),
+    );
+  });
+
+  it('keeps Mark as Read and Archive on a history row when the search runs again', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 250);
+    const inbox = await opened(imap);
+    let end = await searched(inbox, 'INBOX');
+    const read = inboxRow(inbox, 'INBOX 10');
+    const archived = inboxRow(inbox, 'INBOX 20');
+    expect(read.unread).toBe(true);
+
+    await inbox.organize(read, { kind: 'read' });
+    await inbox.organize(archived, { kind: 'archive', destination: 'Archive' });
+    await vi.waitFor(() => {
+      expect(ready(inbox.getSnapshot()).pending).toBe(0);
+    });
+    expect(inboxRow(inbox, 'INBOX 10').unread).toBe(false);
+    expect(subjects(ready(inbox.getSnapshot()).messages)).not.toContain(
+      'INBOX 20',
+    );
+
+    end();
+    end = await searched(inbox, 'INBOX');
+    expect(inboxRow(inbox, 'INBOX 10').unread).toBe(false);
+    expect(subjects(ready(inbox.getSnapshot()).messages)).not.toContain(
+      'INBOX 20',
+    );
+    expect(ready(inbox.getSnapshot()).messages).toHaveLength(249);
+    end();
+  });
+
+  it('leaves the cached rows searchable when the history cannot be read', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 250);
+    const inbox = await opened(imap);
+    vi.spyOn(imap.native, 'openMailboxSegment').mockRejectedValue(
+      Object.assign(new Error('Synthetic offline'), { code: 'offline' }),
+    );
+
+    await searched(inbox, 'INBOX');
+
+    expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
+      range('INBOX', 249, 50),
+    );
+    expect(ready(inbox.getSnapshot()).searchOnly).toBeUndefined();
+  });
+});
