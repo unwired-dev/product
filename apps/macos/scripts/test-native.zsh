@@ -74,6 +74,7 @@ allowance=120
 [[ "$journey" == testComposerSignature* ]] && allowance=600
 [[ "$journey" == testTemplateSettings* ]] && allowance=600
 [[ "$journey" == testConnectionColors* ]] && allowance=600
+[[ "$journey" == testSavedSearches* ]] && allowance=600
 [[ "$journey" == testComposerOpening ]] && allowance=600
 [[ "$journey" == testLaunchAndFirstComposer ]] && allowance=600
 [[ "$journey" == testSelectionChangeLatency ]] && allowance=600

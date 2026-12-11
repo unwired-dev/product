@@ -165,8 +165,7 @@ export function createSavedSearches(
           ),
         ),
       ),
-    // Adds a Saved Search to `profile`, or replaces its Saved Search with the same id, which is how
-    // it is renamed. Resolves whether storage holds it; a blank name or query is never stored.
+    // Adds a Saved Search to `profile`, or replaces its Saved Search with the same id. Resolves whether storage holds it; a blank name or query is never stored.
     save: (profile: string, search: Omit<SavedSearch, 'profile'>) =>
       Option.match(decodeSavedSearch({ ...search, profile }, strict), {
         onNone: () => Promise.resolve(false),
@@ -180,6 +179,21 @@ export function createSavedSearches(
               : [...searches, saved];
           }),
       }),
+    // Renames `profile`'s Saved Search `id`. Resolves whether storage holds the new name; a blank
+    // name, or a Saved Search removed meanwhile, is never stored.
+    rename: (profile: string, id: string, name: string) =>
+      name.trim() === ''
+        ? Promise.resolve(false)
+        : changing((searches) => {
+            const renamed = searches.find(
+              (search) => search.id === id && search.profile === profile,
+            );
+            return renamed === undefined
+              ? undefined
+              : searches.map((each) =>
+                  each === renamed ? { ...renamed, name } : each,
+                );
+          }),
     // Removes `profile`'s Saved Search `id`. Resolves whether storage no longer holds it.
     remove: (profile: string, id: string) =>
       changing((searches) => {
