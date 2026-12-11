@@ -1,5 +1,4 @@
 import { ok } from 'node:assert/strict';
-import { setTimeout as wait } from 'node:timers/promises';
 
 import type { NativeGmailMailbox } from '@private-email/mail-core/inbox-store';
 import type { NativePins, Pins } from '@private-email/mail-core/pins';
@@ -1865,6 +1864,7 @@ describe('connected Gmail Inbox', () => {
       // A row not measured yet is tried again while its extension lasts; a tap or Escape stops that.
       const fail = () =>
         act(() => {
+          scrolled.length = 0;
           screen.container
             .queryAll(
               ({ props }) => props.onScrollToIndexFailed !== undefined,
@@ -1876,12 +1876,12 @@ describe('connected Gmail Inbox', () => {
             });
         });
       const retried = async () => {
-        scrolled.length = 0;
-        await act(() => wait(150));
+        await act(() => jest.advanceTimersByTimeAsync(150));
         return scrolled;
       };
       await startSelecting();
       await key('extendUp');
+      jest.useFakeTimers();
       await fail();
       await expect(retried()).resolves.toStrictEqual(['Lunch on Friday']);
       await fail();
@@ -1894,6 +1894,7 @@ describe('connected Gmail Inbox', () => {
       await key('done');
       await expect(retried()).resolves.toStrictEqual([]);
     } finally {
+      jest.useRealTimers();
       scroll.mockRestore();
     }
   });
