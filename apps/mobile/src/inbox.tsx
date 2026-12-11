@@ -1056,6 +1056,47 @@ function useRestoredSelection(
   }, [onRestoredSelection, settled, has]);
 }
 
+// Search's results open with Top Results, or with an opened Saved Search's name and count once
+// the downloaded results are read.
+function ResultsHeading({
+  results,
+  online = 0,
+  savedSearch,
+  scope,
+}: {
+  readonly results: number | undefined;
+  readonly online: number | undefined;
+  readonly savedSearch: SavedSearch | undefined;
+  readonly scope: string;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  const count = (results ?? 0) + online;
+  if (savedSearch !== undefined) {
+    return results === undefined ? null : (
+      <Text
+        accessibilityLiveRegion="polite"
+        accessibilityRole="header"
+        style={[
+          styles.resultsHeader,
+          styles.savedSearchHeader,
+          { color: colors.textSecondary },
+        ]}>
+        {`${savedSearch.name} · ${t('savedSearches.subtitle', { count })}`}
+      </Text>
+    );
+  }
+  return count > 0 ? (
+    <Text
+      accessibilityLabel={t('search.topResultsLabel', { count, scope })}
+      accessibilityLiveRegion="polite"
+      accessibilityRole="header"
+      style={[styles.resultsHeader, { color: colors.textSecondary }]}>
+      {t('search.topResults')}
+    </Text>
+  ) : null;
+}
+
 export function Inbox({
   visible,
   selected,
@@ -1872,38 +1913,20 @@ export function Inbox({
               }
               const [first] = section.data;
               if (searching && section.key === 'saved') {
-                const count =
-                  (results?.length ?? 0) + (online.found?.results.length ?? 0);
-                if (savedSearch !== undefined && openedSearch !== undefined) {
-                  return results === undefined ? null : (
-                    <Text
-                      accessibilityLiveRegion="polite"
-                      accessibilityRole="header"
-                      style={[
-                        styles.resultsHeader,
-                        { color: colors.textSecondary },
-                      ]}>
-                      {`${savedSearch.name} · ${t('savedSearches.subtitle', { count })}`}
-                    </Text>
-                  );
-                }
-                return count > 0 ? (
-                  <Text
-                    accessibilityLabel={t('search.topResultsLabel', {
-                      count,
-                      scope: searchState.searchesAll
+                return (
+                  <ResultsHeading
+                    results={results?.length}
+                    online={online.found?.results.length}
+                    savedSearch={
+                      openedSearch === undefined ? undefined : savedSearch
+                    }
+                    scope={
+                      searchState.searchesAll
                         ? t('inbox.allInboxes')
-                        : scopeName,
-                    })}
-                    accessibilityLiveRegion="polite"
-                    accessibilityRole="header"
-                    style={[
-                      styles.resultsHeader,
-                      { color: colors.textSecondary },
-                    ]}>
-                    {t('search.topResults')}
-                  </Text>
-                ) : null;
+                        : scopeName
+                    }
+                  />
+                );
               }
               return section.key === 'saved' ||
                 section === topSection ||

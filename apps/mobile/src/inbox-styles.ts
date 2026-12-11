@@ -80,6 +80,10 @@ export const styles = StyleSheet.create({
     paddingBottom: ipad ? 10 * scale : spacing.xs,
     paddingHorizontal: ipad ? 8 * scale : spacing.xs,
   },
+  // The iPhone frames set a Saved Search's heading in line with the senders, 26pt above the first.
+  savedSearchHeader: ipad
+    ? {}
+    : { paddingLeft: 18, paddingBottom: spacing.xs + 3 },
   // Rows scroll under the floating bar. The iPhone frames open the list with 20pt above its first
   // divider.
   list: {

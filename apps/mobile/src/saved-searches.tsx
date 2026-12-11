@@ -25,7 +25,7 @@ let seeds = syntheticSavedSearches;
 // The window's Profile's Saved Searches, read again after each change and after Private Sync, on
 // opening and on returning to the app, brings other devices' changes. A read that fails keeps what
 // was read last for the Profile.
-export function useSavedSearches() {
+function useSavedSearches() {
   const store = use(SavedSearchesContext);
   const profile = useProfile();
   const [read, setRead] = useState<{

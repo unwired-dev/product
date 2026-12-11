@@ -592,6 +592,7 @@ const folderLabel = (
 // A Mailbox Connection's folder rows: an IMAP connection's folders, or a Gmail mailbox's Inbox,
 // labels, All Mail, Spam and Trash. A folder or view whose last read failed keeps its warning
 // after another mailbox is chosen. The connection's own problem rides on its header.
+// fallow-ignore-start code-duplication -- The Mac sidebar keeps its own copy: the apps share no UI package.
 function FolderRows({
   mailbox,
   folders,
@@ -676,6 +677,7 @@ function FolderRows({
     </View>
   );
 }
+// fallow-ignore-end code-duplication
 
 // The window's Profile's Favorites as its Inbox preferences keep them, which its other Trusted
 // Devices share.
@@ -1370,6 +1372,7 @@ function EditButton({
 
 // Favorites: All Inboxes and the Unified Mailboxes the Profile shows, in its order, with the
 // Outbox after Sent while it holds a message; in Edit mode, every row with its checkmark and handle.
+// fallow-ignore-start code-duplication -- The Mac sidebar keeps its own copy: the apps share no UI package.
 function Favorites({
   view,
   onView,
@@ -1514,6 +1517,7 @@ function Favorites({
     </View>
   );
 }
+// fallow-ignore-end code-duplication
 
 // The Profile's Saved Searches under their header, absent while it has none, each with Rename… and
 // Delete Search in its context menu, as the frames draw it: no symbols, Delete Search set apart.
@@ -1534,6 +1538,7 @@ function SavedSearchRows({
   const mailboxes = useMailboxes();
   const actions = useSavedSearchActions();
   // A Saved Search of an IMAP folder opens the folder, as choosing the folder does.
+  // fallow-ignore-start code-duplication -- The Mac sidebar keeps its own copy: the apps share no UI package.
   const open = (search: SavedSearch) => {
     const mailbox = mailboxes.find(({ id }) => id === search.view.mailbox);
     if (search.view.folder !== undefined && mailbox !== undefined) {
@@ -1544,6 +1549,7 @@ function SavedSearchRows({
     }
     onOpen?.(search);
   };
+  // fallow-ignore-end code-duplication
   if (editing || searches === undefined || searches.length === 0) {
     return null;
   }
