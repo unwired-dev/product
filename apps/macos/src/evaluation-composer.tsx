@@ -14,7 +14,7 @@ import type {
   SlashCommand,
 } from '@private-email/mail-core/drafts';
 import type { MailTemplate } from '@private-email/mail-core/mail-templates';
-import type { SendRefusal } from '@private-email/mail-core/outbox';
+import type { SendCheck, SendRefusal } from '@private-email/mail-core/outbox';
 import type {
   Link,
   Selection,
@@ -126,7 +126,12 @@ import {
   useRecoveryJournal,
   useSlashMenu,
 } from './composer.tsx';
-import { askInSheet, MenuPresence, ToolbarButton } from './design.tsx';
+import {
+  askInSheet,
+  MenuPresence,
+  ToolbarButton,
+  useOutcomeAnnouncement,
+} from './design.tsx';
 import { DroppedAssistance } from './draft-assistance.tsx';
 import {
   copiesShown,
@@ -378,6 +383,14 @@ function EvaluationEditor({
   // Why the last Send left this Draft here.
   const [refused, setRefused] = useState<SendRefusal>();
   const [sending, setSending] = useState(false);
+  // The files Send is checking, as the current composer shows them.
+  const [check, setCheck] = useState<SendCheck>();
+  useOutcomeAnnouncement(
+    check !== undefined && check.size > 0
+      ? t('drafts.assets.checking')
+      : undefined,
+    false,
+  );
   // Save, Don't Save and Send each finish before another starts.
   const busy = useRef(false);
   // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this freeze.
@@ -1125,6 +1138,7 @@ function EvaluationEditor({
       store.release(rebind);
     }
     setSending(false);
+    setCheck(undefined);
     answerLeave(closed);
     if (!closed) {
       run({ type: 'editable', editable: true });
@@ -1244,7 +1258,7 @@ function EvaluationEditor({
           id: cleanup.target(),
           ...(authored.current.conflict ? { conflict: true as const } : {}),
         }),
-        undefined,
+        setCheck,
         delay,
       );
       cleanup.forget();
@@ -1740,6 +1754,7 @@ function EvaluationEditor({
         />
         <QuotedText quoted={draft.quoted} />
         <DraftAssets
+          check={check}
           draft={owned}
           editable={shown !== undefined}
           onCancel={(id) => {

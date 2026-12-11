@@ -122,6 +122,10 @@ their controls stop accepting input and leave VoiceOver immediately.
   Send names that file. When files were **Not added**, Send first asks **Send without N
   attachments?** in a sheet. **Send Without Them** removes each in the page, as one edit per file, then sends
   ([#3806](https://github.com/unwired-dev/product/issues/3806)).
+  While Send checks the Draft's files, each file not yet checked shows **Checking…**,
+  VoiceOver hears **Checking attachments** once, and a file that fails the check
+  shows why, as in the [current Mac composer](outbox.md)
+  ([#3913](https://github.com/unwired-dev/product/issues/3913)).
   Command-Return from the page body runs File's hidden **Send**, as from the current
   composer's fields; the page hands the key back to the app's menu rather than
   cancelling it, as ProseMirror does with every Return
