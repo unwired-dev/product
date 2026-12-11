@@ -915,6 +915,24 @@ Reminder** removes it. The menus, the banner and the page after the removal are
 kept as attachments. It sets Light; `testDraftEditorSendReminderDark` runs it in
 Dark.
 
+## Mac Draft editor opening focus journey
+
+The `testDraftEditorOpeningFocus` journey uses the same build
+([#3878](https://github.com/unwired-dev/product/issues/3878)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testDraftEditorOpeningFocus
+```
+
+After signing in, New Message opens with **To** focused, as Forward does later. J
+opens the first message and R replies to it: once the page is ready its body has
+keyboard focus, so the reply is typed with no click and Command-Return sends it. A
+second reply is typed the same way and saved, and the reopened saved reply takes
+focus in its body again and is typed into. The New Message with **To** focused, the
+typed reply and the reopened saved reply are kept as attachments.
+
 ## Mac Slash Command Menu journey
 
 The `testSlashCommandMenu` journey and its `Dark` variant use the same

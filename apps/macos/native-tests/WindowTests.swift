@@ -1031,6 +1031,89 @@ final class WindowTests: XCTestCase {
     attach(window.screenshot(), "Page reminder removed")
   }
 
+  // #3878: as the current composer does since #3734, a Draft the Draft editor page opens takes
+  // keyboard focus, To until it has a recipient and otherwise the page body once the page is ready,
+  // so J, R, typing and Command-Return answer a message without the pointer.
+  func testDraftEditorOpeningFocus() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    XCTAssertTrue(window.waitForExistence(timeout: 30))
+    draftEditorSignIn(window)
+    func attach(_ name: String) {
+      let attachment = XCTAttachment(screenshot: window.screenshot())
+      attachment.name = name
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    let to = window.textFields["To"]
+    let body = window.webViews.textViews["Message body"]
+    // The format bar appears once the page reports that it is ready for commands.
+    let ready = window.popUpButtons["Text style"]
+    let opened = {
+      XCTAssertTrue(body.waitForExistence(timeout: 30))
+      XCTAssertTrue(ready.waitForExistence(timeout: 30))
+    }
+    // Typed with no click, so the keys reach the body only if it took keyboard focus.
+    let typesIntoBody = { (typed: String) in
+      app.typeText(typed)
+      self.waitUntil { (body.value as? String)?.contains(typed) == true }
+    }
+    let dontSave = window.sheets.firstMatch.buttons["Don’t Save"]
+    func closeUnsaved() {
+      window.buttons["Close"].click()
+      if dontSave.waitForExistence(timeout: 5) { dontSave.click() }
+      XCTAssertTrue(body.waitForNonExistence(timeout: 10))
+    }
+    // New Message has no recipient, so To takes focus.
+    window.buttons["New Message"].click()
+    opened()
+    waitForFocus(to)
+    attach("Draft editor page New Message with To focused")
+    closeUnsaved()
+    // A reply has its recipient, so its page body takes focus.
+    app.typeKey("j", modifierFlags: [])
+    let reply = window.buttons["Reply"]
+    XCTAssertTrue(reply.waitForExistence(timeout: 30))
+    waitUntil { reply.isEnabled }
+    app.typeKey("r", modifierFlags: [])
+    opened()
+    typesIntoBody("Keyboard reply")
+    attach("Draft editor page Reply typed without the pointer")
+    app.typeKey(.return, modifierFlags: .command)
+    XCTAssertTrue(body.waitForNonExistence(timeout: 15))
+    // Forward has no recipient, so To takes focus.
+    waitUntil { reply.isEnabled }
+    app.typeKey("f", modifierFlags: [])
+    opened()
+    waitForFocus(to)
+    closeUnsaved()
+    // A saved reply with its recipient takes focus in its page body when it reopens.
+    waitUntil { reply.isEnabled }
+    app.typeKey("r", modifierFlags: [])
+    opened()
+    typesIntoBody("Saved reply")
+    window.buttons["Close"].click()
+    let save = window.sheets.firstMatch.buttons["Save"]
+    XCTAssertTrue(save.waitForExistence(timeout: 10))
+    save.click()
+    XCTAssertTrue(body.waitForNonExistence(timeout: 10))
+    let draft = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Draft. Re: "))
+      .firstMatch
+    XCTAssertTrue(draft.waitForExistence(timeout: 10))
+    draft.click()
+    opened()
+    typesIntoBody("again")
+    XCTAssertTrue((body.value as? String)?.contains("Saved reply") == true)
+    attach("Draft editor page saved reply reopened and typed without the pointer")
+  }
+
   // #3010: the Draft editor page opens the same Slash Command Menu under the /'s line; typing
   // filters it, Down and Return set the block as one page edit, one Undo restores the typed query,
   // and Escape closes the menu, keeping the text.
