@@ -132,6 +132,7 @@ export function useConnectionOrder(store: Registration) {
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState<() => Promise<void>>();
   // Makes `change` for each of `profiles`; a refusal keeps the order and offers the change again.
+  // fallow-ignore-start code-duplication -- The apps share no UI package; iPhone and iPad hold an order's save the same way.
   const save = async (
     profiles: readonly string[],
     change: (profile: string) => Promise<unknown>,
@@ -145,6 +146,7 @@ export function useConnectionOrder(store: Registration) {
       setFailed(() => () => save(refused, change));
     }
   };
+  // fallow-ignore-end code-duplication
   return {
     dropped,
     saving,
