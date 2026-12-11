@@ -467,13 +467,15 @@ export function createGraphReader(
       checkpoint,
       until,
       view,
+      top = cacheLimit,
     }: Readonly<{
       checkpoint: GraphCheckpoint;
       until?: string;
       view: string;
+      top?: number;
     }>,
   ) {
-    let url = graphMessages(view, cacheLimit, until);
+    let url = graphMessages(view, top, until);
     const messages = new Map<string, GmailMessage>();
     // A page may be shorter than $top. Bound even empty or repeated continuation pages.
     for (let pages = 0; pages < cacheLimit; pages += 1) {
@@ -482,7 +484,7 @@ export function createGraphReader(
         messages.set(message.id, folderMessage(message, view));
       }
       const next = page['@odata.nextLink'];
-      if (next === undefined || messages.size >= cacheLimit) {
+      if (next === undefined || messages.size >= top) {
         const all = Arr.sort([...messages.values()], newestFirst);
         const listed = all.slice(0, cacheLimit);
         // Graph listed these: one the folder's history last saw leave has returned, and one below the
@@ -599,11 +601,15 @@ export function createGraphReader(
       merged.filter(({ receivedAt }) => receivedAt >= edge).length < cacheLimit
     ) {
       const kept = new Set(merged.map(({ id }) => id));
-      // Filter at the provider so pending newer arrivals cannot crowd older refill rows out.
+      // Filter at the provider so pending newer arrivals cannot crowd older refill rows out, and
+      // list only the free rows past the kept ones it returns again.
       const listed = yield* listGraph(scope, read, {
         checkpoint: current,
         until: edge,
         view,
+        top:
+          cacheLimit -
+          merged.filter(({ receivedAt }) => receivedAt > edge).length,
       });
       const refilled = Arr.sort(
         [

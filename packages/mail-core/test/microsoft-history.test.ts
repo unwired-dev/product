@@ -1589,42 +1589,23 @@ describe('microsoft downloaded history in lists and search', () => {
     expect(searched).toStrictEqual(ids.filter((id) => id !== left));
   });
 
-  it('searches older mail a refill found that the cache it fills has no room for', async () => {
+  it('refills a cache with the rows it has room for, recording no unchanged mail in its history', async () => {
     expect.hasAssertions();
     const graph = createGraph();
     const ids = delivered(graph, 260, 'inbox').toReversed();
-    // Moved out before the history is downloaded, so the Inbox history never holds it.
-    const restored = defined(ids.at(203));
-    graph.move(restored, 'archive');
-    const reads = deltaReads(graph, 'inbox', () => undefined);
-    // Restored in Outlook as the refill starts; the delta reads after it are refused.
-    const refill = answering(
-      reads.native,
-      (url) => decodeURIComponent(url).includes('receivedDateTime le'),
-      (url, owner) => {
-        graph.move(restored, 'inbox');
-        reads.refuse();
-        return graph.native.graphRequest(url, owner);
-      },
-    );
-    const inbox = createInbox(refill.native);
+    const inbox = createInbox(graph.native);
     await inbox.load();
     await backfilled(inbox);
     // A cached message leaves, so the cache refills one row from below its oldest.
     const left = defined(ids.at(0));
     graph.move(left, 'archive');
-    refill.arm();
     await inbox.load();
     await vi.waitFor(() => {
       expect(shown(inbox, 'INBOX')).toContain(ids.at(200));
     });
 
-    const end = inbox.searchHistory('INBOX');
-    await inbox.showOlder('INBOX', Infinity);
-    const searched = shown(inbox, 'INBOX');
-    end();
-
-    expect(searched).toStrictEqual(ids.filter((id) => id !== left));
+    const saved = await folderHistory(graph);
+    expect(saved.changes.map(({ id }) => id)).toStrictEqual([left]);
   });
 
   it("searches mail a folder's first listing found returned after its history saw it leave", async () => {
