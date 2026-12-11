@@ -933,7 +933,8 @@ Draft** asks there to save that Draft first; **Cancel** leaves both Drafts in pl
 and typing goes back to the New Message window's body. **Save Other Draft and
 Return** then closes the New Message window, and its Draft, page body included,
 opens in the Inbox window, and the other Draft reopens with its body. The
-question sheets and the returned Draft are kept as attachments.
+question sheets and the returned Draft are kept as attachments. It sets Light;
+`testDraftEditorNewMessageReturnDark` runs it in Dark.
 
 ## Mac Slash Command Menu journey
 

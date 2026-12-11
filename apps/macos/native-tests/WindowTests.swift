@@ -1035,12 +1035,23 @@ final class WindowTests: XCTestCase {
   // Command-W asks Save this Draft?; Save Draft returns the Draft, page body included, to the
   // Inbox window's overlay, after saving the Draft open there.
   func testDraftEditorNewMessageReturn() throws {
+    try draftEditorNewMessageReturn(appearance: "Light")
+  }
+
+  func testDraftEditorNewMessageReturnDark() throws {
+    try draftEditorNewMessageReturn(appearance: "Dark")
+  }
+
+  private func draftEditorNewMessageReturn(appearance: String) throws {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
     let app = XCUIApplication(
       url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
-    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
     app.launch()
     addTeardownBlock { if app.state != .notRunning { app.terminate() } }
     let window = app.windows["Inbox 1"]
@@ -1048,7 +1059,7 @@ final class WindowTests: XCTestCase {
     draftEditorSignIn(window)
     func attach(_ element: XCUIElement, _ name: String) {
       let attachment = XCTAttachment(screenshot: element.screenshot())
-      attachment.name = "#3899 \(name)"
+      attachment.name = "#3899 \(appearance) \(name)"
       attachment.lifetime = .keepAlways
       add(attachment)
     }
