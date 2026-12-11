@@ -1857,7 +1857,11 @@ final class InboxTests: XCTestCase {
       chooseInSidebar(all, app)
       return
     }
-    app.buttons["Back to Mailboxes"].tap()
+    // A relaunch can still be restoring its screen.
+    let mailboxes = app.buttons["Back to Mailboxes"]
+    waitUntil({ mailboxes.exists && mailboxes.isHittable }, timeout: 30)
+    mailboxes.tap()
+    XCTAssertTrue(all.waitForExistence(timeout: 10))
     all.tap()
   }
 
@@ -1882,8 +1886,7 @@ final class InboxTests: XCTestCase {
   // Mailboxes and the iPad sidebar's row above Settings open. This shows it from Mailboxes, the
   // Inbox or a reader over it.
   private func showDrafts(_ app: XCUIApplication) {
-    // A connection's own Drafts folder adds its mailbox to the label.
-    let row = app.buttons.matching(NSPredicate(format: "label == %@", "Drafts")).firstMatch
+    let row = app.buttons["drafts"]
     if UIDevice.current.userInterfaceIdiom == .pad {
       chooseInSidebar(row, app)
       return

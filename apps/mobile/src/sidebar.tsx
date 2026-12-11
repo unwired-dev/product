@@ -439,6 +439,7 @@ function Item({
   countValue,
   status,
   selected = false,
+  testID,
   onPress,
 }: {
   readonly icon: string;
@@ -450,6 +451,8 @@ function Item({
   // A problem beside the mailbox, in place of its count.
   readonly status?: string | undefined;
   readonly selected?: boolean;
+  // Tells the item from one with the same label, such as a Saved Search named Drafts.
+  readonly testID?: string;
   readonly onPress: () => void;
 }) {
   const colors = usePalette();
@@ -469,6 +472,7 @@ function Item({
           spokenLabel(accessibilityLabel),
           ...(value === undefined ? [] : [spokenValue(value)]),
           ...(selected ? [accessibilityAddTraits(['isSelected'])] : []),
+          ...(testID === undefined ? [] : [accessibilityIdentifier(testID)]),
         ]}>
         <RNHostView matchContents={{ vertical: true }}>
           <View
@@ -1706,6 +1710,7 @@ function DraftsItem({
       count={count}
       countValue={t('drafts.count', { count })}
       selected={viewShown && view.drafts === true}
+      testID="drafts"
       onPress={onPress}
     />
   );
