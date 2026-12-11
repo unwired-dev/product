@@ -58,7 +58,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Keyboard, Platform, SectionList, Text, View } from 'react-native';
+import { Keyboard, SectionList, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeAreaView } from 'react-native-screens/experimental';
 
@@ -70,12 +70,7 @@ import type { SavedSearch } from './saved-searches.tsx';
 import type { MailboxView } from './sidebar.tsx';
 
 import { PaletteHint, useCommandPalette } from './command-palette.tsx';
-import {
-  DraftHeading,
-  DraftList,
-  DraftRow,
-  useOpenDraft,
-} from './composer.tsx';
+import { DraftList, useOpenDraft } from './composer.tsx';
 import { ArrowKeys, Button, Notice, SFSymbol } from './design.tsx';
 import { ErrorReportingContext } from './error-reporting.tsx';
 import { FolderChoice } from './folder-choice.tsx';
@@ -159,19 +154,9 @@ import { usePalette } from './theme.ts';
 // The open-Draft callback for an Inbox without Drafts, stable so Draft rows stay memoized.
 const composeNothing = () => undefined;
 
-// A Draft as a row of the Inbox list, apart from received mail.
-// A Draft's row; on iPhone's Drafts screen, whether it ends a day above the next day's divider.
-type DraftItem = Readonly<{ draft: Draft; beforeDivider?: boolean }>;
+// A row of the Drafts screen, and whether it ends a day above the next day's divider.
+type DraftItem = Readonly<{ draft: Draft; beforeDivider: boolean }>;
 type OutboxItem = Readonly<{ outbox: OutboxSnapshotEntry }>;
-
-// iPhone lists Drafts on its Drafts screen alone, never in an Inbox (#3957).
-const iphone = Platform.OS === 'ios' && !ipad;
-
-// The Drafts an Inbox lists: none where it offers no composer.
-const listedDrafts = (
-  state: Parameters<typeof draftsOf>[0],
-  composing: boolean,
-): readonly Draft[] => (composing ? draftsOf(state) : []);
 
 // A message in a mailbox; Gmail message IDs are unique only within their mailbox.
 // A Gmail message also names the view it was chosen in, which its actions can take it out of.
@@ -254,37 +239,6 @@ const rowContent = (item: Parameters<typeof rowKey>[0]) => {
 // Names the mailbox a notice is about when the Inbox holds more than one.
 const about = (t: Translate, address: string | undefined, text: string) =>
   address === undefined ? text : t('inbox.about', { address, text });
-
-// A Draft in the list: a message row on iPhone's Drafts screen, otherwise the Inbox's Draft row.
-function ListedDraft({
-  item,
-  onDraftsScreen,
-  now,
-  onOpen,
-  selected,
-}: {
-  readonly item: DraftItem;
-  readonly onDraftsScreen: boolean;
-  readonly now: number;
-  readonly onOpen: (id: string) => Promise<void>;
-  readonly selected: boolean;
-}) {
-  return onDraftsScreen ? (
-    <DraftListRow
-      draft={item.draft}
-      now={now}
-      onOpen={onOpen}
-      selected={selected}
-      beforeDivider={item.beforeDivider === true}
-    />
-  ) : (
-    <DraftRow
-      draft={item.draft}
-      onOpen={onOpen}
-      selected={selected}
-    />
-  );
-}
 
 // A Gmail mailbox whose grant was refused asks for access again; the Sync Status Capsule reports
 // progress and other failures.
@@ -740,7 +694,7 @@ const searchSections = <T,>(
     : []),
 ];
 
-// iPhone's Drafts screen: the Drafts under the list's date headings, newest first.
+// The Drafts screen: the Drafts under the list's date headings, newest first.
 const draftDateSections = (
   drafts: readonly Draft[],
   now: number,
@@ -785,23 +739,21 @@ const withOutboxView = (
       };
 };
 
-// The Outbox and Drafts views list the Outbox or Drafts alone. Otherwise Drafts come before
-// received mail, and a search lists matching messages alone.
+// The Outbox and Drafts views list the Outbox or Drafts alone. Otherwise a search lists matching
+// messages alone.
 function inboxSections<M>({
   outbox,
   draftsView,
-  drafts,
   messages,
   online,
   searching,
 }: Readonly<{
   // The Outbox view, while it shows the Outbox's messages.
   outbox: Readonly<{ entries: readonly OutboxSnapshotEntry[] }> | undefined;
-  // iPhone's Drafts screen, while it shows the Drafts.
+  // The Drafts screen, while it shows the Drafts.
   draftsView:
     | ReadonlyArray<Readonly<{ key: string; data: readonly DraftItem[] }>>
     | undefined;
-  drafts: readonly Draft[];
   messages: ReadonlyArray<Readonly<{ key: string; data: readonly M[] }>>;
   online: OnlineSections<M>;
   searching: boolean;
@@ -819,15 +771,9 @@ function inboxSections<M>({
   if (draftsView !== undefined) {
     return draftsView;
   }
-  const draftRows = searching
-    ? []
-    : drafts.map((draft): OutboxItem | DraftItem | M => ({ draft }));
-  return [
-    ...(draftRows.length === 0 ? [] : [{ key: 'drafts', data: draftRows }]),
-    ...(searching
-      ? searchSections<OutboxItem | DraftItem | M>(messages, online)
-      : messages),
-  ];
+  return searching
+    ? searchSections<OutboxItem | DraftItem | M>(messages, online)
+    : messages;
 }
 
 // Search Mail, once the list is ready; an open search, such as a Saved Search's, keeps it while
@@ -873,8 +819,8 @@ const unconnectedProfile = (
         },
       };
 
-// The window Profile's Drafts: on iPhone its Drafts screen alone lists them, while Drafts is chosen
-// and the window offers a composer; elsewhere the Inbox lists them before its mail.
+// The window Profile's Drafts, which its Drafts screen alone lists, while Drafts is chosen and the
+// window offers a composer (#3957, #3975).
 function listedDraftsView(
   t: Translate,
   {
@@ -900,27 +846,18 @@ function listedDraftsView(
     settings: Parameters<typeof messageDateSections>[2];
   }>,
 ) {
-  const owned = profileDrafts({ drafts, outbox: [], account, profile }).drafts;
-  if (!iphone) {
-    return {
-      inbox: owned,
-      heading: undefined,
-      sections: undefined,
-    };
-  }
   if (!chosen || !canCompose || searching) {
-    return {
-      inbox: [],
-      heading: undefined,
-      sections: undefined,
-    };
+    return { heading: undefined, sections: undefined };
   }
+  const owned = profileDrafts({ drafts, outbox: [], account, profile }).drafts;
   const days = draftDateSections(owned, now, settings);
   return {
-    inbox: [],
     heading: {
       title: t('drafts.heading'),
-      subtitle: profileName(t, profile, account?.profiles ?? []),
+      // iPad counts the Drafts beneath the title, as the Mac does; iPhone names the Profile.
+      subtitle: ipad
+        ? t('drafts.count', { count: owned.length })
+        : profileName(t, profile, account?.profiles ?? []),
       footer:
         loaded && owned.length === 0 ? (
           <EmptyInbox
@@ -1321,7 +1258,6 @@ export function Inbox({
   useEffect(() => {
     forgetRetired(outbox);
   }, [outbox]);
-  const drafts = listedDrafts(draftState, onCompose !== undefined);
   const openDraft = useOpenDraft(composing, onCompose ?? composeNothing);
   const outboxActions = useOutboxActions(openDraft);
   const reload = useReloadMailboxes();
@@ -1464,7 +1400,7 @@ export function Inbox({
     listed: outboxView !== undefined,
   });
   const draftsList = listedDraftsView(t, {
-    drafts,
+    drafts: draftsOf(draftState),
     account,
     profile,
     chosen: view.drafts === true,
@@ -1477,7 +1413,6 @@ export function Inbox({
   const draftsShown = draftsList.sections !== undefined;
   const sections = inboxSections({
     draftsView: draftsList.sections,
-    drafts: draftsList.inbox,
     outbox: outboxView,
     messages: dated,
     online,
@@ -2125,9 +2060,6 @@ export function Inbox({
             sections={placed}
             stickySectionHeadersEnabled={false}
             renderSectionHeader={({ section }) => {
-              if (section.key === 'drafts') {
-                return <DraftHeading />;
-              }
               if (section.key === 'gmail') {
                 return (
                   <OnlineHeading
@@ -2291,12 +2223,12 @@ export function Inbox({
                 );
               }
               return 'draft' in item ? (
-                <ListedDraft
-                  item={item}
-                  onDraftsScreen={draftsShown}
+                <DraftListRow
+                  draft={item.draft}
                   now={now}
                   onOpen={openDraft}
                   selected={composing === item.draft.id}
+                  beforeDivider={item.beforeDivider}
                 />
               ) : (
                 <MovingRow

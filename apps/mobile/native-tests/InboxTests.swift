@@ -1842,22 +1842,38 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Outbox"].firstMatch.waitForExistence(timeout: 10))
   }
 
-  // iPhone returns from the Drafts screen to All Inboxes through Mailboxes.
+  // The Drafts screen returns to All Inboxes: on iPhone through Mailboxes, on iPad in its sidebar.
   private func showAllInboxes(_ app: XCUIApplication) {
-    guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+    let all = app.buttons["All Inboxes"].firstMatch
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      chooseInSidebar(all, app)
+      return
+    }
     app.buttons["Back to Mailboxes"].tap()
-    app.buttons["All Inboxes"].tap()
+    all.tap()
   }
 
-  // #3957: iPhone lists Drafts on the Drafts screen, which the last row of Mailboxes opens, and no
-  // longer in the Inbox; iPad lists them in the Inbox. On iPhone this shows the Drafts screen from
-  // Mailboxes, the Inbox or a reader over it.
+  // iPad Portrait hides the sidebar until Show Sidebar brings it back; the row then selects its
+  // view.
+  private func chooseInSidebar(_ row: XCUIElement, _ app: XCUIApplication) {
+    if !row.waitForExistence(timeout: 5) || !row.isHittable { showSidebar(app) }
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    row.tap()
+    waitUntil { row.isSelected }
+  }
+
+  // #3957, #3975: Drafts are listed on the Drafts screen alone, which the last row of iPhone's
+  // Mailboxes and the iPad sidebar's row above Settings open. This shows it from Mailboxes, the
+  // Inbox or a reader over it.
   private func showDrafts(_ app: XCUIApplication) {
-    guard UIDevice.current.userInterfaceIdiom == .phone else { return }
     // A connection's own Drafts folder has no Draft count.
     let row = app.buttons.matching(
       NSPredicate(format: "label == %@ AND value MATCHES %@", "Drafts", "[0-9]+ Drafts?")
     ).firstMatch
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      chooseInSidebar(row, app)
+      return
+    }
     let mailboxes = app.buttons["Back to Mailboxes"]
     let reader = app.navigationBars.buttons.matching(
       NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Back", "Back,")
@@ -6982,12 +6998,13 @@ final class InboxTests: XCTestCase {
     }
   }
 
-  // #3957: iPhone's Inbox lists no Drafts; Drafts, the last row of Mailboxes with their count,
-  // opens the Drafts screen, which lists them and opens one in the composer sheet. A relaunch keeps
-  // the Drafts screen. Captures Mailboxes and the Drafts screen for the design judge.
+  // #3957, #3975: the Inbox lists no Drafts. Drafts with their count, the last row of iPhone's
+  // Mailboxes and the iPad sidebar's row above Settings, opens the Drafts screen, which lists them
+  // and opens one in the composer. A relaunch keeps the Drafts screen. Captures Mailboxes, or the
+  // iPad sidebar, and the Drafts screen for the design judge.
   func testDraftsScreen() throws {
-    try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "The Drafts screen is iPhone's")
     continueAfterFailure = false
+    let ipad = UIDevice.current.userInterfaceIdiom == .pad
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
     let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
@@ -7018,17 +7035,27 @@ final class InboxTests: XCTestCase {
     }
     let rows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft."))
     XCTAssertEqual(rows.count, 0, "The Inbox listed a Draft")
-    app.buttons["Back to Mailboxes"].tap()
     let row = app.buttons.matching(
       NSPredicate(format: "label == %@ AND value == %@", "Drafts", "2 Drafts")
     ).firstMatch
-    XCTAssertTrue(row.waitForExistence(timeout: 10))
-    for _ in 0..<4 where !row.isHittable { app.swipeUp() }
-    attachScreen("Drafts in Mailboxes", of: app, to: self)
-    row.tap()
-    XCTAssertTrue(app.navigationBars.staticTexts["Drafts"].firstMatch.waitForExistence(timeout: 10))
+    // The iPad frames draw the sidebar in Landscape; the app's own screenshot draws it turned.
+    let screen: any XCUIScreenshotProviding = ipad ? XCUIScreen.main : app
+    if ipad {
+      rotate(app, to: .landscapeLeft)
+      XCTAssertTrue(row.waitForExistence(timeout: 10))
+      attachScreen("Drafts in the sidebar", of: screen, to: self)
+      chooseInSidebar(row, app)
+    } else {
+      app.buttons["Back to Mailboxes"].tap()
+      XCTAssertTrue(row.waitForExistence(timeout: 10))
+      for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+      attachScreen("Drafts in Mailboxes", of: app, to: self)
+      row.tap()
+      XCTAssertTrue(
+        app.navigationBars.staticTexts["Drafts"].firstMatch.waitForExistence(timeout: 10))
+    }
     waitUntil { rows.count == 2 }
-    attachScreen("Drafts screen", of: app, to: self)
+    attachScreen("Drafts screen", of: screen, to: self)
     rows.matching(NSPredicate(format: "label CONTAINS %@", "Signing the lease")).firstMatch.tap()
     XCTAssertTrue(subject.waitForExistence(timeout: 15))
     XCTAssertEqual(subject.value as? String, "Signing the lease on Thursday")
@@ -7036,7 +7063,14 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
     app.terminate()
     app.launch()
-    XCTAssertTrue(app.navigationBars.staticTexts["Drafts"].firstMatch.waitForExistence(timeout: 45))
+    if ipad {
+      XCTAssertTrue(row.waitForExistence(timeout: 45))
+      waitUntil { row.isSelected }
+      rotate(app, to: .portrait)
+    } else {
+      XCTAssertTrue(
+        app.navigationBars.staticTexts["Drafts"].firstMatch.waitForExistence(timeout: 45))
+    }
     waitUntil { rows.count == 2 }
   }
 
@@ -7642,7 +7676,7 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(save.waitForExistence(timeout: 10))
     save.tap()
     XCTAssertTrue(composer.waitForNonExistence(timeout: 15))
-    // The saved Draft is listed in the Inbox on iPad and on the Drafts screen on iPhone.
+    // The saved Draft is listed on the Drafts screen.
     showDrafts(app)
     let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft.")).firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 20))

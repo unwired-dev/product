@@ -273,8 +273,9 @@ const styles = StyleSheet.create({
   compactCount: { ...textStyles.subheadline },
   count: { ...typography.ipadList.body },
   // As the frames draw it, Settings sits 6.9pt beneath their 1.15pt rule and 11.2pt above the
-  // panel's edge.
+  // panel's edge; Drafts, above it, 6.9pt beneath the rule and above Settings.
   footer: {
+    gap: 6 * ipadListScale,
     paddingTop: 6 * ipadListScale,
     paddingBottom: 11.2,
     borderTopWidth: ipadListScale,
@@ -1655,15 +1656,6 @@ function DraftsRow({
   readonly onPress: (() => void) | undefined;
 }) {
   const colors = usePalette();
-  const { t } = useLocalization();
-  const account = use(AccountContext);
-  const profile = useProfile();
-  const count = profileDrafts({
-    drafts: draftsOf(useDrafts()),
-    outbox: [],
-    account,
-    profile,
-  }).drafts.length;
   if (!compact || onPress === undefined || editing) {
     return null;
   }
@@ -1674,11 +1666,7 @@ function DraftsRow({
         styles.draftsGroup,
         { backgroundColor: colors.fillQuiet },
       ]}>
-      <Item
-        icon="doc"
-        label={t('drafts.heading')}
-        count={count}
-        countValue={t('drafts.count', { count })}
+      <DraftsItem
         selected={viewShown && view.drafts === true}
         onPress={onPress}
       />
@@ -1686,9 +1674,39 @@ function DraftsRow({
   );
 }
 
+// The Drafts item, with the number of the Profile's Drafts: iPhone ends Mailboxes with it, and
+// iPad pins it above Settings (#3975).
+function DraftsItem({
+  selected,
+  onPress,
+}: {
+  readonly selected: boolean;
+  readonly onPress: () => void;
+}) {
+  const { t } = useLocalization();
+  const account = use(AccountContext);
+  const profile = useProfile();
+  const count = profileDrafts({
+    drafts: draftsOf(useDrafts()),
+    outbox: [],
+    account,
+    profile,
+  }).drafts.length;
+  return (
+    <Item
+      icon="doc"
+      label={t('drafts.heading')}
+      count={count}
+      countValue={t('drafts.count', { count })}
+      selected={selected}
+      onPress={onPress}
+    />
+  );
+}
+
 // The Mailboxes of the window's Profile: every Inbox together, the Unified Mailboxes with the
 // Outbox after Sent while it holds a message, then each Mailbox Connection with its folders, the
-// Saved Searches, and Settings last.
+// Saved Searches, then Drafts and Settings last.
 export function Mailboxes({
   view,
   onView,
@@ -1713,7 +1731,8 @@ export function Mailboxes({
   readonly onSelect?: (view: MailboxView) => void;
   // Shows the Outbox, ending a search, each time it is chosen; Mailboxes without it offer none.
   readonly onOutbox?: () => void;
-  // Shows the Profile's Drafts, the last row of iPhone's Mailboxes; Mailboxes without it offer none.
+  // Shows the Profile's Drafts, the last row of iPhone's Mailboxes and above Settings on iPad;
+  // Mailboxes without it offer none.
   readonly onDrafts?: () => void;
   // Switches the window to another Mail Profile.
   readonly onProfile: (profile: string) => void;
@@ -2072,6 +2091,12 @@ export function Mailboxes({
           ) : null}
           {compact || account === undefined ? null : (
             <View style={[styles.footer, { borderTopColor: colors.separator }]}>
+              {onDrafts === undefined ? null : (
+                <DraftsItem
+                  selected={viewShown && view.drafts === true}
+                  onPress={onDrafts}
+                />
+              )}
               <Item
                 icon="gearshape"
                 label={t('settings.title')}

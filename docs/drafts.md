@@ -126,19 +126,19 @@ transport and known native exit gaps.
   Draft disappears from the list immediately; when storage refuses saving, the
   next successful save makes its removal durable. Selecting the new Draft's row
   or another editor adding content keeps it available.
-- **Drafts** are listed in the Inbox column apart from received mail, newest edit
-  first, on iPad. Each row there is labelled `DRAFT` and names its subject,
-  recipients and sending mailbox. On iPhone and Mac the Inbox lists no Drafts:
-  **Drafts**, with the number of the Mail Profile's Drafts, opens the Drafts
-  screen, which lists them alone under the list's date headings and restores on
-  relaunch like any other view. On iPhone it is the last row of Mailboxes
-  ([#3957](https://github.com/unwired-dev/product/issues/3957)); on the Mac it sits
-  at the bottom of the sidebar above **Settings**, the list's subtitle counts the
-  Drafts, and a selected Draft opens in the window's composer beside the list
-  ([#3966](https://github.com/unwired-dev/product/issues/3966)). Each row there is
+- **Drafts** are not listed in the Inbox. **Drafts**, with the number of the Mail
+  Profile's Drafts, opens the Drafts screen, which lists them alone, newest edit
+  first under the list's date headings, and restores on relaunch like any other
+  view. On iPhone it is the last row of Mailboxes
+  ([#3957](https://github.com/unwired-dev/product/issues/3957)). On iPad
+  ([#3975](https://github.com/unwired-dev/product/issues/3975)) and the Mac
+  ([#3966](https://github.com/unwired-dev/product/issues/3966)) it sits at the
+  bottom of the sidebar above **Settings**, and the list's subtitle counts the
+  Drafts. A Draft chosen there opens in the composer: beside the list on the Mac,
+  and as a Draft opens elsewhere on iPhone and iPad. Each row there is
   drawn as a message row: recipients and time, subject, excerpt, then the **From**
-  line, and a conflicting copy adds its **DRAFT · CONFLICT** label below. On iPad a **From** line always shows the sending address, followed by a
-  one-line excerpt from the start of the body when its plain-text form is nonempty.
+  line, and a conflicting copy adds its **DRAFT · CONFLICT** label below. The
+  one-line excerpt comes from the start of the body when its plain-text form is nonempty.
   Block breaks become spaces, including empty blocks; whitespace is preserved.
   The subject, recipient summary, From address and body excerpt show bounded
   prefixes; a long body or recipient list does not need to be read in full to
