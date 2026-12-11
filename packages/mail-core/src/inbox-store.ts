@@ -1151,31 +1151,26 @@ const keptSince = (
   base: MailboxDocument | undefined,
   saved: MailboxDocument,
   next: MailboxDocument,
-) => {
-  const folderOf = (document: MailboxDocument | undefined, folder: string) =>
-    document?.graphHistory?.folders.find((entry) => entry.folder === folder)
-      ?.history;
-  return {
-    ...(next.history === undefined
-      ? {}
-      : { history: keptIn(base?.history, saved.history, next.history) }),
-    ...(next.graphHistory === undefined
-      ? {}
-      : {
-          graphHistory: {
-            ...next.graphHistory,
-            folders: next.graphHistory.folders.map((entry) => ({
-              ...entry,
-              history: keptIn(
-                folderOf(base, entry.folder),
-                folderOf(saved, entry.folder),
-                entry.history,
-              ),
-            })),
-          },
-        }),
-  };
-};
+) => ({
+  ...(next.history === undefined
+    ? {}
+    : { history: keptIn(base?.history, saved.history, next.history) }),
+  ...(next.graphHistory === undefined
+    ? {}
+    : {
+        graphHistory: {
+          ...next.graphHistory,
+          folders: next.graphHistory.folders.map((entry) => ({
+            ...entry,
+            history: keptIn(
+              historyOf(base, entry.folder),
+              historyOf(saved, entry.folder),
+              entry.history,
+            ),
+          })),
+        },
+      }),
+});
 
 // `next` over the latest saved document: intents saved since `base` was read are added, and
 // intents another store instance settled since then leave instead of being sent again.
