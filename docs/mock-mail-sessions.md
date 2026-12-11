@@ -76,8 +76,10 @@ and holds the journey's Work report send for a minute, so the message is still i
 Work's Outbox when the Primary Profile is checked
 ([#1912](https://github.com/unwired-dev/product/issues/1912)).
 In `registration-performance` the synthetic Convex refuses the second Color save of a
-connection's display record once, for the Mac connection colors journey
-([#3802](https://github.com/unwired-dev/product/issues/3802)).
+connection's display record once, and the second save of an order once, for the Mac
+connection colors journey
+([#3802](https://github.com/unwired-dev/product/issues/3802),
+[#3891](https://github.com/unwired-dev/product/issues/3891)).
 Its synthetic [Private Sync](private-product-sync.md#deterministic-evidence)
 backend keeps the run's encrypted records in the same Keychain service, so new
 accounts present a Recovery Key and relaunches keep their keys. Like Convex, it

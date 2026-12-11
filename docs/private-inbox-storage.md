@@ -170,9 +170,9 @@ registration store already offers these operations:
   commits through compare-and-set, and one that does not commit changes nothing:
   the store reports it as `orderFailure` with the Profile, or `colorFailure` with
   the connection. The Mac's Settings › Accounts chooses a connection's Color
-  ([#3802](https://github.com/unwired-dev/product/issues/3802)); arranging
-  connections is not offered yet
-  ([#1669](https://github.com/unwired-dev/product/issues/1669)).
+  ([#3802](https://github.com/unwired-dev/product/issues/3802)) and arranges the
+  connections within each Profile
+  ([#3891](https://github.com/unwired-dev/product/issues/3891)).
 - **Default Sending Identity**
   ([#2018](https://github.com/unwired-dev/product/issues/2018)) needs Private Sync.
   Choosing one names a connection the Profile owns, and its primary address, which

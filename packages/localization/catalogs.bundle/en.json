@@ -275,7 +275,7 @@
     "none": "No color",
     "row": "{{provider}}, {{address}}, {{color}}",
     "choose": "Color for {{address}}",
-    "footer": "An account’s color marks its unread messages. Colors sync to your other devices.",
+    "footer": "Drag a connection to reorder it within its Profile. Order and colors sync to your other devices.",
     "saveFailed": "Couldn’t save {{color}}. {{connection}} stays {{current}}.",
     "saveFailed_cleared": "Couldn’t remove {{connection}}’s color. It stays {{current}}.",
     "saveFailed_uncolored": "Couldn’t save {{color}}. {{connection}} stays without a color."
@@ -464,6 +464,7 @@
     "moveDown": "Move Down",
     "orderFailed": "The accounts couldn’t be reordered",
     "orderTryAgain": "They keep their order on every device. Check your connection and try again.",
+    "standardOrder": "Use Standard Order",
     "preferencesFailed": "Which accounts All Inboxes shows couldn’t be read. Choose Try Again to read them again.",
     "collapsed": "Collapsed",
     "allMail": "All Mail",

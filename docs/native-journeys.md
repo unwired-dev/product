@@ -1312,7 +1312,12 @@ mise exec -- pnpm --filter @private-email/macos test:native \
 ```
 
 It first captures Settings › Accounts with both mailboxes in the Primary Profile, one
-card of two rows. It then creates a Work Profile and moves the Microsoft mailbox there,
+card of two rows. It drags the Gmail row onto the Microsoft row's place, so Gmail moves
+below it there and in the Inbox sidebar, and captures "M1 Accounts, reordered". **Use
+Standard Order**, which the synthetic Convex refuses once, keeps that order and shows the
+toast "The accounts couldn’t be reordered", captured as "M2 Order, save failed"; **Try
+Again** returns Gmail above Microsoft
+([#3891](https://github.com/unwired-dev/product/issues/3891)). It then creates a Work Profile and moves the Microsoft mailbox there,
 so Settings › Accounts lists both Profiles, each account without a color. It chooses Blue for the
 Gmail mailbox from its pop-up's AppKit menu, then Teal, which the session's synthetic
 Convex refuses once: the row stays Blue and the M2 toast says "Couldn’t save Teal. Gmail

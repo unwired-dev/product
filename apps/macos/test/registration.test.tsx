@@ -834,6 +834,131 @@ describe('product registration', () => {
     /* oxlint-enable vitest/max-expects */
   });
 
+  it('reorders each Profile’s accounts in Settings › Accounts by dragging, the keyboard and VoiceOver, returns them to the standard order, and retries a failed save', async () => {
+    /* oxlint-disable vitest/max-expects -- One journey proves the per-Profile order, each way to move, the standard order and a failed save retried. */
+    expect.hasAssertions();
+    const { registration, sync, vault, work } =
+      await createTwoProfileRegistration();
+    await registration.addMailbox('microsoft-graph');
+    const store = createRegistration(vault);
+    await render(
+      <MacWindows store={store}>
+        <RegistrationGate
+          store={started(store)}
+          preview={false}>
+          <InboxProvider
+            mailboxes={gmailMailboxes(store, {
+              [alex]: createSyntheticGmail({ messages: 0 }),
+            })}>
+            <Shell
+              onSelect={() => undefined}
+              selected={undefined}
+            />
+          </InboxProvider>
+        </RegistrationGate>
+      </MacWindows>,
+    );
+    const order = (profile: string) =>
+      mailboxesOf(store.getSnapshot().snapshot)
+        .filter((mailbox) => mailbox.profile === profile)
+        .map(({ address }) => address);
+    await openAccount();
+    await settings('Accounts');
+    const page = settingsWindow();
+    const row = async (label: string) => page.findByLabelText(label);
+    const alexRow = 'Gmail, alex@example.invalid, No color';
+    const caseyRow = 'Microsoft, casey@example.invalid, No color';
+    await expect(row(caseyRow)).resolves.toBeVisible();
+    expect(
+      page.getByText(
+        'Drag a connection to reorder it within its Profile. Order and colors sync to your other devices.',
+      ),
+    ).toBeVisible();
+    expect(order(defaultProfile)).toStrictEqual([
+      'alex@example.invalid',
+      'casey@example.invalid',
+    ]);
+    // Work's only account has nowhere to move.
+    const otherRow = await row('Gmail, other@example.invalid, No color');
+    expect(otherRow.props.accessibilityActions).toStrictEqual([]);
+    // Dragged a row's height down, Gmail moves below Microsoft.
+    const alexText = await row(alexRow);
+    await fireEvent(alexText, 'responderGrant', {
+      nativeEvent: { pageY: 100 },
+    });
+    await fireEvent(alexText, 'responderMove', { nativeEvent: { pageY: 160 } });
+    await fireEvent(alexText, 'responderRelease', {
+      nativeEvent: { pageY: 160 },
+    });
+    await waitFor(() => {
+      expect(order(defaultProfile)).toStrictEqual([
+        'casey@example.invalid',
+        'alex@example.invalid',
+      ]);
+    });
+    expect(order(work)).toStrictEqual(['other@example.invalid']);
+    // Option-Command-Up on the row's focusable view, around its Settings row, moves it back up.
+    const alexMoved = await row(alexRow);
+    const keyed = alexMoved.parent?.parent;
+    assert.ok(keyed);
+    expect(keyed.props.focusable).toBe(true);
+    await fireEvent(keyed, 'keyDown', {
+      nativeEvent: { key: 'ArrowUp', altKey: true, metaKey: true },
+    });
+    await waitFor(() => {
+      expect(order(defaultProfile)).toStrictEqual([
+        'alex@example.invalid',
+        'casey@example.invalid',
+      ]);
+    });
+    // VoiceOver's Move Down moves it down again.
+    let moved = await row(alexRow);
+    await waitFor(async () => {
+      moved = await row(alexRow);
+      expect(moved.props.accessibilityActions).toStrictEqual([
+        { name: 'Move Down' },
+      ]);
+    });
+    await fireEvent(moved, 'accessibilityAction', {
+      nativeEvent: { actionName: 'Move Down' },
+    });
+    await waitFor(() => {
+      expect(order(defaultProfile)).toStrictEqual([
+        'casey@example.invalid',
+        'alex@example.invalid',
+      ]);
+    });
+    // Offline, Use Standard Order changes nothing and offers Try Again.
+    sync.offline = true;
+    const standard = await page.findByRole('button', {
+      name: 'Use Standard Order',
+    });
+    await waitFor(() => {
+      expect(standard).toBeEnabled();
+    });
+    await act(async () => {
+      await fireEvent.press(standard);
+    });
+    await expect(
+      page.findByText('The accounts couldn’t be reordered'),
+    ).resolves.toBeOnTheScreen();
+    expect(order(defaultProfile)).toStrictEqual([
+      'casey@example.invalid',
+      'alex@example.invalid',
+    ]);
+    sync.offline = false;
+    await act(async () => {
+      await fireEvent.press(page.getByRole('button', { name: 'Try Again' }));
+    });
+    await waitFor(() => {
+      expect(order(defaultProfile)).toStrictEqual([
+        'alex@example.invalid',
+        'casey@example.invalid',
+      ]);
+    });
+    /* oxlint-enable vitest/max-expects */
+  });
+
   it('opens saved Gmail mail offline and verifies registration before retrying', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ messages: 2 });

@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode, Ref, RefObject } from 'react';
-import type { PressableProps, ScrollViewProps } from 'react-native';
+import type { PressableProps, ScrollViewProps, ViewProps } from 'react-native';
 
 import { radius, spacing } from '@private-email/mail-core/theme';
 import {
@@ -885,6 +885,7 @@ export function SettingsRow({
   separated = true,
   accessibilityLabel,
   plain = false,
+  textProps,
   children,
 }: {
   readonly icon?: string | ReactElement;
@@ -906,6 +907,9 @@ export function SettingsRow({
   readonly accessibilityLabel?: string | undefined;
   // Read by the button around the row, so its parts are not elements of their own.
   readonly plain?: boolean;
+  // Given to the title and subtitle's view, such as the handlers that drag the row and the
+  // accessibility actions of a row read as one.
+  readonly textProps?: ViewProps;
   readonly children?: ReactNode;
 }) {
   const colors = usePalette();
@@ -935,6 +939,7 @@ export function SettingsRow({
         icon
       )}
       <View
+        {...textProps}
         accessible={accessibilityLabel !== undefined}
         accessibilityLabel={accessibilityLabel}
         accessibilityRole={
