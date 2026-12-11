@@ -1879,8 +1879,16 @@ describe('microsoft downloaded history in lists and search', () => {
     const end = inbox.searchHistory('INBOX');
     await inbox.showOlder('INBOX', Infinity);
     const searched = shown(inbox, 'INBOX');
+    // A body opened from a row only search shows is kept with the folder history too.
+    const onlyInSearch = defined(restored.at(-1));
+    await inbox.readMessage(onlyInSearch);
     end();
     expect(searched).toStrictEqual([...ids.slice(0, 200), ...restored]);
+    const scope = await graph.native.openMailbox();
+    const { stored } = await graph.native.listMessageBodies(scope, [
+      onlyInSearch,
+    ]);
+    expect(stored).toStrictEqual([onlyInSearch]);
 
     // The download lists all but the oldest 22, which the next fold still holds.
     history.allow(13);
