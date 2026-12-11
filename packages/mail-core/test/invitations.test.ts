@@ -1879,6 +1879,41 @@ describe('meeting invitations', () => {
       ]).toStrictEqual([undefined, undefined, undefined]);
     });
 
+    it('adds no organizer time for the device’s zone by another name', () => {
+      expect.hasAssertions();
+      // The device's formats keep its zone's name as given, as Hermes does; Node's ICU merges them.
+      const asGiven = (device: string, organizer: string) => {
+        const formats = createInvitationFormats('en-GB', device);
+        return invitationOrganizerTime(
+          english,
+          {
+            ...formats,
+            time: Object.assign(formats.time, {
+              resolvedOptions: () => ({
+                ...Intl.DateTimeFormat.prototype.resolvedOptions.call(
+                  formats.time,
+                ),
+                timeZone: device,
+              }),
+            }),
+          },
+          offered(
+            calendar(
+              meeting.map((line) =>
+                line.replace('TZID=Europe/Prague', `TZID=${organizer}`),
+              ),
+            ),
+          ).details,
+        );
+      };
+      expect([
+        asGiven('Europe/Kyiv', 'Europe/Kiev'),
+        asGiven('Europe/Kyiv', 'FLE Standard Time'),
+        asGiven('Asia/Kolkata', 'India Standard Time'),
+        asGiven('UTC', 'GMT'),
+      ]).toStrictEqual([undefined, undefined, undefined, undefined]);
+    });
+
     it('blocks only a response that could be sent while offline or signed out', () => {
       expect.hasAssertions();
       const invitation = offered(calendar(meeting));
