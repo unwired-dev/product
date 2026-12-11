@@ -1984,8 +1984,9 @@ final class WindowTests: XCTestCase {
     // With a selection from its start into the second row, Up Arrow stays in the signature too.
     app.typeKey("a", modifierFlags: .command)
     app.typeKey(.upArrow, modifierFlags: [])
+    app.typeKey(.rightArrow, modifierFlags: .command)
     app.typeText("?")
-    waitUntil { (signature.value as? String)?.contains("?") == true }
+    waitUntil { signature.value as? String == "Pat Example · away until 2 December!?\nMobile" }
     app.typeKey(.upArrow, modifierFlags: [])
     waitForFocus(body)
     XCTAssertEqual(app.state, .runningForeground)
