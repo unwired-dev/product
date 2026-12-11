@@ -380,6 +380,11 @@ content.
   fill the box with each mark's 16pt glyph, so Bold draws at 21.8pt, Italic at
   24pt and Underline at 22.2pt
   ([#3799](https://github.com/unwired-dev/product/issues/3799)).
+- The iPhone and iPad composers' signature caption fits the `signature` symbol
+  to the S1 frames' 16.5 × 12pt box (17.875 × 13pt on iPad), at 9.6pt (10.4pt),
+  starting at the body text's edge with the label 6pt after it; the signature
+  text starts right below the caption, its field adding no top inset
+  ([#3905](https://github.com/unwired-dev/product/issues/3905)).
 - The iPhone and iPad composer Close question (Delete Draft / Save Draft) is a
   220pt glass panel with `radius.closeQuestion`, `spacing.m` padding and `spacing.s` gaps
   between 48pt `fill/quiet` capsules with centred Body labels;
