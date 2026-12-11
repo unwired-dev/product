@@ -56,7 +56,12 @@ iPhone's body, and a resize between the layouts restyles the open page. Its text
 caret `accent/fill`, and a paragraph adds no space beyond its lines, so a greeting,
 an empty line and the caret sit on three consecutive lines, as the
 [#2071 frames](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2216-14274)
-draw them ([#3540](https://github.com/unwired-dev/product/issues/3540)). On the
+draw them ([#3540](https://github.com/unwired-dev/product/issues/3540)). A signed
+Draft's page ends 13pt below its last line on iPhone and 10.5pt on iPad, whatever
+its last block, and on
+iPhone no higher than 135pt, which places its signature's caption as the S1
+frames draw it
+([#3902](https://github.com/unwired-dev/product/issues/3902)). On the
 Mac the body is drawn as the current composer's: 32pt in, in Reading Body's 22pt
 lines at 15pt, in `text/primary`, with no space between paragraphs beyond their
 lines. On every host a bullet is the body font's `•` and a list follows a
@@ -66,6 +71,13 @@ draw them ([#3266](https://github.com/unwired-dev/product/issues/3266)).
 
 On iPad, **From** sits beside **Send**. They wrap together below the title,
 command input and expand control when the reading pane is narrow.
+
+On the Mac, as in the current Mac composer, a Draft the editor opens takes keyboard
+focus once: **To** while it has no recipient, as a New Message or Forward does, and
+otherwise the page body once the page is ready, as a Reply or a saved Draft with a
+recipient does. The web view first becomes the window's first responder, since
+AppKit sends typed keys there rather than to the page's focused element
+([#3878](https://github.com/unwired-dev/product/issues/3878)).
 
 Save and Send feedback, errors and assistance reviews scroll with the body, files
 and fields, so they can scroll away in a short window or above the keyboard.
@@ -115,6 +127,10 @@ their controls stop accepting input and leave VoiceOver immediately.
   Send names that file. When files were **Not added**, Send first asks **Send without N
   attachments?** in a sheet. **Send Without Them** removes each in the page, as one edit per file, then sends
   ([#3806](https://github.com/unwired-dev/product/issues/3806)).
+  Command-Return from the page body runs File's hidden **Send**, as from the current
+  composer's fields; the page hands the key back to the app's menu rather than
+  cancelling it, as ProseMirror does with every Return
+  ([#3880](https://github.com/unwired-dev/product/issues/3880)).
   On iPhone and iPad, **Send** is the current composer's [Send menu](drafts.md#storage-and-isolation)
   ([#3427](https://github.com/unwired-dev/product/issues/3427)): a long press offers
   **Send Now**, which sends without the Undo Send Window, and **Remind Me to Send…**,
@@ -133,11 +149,31 @@ their controls stop accepting input and leave VoiceOver immediately.
   **Send without N attachments?** in the current composer's alert. **Send Without Them**
   removes each in the page, as one edit per file, then sends
   ([#3849](https://github.com/unwired-dev/product/issues/3849)).
+- **Signature.** On iPhone and iPad, a New Message, reply or forward starts with its
+  From identity's signature, and the editor shows the current composer's
+  [signature](drafts.md) after the page body and above the quoted text
+  ([#3902](https://github.com/unwired-dev/product/issues/3902)). As in the current
+  composer and the approved S1 frames, a signed Draft's page ends after its last line,
+  which the page reports, so the caption follows that line and the space after the
+  signature grows; a longer body scrolls in the page above the signature. The editor
+  shows its caption, its
+  editing, the banner a From change raises for an edited signature, and the warning
+  with **Try Again** when the signature cannot be read. On iPad, Shift-Tab in the
+  signature returns to the page body. Tab in the page does not reach the signature,
+  and Command-Z in the signature stays the field's own, apart from the page's Undo.
+  The Mac editor's Drafts still start without a signature, which it does not show.
 - **Leaving.** Opening another Draft, **New Message** or received mail
   asks the same question first, on iPhone and iPad in a system alert; it leaves once the Draft is saved, deleted or
   unchanged. On Mac, Command-W, the window's close button and Quit ask too, and the
   window closes after **Save** or **Don’t Save**. Quit continues through any other
   open editors and then stops the app; **Cancel** or a failed finish cancels Quit.
+  In a **New Message** window, closing the window asks the current composer's
+  **Save this Draft?** instead, even for an unchanged Draft: **Save Draft** saves the
+  page's final body and reopens the Draft in the Inbox window it was expanded from,
+  as [Drafts](drafts.md#composing) describes, **Discard Draft** deletes it, and a save
+  storage refuses keeps it in the window, where **Try Again** returns it. An Inbox
+  window's editor asked to make way saves its page's body first
+  ([#3899](https://github.com/unwired-dev/product/issues/3899)).
   **Account** follows the separate [Settings navigation contract](gmail-inbox.md#settings).
 - **Removal elsewhere.** A Draft deleted on another device or in another window while
   open keeps this editor's version and its attachment and image bytes; **Save Draft**
@@ -273,7 +309,11 @@ the current composer's:
   result replaces exactly the captured text in the page as
   one edit that one **Undo** reverts and **Redo** restores; surrounding formatting is
   kept. A result for an earlier body revision is never applied: any edit retires the
-  capture, and the page refuses a replacement computed from another revision.
+  capture, and the page refuses a replacement computed from another revision. An
+  edit in the page that drops a text tool's result shows the current composer's
+  stale-result card, with **Rewrite Again** on the page's current text and
+  selection, on iPhone and iPad ([#3893](https://github.com/unwired-dev/product/issues/3893))
+  and on the Mac ([#3898](https://github.com/unwired-dev/product/issues/3898)).
 - **Slash Command Menu.** On iPhone and iPad a `/` typed first in a body block
   opens the current composer's [Slash Command Menu](drafts.md#composing)
   ([#2952](https://github.com/unwired-dev/product/issues/2952)) with the same rows,
@@ -398,8 +438,11 @@ again, and **Remove**.
   ([#2929](https://github.com/unwired-dev/product/issues/2929)). The page never reads
   pasted or dropped file data. Files dropped on the page are attached on Mac, where
   native code reads them from the drag pasteboard as the current composer attaches
-  files dropped on it ([#2950](https://github.com/unwired-dev/product/issues/2950));
-  iPhone and iPad refuse them. A paste that
+  files dropped on it ([#2950](https://github.com/unwired-dev/product/issues/2950)).
+  Files dropped anywhere else on the Mac page composer, such as on **Subject**, are
+  attached too, as in the current composer
+  ([#3890](https://github.com/unwired-dev/product/issues/3890)). iPhone and iPad
+  refuse them. A paste that
   carries an image beside text is treated as an image paste, so its text is not
   pasted; paste the text separately. Text and supported formatting without images
   paste as before. A copied or cut Inline Image pastes back
@@ -829,6 +872,12 @@ native code reads the file URLs of the drag from the drag pasteboard and imports
 as Attachments, images included, through the same import as **Attach Files…**.
 iPhone and iPad ignore the request, since native code there cannot read a drop on
 the page.
+
+[#3890](https://github.com/unwired-dev/product/issues/3890) attaches files dropped
+anywhere else on the Mac page composer, as the current composer does: the
+composer's own view takes file drags, and the dropped files go through the same
+import. Drops on the page still reach only the page, so a file is attached once,
+and a drop while the Draft saves or sends adds nothing.
 
 The `testDraftEditorFileDrop` journey
 ([Mac Draft editor file drop journey](native-journeys.md#mac-draft-editor-file-drop-journey))

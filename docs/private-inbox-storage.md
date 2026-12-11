@@ -34,6 +34,13 @@ mail, reports locked or unavailable storage, and offers **Try Again**. Returning
 to the foreground also reloads storage. Retry neither resets storage nor recovers
 a permanently lost key. There is no reset or key-export API in the app.
 
+A commit reports success only once the replaced file and its folder have reached the
+drive. If that flush fails after the file was replaced, the store puts the previous file
+back, or removes a first one, before reporting the failure, so a reread shows the
+unchanged state the failure reports. The restore is best effort: if it fails too, a
+reread shows the new file
+([#3885](https://github.com/unwired-dev/product/issues/3885)).
+
 Independent windows or native store instances cannot
 overwrite completed changes using an older snapshot. An error never falls back to an in-memory Inbox.
 
@@ -172,7 +179,10 @@ registration store already offers these operations:
   the connection. The Mac's Settings › Accounts chooses a connection's Color
   ([#3802](https://github.com/unwired-dev/product/issues/3802)) and arranges the
   connections within each Profile
-  ([#3891](https://github.com/unwired-dev/product/issues/3891)).
+  ([#3891](https://github.com/unwired-dev/product/issues/3891)), and iPhone and iPad
+  arrange the order in Settings › Accounts
+  ([#3864](https://github.com/unwired-dev/product/issues/3864)); the rest is tracked in
+  [#1669](https://github.com/unwired-dev/product/issues/1669).
 - **Default Sending Identity**
   ([#2018](https://github.com/unwired-dev/product/issues/2018)) needs Private Sync.
   Choosing one names a connection the Profile owns, and its primary address, which
@@ -614,7 +624,9 @@ The account's **Saved Searches**
 window places, in their own sealed `saved-searches.enc` document that no other
 document opens as. TypeScript decodes each Saved Search's Mail Profile, name,
 query and view; another account reads none, and every account purge removes the
-document. They are not synchronized yet; see
+document. The document also keeps each Saved Search's last synchronized record and
+the writes this device sent, so they synchronize as `profile-saved-search.` records
+([#3884](https://github.com/unwired-dev/product/issues/3884)); see
 [Saved Searches](gmail-inbox.md#saved-searches).
 
 The account's **Send Reminders**

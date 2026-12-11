@@ -251,13 +251,31 @@ windows' lists and the unread counts leave them out, and once the query is clear
 A **Saved Search** keeps a name, the query as typed and the view it searches, for one
 Mail Profile; the All Inboxes view searches every mailbox of the Profile. The shared
 host's `savedSearches` store (mail-core's `createHost`) lists a Profile's Saved Searches, adds
-one or replaces the one with its id (so renaming is a save) and removes one. It
+one or replaces the one with its id, renames one it still holds and removes one. It
 refuses a blank name or query, a view field it does not know and another Profile's id,
 and a stored one naming such a field lists nothing rather than All Inboxes. Saving works offline and
 without a verified Product Sign-In session. They are kept encrypted on this device
 ([#3865](https://github.com/unwired-dev/product/issues/3865); see
-[Private Inbox storage](private-inbox-storage.md)) and are not synchronized yet. Save
-Search…, the sidebar's Saved Searches section and reopening one are later
+[Private Inbox storage](private-inbox-storage.md)) and synchronize with the account's other
+Trusted Devices through [Private Sync](private-product-sync.md)
+([#3884](https://github.com/unwired-dev/product/issues/3884)): `synchronize` runs when the
+Inbox opens, returns to the foreground or leaves it, and each change, a rename included,
+publishes at once when it can. On Mac, each window's Saved Searches section reads them again once
+the pass it starts on opening or on returning to the app ends. Each listed Saved Search says whether it has a change Private Sync does not hold yet. A
+Saved Search changed on two devices keeps the first one written under its id and this
+device's edit as a conflict copy; a removal yields to an edit made elsewhere, and removing a
+Saved Search as a window showed it removes nothing once another device's version has replaced it.
+
+On Mac ([#3875](https://github.com/unwired-dev/product/issues/3875)), a search's results
+start with **Top Hits** and **Save Search…**, which asks for a name in a sheet and saves the
+query with the view searched. The sidebar lists the Profile's Saved Searches in a
+**Saved Searches** section after the Mailbox Connections, in every window of the Profile.
+Choosing one shows its view searched for its query, titled with its name and counting its
+results, with the search field hidden and no other sidebar row selected; Search reveals the
+field again with the query, and choosing another view ends the search. Its context menu
+offers **Rename…**, which asks with the name filled in, and **Delete Search**. A save, rename
+or deletion that storage refuses says so in a sheet. iPhone and iPad, Edit Search… and
+copying a Saved Search's link are later
 [#847](https://github.com/unwired-dev/product/issues/847) slices.
 
 ## Filtering the Inbox
@@ -732,6 +750,12 @@ provider is asked and no toast or Undo follows: once this device's storage keeps
 selecting ends and the rows show their Pin. Messages whose Threads storage refused stay selected,
 and one alert explains the refusal, counting the refused Threads when the change covered more than
 one Thread storage did not already hold as asked.
+While selecting on iPhone and iPad, a hardware keyboard's E and Delete press **Archive** and
+**Delete**, and on iPad Shift-L presses **Pin** (or **Unpin**), exactly as tapping them does and
+only while the selection offers them; iPhone's selection offers no Pin, so there Shift-L does
+nothing ([#3869](https://github.com/unwired-dev/product/issues/3869)). Like the reader's keys,
+they still type, or delete, in a focused field, and do nothing while the Command Palette or
+Settings covers the Inbox or a sheet or popover is open.
 Opening a message, as from a notification, ends selecting, and so does anything that hides the
 selection's controls or its toast: a window narrowed to compact width, a Draft docked beside the
 list, or Mailboxes taking the list's place at the accessibility text sizes; each also withholds
@@ -743,7 +767,12 @@ every listed message, as **Select All** does, but never deselects them, and Esca
 Command-period ends selecting, as **Done** does, following the Mac's Select All and Clear
 Selection. The window takes both keys only then, and not while the Command Palette, Settings or a
 sheet covers the Inbox, so a focused field keeps its own Command-A and a popover, sheet or the
-palette its own Escape.
+palette its own Escape. Under the same conditions Shift-Down and Shift-Up
+([#3877](https://github.com/unwired-dev/product/issues/3877)) select the message row below or above
+the one last tapped or extended to, or the first or last message row before any is, and scroll it
+to the list's middle, following the Mac's Extend Selection: Drafts and Outbox rows are skipped, a
+row already selected stays selected, and nothing changes at either end. They carry no Command, so
+a focused field keeps them for its own text selection.
 
 Opening an unread message reads it ([#2080](https://github.com/unwired-dev/product/issues/2080))
 as its Mail Profile's **Mark as Read** setting says

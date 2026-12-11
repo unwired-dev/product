@@ -3,6 +3,13 @@ import type { NativeSavedSearches } from '@private-email/mail-core/saved-searche
 
 import { createSavedSearches } from '@private-email/mail-core/saved-searches';
 
+import type { SyntheticProductSync } from '../src/testing/drafts.ts';
+
+import {
+  createSyntheticProductSync,
+  syntheticSavedSearchSync,
+} from '../src/testing/drafts.ts';
+
 const contracts = {
   id: 'search-1',
   name: 'Contracts 2026',
@@ -16,8 +23,9 @@ const fromMum = {
   view: { mailbox: 'gmail', folder: 'Family' },
 };
 
-// Native storage as the store reads it: one document for the account that wrote it.
-const storage = () => {
+// Native storage as the store reads it: one document for the account that wrote it. With `server`,
+// the store also synchronizes through it.
+const storage = (server?: SyntheticProductSync) => {
   const state: {
     account: string;
     // `cached` while registration has not verified again, as offline after a relaunch.
@@ -76,8 +84,15 @@ const storage = () => {
       failed: false,
     }),
   };
-  const relaunch = () => createSavedSearches(native, registration);
-  return { state, store: relaunch(), relaunch };
+  const sync =
+    server === undefined ? undefined : syntheticSavedSearchSync(server);
+  const relaunch = () =>
+    createSavedSearches(
+      native,
+      registration,
+      sync === undefined ? undefined : { native: sync },
+    );
+  return { state, store: relaunch(), relaunch, sync };
 };
 
 describe('stored Saved Searches', () => {
@@ -98,36 +113,46 @@ describe('stored Saved Searches', () => {
       ]),
     ).resolves.toStrictEqual([
       [
-        { ...contracts, profile: 'primary' },
-        { ...fromMum, profile: 'primary' },
+        { ...contracts, profile: 'primary', pending: true },
+        { ...fromMum, profile: 'primary', pending: true },
       ],
-      [{ ...contracts, id: 'search-3', profile: 'work' }],
+      [{ ...contracts, id: 'search-3', profile: 'work', pending: true }],
     ]);
   });
 
-  it('renames a Saved Search in place and removes one', async () => {
+  it('renames a Saved Search in place and removes one, never renaming one back', async () => {
     expect.hasAssertions();
     const { store } = storage();
     await store.save('primary', contracts);
     await store.save('primary', fromMum);
-    await expect(
-      store.save('primary', { ...contracts, name: 'Leases' }),
-    ).resolves.toBe(true);
+    await expect(store.rename('primary', contracts.id, 'Leases')).resolves.toBe(
+      true,
+    );
+    await expect(store.rename('primary', contracts.id, ' ')).resolves.toBe(
+      false,
+    );
     await expect(store.remove('primary', fromMum.id)).resolves.toBe(true);
+    // A rename asked before another window removed it leaves it removed.
+    await expect(store.rename('primary', fromMum.id, 'Mum')).resolves.toBe(
+      false,
+    );
     await expect(store.searches('primary')).resolves.toStrictEqual([
-      { ...contracts, name: 'Leases', profile: 'primary' },
+      { ...contracts, name: 'Leases', profile: 'primary', pending: true },
     ]);
   });
 
-  it("refuses to replace or remove another Profile's Saved Search", async () => {
+  it("refuses to replace, rename or remove another Profile's Saved Search", async () => {
     expect.hasAssertions();
     const { state, store } = storage();
     await store.save('work', contracts);
     const { commits, document } = state;
     await expect(
-      store.save('primary', { ...contracts, name: 'Taken' }),
-    ).resolves.toBe(false);
-    await expect(store.remove('primary', contracts.id)).resolves.toBe(false);
+      Promise.all([
+        store.save('primary', { ...contracts, name: 'Taken' }),
+        store.rename('primary', contracts.id, 'Taken'),
+        store.remove('primary', contracts.id),
+      ]),
+    ).resolves.toStrictEqual([false, false, false]);
     expect(state.commits).toBe(commits);
     expect(state.document).toBe(document);
     await expect(store.searches('primary')).resolves.toStrictEqual([]);
@@ -161,7 +186,7 @@ describe('stored Saved Searches', () => {
     await expect(store.remove('primary', 'search-9')).resolves.toBe(true);
     expect(state.commits).toBe(commits);
     await expect(relaunch().searches('primary')).resolves.toStrictEqual([
-      { ...contracts, profile: 'primary' },
+      { ...contracts, profile: 'primary', pending: true },
     ]);
   });
 
@@ -224,5 +249,169 @@ describe('stored Saved Searches', () => {
       '{"searches":[{"id":"search-1","profile":"primary","name":"Leases","query":"x","view":{"connection":"gmail"}}]}';
     await expect(store.searches('primary')).resolves.toBeUndefined();
     expect(JSON.stringify(error.mock.calls)).not.toContain('connection');
+  });
+});
+
+describe('synchronized Saved Searches', () => {
+  // Two Trusted Devices of one Product Account sharing Private Sync.
+  const devices = () => {
+    const server = createSyntheticProductSync();
+    return { server, mac: storage(server).store, phone: storage(server).store };
+  };
+  const synced = (search: typeof contracts | typeof fromMum) => ({
+    ...search,
+    profile: 'primary',
+    pending: false,
+  });
+
+  it("carries a Saved Search's addition, rename and removal to another device of its Profile", async () => {
+    expect.hasAssertions();
+    const { mac, phone } = devices();
+    await mac.save('primary', fromMum);
+    await mac.synchronize();
+    await phone.synchronize();
+    await expect(phone.searches('primary')).resolves.toStrictEqual([
+      synced(fromMum),
+    ]);
+    await expect(phone.searches('work')).resolves.toStrictEqual([]);
+
+    await phone.save('primary', { ...fromMum, name: 'Family' });
+    await phone.synchronize();
+    await mac.synchronize();
+    await expect(mac.searches('primary')).resolves.toStrictEqual([
+      { ...synced(fromMum), name: 'Family' },
+    ]);
+
+    await mac.remove('primary', fromMum.id);
+    await mac.synchronize();
+    await phone.synchronize();
+    await expect(phone.searches('primary')).resolves.toStrictEqual([]);
+  });
+
+  it('removes a Saved Search only while it is the version shown, never one another device wrote', async () => {
+    expect.hasAssertions();
+    const { mac, phone } = devices();
+    await mac.save('primary', contracts);
+    await mac.synchronize();
+    await phone.synchronize();
+    const [shown] = (await mac.searches('primary'))!;
+    // A Saved Search as `searches` lists it saves as it is.
+    await expect(mac.save('primary', shown!)).resolves.toBe(true);
+    await phone.save('primary', { ...contracts, name: 'Leases' });
+    await phone.synchronize();
+    await mac.synchronize();
+    await expect(mac.remove('primary', contracts.id, shown)).resolves.toBe(
+      false,
+    );
+    await expect(mac.searches('primary')).resolves.toStrictEqual([
+      { ...synced(contracts), name: 'Leases' },
+    ]);
+    const [current] = (await mac.searches('primary'))!;
+    await expect(mac.remove('primary', contracts.id, current)).resolves.toBe(
+      true,
+    );
+    await expect(mac.searches('primary')).resolves.toStrictEqual([]);
+  });
+
+  it('keeps an offline save pending and publishes it once Private Sync is back', async () => {
+    expect.hasAssertions();
+    const { server, mac, phone } = devices();
+    server.setReachable(false);
+    await expect(mac.save('primary', contracts)).resolves.toBe(true);
+    await mac.synchronize();
+    await expect(mac.searches('primary')).resolves.toStrictEqual([
+      { ...contracts, profile: 'primary', pending: true },
+    ]);
+
+    server.setReachable(true);
+    await mac.synchronize();
+    await phone.synchronize();
+    await expect(mac.searches('primary')).resolves.toStrictEqual([
+      synced(contracts),
+    ]);
+    await expect(phone.searches('primary')).resolves.toStrictEqual([
+      synced(contracts),
+    ]);
+  });
+
+  it('keeps both sides of a rename race and an edit made while another device removed it', async () => {
+    expect.hasAssertions();
+    const { mac, phone } = devices();
+    await mac.save('primary', contracts);
+    await mac.save('primary', fromMum);
+    await mac.synchronize();
+    await phone.synchronize();
+
+    await mac.save('primary', { ...contracts, name: 'Leases' });
+    await mac.remove('primary', fromMum.id);
+    await mac.synchronize();
+    await phone.save('primary', { ...contracts, name: 'Rentals' });
+    await phone.save('primary', {
+      ...fromMum,
+      query: 'from:mum has:attachment',
+    });
+    await phone.synchronize();
+    await mac.synchronize();
+
+    const merged = [
+      { ...synced(contracts), name: 'Leases' },
+      { ...synced(fromMum), query: 'from:mum has:attachment' },
+      {
+        ...synced(contracts),
+        id: 'search-1-conflict-1',
+        name: 'Rentals',
+        conflict: true,
+      },
+    ];
+    await expect(phone.searches('primary')).resolves.toStrictEqual(merged);
+    await expect(mac.searches('primary')).resolves.toStrictEqual(merged);
+  });
+
+  it('changes nothing for a record that does not open, was replayed or names a view field it does not know', async () => {
+    expect.hasAssertions();
+    const { server, mac, phone } = devices();
+    const identifier = `profile-saved-search.${contracts.id}`;
+    await mac.save('primary', contracts);
+    await mac.synchronize();
+    const first = String(server.get('account-1', identifier)?.sealed);
+    await mac.save('primary', { ...contracts, name: 'Leases' });
+    await mac.synchronize();
+    await phone.synchronize();
+    const current = await phone.searches('primary');
+
+    server.replace('account-1', identifier, first);
+    await phone.synchronize();
+    await expect(phone.searches('primary')).resolves.toStrictEqual(current);
+
+    // Another device's newer record whose view names a field this model does not know.
+    const widened = {
+      search: {
+        ...contracts,
+        profile: 'primary',
+        view: { connection: 'gmail' },
+      },
+      write: 'other-device',
+    };
+    server.replace(
+      'account-1',
+      identifier,
+      server.seal(
+        'account-1',
+        identifier,
+        JSON.stringify({
+          id: contracts.id,
+          version: 9,
+          search: JSON.stringify(widened),
+        }),
+      ),
+    );
+    await phone.synchronize();
+    await expect(phone.searches('primary')).resolves.toStrictEqual(current);
+
+    // A record that does not open is never taken for a removal or overwritten.
+    server.replace('account-1', identifier, 'damaged');
+    await phone.remove('primary', contracts.id);
+    await phone.synchronize();
+    expect(server.get('account-1', identifier)?.sealed).toBe('damaged');
   });
 });

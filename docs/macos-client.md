@@ -295,7 +295,8 @@ them ([#3437](https://github.com/unwired-dev/product/issues/3437)).
 Command-Return sends the key window's open Draft, in an Inbox window's composer
 or a New Message window, as its Send button does: the same checks run first, and
 it does nothing while that Send is unavailable or no Draft is open. It works from
-any of the composer's fields and is unavailable while a sheet is open on the
+any of the composer's fields, and from the Draft editor page's body
+([#3880](https://github.com/unwired-dev/product/issues/3880)), and is unavailable while a sheet is open on the
 window. Its File menu item is hidden, as the approved menu frames draw none; the
 Keyboard Shortcuts sheet lists it
 ([#3440](https://github.com/unwired-dev/product/issues/3440)).

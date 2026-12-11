@@ -5,6 +5,7 @@ import type {
 import type {
   CapturedDraftText,
   DraftTextPurpose,
+  TextTool,
 } from '@private-email/mail-core/assistance';
 import type {
   Draft,
@@ -31,6 +32,7 @@ import {
 } from '@private-email/draft-editor/messages';
 import { editorPage } from '@private-email/draft-editor/page';
 import {
+  canRewrite,
   canSuggestReply,
   captureDraftText,
   capturePrompt,
@@ -55,8 +57,9 @@ import {
   profileOf,
   recipientRole,
   sameContent,
+  signatureOffer,
   withAsset,
-  withSender,
+  withSignedSender,
 } from '@private-email/mail-core/drafts';
 import { applyTemplate } from '@private-email/mail-core/mail-templates';
 import {
@@ -111,6 +114,7 @@ import {
   finishedEntries,
   isSlashInsert,
   isSlashTool,
+  layoutStyles,
   padFieldInset,
   padInset,
   presentationOf,
@@ -131,6 +135,8 @@ import {
   useSlashMenu,
   useTemplateItems,
 } from './composer.tsx';
+import { DroppedAssistance } from './draft-assistance.tsx';
+import { DraftSignature } from './draft-signature.tsx';
 import {
   PhoneControls,
   phoneControlsInset,
@@ -161,13 +167,25 @@ import { textStyles, usePalette } from './theme.ts';
 import { TranslationContext } from './translation.tsx';
 
 const s = composerStyles;
+// A Writing tools card at the page text's inset, as the frames place it.
+const reviewInset = StyleSheet.create({
+  compact: { paddingHorizontal: 20 },
+  regular: { paddingHorizontal: padInset },
+});
+// The regular composer's minimum body height.
+const bodyHeight = 160;
+// Where a signed Draft's short page ends on iPhone: its last line at 122pt, then 13pt.
+const compactSignedEnd = 135;
+// The signature's caret moves, which the current composer follows for its Undo history; the page
+// keeps its own.
+const ignore = () => undefined;
 const styles = StyleSheet.create({
   scroll: { flexGrow: 1 },
-  // The regular composer's minimum body height.
-  // Over the fields below, for the Slash Command Menu.
-  body: { flex: 1, minHeight: 160, zIndex: 1 },
+  // The body and its signature; over the fields below, for the Slash Command Menu.
+  body: { flex: 1, zIndex: 1 },
+  signedPage: { flexGrow: 0, flexShrink: 1 },
   page: { flex: 1, backgroundColor: 'transparent' },
-  review: { paddingHorizontal: spacing.l, paddingTop: spacing.m },
+  review: { paddingTop: spacing.m },
   // The Slash Command Menu floats over the body, from the caret's line.
   slashLine: {
     position: 'absolute',
@@ -195,11 +213,36 @@ const styles = StyleSheet.create({
 // so its first line moves up as lines are added until it reaches the top; in the regular layout
 // 36.8pt in and 24pt below the format bar, in 25pt lines, as the current composer's body. Both
 // draw in the primary text colour, with no space between paragraphs beyond their lines, and the
-// caret in the accent fill.
-const pageStyle = (size: 'compact' | 'regular') =>
+// caret in the accent fill. Below a signed Draft's last line, the space leaves its signature's
+// caption 12pt below it on iPhone and 16pt on iPad, as the S1 frames draw it (#3902).
+const pageStyle = (size: 'compact' | 'regular', signed: boolean) =>
   Platform.OS === 'ios'
-    ? `document.documentElement.style.cssText = '${size === 'regular' ? `--draft-inset-top: 24px; --draft-inset-x: ${padInset}px; --draft-line-height: calc(25 / 17)` : '--draft-inset-top: 4px; --draft-inset-x: 20px; --draft-line-height: calc(22 / 17); --draft-display: flex; --draft-end-space: max(0px, calc(100vh - 126px))'}; --draft-paragraph-gap: 0; --draft-text: light-dark(${palette.light.textPrimary}, ${palette.dark.textPrimary}); --draft-caret: light-dark(${palette.light.accentFill}, ${palette.dark.accentFill})';`
+    ? `document.documentElement.style.cssText = '${size === 'regular' ? `--draft-inset-top: 24px; ${signed ? '--draft-inset-bottom: 10.5px; ' : ''}--draft-inset-x: ${padInset}px; --draft-line-height: calc(25 / 17)` : `--draft-inset-top: 4px; ${signed ? '--draft-inset-bottom: 13px; ' : ''}--draft-inset-x: 20px; --draft-line-height: calc(22 / 17); --draft-display: flex; --draft-end-space: max(0px, calc(100vh - ${signed ? compactSignedEnd : 126}px))`}; --draft-paragraph-gap: 0; --draft-text: light-dark(${palette.light.textPrimary}, ${palette.dark.textPrimary}); --draft-caret: light-dark(${palette.light.accentFill}, ${palette.dark.accentFill})'; document.documentElement.toggleAttribute('data-draft-flush-end', ${signed});`
     : '';
+
+// As in the current composer, a signed Draft's page ends after the last line it reports, down to the
+// room its signature leaves, and the space after the signature grows instead; an unsigned page
+// fills the body.
+const pageLayout = (
+  draft: Draft,
+  size: 'compact' | 'regular',
+  {
+    reported,
+    signature,
+  }: Readonly<{ reported: number | undefined; signature: number }>,
+) => {
+  if (draft.signature === undefined || reported === undefined) {
+    return { area: { minHeight: bodyHeight + signature }, page: s.fill };
+  }
+  // On iPhone a short body still ends its last line 122pt below the page's top.
+  const height =
+    size === 'compact' ? Math.max(reported, compactSignedEnd) : reported;
+  const minHeight = Math.min(height, bodyHeight);
+  return {
+    area: { minHeight: minHeight + signature },
+    page: [styles.signedPage, { flexBasis: height, minHeight }],
+  };
+};
 
 type PageKey = Extract<PageMessage, { type: 'key' }>['key'];
 
@@ -557,6 +600,43 @@ function PageSend({
   );
 }
 
+// Whether a text tool has text in the body at the selection the page reports, outside a table.
+const rewritableIn = (body: Draft['body'], page: PageState | undefined) =>
+  page !== undefined && page.table !== true && canRewrite(body, page.selection);
+
+// The current composer's stale-result card, while an edit in the page has dropped a text tool's
+// result; Rewrite Again runs the tool on the selection the page reports, outside a table.
+function PageDroppedAssistance({
+  dropped,
+  body,
+  page,
+  onRewrite,
+  onClose,
+}: {
+  readonly dropped: TextTool | undefined;
+  readonly body: Draft['body'];
+  readonly page: PageState | undefined;
+  readonly onRewrite: (tool: TextTool) => void;
+  readonly onClose: () => void;
+}) {
+  const { size } = use(ComposerLayoutContext);
+  if (dropped === undefined) {
+    return null;
+  }
+  return (
+    <View style={[styles.review, reviewInset[size]]}>
+      <DroppedAssistance
+        purpose={dropped}
+        rewritable={rewritableIn(body, page)}
+        onRewrite={() => {
+          onRewrite(dropped);
+        }}
+        onClose={onClose}
+      />
+    </View>
+  );
+}
+
 function EvaluationEditor({
   page,
   initial,
@@ -618,6 +698,10 @@ function EvaluationEditor({
   };
   // Undefined until the page reports that it is ready for commands.
   const [pageState, setPageState] = useState<PageState>();
+  // Where the page's last line ends, and the signature's height, so a signed Draft's page ends
+  // there and its signature follows that line.
+  const [pageHeight, setPageHeight] = useState<number>();
+  const [signatureHeight, setSignatureHeight] = useState(0);
   const pageNow = useRef<PageState>(undefined);
   // Selection reports may arrive before the body at their revision.
   const bodyRevision = useRef(0);
@@ -637,6 +721,9 @@ function EvaluationEditor({
     setOpen('format');
   }
   const [closing, setClosing] = useState<Closing>();
+  // The connection a From change kept an edited signature for, whose banner offers its own.
+  const [offered, setOffered] = useState<string>();
+  const [inSignature, setInSignature] = useState(false);
   // Why the last Send left this Draft here.
   const [refused, setRefused] = useState<SendRefusal>();
   const [noticed, notice] = useNoticeCount();
@@ -706,6 +793,10 @@ function EvaluationEditor({
       }
     };
   }, [rebind, store]);
+  // The text tool whose result an edit in the page dropped, until Rewrite Again or Close, and the
+  // capture whose request is running or whose result waits to be used.
+  const [dropped, setDropped] = useState<TextTool>();
+  const pendingNow = useRef<number>(undefined);
   // Body text captured for an explicitly requested translation, rewrite or reply suggestion, until
   // its result is applied or the original kept.
   const profile = use(MailAssistanceProfileContext);
@@ -717,8 +808,25 @@ function EvaluationEditor({
   const forget = useCallback(() => {
     captureNow.current = undefined;
     setCaptured(undefined);
+    setDropped(undefined);
   }, []);
   const assistanceEnabled = useMailAssistanceLifetime(forget);
+  // A page edit retires captured text, as in the current composer, and says so when a body edit
+  // drops a text tool's result.
+  const retire = (edited: boolean) => {
+    const dropping = captureNow.current;
+    if (dropping === undefined) {
+      return;
+    }
+    forget();
+    if (
+      edited &&
+      isTextTool(dropping.purpose) &&
+      pendingNow.current === dropping.id
+    ) {
+      setDropped(dropping.purpose);
+    }
+  };
   const assistance = use(AssistanceContext);
   const translation = use(TranslationContext);
   const generatePrompt = usePagePrompt({
@@ -756,8 +864,9 @@ function EvaluationEditor({
   // An edit in this editor only; the store learns of it on Save Draft or Send. The body a frozen
   // report carries, even one that arrives late, leaves a failed finish's notice in place.
   // fallow-ignore-next-line complexity -- The lifecycle and composer suites cover each branch.
+  const refuses = () => busy.current && paused.current === undefined;
   const change = (next: Draft, frozen = false) => {
-    if (busy.current && paused.current === undefined) {
+    if (refuses()) {
       return;
     }
     authored.current = next;
@@ -899,6 +1008,7 @@ function EvaluationEditor({
     };
     captureNow.current = next;
     setCaptured(next);
+    setDropped(undefined);
     // On iPad a text tool's review takes the whole window, as Expand does.
     if (isTextTool(next.purpose) && !expanded) {
       onExpand?.();
@@ -1300,7 +1410,9 @@ function EvaluationEditor({
   // The page's requests other than edit reports: a paste carrying images, which native code reads
   // from the pasteboard, and the menus' keys. iPhone and iPad give native code no access to files
   // dropped on the page.
-  const request = (message: Exclude<PageMessage, { type: 'update' }>) => {
+  const request = (
+    message: Exclude<PageMessage, { type: 'update' | 'height' }>,
+  ) => {
     if (message.type === 'paste') {
       void add('paste', true);
     } else if (message.type === 'key') {
@@ -1313,19 +1425,21 @@ function EvaluationEditor({
   // oxlint-disable-next-line react/hook-use-state -- Injected once, before the page's script.
   const [injected] = useState(
     () =>
-      `window.draftEditor = ${JSON.stringify({ document: opening.body, attachments: opening.attachments ?? [], label: t('drafts.body') })}; ${pageStyle(layout.size)} true;`,
+      `window.draftEditor = ${JSON.stringify({ document: opening.body, attachments: opening.attachments ?? [], label: t('drafts.body') })}; ${pageStyle(layout.size, opening.signature !== undefined)} true;`,
   );
-  // A resize between the iPad and iPhone layouts restyles the page's body once it is ready, and
-  // has an open menu follow its rewrapped line.
-  const styled = useRef(layout.size);
+  // A resize between the iPad and iPhone layouts, or a signature added or removed, restyles the
+  // page's body once it is ready, and has an open menu follow its rewrapped line.
+  const signedPage = draft.signature !== undefined;
+  const styled = useRef(`${layout.size} ${opening.signature !== undefined}`);
   useEffect(() => {
-    if (ready && styled.current !== layout.size) {
-      styled.current = layout.size;
+    const style = `${layout.size} ${signedPage}`;
+    if (ready && styled.current !== style) {
+      styled.current = style;
       view.current?.injectJavaScript(
-        `${pageStyle(layout.size)} window.dispatchEvent(new Event('resize')); true;`,
+        `${pageStyle(layout.size, signedPage)} window.dispatchEvent(new Event('resize')); true;`,
       );
     }
-  }, [ready, layout.size]);
+  }, [ready, layout.size, signedPage]);
   // Entries still being typed become recipients; an invalid one keeps the Draft here.
   const finishEntries = () => {
     let finished = authored.current;
@@ -1660,9 +1774,15 @@ function EvaluationEditor({
       capture({ prompt });
     },
     onLink: editLink,
+    inSignature,
   };
   // Controls appear once the page reports that it is ready for commands.
   const shown = stopped || closing === 'saving' ? undefined : pageState;
+  const editable = closing !== 'saving' && !sending;
+  const sized = pageLayout(draft, layout.size, {
+    reported: pageHeight,
+    signature: signatureHeight,
+  });
   const phone = layout.size === 'compact' ? shown : undefined;
   const retained = useRetainedControls(
     pageState,
@@ -1713,9 +1833,30 @@ function EvaluationEditor({
             sender={
               <SendingMailbox
                 draft={draft}
-                editable={closing !== 'saving' && !sending}
+                editable={editable}
+                // fallow-ignore-next-line code-duplication -- The current composer changes From the same way.
                 onChange={(mailbox) => {
-                  change(withSender(authored.current, mailbox));
+                  // One edit changes From and the signature that follows it.
+                  const before = authored.current;
+                  const next = withSignedSender(before, mailbox);
+                  if (next === before) {
+                    return;
+                  }
+                  change(next);
+                  // The banner's choice, or the warning when the signature cannot be read and the
+                  // Draft has none.
+                  setOffered(signatureOffer(next, mailbox));
+                  if (
+                    next.signature !== undefined &&
+                    next.signature !== before.signature
+                  ) {
+                    AccessibilityInfo.announceForAccessibilityWithOptions(
+                      t('drafts.signature.changed', {
+                        address: mailbox.address,
+                      }),
+                      { queue: true },
+                    );
+                  }
                 }}
               />
             }
@@ -1792,7 +1933,7 @@ function EvaluationEditor({
                 </Text>
               ) : null}
               {captured === undefined ? null : (
-                <View style={styles.review}>
+                <View style={[styles.review, reviewInset[layout.size]]}>
                   <CapturedAssistance
                     key={captured.id}
                     captured={captured}
@@ -1800,140 +1941,195 @@ function EvaluationEditor({
                     translation={translation}
                     onApply={applyCaptured}
                     onClose={forget}
+                    onPending={(pending) => {
+                      pendingNow.current = pending ? captured.id : undefined;
+                    }}
                   />
                 </View>
               )}
-              {stopped ? (
-                <View style={s.fill} />
-              ) : (
-                <View style={styles.body}>
-                  <WebView
-                    ref={view}
-                    allowsInlineMediaPlayback={false}
-                    allowsLinkPreview={false}
-                    automaticallyAdjustContentInsets={false}
-                    cacheEnabled={false}
-                    dataDetectorTypes="none"
-                    hideKeyboardAccessoryView
-                    incognito
-                    injectedJavaScriptBeforeContentLoaded={injected}
-                    javaScriptCanOpenWindowsAutomatically={false}
-                    // Closing the Format panel returns to typing where the person left off.
-                    keyboardDisplayRequiresUserAction={false}
-                    mediaPlaybackRequiresUserAction
-                    onContentProcessDidTerminate={stop}
-                    onError={stop}
-                    onMessage={({ nativeEvent }) => {
-                      if (!mounted.current || pageStopped.current) {
-                        return;
-                      }
-                      const message = decodeMessage(nativeEvent.data);
-                      if (message === undefined) {
-                        return;
-                      }
-                      if (message.type !== 'update') {
-                        request(message);
-                        return;
-                      }
-                      // A delayed report of an earlier body revision never replaces a newer one.
-                      if (message.revision < (pageNow.current?.revision ?? 0)) {
-                        return;
-                      }
-                      const {
-                        document: reported,
-                        attachments: attached = [],
-                        type: _,
-                        frozen,
-                        request: freeze,
-                        ...next
-                      } = message;
-                      const flushed =
-                        frozen && next.revision === bodyRevision.current;
-                      const was = pageNow.current?.selection;
-                      menus.moved(
-                        pageNow.current,
-                        next,
-                        reported !== undefined,
-                      );
-                      pageNow.current = next;
-                      setPageState(next);
-                      if (reported === undefined || flushed) {
+              <PageDroppedAssistance
+                dropped={dropped}
+                body={draft.body}
+                page={pageState}
+                onRewrite={(tool) => {
+                  // The page may have reported a body without text before the button disabled.
+                  if (rewritableIn(authored.current.body, pageNow.current)) {
+                    capture(tool);
+                  }
+                }}
+                onClose={() => {
+                  setDropped(undefined);
+                }}
+              />
+              <View style={[styles.body, sized.area]}>
+                {stopped ? (
+                  <View style={s.fill} />
+                ) : (
+                  <View style={sized.page}>
+                    <WebView
+                      ref={view}
+                      allowsInlineMediaPlayback={false}
+                      allowsLinkPreview={false}
+                      automaticallyAdjustContentInsets={false}
+                      cacheEnabled={false}
+                      dataDetectorTypes="none"
+                      hideKeyboardAccessoryView
+                      incognito
+                      injectedJavaScriptBeforeContentLoaded={injected}
+                      javaScriptCanOpenWindowsAutomatically={false}
+                      // Closing the Format panel returns to typing where the person left off.
+                      keyboardDisplayRequiresUserAction={false}
+                      mediaPlaybackRequiresUserAction
+                      onContentProcessDidTerminate={stop}
+                      onError={stop}
+                      onMessage={({ nativeEvent }) => {
+                        if (!mounted.current || pageStopped.current) {
+                          return;
+                        }
+                        const message = decodeMessage(nativeEvent.data);
+                        if (message === undefined) {
+                          return;
+                        }
+                        if (message.type === 'height') {
+                          setPageHeight(message.height);
+                          return;
+                        }
+                        if (message.type !== 'update') {
+                          request(message);
+                          return;
+                        }
+                        // A delayed report of an earlier body revision never replaces a newer one.
+                        if (
+                          message.revision < (pageNow.current?.revision ?? 0)
+                        ) {
+                          return;
+                        }
+                        const {
+                          document: reported,
+                          attachments: attached = [],
+                          type: _,
+                          frozen,
+                          request: freeze,
+                          ...next
+                        } = message;
+                        const flushed =
+                          frozen && next.revision === bodyRevision.current;
+                        const was = pageNow.current?.selection;
+                        menus.moved(
+                          pageNow.current,
+                          next,
+                          reported !== undefined,
+                        );
+                        pageNow.current = next;
+                        setPageState(next);
+                        if (reported === undefined || flushed) {
+                          if (freeze !== undefined) {
+                            paused.current?.(freeze);
+                          }
+                          return;
+                        }
+                        bodyRevision.current = next.revision;
+                        replacing.current = false;
+                        const previous = authored.current;
+                        const { body, attachments } = knownAssets(
+                          known.current,
+                          {
+                            document: reported,
+                            attachments: attached,
+                          },
+                        );
+                        // Adding an attachment reports the body unchanged.
+                        retire(!sameContent({ ...previous, body }, previous));
+                        change(
+                          {
+                            ...previous,
+                            body,
+                            ...(attachments.length === 0 &&
+                            previous.attachments === undefined
+                              ? {}
+                              : { attachments }),
+                          },
+                          frozen,
+                        );
+                        reportedEdit(
+                          next.replaced,
+                          { body: textOf(previous.body), selection: was },
+                          { ...next, body: textOf(body) },
+                        );
+                        afterSlash(next.replaced);
+                        afterTemplate(next);
+                        afterRecipient(next);
                         if (freeze !== undefined) {
                           paused.current?.(freeze);
                         }
-                        return;
+                      }}
+                      // Only the page itself loads; every navigation it could start is cancelled.
+                      onShouldStartLoadWithRequest={({ url, navigationType }) =>
+                        url === 'about:blank' && navigationType === 'other'
                       }
-                      bodyRevision.current = next.revision;
-                      replacing.current = false;
-                      // Editing again retires captured text, as in the current composer.
-                      forget();
-                      const previous = authored.current;
-                      const { body, attachments } = knownAssets(known.current, {
-                        document: reported,
-                        attachments: attached,
-                      });
-                      change(
-                        {
-                          ...previous,
-                          body,
-                          ...(attachments.length === 0 &&
-                          previous.attachments === undefined
-                            ? {}
-                            : { attachments }),
-                        },
-                        frozen,
-                      );
-                      reportedEdit(
-                        next.replaced,
-                        { body: textOf(previous.body), selection: was },
-                        { ...next, body: textOf(body) },
-                      );
-                      afterSlash(next.replaced);
-                      afterTemplate(next);
-                      afterRecipient(next);
-                      if (freeze !== undefined) {
-                        paused.current?.(freeze);
+                      pointerEvents={closing === 'saving' ? 'none' : 'auto'}
+                      originWhitelist={['*']}
+                      setSupportMultipleWindows={false}
+                      source={source}
+                      style={[
+                        styles.page,
+                        { backgroundColor: colors.surfaceContent },
+                      ]}
+                    />
+                    <PageSlashMenu
+                      page={pageState}
+                      viewport={viewport}
+                      placeRef={placeSlash}
+                      // On iPhone the menu ends 8pt above the floating controls.
+                      reserve={Math.max(
+                        phoneControlsInset(phone, open),
+                        spacing.s,
+                      )}
+                      shown={slashMenu.shown}
+                      titleOf={slashMenu.titleOf}
+                      onChoose={chooseSlash}
+                    />
+                    <PageRecipientMenu
+                      page={pageState}
+                      viewport={viewport}
+                      placeRef={placeSlash}
+                      reserve={Math.max(
+                        phoneControlsInset(phone, open),
+                        spacing.s,
+                      )}
+                      shown={recipientMenu.shown}
+                      onAccept={chooseRecipient}
+                    />
+                  </View>
+                )}
+                <View
+                  onLayout={({ nativeEvent }) => {
+                    setSignatureHeight(nativeEvent.layout.height);
+                  }}>
+                  <DraftSignature
+                    draft={draft}
+                    getDraft={getDraft}
+                    offered={offered}
+                    editable={editable}
+                    size={layout.size}
+                    style={layoutStyles[layout.size].signature}
+                    onFocusChange={setInSignature}
+                    onTab={() => {
+                      run({ type: 'focus' });
+                    }}
+                    onChange={(next) => {
+                      change(next);
+                    }}
+                    onMove={ignore}
+                    onSettle={() => {
+                      // A banner choice queued behind Save Draft or Send changed nothing.
+                      if (!refuses()) {
+                        setOffered(undefined);
                       }
                     }}
-                    // Only the page itself loads; every navigation it could start is cancelled.
-                    onShouldStartLoadWithRequest={({ url, navigationType }) =>
-                      url === 'about:blank' && navigationType === 'other'
-                    }
-                    pointerEvents={closing === 'saving' ? 'none' : 'auto'}
-                    originWhitelist={['*']}
-                    setSupportMultipleWindows={false}
-                    source={source}
-                    style={[
-                      styles.page,
-                      { backgroundColor: colors.surfaceContent },
-                    ]}
-                  />
-                  <PageSlashMenu
-                    page={pageState}
-                    viewport={viewport}
-                    placeRef={placeSlash}
-                    // On iPhone the menu ends 8pt above the floating controls.
-                    reserve={Math.max(
-                      phoneControlsInset(phone, open),
-                      spacing.s,
-                    )}
-                    shown={slashMenu.shown}
-                    titleOf={slashMenu.titleOf}
-                    onChoose={chooseSlash}
-                  />
-                  <PageRecipientMenu
-                    page={pageState}
-                    viewport={viewport}
-                    placeRef={placeSlash}
-                    reserve={Math.max(
-                      phoneControlsInset(phone, open),
-                      spacing.s,
-                    )}
-                    shown={recipientMenu.shown}
-                    onAccept={chooseRecipient}
                   />
                 </View>
-              )}
+              </View>
               <QuotedText quoted={draft.quoted} />
               <DraftAssets
                 draft={owned}
@@ -1955,7 +2151,7 @@ function EvaluationEditor({
               <DraftFields
                 draft={draft}
                 getDraft={getDraft}
-                editable={closing !== 'saving' && !sending}
+                editable={editable}
                 onChange={changeFields}
                 onCaretMove={() => {
                   setOpen(undefined);

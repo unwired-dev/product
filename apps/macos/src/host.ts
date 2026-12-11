@@ -49,6 +49,7 @@ export const {
   gmailMailboxes,
   drafts,
   mailTemplates,
+  savedSearches,
   sendReminders,
   blockedSenders,
   pins,

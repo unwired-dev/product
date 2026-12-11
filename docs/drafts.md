@@ -83,6 +83,8 @@ transport and known native exit gaps.
   Profile. When that overlay already holds another Draft, Save Draft first asks;
   **Save Other Draft and Return** saves that Draft to Drafts and brings this one
   in, and Cancel leaves both where they are. **Cancel** keeps the window open.
+  The [Draft editor page](draft-editor-evaluation.md) composer does the same
+  ([#3899](https://github.com/unwired-dev/product/issues/3899)).
   Quitting, and closing a New Message window a notification opened, ask as an
   Inbox window's composer does. Several New Message windows can be open, and AppKit
   does not restore them. A New Message window closes if its Product Account is
@@ -107,7 +109,9 @@ transport and known native exit gaps.
   On the Mac, a Draft the composer opens takes keyboard focus once: **To** while it
   has no recipient, as a New Message or Forward does, and otherwise the body, as a
   Reply or a saved Draft with a recipient does
-  ([#3734](https://github.com/unwired-dev/product/issues/3734)).
+  ([#3734](https://github.com/unwired-dev/product/issues/3734)); the Mac's
+  [Draft editor page](draft-editor-evaluation.md) composer does the same, focusing its
+  page body once the page is ready ([#3878](https://github.com/unwired-dev/product/issues/3878)).
   The floating search and New Message bar hides while composing. On Mac,
   **Search Mail** reveals it without closing the Draft; New Message remains
   available through the Command Palette and asks before switching the
@@ -596,7 +600,10 @@ be, unless Keep Edited Signature kept the Draft without one; Try Again adds the
 signature once it reads, and Send stays available. With a hardware keyboard,
 Down Arrow from the body's last line moves into the signature; on Mac and iPad,
 Tab outside a list does too, and Shift-Tab moves back. A signature holds no Inline Image, so Insert Image is
-unavailable while it has the caret.
+unavailable while it has the caret. On iPhone and iPad the
+[Draft editor page](draft-editor-evaluation.md) composer starts its Drafts with the
+signature too and shows it after the page body, with the same banner and warning
+([#3902](https://github.com/unwired-dev/product/issues/3902)); the Mac one does not yet.
 
 A [Mail Template](domain/messages-and-delivery.md) has a name, a subject and a
 body ([#2022](https://github.com/unwired-dev/product/issues/2022), a first slice
