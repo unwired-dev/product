@@ -2617,6 +2617,126 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(window.textFields["Search senders and subjects"].exists)
   }
 
+  // #3875: Save Search… on a search's results names it in a sheet; the sidebar's Saved Searches
+  // section reopens it under its name, and its context menu renames and deletes it. The captures
+  // are named after the frames: "Search Results" (85:10128, 85:31156) and "Saved Search menu"
+  // (1299:33677, 1299:34062).
+  func testSavedSearches() throws {
+    try savedSearches(appearance: "Light")
+  }
+
+  func testSavedSearchesDark() throws {
+    try savedSearches(appearance: "Dark")
+  }
+
+  private func savedSearches(appearance: String) throws {
+    continueAfterFailure = false
+    executionTimeAllowance = 600
+    let env = ProcessInfo.processInfo.environment
+    XCTAssertEqual(env["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    func attach(_ name: String, _ screenshot: XCUIScreenshot) {
+      let attachment = XCTAttachment(screenshot: screenshot)
+      attachment.name = "\(name) (\(appearance))"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+    }
+    func row(_ subject: String) -> XCUIElement {
+      window.buttons.matching(NSPredicate(format: "label CONTAINS %@", subject)).firstMatch
+    }
+    // A sidebar row, which its context menu's host may repeat.
+    func savedRow(_ name: String) -> XCUIElement { window.buttons[name].firstMatch }
+    // The frames' 1280×800 window. A drag can end several points short, so a short drag repeats.
+    for _ in 0..<3
+    where abs(window.frame.width - 1280) > 5 || abs(window.frame.height - 800) > 5 {
+      let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+        .withOffset(CGVector(dx: -2, dy: -2))
+      corner.click(
+        forDuration: 0.2,
+        thenDragTo: corner.withOffset(
+          CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
+        withVelocity: .slow, thenHoldForDuration: 0.5)
+    }
+    XCTAssertEqual(window.frame.width, 1280, accuracy: 5)
+    XCTAssertEqual(window.frame.height, 800, accuracy: 5)
+    window.buttons["All Inboxes"].click()
+    // The mock connections list more folders than the frames; collapsing the Microsoft section
+    // keeps the Saved Searches section on screen, as the frames show it.
+    let microsoft = window.buttons.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Microsoft · ")
+    ).firstMatch
+    microsoft.click()
+    waitUntil { microsoft.value as? String == "Collapsed" }
+    let search = window.textFields["Search senders and subjects"]
+    let sheet = window.sheets.firstMatch
+    // Saves the search for `query` as `name`.
+    func save(_ query: String, as name: String) {
+      search.click()
+      waitForFocus(search)
+      app.typeKey("a", modifierFlags: .command)
+      app.typeText(query)
+      let saveSearch = window.buttons["Save Search…"]
+      XCTAssertTrue(saveSearch.waitForExistence(timeout: 15))
+      saveSearch.click()
+      XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+      sheet.textFields.firstMatch.typeText(name)
+      sheet.buttons["Save"].click()
+      XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
+      XCTAssertTrue(savedRow(name).waitForExistence(timeout: 15))
+    }
+    save("Outlook update 00", as: "Outlook updates")
+    save("Gmail update 00", as: "Gmail updates")
+    row("Gmail update 001").click()
+    XCTAssertTrue(window.buttons["Pin"].waitForExistence(timeout: 15))
+    attach("Search Results", window.screenshot())
+
+    // Choosing one shows its results under its name, with the search field hidden.
+    savedRow("Gmail updates").click()
+    let subtitle = window.descendants(matching: .any).matching(
+      NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "Saved search · ", "Saved search · ")
+    ).firstMatch
+    XCTAssertTrue(subtitle.waitForExistence(timeout: 15))
+    XCTAssertTrue(search.waitForNonExistence(timeout: 10))
+    row("Gmail update 001").click()
+    XCTAssertTrue(window.buttons["Pin"].waitForExistence(timeout: 15))
+    savedRow("Gmail updates").rightClick()
+    let rename = app.menuItems["Rename…"]
+    XCTAssertTrue(rename.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.menuItems["Delete Search"].exists)
+    // The menu is its own window, so the screen holds it.
+    attach("Saved Search menu", XCUIScreen.main.screenshot())
+
+    // Rename… starts from the name.
+    rename.click()
+    XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+    XCTAssertEqual(sheet.textFields.firstMatch.value as? String, "Gmail updates")
+    app.typeKey("a", modifierFlags: .command)
+    sheet.textFields.firstMatch.typeText("Gmail news")
+    sheet.buttons["Rename"].click()
+    XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(savedRow("Gmail news").waitForExistence(timeout: 15))
+    XCTAssertTrue(text("Gmail news", in: window).exists)
+
+    // Delete Search removes it; Search then shows the field again.
+    savedRow("Gmail news").rightClick()
+    let delete = app.menuItems["Delete Search"]
+    XCTAssertTrue(delete.waitForExistence(timeout: 5))
+    delete.click()
+    XCTAssertTrue(savedRow("Gmail news").waitForNonExistence(timeout: 15))
+    XCTAssertTrue(savedRow("Outlook updates").exists)
+    runCommand("Search Mail", in: app)
+    XCTAssertTrue(search.waitForExistence(timeout: 10))
+    XCTAssertEqual(search.value as? String, "Gmail update 00")
+  }
+
   struct Event: Decodable {
     let event: String
     let pid: Int
