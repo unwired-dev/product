@@ -965,6 +965,12 @@ app follows under the issue named:
   the system sheet does, rather than opening the palette.
 - **iPhone composer body:** the body fills the sheet and the fields are below
   the fold, which waits for #2119.
+- **iPhone reader navigation bar:** Back and the Previous and Next capsule are
+  system bar items, so UIKit places them 4pt higher than the Thread frames,
+  draws their chevrons at the bar's symbol size, weight and tint (`#0F0F0F`
+  Light, `#FFFFFF` Dark, where the frames draw label at 85%) and draws its own
+  Liquid Glass, with a capsule about 100pt wide where the frames draw 88pt
+  (#3926).
 - **Slash Command Menu:** iPad and iPhone show its Basic Blocks (#2656) and
   the Insert group's Attach File… and Insert Image… (#2668), then the writing
   tools that apply, with the format bar's symbols (#2687), among them Translate
