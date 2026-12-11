@@ -109,7 +109,9 @@ transport and known native exit gaps.
   On the Mac, a Draft the composer opens takes keyboard focus once: **To** while it
   has no recipient, as a New Message or Forward does, and otherwise the body, as a
   Reply or a saved Draft with a recipient does
-  ([#3734](https://github.com/unwired-dev/product/issues/3734)).
+  ([#3734](https://github.com/unwired-dev/product/issues/3734)); the Mac's
+  [Draft editor page](draft-editor-evaluation.md) composer does the same, focusing its
+  page body once the page is ready ([#3878](https://github.com/unwired-dev/product/issues/3878)).
   The floating search and New Message bar hides while composing. On Mac,
   **Search Mail** reveals it without closing the Draft; New Message remains
   available through the Command Palette and asks before switching the

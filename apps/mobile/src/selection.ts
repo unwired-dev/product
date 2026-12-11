@@ -13,6 +13,8 @@ import {
 } from '@private-email/mail-core/bulk-selection';
 import { useEffect, useState } from 'react';
 
+import type { OrganizeKey } from './design.tsx';
+
 import { useLocalization } from './localization.ts';
 import { usePinMessages } from './pins.tsx';
 import { usePalette } from './theme.ts';
@@ -39,6 +41,10 @@ function useListSelection(keys: readonly string[], scope: string) {
     Readonly<{
       scope: string;
       chosen: ReadonlySet<string>;
+      // The row last tapped or extended to, which Shift-Down and Shift-Up extend from.
+      last?: string | undefined;
+      // Set anew by each Shift-Down or Shift-Up, which scrolls `last` into view.
+      extended?: object;
       // The latest Pin or Unpin of the selection, which alone may narrow it once storage answers.
       request?: object;
     }>
@@ -63,8 +69,13 @@ function useListSelection(keys: readonly string[], scope: string) {
     end: () => {
       setState(undefined);
     },
+    // Keeps the row Shift-Down and Shift-Up extend from.
     selectAll: (all: boolean) => {
-      setState({ scope, chosen: new Set(all ? keys : []) });
+      setState((current) => ({
+        scope,
+        chosen: new Set(all ? keys : []),
+        last: current?.last,
+      }));
     },
     // A tap selects or deselects its row.
     toggle: (key: string) => {
@@ -73,9 +84,32 @@ function useListSelection(keys: readonly string[], scope: string) {
         if (!next.delete(key)) {
           next.add(key);
         }
-        return { scope, chosen: next };
+        return { scope, chosen: next, last: key };
       });
     },
+    // Shift-Down and Shift-Up (`step` 1 and -1) select the message after or before the one last
+    // tapped or extended to, or the first or last with none; a selected one stays selected (#3877).
+    extend: (step: 1 | -1) => {
+      setState((current) => {
+        if (current?.scope !== scope) {
+          return current;
+        }
+        const at = current.last === undefined ? -1 : keys.indexOf(current.last);
+        const first = step === 1 ? 0 : keys.length - 1;
+        const next = keys[at === -1 ? first : at + step];
+        return next === undefined
+          ? current
+          : {
+              scope,
+              chosen: new Set([...current.chosen, next]),
+              last: next,
+              extended: {},
+            };
+      });
+    },
+    // The latest Shift-Down or Shift-Up, once rendered, and the message it selected.
+    extended: selecting ? state?.extended : undefined,
+    last: selecting ? state?.last : undefined,
     // The latest Pin or Unpin of the selection, while the person has not changed it since.
     requested: state?.request,
     // fallow-ignore-start code-duplication -- The apps share no UI package; the Mac window and iPad's selection pane pin a selection's Threads the same way.
@@ -429,8 +463,21 @@ export function useInboxSelection<Item extends Listed>({
       },
     }),
     selecting: selection.selecting,
+    // While selecting, a hardware keyboard's E and Delete press Archive and Delete while the
+    // selection offers them, and Shift-L the pane's Pin, as on the Mac (#3746, #3869).
+    organize: selection.selecting
+      ? (kind: OrganizeKey) => {
+          if (kind !== 'pin') {
+            if (offers.includes(kind)) {
+              change(kind);
+            }
+          } else if (beside && pinning.item.enabled) {
+            pinning.pin();
+          }
+        }
+      : undefined,
     // While selecting, a hardware keyboard's Command-A selects every message, never deselecting,
-    // and Escape ends selecting, as Done does (#3861).
+    // Escape ends selecting, as Done does (#3861), and Shift-Down and Shift-Up extend it (#3877).
     keys: selection.selecting
       ? {
           // When every message is selected, keeps any pending Pin or Unpin request.
@@ -440,8 +487,20 @@ export function useInboxSelection<Item extends Listed>({
             }
           },
           done: selection.end,
+          extendDown: () => {
+            selection.extend(1);
+          },
+          extendUp: () => {
+            selection.extend(-1);
+          },
         }
       : undefined,
+    // The message the latest Shift-Down or Shift-Up selected, set anew by each, which the list
+    // scrolls into view.
+    extended:
+      selection.extended === undefined || selection.last === undefined
+        ? undefined
+        : { item: byKey.get(selection.last), at: selection.extended },
     // A row's selection circle while selecting: whether it is selected.
     checked: (item: Item) =>
       selection.selecting ? selection.chosen.has(keyOf(item)) : undefined,

@@ -34,7 +34,10 @@ import type { NativeDeliveryClaim } from './outbox.ts';
 import type { NativePins, NativePinSync } from './pins.ts';
 import type { NativeRegistrationVault } from './registration-vault.ts';
 import type { NativeRemoteContent } from './remote-content.ts';
-import type { NativeSavedSearches } from './saved-searches.ts';
+import type {
+  NativeSavedSearches,
+  NativeSavedSearchSync,
+} from './saved-searches.ts';
 import type {
   NativeReminderNotifications,
   NativeSendReminderSync,
@@ -144,6 +147,7 @@ export interface NativeHostModule
     NativeUnsubscribe,
     NativeUnsubscribeRequests,
     NativeSavedSearches,
+    NativeSavedSearchSync,
     NativeNotifications {
   // Cancels a Gmail, Microsoft Graph or IMAP message read by its request name.
   readonly cancelGmailRequest: (request: string) => void;
@@ -728,7 +732,8 @@ export function createHost(
     registration,
   );
 
-  // Each Mail Profile's Saved Searches, stored encrypted on this device.
+  // Each Mail Profile's Saved Searches, stored encrypted on this device and synchronized through
+  // Product Sync with its other Trusted Devices.
   const savedSearches = createSavedSearches(
     {
       openSavedSearches: () => native().openSavedSearches(),
@@ -736,6 +741,16 @@ export function createHost(
         native().commitSavedSearches(owner, expectedRevision, document),
     },
     registration,
+    {
+      removed,
+      adoptKeyRotation: () => registration.adoptKeyRotation(),
+      native: {
+        pullSavedSearches: (owner, known) =>
+          native().pullSavedSearches(owner, known),
+        pushSavedSearch: (owner, record) =>
+          native().pushSavedSearch(owner, record),
+      },
+    },
   );
 
   // Messages sent on this device: each waits out the Undo Send Window, is claimed through Convex so no

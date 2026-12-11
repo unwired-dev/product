@@ -1176,6 +1176,37 @@ extension UnwiredRegistration {
     }
   }
 
+  @objc(pullSavedSearches:known:resolver:rejecter:)
+  func pullSavedSearches(
+    _ owner: String, known: [String],
+    resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
+  ) {
+    syncDrafts("pullSavedSearches", owner: owner, resolve, reject: reject) { _, sync in
+      try await sync.pull(SavedSearchRecord.self, known: known)
+    }
+  }
+
+  // `record` carries the Saved Search's identifier, the record's write count, its JSON or null to
+  // remove it, and the revision it replaces.
+  @objc(pushSavedSearch:record:resolver:rejecter:)
+  func pushSavedSearch(
+    _ owner: String, record: [String: Any],
+    resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock
+  ) {
+    syncDrafts("pushSavedSearch", owner: owner, resolve, reject: reject) { _, sync in
+      guard let id = record["id"] as? String, !id.isEmpty, id.count <= 200,
+        let version = (record["version"] as? Double).flatMap({ Int(exactly: $0) }), version >= 1
+      else { throw RegistrationError.unavailable }
+      let search = record["search"] as? String
+      guard search != nil || record["search"] is NSNull else {
+        throw RegistrationError.unavailable
+      }
+      return try await sync.push(
+        SavedSearchRecord(id: id, version: version, content: search),
+        expected: record["expectedUpdatedAt"] as? Double)
+    }
+  }
+
   @objc(pullSendReminders:known:resolver:rejecter:)
   func pullSendReminders(
     _ owner: String, known: [String],

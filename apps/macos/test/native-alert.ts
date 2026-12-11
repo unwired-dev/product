@@ -9,6 +9,7 @@ type Question = Readonly<{
   symbol?: Readonly<{ name: string; color: unknown }>;
   passage?: string;
   field?: string;
+  text?: string;
 }>;
 
 type Sheet = Question & {
@@ -29,7 +30,7 @@ export const unwiredAlert = {
         {
           ...question,
           request,
-          text: '',
+          text: question.text ?? '',
           answer: (choice) => {
             shown = shown.filter((sheet) => sheet.request !== request);
             resolve(choice);

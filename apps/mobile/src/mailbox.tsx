@@ -58,6 +58,7 @@ import {
   mailTemplates as defaultMailTemplates,
   outbox as defaultOutbox,
   pins,
+  savedSearches,
   sendReminders as defaultSendReminders,
 } from './registration.ts';
 
@@ -134,8 +135,9 @@ export function InboxProvider({
     void readingPreferences.synchronize();
     void composePreferences.synchronize();
     void pins.synchronize();
+    void savedSearches.synchronize();
     // Returning picks up other devices' Draft, Mail Template, Blocked Sender, Send Reminder, Inbox,
-    // reading and compose preference and Pin changes; leaving publishes this device's.
+    // reading and compose preference, Pin and Saved Search changes; leaving publishes this device's.
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active' || state === 'background') {
         void drafts.syncInBackground();
@@ -146,6 +148,7 @@ export function InboxProvider({
         void readingPreferences.synchronize();
         void composePreferences.synchronize();
         void pins.synchronize();
+        void savedSearches.synchronize();
       }
     });
     return () => {

@@ -62,6 +62,7 @@ import { Keyboard, SectionList, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeAreaView } from 'react-native-screens/experimental';
 
+import type { OrganizeKey } from './design.tsx';
 import type { RowAction } from './inbox-rows.tsx';
 import type { useGmailSearch } from './mailbox.tsx';
 import type { InboxMailbox } from './private-storage.ts';
@@ -1644,6 +1645,35 @@ export function Inbox({
     { beside: beside.beside, visible, selecting: selection.selecting },
     moveSelection,
   );
+  // Once it renders, the message Shift-Down or Shift-Up selected scrolls to the list's middle, as
+  // J and K scroll (#3877).
+  const onExtended = useEffectEvent(() => {
+    const item = selection.extended?.item;
+    const section = sections.find(({ data }) =>
+      data.some((row) => row === item),
+    );
+    if (item === undefined || section === undefined) {
+      return undefined;
+    }
+    const pending = { section: section.key, row: rowKey(item), tries: 0 };
+    revealing.current = pending;
+    scrollToRow(pending);
+    return pending;
+  });
+  const extended = selection.extended?.at;
+  useEffect(() => {
+    if (extended === undefined) {
+      return undefined;
+    }
+    const pending = onExtended();
+    // Ending selecting, or a tap that changes the selection, stops that scroll still trying again,
+    // but not a J or K scroll that came after it.
+    return () => {
+      if (revealing.current === pending) {
+        revealing.current = undefined;
+      }
+    };
+  }, [extended]);
   const empty = (
     <EmptyInbox
       unconnected={unconnected}
@@ -2054,6 +2084,7 @@ export function Inbox({
           />
         </View>
         <MessageKeys onMessage={onMessage} />
+        <SelectionOrganizeKeys organize={selection.organize} />
       </SafeAreaView>
     </View>
   );
@@ -2137,6 +2168,20 @@ function MessageKeys({
     <ArrowKeys
       testID="message-keys"
       onMessage={onMessage}
+    />
+  );
+}
+
+// E, Delete and Shift-L while selecting, outside the Command Palette and Settings.
+function SelectionOrganizeKeys({
+  organize,
+}: Readonly<{ organize: ((kind: OrganizeKey) => void) | undefined }>) {
+  const palette = useCommandPalette();
+  const covered = use(SettingsCoveredContext);
+  return organize === undefined || palette.isOpen || covered ? null : (
+    <ArrowKeys
+      testID="selection-organize-keys"
+      onOrganize={organize}
     />
   );
 }

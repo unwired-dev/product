@@ -655,13 +655,13 @@ const NativeArrowKeys = requireNativeComponent<
 type ResponseKey = 'reply' | 'replyAll' | 'forward';
 
 // E, Delete and Shift-L.
-type OrganizeKey = 'archive' | 'trash' | 'pin';
+export type OrganizeKey = 'archive' | 'trash' | 'pin';
 
 // Command-F, Command-1 and Command-N.
 export type InboxKey = 'search' | 'allInboxes' | 'newMessage';
 
-// Command-A, and Escape or Command-period.
-export type SelectionKey = 'selectAll' | 'done';
+// Command-A, Escape or Command-period, and Shift-Down and Shift-Up.
+export type SelectionKey = 'selectAll' | 'done' | 'extendDown' | 'extendUp';
 
 // A hardware keyboard's Up and Down Arrow, as `ArrowUp` and `ArrowDown`, while `enabled`, its
 // Tab and Shift-Tab while `tabs`, and its Escape or Command-period while `onEscape` is given:
@@ -676,8 +676,9 @@ export type SelectionKey = 'selectAll' | 'done';
 // way, as `archive`, `trash` and `pin`. While `onMove` is given, V the same way.
 // While `onInboxKey` is given, Command-F, Command-1 and Command-N from anywhere in the window with
 // nothing presented over it.
-// While `onSelectionKey` is given, Command-A and Escape or Command-period the same way, Command-A
-// only while no field takes it; otherwise the window leaves both to whatever takes them.
+// While `onSelectionKey` is given, Command-A, Escape or Command-period, Shift-Down and Shift-Up the
+// same way, Command-A and the Shift arrows only while no field takes them; otherwise the window
+// leaves them to whatever takes them.
 // While `onSend` is given, Command-Return from anywhere inside.
 // fallow-ignore-next-line complexity -- Each key prop maps to its native flag and event; the Inbox, composer and palette suites press each.
 export function ArrowKeys({
