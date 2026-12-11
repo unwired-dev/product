@@ -810,8 +810,7 @@ const withRefills = (
 const confirmedIn = (
   history: GraphHistory,
   message: GmailMessage,
-  labels: readonly string[],
-  cached: boolean,
+  { labels, cached }: Readonly<{ labels: readonly string[]; cached: boolean }>,
 ): GraphHistory => {
   const read = new Map(
     history.folders
@@ -876,12 +875,12 @@ const settled = (
     ...(document.graphHistory === undefined
       ? {}
       : {
-          graphHistory: confirmedIn(
-            document.graphHistory,
-            head.message,
-            confirmed,
-            cachedMessages(document).some(({ id }) => id === head.message.id),
-          ),
+          graphHistory: confirmedIn(document.graphHistory, head.message, {
+            labels: confirmed,
+            cached: cachedMessages(document).some(
+              ({ id }) => id === head.message.id,
+            ),
+          }),
         }),
     pending: rest,
   });

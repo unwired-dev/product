@@ -1215,6 +1215,33 @@ describe('microsoft historical metadata backfill', () => {
   });
 });
 
+// Graph refuses the Inbox history's next round once `refuse` names the saved document. The Inbox
+// and its history share Graph's delta link, and the Inbox's own round reads it first.
+const refusingHistoryRound = (graph: Graph) => {
+  let link: string | undefined = undefined;
+  let served = 0;
+  return {
+    native: {
+      ...graph.native,
+      graphRequest: (url, owner) => {
+        if (url === link) {
+          served += 1;
+          if (served > 1) {
+            return Promise.resolve({ status: 503, body: '{}' });
+          }
+        }
+        return graph.native.graphRequest(url, owner);
+      },
+    } satisfies Graph['native'],
+    refuse: (document: string | null | undefined) => {
+      link = savedLinks(document ?? '').graphHistory.folders.find(
+        ({ folder }) => folder === 'INBOX',
+      )?.link;
+    },
+    served: () => served,
+  };
+};
+
 describe('microsoft downloaded history in lists and search', () => {
   // The messages a folder shows; the Inbox is its own list.
   const shown = (inbox: Inbox, label: string) => {
@@ -1298,33 +1325,18 @@ describe('microsoft downloaded history in lists and search', () => {
     expect.hasAssertions();
     const graph = createGraph();
     const ids = delivered(graph, 260, 'inbox').toReversed();
-    // The Inbox and its history share Graph's delta link; the Inbox's round reads it first.
-    let historyLink: string | undefined = undefined;
-    let served = 0;
-    const inbox = createInbox({
-      ...graph.native,
-      graphRequest: (url, owner) => {
-        if (url === historyLink) {
-          served += 1;
-          if (served > 1) {
-            return Promise.resolve({ status: 503, body: '{}' });
-          }
-        }
-        return graph.native.graphRequest(url, owner);
-      },
-    });
+    const history = refusingHistoryRound(graph);
+    const inbox = createInbox(history.native);
     await inbox.load();
     await backfilled(inbox);
     const scope = await graph.native.openMailbox();
-    historyLink = savedLinks(scope.document ?? '').graphHistory.folders.find(
-      ({ folder }) => folder === 'INBOX',
-    )?.link;
+    history.refuse(scope.document);
     // Moved in Outlook: the Inbox's round sees it go, then its history's round is refused.
     const moved = defined(ids.at(1));
     graph.move(moved, 'archive');
     await inbox.load();
     await vi.waitFor(() => {
-      expect(served).toBe(2);
+      expect(history.served()).toBe(2);
     });
 
     const end = inbox.searchHistory('INBOX');
