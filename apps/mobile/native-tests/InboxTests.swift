@@ -6885,6 +6885,9 @@ final class InboxTests: XCTestCase {
       waitForFocus(field(showing: "garden"))
       XCTAssertTrue(heading("Contracts 2026").waitForExistence(timeout: 10))
       XCTAssertTrue(contracts.isSelected)
+      // The software keyboard covers the sidebar's lower rows.
+      app.keyboards.buttons["Hide keyboard"].tap()
+      XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
     } else {
       // Editing starts from the query; focusing alone keeps the Saved Search.
       field(showing: "Contracts 2026").tap()

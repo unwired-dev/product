@@ -11,6 +11,7 @@ import type {
   ContextType,
   ReactElement,
   ReactNode,
+  RefObject,
 } from 'react';
 import type {
   NativeScrollEvent,
@@ -1064,11 +1065,13 @@ function useOpenedSavedSearch({
   openedSearch,
   savedSearch,
   focusings,
+  field,
 }: Readonly<{
   openedSearch: object | undefined;
   savedSearch: SavedSearch | undefined;
   // Search Mail's requests and the field's focusings so far.
   focusings: number;
+  field: RefObject<TextInputInstance | null>;
 }>) {
   const sidebar = use(SidebarToggleContext);
   const shown = openedSearch === undefined ? undefined : savedSearch;
@@ -1079,9 +1082,32 @@ function useOpenedSavedSearch({
   }
   const revealed =
     asked.openedSearch === openedSearch && focusings !== asked.focusings;
+  const unseen = ipad && sidebar?.shown === true && shown !== undefined;
+  // The unseen field refuses Search Mail's focus, which React Native still counts as given, so it
+  // asks again until the shown field reports its focus.
+  const current = useEffectEvent(() => focusings);
+  useEffect(() => {
+    if (!unseen || !revealed) {
+      return;
+    }
+    const before = current();
+    let tries = 10;
+    const timer = setInterval(() => {
+      tries -= 1;
+      if (current() !== before || tries < 0) {
+        clearInterval(timer);
+        return;
+      }
+      field.current?.blur();
+      field.current?.focus();
+    }, 100);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [unseen, revealed, field]);
   return {
     shown,
-    quiet: ipad && sidebar?.shown === true && shown !== undefined && !revealed,
+    quiet: unseen && !revealed,
   };
 }
 
@@ -1392,6 +1418,7 @@ export function Inbox({
     openedSearch,
     savedSearch,
     focusings: searchState.focusings,
+    field: search,
   });
   const matched = useRef<object>(undefined);
   const endSavedSearch = useEffectEvent(() => {

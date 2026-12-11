@@ -416,7 +416,7 @@ export function SearchField({
 // Hides the bar, or with 'controls' only its controls, keeping its notices.
 export type BarHidden = boolean | 'controls';
 
-// Unseen controls stay mounted, so Search Mail's focus reaches the field as it shows them.
+// Unseen controls stay mounted and take no touches, so showing them keeps the field's native view.
 const controlsHidden = (hidden: BarHidden) =>
   hidden === 'controls'
     ? ({
