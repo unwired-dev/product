@@ -228,7 +228,7 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
 
       // Without a recipient Send waits for one, with no question and no removal.
       await commandReturn();
-      expect(screen.getByText('Add a recipient to send.')).toBeOnTheScreen();
+      await screen.findByText('Add a recipient to send.');
       await act(async () => {
         await fireEvent.changeText(
           screen.getByLabelText('To'),
