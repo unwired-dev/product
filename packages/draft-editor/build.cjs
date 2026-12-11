@@ -17,7 +17,7 @@ const style = `
 :root { color-scheme: light dark; }
 html, body { margin: 0; min-height: 100%; background: transparent; }
 body { font: -apple-system-body; -webkit-text-size-adjust: 100%; }
-.ProseMirror { display: var(--draft-display, block); flex-direction: column; justify-content: flex-end; min-height: 100vh; box-sizing: border-box; padding: var(--draft-inset-top, 12px) var(--draft-inset-x, 16px); font-size: var(--draft-font-size, 1em); line-height: var(--draft-line-height, normal); color: var(--draft-text, CanvasText); caret-color: var(--draft-caret, auto); outline: none; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ProseMirror { display: var(--draft-display, block); flex-direction: column; justify-content: flex-end; min-height: 100vh; box-sizing: border-box; padding: var(--draft-inset-top, 12px) var(--draft-inset-x, 16px) var(--draft-inset-bottom, var(--draft-inset-top, 12px)); font-size: var(--draft-font-size, 1em); line-height: var(--draft-line-height, normal); color: var(--draft-text, CanvasText); caret-color: var(--draft-caret, auto); outline: none; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ProseMirror::after { content: ''; flex: 1 0 0; max-height: var(--draft-end-space, 0px); pointer-events: none; }
 .ProseMirror p { margin: 0 0 var(--draft-paragraph-gap, 0.75em); }
 .ProseMirror h1, .ProseMirror h2, .ProseMirror h3 { margin: 0 0 0.5em; line-height: 1.25; }
@@ -27,6 +27,7 @@ body { font: -apple-system-body; -webkit-text-size-adjust: 100%; }
 .ProseMirror ul, .ProseMirror ol { margin: 0 0 0.75em; padding-left: 1.5em; }
 .ProseMirror p + :is(ul, ol) { margin-top: 4px; }
 .ProseMirror li p, .ProseMirror blockquote p { margin: 0; }
+[data-draft-flush-end] .ProseMirror > :last-child { margin-bottom: 0; }
 .ProseMirror li[data-indent="1"] { margin-left: 1.5em; }
 .ProseMirror li[data-indent="2"] { margin-left: 3em; }
 .ProseMirror, .ProseMirror :is(td, th) { counter-reset: level0 level1 level2; }

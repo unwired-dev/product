@@ -7893,6 +7893,87 @@ final class InboxTests: XCTestCase {
     if !phone { XCUIDevice.shared.orientation = .portrait }
   }
 
+  // #3902: as the current composer does since #3422, the Draft editor page starts a New Message
+  // with its From identity's signature, which shows after the page body under its caption.
+  func testDraftEditorSignature() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    signInToDraftEditor(app)
+    // Settings › Signatures gives the sending identity a signature, as the Settings journey does.
+    let phone = UIDevice.current.userInterfaceIdiom == .phone
+    let account = app.buttons[phone ? "Account" : "Settings"]
+    if !phone { showSidebar(app) }
+    if phone && (!account.waitForExistence(timeout: 5) || !account.isHittable) {
+      app.buttons["Back to Mailboxes"].tap()
+    }
+    XCTAssertTrue(account.waitForExistence(timeout: 10))
+    account.tap()
+    openSettings("Signatures", in: app)
+    let unsigned = app.buttons.matching(
+      NSPredicate(format: "label ENDSWITH %@ AND value == %@", "@example.invalid", "None")
+    ).firstMatch
+    XCTAssertTrue(unsigned.waitForExistence(timeout: 15))
+    let address = unsigned.label
+    let identity = app.buttons[address]
+    identity.tap()
+    let editor = app.textViews.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Signature for \(address)")
+    ).firstMatch
+    XCTAssertTrue(editor.waitForExistence(timeout: 10))
+    editor.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    press("Pat Example", in: app)
+    waitUntil { editor.value as? String == "Pat Example" }
+    // Tapping outside the field leaves the editor, which stores the signature.
+    text("Edit “\(address)”", in: app).tap()
+    waitUntil { identity.value as? String == "Pat Example" }
+    app.buttons[settingsExit].tap()
+
+    app.buttons["New Message"].tap()
+    let body = app.webViews.textViews["Message body"]
+    XCTAssertTrue(body.waitForExistence(timeout: 30))
+    waitUntil({ self.pageReady(app) }, timeout: 30)
+    let signature = app.textViews["Signature for \(address)"]
+    XCTAssertTrue(signature.waitForExistence(timeout: 10))
+    XCTAssertEqual(signature.value as? String, "Pat Example")
+    XCTAssertGreaterThanOrEqual(signature.frame.minY, body.frame.maxY - 1)
+    attachScreen("Draft editor page New Message with its signature", of: app, to: self)
+    // A page body edit keeps the signature, which Save Draft stores with the Draft.
+    waitUntil({ self.hasFocus(body) }, timeout: 15)
+    pressText("71", into: body, in: app)
+    // The caption follows the page body's last line as the approved S1 frames draw it: 12pt below
+    // on iPhone and 16pt on iPad, with the space after the signature growing instead.
+    let line = body.staticTexts["71"].firstMatch
+    // The caption's text and its container share one frame.
+    let caption = app.staticTexts["Signature for \(address)"].firstMatch
+    XCTAssertTrue(line.waitForExistence(timeout: 10))
+    let gap = { caption.frame.minY - line.frame.maxY }
+    let placed = NSPredicate { _, _ in abs(gap() - (phone ? 12 : 16)) <= 3 }
+    _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: placed, object: nil)], timeout: 15)
+    XCTAssertEqual(gap(), phone ? 12 : 16, accuracy: 3)
+    attachScreen("Draft editor page signature after the last line", of: app, to: self)
+    // A last line in a list keeps the same gap: the list's bottom margin does not add to it.
+    body.typeText("\n- 72")
+    let item = webText("72", in: app)
+    XCTAssertTrue(item.waitForExistence(timeout: 30))
+    let listGap = { caption.frame.minY - item.frame.maxY }
+    let listPlaced = NSPredicate { _, _ in abs(listGap() - (phone ? 12 : 16)) <= 3 }
+    _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: listPlaced, object: nil)], timeout: 15)
+    XCTAssertEqual(listGap(), phone ? 12 : 16, accuracy: 3)
+    saveOnClose(app)
+    let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft.")).firstMatch
+    XCTAssertTrue(draft.waitForExistence(timeout: 20))
+    draft.tap()
+    XCTAssertTrue(signature.waitForExistence(timeout: 30))
+    XCTAssertEqual(signature.value as? String, "Pat Example")
+    attachScreen("Draft editor page saved Draft with its signature", of: app, to: self)
+  }
+
   // #2892: in the 442pt portrait docked reply, a list's longer Text style title truncates and the
   // folded format bar's file menu stays on the bar, in both composers.
   func testDockedFormatBar() throws {

@@ -122,13 +122,13 @@ export function DraftSignature({
   readonly onMove: () => void;
   // Replace, Remove or Keep answered the banner a From change raised.
   readonly onSettle: () => void;
-  readonly input: RefObject<TextInputInstance | null>;
+  readonly input?: RefObject<TextInputInstance | null>;
   // Whether the caret is in the signature.
   readonly onFocusChange: (focused: boolean) => void;
   // A hardware keyboard's Shift-Tab in the signature, on iPad.
   readonly onTab: () => void;
-  // Command-Z, or Shift-Command-Z as `redo`, in the signature.
-  readonly onUndo: (redo: boolean) => void;
+  // Command-Z, or Shift-Command-Z as `redo`, in the signature; without it the field keeps them.
+  readonly onUndo?: (redo: boolean) => void;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();

@@ -183,6 +183,7 @@ export function PhoneControls({
   onAdd,
   onCapture,
   onGenerate,
+  inSignature,
 }: {
   readonly draft: Draft;
   readonly page: PageState;
@@ -194,6 +195,8 @@ export function PhoneControls({
   readonly onAdd: Add;
   readonly onCapture: Capture;
   readonly onGenerate: (prompt: string) => void;
+  // A signature holds no Inline Image.
+  readonly inSignature: boolean;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -221,6 +224,7 @@ export function PhoneControls({
                 title: t(label),
                 // The paperclip opens this menu, so its Attach File row shows a document.
                 symbol: from === 'files' ? 'doc' : icon,
+                disabled: inline && inSignature,
                 run: () => {
                   onAdd(from, inline);
                 },
@@ -275,6 +279,7 @@ export function PadFormatBar({
   onGenerate,
   onLink,
   linkEditor,
+  inSignature,
 }: {
   readonly draft: Draft;
   readonly page: PageState;
@@ -286,6 +291,8 @@ export function PadFormatBar({
   readonly onGenerate: (prompt: string) => void;
   readonly onLink: EditLink;
   readonly linkEditor: LinkEditorState;
+  // A signature holds no Inline Image.
+  readonly inSignature: boolean;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
@@ -318,10 +325,12 @@ export function PadFormatBar({
     key: label,
     title: t(label),
     symbol: icon,
+    disabled: inline && inSignature,
     run: () => {
       onAdd(from, inline);
     },
   }));
+  // fallow-ignore-start code-duplication -- The current composer's format bar shows its files the same way.
   return (
     <FormatBar
       active={page.marks}
@@ -392,6 +401,7 @@ export function PadFormatBar({
           {assets.slice(0, lists === undefined ? undefined : 1).map((item) => (
             <ToolbarButton
               key={item.key}
+              disabled={item.disabled}
               icon={item.symbol}
               label={item.title}
               onPress={() => {
@@ -432,6 +442,7 @@ export function PadFormatBar({
       )}
     </FormatBar>
   );
+  // fallow-ignore-end code-duplication
 }
 
 // Subject, To, and Cc and Bcc once shown, below the body.
