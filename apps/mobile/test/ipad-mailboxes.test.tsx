@@ -221,10 +221,13 @@ describe('iPad Mailboxes', () => {
       buttons.indexOf(screen.getByRole('button', { name: 'Settings' })),
     );
     expect(screen.queryByRole('button', { name: row })).toBeNull();
+    expect(screen.getByRole('togglebutton', { name: 'Filter' })).toBeVisible();
     await act(async () => {
       await fireEvent.press(draftsRow);
     });
     expect(screen.getByRole('header', { name: /^Drafts/u })).toBeVisible();
+    // Filter narrows mail, so the Drafts screen offers none.
+    expect(screen.queryByRole('togglebutton', { name: 'Filter' })).toBeNull();
     expect(screen.getByText('1 Draft')).toBeVisible();
     await act(async () => {
       await fireEvent.press(screen.getByRole('button', { name: row }));

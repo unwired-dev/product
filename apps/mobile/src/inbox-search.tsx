@@ -229,6 +229,7 @@ export function InboxBar({
     close,
   },
   filter,
+  filterable,
   onCompose,
   scope,
   notice,
@@ -242,6 +243,8 @@ export function InboxBar({
     | undefined;
   readonly search: ReturnType<typeof useInboxSearch>;
   readonly filter: ReturnType<typeof useInboxFilter>;
+  // False where Filter has no rows to narrow, such as on the Drafts screen, which offers none.
+  readonly filterable: boolean;
   readonly onCompose: ((id: string) => void) | undefined;
   readonly scope: string | undefined;
   readonly notice: ReactNode;
@@ -251,7 +254,8 @@ export function InboxBar({
   const header = usePaletteHeader();
   const inWindow = use(WindowBarContext) !== undefined;
   const bottomInset = useBarBottomInset();
-  const compact = filter.on && !searching && !inWindow;
+  const filtered = filter.on && filterable;
+  const compact = filtered && !searching && !inWindow;
   // Searching or filtering acts on the list, so it shows where Mailboxes takes its place (#2193).
   const showList = use(SidebarToggleContext)?.showList;
   const listFilter = {
@@ -285,12 +289,14 @@ export function InboxBar({
   return (
     <FloatingBar
       hidden={hidden}
-      centered={filter.on}
+      centered={filtered}
       notice={notice}
       listNotice={listNotice}
       bottomInset={bottomInset}
       leading={
-        searching || !ready ? null : <InboxFilterButton state={listFilter} />
+        searching || !ready || !filterable ? null : (
+          <InboxFilterButton state={listFilter} />
+        )
       }
       trailing={trailing}>
       {compact ? <BarSpacer /> : null}

@@ -2297,6 +2297,7 @@ export function Inbox({
             field={search}
             onMessage={onMessage}
             filter={filtering}
+            filterable={!draftsShown}
             hidden={composing !== undefined}
             quiet={quiet}
             savedSearch={shownSearch}
@@ -2443,6 +2444,7 @@ function InboxControls({
   selection,
   quiet,
   savedSearch,
+  filterable,
   ...props
 }: Omit<Parameters<typeof InboxBar>[0], 'hidden'> & {
   readonly hidden: boolean;
@@ -2473,6 +2475,7 @@ function InboxControls({
       testID="keyboard-bar">
       <InboxBar
         {...props}
+        filterable={filterable}
         hidden={props.hidden || (quiet && 'controls')}
       />
     </KeyboardLift>
