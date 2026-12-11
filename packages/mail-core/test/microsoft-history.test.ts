@@ -1383,6 +1383,47 @@ describe('microsoft downloaded history in lists and search', () => {
     expect(searched).toStrictEqual(ids.filter((id) => id !== moved));
   });
 
+  it('searches cached mail that returned after its history saw it leave', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const ids = delivered(graph, 260, 'inbox').toReversed();
+    // Deleted in Outlook after the Inbox's round, before its history's, which records it leaving.
+    const moved = defined(ids.at(1));
+    let answer: Graph['native']['graphRequest'] = (url, owner) => {
+      graph.move(moved, 'deleteditems');
+      return graph.native.graphRequest(url, owner);
+    };
+    const history = laterHistoryRounds(graph, (url, owner) =>
+      answer(url, owner),
+    );
+    const inbox = createInbox(history.native);
+    await inbox.load();
+    await backfilled(inbox);
+    const backfill = await graph.native.openMailbox();
+    history.from(backfill.document);
+    await inbox.load();
+    await vi.waitFor(async () => {
+      const folders = await downloaded(graph);
+      expect(folders.get('INBOX')).not.toContain(moved);
+    });
+    // Restored in Outlook; the Inbox's round reads it back, then its history's is refused.
+    answer = () => Promise.resolve({ status: 503, body: '{}' });
+    const scope = await graph.native.openMailbox();
+    history.from(scope.document);
+    graph.move(moved, 'inbox');
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(history.served()).toBe(3);
+    });
+
+    const end = inbox.searchHistory('INBOX');
+    await inbox.showOlder('INBOX', Infinity);
+    const searched = shown(inbox, 'INBOX');
+    end();
+
+    expect(searched).toStrictEqual(ids);
+  });
+
   it('searches mail the folder cache saw return before its history did', async () => {
     expect.hasAssertions();
     const graph = createGraph();
