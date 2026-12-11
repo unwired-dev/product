@@ -1828,8 +1828,8 @@ function EvaluationEditor({
                 view.current?.requestFocus();
                 run({ type: 'focus' });
               }}
-              testID={bodyID.replace('composer-body', 'composer-signature')}
-              arrows={false}
+              testID={bodyID.replace('composer-body', 'page-signature')}
+              arrows
             />
           </View>
         </View>

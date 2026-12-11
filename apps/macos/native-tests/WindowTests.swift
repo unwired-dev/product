@@ -1817,8 +1817,8 @@ final class WindowTests: XCTestCase {
     _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: placed, object: nil)], timeout: 15)
     XCTAssertEqual(gap(), 31, accuracy: 2, "line \(line.frame), signature \(signature.frame)")
     attach("S1 Signature inserted")
-    // Shift-Tab in the signature returns to the page body, and so does Up Arrow at its start. From
-    // within its first row Up Arrow first takes the caret to the start, as in any text view.
+    // Shift-Tab in the signature returns to the page body, and so does Up Arrow from anywhere in
+    // its first row.
     signature.click()
     waitForFocus(signature)
     app.typeKey("\t", modifierFlags: .shift)
@@ -1826,8 +1826,6 @@ final class WindowTests: XCTestCase {
     signature.click()
     waitForFocus(signature)
     app.typeKey(.rightArrow, modifierFlags: .command)
-    app.typeKey(.upArrow, modifierFlags: [])
-    waitForFocus(signature)
     app.typeKey(.upArrow, modifierFlags: [])
     waitForFocus(body)
     // An edit makes it the Draft's own, under the Edited signature caption.
@@ -1839,6 +1837,15 @@ final class WindowTests: XCTestCase {
     // Command-Z in the signature changes nothing: the Mac keeps no text field Undo.
     app.typeKey("z", modifierFlags: .command)
     XCTAssertEqual(signature.value as? String, "Pat Example · away until 2 December")
+    // From its second row Up Arrow stays in the signature, taking the caret up a row.
+    app.typeKey(.return, modifierFlags: [])
+    app.typeText("Mobile")
+    app.typeKey(.upArrow, modifierFlags: [])
+    app.typeKey(.rightArrow, modifierFlags: .command)
+    app.typeText("!")
+    waitUntil { signature.value as? String == "Pat Example · away until 2 December!\nMobile" }
+    app.typeKey(.upArrow, modifierFlags: [])
+    waitForFocus(body)
     XCTAssertEqual(app.state, .runningForeground)
   }
 

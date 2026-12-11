@@ -225,6 +225,36 @@ static BOOL toSignature(NSTextView *view, NSEventModifierFlags flags, NSEvent *e
   return next != nil && [view.window makeFirstResponder:next];
 }
 
+// Up Arrow on the Draft editor page signature's first row returns to the page body, as the #850
+// Notes ask. Only the text view knows its rows, so the signature's own Shift-Tab, which its
+// JavaScript handles, stands in for it there. The page names its signature "page-signature<composer>".
+static NSEvent *toPageBody(NSEvent *event, NSEventModifierFlags flags)
+{
+  id responder = event.window.firstResponder;
+  if (flags != 0 || event.keyCode != 126 || ![responder isKindOfClass:NSTextView.class] || [responder isFieldEditor]) {
+    return event;
+  }
+  NSTextView *view = responder;
+  BOOL signature = NO;
+  for (NSView *at = view; at != nil && !signature; at = at.superview) {
+    signature = [at.accessibilityIdentifier hasPrefix:@"page-signature"];
+  }
+  if (!signature || view.hasMarkedText) return event;
+  NSRect caret = [view firstRectForCharacterRange:NSMakeRange(view.selectedRange.location, 0) actualRange:NULL];
+  NSRect start = [view firstRectForCharacterRange:NSMakeRange(0, 0) actualRange:NULL];
+  if (fabs(NSMidY(caret) - NSMidY(start)) >= 1) return event;
+  return [NSEvent keyEventWithType:NSEventTypeKeyDown
+                          location:event.locationInWindow
+                     modifierFlags:NSEventModifierFlagShift
+                         timestamp:event.timestamp
+                      windowNumber:event.windowNumber
+                           context:nil
+                        characters:@"\x19"
+       charactersIgnoringModifiers:@"\x19"
+                         isARepeat:event.isARepeat
+                           keyCode:48];
+}
+
 static NSEvent *keyDown(NSEvent *event)
 {
   NSEventModifierFlags flags = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask
@@ -236,7 +266,7 @@ static NSEvent *keyDown(NSEvent *event)
                   : (flags & NSEventModifierFlagCommand) && !showMark(view, flags, event.charactersIgnoringModifiers)) {
     forget(TypingAwaitingText);
   }
-  return view != nil && toSignature(view, flags, event) ? nil : event;
+  return view != nil && toSignature(view, flags, event) ? nil : toPageBody(event, flags);
 }
 
 // The composer's JavaScript is handling a control or Undo that changes the body or the marks typed

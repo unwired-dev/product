@@ -7,10 +7,15 @@ import type { SemanticDocument } from '@private-email/mail-core/semantic-documen
 import { commandScript } from '@private-email/draft-editor/messages';
 import { rewriteInput } from '@private-email/mail-core/assistance';
 import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
+import { createMailboxes } from '@private-email/mail-core/mailboxes';
+import { createOutbox } from '@private-email/mail-core/outbox';
 import { typedBody } from '@private-email/mail-core/responses';
 import { imagesOf, textOf } from '@private-email/mail-core/semantic-document';
 import { createSyntheticDrafts } from '@private-email/mail-core/testing/drafts';
-import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
+import {
+  createSyntheticGmail,
+  syntheticConnections,
+} from '@private-email/mail-core/testing/gmail-mailbox';
 import {
   createMockMailSession,
   syntheticReply,
@@ -2144,7 +2149,7 @@ describe('the Tiptap evaluation composer', () => {
     const { typed, report } = simulatedPage();
     await report({});
     // S1: the signature follows the page body under a caption naming its identity, and the page
-    // ends 17pt below its last line, flush with that line's block.
+    // ends 14pt below its last line, flush with that line's block.
     const first = screen.getByLabelText('Signature for alex@example.invalid');
     expect(first).toHaveTextContent('Alex Morgan');
     expect(
@@ -2171,39 +2176,25 @@ describe('the Tiptap evaluation composer', () => {
       'Signature for other@example.invalid',
     );
     expect(signature).toHaveTextContent('Other Person');
-    // Shift-Tab in the signature, and Up Arrow at its start, return to the page body.
-    const back = (key: string) => ({
-      key,
-      shiftKey: key === 'Tab',
+    // Shift-Tab in the signature returns to the page body, as Up Arrow from its first row does
+    // through the native Shift-Tab it stands in for, under the page signature's name.
+    const backTab = {
+      key: 'Tab',
+      shiftKey: true,
       altKey: false,
       ctrlKey: false,
       metaKey: false,
-    });
-    const select = async (start: number, end: number) => {
-      await act(async () => {
-        fireEvent(signature, 'selectionChange', {
-          nativeEvent: { selection: { start, end } },
-        });
-      });
     };
-    await select(0, 0);
-    expect(signature.props.keyDownEvents).toStrictEqual([
-      back('Tab'),
-      back('ArrowUp'),
-    ]);
+    expect(signature.props.keyDownEvents).toStrictEqual([backTab]);
+    expect(
+      screen.getByTestId(/^page-signature/u).props.accessibilityLabel,
+    ).toBe('Signature for other@example.invalid');
     focusRequests.count = 0;
-    for (const key of ['Tab', 'ArrowUp']) {
-      await fireEvent(signature, 'keyDown', { nativeEvent: back(key) });
-    }
+    await fireEvent(signature, 'keyDown', { nativeEvent: backTab });
     expect([focusRequests.count, lastCommand()]).toStrictEqual([
-      2,
+      1,
       commandScript({ type: 'focus' }),
     ]);
-    // Elsewhere, and with a selection, Up Arrow stays the field's own.
-    await select(1, 1);
-    expect(signature.props.keyDownEvents).toStrictEqual([back('Tab')]);
-    await select(0, 5);
-    expect(signature.props.keyDownEvents).toStrictEqual([back('Tab')]);
     // S3: an edited signature stays through a From change, which offers the identity's instead.
     await act(async () => {
       fireEvent.changeText(signature, 'Other');
@@ -2252,5 +2243,55 @@ describe('the Tiptap evaluation composer', () => {
     expect(StyleSheet.flatten(reopened.parent?.props.style)).toMatchObject({
       flex: 1,
     });
+  });
+
+  it('queues an edited signature on Send', async () => {
+    expect.hasAssertions();
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, signedAccount, undefined, {
+      signed: true,
+    });
+    await drafts.load();
+    await drafts.create({ id: alex, address: 'alex@example.invalid' });
+    const [created] = draftsOf(drafts.getSnapshot());
+    ok(created, 'Expected the created Draft');
+    await drafts.update(
+      { ...created, to: [{ address: 'sam@example.invalid' }] },
+      created,
+    );
+    const mailboxes = createMailboxes(
+      syntheticConnections({ [alex]: createSyntheticGmail({ messages: 1 }) }),
+      signedAccount,
+    );
+    await mailboxes.load();
+    const outbox = createOutbox({
+      drafts,
+      mailboxes,
+      registration: { ...signedAccount, resume: () => Promise.resolve() },
+      claims: storage.delivery,
+    });
+    try {
+      await render(
+        <App
+          drafts={drafts}
+          account={signedAccount}
+          outbox={outbox}
+        />,
+      );
+      await press(/^Draft\./u);
+      await simulatedPage().report({});
+      await act(async () => {
+        fireEvent.changeText(
+          screen.getByLabelText('Signature for alex@example.invalid'),
+          'Alex Morgan, away',
+        );
+      });
+      await press('Send');
+      expect(
+        drafts.getOutbox().map(({ draft }) => draft.signature),
+      ).toStrictEqual([typedBody('Alex Morgan, away')]);
+    } finally {
+      outbox.dispose();
+    }
   });
 });
