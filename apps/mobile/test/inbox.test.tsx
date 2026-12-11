@@ -52,6 +52,7 @@ import {
   Dimensions,
   Keyboard,
   Linking,
+  SectionList,
   StyleSheet,
   useWindowDimensions,
   View,
@@ -1766,6 +1767,93 @@ describe('connected Gmail Inbox', () => {
     expect(chrome.props.doneLabel).toBeUndefined();
     expect(screen.queryByText('3 Selected')).toBeNull();
     expect(keys().props).toMatchObject({ selectionKeys: false });
+  });
+
+  it('extends the selection down and up with a hardware keyboard’s Shift-Down and Shift-Up, from the row last tapped or extended to, and scrolls to it', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });
+    gmail.deliver({ subject: 'Lunch on Friday' });
+    gmail.deliver({ subject: 'Tickets for Lisbon' });
+    gmail.deliver({ subject: 'Saturday, by the river?', unread: false });
+    await renderConnected(gmail.native, 'gmail', { toolbar: true });
+    await screen.findByRole('button', { name: /Lunch on Friday/u });
+    const chrome = screen.container
+      .queryAll(({ type }) => type === 'UnwiredNavigationChrome')
+      .find(({ props }) => props.backLabel !== undefined);
+    ok(chrome);
+    const key = async (name: 'extendDown' | 'extendUp' | 'done') => {
+      await act(async () => {
+        await screen
+          .getByTestId('selection-keys', { includeHiddenElements: true })
+          .props.onSelectionKey({ nativeEvent: { key: name } });
+      });
+    };
+    const startSelecting = async () => {
+      await act(async () => {
+        await fireEvent(chrome, 'menuSelect', {
+          nativeEvent: { id: 'select' },
+        });
+      });
+    };
+    // The subject of the row each scroll targets, read from the list as it stood then.
+    const scrolled: unknown[] = [];
+    const scroll = jest
+      .spyOn(SectionList.prototype, 'scrollToLocation')
+      .mockImplementation(function (
+        this: SectionList,
+        { sectionIndex, itemIndex },
+      ) {
+        scrolled.push(
+          this.props.sections[sectionIndex]?.data[itemIndex - 1]?.message
+            ?.subject,
+        );
+      });
+    try {
+      // With no row tapped, Shift-Down selects the first message row.
+      await startSelecting();
+      await key('extendDown');
+      expect(screen.getByText('1 Selected')).toBeVisible();
+      expect(
+        screen.getByRole('button', { name: /Saturday, by the river\?/u }),
+      ).toBeSelected();
+      await key('done');
+
+      // From a tapped row Shift-Down selects the row below; at the list's end it changes nothing.
+      await startSelecting();
+      await fireEvent.press(
+        screen.getByRole('button', { name: /Tickets for Lisbon/u }),
+      );
+      await key('extendDown');
+      await key('extendDown');
+      expect(screen.getByText('2 Selected')).toBeVisible();
+      expect(
+        screen.getByRole('button', { name: /Lunch on Friday/u }),
+      ).toBeSelected();
+      // Shift-Up passes back over a selected row, which stays selected, to the one above it.
+      await key('extendUp');
+      await key('extendUp');
+      expect(screen.getByText('3 Selected')).toBeVisible();
+      await key('extendUp');
+      expect(screen.getByText('3 Selected')).toBeVisible();
+      await key('done');
+
+      // With no row tapped, Shift-Up selects the last message row.
+      await startSelecting();
+      await key('extendUp');
+      expect(screen.getByText('1 Selected')).toBeVisible();
+      expect(
+        screen.getByRole('button', { name: /Lunch on Friday/u }),
+      ).toBeSelected();
+      expect(scrolled).toStrictEqual([
+        'Saturday, by the river?',
+        'Lunch on Friday',
+        'Tickets for Lisbon',
+        'Saturday, by the river?',
+        'Lunch on Friday',
+      ]);
+    } finally {
+      scroll.mockRestore();
+    }
   });
 
   it('opens the next and previous message beside iPad’s reader with a hardware keyboard’s J and K', async () => {
