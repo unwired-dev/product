@@ -316,8 +316,9 @@ const syntheticInvitation: Readonly<Record<string, SyntheticGmailMessage>> = {
       'UID:roadmap-42@example.invalid',
       'SEQUENCE:0',
       'SUMMARY:Q4 roadmap review',
-      'DTSTART:20261112T150000Z',
-      'DTEND:20261112T160000Z',
+      // Lena's own zone, Lisbon, which the card names beneath the device's time (#3923).
+      'DTSTART;TZID=Europe/Lisbon:20261112T150000',
+      'DTEND;TZID=Europe/Lisbon:20261112T160000',
       'LOCATION:Room 4',
       'ORGANIZER;CN=Lena Fischer:mailto:lena@example.invalid',
       'ATTENDEE;CN=Alex;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:other@example.invalid',

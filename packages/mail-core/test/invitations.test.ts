@@ -8,6 +8,7 @@ import {
   alsoInvited,
   createInvitationFormats,
   invitationOf,
+  invitationOrganizerTime,
   invitationReply,
   invitationResponding,
   invitationResponses,
@@ -1792,6 +1793,125 @@ describe('meeting invitations', () => {
           details,
         ).replaceAll('\u202F', ' '),
       ).toBe('Sun, Mar 21, 2027, 1:30 AM–3:30 AM');
+    });
+
+    it('gives the organizer’s time beneath the device’s when their zone differs', () => {
+      expect.hasAssertions();
+      // The card's formats on a device in Prague, in 24-hour British English.
+      const device = createInvitationFormats('en-GB', 'Europe/Prague');
+      // The fixture's meeting, 14:00–15:00 Prague time, with its times as `edit` makes them.
+      const organizerTime = (edit: (line: string) => string) =>
+        invitationOrganizerTime(
+          english,
+          device,
+          offered(calendar(meeting.map(edit))).details,
+        );
+      const inZone = (zone: string, start = '140000', end = '150000') =>
+        organizerTime((line) =>
+          line
+            .replace(
+              'Europe/Prague:20261106T140000',
+              `${zone}:20261106T${start}`,
+            )
+            .replace(
+              'Europe/Prague:20261106T150000',
+              `${zone}:20261106T${end}`,
+            ),
+        );
+
+      // A zone whose clock reads the same as the device's still names it.
+      expect([
+        inZone('Europe/Lisbon', '130000', '140000'),
+        inZone('Europe/Berlin'),
+      ]).toStrictEqual([
+        'Your time (Prague). For Lena in Lisbon: 13:00–14:00.',
+        'Your time (Prague). For Lena in Berlin: 14:00–15:00.',
+      ]);
+      // Exchange names the zone by its Windows ID.
+      expect(inZone('GMT Standard Time', '130000', '140000')).toBe(
+        'Your time (Prague). For Lena in London: 13:00–14:00.',
+      );
+      // On another day for the organizer, their days too.
+      expect(inZone('America/Los_Angeles', '160000', '170000')).toBe(
+        'Your time (Prague). For Lena in Los Angeles: Fri, 6 Nov 2026, 16:00–17:00.',
+      );
+      expect(
+        organizerTime((line) =>
+          line
+            .replace(
+              'Europe/Prague:20261106T140000',
+              'Asia/Tokyo:20261107T070000',
+            )
+            .replace(
+              'Europe/Prague:20261106T150000',
+              'Asia/Tokyo:20261107T080000',
+            )
+            .replace('ORGANIZER;CN="Fischer, Lena"', 'ORGANIZER'),
+        ),
+      ).toBe(
+        'Your time (Prague). For lena@northwind.example in Tokyo: Sat, 7 Nov 2026, 7:00–8:00.',
+      );
+      // The device's own zone, a UTC time and an all-day meeting add no line.
+      expect([
+        organizerTime((line) => line),
+        organizerTime((line) =>
+          line
+            .replace(
+              'DTSTART;TZID=Europe/Prague:20261106T140000',
+              'DTSTART:20261106T130000Z',
+            )
+            .replace(
+              'DTEND;TZID=Europe/Prague:20261106T150000',
+              'DTEND:20261106T140000Z',
+            ),
+        ),
+        organizerTime((line) =>
+          line
+            .replace(
+              'DTSTART;TZID=Europe/Prague:20261106T140000',
+              'DTSTART;VALUE=DATE:20261106',
+            )
+            .replace(
+              'DTEND;TZID=Europe/Prague:20261106T150000',
+              'DTEND;VALUE=DATE:20261107',
+            ),
+        ),
+      ]).toStrictEqual([undefined, undefined, undefined]);
+    });
+
+    it('adds no organizer time for the device’s zone by another name', () => {
+      expect.hasAssertions();
+      // The device's formats keep its zone's name as given, as Hermes does; Node's ICU merges them.
+      const asGiven = (device: string, organizer: string) => {
+        const formats = createInvitationFormats('en-GB', device);
+        return invitationOrganizerTime(
+          english,
+          {
+            ...formats,
+            time: Object.assign(formats.time, {
+              resolvedOptions: () => ({
+                ...Intl.DateTimeFormat.prototype.resolvedOptions.call(
+                  formats.time,
+                ),
+                timeZone: device,
+              }),
+            }),
+          },
+          offered(
+            calendar(
+              meeting.map((line) =>
+                line.replace('TZID=Europe/Prague', `TZID=${organizer}`),
+              ),
+            ),
+          ).details,
+        );
+      };
+      expect([
+        asGiven('Europe/Kyiv', 'Europe/Kiev'),
+        asGiven('Europe/Kyiv', 'FLE Standard Time'),
+        asGiven('Asia/Kolkata', 'India Standard Time'),
+        asGiven('UTC', 'GMT'),
+      ]).toStrictEqual([undefined, undefined, undefined, undefined]);
     });
 
     it('blocks only a response that could be sent while offline or signed out', () => {
