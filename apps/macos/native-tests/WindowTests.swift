@@ -1079,7 +1079,11 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(question.waitForNonExistence(timeout: 10))
     XCTAssertTrue(windowBody.exists)
     // Another Draft open in the Inbox window is saved first, page body included, then the
-    // returning Draft takes its place.
+    // returning Draft takes its place. The Window menu brings each window forward, as the larger
+    // Inbox window covers the New Message window.
+    let windowMenu = app.menuBars.menuBarItems["Window"]
+    windowMenu.click()
+    windowMenu.menuItems["Inbox 1"].click()
     window.buttons["New Message"].click()
     XCTAssertTrue(body.waitForExistence(timeout: 15))
     XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
@@ -1089,6 +1093,8 @@ final class WindowTests: XCTestCase {
     body.typeText("Kept in Drafts")
     waitUntil { body.value as? String == "Kept in Drafts" }
     // The caret goes to the end of the window's body, where typing resumes after Cancel.
+    windowMenu.click()
+    windowMenu.menuItems["New Message"].click()
     windowBody.click()
     windowBody.typeKey(.downArrow, modifierFlags: .command)
     composer.typeKey("w", modifierFlags: .command)
