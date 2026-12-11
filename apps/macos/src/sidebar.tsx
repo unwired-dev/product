@@ -128,9 +128,13 @@ const styles = StyleSheet.create({
   done: { position: 'absolute', top: 3, right: 0 },
   label: { ...textStyles.body, flex: 1 },
   count: { ...textStyles.body },
+  // The frames' footer: Drafts and Settings 6pt apart, 6pt below the separator and 10pt above
+  // the sidebar's end.
   footer: {
     marginHorizontal: spacing.s,
-    paddingVertical: spacing.s,
+    paddingTop: 6,
+    paddingBottom: 10,
+    gap: 6,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   switcher: {
@@ -206,6 +210,10 @@ function ProfileSwitcher({
   );
 }
 
+// Symbols whose ink at 13pt differs from the frames' glyph: tray.2's is larger than their 13.3pt
+// glyph, doc's smaller than their 13×16pt one.
+const glyphSizes: Partial<Record<string, number>> = { 'tray.2': 11.7, doc: 15 };
+
 // A sidebar item: tinted symbol, label and unread count; selection shows as fill and weight.
 function Item({
   icon,
@@ -260,8 +268,7 @@ function Item({
       <SFSymbol
         name={icon}
         color={colors.accentInk}
-        // tray.2's ink at 13pt is larger than the frames' 13.3pt glyph.
-        size={icon === 'tray.2' ? 11.7 : 13}
+        size={glyphSizes[icon] ?? 13}
         style={styles.icon}
       />
       <Text

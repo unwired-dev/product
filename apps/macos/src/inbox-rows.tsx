@@ -385,7 +385,11 @@ export function DraftListRow({
       onPress={() => {
         void onOpen(draft.id);
       }}
-      style={({ pressed }) => rowStyle(colors, { pressed, focused, selected })}>
+      style={({ pressed }) => [
+        ...rowStyle(colors, { pressed, focused, selected }),
+        // The frames' Draft rows end 2pt lower than message rows.
+        { paddingBottom: styles.row.paddingBottom + 2 + sidebarInset() },
+      ]}>
       <View style={styles.rowHeading}>
         <Text
           numberOfLines={1}
@@ -431,7 +435,11 @@ export function DraftListRow({
       {selected || beforeDivider ? null : (
         <View
           testID="row-separator"
-          style={[styles.separator, { backgroundColor: colors.separator }]}
+          style={[
+            styles.separator,
+            styles.draftSeparator,
+            { backgroundColor: colors.separator },
+          ]}
         />
       )}
     </Pressable>
