@@ -483,11 +483,9 @@ export function createGraphReader(
       }
       const next = page['@odata.nextLink'];
       if (next === undefined || messages.size >= cacheLimit) {
-        const listed = Arr.sort([...messages.values()], newestFirst).slice(
-          0,
-          cacheLimit,
-        );
-        // A listed message the folder's history last saw leave has returned.
+        const all = Arr.sort([...messages.values()], newestFirst);
+        const listed = all.slice(0, cacheLimit);
+        // A message Graph listed that the folder's history last saw leave has returned.
         const removed = new Map(
           previous?.graphHistory?.folders
             .find(({ folder }) => folder === view)
@@ -496,13 +494,12 @@ export function createGraphReader(
               message === undefined,
             ]),
         );
-        // A cached message newer than the listing's end that it no longer holds has left.
-        const ids = new Set(listed.map(({ id }) => id));
-        const oldest = listed.at(-1)?.receivedAt;
+        // A cached message newer than the listing's end that Graph no longer listed has left.
+        const oldest = all.at(-1)?.receivedAt;
         const left =
           until === undefined
             ? (previous?.messages ?? []).flatMap(({ id, receivedAt }) =>
-                !ids.has(id) &&
+                !messages.has(id) &&
                 (next === undefined ||
                   (oldest !== undefined && receivedAt > oldest))
                   ? [[id, undefined] as const]
@@ -513,7 +510,7 @@ export function createGraphReader(
           { ...previous, version: 1, messages: listed, checkpoint },
           view,
           [
-            ...listed.flatMap((message) =>
+            ...all.flatMap((message) =>
               removed.get(message.id) === true
                 ? [[message.id, message] as const]
                 : [],

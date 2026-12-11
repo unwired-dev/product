@@ -1428,34 +1428,33 @@ describe('microsoft downloaded history in lists and search', () => {
     },
   );
 
-  it('leaves out of search cached mail its history saw leave before the cache did', async () => {
+  it('searches the mail a listing after an expired link found below the newest it saves', async () => {
     expect.hasAssertions();
-    const graph = createGraph();
-    const ids = delivered(graph, 260, 'inbox').toReversed();
-    // Deleted in Outlook after the Inbox's round, before its history's.
-    const moved = defined(ids.at(1));
-    const history = laterHistoryRounds(graph, (url, owner) => {
-      graph.move(moved, 'deleteditems');
-      return graph.native.graphRequest(url, owner);
+    // Pages of 49, so the listing's last page, ending it, holds the oldest five.
+    const graph = withNativeHistory(createSyntheticGraph({ pageSize: 49 }));
+    const ids = delivered(graph, 200, 'inbox');
+    // Delta reads after the Inbox's expired one are refused, so only its listing reads the change.
+    const reads = deltaReads(graph, 'inbox', () => {
+      reads.refuse();
     });
-    const inbox = createInbox(history.native);
+    const inbox = createInbox(reads.native);
     await inbox.load();
     await backfilled(inbox);
-    const scope = await graph.native.openMailbox();
-    history.from(scope.document);
+    // Newer mail pushes the oldest saved rows below the listing's newest 200.
+    const arrivals = delivered(graph, 5, 'inbox');
+    graph.expireDelta();
+    reads.arm();
     await inbox.load();
-    await vi.waitFor(async () => {
-      const folders = await downloaded(graph);
-      expect(folders.get('INBOX')).not.toContain(moved);
+    await vi.waitFor(() => {
+      expect(shown(inbox, 'INBOX')).toContain(arrivals.at(-1));
     });
-    expect(shown(inbox, 'INBOX')).toStrictEqual(ids.slice(0, 200));
 
     const end = inbox.searchHistory('INBOX');
     await inbox.showOlder('INBOX', Infinity);
     const searched = shown(inbox, 'INBOX');
     end();
 
-    expect(searched).toStrictEqual(ids.filter((id) => id !== moved));
+    expect(searched).toStrictEqual([...ids, ...arrivals].toReversed());
   });
 
   it.each([

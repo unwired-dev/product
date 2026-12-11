@@ -219,19 +219,10 @@ export function createHistoryReveals<E>({
         })
       : [];
     entry.searched = searched.map(({ id }) => id);
-    // A Microsoft folder's search leaves out the cached rows its history saw leave, which the cache
-    // keeps until its own next read.
-    const removed = new Map(
-      history.changes.map(({ id, message }) => [id, message === undefined]),
-    );
-    const kept =
-      searches.has(label) && snapshot()?.document?.graphHistory !== undefined
-        ? cached.filter(
-            ({ id, left }) => left !== true && removed.get(id) !== true,
-          )
-        : cached;
     const rows = [...older, ...searched];
-    return rows.length === 0 ? kept : Arr.sort([...kept, ...rows], newestFirst);
+    return rows.length === 0
+      ? cached
+      : Arr.sort([...cached, ...rows], newestFirst);
   };
   // Adds a read segment's messages the view can show, and moves the frontier to its oldest
   // receipt. Segments of a pass still listing can overlap, so the frontier is the oldest seen.
