@@ -85,6 +85,7 @@ import { usePrintMenu } from './message-print.tsx';
 import { useZoomMenu } from './message-zoom.tsx';
 import { NewLabel } from './new-label.tsx';
 import { usePinAction, usePinned } from './pins.tsx';
+import { useThankMenu } from './thank-and-reply.tsx';
 import { textStyles, usePalette } from './theme.ts';
 import { useUnsubscribeMenu } from './unsubscribe.tsx';
 
@@ -446,12 +447,13 @@ function Toolbar({
   readonly ref?: Ref<View>;
 }) {
   const { t } = useLocalization();
-  // Print… leads More in its own section; Message Zoom… follows More's other items, after a
-  // separator.
+  // Thank and Reply leads More for an introduction, then Print… in its own section; Message
+  // Zoom… follows More's other items, after a separator.
+  const thank = useThankMenu();
   const print = usePrintMenu();
   const zoom = useZoomMenu();
   // An empty group would leave a second separator.
-  const sections = [print, more, zoom.items]
+  const sections = [thank, print, more, zoom.items]
     .filter((items) => items.length > 0)
     .map((items) => ({ items }));
   const button = ({ name, label, onPress }: Named) => (

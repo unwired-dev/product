@@ -21,6 +21,7 @@ import type {
   SemanticDocument,
 } from '@private-email/mail-core/semantic-document';
 import type { TranslationLanguage } from '@private-email/mail-core/translation';
+import type { ComponentProps } from 'react';
 
 import {
   commandScript,
@@ -89,7 +90,6 @@ import { WebView } from 'react-native-webview';
 import type {
   Closing,
   OpenDraft,
-  Recovered,
   ReturnTo,
   Toolbar,
   WritingToolsHandle,
@@ -99,7 +99,7 @@ import type {
   PageState,
 } from './evaluation-composer-controls.tsx';
 
-import { RegisterCommands, useCloseGuard } from './command-palette.tsx';
+import { RegisterCommands } from './command-palette.tsx';
 import { ComposerActions } from './composer-controls.tsx';
 import {
   BodyRecipientMenu,
@@ -120,14 +120,16 @@ import {
   slashEdit,
   transferred,
   useBodyRecipients,
+  useCloseQuestion,
   useIndentMenu,
   useDraftReminder,
   useLeftOutFiles,
   useRecoveryJournal,
+  useSendBlocked,
   useSendCheck,
   useSlashMenu,
 } from './composer.tsx';
-import { askInSheet, MenuPresence, ToolbarButton } from './design.tsx';
+import { MenuPresence, ToolbarButton } from './design.tsx';
 import { DroppedAssistance } from './draft-assistance.tsx';
 import {
   copiesShown,
@@ -174,17 +176,20 @@ const sendKey = `addEventListener('keydown', (event) => { if (event.key === 'Ent
 
 // The Slash Command Menu and the Body Recipient Shortcut's Recipient Suggestions, as in the current
 // composer: their rows follow the body and selection the page reports, they hang from the line the
-// page reports, and the page hands them their keys while they show.
+// page reports, and the page hands them their keys while they show. While a Writing tools request
+// runs (`assisting`) and neither shows, the page hands Escape alone, which stops it.
 function usePageMenus(
   draft: Draft,
   page: PageState | undefined,
   {
     paused,
     busy,
+    assisting,
     run,
   }: Readonly<{
     paused: boolean;
     busy: Readonly<{ current: boolean }>;
+    assisting: boolean;
     run: (command: Command) => void;
   }>,
 ) {
@@ -193,9 +198,9 @@ function usePageMenus(
   const slash = useSlashMenu(draft, selection, options);
   const recipients = useBodyRecipients(draft, selection, options);
   const ready = page !== undefined;
-  // No Matches takes Escape alone, so Return and Tab still edit.
+  // No Matches, or a running request, takes Escape alone, so Return and Tab still edit.
   let handed: boolean | 'escape' =
-    recipients.shown === undefined ? false : 'escape';
+    recipients.shown === undefined && !assisting ? false : 'escape';
   if (slash.shown !== undefined || recipients.choosing) {
     handed = true;
   }
@@ -211,6 +216,7 @@ function usePageMenus(
   return {
     slash,
     recipients,
+    shown: slash.shown !== undefined || recipients.shown !== undefined,
     close,
     // Moving the caret without an edit, or into a table, closes them; a scroll reports the same
     // selection.
@@ -324,6 +330,8 @@ function EvaluationEditor({
   onRebind,
   onExpand,
   renderToolbar,
+  returnTo,
+  onOpenDraft,
 }: {
   readonly page: string;
   readonly initial: Draft;
@@ -334,6 +342,10 @@ function EvaluationEditor({
   readonly onRebind: (id: string) => void;
   readonly onExpand?: ((id: string) => void) | undefined;
   readonly renderToolbar?: Toolbar | undefined;
+  // In a New Message window, Close asks whether to save the Draft back to its Inbox window.
+  readonly returnTo?: ReturnTo | undefined;
+  // Follows this editor's Draft while it is open, for a returning Draft to save first.
+  readonly onOpenDraft?: ((draft: OpenDraft | undefined) => void) | undefined;
 }) {
   const store = useDraftStore();
   const outbox = useOutbox();
@@ -347,6 +359,10 @@ function EvaluationEditor({
   const stored = useRef(initial);
   // Whether storage may not hold the stored version yet, because its Save is pending or failed.
   const unsaved = useRef(false);
+  // The window Close asks in, and whether its question offers a return to the Inbox window, which
+  // asks even for an unchanged Draft.
+  const root = useRef<View>(null);
+  const offersReturnRef = useRef(false);
   const [draft, setDraft] = useState(opening);
   useReportDraftSender(draft.connection);
   const draftReminder = useDraftReminder(draft.id, draft.connection);
@@ -454,6 +470,10 @@ function EvaluationEditor({
   >();
   const captureNow = useRef<typeof captured>(undefined);
   const captureGeneration = useRef(0);
+  // Whether the captured Writing tools request is running, so Escape in the body stops it; the ref
+  // is current before React commits, so an Escape right after the result never dismisses it.
+  const [assisting, setAssisting] = useState(false);
+  const assistingNow = useRef(false);
   // The capture whose request is running or whose result waits to be used.
   const pendingNow = useRef<number>(undefined);
   // The text tool whose result an edit in the page dropped, until Rewrite Again or Close.
@@ -640,6 +660,7 @@ function EvaluationEditor({
   const menus = usePageMenus(draft, pageState, {
     paused: closing === 'saving' || sending,
     busy,
+    assisting,
     run,
   });
   const { slash: slashMenu, recipients: recipientMenu } = menus;
@@ -1053,6 +1074,11 @@ function EvaluationEditor({
     } else if (message.type === 'height') {
       // The Mac page shows no signature yet, so it keeps filling the body (#3902).
     } else if (message.key === 'Escape') {
+      // With no menu open, Escape in the body stops a running Writing tools request as its Cancel
+      // does; the body losing focus does not.
+      if (assistingNow.current && !menus.shown && message.left !== true) {
+        forget();
+      }
       menus.close();
     } else if (recipientMenu.shown === undefined) {
       // The keys the page hands over while the Slash Command Menu or Recipient Suggestions show.
@@ -1164,16 +1190,25 @@ function EvaluationEditor({
     }
     return saved;
   };
-  // Stores this editor's version, then saves it; a Draft that changed elsewhere since it was
-  // opened becomes a conflicting copy.
-  const saveDraft = () =>
+  // Stores this editor's version, then saves it and closes, or runs `done` in place of closing; a
+  // Draft that changed elsewhere since it was opened becomes a conflicting copy.
+  const saveDraft = (done?: () => void) =>
     finishing(async () => {
       if (!finishEntries()) {
         setClosing('recipients');
         return false;
       }
       return storeAndSave();
-    });
+    }, done);
+  // Leaving for another destination asks the same question first.
+  const navigation = useComposerNavigation();
+  // AppKit hands keyboard focus back to the page, which blurred its body while paused; an
+  // unfocused page passes typing on to the WebView's host instead of the body (#1217).
+  const keepEditing = () => {
+    run({ type: 'editable', editable: true });
+    run({ type: 'focus' });
+    setOpen(undefined);
+  };
   // Expand saves this editor's version as Save does, then moves the Draft into its own window.
   const expand = () =>
     finishing(storeAndSave, () => {
@@ -1277,8 +1312,13 @@ function EvaluationEditor({
       if (isEmptyDraft(authored.current) && isEmptyDraft(stored.current)) {
         return removeDraft(true);
       }
-      // Another window's failed save leaves this editor's untouched Draft alone.
-      if (authored.current === stored.current && !unsaved.current) {
+      // Another window's failed save leaves this editor's untouched Draft alone. A New Message
+      // window asks even then, as its Save Draft returns the Draft to its Inbox window.
+      if (
+        authored.current === stored.current &&
+        !unsaved.current &&
+        !offersReturnRef.current
+      ) {
         return true;
       }
       setClosing(undefined);
@@ -1287,10 +1327,6 @@ function EvaluationEditor({
       return false;
     });
   };
-  // Leaving for another destination asks the same question first.
-  const navigation = useComposerNavigation();
-  // Command-W, the window's close button and Quit ask the same question before closing.
-  useCloseGuard(() => navigation.leave());
   useLeaveGuard(async () => {
     if (await close()) {
       return true;
@@ -1309,51 +1345,24 @@ function EvaluationEditor({
       answerLeave(false);
     }
   }, [answerLeave, open]);
-  // The question's choices act through this render's Save and Don't Save.
-  const answerSave = useRef<(choice: number) => void>(undefined);
-  useLayoutEffect(() => {
-    answerSave.current = (choice) => {
-      if (choice === 0) {
-        void saveDraft();
-      } else if (choice === 1) {
-        void deleteDraft();
-      } else {
-        // AppKit hands keyboard focus back to the page, which blurred its body while paused; an
-        // unfocused page passes typing on to the WebView's host instead of the body (#1217).
-        run({ type: 'editable', editable: true });
-        run({ type: 'focus' });
-        setOpen(undefined);
-      }
-    };
+  // Close asks in a sheet on this editor's window; Command-W, the window's close button and Quit
+  // ask the same question before closing.
+  const tryAgain = useCloseQuestion({
+    root,
+    offersReturnRef,
+    asking: open === 'save',
+    alive: () => mounted.current,
+    returnTo,
+    onOpenDraft,
+    authored,
+    save: saveDraft,
+    discard: () => {
+      void deleteDraft();
+    },
+    leave: () => navigation.leave(),
+    cancel: keepEditing,
+    onClose,
   });
-  // Close asks in a sheet on this editor's window, which closes once the editor stops asking.
-  const root = useRef<View>(null);
-  useEffect(() => {
-    if (open !== 'save') {
-      return undefined;
-    }
-    let current = true;
-    const question = askInSheet(root.current, {
-      title: t('drafts.saveQuestion'),
-      detail: t('drafts.saveQuestionDetail'),
-      buttons: [
-        t('drafts.saveAction'),
-        t('drafts.dontSave'),
-        t('common.cancel'),
-      ],
-    });
-    const answer = async () => {
-      const choice = await question.answer;
-      if (current && mounted.current && choice !== null) {
-        answerSave.current?.(choice);
-      }
-    };
-    void answer();
-    return () => {
-      current = false;
-      question.retire();
-    };
-  }, [open, t]);
   useEffect(() => {
     if (open === 'save') {
       run({ type: 'editable', editable: false });
@@ -1430,11 +1439,13 @@ function EvaluationEditor({
   // Imports running now; while one is, Send waits and names its file.
   const imports = useSyncExternalStore(store.subscribe, store.getImports);
   const waiting = addingAsset(draft, imports)?.name;
+  // Why Send is unavailable, as in the current composer.
+  const blocked = useSendBlocked(draft, imports);
   const sendButton = (
     <SendMenu
       below={renderToolbar !== undefined}
       disabled={closing === 'saving'}
-      sendable={waiting === undefined}
+      sendable={blocked === undefined}
       waiting={waiting}
       reminder={draftReminder.reminder}
       onSend={() => {
@@ -1473,7 +1484,7 @@ function EvaluationEditor({
             { id: draft.id, subject: draft.subject },
             {
               send: offered(
-                closing !== 'saving' && waiting === undefined,
+                closing !== 'saving' && blocked === undefined,
                 () => {
                   void sendAsking();
                 },
@@ -1558,19 +1569,15 @@ function EvaluationEditor({
       {/* The body, files and fields scroll together in a short window. */}
       <ScrollView
         contentContainerStyle={styles.scroll}
-        onLayout={({ nativeEvent }) => {
-          slashMenu.placeViewport({ height: nativeEvent.layout.height });
-        }}
-        onScroll={({ nativeEvent }) => {
-          slashMenu.placeViewport({ y: nativeEvent.contentOffset.y });
-        }}
-        scrollEventThrottle={16}>
+        {...slashMenu.viewport}>
         <ComposerNotices
           closing={closing}
           draft={draft}
           refused={refused}
+          blocked={blocked}
+          waiting={waiting}
           onClose={() => {
-            void saveDraft();
+            tryAgain();
           }}
           onDiscard={() => {
             void deleteDraft();
@@ -1603,6 +1610,8 @@ function EvaluationEditor({
               onApply={applyCaptured}
               onClose={forget}
               onState={(state) => {
+                assistingNow.current = state === 'generating';
+                setAssisting(assistingNow.current);
                 pendingNow.current =
                   state === 'generating' || state === 'ready'
                     ? captured.id
@@ -1767,6 +1776,7 @@ function EvaluationEditor({
           draft={draft}
           getDraft={getDraft}
           focusTo={addressing}
+          required={blocked === 'recipients'}
           editable={closing !== 'saving' && !sending}
           onChange={changeFields}
           onCaretMove={() => {
@@ -1792,20 +1802,9 @@ function EvaluationComposer({
   page,
   id,
   recovered,
-  onClose,
   onRebind,
-  onExpand,
-  renderToolbar,
-}: {
-  readonly page: string;
-  readonly id: string;
-  // The composer recovery record of Draft `id` to open on instead.
-  readonly recovered?: Recovered | undefined;
-  readonly onClose: () => void;
-  readonly onRebind: (id: string) => void;
-  readonly onExpand?: ((id: string) => void) | undefined;
-  readonly renderToolbar?: Toolbar | undefined;
-}) {
+  ...props
+}: ComposerProps & Readonly<{ page: string }>) {
   const state = useDrafts();
   const draft = draftOf(state, id);
   // The editor stays mounted when it moves to its own copy, and remounts for another Draft. A
@@ -1836,10 +1835,8 @@ function EvaluationComposer({
     return (
       <Composer
         id={id}
-        onClose={onClose}
-        onExpand={onExpand}
         onRebind={onRebind}
-        renderToolbar={renderToolbar}
+        {...props}
       />
     );
   }
@@ -1849,29 +1846,13 @@ function EvaluationComposer({
       page={page}
       initial={restoring?.base ?? opened}
       opening={restoring?.version ?? opened}
-      onClose={onClose}
-      onExpand={onExpand}
       onRebind={rebind}
-      renderToolbar={renderToolbar}
+      {...props}
     />
   );
 }
 
-type ComposerProps = Readonly<{
-  id: string;
-  // The composer recovery record restored, which the editor opens on.
-  recovered?: Recovered | undefined;
-  onClose: () => void;
-  // Follows the editor to its conflicting copy without reopening it.
-  onRebind: (id: string) => void;
-  // Moves the saved Draft into its own window, when offered.
-  onExpand?: ((id: string) => void) | undefined;
-  renderToolbar?: Toolbar | undefined;
-  // A New Message window's way back to an Inbox window, and an Inbox window's open Draft, which
-  // only the current composer offers.
-  returnTo?: ReturnTo | undefined;
-  onOpenDraft?: ((draft: OpenDraft | undefined) => void) | undefined;
-}>;
+type ComposerProps = ComponentProps<typeof Composer>;
 
 // `registration-draft-editor` builds open Drafts in the Tiptap evaluation editor; every other
 // build keeps the current composer.
