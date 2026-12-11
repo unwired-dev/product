@@ -39,15 +39,28 @@ const sized = (scale: number) =>
       gap: (scale === 1 ? 12 : 14) * scale,
       paddingBottom: 8 * scale,
     },
-    signature: { gap: 4 * scale },
+    // The frames' 4pt gap to the text's line box (5pt on iPad, where 4.6pt below the 16.5pt
+    // caption row lands the same), less the half of its extra leading that the frames draw above
+    // the first line: UIKit draws all of it there, 17pt text being 20.3pt tall.
+    signature: { gap: 4 * scale - ((scale === 1 ? 22 : 25) - 20.3) / 2 },
     caption: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    // The frames' symbol box, 16.5 × 12pt on iPhone and 17.875 × 13pt on iPad, at the body text's
+    // leading edge; the symbol, wider than its point size, is centred in it.
+    symbol: {
+      width: scale === 1 ? 16.5 : 17.875,
+      height: scale === 1 ? 12 : 13,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     // Caption 1 on iPhone; the iPad frames set 13/16 rather than scaling it.
     captionText: { fontSize: scale === 1 ? 12 : 13, lineHeight: 16 },
-    // The body's Body text: 17/22 on iPhone, 17/25 on iPad.
+    // The body's Body text: 17/22 on iPhone, 17/25 on iPad. Without a top padding of its own, a
+    // multiline field starts its first line 5pt down.
     text: {
       fontSize: 17,
       lineHeight: scale === 1 ? 22 : 25,
       fontWeight: '400',
+      paddingTop: 0,
     },
     banner: {
       alignItems: 'flex-start',
@@ -216,11 +229,14 @@ export function DraftSignature({
       {draft.signature === undefined ? null : (
         <View style={sizedStyles.signature}>
           <View style={sizedStyles.caption}>
-            <SFSymbol
-              name="signature"
-              color={colors.textSecondary}
-              size={size === 'regular' ? 13 : 12}
-            />
+            {/* The point size whose symbol fills the frames' box. */}
+            <View style={sizedStyles.symbol}>
+              <SFSymbol
+                name="signature"
+                color={colors.textSecondary}
+                size={size === 'regular' ? 10.4 : 9.6}
+              />
+            </View>
             <Text
               style={[
                 sizedStyles.captionText,
