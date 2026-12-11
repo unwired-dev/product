@@ -25,8 +25,9 @@ separately.
   their days too when the meeting falls on other days for them. The start's zone
   stands for the organizer's, the place is the zone's city, and the name is the
   organizer's first name, or their address without one. A UTC or all-day start,
-  or this device's own zone, adds no line; a zone whose clock reads the same, such
-  as Berlin on a device in Prague, still names the organizer's time.
+  or this device's own zone by any of its names (Europe/Kiev for Europe/Kyiv),
+  adds no line; a zone whose clock reads the same, such as Berlin on a device in
+  Prague, still names the organizer's time.
 - The card offers **Accept**, **Maybe** and **Decline** only when the invitation
   names the opened mailbox's address as an attendee. Nothing is sent until the
   person chooses. For any other attendee list it says **You can’t respond from

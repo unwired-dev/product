@@ -25,6 +25,7 @@ import {
   sendableAddress,
 } from './outgoing-message.ts';
 import { windowsZones } from './windows-zones.ts';
+import { zoneLinks } from './zone-links.ts';
 
 // The response a person chooses for a meeting invitation, as its iCalendar participation status.
 export type InvitationChoice = 'accepted' | 'tentative' | 'declined';
@@ -1772,6 +1773,9 @@ const placeOf = (zone: string) =>
     ? (zone.split('/').at(-1) ?? zone).replaceAll('_', ' ')
     : zone;
 
+// A zone by its current name: runtimes keep a link's name, such as US/Eastern.
+const named = (zone: string) => zoneLinks[zone] ?? zone;
+
 // The meeting's time for the organizer, beneath the device's: "Your time (Prague). For Lena in
 // Lisbon: 13:00–14:00.", with the day too when theirs differs. Undefined for an all-day or UTC
 // start, or when the organizer's zone is the device's.
@@ -1797,8 +1801,8 @@ export function invitationOrganizerTime(
       timeZone: zone,
     }),
   };
-  // The same zone by any of its names, as this runtime resolves them, adds no line.
-  if (theirs.time.resolvedOptions().timeZone === yours) {
+  // The same zone by any of its names adds no line.
+  if (named(theirs.time.resolvedOptions().timeZone) === named(yours)) {
     return undefined;
   }
   const times = end === undefined ? [start.at] : [start.at, end.at];
