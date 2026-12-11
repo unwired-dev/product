@@ -208,7 +208,7 @@ export function ThankReview({
   return (
     <View style={styles.reviewAnchor}>
       <View style={styles.review}>
-        <View style={styles.card}>
+        <View style={[styles.card, { boxShadow: colors.macCardGlassShadow }]}>
           <View
             collapsable={false}
             style={StyleSheet.absoluteFill}>

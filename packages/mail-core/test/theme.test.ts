@@ -76,6 +76,7 @@ const codeOnly = new Set([
   'macSearchGlassEdge',
   'macPanelGlassEdge',
   'macPanelGlassFill',
+  'macCardGlassShadow',
   'smallGlassShadow',
   'largeGlassShadow',
   'menuGlassShadow',
