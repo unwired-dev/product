@@ -43,10 +43,9 @@ export const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingBottom: 10,
   },
-  topHits: { ...textStyles.subheadlineEmphasized, flex: 1 },
-  saveSearch: { ...textStyles.bodyEmphasized },
-  // A 28pt Mac hit target around the 16pt label, which keeps its place.
-  saveSearchTarget: { marginVertical: -6, paddingVertical: 6 },
+  topHits: { ...textStyles.subheadlineEmphasized },
+  // Save Search…'s 28pt Action target around its 16pt label, which keeps its place.
+  saveSearchTarget: { marginVertical: -6 },
   // Rows scroll under the floating bar.
   list: {
     paddingHorizontal: 6,

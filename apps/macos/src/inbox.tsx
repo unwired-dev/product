@@ -46,7 +46,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Pressable, SectionList, Text, View } from 'react-native';
+import { SectionList, Text, View } from 'react-native';
 
 import type { RowAction } from './inbox-rows.tsx';
 import type { InboxMailbox } from './private-storage.ts';
@@ -1095,24 +1095,28 @@ function SaveSearchRow({
       ref={anchor}
       collapsable={false}
       style={styles.saveSearchRow}>
-      <Text
-        numberOfLines={1}
-        style={[styles.topHits, { color: colors.textSecondary }]}>
-        {t('search.topHits')}
-      </Text>
-      <Pressable
-        accessibilityRole="button"
-        style={styles.saveSearchTarget}
-        onPress={() => {
-          // Searching from the Outbox searches every Inbox.
-          void actions.save(query, view.outbox === true ? allInboxes : view);
-        }}>
+      {/* React Native macOS shows plain Text to accessibility only through a labelled view. */}
+      <View
+        accessible
+        accessibilityRole="header"
+        accessibilityLabel={t('search.topHits')}
+        style={styles.fill}>
         <Text
           numberOfLines={1}
-          style={[styles.saveSearch, { color: colors.accentInk }]}>
-          {t('savedSearches.save')}
+          style={[styles.topHits, { color: colors.textSecondary }]}>
+          {t('search.topHits')}
         </Text>
-      </Pressable>
+      </View>
+      <View style={styles.saveSearchTarget}>
+        <Action
+          label={t('savedSearches.save')}
+          variant="banner"
+          onPress={() => {
+            // Searching from the Outbox searches every Inbox.
+            void actions.save(query, view.outbox === true ? allInboxes : view);
+          }}
+        />
+      </View>
     </View>
   ) : null;
 }

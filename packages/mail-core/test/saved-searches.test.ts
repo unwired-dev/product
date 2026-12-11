@@ -126,15 +126,18 @@ describe('stored Saved Searches', () => {
     ]);
   });
 
-  it("refuses to replace or remove another Profile's Saved Search", async () => {
+  it("refuses to replace, rename or remove another Profile's Saved Search", async () => {
     expect.hasAssertions();
     const { state, store } = storage();
     await store.save('work', contracts);
     const { commits, document } = state;
     await expect(
-      store.save('primary', { ...contracts, name: 'Taken' }),
-    ).resolves.toBe(false);
-    await expect(store.remove('primary', contracts.id)).resolves.toBe(false);
+      Promise.all([
+        store.save('primary', { ...contracts, name: 'Taken' }),
+        store.rename('primary', contracts.id, 'Taken'),
+        store.remove('primary', contracts.id),
+      ]),
+    ).resolves.toStrictEqual([false, false, false]);
     expect(state.commits).toBe(commits);
     expect(state.document).toBe(document);
     await expect(store.searches('primary')).resolves.toStrictEqual([]);
