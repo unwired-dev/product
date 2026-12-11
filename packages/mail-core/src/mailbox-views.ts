@@ -1032,20 +1032,22 @@ const folderMessages = (mailbox: BrowsableMailbox, name: string) => {
 };
 
 // Entries without the rows their mailbox's Inbox or view names under `key`; the same entries
-// when it names none.
+// when it names none. A Unified Mailbox's row names its own folder: a Microsoft message keeps its
+// ID when it moves, so two of its rows can share one.
 const withoutListed = <
   E extends Readonly<{
     mailbox: BrowsableMailbox & Readonly<{ id: string }>;
     message: Readonly<{ id: string }>;
+    folder?: string;
   }>,
 >(
   key: 'searchOnly' | 'searchLeft',
   entries: readonly E[],
   folderOf: (mailbox: string, id: string) => string,
 ) => {
-  const named = ({ mailbox, message }: E) => {
+  const named = ({ mailbox, message, folder: own }: E) => {
     const state = gmailMailbox(mailbox)?.state;
-    const folder = folderOf(mailbox.id, message.id);
+    const folder = own ?? folderOf(mailbox.id, message.id);
     const ids =
       folder === inboxFolder
         ? state?.[key]
@@ -1064,6 +1066,7 @@ export const withoutSearchOnly = <
   E extends Readonly<{
     mailbox: BrowsableMailbox & Readonly<{ id: string }>;
     message: Readonly<{ id: string }>;
+    folder?: string;
   }>,
 >(
   entries: readonly E[],
@@ -1077,6 +1080,7 @@ export const withoutSearchLeft = <
   E extends Readonly<{
     mailbox: BrowsableMailbox & Readonly<{ id: string }>;
     message: Readonly<{ id: string }>;
+    folder?: string;
   }>,
 >(
   entries: readonly E[],
