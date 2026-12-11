@@ -239,7 +239,8 @@ static NSEvent *toPageBody(NSEvent *event, NSEventModifierFlags flags)
   for (NSView *at = view; at != nil && !signature; at = at.superview) {
     signature = [at.accessibilityIdentifier hasPrefix:@"page-signature"];
   }
-  if (!signature || view.hasMarkedText) return event;
+  // A selection keeps Up Arrow the text view's own: only a caret has a row.
+  if (!signature || view.hasMarkedText || view.selectedRange.length > 0) return event;
   NSRect caret = [view firstRectForCharacterRange:NSMakeRange(view.selectedRange.location, 0) actualRange:NULL];
   NSRect start = [view firstRectForCharacterRange:NSMakeRange(0, 0) actualRange:NULL];
   if (fabs(NSMidY(caret) - NSMidY(start)) >= 1) return event;
