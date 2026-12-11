@@ -7703,6 +7703,68 @@ final class InboxTests: XCTestCase {
     attachScreen("Outbox after Draft editor page Command-Return", of: app, to: self)
   }
 
+  // #3871: as the current composer does since #3748, a Draft the Draft editor page opens (New
+  // Message, a reopened saved Draft, Reply) takes keyboard focus in its page body once the page is
+  // ready, so hardware keys type into it without a tap.
+  func testDraftEditorOpeningFocus() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-draft-editor")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    signInToDraftEditor(app)
+    let phone = UIDevice.current.userInterfaceIdiom == .phone
+    if !phone {
+      // The iPad Compose Editing frames are Landscape.
+      XCUIDevice.shared.orientation = .landscapeLeft
+      waitUntil { app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height }
+    }
+    // The app's own screenshot draws a Landscape iPad sideways.
+    let screen: any XCUIScreenshotProviding = phone ? app : XCUIScreen.main
+    let body = app.webViews.textViews["Message body"]
+    let opensFocused = { (name: String) in
+      XCTAssertTrue(body.waitForExistence(timeout: 30))
+      self.waitUntil({ self.pageReady(app) }, timeout: 30)
+      self.waitUntil({ self.hasFocus(body) }, timeout: 15)
+      // iPhone's frames draw the software keyboard up with the caret in the body.
+      if phone { XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10)) }
+      attachScreen(name, of: screen, to: self)
+    }
+    // Digits, since the body capitalizes its first letter.
+    let types = { (typed: String) in
+      self.press(typed, in: app)
+      self.waitUntil({ (body.value as? String)?.contains(typed) == true }, timeout: 30)
+    }
+    app.buttons["New Message"].tap()
+    opensFocused("Draft editor page New Message with its body focused")
+    types("71")
+    saveOnClose(app)
+    let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft.")).firstMatch
+    XCTAssertTrue(draft.waitForExistence(timeout: 20))
+    draft.tap()
+    opensFocused("Draft editor page saved Draft with its body focused")
+    XCTAssertTrue((body.value as? String)?.contains("71") == true)
+    // The unchanged Draft closes without asking.
+    app.buttons["Close"].tap()
+    waitUntil { app.webViews.count == 0 }
+    let row = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
+    XCTAssertTrue(row.waitForExistence(timeout: 20))
+    row.tap()
+    // iPhone drops a Reply tap that lands while the reader is still being pushed.
+    XCTAssertTrue(webText("seed order", in: app).waitForExistence(timeout: 15))
+    app.buttons["Reply"].firstMatch.tap()
+    if phone {
+      let sheet = app.scrollViews.containing(.button, identifier: "Reply All").firstMatch
+      XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+      sheet.buttons["Reply"].tap()
+    }
+    opensFocused("Draft editor page Reply with its body focused")
+    types("12")
+    if !phone { XCUIDevice.shared.orientation = .portrait }
+  }
+
   // #2892: in the 442pt portrait docked reply, a list's longer Text style title truncates and the
   // folded format bar's file menu stays on the bar, in both composers.
   func testDockedFormatBar() throws {

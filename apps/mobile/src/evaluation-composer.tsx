@@ -858,12 +858,17 @@ function EvaluationEditor({
   );
   const ready = pageState !== undefined;
   useEffect(() => {
-    if (ready && previews.current.size > 0) {
+    if (!ready) {
+      return;
+    }
+    if (previews.current.size > 0) {
       run({
         type: 'previews',
         previews: Object.fromEntries(previews.current),
       });
     }
+    // The opened Draft is typed at once, as in the current composer (#3748, #3871).
+    run({ type: 'focus' });
   }, [ready, run]);
   // Captures the text a Writing tool acts on, or Generate a Draft's prompt for the caret.
   const capture = (

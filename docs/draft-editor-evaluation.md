@@ -125,6 +125,10 @@ their controls stop accepting input and leave VoiceOver immediately.
   any of the editor's fields presses **Send**, as a tap does; it does nothing while
   **Send** is unavailable or the save question is open, and types nothing into the
   page ([#3807](https://github.com/unwired-dev/product/issues/3807)).
+  As in the current composer, a Draft the editor opens takes keyboard focus in its
+  page body once, when the page is ready, so a reply is typed at once; on iPhone the
+  software keyboard comes up with it
+  ([#3871](https://github.com/unwired-dev/product/issues/3871)).
   When files were **Not added**, **Send**, **Send Now** and Command-Return first ask
   **Send without N attachments?** in the current composer's alert. **Send Without Them**
   removes each in the page, as one edit per file, then sends
