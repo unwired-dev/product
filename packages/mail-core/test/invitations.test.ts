@@ -1798,31 +1798,13 @@ describe('meeting invitations', () => {
     it('gives the organizer’s time beneath the device’s when their zone’s clock differs', () => {
       expect.hasAssertions();
       // The card's formats on a device in Prague, in 24-hour British English.
-      const prague = (options: Intl.DateTimeFormatOptions) =>
-        new Intl.DateTimeFormat('en-GB', {
-          ...options,
-          timeZone: 'Europe/Prague',
-        });
-      const device = {
-        ...createInvitationFormats('en-GB'),
-        day: prague({
-          weekday: 'short',
-          day: 'numeric',
-          month: 'short',
-          year: 'numeric',
-        }),
-        time: prague({ hour: 'numeric', minute: '2-digit' }),
-        weekday: prague({ weekday: 'short' }),
-      };
-      // The fixture's meeting, 14:00–15:00 Prague time, with its times in `zone` or as `edit` makes them.
-      const organizerTime = (
-        edit: (line: string) => string,
-        extra: readonly string[] = [],
-      ) =>
+      const device = createInvitationFormats('en-GB', 'Europe/Prague');
+      // The fixture's meeting, 14:00–15:00 Prague time, with its times as `edit` makes them.
+      const organizerTime = (edit: (line: string) => string) =>
         invitationOrganizerTime(
           english,
           device,
-          offered(calendar([...meeting.map(edit), ...extra])).details,
+          offered(calendar(meeting.map(edit))).details,
         );
       const inZone = (zone: string, start = '140000', end = '150000') =>
         organizerTime((line) =>
