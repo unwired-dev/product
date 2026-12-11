@@ -348,6 +348,7 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(save.waitForExistence(timeout: 10))
     save.click()
     XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
+    showDrafts(window)
     let draft = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Draft. Re: "))
       .firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 10))
@@ -1187,6 +1188,7 @@ final class WindowTests: XCTestCase {
     saveOnClose(window)
     // Reopened with its recipient, the Draft takes focus in its page body, so keys typed with no
     // click land there.
+    showDrafts(window)
     let draft = window.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft. "))
       .firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 10))
@@ -3039,6 +3041,7 @@ final class WindowTests: XCTestCase {
     app.terminate()
     app.launch()
     let relaunched = app.windows["Inbox 1"]
+    showDrafts(relaunched)
     let draft = relaunched.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft."))
       .firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 20))
@@ -3807,6 +3810,7 @@ final class WindowTests: XCTestCase {
     app.terminate()
     app.launch()
     let relaunched = app.windows["Inbox 1"]
+    showDrafts(relaunched)
     let draft = relaunched.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft."))
       .firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 20))
@@ -4218,7 +4222,16 @@ final class WindowTests: XCTestCase {
         : NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Draft.", title))
   }
 
+  // The sidebar's Drafts row shows the Drafts screen, the only list of Drafts (#3966).
+  private func showDrafts(_ window: XCUIElement) {
+    let drafts = window.buttons["Drafts"]
+    // Restoring the session after a launch can take a while on a loaded host.
+    XCTAssertTrue(drafts.waitForExistence(timeout: 45))
+    drafts.click()
+  }
+
   private func openDraft(_ window: XCUIElement, _ label: NSPredicate) {
+    showDrafts(window)
     let draft = window.buttons.matching(label).firstMatch
     // Restoring the session after a launch can take a while on a loaded host.
     XCTAssertTrue(draft.waitForExistence(timeout: 45))
@@ -4935,12 +4948,13 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(subject.waitForExistence(timeout: 10))
     subject.click()
     subject.typeText("Warm composer")
-    // Close asks to save the edit, and the Inbox lists the Draft once Save stores it (#1609).
+    // Close asks to save the edit, and the Drafts screen lists the Draft once Save stores it (#1609).
     window.buttons["Close"].click()
     let save = window.sheets.firstMatch.buttons["Save"]
     XCTAssertTrue(save.waitForExistence(timeout: 10))
     save.click()
     XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
+    showDrafts(window)
     XCTAssertTrue(row("Draft. Warm composer").waitForExistence(timeout: 10))
     measure("warm-composer", budget: 200, count: 10) { _ in
       let start = uptime()
@@ -5057,6 +5071,7 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(save.waitForExistence(timeout: 10))
     save.click()
     XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
+    showDrafts(window)
     let draft = window.buttons.matching(
       NSPredicate(format: "label CONTAINS %@", "Draft. Warm composer")
     ).firstMatch
@@ -6082,9 +6097,14 @@ final class WindowTests: XCTestCase {
     subject.click()
     subject.typeText("Work agenda")
     saveOnClose(work)
+    showDrafts(work)
     XCTAssertTrue(work.buttons.matching(draft).firstMatch.waitForExistence(timeout: 30))
     lists(primary, gmail, without: microsoft)
+    // The Primary Profile's Drafts screen lists none of Work's Drafts.
+    showDrafts(primary)
+    XCTAssertTrue(text("No Drafts", in: primary).waitForExistence(timeout: 15))
     XCTAssertFalse(primary.buttons.matching(draft).firstMatch.exists)
+    primary.buttons["All Inboxes"].click()
     attach(work, "Work window with its Draft")
 
     // #1909, #2421: Work's sidebar offers its Outbox after Sent for the Undo Send Window, opening it
@@ -6127,11 +6147,11 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(settings.waitForNonExistence(timeout: 10))
     XCTAssertTrue(primary.buttons["Inbox. In \(microsoft.0)"].waitForExistence(timeout: 30))
     XCTAssertTrue(row(primary, microsoft.1).waitForExistence(timeout: 30))
-    XCTAssertTrue(primary.buttons.matching(draft).firstMatch.waitForExistence(timeout: 30))
     waitUntil {
-      !work.buttons["Inbox. In \(microsoft.0)"].exists
-        && !row(work, microsoft.1).exists && !work.buttons.matching(draft).firstMatch.exists
+      !work.buttons["Inbox. In \(microsoft.0)"].exists && !row(work, microsoft.1).exists
     }
+    showDrafts(primary)
+    XCTAssertTrue(primary.buttons.matching(draft).firstMatch.waitForExistence(timeout: 30))
     attach(primary, "Primary Profile window after moving back")
   }
 
@@ -7580,22 +7600,24 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(toggled.waitForExistence(timeout: 10))
     assertProviderActionsSettled(window, provider: "Microsoft")
     XCTAssertEqual(typed.value as? String, "Keyboard replyKeyboard reply")
-    // The composer hides the search field; Search Mail shows it again. Clearing the query lists
-    // the Inbox, with the Draft.
+    // The composer hides the search field; Search Mail shows it again, and clearing the query lists
+    // the Inbox again.
     runCommand("Search Mail", in: app)
     waitForFocus(search)
     app.typeKey("a", modifierFlags: .command)
     app.typeKey(.delete, modifierFlags: [])
-    let draft = row("Draft. Re: Outlook update 003")
-    XCTAssertTrue(draft.waitForExistence(timeout: 15))
     // Only Save stores the reply (#1609) and its link (#1792); Close asks first.
     window.buttons["Close"].click()
     let save = window.sheets.firstMatch.buttons["Save"]
     XCTAssertTrue(save.waitForExistence(timeout: 10))
     save.click()
     XCTAssertTrue(typed.waitForNonExistence(timeout: 10))
+    let draft = row("Draft. Re: Outlook update 003")
+    showDrafts(window)
+    XCTAssertTrue(draft.waitForExistence(timeout: 15))
     app.terminate()
     app.launch()
+    showDrafts(window)
     XCTAssertTrue(draft.waitForExistence(timeout: 30))
     draft.click()
     XCTAssertTrue(typed.waitForExistence(timeout: 15))

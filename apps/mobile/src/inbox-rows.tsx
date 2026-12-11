@@ -11,7 +11,7 @@ import {
   readerRowMenu,
   rowContextMenu,
 } from '@private-email/mail-core/context-menu';
-import { draftSummary } from '@private-email/mail-core/drafts';
+import { draftRowLabel, draftSummary } from '@private-email/mail-core/drafts';
 import {
   matchedRanges,
   messageRowLabel,
@@ -23,7 +23,6 @@ import { useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 
 import { useCommandRegistry } from './command-palette.tsx';
-import { draftRowLabel } from './composer.tsx';
 import { ContextMenu, SFSymbol } from './design.tsx';
 import { ipad, selectionGutter, styles } from './inbox-styles.ts';
 import { useListDensity } from './list-density.tsx';

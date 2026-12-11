@@ -297,6 +297,25 @@ export const draftSummary = (t: Translate, draft: Draft, bareTo = false) => {
   };
 };
 
+const rowLabel = (conflict: boolean, shortened: boolean) => {
+  if (conflict) {
+    return shortened
+      ? 'drafts.conflictRowLabelShortened'
+      : 'drafts.conflictRowLabel';
+  }
+  return shortened ? 'drafts.rowLabelShortened' : 'drafts.rowLabel';
+};
+
+// What VoiceOver hears for a Draft's row, wherever it is listed.
+export const draftRowLabel = (t: Translate, draft: Draft) => {
+  const { subject, recipients, from, shortened } = draftSummary(t, draft);
+  return t(rowLabel(draft.conflict === true, shortened), {
+    subject,
+    recipients,
+    from,
+  });
+};
+
 export type RecipientNotice = 'invalid' | 'duplicate';
 
 // The text still being typed in a recipient field.

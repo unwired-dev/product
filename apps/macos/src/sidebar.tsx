@@ -8,6 +8,7 @@ import type { MailProvider } from '@private-email/mail-core/registration';
 import type { ReactNode } from 'react';
 
 import { sidebarCommands } from '@private-email/mail-core/commands';
+import { draftsOf, profileDrafts } from '@private-email/mail-core/drafts';
 import {
   allInboxes,
   failedFolders,
@@ -51,7 +52,12 @@ import {
 } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { useAllMailboxes } from './mailbox-list.ts';
-import { useMailboxes, useProfile, useReloadMailboxes } from './mailbox.tsx';
+import {
+  useDrafts,
+  useMailboxes,
+  useProfile,
+  useReloadMailboxes,
+} from './mailbox.tsx';
 import { useProfileOutbox } from './outbox.tsx';
 import { InboxPreferencesContext } from './preview-lines.tsx';
 import { ProfileMonogram, promptNewProfile } from './profile-settings.tsx';
@@ -65,14 +71,15 @@ import {
 import { textStyles, usePalette, useProfilePalette } from './theme.ts';
 
 // What the message list shows: every mailbox of the Profile, one mailbox, one of its folders, a
-// Unified Mailbox of every mailbox, or the Profile's Outbox. The Inbox folder is the default of a
-// mailbox.
+// Unified Mailbox of every mailbox, the Profile's Outbox, or its Drafts. The Inbox folder is the
+// default of a mailbox.
 export type MailboxView = Readonly<{
   mailbox?: string | undefined;
   folder?: string | undefined;
   unified?: UnifiedRole | undefined;
   pins?: boolean | undefined;
   outbox?: boolean | undefined;
+  drafts?: boolean | undefined;
 }>;
 
 // A sidebar row's height, which a dragged Favorites row moves by.
@@ -205,6 +212,7 @@ function Item({
   label,
   accessibilityLabel = label,
   count = 0,
+  countValue,
   status,
   selected = false,
   onPress,
@@ -213,6 +221,8 @@ function Item({
   readonly label: string;
   readonly accessibilityLabel?: string;
   readonly count?: number;
+  // What VoiceOver hears for the count; unread mail by default.
+  readonly countValue?: string;
   // A failed read beside the folder, in place of its count.
   readonly status?: string | undefined;
   readonly selected?: boolean;
@@ -222,7 +232,10 @@ function Item({
   const { t } = useLocalization();
   const [focused, setFocused] = useState(false);
   const value =
-    status ?? (count === 0 ? undefined : t('mailboxes.unread', { count }));
+    status ??
+    (count === 0
+      ? undefined
+      : (countValue ?? t('mailboxes.unread', { count })));
   return (
     <Pressable
       accessibilityLabel={accessibilityLabel}
@@ -679,7 +692,7 @@ const noSavedSearches: readonly SavedSearch[] = [];
 
 // The Mailboxes of the window's Profile: every Inbox together, the Unified Mailboxes with the
 // Outbox after Sent while it holds a message, then each Mailbox Connection with its folders, its
-// Saved Searches, and Settings last.
+// Saved Searches, and Drafts and Settings last.
 export function Mailboxes({
   view,
   onView,
@@ -707,6 +720,13 @@ export function Mailboxes({
   const profile = useProfile();
   const reload = useReloadMailboxes();
   const outbox = useProfileOutbox();
+  // The Drafts row counts the Profile's Drafts.
+  const drafts = profileDrafts({
+    drafts: draftsOf(useDrafts()),
+    outbox: [],
+    account,
+    profile,
+  }).drafts.length;
   const colors = usePalette();
   const { t } = useLocalization();
   const now = useNow();
@@ -911,7 +931,8 @@ export function Mailboxes({
                         selected={
                           viewShown &&
                           sidebar.allSelected &&
-                          view.outbox !== true
+                          view.outbox !== true &&
+                          view.drafts !== true
                         }
                         onPress={() => {
                           onView({});
@@ -1066,6 +1087,16 @@ export function Mailboxes({
         />
         {account === undefined ? null : (
           <View style={[styles.footer, { borderTopColor: colors.separator }]}>
+            <Item
+              icon="doc"
+              label={t('drafts.heading')}
+              count={drafts}
+              countValue={t('drafts.count', { count: drafts })}
+              selected={viewShown && view.drafts === true}
+              onPress={() => {
+                onView({ drafts: true });
+              }}
+            />
             <Item
               icon="gearshape"
               label={t('settings.title')}
