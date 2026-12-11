@@ -372,6 +372,18 @@ the current composer's:
   the host's own replacement inserts, such as a link's text, a writing tool's
   result, a template or a recipient choice, opens neither menu
   ([#3538](https://github.com/unwired-dev/product/issues/3538)).
+- **Thank and Reply.** On the Mac, a Reply All that the reader's
+  [Thank and Reply](drafts.md#replies-and-forwards) opens shows the current
+  composer's **Review these changes** over the top of the page body; nothing
+  changes until **Apply Changes**, and **Keep Recipients** dismisses it.
+  **Apply Changes** makes the thank-you line the body's first paragraph in the
+  body revision the page reported, as one page edit, and moves the introducer to
+  Bcc and the introduced person to To once the page reports that edit, then
+  returns focus to the page and shows the **Recipients changed** toast. Its
+  **Undo** runs the page's Undo while the Draft is still the one Apply Changes
+  made; the page's Undo of that edit, from the toast or Command-Z, puts the
+  recipients back and its Redo moves them again, unless they were edited by hand
+  since ([#3948](https://github.com/unwired-dev/product/issues/3948)).
 - **Inline predictions.** On the Mac, WebKit may offer the rest of a word by
   replacing the word before the caret and ending the change at once with a
   `compositionend`. The page cancels that replacement, so the prediction stays
