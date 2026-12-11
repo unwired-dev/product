@@ -476,8 +476,9 @@ type SheetQuestion = Readonly<{
   symbol?: Readonly<{ name: string; color: ColorValue; tile?: ColorValue }>;
   // A complete selectable text below the detail that scrolls beyond a few lines.
   passage?: string;
-  // A focused text field's placeholder; see askForText.
+  // A focused text field's placeholder, and the text it starts with; see askForText.
   field?: string;
+  text?: string;
 }>;
 
 interface NativeAlert extends TurboModule {
@@ -551,8 +552,8 @@ export const askInSheet = (
   question: Omit<SheetQuestion, 'field'>,
 ) => sheet(anchor, question, isAlertChoice);
 
-// Asks as askInSheet does, with a focused text field showing `field` as its placeholder; `answer`
-// resolves the chosen button's index with the field's text.
+// Asks as askInSheet does, with a focused text field showing `field` as its placeholder and holding
+// any `text`; `answer` resolves the chosen button's index with the field's text.
 export const askForText = (
   anchor: View | null,
   question: SheetQuestion & { readonly field: string },

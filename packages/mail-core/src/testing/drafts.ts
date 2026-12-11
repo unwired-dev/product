@@ -9,6 +9,7 @@ import type {
   PickSource,
 } from '../drafts.ts';
 import type { NativeDeliveryClaim } from '../outbox.ts';
+import type { NativeSavedSearchSync } from '../saved-searches.ts';
 import type { NativeSendReminderSync } from '../send-reminders.ts';
 
 import { assetLimit } from '../drafts.ts';
@@ -269,6 +270,57 @@ export const syntheticSendReminderSync = (
           owner,
           identifier,
           JSON.stringify({ id, version, reminder }),
+        ),
+        expected: expectedUpdatedAt,
+      }),
+    };
+  },
+});
+
+const openSavedSearchRecord = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      id: Schema.String,
+      version: Schema.Finite,
+      search: Schema.NullOr(Schema.String),
+    }),
+  ),
+);
+
+// Product Sync as native code moves Saved Search records for `owner`: one record per Saved Search
+// under an identifier derived from its own.
+export const syntheticSavedSearchSync = (
+  server: Readonly<SyntheticProductSync>,
+): NativeSavedSearchSync => ({
+  pullSavedSearches: (owner, known) => {
+    const refused = server.reach();
+    return refused === undefined
+      ? Promise.resolve(
+          pulledRecords(server, {
+            owner,
+            known,
+            prefix: 'profile-saved-search.',
+            decode: openSavedSearchRecord,
+          }),
+        )
+      : Promise.reject(refused);
+  },
+  pushSavedSearch: async (
+    owner,
+    { id, version, search, expectedUpdatedAt },
+  ) => {
+    const refused = server.reach();
+    if (refused !== undefined) {
+      throw refused;
+    }
+    const identifier = `profile-saved-search.${id}`;
+    return {
+      owner,
+      ...server.put(owner, identifier, {
+        sealed: server.seal(
+          owner,
+          identifier,
+          JSON.stringify({ id, version, search }),
         ),
         expected: expectedUpdatedAt,
       }),
