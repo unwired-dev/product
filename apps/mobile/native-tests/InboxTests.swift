@@ -1865,7 +1865,7 @@ final class InboxTests: XCTestCase {
     }
     XCTAssertTrue(row.waitForExistence(timeout: 10))
     row.tap()
-    waitUntil { row.isSelected || !row.isHittable }
+    waitUntil { !row.exists || row.isSelected || !row.isHittable }
   }
 
   // #3957, #3975: Drafts are listed on the Drafts screen alone, which the last row of iPhone's
