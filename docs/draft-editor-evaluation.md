@@ -67,6 +67,13 @@ draw them ([#3266](https://github.com/unwired-dev/product/issues/3266)).
 On iPad, **From** sits beside **Send**. They wrap together below the title,
 command input and expand control when the reading pane is narrow.
 
+On the Mac, as in the current Mac composer, a Draft the editor opens takes keyboard
+focus once: **To** while it has no recipient, as a New Message or Forward does, and
+otherwise the page body once the page is ready, as a Reply or a saved Draft with a
+recipient does. The web view first becomes the window's first responder, since
+AppKit sends typed keys there rather than to the page's focused element
+([#3878](https://github.com/unwired-dev/product/issues/3878)).
+
 Save and Send feedback, errors and assistance reviews scroll with the body, files
 and fields, so they can scroll away in a short window or above the keyboard.
 On iPhone, the floating menus remain interactive when a short landscape viewport
@@ -115,6 +122,10 @@ their controls stop accepting input and leave VoiceOver immediately.
   Send names that file. When files were **Not added**, Send first asks **Send without N
   attachments?** in a sheet. **Send Without Them** removes each in the page, as one edit per file, then sends
   ([#3806](https://github.com/unwired-dev/product/issues/3806)).
+  Command-Return from the page body runs File's hidden **Send**, as from the current
+  composer's fields; the page hands the key back to the app's menu rather than
+  cancelling it, as ProseMirror does with every Return
+  ([#3880](https://github.com/unwired-dev/product/issues/3880)).
   On iPhone and iPad, **Send** is the current composer's [Send menu](drafts.md#storage-and-isolation)
   ([#3427](https://github.com/unwired-dev/product/issues/3427)): a long press offers
   **Send Now**, which sends without the Undo Send Window, and **Remind Me to Send…**,
@@ -273,7 +284,11 @@ the current composer's:
   result replaces exactly the captured text in the page as
   one edit that one **Undo** reverts and **Redo** restores; surrounding formatting is
   kept. A result for an earlier body revision is never applied: any edit retires the
-  capture, and the page refuses a replacement computed from another revision.
+  capture, and the page refuses a replacement computed from another revision. On
+  iPhone and iPad an edit in the page that drops a text tool's result shows the
+  current composer's stale-result card, with **Rewrite Again** on the page's current
+  text and selection ([#3893](https://github.com/unwired-dev/product/issues/3893));
+  the Mac page composer still closes the review without it.
   On the Mac, while a request runs and no menu shows, the page hands Escape to the
   host, which stops the request and closes its card as **Cancel** does, leaving the
   Draft unchanged. The body losing focus stops nothing
@@ -402,8 +417,11 @@ again, and **Remove**.
   ([#2929](https://github.com/unwired-dev/product/issues/2929)). The page never reads
   pasted or dropped file data. Files dropped on the page are attached on Mac, where
   native code reads them from the drag pasteboard as the current composer attaches
-  files dropped on it ([#2950](https://github.com/unwired-dev/product/issues/2950));
-  iPhone and iPad refuse them. A paste that
+  files dropped on it ([#2950](https://github.com/unwired-dev/product/issues/2950)).
+  Files dropped anywhere else on the Mac page composer, such as on **Subject**, are
+  attached too, as in the current composer
+  ([#3890](https://github.com/unwired-dev/product/issues/3890)). iPhone and iPad
+  refuse them. A paste that
   carries an image beside text is treated as an image paste, so its text is not
   pasted; paste the text separately. Text and supported formatting without images
   paste as before. A copied or cut Inline Image pastes back
@@ -833,6 +851,12 @@ native code reads the file URLs of the drag from the drag pasteboard and imports
 as Attachments, images included, through the same import as **Attach Files…**.
 iPhone and iPad ignore the request, since native code there cannot read a drop on
 the page.
+
+[#3890](https://github.com/unwired-dev/product/issues/3890) attaches files dropped
+anywhere else on the Mac page composer, as the current composer does: the
+composer's own view takes file drags, and the dropped files go through the same
+import. Drops on the page still reach only the page, so a file is attached once,
+and a drop while the Draft saves or sends adds nothing.
 
 The `testDraftEditorFileDrop` journey
 ([Mac Draft editor file drop journey](native-journeys.md#mac-draft-editor-file-drop-journey))

@@ -50,6 +50,7 @@ import { SectionList, Text, View } from 'react-native';
 
 import type { RowAction } from './inbox-rows.tsx';
 import type { InboxMailbox } from './private-storage.ts';
+import type { SavedSearch } from './saved-searches.tsx';
 import type { MailboxView } from './sidebar.tsx';
 
 import { Action } from './action.tsx';
@@ -117,6 +118,7 @@ import {
 } from './outbox.tsx';
 import { usePinAction, usePinned } from './pins.tsx';
 import { AccountContext } from './registration-gate.tsx';
+import { useSavedSearchActions } from './saved-searches.tsx';
 import {
   SelectAllLink,
   SelectToggle,
@@ -172,8 +174,13 @@ interface InboxProps {
   // The mailbox or folder the list shows; every mailbox of the Profile without one.
   readonly view?: MailboxView;
   readonly onView?: (view: MailboxView) => void;
-  // Set to the function that clears the search, which the reader's View in Outbox calls.
-  readonly endSearchRef?: RefObject<(() => void) | undefined>;
+  // Set to the function that searches for its text, as typing it does; the empty text ends the
+  // search, as the reader's View in Outbox does.
+  readonly searchRef?: RefObject<((text: string) => void) | undefined>;
+  // The Saved Search the list shows, which hides the search field, and closing it, which leaves its
+  // text in the field.
+  readonly savedSearch?: SavedSearch | undefined;
+  readonly onSavedSearchClosed?: () => void;
   // A control in the window controls' row above the title, such as the window's sidebar toggle.
   readonly leading?: ReactNode;
   // Whether the window's sidebar shows, which reports Gmail's pause in the Sync Status Capsule's
@@ -906,6 +913,20 @@ function searchedScope(
     : (only?.address ?? scopeName);
 }
 
+// A search's title: the name of the Saved Search the list shows, or Search.
+const searchTitle = (t: Translate, saved: SavedSearch | undefined) =>
+  saved?.name ?? t('search.title');
+
+// A search's result count: a Saved Search counts its results alone, a search names its scope.
+const resultsSubtitle = (
+  t: Translate,
+  saved: SavedSearch | undefined,
+  { count, scope }: Readonly<{ count: number; scope: string }>,
+) =>
+  saved === undefined
+    ? t('search.subtitleRegular', { count, scope })
+    : t('savedSearches.subtitle', { count });
+
 function headingOf(
   t: Translate,
   {
@@ -920,7 +941,10 @@ function headingOf(
     unlisted,
     unified,
     signIn,
+    saved,
   }: Readonly<{
+    // The Saved Search the list shows.
+    saved: SavedSearch | undefined;
     scope: string | undefined;
     folder: string | undefined;
     // A Unified Mailbox, whose No Results names the mailboxes searched rather than its title.
@@ -941,7 +965,7 @@ function headingOf(
     results === undefined
       ? (folder ??
         t(scope === undefined ? 'inbox.unifiedTitle' : 'inbox.title'))
-      : t('search.title');
+      : searchTitle(t, saved);
   const emptyScope = folder ?? scopeName;
   // A Mail Profile without mailboxes has no provider or synchronization to report.
   if (unconnected) {
@@ -986,7 +1010,7 @@ function headingOf(
         searchIncomplete(search) ||
         !shown.some(({ state }) => state.kind === 'ready')
           ? emptyScope
-          : t('search.subtitleRegular', {
+          : resultsSubtitle(t, saved, {
               count,
               scope:
                 unified || folder === undefined
@@ -998,15 +1022,26 @@ function headingOf(
   }
   return {
     title,
-    subtitle: t('search.subtitleRegular', { count, scope: scopeName }),
+    subtitle: resultsSubtitle(t, saved, { count, scope: scopeName }),
     emptyScope,
   };
 }
 
+// The search field, hidden under the window's composer until Search reveals it, and while a Saved
+// Search shows, which Search closes.
 function useComposeSearch(
   composing: string | undefined,
   search: RefObject<TextInput | null>,
+  saved: Readonly<{ open: boolean; close: (() => void) | undefined }>,
 ) {
+  // Focused once the closed Saved Search's field shows.
+  const focusPending = useRef(false);
+  useLayoutEffect(() => {
+    if (focusPending.current && !saved.open) {
+      focusPending.current = false;
+      search.current?.focus();
+    }
+  });
   const [presentation, setPresentation] = useState({
     draft: composing,
     revealed: false,
@@ -1020,8 +1055,12 @@ function useComposeSearch(
     }
   }, [presentation, search]);
   return {
-    hidden: composing !== undefined && !presentation.revealed,
+    hidden: saved.open || (composing !== undefined && !presentation.revealed),
     reveal: () => {
+      if (saved.open) {
+        focusPending.current = true;
+        saved.close?.();
+      }
       if (composing === undefined || presentation.revealed) {
         search.current?.focus();
       } else {
@@ -1029,6 +1068,57 @@ function useComposeSearch(
       }
     },
   };
+}
+
+// A search's results, but not the Outbox's or a Saved Search's, offer Save Search….
+const offersSave = (
+  results: unknown,
+  outboxView: unknown,
+  savedSearch: SavedSearch | undefined,
+) =>
+  results !== undefined &&
+  outboxView === undefined &&
+  savedSearch === undefined;
+
+// Top Hits above a search's results, with Save Search…, which asks for the search's name.
+function SaveSearchRow({
+  shown,
+  query,
+  view,
+}: Readonly<{ shown: boolean; query: string; view: MailboxView }>) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  const anchor = useRef<View>(null);
+  const actions = useSavedSearchActions(anchor);
+  return shown ? (
+    <View
+      ref={anchor}
+      collapsable={false}
+      style={styles.saveSearchRow}>
+      {/* React Native macOS shows plain Text to accessibility only through a labelled view. */}
+      <View
+        accessible
+        accessibilityRole="header"
+        accessibilityLabel={t('search.topHits')}
+        style={styles.fill}>
+        <Text
+          numberOfLines={1}
+          style={[styles.topHits, { color: colors.textSecondary }]}>
+          {t('search.topHits')}
+        </Text>
+      </View>
+      <View style={styles.saveSearchTarget}>
+        <Action
+          label={t('savedSearches.save')}
+          variant="banner"
+          onPress={() => {
+            // Searching from the Outbox searches every Inbox.
+            void actions.save(query, view.outbox === true ? allInboxes : view);
+          }}
+        />
+      </View>
+    </View>
+  ) : null;
 }
 
 // With the sidebar hidden, the window controls' row above the title holds the sidebar toggle.
@@ -1048,7 +1138,9 @@ export function Inbox({
   composing,
   view = allInboxes,
   onView = keepView,
-  endSearchRef,
+  searchRef,
+  savedSearch,
+  onSavedSearchClosed,
   leading,
   sidebarShown = false,
   reader,
@@ -1089,7 +1181,10 @@ export function Inbox({
   const { t, settings } = useLocalization();
   const profile = useProfile();
   const search = useRef<TextInput>(null);
-  const composeSearch = useComposeSearch(composing, search);
+  const composeSearch = useComposeSearch(composing, search, {
+    open: savedSearch !== undefined,
+    close: onSavedSearchClosed,
+  });
   const connections = profileMailboxes(account?.mailboxes ?? [], profile);
   const fills = useConnectionPalette();
   const unreadColor = (mailbox: string) => {
@@ -1171,13 +1266,16 @@ export function Inbox({
     selected === undefined ? '' : `${selected.mailbox}\n${selected.id}`,
   );
   const online = useGmailSearch(shown, searched, scoped);
+  const searchFor = (text: string) => {
+    online.typed(text);
+    setQuery(text);
+  };
   const endSearch = () => {
-    online.typed('');
-    setQuery('');
+    searchFor('');
   };
   useEffect(() => {
-    if (endSearchRef !== undefined) {
-      endSearchRef.current = endSearch;
+    if (searchRef !== undefined) {
+      searchRef.current = searchFor;
     }
   });
   // The list leaves out rows a mailbox lists only for a search, here or in another window.
@@ -1533,6 +1631,7 @@ export function Inbox({
     unlisted,
     unified: spans,
     signIn,
+    saved: savedSearch,
   });
   const { emptyScope } = listHeading;
   const { title, subtitle: heading } = outboxView ?? listHeading;
@@ -1712,6 +1811,11 @@ export function Inbox({
           />
         </View>
 
+        <SaveSearchRow
+          shown={offersSave(results, outboxView, savedSearch)}
+          query={query}
+          view={view}
+        />
         <View
           ref={pinAnchor}
           collapsable={false}

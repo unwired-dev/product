@@ -41,7 +41,7 @@ import {
 import { chooseSheetButton, sheetShown } from './native-alert.ts';
 import { appleContacts } from './native-contacts.ts';
 import { chooseMenuItem, chooseSubmenuItem, menuItems } from './native-menu.ts';
-import { injectedScripts } from './webview.tsx';
+import { focusRequests, injectedScripts } from './webview.tsx';
 
 // What a `registration-draft-editor` build substitutes; the page itself runs only in WebKit.
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest requires a module name, not a dynamic import.
@@ -76,6 +76,22 @@ const choose = async (
     menu.props.onSelect;
   await act(async () => {
     select({ nativeEvent: { id: item.id } });
+  });
+};
+// Drops `files` on the element labelled `label`, as AppKit delivers a drop to the nearest view
+// that takes file drags.
+const drop = async (
+  label: string,
+  files: ReadonlyArray<{ name: string; type: string; uri: string }>,
+) => {
+  let fiber = screen.getByLabelText(label).unstable_fiber;
+  while (fiber !== null && fiber.memoizedProps?.onDrop === undefined) {
+    fiber = fiber.return;
+  }
+  ok(fiber, 'Expected a view that takes file drops');
+  const handler: (event: object) => void = fiber.memoizedProps.onDrop;
+  await act(async () => {
+    handler({ nativeEvent: { dataTransfer: { files } } });
   });
 };
 // The scrolling area holding `element`.
@@ -173,6 +189,45 @@ describe('the Tiptap evaluation composer', () => {
     ]);
   });
 
+  it('focuses To while the opened Draft has no recipient, and otherwise its body once the page is ready', async () => {
+    expect.hasAssertions();
+    injectedScripts.length = 0;
+    focusRequests.count = 0;
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await render(<App drafts={drafts} />);
+    const focused = () =>
+      injectedScripts.filter(
+        (script) => script === commandScript({ type: 'focus' }),
+      ).length;
+    // A New Message has no recipient, so To takes the keyboard and the page body does not.
+    await press('New Message');
+    await simulatedPage().report({});
+    expect(screen.getByLabelText('To')).toHaveProp('autoFocus', true);
+    expect([focused(), focusRequests.count]).toStrictEqual([0, 0]);
+    // A recipient added while the Draft is open leaves the focus where it opened.
+    await fireEvent.changeText(
+      screen.getByLabelText('To'),
+      'rowan@example.invalid, ',
+    );
+    expect(
+      screen.getByRole('button', { name: 'To: rowan@example.invalid' }),
+    ).toBeOnTheScreen();
+    expect([focused(), focusRequests.count]).toStrictEqual([0, 0]);
+    await press('Close');
+    await answer('Save');
+    // A Draft with a recipient focuses its body once the page is ready: the web view becomes the
+    // window's first responder, then the page focuses its body (#3878).
+    await press(/^Draft\./u);
+    expect(screen.getByLabelText('To')).toHaveProp('autoFocus', false);
+    expect([focused(), focusRequests.count]).toStrictEqual([0, 0]);
+    await simulatedPage().report({});
+    expect([focused(), focusRequests.count]).toStrictEqual([1, 1]);
+    // Later reports never move focus again.
+    await simulatedPage().typed('Thanks, Rowan');
+    expect([focused(), focusRequests.count]).toStrictEqual([1, 1]);
+  });
+
   it('keeps edits in the editor until Save, and reopens them after relaunch', async () => {
     expect.hasAssertions();
     injectedScripts.length = 0;
@@ -201,7 +256,7 @@ describe('the Tiptap evaluation composer', () => {
       }),
     ]).toStrictEqual([false]);
     expect(page.props.injectedJavaScriptBeforeContentLoaded).toBe(
-      'window.draftEditor = {"document":[{"kind":"paragraph","spans":[]}],"attachments":[],"label":"Message body"}; document.documentElement.style.cssText = \'--draft-inset-top: 12px; --draft-inset-x: 32px; --draft-font-size: 15px; --draft-line-height: calc(22 / 15); --draft-paragraph-gap: 0; --draft-text: light-dark(rgba(0, 0, 0, 0.85), rgba(255, 255, 255, 0.85))\'; true;',
+      'window.draftEditor = {"document":[{"kind":"paragraph","spans":[]}],"attachments":[],"label":"Message body"}; document.documentElement.style.cssText = \'--draft-inset-top: 12px; --draft-inset-x: 32px; --draft-font-size: 15px; --draft-line-height: calc(22 / 15); --draft-paragraph-gap: 0; --draft-text: light-dark(rgba(0, 0, 0, 0.85), rgba(255, 255, 255, 0.85))\'; addEventListener(\'keydown\', (event) => { if (event.key === \'Enter\' && event.metaKey && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.isComposing) event.stopPropagation(); }, true); true;',
     );
 
     // Edits stay in the editor: nothing is saved, and no saving status is shown.
@@ -411,6 +466,14 @@ describe('the Tiptap evaluation composer', () => {
     await page.typed('Last queued edit');
     await page.report({ frozen: true });
     expect(screen.getByLabelText('Subject')).toHaveProp('editable', false);
+    // A file dropped while saving is not attached or imported.
+    const sent = lastSent();
+    storage.addFile('file:///brief.txt', 'brief');
+    await drop('Subject', [
+      { uri: 'file:///brief.txt', name: 'brief.txt', type: 'text/plain' },
+    ]);
+    expect(lastSent()).toStrictEqual(sent);
+    expect(storage.assets()).toHaveLength(0);
     await act(async () => {
       storage.release();
     });
@@ -1709,6 +1772,13 @@ describe('the Tiptap evaluation composer', () => {
       });
     });
     const dropped = lastAdded();
+    // Files dropped elsewhere on the composer, such as on Subject, are attached too, as on the
+    // current composer.
+    storage.addFile('file:///photo.png', 'photo');
+    await drop('Subject', [
+      { uri: 'file:///photo.png', name: 'photo.png', type: 'image/png' },
+    ]);
+    const droppedOutside = lastAdded();
     // The page can name only assets the host gave it.
     const forged = {
       id: 'forged000001',
@@ -1735,6 +1805,10 @@ describe('the Tiptap evaluation composer', () => {
         images: dropped.images,
         attachments: dropped.attachments.map(({ name }) => name),
       },
+      droppedOutside: {
+        images: droppedOutside.images,
+        attachments: droppedOutside.attachments.map(({ name }) => name),
+      },
       removed,
       stored: draftsOf(drafts.getSnapshot())[0],
     }).toMatchObject({
@@ -1743,6 +1817,7 @@ describe('the Tiptap evaluation composer', () => {
       resized: commandScript({ type: 'resize', id: chart.id, width: 1024 }),
       pasted: ['Pasted image'],
       dropped: { images: [], attachments: ['scan.png'] },
+      droppedOutside: { images: [], attachments: ['photo.png'] },
       removed: { type: 'remove', id: plan.id },
       stored: {
         body: body({ text: 'Hi ' }),

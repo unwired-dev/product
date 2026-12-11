@@ -105,29 +105,39 @@ describe('stored Saved Searches', () => {
     ]);
   });
 
-  it('renames a Saved Search in place and removes one', async () => {
+  it('renames a Saved Search in place and removes one, never renaming one back', async () => {
     expect.hasAssertions();
     const { store } = storage();
     await store.save('primary', contracts);
     await store.save('primary', fromMum);
-    await expect(
-      store.save('primary', { ...contracts, name: 'Leases' }),
-    ).resolves.toBe(true);
+    await expect(store.rename('primary', contracts.id, 'Leases')).resolves.toBe(
+      true,
+    );
+    await expect(store.rename('primary', contracts.id, ' ')).resolves.toBe(
+      false,
+    );
     await expect(store.remove('primary', fromMum.id)).resolves.toBe(true);
+    // A rename asked before another window removed it leaves it removed.
+    await expect(store.rename('primary', fromMum.id, 'Mum')).resolves.toBe(
+      false,
+    );
     await expect(store.searches('primary')).resolves.toStrictEqual([
       { ...contracts, name: 'Leases', profile: 'primary' },
     ]);
   });
 
-  it("refuses to replace or remove another Profile's Saved Search", async () => {
+  it("refuses to replace, rename or remove another Profile's Saved Search", async () => {
     expect.hasAssertions();
     const { state, store } = storage();
     await store.save('work', contracts);
     const { commits, document } = state;
     await expect(
-      store.save('primary', { ...contracts, name: 'Taken' }),
-    ).resolves.toBe(false);
-    await expect(store.remove('primary', contracts.id)).resolves.toBe(false);
+      Promise.all([
+        store.save('primary', { ...contracts, name: 'Taken' }),
+        store.rename('primary', contracts.id, 'Taken'),
+        store.remove('primary', contracts.id),
+      ]),
+    ).resolves.toStrictEqual([false, false, false]);
     expect(state.commits).toBe(commits);
     expect(state.document).toBe(document);
     await expect(store.searches('primary')).resolves.toStrictEqual([]);

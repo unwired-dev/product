@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import Synchronization
 import Testing
 
 @testable import PrivateInbox
@@ -65,6 +66,44 @@ struct PrivateInboxTests {
     #expect(DeviceKeychain.failure(errSecInteractionNotAllowed) == .locked)
     #expect(DeviceKeychain.failure(errSecMissingEntitlement) == .unavailable)
     #expect(DeviceKeychain.failure(errSecDecode) == .unavailable)
+  }
+
+  // A sync failing after the rename replaced the file puts the previous document back, or removes
+  // a first one, so a reread shows the unchanged document the failed commit reports (#3885).
+  @Test func failedSyncAfterReplaceKeepsThePreviousDocument() throws {
+    let service = "dev.unwired.private-inbox.tests.\(UUID().uuidString)"
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let keys = DeviceKeychain(service: service + ".database")
+    defer {
+      try? keys.remove("encryption-key")
+      try? FileManager.default.removeItem(at: directory)
+    }
+    // The path whose next sync fails: the file on the first commit, the folder on the update.
+    let failing = Mutex<URL?>(nil)
+    let file = directory.appendingPathComponent("saved-searches.enc")
+    let store = PrivateInboxStore(
+      directory: directory, service: service, protectedDataAvailable: { true },
+      sync: { url in
+        let fails = failing.withLock { target in
+          guard target?.path == url.path else { return false }
+          target = nil
+          return true
+        }
+        if fails { throw PrivateInboxError.unavailable }
+      })
+    failing.withLock { $0 = file }
+    #expect(throws: PrivateInboxError.unavailable) {
+      _ = try store.commitSavedSearchDocument(owner: "owner", expectedRevision: 0, document: "a")
+    }
+    #expect(try store.openSavedSearchDocument(owner: "owner") == (0, nil))
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+    #expect(
+      try store.commitSavedSearchDocument(owner: "owner", expectedRevision: 0, document: "a") == 1)
+    failing.withLock { $0 = directory }
+    #expect(throws: PrivateInboxError.unavailable) {
+      _ = try store.commitSavedSearchDocument(owner: "owner", expectedRevision: 1, document: "b")
+    }
+    #expect(try store.openSavedSearchDocument(owner: "owner") == (1, "a"))
   }
 
   @Test func protectedDataLockPreservesStorageAndRetriesAfterUnlock() throws {
