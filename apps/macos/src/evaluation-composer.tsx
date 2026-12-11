@@ -125,6 +125,7 @@ import {
   useDraftReminder,
   useLeftOutFiles,
   useRecoveryJournal,
+  useSendBlocked,
   useSlashMenu,
 } from './composer.tsx';
 import { MenuPresence, ToolbarButton } from './design.tsx';
@@ -174,17 +175,20 @@ const sendKey = `addEventListener('keydown', (event) => { if (event.key === 'Ent
 
 // The Slash Command Menu and the Body Recipient Shortcut's Recipient Suggestions, as in the current
 // composer: their rows follow the body and selection the page reports, they hang from the line the
-// page reports, and the page hands them their keys while they show.
+// page reports, and the page hands them their keys while they show. While a Writing tools request
+// runs (`assisting`) and neither shows, the page hands Escape alone, which stops it.
 function usePageMenus(
   draft: Draft,
   page: PageState | undefined,
   {
     paused,
     busy,
+    assisting,
     run,
   }: Readonly<{
     paused: boolean;
     busy: Readonly<{ current: boolean }>;
+    assisting: boolean;
     run: (command: Command) => void;
   }>,
 ) {
@@ -193,9 +197,9 @@ function usePageMenus(
   const slash = useSlashMenu(draft, selection, options);
   const recipients = useBodyRecipients(draft, selection, options);
   const ready = page !== undefined;
-  // No Matches takes Escape alone, so Return and Tab still edit.
+  // No Matches, or a running request, takes Escape alone, so Return and Tab still edit.
   let handed: boolean | 'escape' =
-    recipients.shown === undefined ? false : 'escape';
+    recipients.shown === undefined && !assisting ? false : 'escape';
   if (slash.shown !== undefined || recipients.choosing) {
     handed = true;
   }
@@ -211,6 +215,7 @@ function usePageMenus(
   return {
     slash,
     recipients,
+    shown: slash.shown !== undefined || recipients.shown !== undefined,
     close,
     // Moving the caret without an edit, or into a table, closes them; a scroll reports the same
     // selection.
@@ -462,6 +467,10 @@ function EvaluationEditor({
   >();
   const captureNow = useRef<typeof captured>(undefined);
   const captureGeneration = useRef(0);
+  // Whether the captured Writing tools request is running, so Escape in the body stops it; the ref
+  // is current before React commits, so an Escape right after the result never dismisses it.
+  const [assisting, setAssisting] = useState(false);
+  const assistingNow = useRef(false);
   // The capture whose request is running or whose result waits to be used.
   const pendingNow = useRef<number>(undefined);
   // The text tool whose result an edit in the page dropped, until Rewrite Again or Close.
@@ -648,6 +657,7 @@ function EvaluationEditor({
   const menus = usePageMenus(draft, pageState, {
     paused: closing === 'saving' || sending,
     busy,
+    assisting,
     run,
   });
   const { slash: slashMenu, recipients: recipientMenu } = menus;
@@ -1061,6 +1071,11 @@ function EvaluationEditor({
     } else if (message.type === 'height') {
       // The Mac page shows no signature yet, so it keeps filling the body (#3902).
     } else if (message.key === 'Escape') {
+      // With no menu open, Escape in the body stops a running Writing tools request as its Cancel
+      // does; the body losing focus does not.
+      if (assistingNow.current && !menus.shown && message.left !== true) {
+        forget();
+      }
       menus.close();
     } else if (recipientMenu.shown === undefined) {
       // The keys the page hands over while the Slash Command Menu or Recipient Suggestions show.
@@ -1420,11 +1435,13 @@ function EvaluationEditor({
   // Imports running now; while one is, Send waits and names its file.
   const imports = useSyncExternalStore(store.subscribe, store.getImports);
   const waiting = addingAsset(draft, imports)?.name;
+  // Why Send is unavailable, as in the current composer.
+  const blocked = useSendBlocked(draft, imports);
   const sendButton = (
     <SendMenu
       below={renderToolbar !== undefined}
       disabled={closing === 'saving'}
-      sendable={waiting === undefined}
+      sendable={blocked === undefined}
       waiting={waiting}
       reminder={draftReminder.reminder}
       onSend={() => {
@@ -1463,7 +1480,7 @@ function EvaluationEditor({
             { id: draft.id, subject: draft.subject },
             {
               send: offered(
-                closing !== 'saving' && waiting === undefined,
+                closing !== 'saving' && blocked === undefined,
                 () => {
                   void sendAsking();
                 },
@@ -1548,17 +1565,13 @@ function EvaluationEditor({
       {/* The body, files and fields scroll together in a short window. */}
       <ScrollView
         contentContainerStyle={styles.scroll}
-        onLayout={({ nativeEvent }) => {
-          slashMenu.placeViewport({ height: nativeEvent.layout.height });
-        }}
-        onScroll={({ nativeEvent }) => {
-          slashMenu.placeViewport({ y: nativeEvent.contentOffset.y });
-        }}
-        scrollEventThrottle={16}>
+        {...slashMenu.viewport}>
         <ComposerNotices
           closing={closing}
           draft={draft}
           refused={refused}
+          blocked={blocked}
+          waiting={waiting}
           onClose={() => {
             tryAgain();
           }}
@@ -1593,6 +1606,8 @@ function EvaluationEditor({
               onApply={applyCaptured}
               onClose={forget}
               onState={(state) => {
+                assistingNow.current = state === 'generating';
+                setAssisting(assistingNow.current);
                 pendingNow.current =
                   state === 'generating' || state === 'ready'
                     ? captured.id
@@ -1756,6 +1771,7 @@ function EvaluationEditor({
           draft={draft}
           getDraft={getDraft}
           focusTo={addressing}
+          required={blocked === 'recipients'}
           editable={closing !== 'saving' && !sending}
           onChange={changeFields}
           onCaretMove={() => {

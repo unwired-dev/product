@@ -47,6 +47,9 @@ import type { ComponentProps, ReactNode, Ref, RefObject } from 'react';
 import type {
   AccessibilityActionEvent,
   KeyEvent,
+  LayoutChangeEvent,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   StyleProp,
   TextInputMacOSProps,
   TextStyle,
@@ -233,6 +236,12 @@ import { AccountContext } from './registration-gate.tsx';
 import { ReminderBanner, SendMenu } from './send-reminder.tsx';
 import { windowHost } from './settings-window-client.ts';
 import { ProgressBar } from './sync-status.tsx';
+import {
+  forgetReview,
+  reviewOf,
+  ThankedToast,
+  ThankReview,
+} from './thank-and-reply.tsx';
 import { textStyles, usePalette } from './theme.ts';
 import {
   DraftTranslation,
@@ -2635,6 +2644,20 @@ const blockedBy = (
     ? undefined
     : refusal;
 
+// Why Send is unavailable for `draft`, with `running` the imports running now, followed as its
+// mailboxes change.
+export function useSendBlocked(draft: Draft, running: ReadonlySet<string>) {
+  const outbox = useOutbox();
+  const mailboxList = use(MailboxesContext);
+  return blockedBy(
+    useSyncExternalStore(mailboxList.subscribe, () =>
+      outbox.refusal(finishedEntries(draft)),
+    ),
+    draft,
+    running,
+  );
+}
+
 // Before Send and Send Now: asks in a sheet on `root`, once at a time, to leave out the files of
 // `getDraft` that were not added, then calls `send` with the files to remove. With none to leave
 // out, or when something else keeps the Draft from sending, `send` runs at once with none, so that
@@ -4251,6 +4274,14 @@ export function useSlashMenu(
       });
     }
   }, [heard]);
+  const placeViewport = (
+    next: Partial<Readonly<{ y: number; height: number }>>,
+  ) => {
+    viewport.current = { ...viewport.current, ...next };
+    if (armedNow.current !== undefined) {
+      setRoom(viewport.current);
+    }
+  };
   return {
     shown,
     titleOf,
@@ -4266,11 +4297,15 @@ export function useSlashMenu(
     }: Readonly<{ x: number; y: number; width: number }>) => {
       setBody({ x, y, width });
     },
-    placeViewport: (next: Partial<Readonly<{ y: number; height: number }>>) => {
-      viewport.current = { ...viewport.current, ...next };
-      if (armedNow.current !== undefined) {
-        setRoom(viewport.current);
-      }
+    // The props of the scrolling area around the body, which follow what it shows.
+    viewport: {
+      onLayout: ({ nativeEvent }: LayoutChangeEvent) => {
+        placeViewport({ height: nativeEvent.layout.height });
+      },
+      onScroll: ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+        placeViewport({ y: nativeEvent.contentOffset.y });
+      },
+      scrollEventThrottle: 16,
     },
     // After a body edit inserting `inserted`: typing / first in a block opens the menu, and leaving
     // its query or filtering out every command closes it.
@@ -4725,18 +4760,10 @@ function Editor({
   // A control that also waits while Save or Send is pending.
   const lockedUnless = (available: boolean) => paused || !available;
   const outbox = useOutbox();
-  // Why Send is unavailable for the Draft shown, followed as its mailboxes change.
-  const mailboxList = use(MailboxesContext);
   // Imports running now; an 'importing' file outside them was interrupted, so Send Now names only
   // a running one.
   const imports = useSyncExternalStore(store.subscribe, store.getImports);
-  const blocked = blockedBy(
-    useSyncExternalStore(mailboxList.subscribe, () =>
-      outbox.refusal(finishedEntries(history.present)),
-    ),
-    history.present,
-    imports,
-  );
+  const blocked = useSendBlocked(history.present, imports);
   useReportDraftSender(history.present.connection);
   const draftReminder = useDraftReminder(
     history.present.id,
@@ -4750,6 +4777,13 @@ function Editor({
   const deletion = useRef<'backward' | 'forward' | undefined>(undefined);
   const draft = history.present;
   const signed = useSignatureShown(draft, offered);
+  // Thank and Reply's review, which the Reply All it opened shows until Apply or Keep (#3897).
+  const [thanking, setThanking] = useState(() => reviewOf(opening.id));
+  useEffect(() => {
+    forgetReview(opening.id);
+  }, [opening.id]);
+  // The Draft Apply Changes made, whose toast offers Undo while it is the one shown.
+  const [thanked, setThanked] = useState<Draft>();
   const [closeRecord, journalNow] = useRecoveryJournal(
     draft,
     useCallback(() => {
@@ -5932,13 +5966,7 @@ function Editor({
       </FormatBar>
       <ScrollView
         contentContainerStyle={styles.content}
-        onLayout={({ nativeEvent }) => {
-          slashMenu.placeViewport({ height: nativeEvent.layout.height });
-        }}
-        onScroll={({ nativeEvent }) => {
-          slashMenu.placeViewport({ y: nativeEvent.contentOffset.y });
-        }}
-        scrollEventThrottle={16}>
+        {...slashMenu.viewport}>
         <ComposerNotices
           closing={closing}
           draft={draft}
@@ -6002,6 +6030,26 @@ function Editor({
             />
           </View>
         )}
+        <ThankReview
+          draft={draft}
+          people={thanking}
+          disabled={paused}
+          onApply={(apply) => {
+            fromControl();
+            setThanking(undefined);
+            // A change that no longer holds, as after a moved recipient was removed, does nothing.
+            const next = apply(authored.current);
+            if (next !== undefined) {
+              change(next);
+              setThanked(historyNow.current.present);
+              // Command-Z reaches the Draft's history from its body.
+              bodyInput.current?.focus();
+            }
+          }}
+          onKeep={() => {
+            setThanking(undefined);
+          }}
+        />
         <TextInput
           accessibilityLabel={t('drafts.body')}
           // As in the frames, the body draws no focus ring, which would cross its menus.
@@ -6137,6 +6185,16 @@ function Editor({
           }}
           onRemove={removeAsset}
           onResize={resizeAsset}
+        />
+        <ThankedToast
+          draft={draft}
+          applied={thanked}
+          onUndo={() => {
+            // Only while the Draft is still the one Apply Changes made, so a later edit stays.
+            if (historyNow.current.present === thanked) {
+              travel(undo);
+            }
+          }}
         />
         <View style={styles.fields}>
           <View style={[styles.field, { borderTopColor: colors.separator }]}>
