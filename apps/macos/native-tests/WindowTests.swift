@@ -1202,6 +1202,7 @@ final class WindowTests: XCTestCase {
     attach("Draft editor page addressed Draft typed without the pointer")
     saveOnClose(window)
     // Forward has no recipient, so To takes focus; the unchanged Draft closes without asking.
+    window.buttons["All Inboxes"].click()
     app.typeKey("j", modifierFlags: [])
     let reply = window.buttons["Reply"]
     XCTAssertTrue(reply.waitForExistence(timeout: 30))
@@ -6152,6 +6153,9 @@ final class WindowTests: XCTestCase {
     }
     showDrafts(primary)
     XCTAssertTrue(primary.buttons.matching(draft).firstMatch.waitForExistence(timeout: 30))
+    showDrafts(work)
+    XCTAssertTrue(text("No Drafts", in: work).waitForExistence(timeout: 30))
+    XCTAssertFalse(work.buttons.matching(draft).firstMatch.exists)
     attach(primary, "Primary Profile window after moving back")
   }
 
