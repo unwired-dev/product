@@ -1155,7 +1155,7 @@ function SendingNotice({
 
 // A mailbox that needs sign-in again offers Sign In… in the Authorization Needed banner, as the
 // iPhone frame draws it. `style` places it.
-function SignInBanner({
+export function SignInBanner({
   draft,
   style,
 }: {

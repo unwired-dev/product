@@ -40,6 +40,7 @@ import {
   layoutStyles,
   padTemplateSections,
   Recipients,
+  SignInBanner,
   WritingTools,
 } from './composer.tsx';
 import {
@@ -53,7 +54,7 @@ import {
 } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { AssistanceContext } from './message-summary.tsx';
-import { usePalette } from './theme.ts';
+import { useLargeText, usePalette } from './theme.ts';
 import { TranslationContext } from './translation.tsx';
 
 const s = composerStyles;
@@ -548,6 +549,18 @@ export function DraftFields({
 // downward swipe as other screens' do, the window's expand control and Send. On iPad,
 // From stays beside Send; that pair wraps together when the reading pane is narrow. Close opens
 // the system menu of `closeItems` when it `asks`, and otherwise closes at once.
+// The Authorization Needed banner under From, which EditorHeader ends with, as in the current
+// composer. At the accessibility text sizes it scrolls with the Draft among the notices instead.
+export function PageSignIn({ draft }: { readonly draft: Draft }) {
+  const regular = use(ComposerLayoutContext).size === 'regular';
+  return useLargeText() ? null : (
+    <SignInBanner
+      draft={draft}
+      style={regular ? s.cardSignIn : s.phoneSignIn}
+    />
+  );
+}
+
 export function EditorHeader({
   subject,
   busy,

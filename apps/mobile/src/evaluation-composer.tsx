@@ -146,6 +146,7 @@ import {
   PadFormatBar,
   DraftFields,
   EditorHeader,
+  PageSignIn,
 } from './evaluation-composer-controls.tsx';
 import { useLocalization } from './localization.ts';
 import {
@@ -164,7 +165,7 @@ import {
 import { AssistanceContext } from './message-summary.tsx';
 import { AccountContext } from './registration-gate.tsx';
 import { SendMenu } from './send-reminder.tsx';
-import { textStyles, usePalette } from './theme.ts';
+import { textStyles, useLargeText, usePalette } from './theme.ts';
 import { TranslationContext } from './translation.tsx';
 
 const s = composerStyles;
@@ -653,6 +654,8 @@ function EvaluationEditor({
   const colors = usePalette();
   const { t, settings } = useLocalization();
   const layout = use(ComposerLayoutContext);
+  // At the accessibility text sizes the Authorization Needed banner scrolls among the notices.
+  const large = useLargeText();
   // Page messages and field edits can arrive before React commits an earlier edit or a rebind.
   const authored = useRef(opening);
   const getDraft = useCallback(() => authored.current, []);
@@ -1895,6 +1898,7 @@ function EvaluationEditor({
               />
             }
           />
+          <PageSignIn draft={draft} />
           {retained.pad === undefined ? null : (
             <View
               style={styles.padControls}
@@ -1937,6 +1941,7 @@ function EvaluationEditor({
               <ComposerNotices
                 closing={closing}
                 draft={draft}
+                signIn={large}
                 blocked={blocked.notice}
                 refused={refused}
                 onClose={() => {

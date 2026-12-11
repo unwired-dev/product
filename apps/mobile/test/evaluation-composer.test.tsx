@@ -34,6 +34,7 @@ import {
   AccessibilityInfo,
   Alert,
   DeviceEventEmitter,
+  Dimensions,
   Keyboard,
   ScrollView,
   StyleSheet,
@@ -206,6 +207,15 @@ async function settledImport(action: 'save' | 'delete' | 'unchanged') {
     ? press('Close')
     : chooseClose(action === 'save' ? 'Save Draft' : 'Delete Draft'));
   return { drafts, id };
+}
+
+type Element = ReturnType<typeof screen.getByText>;
+// The scroll view holding `element`, if one does.
+function scrollViewOf(element: Element | null): Element | undefined {
+  if (element === null || element.type === 'RCTScrollView') {
+    return element ?? undefined;
+  }
+  return scrollViewOf(element.parent);
 }
 
 describe('the Tiptap evaluation composer', () => {
@@ -2566,6 +2576,72 @@ describe('the Tiptap evaluation composer', () => {
       ).toStrictEqual(['complete']);
     });
   });
+
+  it.each(['compact', 'regular'] as const)(
+    'keeps the Authorization Needed banner under From in a %s window, among the notices at an accessibility text size',
+    async (size) => {
+      expect.hasAssertions();
+      const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+      const drafts = createDrafts(storage.native, registration);
+      await drafts.load();
+      await drafts.create({ id: alex, address: 'alex@example.invalid' });
+      // The mailbox needs sign-in only after the Draft is made, which it would refuse.
+      const signedOut = {
+        ...registration,
+        getSnapshot: () => ({
+          ...registration.getSnapshot(),
+          snapshot: {
+            ...registration.getSnapshot().snapshot,
+            mailboxes: JSON.stringify([
+              {
+                id: alex,
+                address: 'alex@example.invalid',
+                state: 'authorization',
+              },
+            ]),
+          },
+        }),
+      };
+      const authorizeMailbox = jest.fn(() => Promise.resolve());
+      const ui = (account: typeof registration) => (
+        <ComposerLayoutContext value={{ size, avoidKeyboard: false, top: 0 }}>
+          <App
+            drafts={drafts}
+            account={account}
+            authorizeMailbox={authorizeMailbox}
+          />
+        </ComposerLayoutContext>
+      );
+      const reason =
+        'Gmail needs you to sign in again before this address can send.';
+      const window = Dimensions.get('window');
+      // Jest's window reports fontScale 2, an accessibility text size.
+      Dimensions.set({ window: { ...window, fontScale: 1 } });
+      try {
+        const app = await render(ui(signedOut));
+        await press(/^Draft\./u);
+        const { report } = simulatedPage();
+        await screen.findByTestId('message-webview');
+        await report({});
+        // At the default text size the banner stays in view under From, and only there.
+        expect(screen.getAllByText(reason)).toHaveLength(1);
+        expect(scrollViewOf(screen.getByText(reason))).toBeUndefined();
+        await press('Sign In…');
+        expect(authorizeMailbox).toHaveBeenCalledWith(alex);
+        // At an accessibility text size it scrolls with the Draft among the notices instead.
+        await act(async () => {
+          Dimensions.set({ window });
+        });
+        expect(screen.getAllByText(reason)).toHaveLength(1);
+        expect(scrollViewOf(screen.getByText(reason))).toBeDefined();
+        // Signed in again, the banner goes.
+        await app.rerender(ui(registration));
+        expect(screen.queryByText(reason)).toBeNull();
+      } finally {
+        Dimensions.set({ window });
+      }
+    },
+  );
 
   it("starts a Draft with its From identity's signature after the page body and follows From changes", async () => {
     expect.hasAssertions();
