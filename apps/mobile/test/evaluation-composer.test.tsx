@@ -453,8 +453,10 @@ describe('the Tiptap evaluation composer', () => {
       createSyntheticDrafts(() => 'synthetic-product-account').native,
       registration,
     );
+    // The model's input for each Writing tools request.
+    const asked = jest.fn(mock.assistance.rewrite);
     await render(
-      <AssistanceContext value={mock.assistance}>
+      <AssistanceContext value={{ ...mock.assistance, rewrite: asked }}>
         <TranslationContext value={mock.translation}>
           <App drafts={drafts} />
         </TranslationContext>
@@ -466,16 +468,29 @@ describe('the Tiptap evaluation composer', () => {
     await typed('lets meet friday');
     const dropped =
       'Your Draft changed while this rewrite was being made, so it wasn’t used. Your text is as you left it.';
-    // An edit in the page while the rewrite waits to be used drops it, and the review says so.
-    await chooseWritingTool('Rewrite the message body');
+    // A report that leaves the body as it was, as adding an attachment does, closes the review
+    // without the card.
+    await chooseWritingTool('Proofread the message body');
+    await screen.findByText(syntheticRewrite);
+    await typed('lets meet friday');
+    expect(screen.queryByText(syntheticRewrite)).toBeNull();
+    expect(screen.queryByText(dropped)).toBeNull();
+    // An edit in the page while the result waits to be used drops it, and the review says so.
+    await chooseWritingTool('Proofread the message body');
     await screen.findByText(syntheticRewrite);
     await typed('lets meet saturday');
     expect(screen.queryByText(syntheticRewrite)).toBeNull();
     expect(screen.getByText(dropped)).toBeOnTheScreen();
-    // Further edits keep the card; Rewrite Again starts over from the page's current text.
+    // Further edits keep the card; Rewrite Again runs the same tool on the page's current text
+    // and selection.
     await typed('lets meet sunday');
+    await report({ selection: { start: 10, end: 16 } });
     await press('Rewrite your current text again');
     expect(screen.queryByText(dropped)).toBeNull();
+    expect(JSON.parse(asked.mock.lastCall?.[1] ?? '')).toStrictEqual({
+      operation: 'proofread',
+      authoredText: 'sunday',
+    });
     await screen.findByText(syntheticRewrite);
     await typed('lets meet monday');
     expect(screen.getByText(dropped)).toBeOnTheScreen();

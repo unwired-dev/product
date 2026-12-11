@@ -560,6 +560,10 @@ function PageSend({
   );
 }
 
+// Whether a text tool has text in the body at the selection the page reports, outside a table.
+const rewritableIn = (body: Draft['body'], page: PageState | undefined) =>
+  page !== undefined && page.table !== true && canRewrite(body, page.selection);
+
 // The current composer's stale-result card, while an edit in the page has dropped a text tool's
 // result; Rewrite Again runs the tool on the selection the page reports, outside a table.
 function PageDroppedAssistance({
@@ -582,11 +586,7 @@ function PageDroppedAssistance({
     <View style={styles.review}>
       <DroppedAssistance
         purpose={dropped}
-        rewritable={
-          page !== undefined &&
-          page.table !== true &&
-          canRewrite(body, page.selection)
-        }
+        rewritable={rewritableIn(body, page)}
         onRewrite={() => {
           onRewrite(dropped);
         }}
@@ -763,15 +763,19 @@ function EvaluationEditor({
     setDropped(undefined);
   }, []);
   const assistanceEnabled = useMailAssistanceLifetime(forget);
-  // Editing again retires captured text, as in the current composer, and says so when it drops a
-  // text tool's result.
-  const retire = () => {
+  // A page edit retires captured text, as in the current composer, and says so when a body edit
+  // drops a text tool's result.
+  const retire = (edited: boolean) => {
     const dropping = captureNow.current;
     if (dropping === undefined) {
       return;
     }
     forget();
-    if (isTextTool(dropping.purpose) && pendingNow.current === dropping.id) {
+    if (
+      edited &&
+      isTextTool(dropping.purpose) &&
+      pendingNow.current === dropping.id
+    ) {
       setDropped(dropping.purpose);
     }
   };
@@ -1867,7 +1871,12 @@ function EvaluationEditor({
                 dropped={dropped}
                 body={draft.body}
                 page={pageState}
-                onRewrite={capture}
+                onRewrite={(tool) => {
+                  // The page may have reported a body without text before the button disabled.
+                  if (rewritableIn(authored.current.body, pageNow.current)) {
+                    capture(tool);
+                  }
+                }}
                 onClose={() => {
                   setDropped(undefined);
                 }}
@@ -1934,12 +1943,13 @@ function EvaluationEditor({
                       }
                       bodyRevision.current = next.revision;
                       replacing.current = false;
-                      retire();
                       const previous = authored.current;
                       const { body, attachments } = knownAssets(known.current, {
                         document: reported,
                         attachments: attached,
                       });
+                      // Adding an attachment reports the body unchanged.
+                      retire(!sameContent({ ...previous, body }, previous));
                       change(
                         {
                           ...previous,
