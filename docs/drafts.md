@@ -1146,8 +1146,9 @@ editor's content is preserved and response preparation stops.
   each move, the line it adds, **Keep Recipients** and **Apply Changes**. Only
   the composer that first opens the Draft shows the review, and nothing changes
   until Apply Changes. Apply is one step of the composer's history, so the
-  **Recipients changed** toast's **Undo**, or one Edit › Undo, restores the
-  Draft; the toast closes at the next change. A change that no longer holds
+  **Recipients changed** toast's **Undo**, or one Command-Z in the body, where
+  Apply Changes returns focus, restores the Draft; the toast closes at the next
+  change. A change that no longer holds
   only closes the review. Choosing who made an introduction, the thank-you line
   setting and iPhone and iPad come in later slices.
 

@@ -20,11 +20,13 @@ import { Button, Glass, Toast } from './design.tsx';
 import { useLocalization } from './localization.ts';
 import { textStyles, usePalette } from './theme.ts';
 
-// The M3 card: 380pt wide, centred, with 16pt padding and 10pt between its lines.
+// The M3 card: 380pt wide, centred, with 16pt padding and 10pt between its lines. A narrower
+// composer narrows it and stacks its buttons once they no longer fit side by side.
 const styles = StyleSheet.create({
   card: {
     alignSelf: 'center',
     width: 380,
+    maxWidth: '100%',
     marginTop: spacing.m,
     padding: spacing.l,
     gap: 10,
@@ -36,8 +38,13 @@ const styles = StyleSheet.create({
   text: { ...textStyles.title3, lineHeight: 18 },
   move: { flexDirection: 'row', justifyContent: 'space-between' },
   name: { flexShrink: 1 },
-  buttons: { flexDirection: 'row', gap: 10, paddingTop: spacing.xs },
-  button: { flex: 1 },
+  buttons: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    paddingTop: spacing.xs,
+  },
+  button: { flexGrow: 1, flexBasis: 130 },
   // M4's toast floats 12pt above the address fields, over the body.
   toastAnchor: { height: 0, zIndex: 1 },
   toast: {

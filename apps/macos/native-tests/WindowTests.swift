@@ -1920,7 +1920,7 @@ final class WindowTests: XCTestCase {
 
   // #3897: More offers Thank and Reply for Ondřej Beneš's introduction of Lena Fischer (M2). The
   // Reply All opens with Review these changes (M3); Apply Changes moves Ondřej to Bcc and Lena to
-  // To with the Recipients changed toast (M4), and one Edit › Undo puts them back.
+  // To with the Recipients changed toast (M4), and one Command-Z puts them back.
   func testThankAndReply() throws {
     try thankAndReply(appearance: "Light")
   }
@@ -1963,6 +1963,10 @@ final class WindowTests: XCTestCase {
     row.click()
     let more = window.menuButtons["More"]
     XCTAssertTrue(more.waitForExistence(timeout: 15))
+    // Thank and Reply joins More once the message's headers load, as Reply All becomes available.
+    let replyAll = window.buttons["Reply All"]
+    XCTAssertTrue(replyAll.waitForExistence(timeout: 15))
+    waitUntil { replyAll.isEnabled }
     more.click()
     let item = app.menuItems["Thank Ondřej and Reply to Lena"]
     XCTAssertTrue(item.waitForExistence(timeout: 10))

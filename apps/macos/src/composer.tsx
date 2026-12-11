@@ -6085,7 +6085,7 @@ function Editor({
             if (next !== undefined) {
               change(next);
               setThanked(historyNow.current.present);
-              // Edit › Undo reaches the Draft's history from its body.
+              // Command-Z reaches the Draft's history from its body.
               bodyInput.current?.focus();
             }
           }}
