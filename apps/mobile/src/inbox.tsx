@@ -1768,9 +1768,12 @@ export function Inbox({
   // iPhone's reader steps through the list with Previous and Next (#3926), only from a listed message.
   const readerSteps = use(ReaderStepsContext);
   useEffect(() => {
+    if (readerSteps === undefined) {
+      return;
+    }
     const above = adjacentRow(false);
     const below = adjacentRow(true);
-    readerSteps?.set(
+    readerSteps.set(
       {
         previous: above.open && above.target !== undefined,
         next: below.open && below.target !== undefined,
