@@ -251,7 +251,7 @@ windows' lists and the unread counts leave them out, and once the query is clear
 A **Saved Search** keeps a name, the query as typed and the view it searches, for one
 Mail Profile; the All Inboxes view searches every mailbox of the Profile. The shared
 host's `savedSearches` store (mail-core's `createHost`) lists a Profile's Saved Searches, adds
-one or replaces the one with its id (so renaming is a save) and removes one. It
+one or replaces the one with its id, renames one it still holds and removes one. It
 refuses a blank name or query, a view field it does not know and another Profile's id,
 and a stored one naming such a field lists nothing rather than All Inboxes. Saving works offline and
 without a verified Product Sign-In session. They are kept encrypted on this device
