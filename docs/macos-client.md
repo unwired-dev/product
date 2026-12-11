@@ -694,8 +694,16 @@ connection, its address and its Color. A choice saves through Private Sync, and 
 connection's unread dots in the message list take the Color; without one they keep the
 accent. A pressed or selected row draws its dot in the press or selection shade, like the
 rest of the row. A save that fails keeps the last Color and says so in a toast, such as "Couldn’t save
-Teal. Gmail stays Blue.", whose **Try Again** saves the choice again. Reordering
-connections is a later slice of [#2822](https://github.com/unwired-dev/product/issues/2822).
+Teal. Gmail stays Blue.", whose **Try Again** saves the choice again.
+
+A connection moves within its Profile's card
+([#3891](https://github.com/unwired-dev/product/issues/3891)): dragged by its name and
+address, it follows the pointer and lands where it is let go; focused, Command-Option-Up and
+Down move it one place, and VoiceOver offers Move Up and Move Down. **Use Standard Order**,
+below the cards, returns every Profile's connections to the order they were added. An order
+saves through Private Sync, and rows hold still until it settles. One that fails keeps the
+previous order and says "The accounts couldn’t be reordered" in a toast whose **Try Again**
+saves it again.
 
 Settings › Notifications keeps this Mac's choices in its **On this Mac** group:
 **Dock badge**, and **New mail sound** with **Default**, the Mac's alert sounds and

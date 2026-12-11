@@ -669,22 +669,22 @@ export class SyntheticConvex extends Context.Service<SyntheticConvex>()(
         );
       });
 
-      // `registration-performance` refuses the second batch that writes a connection's display
-      // record, once, so the Mac connection colors journey meets a failed Color save (#3802).
-      let colorSaves = 0;
-      const refusesColor = (
+      // `registration-performance` refuses the second batch that writes one connection's display
+      // record, a Color save, and the second that writes several, an order, once each, so the Mac
+      // connection colors journey meets a failed Color save (#3802) and a failed order (#3891).
+      const displaySaves = { color: 0, order: 0 };
+      const refusesDisplay = (
         batch: ReadonlyArray<{ readonly payloadIdentifier: string }>,
       ) => {
-        if (
-          scenario !== 'registration-performance' ||
-          !batch.some(({ payloadIdentifier }) =>
-            payloadIdentifier.startsWith('mailbox-display.'),
-          )
-        ) {
+        const displays = batch.filter(({ payloadIdentifier }) =>
+          payloadIdentifier.startsWith('mailbox-display.'),
+        ).length;
+        if (scenario !== 'registration-performance' || displays === 0) {
           return false;
         }
-        colorSaves += 1;
-        return colorSaves === 2;
+        const kind = displays === 1 ? 'color' : 'order';
+        displaySaves[kind] += 1;
+        return displaySaves[kind] === 2;
       };
 
       // Several compare-and-set writes in one transaction, as Mail Profile changes make them: all
@@ -704,7 +704,7 @@ export class SyntheticConvex extends Context.Service<SyntheticConvex>()(
           new Set(
             decoded.writes.map(({ payloadIdentifier }) => payloadIdentifier),
           ).size !== decoded.writes.length ||
-          refusesColor(decoded.writes)
+          refusesDisplay(decoded.writes)
         ) {
           return yield* refusal('UNAVAILABLE');
         }
