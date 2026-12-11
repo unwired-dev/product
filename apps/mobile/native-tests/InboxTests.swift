@@ -6864,6 +6864,11 @@ final class InboxTests: XCTestCase {
     if ipad { waitUntil { contracts.isSelected } }
     attachScreen("Saved Search results", of: app, to: self)
 
+    // iPhone's open search hides Back; closing it makes the search ordinary.
+    if !ipad {
+      closeSearch(app).tap()
+      XCTAssertTrue(heading("Contracts 2026").waitForNonExistence(timeout: 10))
+    }
     revealSwitcher(app, contracts)
     contracts.press(forDuration: 1.2)
     let rename = app.buttons["Rename…"]

@@ -722,6 +722,8 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
 @property (nonatomic) NSInteger shownQueryRequest;
 // A Saved Search's query waiting for the field to show, as the list returns over Mailboxes.
 @property (nonatomic) BOOL queryPending;
+// Search opened for a Saved Search, whose keyboard stays down once presenting ends.
+@property (nonatomic) BOOL keyboardDown;
 // The column's navigation, which shows the toolbar and moves it with the column.
 @property (nonatomic, weak) UINavigationController *navigation;
 @property (nonatomic, weak) UIViewController *screen;
@@ -864,9 +866,13 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
       return;
     }
     view.queryPending = NO;
-    view.search.active = YES;
     view.search.searchBar.text = view.text;
-    [view.search.searchBar resignFirstResponder];
+    if (view.search.active) {
+      [view.search.searchBar resignFirstResponder];
+    } else {
+      view.keyboardDown = YES;
+      view.search.active = YES;
+    }
   });
 }
 
@@ -1129,6 +1135,10 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
   // The toolbar hosts the field anew when search opens, dropping recognizers added before.
   UITextField *field = searchController.searchBar.searchTextField;
   if (![field.gestureRecognizers containsObject:self.swipe]) [field addGestureRecognizer:self.swipe];
+  if (self.keyboardDown) {
+    self.keyboardDown = NO;
+    [field resignFirstResponder];
+  }
 }
 
 - (void)didDismissSearchController:(UISearchController *)searchController
