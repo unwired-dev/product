@@ -306,8 +306,10 @@ the current composer's:
   All included, which the toolbar shows as selected.
 - **List levels.** **Outdent** and **Indent** follow the list buttons, in the Format
   panel on iPhone and the format bar on iPad and Mac, and Tab and Shift-Tab do the
-  same in a list, with the [current composer's rules](drafts.md#composing)
-  ([#3261](https://github.com/unwired-dev/product/issues/3261)): they move the
+  same whenever the selection holds a list item, also one that starts in a quote or
+  paragraph, with the [current composer's rules](drafts.md#composing)
+  ([#3261](https://github.com/unwired-dev/product/issues/3261),
+  [#3959](https://github.com/unwired-dev/product/issues/3959)): they move the
   selected list items, within three levels, as one edit that one **Undo** reverts.
   The page reports which of them the selection allows. On Mac,
   **Format › Increase Indent** (Command-]) and **Decrease Indent** (Command-[) act on
