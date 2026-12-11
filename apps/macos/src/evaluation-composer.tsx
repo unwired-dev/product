@@ -397,7 +397,7 @@ function EvaluationEditor({
   const [pageHeight, setPageHeight] = useState<number>();
   const [signatureHeight, setSignatureHeight] = useState(0);
   // The connection a From change kept an edited signature for, whose banner offers its own.
-  const [signatureOffered, setOffered] = useState<string>();
+  const [signatureOffered, setSignatureOffered] = useState<string>();
   const pageNow = useRef<PageState>(undefined);
   // Selection reports may arrive before the body at their revision.
   const bodyRevision = useRef(0);
@@ -1428,7 +1428,7 @@ function EvaluationEditor({
         change(next);
         // The banner's choice, or the warning when the signature cannot be read and the Draft has
         // none.
-        setOffered(signatureOffer(next, mailbox));
+        setSignatureOffered(signatureOffer(next, mailbox));
         if (
           next.signature !== undefined &&
           next.signature !== before.signature
@@ -1816,7 +1816,7 @@ function EvaluationEditor({
               onSettle={() => {
                 // A banner choice queued behind Save or Send changed nothing.
                 if (!refuses()) {
-                  setOffered(undefined);
+                  setSignatureOffered(undefined);
                 }
               }}
               onBack={() => {
