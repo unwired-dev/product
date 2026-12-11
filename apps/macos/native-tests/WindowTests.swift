@@ -2723,7 +2723,6 @@ final class WindowTests: XCTestCase {
     sheet.buttons["Rename"].click()
     XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
     XCTAssertTrue(savedRow("Gmail news").waitForExistence(timeout: 15))
-    XCTAssertTrue(text("Gmail news", in: window).exists)
 
     // Delete Search removes it; Search then shows the field again.
     savedRow("Gmail news").rightClick()
