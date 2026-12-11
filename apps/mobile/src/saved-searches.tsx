@@ -1,6 +1,7 @@
 import type { SavedSearch } from '@private-email/mail-core/saved-searches';
 
 import { watchedSavedSearches } from '@private-email/mail-core/saved-searches';
+import { syntheticSavedSearches } from '@private-email/mail-core/synthetic-registration';
 import { createContext, use, useEffect, useState } from 'react';
 import { Alert, AppState, Platform } from 'react-native';
 
@@ -15,6 +16,10 @@ const device = Platform.OS === 'ios' && Platform.isPad ? 'ipad' : 'iphone';
 export const SavedSearchesContext = createContext(
   watchedSavedSearches(savedSearches),
 );
+
+// A registration Mock Mail Session's synthetic Saved Searches, saved once to the first Profile read
+// without any.
+let seeds = syntheticSavedSearches;
 
 // fallow-ignore-start code-duplication -- The apps share no UI package; the Mac's windows read their Profile's Saved Searches the same way.
 // The window's Profile's Saved Searches, read again after each change and after Private Sync, on
@@ -31,6 +36,13 @@ export function useSavedSearches() {
     let current = true;
     const reading = async () => {
       const searches = await store.searches(profile);
+      if (seeds !== undefined && searches?.length === 0) {
+        const seeding = seeds;
+        seeds = undefined;
+        for (const search of seeding) {
+          void store.save(profile, search);
+        }
+      }
       if (current && searches !== undefined) {
         setRead({ profile, searches });
       }

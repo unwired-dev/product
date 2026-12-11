@@ -6816,6 +6816,75 @@ final class InboxTests: XCTestCase {
     }
   }
 
+  // #3907: Mailboxes lists the synthetic Profile's Saved Searches after the Mailbox Connections.
+  // Choosing Contracts 2026 searches its view, headed with its name and result count, and shows its
+  // row selected on iPad. Its context menu offers Rename… and Delete Search, which rename it, the
+  // heading following, and remove it.
+  func testSavedSearches() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    let ipad = UIDevice.current.userInterfaceIdiom == .pad
+    // The iPad frames draw the sidebar in Landscape.
+    if ipad { rotate(app, to: .landscapeLeft) }
+    revealSwitcher(app, app.buttons["All Inboxes"])
+    let contracts = app.buttons["Contracts 2026"]
+    XCTAssertTrue(contracts.waitForExistence(timeout: 20))
+    // The section follows the Mailbox Connections, below the first screen.
+    let top = app.buttons["All Inboxes"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    for _ in 0..<3 where !contracts.isHittable {
+      top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: -300)))
+    }
+    XCTAssertTrue(app.buttons["Flights"].isHittable)
+    XCTAssertTrue(app.buttons["From Mum"].isHittable)
+    attachScreen("Saved Searches in Mailboxes", of: app, to: self)
+
+    contracts.tap()
+    func heading(_ name: String) -> XCUIElement {
+      app.staticTexts.matching(
+        NSPredicate(format: "label BEGINSWITH %@", "\(name) · Saved search · ")
+      ).firstMatch
+    }
+    XCTAssertTrue(heading("Contracts 2026").waitForExistence(timeout: 20))
+    if ipad { waitUntil { contracts.isSelected } }
+    attachScreen("Saved Search results", of: app, to: self)
+
+    revealSwitcher(app, contracts)
+    contracts.press(forDuration: 1.2)
+    let rename = app.buttons["Rename…"]
+    XCTAssertTrue(rename.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Delete Search"].exists)
+    attachScreen("Saved Search context menu", of: app, to: self)
+    rename.tap()
+    let prompt = app.alerts["Rename Search"]
+    XCTAssertTrue(prompt.waitForExistence(timeout: 10))
+    // The prompt's field starts with the name, the cursor after it.
+    prompt.textFields.firstMatch.typeText(
+      String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Contracts 2026".count) + "Leases")
+    prompt.buttons["Rename"].tap()
+    let leases = app.buttons["Leases"]
+    XCTAssertTrue(leases.waitForExistence(timeout: 10))
+    XCTAssertFalse(contracts.exists)
+    if ipad { XCTAssertTrue(heading("Leases").waitForExistence(timeout: 10)) }
+
+    leases.press(forDuration: 1.2)
+    let delete = app.buttons["Delete Search"]
+    XCTAssertTrue(delete.waitForExistence(timeout: 10))
+    delete.tap()
+    XCTAssertTrue(leases.waitForNonExistence(timeout: 10))
+    // Deleting the open Saved Search leaves an ordinary search.
+    if ipad { XCTAssertTrue(heading("Leases").waitForNonExistence(timeout: 10)) }
+    XCTAssertTrue(app.buttons["Flights"].exists)
+    if ipad { rotate(app, to: .portrait) }
+  }
+
   // #2944: the Draft editor page journals a New Message's unsaved edits, so Restore reopens them in
   // the page after the app was terminated; Discard removes them, so the next launch offers nothing.
   func testDraftEditorRecovery() throws {
