@@ -478,6 +478,11 @@ export function createSyntheticGraph({
 
   const folderPage = (url: URL, folder: string) => {
     const offset = Number(url.searchParams.get('$skip') ?? 0);
+    // Graph returns at most $top messages a page.
+    const size = Math.min(
+      pageSize,
+      Number(url.searchParams.get('$top') ?? pageSize),
+    );
     const until = url.searchParams
       .get('$filter')
       ?.replace('receivedDateTime le ', '');
@@ -488,12 +493,12 @@ export function createSyntheticGraph({
         ? all
         : all.filter((each) => each.receivedAt <= untilMs);
     const next = new URL(url);
-    next.searchParams.set('$skip', String(offset + pageSize));
+    next.searchParams.set('$skip', String(offset + size));
     return respond({
       value: listing
-        .slice(offset, offset + pageSize)
+        .slice(offset, offset + size)
         .map((each) => selected(url, each)),
-      ...(offset + pageSize < listing.length
+      ...(offset + size < listing.length
         ? {
             '@odata.nextLink': next.toString(),
           }

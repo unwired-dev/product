@@ -237,10 +237,9 @@ import { ReminderBanner, SendMenu } from './send-reminder.tsx';
 import { windowHost } from './settings-window-client.ts';
 import { ProgressBar } from './sync-status.tsx';
 import {
-  forgetReview,
-  reviewOf,
   ThankedToast,
   ThankReview,
+  useThankReview,
 } from './thank-and-reply.tsx';
 import { textStyles, usePalette } from './theme.ts';
 import {
@@ -4785,10 +4784,7 @@ function Editor({
   const draft = history.present;
   const signed = useSignatureShown(draft, offered);
   // Thank and Reply's review, which the Reply All it opened shows until Apply or Keep (#3897).
-  const [thanking, setThanking] = useState(() => reviewOf(opening.id));
-  useEffect(() => {
-    forgetReview(opening.id);
-  }, [opening.id]);
+  const [thanking, setThanking] = useThankReview(opening.id);
   // The Draft Apply Changes made, whose toast offers Undo while it is the one shown.
   const [thanked, setThanked] = useState<Draft>();
   const [closeRecord, journalNow] = useRecoveryJournal(

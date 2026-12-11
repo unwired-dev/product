@@ -151,7 +151,7 @@ their controls stop accepting input and leave VoiceOver immediately.
   with **Change** and **Remove Reminder**, and sending, **Delete Draft** or closing an
   empty Draft removes it. With a hardware keyboard, Command-Return from the page or
   any of the editor's fields presses **Send**, as a tap does; it does nothing while
-  **Send** is unavailable or the save question is open, and types nothing into the
+  the save question is open, and types nothing into the
   page ([#3807](https://github.com/unwired-dev/product/issues/3807)).
   As in the current composer, a Draft the editor opens takes keyboard focus in its
   page body once, when the page is ready, so a reply is typed at once; on iPhone the
@@ -169,6 +169,18 @@ their controls stop accepting input and leave VoiceOver immediately.
   among the notices above the body before **Send** is pressed. Too large, changed
   elsewhere and storage refusals still appear only after **Send**
   ([#3911](https://github.com/unwired-dev/product/issues/3911)).
+  On iPhone, as in the current composer, Subject, To, and Cc and Bcc follow the
+  body below the fold, and **Send** stays pressable while it waits for a recipient:
+  a press, or Command-Return, scrolls to the field it waits for, To or the field
+  whose text it refuses, and focuses it, with its reason
+  ([#3954](https://github.com/unwired-dev/product/issues/3954)). On iPhone and iPad,
+  Cc and Bcc show while either holds unfinished text, as in the current composer.
+  As in the current composer, a mailbox that needs sign-in again shows the
+  Authorization Needed banner with **Sign In…** under From, where it stays in view
+  as the Draft scrolls: on iPhone and in a compact iPad window under the From row,
+  and on iPad under the header that holds From. At the accessibility text sizes it
+  scrolls with the Draft among the notices instead
+  ([#3951](https://github.com/unwired-dev/product/issues/3951)).
 - **Signature.** On every host, a New Message, reply or forward starts with its
   From identity's signature, and the editor shows the current composer's
   [signature](drafts.md) after the page body and above the quoted text
@@ -306,8 +318,10 @@ the current composer's:
   All included, which the toolbar shows as selected.
 - **List levels.** **Outdent** and **Indent** follow the list buttons, in the Format
   panel on iPhone and the format bar on iPad and Mac, and Tab and Shift-Tab do the
-  same in a list, with the [current composer's rules](drafts.md#composing)
-  ([#3261](https://github.com/unwired-dev/product/issues/3261)): they move the
+  same whenever the selection holds a list item, also one that starts in a quote or
+  paragraph, with the [current composer's rules](drafts.md#composing)
+  ([#3261](https://github.com/unwired-dev/product/issues/3261),
+  [#3959](https://github.com/unwired-dev/product/issues/3959)): they move the
   selected list items, within three levels, as one edit that one **Undo** reverts.
   The page reports which of them the selection allows. On Mac,
   **Format › Increase Indent** (Command-]) and **Decrease Indent** (Command-[) act on
@@ -375,6 +389,27 @@ the current composer's:
   the host's own replacement inserts, such as a link's text, a writing tool's
   result, a template or a recipient choice, opens neither menu
   ([#3538](https://github.com/unwired-dev/product/issues/3538)).
+- **Thank and Reply.** On the Mac, a Reply All that the reader's
+  [Thank and Reply](drafts.md#replies-and-forwards) opens shows the current
+  composer's **Review these changes** over the top of the page body; nothing
+  changes until **Apply Changes**, and **Keep Recipients** dismisses it.
+  **Apply Changes** makes the thank-you line the body's first paragraph in the
+  body revision the page reported, as one page edit, keeping the caret where it
+  was, or at the end of the line when it was in a
+  table, and moves the introducer to
+  Bcc and the introduced person to the front of To once the page reports that
+  edit, then returns focus to the page and shows the **Recipients changed**
+  toast. Apply Changes waits until the page is ready, while Keep Recipients
+  does not, and a page that refused the line
+  because its body changed first shows the review again. The toast's **Undo**
+  runs the page's Undo for the body revision the page reported last, while the
+  Draft is still the one Apply Changes made, so the page refuses it after an
+  edit the host has not seen yet, and
+  the toast closes if the page stops. The page's Undo of that edit, from the toast
+  or Command-Z, moves each person back to their place, and its Redo moves them
+  again, after the nearest recipient before them that is still there. A
+  recipient added by hand stays, and so does anyone removed or moved by hand
+  since ([#3948](https://github.com/unwired-dev/product/issues/3948)).
 - **Inline predictions.** On the Mac, WebKit may offer the rest of a word by
   replacing the word before the caret and ending the change at once with a
   `compositionend`. The page cancels that replacement, so the prediction stays

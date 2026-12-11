@@ -1165,7 +1165,9 @@ editor's content is preserved and response preparation stops.
   **Recipients changed** toast's **Undo**, or one Command-Z in the body, where
   Apply Changes returns focus, restores the Draft; the toast closes at the next
   change. A change that no longer holds
-  only closes the review. Choosing who made an introduction, the thank-you line
+  only closes the review. The Mac Draft editor page composer shows the same
+  review ([#3948](https://github.com/unwired-dev/product/issues/3948); see the
+  [evaluation](draft-editor-evaluation.md)). Choosing who made an introduction, the thank-you line
   setting and iPhone and iPad come in later slices.
 
 `startResponse` in `@private-email/mail-core/responses` performs these steps for

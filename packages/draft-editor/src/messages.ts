@@ -104,7 +104,8 @@ export type Command =
   | Readonly<{ type: 'block'; kind: typeof BlockKindSchema.Type }>
   // Moves every selected list item one level in or out, as one undoable edit.
   | Readonly<{ type: 'indent'; direction: 'indent' | 'outdent' }>
-  | Readonly<{ type: 'undo' }>
+  // With a revision, only while the body is still that revision, so a later edit stays.
+  | Readonly<{ type: 'undo'; revision?: number }>
   | Readonly<{ type: 'redo' }>
   // Ends editing in the page, which hides the software keyboard, or resumes it at the selection.
   | Readonly<{ type: 'blur' }>

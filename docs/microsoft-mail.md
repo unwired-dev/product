@@ -119,8 +119,9 @@ Each folder keeps its own Graph delta link beside the Inbox's, so each
 synchronization reads only that folder's changes, and the saved folders, their links
 and waiting changes survive relaunch. A folder that loses a message from a full list
 admits the next older one; an expired link lists the folder again while its saved
-mail stays visible. Every folder says that only its newest mail is saved and older
-mail stays in Microsoft. A folder Microsoft could not read keeps its saved messages
+mail stays visible. Below its newest messages a folder shows its
+[downloaded history](#historical-metadata-backfill), and says that older mail stays
+in Microsoft until all of it is downloaded and shown. A folder Microsoft could not read keeps its saved messages
 and shows **… could not be read from Microsoft** in the list and on its sidebar row
 until a later synchronization reads it, while the Inbox stays current. A folder
 removed in Outlook leaves the sidebar with its saved messages, and a window that
@@ -148,7 +149,8 @@ saw it as a draft, nor once the history drops the folder because the mailbox no 
 folder shows the row until its own next read replaces or drops it; a moved message counts where it
 went. A move Graph confirms is recorded in its destination folder's history, as a draft when
 its source folder's history last read one or it left Sent Items addressed to nobody, so an older removal there no longer hides it; a confirmed
-flag change, such as Mark as Read, leaves the folder's history as its last read found it. The move
+flag change, such as Mark as Read, to a message the saved rows of the folder it is in do not hold
+is recorded in that folder's history, so its downloaded row shows it. The move
 is also recorded as a removal in the history of the folder its saved row was in, and an action
 that finds the message gone records its removal in every folder's history, so it no longer counts
 there before that folder reads again. A folder that still holds the message from before a move made
@@ -229,9 +231,22 @@ The [Sync Status Capsule](gmail-inbox.md#sync-status-capsule) includes the pass,
 each connection's history status on Mac and in the capsule's details on iPhone and
 iPad. A failed read, including Graph throttling, pauses the pass until the next
 synchronization, and the state marks it paused. A refused grant asks for
-authorization again; the pass keeps its place. Downloaded history is not shown in
-folder lists or searched yet, so every folder still says that older mail stays in
-Microsoft.
+authorization again; the pass keeps its place.
+
+Each folder shows its own downloaded history below its newest 200 messages, as
+[Gmail's views show All Mail's](gmail-inbox.md#historical-metadata-backfill):
+scrolling past them reveals the next downloaded page, and typing a query reveals
+all of it, so [saved search](gmail-inbox.md#searching-saved-mail) covers every
+message of the folder this device holds, offline too, without asking Microsoft
+([#3949](https://github.com/unwired-dev/product/issues/3949)). Each message the folder's
+own round reads is recorded in its history, so search shows the folder as that round found
+it while the history has yet to read the change. A listing of the folder records the messages
+it found that the history last saw leave, and those below the newest it saves, which only the
+history can show. A saved message the history saw leave first is left out of search until the
+folder's own round drops it from the list, which shows it until then.
+A folder never opened on this device shows none of its history until it is listed. A folder says
+that older mail stays in Microsoft until its download is complete and revealed.
+Junk Email and Deleted Items show only their newest 200.
 
 The [organizing actions](#organizing-and-searching) apply in every folder: Delete,
 Move to Spam and Move to take a message out of the folder it is listed in, and

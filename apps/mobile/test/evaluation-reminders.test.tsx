@@ -192,7 +192,8 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
         type: 'video/quicktime',
         oversized: 'true',
       });
-      // A file still being added keeps Send and Send Now unavailable, naming it.
+      // A file still being added keeps Send Now unavailable, and both name it. Send, which also
+      // waits for a recipient, takes the person to To on iPhone.
       sender.storage.holdImports();
       sender.storage.addFile('file:///keys.pkpass', 'keys');
       const keys = await attach({
@@ -208,10 +209,10 @@ describe('the Tiptap evaluation composer’s Send menu', () => {
       await screen.findByLabelText('keys.pkpass, Importing…');
       expect({
         send: screen.getByRole('button', { name: 'Send' }).props
-          .accessibilityState?.disabled,
+          .accessibilityHint,
         sendNow: sendMenuItem('Send Now'),
       }).toMatchObject({
-        send: true,
+        send: expect.stringContaining('keys.pkpass'),
         sendNow: {
           disabled: true,
           subtitle: expect.stringContaining('keys.pkpass'),

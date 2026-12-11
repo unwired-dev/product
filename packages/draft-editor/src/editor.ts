@@ -13,10 +13,7 @@ import type { EditorView } from '@tiptap/pm/view';
 
 import { formatStyleOf } from '@private-email/mail-core/body-display';
 import { vettedHref } from '@private-email/mail-core/link-inspection';
-import {
-  isListKind,
-  listLevels,
-} from '@private-email/mail-core/semantic-document';
+import { listLevels } from '@private-email/mail-core/semantic-document';
 import { Editor, Extension, Mark, Node } from '@tiptap/core';
 import Blockquote from '@tiptap/extension-blockquote';
 import Bold from '@tiptap/extension-bold';
@@ -527,14 +524,13 @@ const editsAsText = (selection: Selection) =>
   !(selection instanceof CellSelection) &&
   !(selection instanceof NodeSelection && selection.node.isBlock);
 
-// Tab and Shift-Tab in a list, also at its first or last level, where they change nothing. A selected
-// table, whose cells may hold lists, keeps both keys' own meaning.
+// Tab and Shift-Tab while the selection holds a list item, also one that starts in another block, as
+// Indent and Outdent; at the list's first or last level they change nothing. A selected table, whose
+// cells may hold lists, keeps both keys' own meaning.
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Tiptap's editor is a class; this dispatches through its view.
 const tabInList = (editor: TiptapEditor, direction: 'indent' | 'outdent') => {
-  const [kind] = kindsIn(editor);
   if (
-    kind === undefined ||
-    !isListKind(kind) ||
+    selectedItems(editor.state).size === 0 ||
     menuOpen === true ||
     !editsAsText(editor.state.selection)
   ) {
@@ -1754,6 +1750,12 @@ export function mountEditor(): (() => void) | undefined {
     });
     editor.view.dispatch(tr);
   };
+  // Undo, unless it names a body revision the page has moved past since.
+  const undo = (command: Extract<Command, { type: 'undo' }>) => {
+    if (command.revision === undefined || command.revision === revision) {
+      editor.commands.undo();
+    }
+  };
   // Images go inline at the selection and the rest become Attachments, as one edit. While the
   // selection has a table or is in one, every file becomes an Attachment.
   const add = (command: Extract<Command, { type: 'add' }>) => {
@@ -1841,7 +1843,7 @@ export function mountEditor(): (() => void) | undefined {
     } else if (command.type === 'indent') {
       indentItems(editor, command.direction);
     } else if (command.type === 'undo') {
-      editor.commands.undo();
+      undo(command);
     } else if (command.type === 'redo') {
       editor.commands.redo();
     } else if (command.type === 'blur') {

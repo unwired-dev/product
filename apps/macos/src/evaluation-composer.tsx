@@ -62,6 +62,7 @@ import {
   clip,
   displayOf,
   imagesOf,
+  plainText,
   replaceSelection,
   setLink,
   textOf,
@@ -99,6 +100,7 @@ import type {
   CaptureRequest,
   PageState,
 } from './evaluation-composer-controls.tsx';
+import type { Introduced } from './thank-and-reply.tsx';
 
 import { RegisterCommands } from './command-palette.tsx';
 import { ComposerActions } from './composer-controls.tsx';
@@ -157,6 +159,11 @@ import { AssistanceContext } from './message-summary.tsx';
 import { pageTypingProbe, recordPageProbe } from './page-typing-probe.ts';
 import { AccountContext } from './registration-gate.tsx';
 import { SendMenu } from './send-reminder.tsx';
+import {
+  ThankedToast,
+  ThankReview,
+  useThankReview,
+} from './thank-and-reply.tsx';
 import { usePalette } from './theme.ts';
 import { TranslationContext } from './translation.tsx';
 
@@ -305,6 +312,78 @@ function usePageIndentMenu(
     run({ type: 'indent', direction });
   });
 }
+
+// A Draft's recipients, which Thank and Reply moves and its Undo puts back.
+type Recipients = Pick<Draft, 'to' | 'cc' | 'bcc'>;
+const addressed = ({ to, cc, bcc }: Draft): Recipients => ({ to, cc, bcc });
+const sameEntry = (one: Recipient, other: Recipient) =>
+  one.address.toLowerCase() === other.address.toLowerCase() &&
+  one.name === other.name;
+// The Draft with each of `people` whose field or place differs between `from` and `to` moved to its
+// place in `to`, while the Draft still has that entry, name and all, in its `from` field; every other
+// recipient stays as it is. All of them leave before any arrives, and each arrives after the
+// nearest recipient before it in `to` that the Draft still has, so each keeps its place.
+const moved = (
+  draft: Draft,
+  {
+    from,
+    to,
+    people,
+  }: Readonly<{ from: Recipients; to: Recipients; people: Introduced }>,
+): Draft => {
+  const before = { ...draft, ...from };
+  const fields = ['to', 'cc', 'bcc'] as const;
+  const moves = fields.flatMap((field) =>
+    to[field].flatMap((recipient, index) => {
+      const was = recipientRole(before, recipient.address);
+      const address = recipient.address.toLowerCase();
+      const reviewed = [people.introducer, people.introduced].some(
+        (person) => person.address.toLowerCase() === address,
+      );
+      const stays =
+        was === field && from[field][index]?.address.toLowerCase() === address;
+      return was === undefined ||
+        !reviewed ||
+        stays ||
+        recipientRole(draft, recipient.address) !== was ||
+        !draft[was].some((each) => sameEntry(each, recipient))
+        ? []
+        : [{ recipient, index, field, was }];
+    }),
+  );
+  if (moves.length === 0) {
+    return draft;
+  }
+  const next = {
+    ...draft,
+    to: [...draft.to],
+    cc: [...draft.cc],
+    bcc: [...draft.bcc],
+  };
+  for (const { recipient, was } of moves) {
+    next[was] = next[was].filter((each) => !sameEntry(each, recipient));
+  }
+  for (const { recipient, index, field } of moves) {
+    let at = 0;
+    for (const neighbour of to[field].slice(0, index)) {
+      const found = next[field].findIndex((each) => sameEntry(each, neighbour));
+      if (found !== -1) {
+        at = found + 1;
+      }
+    }
+    next[field].splice(at, 0, recipient);
+  }
+  return next;
+};
+// The recipients without anyone `touched`, whom Thank and Reply's Undo and Redo then leave alone.
+const without = (
+  recipients: Recipients,
+  touched: (address: string) => boolean,
+): Recipients => ({
+  to: recipients.to.filter(({ address }) => !touched(address)),
+  cc: recipients.cc.filter(({ address }) => !touched(address)),
+  bcc: recipients.bcc.filter(({ address }) => !touched(address)),
+});
 
 // A Command Palette handler while its control is available.
 const offered = (available: boolean, run: () => void) =>
@@ -546,11 +625,15 @@ function EvaluationEditor({
   ) {
     setCaptured(undefined);
   }
+  // The Draft Apply Changes made, whose toast offers Undo while it is the one shown.
+  const [thanked, setThanked] = useState<Draft>();
   const stop = () => {
     pageStopped.current = true;
     paused.current?.(false);
     pageNow.current = undefined;
     forget();
+    // The page can no longer undo Thank and Reply's line, so its toast goes.
+    setThanked(undefined);
     setStopped(true);
   };
   // Whether a replacement waits for the page's next body report, which names only its base
@@ -694,8 +777,10 @@ function EvaluationEditor({
     [run],
   );
   const ready = pageState !== undefined;
+  // Saving or sending, which pauses the editor's own controls.
+  const locked = closing === 'saving' || sending;
   const menus = usePageMenus(draft, pageState, {
-    paused: closing === 'saving' || sending,
+    paused: locked,
     busy,
     assisting,
     run,
@@ -720,6 +805,8 @@ function EvaluationEditor({
       busy.current ||
       reported === undefined ||
       reported.revision !== bodyRevision.current ||
+      // The page's report could not tell this replacement from another.
+      replacing.current ||
       choice === undefined
     ) {
       return;
@@ -1039,6 +1126,110 @@ function EvaluationEditor({
       }
     }
   };
+  // Thank and Reply's review, which the Reply All it opened shows until Apply or Keep (#3948).
+  const [thanking, setThanking] = useThankReview(opening.id);
+  // Apply Changes' recipients, by the revision its line's replacement was computed from: the
+  // recipients it moves once the page reports that edit, and back with its Undo. `applied` while
+  // the page shows the line.
+  type ThankEdit = Readonly<{
+    revision: number;
+    before: Recipients;
+    after: Recipients;
+    people: Introduced;
+  }>;
+  const thankNext = useRef<ThankEdit>(undefined);
+  const thankEdits = useRef<Array<ThankEdit & { applied: boolean }>>([]);
+  // Apply Changes makes the thank-you line the body's first paragraph in the revision the page
+  // reported, as one edit in the page; the recipients move once the page reports it, and a page
+  // that refused it as stale shows the review again. The review stays while the page is not ready
+  // for it, and a change that no longer holds only closes it.
+  // fallow-ignore-next-line complexity -- The Thank and Reply suite covers each branch.
+  const applyThanks = (apply: (current: Draft) => Draft | undefined) => {
+    const reported = pageNow.current;
+    const people = thanking;
+    if (
+      !mounted.current ||
+      pageStopped.current ||
+      busy.current ||
+      reported?.revision !== bodyRevision.current ||
+      replacing.current ||
+      people === undefined
+    ) {
+      return;
+    }
+    setThanking(undefined);
+    const latest = authored.current;
+    const next = apply(latest);
+    if (next === undefined) {
+      return;
+    }
+    // The line and its paragraph break come before the reported selection.
+    const added =
+      plainText(textOf(next.body)).length -
+      plainText(textOf(latest.body)).length;
+    thankNext.current = {
+      revision: reported.revision,
+      before: addressed(latest),
+      after: addressed(next),
+      people,
+    };
+    // A selection in a table, whose offsets leave its cells out, becomes a caret at the end of the
+    // line, before its paragraph break.
+    const { start, end } =
+      reported.table === true ? { start: -1, end: -1 } : reported.selection;
+    run({
+      type: 'replace',
+      revision: reported.revision,
+      document: next.body,
+      selection: { start: start + added, end: end + added },
+    });
+    // Command-Z reaches the page's history from its body.
+    view.current?.requestFocus();
+    run({ type: 'focus' });
+  };
+  // Moves the recipients Apply Changes moved `from` one place `to` the other, each while it is still
+  // where Apply Changes or its Undo left it.
+  const moveRecipients = (
+    from: Recipients,
+    to: Recipients,
+    people: Introduced,
+  ) => {
+    const latest = authored.current;
+    const next = moved(latest, { from, to, people });
+    if (next !== latest) {
+      change(next);
+    }
+  };
+  // fallow-ignore-next-line complexity -- The Thank and Reply suite covers each branch.
+  const afterThanks = (
+    next: Readonly<{ replaced?: number; replacements?: readonly number[] }>,
+  ) => {
+    const pending = thankNext.current;
+    thankNext.current = undefined;
+    if (pending !== undefined && pending.revision === next.replaced) {
+      moveRecipients(pending.before, pending.after, pending.people);
+      thankEdits.current.push({ ...pending, applied: true });
+      setThanked(authored.current);
+      return;
+    }
+    if (pending !== undefined) {
+      setThanking(pending.people);
+    }
+    const { replacements } = next;
+    // Only the changes this Undo or Redo reverted or restored.
+    for (const edit of thankEdits.current.filter(
+      (each) =>
+        replacements !== undefined &&
+        replacements.includes(each.revision) !== each.applied,
+    )) {
+      edit.applied = !edit.applied;
+      if (edit.applied) {
+        moveRecipients(edit.before, edit.after, edit.people);
+      } else {
+        moveRecipients(edit.after, edit.before, edit.people);
+      }
+    }
+  };
   // The menus read the page's edit report as typing; an edit this editor's replacement made, such
   // as a template, a link or a recipient choice, is not, even when it inserts a / or @.
   const reportedEdit = (
@@ -1093,9 +1284,18 @@ function EvaluationEditor({
   };
   // A Subject edited by hand is the person's: no later Undo or Redo of a template changes it.
   const changeFields = (next: Draft) => {
-    if (next.subject !== authored.current.subject) {
+    const previous = authored.current;
+    if (next.subject !== previous.subject) {
       templateEdits.current = [];
     }
+    // A person removed or moved by hand stays where the person put them.
+    const touched = (address: string) =>
+      recipientRole(previous, address) !== recipientRole(next, address);
+    thankEdits.current = thankEdits.current.map((edit) => ({
+      ...edit,
+      before: without(edit.before, touched),
+      after: without(edit.after, touched),
+    }));
     change(next);
   };
   // fallow-ignore-end code-duplication
@@ -1560,12 +1760,9 @@ function EvaluationEditor({
               attach: offered(shown !== undefined, () => {
                 void add('files', false);
               }),
-              copies: offered(
-                !(closing === 'saving' || sending || copiesShown(draft)),
-                () => {
-                  change({ ...authored.current, copies: true });
-                },
-              ),
+              copies: offered(!(locked || copiesShown(draft)), () => {
+                change({ ...authored.current, copies: true });
+              }),
               discard: offered(closing !== 'saving', askDiscard),
             },
           )
@@ -1702,6 +1899,16 @@ function EvaluationEditor({
             setDropped(undefined);
           }}
         />
+        <ThankReview
+          draft={draft}
+          people={thanking}
+          disabled={locked}
+          applicable={shown !== undefined}
+          onApply={applyThanks}
+          onKeep={() => {
+            setThanking(undefined);
+          }}
+        />
         {/* The web view reports its frame inside its own wrapper, so the body measures its place in
         the scrolling area here, for the Slash Command Menu. */}
         <View
@@ -1796,6 +2003,7 @@ function EvaluationEditor({
                   afterSlash(next.replaced);
                   afterTemplate(next);
                   afterRecipient(next);
+                  afterThanks(next);
                   if (freeze !== undefined) {
                     paused.current?.(freeze);
                   }
@@ -1875,12 +2083,22 @@ function EvaluationEditor({
             run({ type: 'resize', id, width: width ?? null });
           }}
         />
+        <ThankedToast
+          draft={draft}
+          applied={thanked}
+          onUndo={() => {
+            // Only while the Draft is still the one Apply Changes made, so a later edit stays.
+            if (authored.current === thanked) {
+              run({ type: 'undo', revision: bodyRevision.current });
+            }
+          }}
+        />
         <DraftFields
           draft={draft}
           getDraft={getDraft}
           focusTo={addressing}
           required={blocked === 'recipients'}
-          editable={closing !== 'saving' && !sending}
+          editable={editable}
           onChange={changeFields}
           onCaretMove={() => {
             setOpen(undefined);

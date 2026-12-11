@@ -777,6 +777,31 @@ describe('the Tiptap evaluation page', () => {
     expect(bodyOf(page)?.[2]).toStrictEqual(listItem('Foods'));
   });
 
+  it('indents a selection from a quote into a list with Tab, as Indent does', async () => {
+    expect.hasAssertions();
+    const quote: Block = { kind: 'quote', spans: [{ text: 'Plan' }] };
+    const page = await open([quote, listItem('Seats'), listItem('Food')]);
+    const blocks = textblocks(page.editor);
+    page.editor.commands.setTextSelection({
+      from: nth(blocks, 0).from + 1,
+      to: nth(blocks, 1).to,
+    });
+    expect(page.posted.at(-1)?.indents).toStrictEqual({
+      outdent: false,
+      indent: true,
+    });
+    expect(press(page, 'Tab')).toBe(true);
+    expect(bodyOf(page)).toStrictEqual([
+      quote,
+      listItem('Seats', 1),
+      listItem('Food'),
+    ]);
+    press(page, 'Tab', { shiftKey: true });
+    expect(bodyOf(page)?.[1]).toStrictEqual(listItem('Seats'));
+    page.command({ type: 'undo' });
+    expect(bodyOf(page)?.[1]).toStrictEqual(listItem('Seats', 1));
+  });
+
   it('keeps alignment, list levels, colors and fonts through opening, editing and saving', async () => {
     expect.hasAssertions();
     const page = await open(formatted);
@@ -1475,12 +1500,23 @@ describe('the Tiptap evaluation page', () => {
     const refused = bodyOf(page);
     page.command({ type: 'replace', revision, document: result, selection });
     const applied = [bodyOf(page), page.posted.at(-1)?.selection];
-    page.command({ type: 'undo' });
+    // An Undo for an earlier revision is refused, as after a later edit the host has not seen.
+    const replaced = nth(page.posted, -1).revision;
+    page.command({ type: 'undo', revision: replaced - 1 });
+    const kept = bodyOf(page);
+    page.command({ type: 'undo', revision: replaced });
     const undone = bodyOf(page);
     page.command({ type: 'redo' });
-    expect({ refused, applied, undone, redone: bodyOf(page) }).toStrictEqual({
+    expect({
+      refused,
+      applied,
+      kept,
+      undone,
+      redone: bodyOf(page),
+    }).toStrictEqual({
       refused: undefined,
       applied: [result, selection],
+      kept: result,
       undone: opened,
       redone: result,
     });

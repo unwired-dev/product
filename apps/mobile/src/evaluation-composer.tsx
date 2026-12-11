@@ -21,7 +21,7 @@ import type {
 } from '@private-email/mail-core/semantic-document';
 import type { SendReminder } from '@private-email/mail-core/send-reminders';
 import type { ComponentProps, ReactNode } from 'react';
-import type { ScrollViewInstance, ViewInstance } from 'react-native';
+import type { ViewInstance } from 'react-native';
 
 import {
   commandScript,
@@ -129,6 +129,7 @@ import {
   SlashMenuPanel,
   useBlockedSend,
   useBodyRecipients,
+  useFieldsBelowBody,
   useDraftReminder,
   useNoticeCount,
   useNoticesInView,
@@ -145,6 +146,7 @@ import {
   PadFormatBar,
   DraftFields,
   EditorHeader,
+  PageSignIn,
 } from './evaluation-composer-controls.tsx';
 import { useLocalization } from './localization.ts';
 import {
@@ -163,7 +165,7 @@ import {
 import { AssistanceContext } from './message-summary.tsx';
 import { AccountContext } from './registration-gate.tsx';
 import { SendMenu } from './send-reminder.tsx';
-import { textStyles, usePalette } from './theme.ts';
+import { textStyles, useLargeText, usePalette } from './theme.ts';
 import { TranslationContext } from './translation.tsx';
 
 const s = composerStyles;
@@ -555,6 +557,7 @@ function PageSend({
   saving,
   reminder,
   onSend,
+  onBlockedPress,
   onRemind,
 }: {
   readonly draft: Draft;
@@ -562,6 +565,7 @@ function PageSend({
   readonly saving: boolean;
   readonly reminder: SendReminder | undefined;
   readonly onSend: (delay?: number) => void;
+  readonly onBlockedPress: (() => void) | undefined;
   readonly onRemind: (dueAt: number, timeZone: string) => void;
 }) {
   const store = useDraftStore();
@@ -582,6 +586,7 @@ function PageSend({
         onPress={() => {
           onSend();
         }}
+        onBlockedPress={onBlockedPress}
       />
     </SendMenu>
   );
@@ -649,6 +654,8 @@ function EvaluationEditor({
   const colors = usePalette();
   const { t, settings } = useLocalization();
   const layout = use(ComposerLayoutContext);
+  // At the accessibility text sizes the Authorization Needed banner scrolls among the notices.
+  const large = useLargeText();
   // Page messages and field edits can arrive before React commits an earlier edit or a rebind.
   const authored = useRef(opening);
   const getDraft = useCallback(() => authored.current, []);
@@ -717,8 +724,6 @@ function EvaluationEditor({
   // so To asks for a recipient in every presentation.
   const blocked = useBlockedSend({ shown: draft, draft, docked: false });
   const [noticed, notice] = useNoticeCount();
-  const scrollRef = useRef<ScrollViewInstance>(null);
-  useNoticesInView({ scrollRef, closing, noticed });
   const [sending, setSending] = useState(false);
   // Save Draft, Delete Draft and Send each finish before another starts.
   const busy = useRef(false);
@@ -1774,6 +1779,24 @@ function EvaluationEditor({
     signature: signatureHeight,
   });
   const phone = layout.size === 'compact' ? shown : undefined;
+  // On iPhone the fields follow the body below the fold, and a Send that waits for a recipient
+  // scrolls to and focuses the field it waits for, as in the current composer.
+  const below = useFieldsBelowBody({
+    regular: layout.size === 'regular',
+    pillShown: phoneControlsInset(phone, open) > 0,
+    // Only the sheet's body sizing reads it, which the page does itself.
+    signed: false,
+    shown: draft,
+    blocked: blocked.blocked,
+    saving: closing === 'saving',
+  });
+  const { onBlockedPress } = below;
+  useNoticesInView({
+    scrollRef: below.scrollRef,
+    closing,
+    noticed,
+    stopRevealing: below.stopRevealing,
+  });
   const retained = useRetainedControls(
     pageState,
     shown !== undefined,
@@ -1790,9 +1813,15 @@ function EvaluationEditor({
         style={s.fill}
         paused={closing === 'saving'}
         onSend={() => {
-          // As a tap on Send, which is unavailable while Close asks or the Draft cannot be sent.
-          if (asking.current === undefined && blocked.blocked === undefined) {
+          // As a tap on Send: it sends, or while Send is unavailable shows what it waits for, and
+          // waits for Close's question.
+          if (asking.current !== undefined) {
+            return;
+          }
+          if (blocked.blocked === undefined) {
             void sendAsking();
+          } else {
+            onBlockedPress?.();
           }
         }}>
         <View style={s.fill}>
@@ -1864,10 +1893,12 @@ function EvaluationEditor({
                 onSend={(delay) => {
                   void sendAsking(delay);
                 }}
+                onBlockedPress={onBlockedPress}
                 onRemind={remind}
               />
             }
           />
+          <PageSignIn draft={draft} />
           {retained.pad === undefined ? null : (
             <View
               style={styles.padControls}
@@ -1883,11 +1914,24 @@ function EvaluationEditor({
             room, as in landscape; the iPhone controls float over them above the keyboard. */}
           <View
             ref={viewport}
-            onLayout={() => placeSlash.current?.()}
+            onLayout={({ nativeEvent }) => {
+              below.measureVisible(nativeEvent.layout.height);
+              placeSlash.current?.();
+            }}
             style={s.fill}>
             <ScrollView
-              ref={scrollRef}
-              onScroll={() => placeSlash.current?.()}
+              // fallow-ignore-next-line code-duplication -- The current composer measures its scroll for the same reveal of the fields.
+              ref={below.scrollRef}
+              onContentSizeChange={(_width, height) => {
+                below.measureContent(height);
+              }}
+              onScrollBeginDrag={() => {
+                below.stopRevealing();
+              }}
+              onScroll={({ nativeEvent }) => {
+                below.measureScroll(nativeEvent.contentOffset.y);
+                placeSlash.current?.();
+              }}
               scrollEventThrottle={16}
               contentContainerStyle={[
                 styles.scroll,
@@ -1897,6 +1941,7 @@ function EvaluationEditor({
               <ComposerNotices
                 closing={closing}
                 draft={draft}
+                signIn={large}
                 blocked={blocked.notice}
                 refused={refused}
                 onClose={() => {
@@ -2145,6 +2190,7 @@ function EvaluationEditor({
                 getDraft={getDraft}
                 required={blocked.blocked === 'recipients'}
                 editable={editable}
+                below={below}
                 onChange={changeFields}
                 onCaretMove={() => {
                   setOpen(undefined);

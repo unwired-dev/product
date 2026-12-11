@@ -118,6 +118,9 @@ const MailboxHistorySchema = Schema.Struct({
       message: Schema.optionalKey(GmailMessageSchema),
     }),
   ),
+  // How many of the first changes a fold kept because its incomplete pass could not place them yet;
+  // they alone never start another fold.
+  held: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   // A fold in progress: changes before `through` are written into segments before `segment`;
   // `found` names those already written, and `newest` is the pass's newest receipt.
   folding: Schema.optionalKey(
@@ -242,8 +245,8 @@ const MailboxDocumentSchema = Schema.Struct({
   ),
   // Gmail's Historical Metadata Backfill, absent until the Inbox is current.
   history: Schema.optionalKey(MailboxHistorySchema),
-  // A Microsoft mailbox's, one entry per folder, absent until the Inbox is current. Its segments
-  // are not shown in views yet.
+  // A Microsoft mailbox's, one entry per folder, absent until the Inbox is current. Each folder's
+  // view reveals its own segments.
   graphHistory: Schema.optionalKey(GraphHistorySchema),
   // When this device began the last synchronization that completed, as an ISO instant; absent
   // until one completes.
