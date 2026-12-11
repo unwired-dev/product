@@ -2054,10 +2054,18 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(text("Recipients changed", in: window).waitForExistence(timeout: 10))
     XCTAssertTrue(bcc.exists)
     XCTAssertTrue(window.buttons["To: Lena Fischer <lena.fischer@example.invalid>"].exists)
+    let thanks = window.textViews.matching(
+      NSPredicate(format: "value CONTAINS %@", "Thanks, Ondřej")
+    ).firstMatch
+    XCTAssertTrue(thanks.exists)
     attach("M4 Recipients changed")
     app.typeKey("z", modifierFlags: .command)
     XCTAssertTrue(ondrej.waitForExistence(timeout: 10))
     XCTAssertFalse(bcc.exists)
+    // One Command-Z puts every change back: Lena returns to Cc and the thank-you line goes.
+    XCTAssertTrue(window.buttons["Cc: Lena Fischer <lena.fischer@example.invalid>"].exists)
+    XCTAssertFalse(window.buttons["To: Lena Fischer <lena.fischer@example.invalid>"].exists)
+    XCTAssertFalse(thanks.exists)
   }
 
   // #2594: Send's menu offers Send Now, which hands the message to the Outbox with no Undo Send

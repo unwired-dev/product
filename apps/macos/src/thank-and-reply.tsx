@@ -19,7 +19,7 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import type { PopUpItem } from './composer-controls.tsx';
 
-import { Button, Glass, Toast } from './design.tsx';
+import { Button, Glass, Toast, useOutcomeAnnouncement } from './design.tsx';
 import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
 import { textStyles, usePalette } from './theme.ts';
@@ -286,11 +286,18 @@ export function ThankedToast({
   readonly onUndo: () => void;
 }) {
   const { t } = useLocalization();
+  const open = applied !== undefined && draft === applied;
+  // Apply Changes returns focus to the body, so VoiceOver hears the change and its Undo here.
+  useOutcomeAnnouncement(
+    open ? t('drafts.introduction.changed') : undefined,
+    false,
+    applied,
+  );
   return applied === undefined ? null : (
     <View style={styles.toastAnchor}>
       <View style={styles.toast}>
         <Toast
-          open={draft === applied}
+          open={open}
           message={t('drafts.introduction.changed')}
           action={t('drafts.undo')}
           onAction={onUndo}

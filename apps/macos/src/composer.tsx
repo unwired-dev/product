@@ -6109,7 +6109,10 @@ function Editor({
           draft={draft}
           applied={thanked}
           onUndo={() => {
-            travel(undo);
+            // Only while the Draft is still the one Apply Changes made, so a later edit stays.
+            if (historyNow.current.present === thanked) {
+              travel(undo);
+            }
           }}
         />
         <View style={styles.fields}>
