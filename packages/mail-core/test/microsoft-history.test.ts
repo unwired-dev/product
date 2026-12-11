@@ -93,6 +93,7 @@ const savedHistory = Schema.decodeUnknownSync(
                   ),
                 }),
               ),
+              held: Schema.optionalKey(Schema.Finite),
             }),
           }),
         ),
@@ -1215,6 +1216,29 @@ describe('microsoft historical metadata backfill', () => {
   });
 });
 
+// `graph` serving only the first `allow` gives of the Inbox history's pages, refusing the rest.
+const inboxPagesUpTo = (graph: Graph) => {
+  let allowed = 0;
+  let served = 0;
+  return {
+    native: {
+      ...graph.native,
+      graphRequest: (url, owner) => {
+        if (/mailFolders\/inbox\/messages\?.*top=50/u.test(url)) {
+          if (served >= allowed) {
+            return Promise.resolve({ status: 503, body: '{}' });
+          }
+          served += 1;
+        }
+        return graph.native.graphRequest(url, owner);
+      },
+    } satisfies Graph['native'],
+    allow: (pages: number) => {
+      allowed = pages;
+    },
+  };
+};
+
 // `graph` answering the Inbox history's next rounds with `answer`, by default a refusal, once `from`
 // names the saved document. The Inbox and its history share Graph's delta link, and the Inbox's own
 // round reads it first.
@@ -1263,6 +1287,16 @@ describe('microsoft downloaded history in lists and search', () => {
       throw new Error('Expected a value');
     }
     return value;
+  };
+
+  // The Inbox's saved history.
+  const inboxHistory = async (graph: Graph) => {
+    const scope = await graph.native.openMailbox();
+    return defined(
+      savedHistory(scope.document ?? '').graphHistory.folders.find(
+        ({ folder }) => folder === 'INBOX',
+      )?.history,
+    );
   };
 
   // A complete history of `inbox` and `projects` folders, once the oldest Inbox message moved to
@@ -1383,46 +1417,58 @@ describe('microsoft downloaded history in lists and search', () => {
     expect(searched).toStrictEqual(ids.filter((id) => id !== moved));
   });
 
-  it('searches cached mail that returned after its history saw it leave', async () => {
-    expect.hasAssertions();
-    const graph = createGraph();
-    const ids = delivered(graph, 260, 'inbox').toReversed();
-    // Deleted in Outlook after the Inbox's round, before its history's, which records it leaving.
-    const moved = defined(ids.at(1));
-    let answer: Graph['native']['graphRequest'] = (url, owner) => {
-      graph.move(moved, 'deleteditems');
-      return graph.native.graphRequest(url, owner);
-    };
-    const history = laterHistoryRounds(graph, (url, owner) =>
-      answer(url, owner),
-    );
-    const inbox = createInbox(history.native);
-    await inbox.load();
-    await backfilled(inbox);
-    const backfill = await graph.native.openMailbox();
-    history.from(backfill.document);
-    await inbox.load();
-    await vi.waitFor(async () => {
-      const folders = await downloaded(graph);
-      expect(folders.get('INBOX')).not.toContain(moved);
-    });
-    // Restored in Outlook; the Inbox's round reads it back, then its history's is refused.
-    answer = () => Promise.resolve({ status: 503, body: '{}' });
-    const scope = await graph.native.openMailbox();
-    history.from(scope.document);
-    graph.move(moved, 'inbox');
-    await inbox.load();
-    await vi.waitFor(() => {
-      expect(history.served()).toBe(3);
-    });
+  it.each([
+    ['its delta', (graph: Graph, id: string) => graph.move(id, 'inbox')],
+    [
+      'a listing once its link expired',
+      (graph: Graph, id: string) => {
+        graph.expireDelta();
+        graph.move(id, 'inbox');
+      },
+    ],
+  ])(
+    'searches cached mail that returned after its history saw it leave, read by %s',
+    async (_, restore) => {
+      expect.hasAssertions();
+      const graph = createGraph();
+      const ids = delivered(graph, 260, 'inbox').toReversed();
+      // Deleted in Outlook after the Inbox's round, before its history's, which records it leaving.
+      const moved = defined(ids.at(1));
+      let answer: Graph['native']['graphRequest'] = (url, owner) => {
+        graph.move(moved, 'deleteditems');
+        return graph.native.graphRequest(url, owner);
+      };
+      const history = laterHistoryRounds(graph, (url, owner) =>
+        answer(url, owner),
+      );
+      const inbox = createInbox(history.native);
+      await inbox.load();
+      await backfilled(inbox);
+      const backfill = await graph.native.openMailbox();
+      history.from(backfill.document);
+      await inbox.load();
+      await vi.waitFor(async () => {
+        const folders = await downloaded(graph);
+        expect(folders.get('INBOX')).not.toContain(moved);
+      });
+      // Restored in Outlook; the Inbox's round reads it back, then its history's is refused.
+      answer = () => Promise.resolve({ status: 503, body: '{}' });
+      const scope = await graph.native.openMailbox();
+      history.from(scope.document);
+      restore(graph, moved);
+      await inbox.load();
+      await vi.waitFor(() => {
+        expect(history.served()).toBe(3);
+      });
 
-    const end = inbox.searchHistory('INBOX');
-    await inbox.showOlder('INBOX', Infinity);
-    const searched = shown(inbox, 'INBOX');
-    end();
+      const end = inbox.searchHistory('INBOX');
+      await inbox.showOlder('INBOX', Infinity);
+      const searched = shown(inbox, 'INBOX');
+      end();
 
-    expect(searched).toStrictEqual(ids);
-  });
+      expect(searched).toStrictEqual(ids);
+    },
+  );
 
   it('searches mail the folder cache saw return before its history did', async () => {
     expect.hasAssertions();
@@ -1486,6 +1532,43 @@ describe('microsoft downloaded history in lists and search', () => {
     end();
 
     expect(shown(inbox, 'INBOX')).toStrictEqual([arrival, ...ids]);
+  });
+
+  it('keeps restored mail a paused download has not reached searchable through a fold', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const restored = delivered(graph, 260, 'deleteditems').toReversed();
+    const ids = delivered(graph, 400, 'inbox').toReversed();
+    const history = inboxPagesUpTo(graph);
+    history.allow(2);
+    const inbox = createInbox(history.native);
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(ready(inbox.getSnapshot()).history?.paused).toBe(true);
+    });
+    // Restored in Outlook below the pages downloaded, so the fold holds every one.
+    for (const id of restored) {
+      graph.move(id, 'inbox');
+    }
+    await inbox.load();
+    await vi.waitFor(async () => {
+      const saved = await inboxHistory(graph);
+      expect(saved.held).toBe(260);
+    });
+
+    const end = inbox.searchHistory('INBOX');
+    await inbox.showOlder('INBOX', Infinity);
+    const searched = shown(inbox, 'INBOX');
+    end();
+    expect(searched).toStrictEqual([...ids.slice(0, 200), ...restored]);
+
+    // The download lists all but the oldest 22, which the next fold still holds.
+    history.allow(13);
+    await inbox.load();
+    await vi.waitFor(async () => {
+      const saved = await inboxHistory(graph);
+      expect([saved.changes.length, saved.held]).toStrictEqual([22, 22]);
+    });
   });
 
   it('marks read and archives revealed mail, which stays settled after a reload', async () => {

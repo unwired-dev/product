@@ -365,6 +365,30 @@ type GraphCheckpoint = Extract<
   MailboxDocument['checkpoint'],
   { kind: 'graph-listing' | 'graph-current' }
 >;
+// `document` with the messages a round read of `view` recorded in that folder's history, as Graph
+// says they are now, drafts included, so search shows the folder as it is before the history's own
+// round reads the change.
+const withRead = <D extends MailboxDocument>(
+  document: D,
+  view: string,
+  read: ReadonlyArray<readonly [string, GmailMessage | undefined]>,
+): D => {
+  const history = document.graphHistory;
+  return history === undefined || read.length === 0
+    ? document
+    : {
+        ...document,
+        graphHistory: {
+          ...history,
+          folders: history.folders.map((entry) =>
+            entry.folder === view
+              ? { ...entry, history: recorded(entry.history, read) }
+              : entry,
+          ),
+        },
+      };
+};
+
 type GraphDocument = MailboxDocument &
   Readonly<{ checkpoint: GraphCheckpoint }>;
 const isGraphCheckpoint = (
@@ -459,15 +483,26 @@ export function createGraphReader(
       }
       const next = page['@odata.nextLink'];
       if (next === undefined || messages.size >= cacheLimit) {
-        return {
-          ...previous,
-          version: 1,
-          messages: Arr.sort([...messages.values()], newestFirst).slice(
-            0,
-            cacheLimit,
+        const listed = Arr.sort([...messages.values()], newestFirst).slice(
+          0,
+          cacheLimit,
+        );
+        // A listed message the folder's history last saw leave has returned.
+        const removed = new Map(
+          previous?.graphHistory?.folders
+            .find(({ folder }) => folder === view)
+            ?.history.changes.map(({ id, message }) => [
+              id,
+              message === undefined,
+            ]),
+        );
+        return withRead(
+          { ...previous, version: 1, messages: listed, checkpoint },
+          view,
+          listed.flatMap((message) =>
+            removed.get(message.id) === true ? [[message.id, message]] : [],
           ),
-          checkpoint,
-        } satisfies MailboxDocument;
+        );
       }
       url = next;
     }
@@ -576,26 +611,11 @@ export function createGraphReader(
         newestFirst,
       ).slice(0, cacheLimit);
     }
-    // The folder's history records each message this round read, which Graph says is or is not a
-    // draft, so search shows the folder as it is before the history's own round reads the change.
-    const history = document.graphHistory;
-    const next = {
-      ...document,
-      messages,
-      checkpoint: current,
-      ...(history === undefined || changed.length === 0
-        ? {}
-        : {
-            graphHistory: {
-              ...history,
-              folders: history.folders.map((entry) =>
-                entry.folder === view
-                  ? { ...entry, history: recorded(entry.history, changed) }
-                  : entry,
-              ),
-            },
-          }),
-    } satisfies MailboxDocument;
+    const next = withRead(
+      { ...document, messages, checkpoint: current },
+      view,
+      changed,
+    );
     if (view === 'INBOX') {
       arrivals.set(next, deltaArrivals(document, changed));
     }

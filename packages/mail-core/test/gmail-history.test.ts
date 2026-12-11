@@ -96,6 +96,16 @@ const historyPages = (gmail: Gmail) =>
 // The mailbox document the device saved last.
 const saved = (gmail: Gmail) => gmail.commits.at(-1) ?? '';
 
+// How many recorded changes the saved history keeps.
+const savedChanges = (gmail: Gmail) =>
+  Schema.decodeSync(
+    Schema.fromJsonString(
+      Schema.Struct({
+        history: Schema.Struct({ changes: Schema.Array(Schema.Unknown) }),
+      }),
+    ),
+  )(saved(gmail)).history.changes.length;
+
 // How many messages a saved mailbox document's current history pass holds.
 const downloadedIn = (document: string) =>
   [
@@ -972,17 +982,9 @@ describe('gmail history backfill', () => {
     }
     gmail.failPage('300', { code: 'unavailable' });
     await inbox.load();
-    const changes = () =>
-      Schema.decodeSync(
-        Schema.fromJsonString(
-          Schema.Struct({
-            history: Schema.Struct({ changes: Schema.Array(Schema.Unknown) }),
-          }),
-        ),
-      )(saved(gmail)).history.changes;
     await vi.waitFor(
       () => {
-        expect(changes().length).toBeLessThan(200);
+        expect(savedChanges(gmail)).toBeLessThan(200);
       },
       { interval: 1 },
     );
@@ -993,6 +995,45 @@ describe('gmail history backfill', () => {
     end();
 
     expect(searched).toStrictEqual([...everything.slice(0, 300), oldest]);
+  });
+
+  it('folds held restored mail again once a paused backfill lists it', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 700, 0);
+    const restored = everything.slice(400, 610);
+    for (const id of restored) {
+      gmail.setLabel(id, 'TRASH', true);
+    }
+    gmail.failPage('300', { code: 'unavailable' });
+    const inbox = createInbox(gmail.native);
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(ready(inbox.getSnapshot()).history?.paused).toBe(true);
+    });
+    // Restored below the pages read while the backfill stays paused, so the fold holds every one.
+    for (const id of restored) {
+      gmail.setLabel(id, 'TRASH', false);
+    }
+    await inbox.load();
+    await vi.waitFor(
+      () => {
+        expect(saved(gmail)).toContain('"held":210');
+      },
+      { interval: 1 },
+    );
+    // After a relaunch the backfill lists all but the last ten held messages, then pauses again.
+    inbox.forget();
+    gmail.failPage('600', { code: 'unavailable' });
+    const relaunched = createInbox(gmail.native);
+    await relaunched.load();
+
+    await vi.waitFor(
+      () => {
+        expect(savedChanges(gmail)).toBe(10);
+      },
+      { interval: 1 },
+    );
   });
 
   it('searches the segments a pass after an expired history ID saved before it completes', async () => {

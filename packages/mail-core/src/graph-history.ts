@@ -8,7 +8,13 @@ import type {
   MailboxDocument,
 } from './mailbox-document.ts';
 
-import { listed, restarted, segmentNames, shownPass } from './gmail-history.ts';
+import {
+  listed,
+  recorded,
+  restarted,
+  segmentNames,
+  shownPass,
+} from './gmail-history.ts';
 import { newestFirst } from './mailbox-document.ts';
 
 // A Microsoft mailbox's Historical Metadata Backfill keeps each folder's metadata in encrypted
@@ -128,8 +134,15 @@ export const listedFolder = (
       receivedAt === oldest ? [id] : [],
     ),
   ];
+  // A listed message among the changes is recorded again, so a fold can place what it held.
+  const changed = new Set(entry.history.changes.map(({ id }) => id));
   const history = listed(
-    entry.history,
+    recorded(
+      entry.history,
+      messages.flatMap((message) =>
+        changed.has(message.id) ? [[message.id, message] as const] : [],
+      ),
+    ),
     { name, count: messages.length },
     {
       pageToken: end ? undefined : (oldest ?? until),
