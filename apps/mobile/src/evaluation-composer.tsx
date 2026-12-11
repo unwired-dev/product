@@ -1916,6 +1916,7 @@ function EvaluationEditor({
             }}
             style={s.fill}>
             <ScrollView
+              // fallow-ignore-next-line code-duplication -- The current composer measures its scroll for the same reveal of the fields.
               ref={below.scrollRef}
               onContentSizeChange={(_width, height) => {
                 below.measureContent(height);
