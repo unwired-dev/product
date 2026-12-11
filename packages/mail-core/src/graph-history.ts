@@ -231,7 +231,8 @@ const latestChanges = (from: GraphHistory | undefined, folder: string) => {
 
 // `document` with `history`, marking `left` the cached rows of each folder whose recorded removal
 // leaves its history's changes, as a fold or a new pass writes them, and every row of a folder that
-// leaves the history. While a removal is among the changes, the lookups read it there.
+// leaves the history; a recorded return leaving them clears the mark. While a change is among the
+// changes, the lookups read it there.
 export const withLeftRows = (
   document: MailboxDocument,
   history: GraphHistory,
@@ -242,14 +243,22 @@ export const withLeftRows = (
     if (before === undefined) {
       return rows;
     }
-    const left = (id: string) =>
-      after === undefined ||
-      (!after.has(id) &&
-        before.has(id) &&
-        before.get(id)?.message === undefined);
-    return rows.map((message) =>
-      left(message.id) ? { ...message, left: true as const } : message,
-    );
+    return rows.map((message) => {
+      if (
+        after !== undefined &&
+        (after.has(message.id) || !before.has(message.id))
+      ) {
+        return message;
+      }
+      if (
+        after === undefined ||
+        before.get(message.id)?.message === undefined
+      ) {
+        return { ...message, left: true as const };
+      }
+      const { left: _, ...kept } = message;
+      return kept;
+    });
   };
   return {
     ...document,

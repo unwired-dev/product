@@ -605,8 +605,7 @@ export function createGraphReader(
         until: edge,
         view,
       });
-      ({ graphHistory } = listed);
-      messages = Arr.sort(
+      const refilled = Arr.sort(
         [
           ...merged,
           ...listed.messages.filter(
@@ -614,7 +613,17 @@ export function createGraphReader(
           ),
         ],
         newestFirst,
-      ).slice(0, cacheLimit);
+      );
+      messages = refilled.slice(0, cacheLimit);
+      // What the refill listed that the cache has no room for, only the history can show.
+      ({ graphHistory } = withRead(
+        listed,
+        view,
+        refilled
+          .slice(cacheLimit)
+          .filter(({ id }) => !kept.has(id))
+          .map((message) => [message.id, message] as const),
+      ));
     }
     const next = {
       ...read,

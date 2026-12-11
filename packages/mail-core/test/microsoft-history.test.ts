@@ -1589,6 +1589,44 @@ describe('microsoft downloaded history in lists and search', () => {
     expect(searched).toStrictEqual(ids.filter((id) => id !== left));
   });
 
+  it('searches older mail a refill found that the cache it fills has no room for', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const ids = delivered(graph, 260, 'inbox').toReversed();
+    // Moved out before the history is downloaded, so the Inbox history never holds it.
+    const restored = defined(ids.at(203));
+    graph.move(restored, 'archive');
+    const reads = deltaReads(graph, 'inbox', () => undefined);
+    // Restored in Outlook as the refill starts; the delta reads after it are refused.
+    const refill = answering(
+      reads.native,
+      (url) => decodeURIComponent(url).includes('receivedDateTime le'),
+      (url, owner) => {
+        graph.move(restored, 'inbox');
+        reads.refuse();
+        return graph.native.graphRequest(url, owner);
+      },
+    );
+    const inbox = createInbox(refill.native);
+    await inbox.load();
+    await backfilled(inbox);
+    // A cached message leaves, so the cache refills one row from below its oldest.
+    const left = defined(ids.at(0));
+    graph.move(left, 'archive');
+    refill.arm();
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(shown(inbox, 'INBOX')).toContain(ids.at(200));
+    });
+
+    const end = inbox.searchHistory('INBOX');
+    await inbox.showOlder('INBOX', Infinity);
+    const searched = shown(inbox, 'INBOX');
+    end();
+
+    expect(searched).toStrictEqual(ids.filter((id) => id !== left));
+  });
+
   it("searches mail a folder's first listing found returned after its history saw it leave", async () => {
     expect.hasAssertions();
     const graph = createGraph();
@@ -1623,7 +1661,7 @@ describe('microsoft downloaded history in lists and search', () => {
     expect(searched).toStrictEqual(ids);
   });
 
-  it('searches a cached row a fold marked gone once its history records it back', async () => {
+  it('searches a cached row a fold marked gone once its history records it back, through a later fold', async () => {
     expect.hasAssertions();
     const graph = createGraph();
     const projects = graph.createFolder('Projects');
@@ -1660,6 +1698,16 @@ describe('microsoft downloaded history in lists and search', () => {
     await vi.waitFor(async () => {
       const folders = await downloaded(graph);
       expect(folders.get(projects)).toContain(moved);
+    });
+    // 199 more changes fold the return too, while the cache still keeps the row.
+    for (const id of ids.slice(2, 201)) {
+      graph.categorize(id, ['Green']);
+    }
+    reads.arm();
+    await inbox.load();
+    await vi.waitFor(async () => {
+      const saved = await folderHistory(graph, projects);
+      expect(saved.changes).toStrictEqual([]);
     });
 
     const end = inbox.searchHistory(projects);
