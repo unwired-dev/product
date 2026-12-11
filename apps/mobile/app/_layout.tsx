@@ -641,7 +641,7 @@ function MailShell({
       void switchProfile(profile);
     },
     onView: handleView,
-    onSelect: setView,
+    onSelect: handleView,
     onOutbox: () => {
       saved.end();
       setView({ outbox: true });

@@ -6853,6 +6853,14 @@ final class InboxTests: XCTestCase {
       ).firstMatch
     }
     XCTAssertTrue(heading("Contracts 2026").waitForExistence(timeout: 20))
+    XCTAssertTrue(app.buttons["Unread. Rowan Hale. Garden plans for spring"].exists)
+    XCTAssertFalse(heading("Contracts 2026").label.hasSuffix("No results"))
+    // The field shows the query, with the keyboard down.
+    let query = NSPredicate(format: "value == %@", "garden")
+    waitUntil {
+      app.searchFields.matching(query).count + app.textFields.matching(query).count > 0
+    }
+    XCTAssertEqual(app.keyboards.count, 0)
     if ipad { waitUntil { contracts.isSelected } }
     attachScreen("Saved Search results", of: app, to: self)
 

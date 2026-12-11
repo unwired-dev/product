@@ -1306,8 +1306,8 @@ export function Inbox({
     scrolledFor.current = outboxShown;
     scrollToOutbox();
   }, [outboxShown, searching]);
-  // A Saved Search chosen in Mailboxes searches for its query. Once the field has shown it, other
-  // text or a closed search makes it an ordinary search.
+  // A Saved Search chosen in Mailboxes searches its view for its query. Once the field has shown
+  // it, other text, a closed search or a widened scope makes it an ordinary search.
   const searchFor = useEffectEvent((query: string) => {
     searchState.searchFor(query);
   });
@@ -1324,13 +1324,13 @@ export function Inbox({
     if (openedSearch === undefined) {
       return;
     }
-    if (searchState.query === openedSearch.query) {
+    if (searchState.query === openedSearch.query && !searchState.searchesAll) {
       matched.current = openedSearch;
     } else if (matched.current === openedSearch) {
       matched.current = undefined;
       endSavedSearch();
     }
-  }, [openedSearch, searchState.query]);
+  }, [openedSearch, searchState.query, searchState.searchesAll]);
   // Rows render again when the selection or a result's saved state changes.
   const rows = useMemo(
     () => ({ selected, saved, composing }),

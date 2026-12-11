@@ -3,13 +3,17 @@ import { ok } from 'node:assert/strict';
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 import type { NativeSavedSearches } from '@private-email/mail-core/saved-searches';
 
-import { createInboxStore } from '@private-email/mail-core/inbox-store';
-import { singleMailbox } from '@private-email/mail-core/mailboxes';
+import { createMailboxes } from '@private-email/mail-core/mailboxes';
+import { mailboxesOf } from '@private-email/mail-core/registration';
 import {
   createSavedSearches,
   watchedSavedSearches,
 } from '@private-email/mail-core/saved-searches';
-import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
+import {
+  createSyntheticGmail,
+  syntheticConnections,
+} from '@private-email/mail-core/testing/gmail-mailbox';
+import { syntheticMailboxes } from '@private-email/mail-core/testing/registration-vault';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { useState } from 'react';
 import { Alert } from 'react-native';
@@ -43,10 +47,20 @@ jest.mock('react-native-safe-area-context', () => ({
 }));
 
 const ignore = () => undefined;
-const address = 'alex@example.invalid';
+const alex = syntheticMailboxes['alex@example.invalid'];
+const other = syntheticMailboxes['other@example.invalid'];
+const snapshot = {
+  kind: 'connected',
+  productAccountId: 'synthetic-product-account',
+  signInProvider: 'google',
+  mailboxes: JSON.stringify([
+    { id: alex, address: 'alex@example.invalid', state: 'connected' },
+    { id: other, address: 'other@example.invalid', state: 'connected' },
+  ]),
+} satisfies RegistrationSnapshot;
 
 const account = {
-  mailboxes: [],
+  mailboxes: mailboxesOf(snapshot),
   openAccount: ignore,
   authorizeMailbox: () => Promise.resolve(),
   refreshInbox: (load: () => Promise<void>) => load(),
@@ -143,21 +157,36 @@ const show = async () => {
     query: 'contract',
     view: {},
   });
-  await store.save('work', {
+  await store.save('default', {
     id: 'search-2',
+    name: 'Alex’s contracts',
+    query: 'contract',
+    view: { mailbox: alex },
+  });
+  await store.save('work', {
+    id: 'search-3',
     name: 'Work leases',
     query: 'lease',
     view: {},
   });
-  const gmail = createSyntheticGmail({ address });
+  const gmail = createSyntheticGmail();
   gmail.deliver({ subject: 'Signed contract' });
   gmail.deliver({ subject: 'Lunch on Friday' });
-  const inbox = createInboxStore(gmail.native);
-  await inbox.load();
+  const otherGmail = createSyntheticGmail({ address: 'other@example.invalid' });
+  otherGmail.deliver({ subject: 'Draft contract' });
+  const registration = {
+    getSnapshot: () => ({ snapshot, busy: false, failed: false }),
+    subscribe: () => () => undefined,
+  };
+  const mailboxes = createMailboxes(
+    syntheticConnections({ [alex]: gmail, [other]: otherGmail }),
+    registration,
+  );
+  await mailboxes.load();
   await render(
     <AccountContext value={account}>
       <SavedSearchesContext value={watchedSavedSearches(store)}>
-        <InboxProvider mailboxes={singleMailbox(inbox, address)}>
+        <InboxProvider mailboxes={mailboxes}>
           <CommandPaletteProvider>
             <Window />
           </CommandPaletteProvider>
@@ -214,7 +243,7 @@ describe('iPhone Saved Searches', () => {
     await fireEvent.press(
       screen.getByRole('button', { name: 'Contracts 2026' }),
     );
-    await screen.findByText('Contracts 2026 · Saved search · 1 result');
+    await screen.findByText('Contracts 2026 · Saved search · 2 results');
     const field = screen.getByLabelText('Search senders and subjects');
     expect(field.props.defaultValue).toBe('contract');
     expect(
@@ -224,6 +253,32 @@ describe('iPhone Saved Searches', () => {
     // Other text makes it an ordinary search.
     await fireEvent.changeText(field, 'contracts');
     expect(screen.queryByText(/Saved search ·/u)).toBeNull();
+    await screen.unmount();
+  });
+
+  it('searches only a Saved Search’s own mailbox, even after a search widened to every mailbox, and widening it ends the Saved Search', async () => {
+    expect.hasAssertions();
+    await show();
+    const scoped = await screen.findByRole('button', {
+      name: 'Alex’s contracts',
+    });
+    await fireEvent.press(scoped);
+    await screen.findByText('Alex’s contracts · Saved search · 1 result');
+    expect(
+      screen.queryByRole('button', { name: /Draft contract/u }),
+    ).toBeNull();
+
+    // All Mailboxes makes it an ordinary search of every mailbox.
+    await fireEvent.press(screen.getByRole('radio', { name: 'All Mailboxes' }));
+    await screen.findByRole('button', { name: /Draft contract/u });
+    expect(screen.queryByText(/Saved search ·/u)).toBeNull();
+
+    // Choosing it again searches its mailbox alone.
+    await fireEvent.press(scoped);
+    await screen.findByText('Alex’s contracts · Saved search · 1 result');
+    expect(
+      screen.queryByRole('button', { name: /Draft contract/u }),
+    ).toBeNull();
     await screen.unmount();
   });
 
@@ -251,7 +306,10 @@ describe('iPhone Saved Searches', () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(screen.queryByRole('header', { name: 'Saved Searches' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Leases' })).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Alex’s contracts' }),
+    ).toBeVisible();
     expect(alert.mock.calls).toStrictEqual([
       ['Search Not Renamed', 'Enter a name for the search.'],
       [

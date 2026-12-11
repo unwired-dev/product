@@ -200,16 +200,16 @@ export const answer = (
   );
 };
 
-// The approved frames' Saved Searches (#3907).
+// The approved frames' Saved Searches, each finding one of the synthetic Inbox's messages (#3907).
 export const syntheticSavedSearches = [
   {
     id: 'synthetic-contracts',
     name: 'Contracts 2026',
-    query: 'contract',
+    query: 'garden',
     view: {},
   },
-  { id: 'synthetic-flights', name: 'Flights', query: 'flight', view: {} },
-  { id: 'synthetic-mum', name: 'From Mum', query: 'from:mum', view: {} },
+  { id: 'synthetic-flights', name: 'Flights', query: 'train', view: {} },
+  { id: 'synthetic-mum', name: 'From Mum', query: 'shipped', view: {} },
 ];
 
 // Replaces the production module in registration Mock Mail Session bundles: every request the

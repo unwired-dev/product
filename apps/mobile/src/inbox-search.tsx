@@ -171,8 +171,9 @@ export function useInboxSearch(
     },
     focusRequest,
     queryRequest,
-    // Searches for `text` as typing it would, and shows it in the field.
+    // Searches the shown view for `text` as typing it would, and shows it in the field.
     searchFor: (text: string) => {
+      setAll(false);
       type(text);
       setQueryRequest((count) => count + 1);
     },
