@@ -2326,7 +2326,8 @@ function InboxControls({
   quiet,
   savedSearch,
   ...props
-}: Parameters<typeof InboxBar>[0] & {
+}: Omit<Parameters<typeof InboxBar>[0], 'hidden'> & {
+  readonly hidden: boolean;
   // An opened Saved Search, which iPad lists without the bar while `quiet`.
   readonly quiet: boolean;
   readonly savedSearch: SavedSearch | undefined;
@@ -2354,7 +2355,7 @@ function InboxControls({
       testID="keyboard-bar">
       <InboxBar
         {...props}
-        hidden={props.hidden || quiet}
+        hidden={props.hidden || (quiet && 'controls')}
       />
     </KeyboardLift>
   );

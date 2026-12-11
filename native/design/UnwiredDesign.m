@@ -727,6 +727,8 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
 // The opened Saved Search's name, which the field shows in its query's place until editing begins.
 @property (nonatomic, copy) NSString *savedName;
 @property (nonatomic) BOOL resting;
+// The Saved Search's query, which an unedited field ends editing with.
+@property (nonatomic, copy) NSString *savedQuery;
 // The column's navigation, which shows the toolbar and moves it with the column.
 @property (nonatomic, weak) UINavigationController *navigation;
 @property (nonatomic, weak) UIViewController *screen;
@@ -951,6 +953,7 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
     // A Saved Search shows its query as already typed; a toolbar mounting later opens no search.
     if (!mounting) {
       self.text = self.query ?: @"";
+      self.savedQuery = self.text;
       self.resting = self.savedName.length > 0;
       self.search.searchBar.text = self.shownText;
       self.queryPending = YES;
@@ -1149,7 +1152,7 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
 - (void)fieldEnded
 {
   if (self.resting || self.savedName.length == 0 || !self.search.active) return;
-  if (![self.search.searchBar.text isEqualToString:self.text]) return;
+  if (![self.search.searchBar.text isEqualToString:self.savedQuery]) return;
   self.resting = YES;
   self.search.searchBar.text = self.savedName;
 }

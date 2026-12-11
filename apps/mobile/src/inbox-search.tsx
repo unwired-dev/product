@@ -27,6 +27,7 @@ import {
   View,
 } from 'react-native';
 
+import type { BarHidden } from './inbox-bar.tsx';
 import type { useInboxFilter } from './inbox-filters.tsx';
 import type { InboxMailbox } from './private-storage.ts';
 
@@ -209,7 +210,7 @@ export function InboxBar({
   notice,
   listNotice,
 }: {
-  readonly hidden: boolean;
+  readonly hidden: BarHidden;
   readonly ready: boolean;
   readonly field: RefObject<TextInputInstance | null>;
   readonly onMessage?:

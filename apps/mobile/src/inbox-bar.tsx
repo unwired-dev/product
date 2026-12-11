@@ -412,13 +412,16 @@ export function SearchField({
   );
 }
 
+// Hides the bar, or with 'controls' only its controls, keeping its notices.
+export type BarHidden = boolean | 'controls';
+
 // A regular-width window's bottom edge, which shows the Inbox's floating bar across the window
 // rather than over the list column. Compact layouts provide none and keep the bar in the list.
 export function createWindowBar() {
-  // A hidden bar stays mounted so its controls keep their commands.
+  // A hidden bar stays mounted so its controls keep their commands; 'controls' keeps its notices.
   let bar: Readonly<{
     content: ReactNode;
-    hidden: boolean;
+    hidden: BarHidden;
     notice: ReactNode;
   }> | null = null;
   // How far a docked keyboard raises the bar.
@@ -435,7 +438,11 @@ export function createWindowBar() {
   };
   // Each setter notifies only when its value changes, since callers set it on every render.
   return {
-    show: (content: ReactNode, hidden = false, notice: ReactNode = null) => {
+    show: (
+      content: ReactNode,
+      hidden: BarHidden = false,
+      notice: ReactNode = null,
+    ) => {
       if (
         content === null
           ? bar === null
@@ -601,7 +608,7 @@ export function WindowBarHost({
           styles.notice,
           {
             bottom: bottom + barHeight + spacing.m,
-            display: bar.hidden ? 'none' : 'flex',
+            display: bar.hidden === true ? 'none' : 'flex',
           },
         ]}>
         {bar.notice}
@@ -627,7 +634,7 @@ export function FloatingBar({
   edge,
   children,
 }: {
-  readonly hidden?: boolean;
+  readonly hidden?: BarHidden;
   // The leading control centers together with the field, as a filtered Inbox's does.
   readonly centered?: boolean;
   readonly leading: ReactNode;
@@ -717,7 +724,7 @@ export function FloatingBar({
       ) : null}
       <BarNotices
         bottom={noticeBottom + barHeight + spacing.m}
-        hidden={hidden}>
+        hidden={hidden === true}>
         {listNotice}
         {windowBar === undefined ? notice : null}
       </BarNotices>
