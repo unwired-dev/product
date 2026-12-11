@@ -360,6 +360,10 @@ describe('sending a Draft through the Outbox', () => {
       [first, second].find((each) => each.drafts.getOutbox().length > 0),
       'the refused device',
     );
+    // Try Again never sends what the other device may have sent.
+    await expect(loser.outbox.retry(id)).resolves.toStrictEqual({
+      refusal: 'unavailable',
+    });
     const restored = await loser.outbox.undo(id);
     expect(restored).not.toBe(id);
     expect(loser.draft(String(restored)).subject).toBe('Lunch');
@@ -928,6 +932,115 @@ describe('sending a Draft through the Outbox', () => {
     expect(plainText(textOf(sending.draft(String(restored)).body))).toBe(
       'First',
     );
+    sending.outbox.dispose();
+  });
+
+  it('sends a refused message again as a new attempt with Try Again, and deletes another with Delete', async () => {
+    expect.hasAssertions();
+    let phone: Device | undefined = undefined;
+    const { server, gmail } = sharedAccount(() => phone);
+    const sending = await sender(server, gmail, 'phone');
+    phone = sending;
+    const retriedId = await addressed(sending, 'First');
+    const deletedId = await addressed(sending, 'Second');
+    const waitingId = await addressed(sending, 'Third');
+    gmail.failSend({ status: 400, body: '{}' }, { status: 400, body: '{}' });
+    await sending.outbox.send(() => sending.draft(retriedId));
+    await sending.outbox.send(() => sending.draft(deletedId));
+    later(undoSendWindow);
+    await sending.outbox.process();
+    await sending.outbox.send(() => sending.draft(waitingId));
+    expect(sending.drafts.getOutbox()).toMatchObject([
+      { id: retriedId, state: 'failed', problem: 'refused' },
+      { id: deletedId, state: 'failed', problem: 'refused' },
+      { id: waitingId, state: 'waiting' },
+    ]);
+
+    // Neither acts on a message that has not failed.
+    await expect(sending.outbox.retry(waitingId)).resolves.toStrictEqual({
+      refusal: 'unavailable',
+    });
+    await expect(sending.outbox.discard(waitingId)).resolves.toBe(false);
+
+    // Try Again admits the message again, under its new identity, with its Undo Send Window.
+    await expect(sending.outbox.retry(retriedId)).resolves.toBeUndefined();
+    await expect(sending.outbox.discard(deletedId)).resolves.toBe(true);
+    const [waiting, retried] = sending.drafts.getOutbox();
+    expect(waiting).toMatchObject({ id: waitingId, state: 'waiting' });
+    expect(retried).toMatchObject({ state: 'waiting' });
+    expect(retried?.id).not.toBe(retriedId);
+    expect(plainText(textOf(present(retried, 'the retry').draft.body))).toBe(
+      'First',
+    );
+    expect(sending.list()).toStrictEqual([]);
+    await sending.outbox.process();
+    expect(gmail.sends).toHaveLength(0);
+
+    later(undoSendWindow);
+    await sending.outbox.process();
+    expect(gmail.sends).toHaveLength(2);
+    expect(sending.drafts.getOutbox()).toStrictEqual([]);
+    expect(sending.list()).toStrictEqual([]);
+    sending.outbox.dispose();
+  });
+
+  it('leaves a message Try Again cannot send in the Drafts with why, and an Invitation Response to its reader', async () => {
+    expect.hasAssertions();
+    let phone: Device | undefined = undefined;
+    const { server, gmail } = sharedAccount(() => phone);
+    const sending = await sender(server, gmail, 'phone');
+    phone = sending;
+    const id = await addressed(sending);
+    const draft = sending.draft(id);
+    sending.storage.addFile('file:///notes.txt', 'notes');
+    const notes = sending.drafts.prepare({
+      name: 'notes.txt',
+      type: 'text/plain',
+    });
+    await sending.drafts.update({ ...draft, attachments: [notes] }, draft);
+    await sending.drafts.importAsset(notes, {
+      kind: 'file',
+      uri: 'file:///notes.txt',
+    });
+    gmail.failSend({ status: 400, body: '{}' }, { status: 400, body: '{}' });
+    await sending.outbox.send(() => sending.draft(id));
+    const [admitted] = sending.drafts.getOutbox();
+    const { draft: sent, message } = present(admitted, 'the message');
+    await sending.outbox.respond({
+      draft: { ...sent, id: 'response', attachments: [] },
+      message,
+      invitation: {
+        uid: 'meeting',
+        sequence: 0,
+        choice: 'accepted',
+        message: 'invitation',
+      },
+    });
+    later(undoSendWindow);
+    await sending.outbox.process();
+    expect(sending.drafts.getOutbox()).toMatchObject([
+      { id, state: 'failed' },
+      { id: 'response', state: 'failed' },
+    ]);
+
+    // An Invitation Response is never a Draft: its reader responds again.
+    await expect(sending.outbox.retry('response')).resolves.toStrictEqual({
+      refusal: 'unavailable',
+    });
+    await expect(sending.outbox.discard('response')).resolves.toBe(false);
+
+    // A refused Send leaves the message in the Drafts, under its new identity, with why.
+    sending.storage.damage(notes.id);
+    const refused = await sending.outbox.retry(id);
+    expect(refused).toMatchObject({ refusal: 'assets' });
+    expect(refused?.draft).not.toBe(id);
+    expect(sending.drafts.getOutbox().map((each) => each.id)).toStrictEqual([
+      'response',
+    ]);
+    expect(sending.list().map((each) => each.id)).toStrictEqual([
+      refused?.draft,
+    ]);
+    expect(gmail.sends).toHaveLength(0);
     sending.outbox.dispose();
   });
 

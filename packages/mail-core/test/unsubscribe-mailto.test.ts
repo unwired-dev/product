@@ -364,6 +364,11 @@ describe('a mailto unsubscribe request', () => {
           },
         },
       ]);
+      // Try Again and Delete are for messages that were Drafts.
+      await expect(phone.outbox.retry(id)).resolves.toStrictEqual({
+        refusal: 'unavailable',
+      });
+      await expect(phone.outbox.discard(id)).resolves.toBe(false);
       await expect(phone.outbox.undo(id)).resolves.toBe(id);
       expect({
         outbox: phone.drafts.getOutbox(),

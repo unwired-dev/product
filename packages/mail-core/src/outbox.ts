@@ -25,7 +25,12 @@ import {
   runLogged,
 } from './diagnostics.ts';
 import { assetsOf } from './draft-model.ts';
-import { sendingStateOf, threadOf, unsendableAssets } from './drafts.ts';
+import {
+  draftOf,
+  sendingStateOf,
+  threadOf,
+  unsendableAssets,
+} from './drafts.ts';
 import { imapRoleFolder } from './imap-actions.ts';
 import {
   boundaryOf,
@@ -340,6 +345,12 @@ const step =
   (entry: OutboxEntry) =>
     entry.state === from ? next(entry) : undefined;
 
+// Whether `entry` is a failed message that was a Draft, which Try Again or Delete can act on.
+const failedDraft = (entry: OutboxEntry | undefined): entry is OutboxEntry =>
+  entry?.state === 'failed' &&
+  entry.invitation === undefined &&
+  entry.unsubscribe === undefined;
+
 // Sends Drafts admitted to the Outbox on this device, their Delivery Owner. After the Undo Send
 // Window, a message is claimed through Convex so no other Trusted Device can send the same Draft,
 // marked as handed to its provider in storage, and only then sent once, through Gmail, Microsoft
@@ -364,6 +375,7 @@ export function createOutbox({
     | 'enqueue'
     | 'deliver'
     | 'restore'
+    | 'discard'
     | 'readAsset'
     | 'subscribe'
     | 'getDeliveryCleanup'
@@ -1594,7 +1606,7 @@ export function createOutbox({
     return { kind: 'waiting', id: draft.id };
   };
 
-  return {
+  const self = {
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {
@@ -1761,6 +1773,39 @@ export function createOutbox({
       }
       return restored;
     },
+    // Try Again for the failed message `id`: returns it to the Drafts, as Edit does, and sends that
+    // Draft again as a new attempt, through Send's checks and Undo Send Window. Not for a message
+    // another device claimed first, which that device may have sent. Resolves undefined once
+    // admitted, otherwise why not, with the Draft it left when it returned there.
+    retry: async (
+      id: string,
+    ): Promise<
+      | Readonly<{ refusal: SendRefusal | 'unavailable'; draft?: string }>
+      | undefined
+    > => {
+      const entry = entryOf(id);
+      if (!failedDraft(entry) || entry.problem === 'claimed') {
+        return { refusal: 'unavailable' };
+      }
+      const draft = await self.undo(id, 'failed');
+      if (draft === false) {
+        return { refusal: 'storage' };
+      }
+      const refusal = await self.send(
+        () =>
+          draftOf(drafts.getSnapshot(), draft) ?? { ...entry.draft, id: draft },
+      );
+      return refusal === undefined ? undefined : { refusal, draft };
+    },
+    // Delete for the failed message `id`: returns it to the Drafts and deletes that Draft. Resolves
+    // whether it did; a refused deletion leaves the message in the Drafts.
+    discard: async (id: string): Promise<boolean> => {
+      if (!failedDraft(entryOf(id))) {
+        return false;
+      }
+      const draft = await self.undo(id, 'failed');
+      return draft !== false && (await drafts.discard(draft));
+    },
     // Looks for an unknown message in Gmail's Sent mailbox now, publishing 'checking' at once and
     // 'unconfirmed' when it stays unknown after a lookup, or idle when preparation deferred it.
     // Resolves true only for the request owning the saved Sent outcome, once across overlapping asks.
@@ -1823,6 +1868,7 @@ export function createOutbox({
       refusedUndos.clear();
     },
   };
+  return self;
 }
 
 export type Outbox = ReturnType<typeof createOutbox>;

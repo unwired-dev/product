@@ -287,6 +287,15 @@ it.
   deliberate choice.
 - **Edit** returns the message to the Drafts and opens it. A message whose claim
   was requested returns under a new identifier, because its old one stays claimed.
+- A failed message that was a Draft also has **Try Again** and **Delete** in
+  mail-core (`outbox.retry` and `outbox.discard`), for the Outbox reader to offer.
+  **Try Again** returns it to the Drafts, as **Edit** does, and sends it again as
+  a new attempt, through Send's checks and the Undo Send Window; the failed
+  attempt is never changed. A refused Send leaves it in the Drafts and says why.
+  **Delete** returns it to the Drafts and deletes that Draft; when storage refuses
+  the deletion it stays in the Drafts. Neither acts on a message another device
+  claimed first, which that device may have sent, on a message that has not
+  failed, or on an Invitation Response or unsubscribe request.
 - After a relaunch, only this device continues its Outbox. A message within the
   Undo Send Window keeps its deadline and Undo. A queued message resumes its claim
   or handoff from the stored state, and a claim is never assumed: one whose reply
