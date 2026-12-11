@@ -20,12 +20,13 @@ separately.
   `DURATION`. The calendar attachment stays listed
   below the body.
 - When the start names a time zone (`TZID`, or the Windows zone Exchange writes)
-  whose clock differs from this device's, **When** adds the organizer's time
+  other than this device's, **When** adds the organizer's time
   beneath it, such as _Your time (Prague). For Lena in Lisbon: 13:00–14:00._, with
   their days too when the meeting falls on other days for them. The start's zone
   stands for the organizer's, the place is the zone's city, and the name is the
   organizer's first name, or their address without one. A UTC or all-day start,
-  or a zone whose clock reads as this device's, adds no line.
+  or this device's own zone, adds no line; a zone whose clock reads the same, such
+  as Berlin on a device in Prague, still names the organizer's time.
 - The card offers **Accept**, **Maybe** and **Decline** only when the invitation
   names the opened mailbox's address as an attendee. Nothing is sent until the
   person chooses. For any other attendee list it says **You can’t respond from

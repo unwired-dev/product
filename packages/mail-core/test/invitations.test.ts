@@ -1795,7 +1795,7 @@ describe('meeting invitations', () => {
       ).toBe('Sun, Mar 21, 2027, 1:30 AM–3:30 AM');
     });
 
-    it('gives the organizer’s time beneath the device’s when their zone’s clock differs', () => {
+    it('gives the organizer’s time beneath the device’s when their zone differs', () => {
       expect.hasAssertions();
       // The card's formats on a device in Prague, in 24-hour British English.
       const device = createInvitationFormats('en-GB', 'Europe/Prague');
@@ -1819,9 +1819,14 @@ describe('meeting invitations', () => {
             ),
         );
 
-      expect(inZone('Europe/Lisbon', '130000', '140000')).toBe(
+      // A zone whose clock reads the same as the device's still names it.
+      expect([
+        inZone('Europe/Lisbon', '130000', '140000'),
+        inZone('Europe/Berlin'),
+      ]).toStrictEqual([
         'Your time (Prague). For Lena in Lisbon: 13:00–14:00.',
-      );
+        'Your time (Prague). For Lena in Berlin: 14:00–15:00.',
+      ]);
       // Exchange names the zone by its Windows ID.
       expect(inZone('GMT Standard Time', '130000', '140000')).toBe(
         'Your time (Prague). For Lena in London: 13:00–14:00.',
@@ -1846,11 +1851,9 @@ describe('meeting invitations', () => {
       ).toBe(
         'Your time (Prague). For lena@northwind.example in Tokyo: Sat, 7 Nov 2026, 7:00–8:00.',
       );
-      // The device's own zone, another zone whose clock reads the same, a UTC time and an
-      // all-day meeting add no line.
+      // The device's own zone, a UTC time and an all-day meeting add no line.
       expect([
         organizerTime((line) => line),
-        inZone('Europe/Berlin'),
         organizerTime((line) =>
           line
             .replace(
@@ -1873,7 +1876,7 @@ describe('meeting invitations', () => {
               'DTEND;VALUE=DATE:20261107',
             ),
         ),
-      ]).toStrictEqual([undefined, undefined, undefined, undefined]);
+      ]).toStrictEqual([undefined, undefined, undefined]);
     });
 
     it('blocks only a response that could be sent while offline or signed out', () => {

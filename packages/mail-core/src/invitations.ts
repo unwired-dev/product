@@ -1774,7 +1774,7 @@ const placeOf = (zone: string) =>
 
 // The meeting's time for the organizer, beneath the device's: "Your time (Prague). For Lena in
 // Lisbon: 13:00–14:00.", with the day too when theirs differs. Undefined for an all-day or UTC
-// start, or when the organizer's clock reads the same as the device's.
+// start, or when the organizer's zone is the device's.
 export function invitationOrganizerTime(
   t: Translate,
   formats: InvitationFormats,
@@ -1797,12 +1797,11 @@ export function invitationOrganizerTime(
       timeZone: zone,
     }),
   };
-  const times = end === undefined ? [start.at] : [start.at, end.at];
-  const read = ({ day: date, time }: InvitationFormats) =>
-    times.map((at) => `${date.format(at)} ${time.format(at)}`).join(',');
-  if (read(theirs) === read(formats)) {
+  // The same zone by any of its names, as this runtime resolves them, adds no line.
+  if (theirs.time.resolvedOptions().timeZone === yours) {
     return undefined;
   }
+  const times = end === undefined ? [start.at] : [start.at, end.at];
   // On the device's one day, only the organizer's times; otherwise their days as well.
   const oneDay =
     new Set(
