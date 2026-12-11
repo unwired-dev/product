@@ -273,6 +273,7 @@ function usePageIndentMenu(
 const offered = (available: boolean, run: () => void) =>
   available ? run : undefined;
 
+// fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this card.
 // Whether a text tool has text in the body at the selection the page reports, outside a table.
 const rewritableIn = (body: Draft['body'], page: PageState | undefined) =>
   page !== undefined && page.table !== true && canRewrite(body, page.selection);
@@ -308,6 +309,7 @@ function PageDroppedAssistance({
     </View>
   );
 }
+// fallow-ignore-end code-duplication
 
 // The Tiptap evaluation editor for one Draft, in the current composer's layout: the packaged page
 // edits the body, and native controls format it, add files and offer writing tools. Nothing is
@@ -453,6 +455,7 @@ function EvaluationEditor({
   const pendingNow = useRef<number>(undefined);
   // The text tool whose result an edit in the page dropped, until Rewrite Again or Close.
   const [dropped, setDropped] = useState<TextTool>();
+  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this retire.
   const forget = useCallback(() => {
     captureNow.current = undefined;
     setCaptured(undefined);
@@ -475,6 +478,7 @@ function EvaluationEditor({
       setDropped(dropping.purpose);
     }
   };
+  // fallow-ignore-end code-duplication
   const assistance = use(AssistanceContext);
   const translation = use(TranslationContext);
   if (
