@@ -884,6 +884,7 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
 
 - (void)detach
 {
+  self.keyboardDown = NO;
   if (self.screen.navigationItem.searchController == self.search) {
     self.screen.navigationItem.searchController = nil;
   }
@@ -952,6 +953,7 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
     // Closing search empties the field, as Close does in the Inbox's own bar.
     self.text = @"";
     self.search.searchBar.text = @"";
+    self.keyboardDown = NO;
     self.search.active = NO;
   }
 }
@@ -1143,6 +1145,8 @@ RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
 
 - (void)didDismissSearchController:(UISearchController *)searchController
 {
+  // A presentation that ends before it completes keeps no lowered keyboard for the next search.
+  self.keyboardDown = NO;
   if (self.searching && self.onSearchClose) self.onSearchClose(@{});
 }
 
