@@ -128,7 +128,12 @@ transport and known native exit gaps.
   or another editor adding content keeps it available.
 - **Drafts** are listed in the Inbox column apart from received mail, newest edit
   first. Each row is labelled `DRAFT` and names its subject, recipients and sending
-  mailbox. A **From** line always shows the sending address, followed by a
+  mailbox. On iPhone the Inbox lists no Drafts: **Drafts**, the last row of
+  Mailboxes with the number of the Mail Profile's Drafts, opens the Drafts screen,
+  which lists them alone under the list's date headings, each drawn as a message
+  row with its recipients, time, subject, excerpt and **From** line, and restores
+  on relaunch like any other view
+  ([#3957](https://github.com/unwired-dev/product/issues/3957)). A **From** line always shows the sending address, followed by a
   one-line excerpt from the start of the body when its plain-text form is nonempty.
   Block breaks become spaces, including empty blocks; whitespace is preserved.
   The subject, recipient summary, From address and body excerpt show bounded

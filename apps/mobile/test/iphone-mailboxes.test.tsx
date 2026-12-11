@@ -1,5 +1,6 @@
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 
+import { createDrafts } from '@private-email/mail-core/drafts';
 import { createInboxPreferences } from '@private-email/mail-core/inbox-preferences';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import {
@@ -12,6 +13,7 @@ import {
   defaultProfile,
   mailboxesOf,
 } from '@private-email/mail-core/registration';
+import { createSyntheticDrafts } from '@private-email/mail-core/testing/drafts';
 import {
   createSyntheticGmail,
   syntheticConnections,
@@ -116,6 +118,93 @@ const names = new Set([
 ]);
 
 describe('iPhone Mailboxes', () => {
+  /* oxlint-disable vitest/max-expects -- One journey follows Drafts from the row and its count to the Drafts screen and back to Edit. */
+  it('ends with Drafts and their count, which lists the Drafts the Inbox no longer shows', async () => {
+    expect.hasAssertions();
+    const address = 'alex@example.invalid';
+    const id = syntheticMailboxes[address];
+    const registration = {
+      getSnapshot: () => ({
+        snapshot: {
+          kind: 'connected',
+          productAccountId: 'synthetic-product-account',
+          signInProvider: 'google',
+          mailboxes: JSON.stringify([{ id, address, state: 'connected' }]),
+        } satisfies RegistrationSnapshot,
+        busy: false,
+        failed: false,
+      }),
+      subscribe: () => ignore,
+    };
+    const drafts = createDrafts(
+      createSyntheticDrafts(() => 'synthetic-product-account').native,
+      registration,
+    );
+    await drafts.load();
+    const first = await drafts.create({ id, address });
+    const inbox = createInboxStore(createSyntheticGmail({ address }).native);
+    await inbox.load();
+    const onCompose = jest.fn();
+    function Window() {
+      const [view, setView] = useState<MailboxView>({});
+      return (
+        <>
+          <Mailboxes
+            view={view}
+            onView={setView}
+            onDrafts={() => {
+              setView({ drafts: true });
+            }}
+            onProfile={ignore}
+          />
+          <Inbox
+            view={view}
+            onView={setView}
+            onCompose={onCompose}
+            onSelect={ignore}
+            selected={undefined}
+          />
+        </>
+      );
+    }
+    await render(
+      <AccountContext value={account}>
+        <InboxProvider
+          drafts={drafts}
+          mailboxes={singleMailbox(inbox, address)}>
+          <CommandPaletteProvider>
+            <Window />
+          </CommandPaletteProvider>
+        </InboxProvider>
+      </AccountContext>,
+    );
+    const row = 'Draft. No subject. No recipients. From alex@example.invalid';
+    const draftsRow = await screen.findByRole('button', { name: 'Drafts' });
+    expect(draftsRow).toHaveAccessibilityValue({ text: '1 Draft' });
+    expect(screen.queryByRole('button', { name: row })).toBeNull();
+    await act(async () => {
+      await fireEvent.press(draftsRow);
+    });
+    expect(screen.getByRole('header', { name: /^Drafts/u })).toBeVisible();
+    await act(async () => {
+      await fireEvent.press(screen.getByRole('button', { name: row }));
+    });
+    expect(onCompose).toHaveBeenCalledWith(first);
+    // A new Draft is listed, and counted, at once.
+    await act(async () => {
+      await drafts.create({ id, address });
+    });
+    expect(screen.getAllByRole('button', { name: row })).toHaveLength(2);
+    expect(
+      screen.getByRole('button', { name: 'Drafts' }),
+    ).toHaveAccessibilityValue({ text: '2 Drafts' });
+    // Edit Favorites leaves Drafts out.
+    await act(async () => {
+      await fireEvent.press(screen.getByRole('button', { name: 'Edit' }));
+    });
+    expect(screen.queryByRole('button', { name: 'Drafts' })).toBeNull();
+  });
+
   it('shows a connection that needs sign-in beside its header and in a banner above its folders', async () => {
     expect.hasAssertions();
     const address = 'alex@example.invalid';

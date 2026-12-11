@@ -38,6 +38,8 @@ export const registration = {
   subscribe: () => () => undefined,
 };
 
+const draftsView = { drafts: true };
+
 function NavigationProbe({
   onNavigation,
 }: {
@@ -110,11 +112,13 @@ export function App({
         sendReminders={sendReminders}
         {...(outbox === undefined ? {} : { outbox })}>
         <NavigationProbe onNavigation={onNavigation} />
+        {/* iPhone lists Drafts on the Drafts screen. */}
         <Inbox
           composing={composing}
           onCompose={setComposing}
           onSelect={() => undefined}
           selected={undefined}
+          view={draftsView}
         />
         {composing === undefined ? null : (
           <DraftComposer

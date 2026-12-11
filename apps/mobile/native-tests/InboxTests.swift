@@ -1194,6 +1194,7 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(save.waitForExistence(timeout: 10))
     save.tap()
     waitUntil { !app.otherElements["composer-overlay"].exists }
+    showDrafts(app)
     let draft = app.buttons.matching(
       NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Draft.", "Work agenda")
     ).firstMatch
@@ -1839,6 +1840,33 @@ final class InboxTests: XCTestCase {
     waitUntil(offered, timeout: 10)
     row.tap()
     XCTAssertTrue(app.staticTexts["Outbox"].firstMatch.waitForExistence(timeout: 10))
+  }
+
+  // #3957: iPhone lists Drafts on the Drafts screen, which the last row of Mailboxes opens, and no
+  // longer in the Inbox; iPad lists them in the Inbox. On iPhone this shows the Drafts screen from
+  // Mailboxes, the Inbox or a reader over it.
+  private func showDrafts(_ app: XCUIApplication) {
+    guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+    // A connection's own Drafts folder has no Draft count.
+    let row = app.buttons.matching(
+      NSPredicate(format: "label == %@ AND value MATCHES %@", "Drafts", "[0-9]+ Drafts?")
+    ).firstMatch
+    let mailboxes = app.buttons["Back to Mailboxes"]
+    let reader = app.navigationBars.buttons.matching(
+      NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Back", "Back,")
+    ).firstMatch
+    let hittable = { (element: XCUIElement) in element.exists && element.isHittable }
+    waitUntil({ hittable(row) || hittable(mailboxes) || hittable(reader) }, timeout: 30)
+    if !hittable(row) && !hittable(mailboxes) && hittable(reader) {
+      reader.tap()
+      waitUntil { hittable(mailboxes) }
+    }
+    if hittable(mailboxes) { mailboxes.tap() }
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    // Drafts ends Mailboxes, below the first screen with many rows.
+    for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+    row.tap()
+    XCTAssertTrue(app.navigationBars.staticTexts["Drafts"].firstMatch.waitForExistence(timeout: 10))
   }
 
   // #2144: a long press on Send opens its menu, and Remind Me to Send… sets the Draft's Send
@@ -3184,6 +3212,7 @@ final class InboxTests: XCTestCase {
     XCTAssertFalse(app.buttons["Save Draft"].exists)
     app.terminate()
     app.launch()
+    showDrafts(app)
     let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft.")).firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 20))
     draft.tap()
@@ -3541,6 +3570,7 @@ final class InboxTests: XCTestCase {
     saveOnClose(app)
     app.terminate()
     app.launch()
+    showDrafts(app)
     // A Draft row names its subject; without a title, the only Draft so far.
     // CONTAINS never matches an empty string, so an untitled reopen matches the prefix alone.
     let draft = app.buttons.matching(
@@ -4351,6 +4381,7 @@ final class InboxTests: XCTestCase {
     app.launch()
     let draft = row("Draft. Re: Outlook update 003 by keyboard")
     leaveRestoredReader(text("Outlook update 003 body.", in: app), in: app)
+    showDrafts(app)
     XCTAssertTrue(draft.waitForExistence(timeout: 30))
     draft.tap()
     XCTAssertTrue(subject.waitForExistence(timeout: 15))
@@ -6863,6 +6894,64 @@ final class InboxTests: XCTestCase {
     }
   }
 
+  // #3957: iPhone's Inbox lists no Drafts; Drafts, the last row of Mailboxes with their count,
+  // opens the Drafts screen, which lists them and opens one in the composer sheet. A relaunch keeps
+  // the Drafts screen. Captures Mailboxes and the Drafts screen for the design judge.
+  func testDraftsScreen() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-declined")
+    XCTAssertEqual(UIDevice.current.userInterfaceIdiom, .phone)
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    connectGmail(app)
+    XCTAssertTrue(
+      app.buttons["Unread. Rowan Hale. Garden plans for spring"].waitForExistence(timeout: 30))
+    let subject = app.textFields["Subject"]
+    for (recipient, title) in [
+      ("ana@example.invalid", "Lisbon weekend final plan"),
+      ("tomas@example.invalid", "Signing the lease on Thursday"),
+    ] {
+      app.buttons["New Message"].tap()
+      let to = app.textFields["To"]
+      XCTAssertTrue(to.waitForExistence(timeout: 15))
+      to.tap()
+      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+      type(recipient, into: to)
+      subject.tap()
+      type(title, into: subject)
+      app.buttons["Close"].tap()
+      let save = app.buttons["Save Draft"]
+      XCTAssertTrue(save.waitForExistence(timeout: 10))
+      save.tap()
+      XCTAssertTrue(subject.waitForNonExistence(timeout: 15))
+    }
+    let rows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft."))
+    XCTAssertEqual(rows.count, 0, "The Inbox listed a Draft")
+    app.buttons["Back to Mailboxes"].tap()
+    let row = app.buttons.matching(
+      NSPredicate(format: "label == %@ AND value == %@", "Drafts", "2 Drafts")
+    ).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+    attachScreen("Drafts in Mailboxes", of: app, to: self)
+    row.tap()
+    XCTAssertTrue(app.navigationBars.staticTexts["Drafts"].firstMatch.waitForExistence(timeout: 10))
+    waitUntil { rows.count == 2 }
+    attachScreen("Drafts screen", of: app, to: self)
+    rows.matching(NSPredicate(format: "label CONTAINS %@", "Signing the lease")).firstMatch.tap()
+    XCTAssertTrue(subject.waitForExistence(timeout: 15))
+    XCTAssertEqual(subject.value as? String, "Signing the lease on Thursday")
+    app.buttons["Close"].tap()
+    XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(app.navigationBars.staticTexts["Drafts"].firstMatch.waitForExistence(timeout: 45))
+    waitUntil { rows.count == 2 }
+  }
+
   // #3907: Mailboxes lists the synthetic Profile's Saved Searches after the Mailbox Connections.
   // Choosing Contracts 2026 searches its view, headed with its name and result count, and shows its
   // row selected on iPad. Its context menu offers Rename… and Delete Search, which rename it, the
@@ -7255,6 +7344,7 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(question.waitForExistence(timeout: 10))
     question.buttons["Save Draft"].tap()
     XCTAssertTrue(composer.waitForNonExistence(timeout: 15))
+    showDrafts(app)
     let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft.")).firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 20))
     draft.tap()
@@ -7447,12 +7537,9 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(save.waitForExistence(timeout: 10))
     save.tap()
     XCTAssertTrue(composer.waitForNonExistence(timeout: 15))
-    // On iPhone the closed reply leaves the reader; the saved Draft is listed in the Inbox.
-    let back = app.buttons.matching(
-      NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Back", "Back,")
-    ).firstMatch
+    // The saved Draft is listed in the Inbox on iPad and on the Drafts screen on iPhone.
+    showDrafts(app)
     let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft.")).firstMatch
-    if phone, !draft.waitForExistence(timeout: 5), back.exists { back.tap() }
     XCTAssertTrue(draft.waitForExistence(timeout: 20))
     draft.tap()
     XCTAssertTrue(body.waitForExistence(timeout: 15))
@@ -8038,6 +8125,7 @@ final class InboxTests: XCTestCase {
     opensFocused("Draft editor page New Message with its body focused")
     types("71")
     saveOnClose(app)
+    showDrafts(app)
     let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft.")).firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 20))
     draft.tap()
@@ -8046,6 +8134,10 @@ final class InboxTests: XCTestCase {
     // The unchanged Draft closes without asking.
     app.buttons["Close"].tap()
     waitUntil { app.webViews.count == 0 }
+    if phone {
+      app.buttons["Back to Mailboxes"].tap()
+      app.buttons["All Inboxes"].tap()
+    }
     let row = app.buttons["Unread. Rowan Hale. Garden plans for spring"]
     XCTAssertTrue(row.waitForExistence(timeout: 20))
     row.tap()
@@ -8135,6 +8227,7 @@ final class InboxTests: XCTestCase {
     _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: listPlaced, object: nil)], timeout: 15)
     XCTAssertEqual(listGap(), phone ? 12 : 16, accuracy: 3)
     saveOnClose(app)
+    showDrafts(app)
     let draft = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft.")).firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 20))
     draft.tap()
