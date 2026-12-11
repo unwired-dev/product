@@ -1034,6 +1034,13 @@ describe('gmail history backfill', () => {
       },
       { interval: 1 },
     );
+
+    const end = relaunched.searchHistory('INBOX');
+    await relaunched.showOlder('INBOX', Infinity);
+    const searched = ids(shown(relaunched, 'INBOX'));
+    end();
+
+    expect(searched).toStrictEqual(expect.arrayContaining(restored));
   });
 
   it('searches the segments a pass after an expired history ID saved before it completes', async () => {
