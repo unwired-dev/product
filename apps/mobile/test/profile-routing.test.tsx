@@ -1525,6 +1525,34 @@ describe('the mobile Profile Switcher', () => {
         return Promise.resolve({});
       });
   };
+
+  it('ends a search when iPad Mailboxes shows Drafts (#3975)', async () => {
+    expect.hasAssertions();
+    const platform = jest.replaceProperty(
+      jest.requireActual<{ ipad: boolean }>('../src/inbox-styles.ts'),
+      'ipad',
+      true,
+    );
+    try {
+      savedPreferences(new Map());
+      showMail(defaultProfile);
+      route.setParams({});
+      await render(<RootLayout />);
+      await expect(
+        screen.findByRole('button', { name: /Garden plan/u }),
+      ).resolves.toBeVisible();
+      await fireEvent.changeText(
+        screen.getByLabelText('Search senders and subjects'),
+        'garden',
+      );
+      await fireEvent.press(screen.getByRole('button', { name: 'Drafts' }));
+      await expect(
+        screen.findByRole('header', { name: /^Drafts/u }),
+      ).resolves.toBeVisible();
+    } finally {
+      platform.restore();
+    }
+  });
   const view = (
     createProfile: (
       name: string,

@@ -1853,13 +1853,19 @@ final class InboxTests: XCTestCase {
     all.tap()
   }
 
-  // iPad Portrait hides the sidebar until Show Sidebar brings it back; the row then selects its
-  // view.
+  // iPad Portrait hides the sidebar until Show Sidebar brings it back, and a compact window
+  // collapses it behind the list's Back. The row then selects its view, which a compact window
+  // shows in place of the sidebar.
   private func chooseInSidebar(_ row: XCUIElement, _ app: XCUIApplication) {
-    if !row.waitForExistence(timeout: 5) || !row.isHittable { showSidebar(app) }
+    if !row.waitForExistence(timeout: 5) || !row.isHittable {
+      let back = app.navigationBars.buttons.matching(
+        NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Back", "Back,")
+      ).firstMatch
+      if back.exists && back.isHittable { back.tap() } else { showSidebar(app) }
+    }
     XCTAssertTrue(row.waitForExistence(timeout: 10))
     row.tap()
-    waitUntil { row.isSelected }
+    waitUntil { row.isSelected || !row.isHittable }
   }
 
   // #3957, #3975: Drafts are listed on the Drafts screen alone, which the last row of iPhone's

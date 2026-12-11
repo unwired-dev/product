@@ -189,7 +189,7 @@ interface InboxProps {
   readonly view?: MailboxView;
   readonly onView?: (view: MailboxView) => void;
   // Each new value ends a search and scrolls to the top of the Outbox, as when View in Outbox shows
-  // it.
+  // it, or of the Drafts.
   readonly outboxShown?: object | undefined;
   // Each new value searches the list for a Saved Search's query, as choosing it in Mailboxes does;
   // `savedSearch` is that Saved Search as it is now, which heads its results. Changing or ending
