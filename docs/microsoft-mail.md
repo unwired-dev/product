@@ -240,9 +240,10 @@ all of it, so [saved search](gmail-inbox.md#searching-saved-mail) covers every
 message of the folder this device holds, offline too, without asking Microsoft
 ([#3949](https://github.com/unwired-dev/product/issues/3949)). Each message the folder's
 own round reads is recorded in its history, so search shows the folder as that round found
-it while the history has yet to read the change, and a listing after an expired link records
-what it found returned or gone. Search shows a folder's saved messages as its list does, so a
-saved message the history saw leave first stays in both until the folder's own round drops it.
+it while the history has yet to read the change. A listing of the folder records the messages
+it found that the history last saw leave, and those below the newest it saves, which only the
+history can show. A saved message the history saw leave first is left out of search until the
+folder's own round drops it from the list, which shows it until then.
 A folder never opened on this device shows none of its history until it is listed. A folder says
 that older mail stays in Microsoft until its download is complete and revealed.
 Junk Email and Deleted Items show only their newest 200.
