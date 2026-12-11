@@ -479,7 +479,7 @@ completes without listing it
 the folder whose history revealed it
 ([#3961](https://github.com/unwired-dev/product/issues/3961)); the mailbox document
 names those bodies, so pruning keeps them and they reopen offline. Bodies are bound to
-their Google account, mailbox and message, so a saved body moved to another
+their mail account, mailbox and message, so a saved body moved to another
 message or mailbox fails to open. A damaged or mismatched body reads as absent and is removed only when writes
 are authorized. Cache-only reads preserve files and access times. Opening is
 permitted in the cache-only offline mode; saving

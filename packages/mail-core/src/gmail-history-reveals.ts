@@ -404,6 +404,9 @@ export function createHistoryReveals<E>({
       unpublished.clear();
     },
     withRevealed,
+    // Whether a view's last render showed the message from its downloaded history.
+    revealed: (label: string, id: string) =>
+      reveals.get(label)?.shown.some((message) => message.id === id) === true,
     // The rows a view's last render showed only for search.
     searchOnly: (label: string) =>
       searches.has(label) ? (reveals.get(label)?.searched ?? []) : [],

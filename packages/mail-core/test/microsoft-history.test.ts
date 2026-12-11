@@ -1997,6 +1997,38 @@ describe('microsoft downloaded history in lists and search', () => {
     expect(stored).toStrictEqual([oldest]);
   });
 
+  it('keeps a body opened from a folder history while another folder caches a stale copy', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const projects = graph.createFolder('Projects');
+    const moved = defined(delivered(graph, 1, 'inbox').at(0));
+    delivered(graph, 260, projects);
+    const reads = deltaReads(graph, projects, () => {
+      graph.move(moved, projects);
+    });
+    const inbox = createInbox(reads.native);
+    await inbox.load();
+    await inbox.openView(projects);
+    await backfilled(inbox);
+    // Moved in Outlook once the Inbox's round ended, so its cache keeps a stale copy.
+    reads.arm();
+    await inbox.load();
+    await vi.waitFor(async () => {
+      const folders = await downloaded(graph);
+      expect(folders.get(projects)).toContain(moved);
+    });
+    await inbox.showOlder(projects, Infinity);
+    await inbox.readMessage(moved);
+
+    // The Inbox's next round drops its stale copy; Projects' history keeps the body.
+    graph.deliver({ subject: 'Next Inbox round', folder: 'inbox' });
+    await inbox.load();
+    expect(shown(inbox, 'INBOX')).not.toContain(moved);
+    const scope = await graph.native.openMailbox();
+    const { stored } = await graph.native.listMessageBodies(scope, [moved]);
+    expect(stored).toStrictEqual([moved]);
+  });
+
   it('marks read and archives revealed mail, which stays settled after a reload', async () => {
     expect.hasAssertions();
     const graph = createGraph();

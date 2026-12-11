@@ -2722,20 +2722,23 @@ export function createInboxStore(
     shown?.document !== undefined &&
     (cachedMessages(shown.document).some((message) => message.id === id) ||
       historyBodies(shown.document).includes(id));
-  // The list whose downloaded history scrolling revealed older mail from; the history keeps its
-  // body once stored. Junk Email and Deleted Items have no history, as Spam and Trash reveal none.
+  // The list whose downloaded history showed this message, before requested changes moved it; the
+  // history keeps its body once stored, even while another folder caches a stale copy. Junk Email
+  // and Deleted Items have no history, as Spam and Trash reveal none.
   const revealedIn = (id: string) => {
     const document = shown?.document;
-    return state.kind === 'ready' && document !== undefined && !keepsBody(id)
-      ? [
-          { label: 'INBOX', messages: state.messages },
-          ...(state.views ?? []),
-        ].find(
-          ({ label, messages }) =>
-            historyOf(document, label) !== undefined &&
-            messages.some((message) => message.id === id),
-        )?.label
-      : undefined;
+    return document === undefined
+      ? undefined
+      : ['INBOX', ...(document.views ?? []).map(({ label }) => label)].find(
+          (label) => {
+            const history = historyOf(document, label);
+            return (
+              history !== undefined &&
+              !keptBodies(history).includes(id) &&
+              reveals.revealed(label, id)
+            );
+          },
+        );
   };
 
   // Records a stored history body in the saved document, so retention keeps it until its message
