@@ -90,10 +90,7 @@ import {
   resultView,
   undoOf,
 } from './gmail-actions.ts';
-import {
-  createHistoryReveals,
-  historyOf,
-} from './gmail-history-reveals.ts';
+import { createHistoryReveals, historyOf } from './gmail-history-reveals.ts';
 import {
   keepingBodies,
   keptBodies,

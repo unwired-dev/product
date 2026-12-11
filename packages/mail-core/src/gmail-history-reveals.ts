@@ -64,13 +64,18 @@ export const historyOf = (
     : document.graphHistory.folders.find(({ folder }) => folder === label)
         ?.history;
 
-// Whether a listing is refilling a cache: Gmail's, or a Microsoft folder's until its delta round is
-// current and while it awaits the refill of a cache a settlement shortened.
-const refilling = (
-  checkpoint:
+// Whether a listing is refilling the Inbox's or a view's cache: Gmail's, or a Microsoft folder's
+// until its delta round is current and while it awaits the refill of a cache a settlement shortened.
+const refilling = ({
+  listing,
+  checkpoint,
+}: Readonly<{
+  listing?: unknown;
+  checkpoint?:
     | MailboxDocument['checkpoint']
-    | NonNullable<MailboxDocument['views']>[number]['checkpoint'],
-) =>
+    | NonNullable<MailboxDocument['views']>[number]['checkpoint'];
+}>) =>
+  listing !== undefined ||
   checkpoint?.kind === 'backfill' ||
   checkpoint?.kind === 'graph-listing' ||
   (checkpoint?.kind === 'graph-current' &&
@@ -90,16 +95,13 @@ const evicted = (document: MailboxDocument | undefined, label: string) =>
 // refilling it.
 // Undefined for a view the document does not keep.
 const covered = (document: MailboxDocument | undefined, label: string) => {
-  const view = document?.views?.find((entry) => entry.label === label);
-  const cached = label === 'INBOX' ? document?.messages : view?.messages;
-  if (document === undefined || cached === undefined) {
-    return undefined;
-  }
-  const listing =
+  const cached =
     label === 'INBOX'
-      ? refilling(document.checkpoint)
-      : view?.listing !== undefined || refilling(view?.checkpoint);
-  return cached.length < cacheLimit && !listing;
+      ? document
+      : document?.views?.find((entry) => entry.label === label);
+  return cached === undefined
+    ? undefined
+    : cached.messages.length < cacheLimit && !refilling(cached);
 };
 
 // A read segment's messages the view can show, or that a later change may admit to it.
@@ -260,22 +262,16 @@ export function createHistoryReveals<E>({
   // A short cache is complete only after its listing finishes; a removal can leave a refill
   // interrupted. Otherwise every segment must be revealed. Spam and Trash stay outside history.
   const revealedAll = (
-    {
-      label,
-      messages,
-      listing,
-      checkpoint,
-    }: NonNullable<MailboxDocument['views']>[number],
+    entry: NonNullable<MailboxDocument['views']>[number],
     history: MailboxHistory | undefined,
   ) => {
+    const { label, messages } = entry;
     const pass = history === undefined ? undefined : shownPass(history);
     if (label === 'SPAM' || label === 'TRASH' || pass?.complete !== true) {
       return false;
     }
     return (
-      (messages.length < cacheLimit &&
-        listing === undefined &&
-        !refilling(checkpoint)) ||
+      (messages.length < cacheLimit && !refilling(entry)) ||
       reveals.get(label)?.names.length === pass.segments.length
     );
   };

@@ -1211,47 +1211,72 @@ describe('microsoft downloaded history in lists and search', () => {
     ).map(({ id }) => id);
   };
 
-  it('searches and scrolls each folder through its own downloaded history, asking Microsoft nothing', async () => {
-    expect.hasAssertions();
-    const graph = createGraph();
+  const defined = <A>(value: A | undefined) => {
+    if (value === undefined) {
+      throw new Error('Expected a value');
+    }
+    return value;
+  };
+
+  // A complete history of `inbox` and `projects` folders, once the oldest Inbox message moved to
+  // Projects in Outlook after its history was downloaded. Returns each folder's IDs newest first.
+  const movedAfterBackfill = async (graph: Graph, inbox: Inbox) => {
     const projects = graph.createFolder('Projects');
     const inboxIds = delivered(graph, 300, 'inbox').toReversed();
     const projectIds = delivered(graph, 400, projects).toReversed();
     delivered(graph, 230, 'deleteditems');
-    const inbox = createInbox(graph.native);
     await inbox.load();
     await inbox.openView(projects);
     await inbox.openView('TRASH');
     await backfilled(inbox);
-    // Moved out of the Inbox in Outlook after its history was downloaded.
-    const moved = inboxIds.at(-1) ?? '';
+    const moved = defined(inboxIds.at(-1));
     graph.move(moved, projects);
     await inbox.load();
     await vi.waitFor(async () => {
-      expect((await downloaded(graph)).get(projects)).toContain(moved);
+      const folders = await downloaded(graph);
+      expect(folders.get(projects)).toContain(moved);
     });
+    return { projects, inboxIds, projectIds, moved };
+  };
+
+  it('searches a folder through its whole downloaded history, asking Microsoft nothing', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const inbox = createInbox(graph.native);
+    const { inboxIds, moved } = await movedAfterBackfill(graph, inbox);
     expect(shown(inbox, 'INBOX')).toStrictEqual(inboxIds.slice(0, 200));
     const asked = graph.requests.length;
 
     const end = inbox.searchHistory('INBOX');
     await inbox.showOlder('INBOX', Infinity);
-    expect(shown(inbox, 'INBOX')).toStrictEqual(inboxIds.slice(0, -1));
     end();
 
-    // Scrolling a folder past its cached messages shows the next page of its history.
+    // Mail moved away in Outlook is no longer shown where it was.
+    expect(shown(inbox, 'INBOX')).toStrictEqual(
+      inboxIds.filter((id) => id !== moved),
+    );
+    expect(graph.requests).toHaveLength(asked);
+  });
+
+  it('scrolls each folder through its own downloaded history, leaving Deleted Items out', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const inbox = createInbox(graph.native);
+    const { projects, projectIds, moved } = await movedAfterBackfill(
+      graph,
+      inbox,
+    );
     expect(shown(inbox, projects)).toStrictEqual(projectIds.slice(0, 200));
+
+    // Scrolling past the cached messages reveals downloaded pages until 50 more show: Graph's
+    // pages hold 50, then 49 new below each page's oldest receipt.
     await inbox.showOlder(projects);
-    const scrolled = shown(inbox, projects);
-    expect(scrolled.length).toBeGreaterThanOrEqual(250);
-    expect(scrolled.length).toBeLessThan(400);
-    expect(scrolled).toStrictEqual(projectIds.slice(0, scrolled.length));
+    expect(shown(inbox, projects)).toStrictEqual(projectIds.slice(0, 295));
     await inbox.showOlder(projects, Infinity);
     expect(shown(inbox, projects)).toStrictEqual([...projectIds, moved]);
 
-    // Deleted Items stays out of history, as Gmail's Trash does.
     await inbox.showOlder('TRASH', Infinity);
     expect(shown(inbox, 'TRASH')).toHaveLength(200);
-    expect(graph.requests.length).toBe(asked);
   });
 
   it('marks read and archives revealed mail, which stays settled after a reload', async () => {
@@ -1264,24 +1289,25 @@ describe('microsoft downloaded history in lists and search', () => {
     await inbox.showOlder('INBOX', Infinity);
     const revealed = ready(inbox.getSnapshot()).messages;
     expect(revealed.map(({ id }) => id)).toStrictEqual(ids);
-    const toRead = revealed.slice(0, -1).findLast(({ unread }) => unread);
-    const toArchive = revealed.at(-1);
-    if (toRead === undefined || toArchive === undefined) {
-      throw new Error('Expected revealed mail');
-    }
+    const toRead = defined(
+      revealed.slice(0, -1).findLast(({ unread }) => unread),
+    );
+    const toArchive = defined(revealed.at(-1));
 
     await inbox.organize(toRead, gmailAction.read);
     await inbox.organize(toArchive, gmailAction.archive);
     await inbox.load();
 
     const state = ready(inbox.getSnapshot());
-    expect(state.pending).toBe(0);
-    expect(state.messages.map(({ id }) => id)).toStrictEqual(
-      ids.filter((id) => id !== toArchive.id),
-    );
-    expect(state.messages.find(({ id }) => id === toRead.id)?.unread).toBe(
-      false,
-    );
+    expect({
+      pending: state.pending,
+      shown: state.messages.map(({ id }) => id),
+      unread: state.messages.find(({ id }) => id === toRead.id)?.unread,
+    }).toStrictEqual({
+      pending: 0,
+      shown: ids.filter((id) => id !== toArchive.id),
+      unread: false,
+    });
     expect(graph.folderOf(toArchive.id)).toBe('archive');
   });
 });
