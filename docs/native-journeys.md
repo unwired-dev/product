@@ -1595,8 +1595,8 @@ selected again, both pinned, the pane offers **Unpin**, which unpins them. Selec
 with one row tapped, a hardware keyboard's Command-A selects every message (**Deselect All**) and
 Command-period, which the Simulator delivers as Escape, ends selecting
 ([#3861](https://github.com/unwired-dev/product/issues/3861)). Selecting again with one row
-tapped, Shift-Down selects the row below it ("2 Messages Selected") and Shift-Up passes back to the
-tapped row, which stays selected
+tapped, Shift-Down selects the row below it ("2 Messages Selected"); selecting once more with none
+tapped, Shift-Up selects the last row and then the row above it
 ([#3877](https://github.com/unwired-dev/product/issues/3877)). The captures "iPad Inbox
 with Select", "iPad Bulk Selection", "iPad Bulk Undo", "iPad Bulk Selection Unpin", "iPad
 Command-A Select All" and "iPad Shift-Down Extend Selection" are named with the appearance.

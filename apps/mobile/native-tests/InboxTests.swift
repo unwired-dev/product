@@ -6101,17 +6101,23 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 10))
     XCTAssertTrue(select.waitForExistence(timeout: 10))
     XCTAssertFalse(rowan.isSelected)
-    // #3877: while selecting, Shift-Down selects the row below the one last tapped, and Shift-Up
-    // passes back to the tapped row, which stays selected.
+    // #3877: while selecting, Shift-Down selects the row below the one last tapped. With none
+    // tapped, Shift-Up selects the last row, and again the row above it.
     select.tap()
     rowan.tap()
     XCTAssertTrue(text("1 Message Selected", in: app).waitForExistence(timeout: 10))
     app.typeKey(.downArrow, modifierFlags: .shift)
     XCTAssertTrue(text("2 Messages Selected", in: app).waitForExistence(timeout: 10))
-    app.typeKey(.upArrow, modifierFlags: .shift)
     XCTAssertTrue(rowan.isSelected)
-    XCTAssertTrue(text("2 Messages Selected", in: app).exists)
     attachScreen("iPad Shift-Down Extend Selection", of: screen, to: self)
+    app.typeKey(".", modifierFlags: .command)
+    XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 10))
+    select.tap()
+    XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 10))
+    app.typeKey(.upArrow, modifierFlags: .shift)
+    XCTAssertTrue(text("1 Message Selected", in: app).waitForExistence(timeout: 10))
+    app.typeKey(.upArrow, modifierFlags: .shift)
+    XCTAssertTrue(text("2 Messages Selected", in: app).waitForExistence(timeout: 10))
     app.typeKey(".", modifierFlags: .command)
     XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 10))
   }
