@@ -144,6 +144,14 @@ their controls stop accepting input and leave VoiceOver immediately.
   **Send without N attachments?** in the current composer's alert. **Send Without Them**
   removes each in the page, as one edit per file, then sends
   ([#3849](https://github.com/unwired-dev/product/issues/3849)).
+  As in the current composer, **Send**, **Send Now** and Command-Return are
+  unavailable while the Outbox would refuse the Draft before Send, and VoiceOver
+  reads why with **Send**. To says **Add a recipient to send.** while the Draft
+  has no recipient. The page keeps **Send** in its header, so a docked iPad reply
+  says it under To too. The other reasons, and a file still being added, show
+  among the notices above the body before **Send** is pressed. Too large, changed
+  elsewhere and storage refusals still appear only after **Send**
+  ([#3911](https://github.com/unwired-dev/product/issues/3911)).
 - **Leaving.** Opening another Draft, **New Message** or received mail
   asks the same question first, on iPhone and iPad in a system alert; it leaves once the Draft is saved, deleted or
   unchanged. On Mac, Command-W, the window's close button and Quit ask too, and the

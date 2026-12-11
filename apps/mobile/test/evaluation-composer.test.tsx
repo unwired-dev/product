@@ -352,7 +352,7 @@ describe('the Tiptap evaluation composer', () => {
     },
   );
 
-  it('removes an empty Draft on Close, deletes an edited one, and stores a refused Send', async () => {
+  it('removes an empty Draft on Close, deletes an edited one, and keeps Send unavailable without a recipient', async () => {
     expect.hasAssertions();
     injectedScripts.length = 0;
     const storage = createSyntheticDrafts(() => 'synthetic-product-account');
@@ -371,24 +371,27 @@ describe('the Tiptap evaluation composer', () => {
     expect(screen.queryByTestId('message-webview')).toBeNull();
     expect(draftsOf(drafts.getSnapshot())).toStrictEqual([]);
 
-    // Send without recipients stays open with its reason, and the shown version is stored.
+    // Send waits for a recipient, as in the current composer: To says so, and VoiceOver reads
+    // why with Send.
     await press('New Message');
     await simulatedPage().typed('Hello');
-    // The reason heads the content, which scrolls back to it on each refusal, even when the same
-    // reason already shows (#3421).
-    const scrollTo = jest.mocked(ScrollView.prototype.scrollTo);
-    scrollTo.mockClear();
-    await press('Send');
-    expect(
-      screen.getByText('Add a recipient before sending.'),
-    ).toBeOnTheScreen();
-    expect(scrollTo).toHaveBeenCalledWith({ y: 0 });
-    scrollTo.mockClear();
-    await press('Send');
-    expect(scrollTo).toHaveBeenCalledWith({ y: 0 });
-    expect(draftsOf(drafts.getSnapshot())[0]?.body).toStrictEqual([
-      { kind: 'paragraph', spans: [{ text: 'Hello' }] },
-    ]);
+    const send = screen.getByRole('button', { name: 'Send' });
+    expect(send).toBeDisabled();
+    expect(send).toHaveProp('accessibilityHint', 'Add a recipient to send.');
+    expect(screen.getByText('Add a recipient to send.')).toBeOnTheScreen();
+    await act(async () => {
+      await fireEvent.changeText(
+        screen.getByLabelText('To'),
+        'sam@example.invalid',
+      );
+      await fireEvent(screen.getByLabelText('To'), 'submitEditing');
+    });
+    // Send no longer waits for a recipient; this host's mailbox cannot send, so Send says that.
+    expect(screen.queryByText('Add a recipient to send.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveProp(
+      'accessibilityHint',
+      'This mailbox cannot send now. Choose another mailbox to send from.',
+    );
   });
 
   it('offers to try deleting again when storage rejects Delete Draft', async () => {
@@ -2087,7 +2090,7 @@ describe('the Tiptap evaluation composer', () => {
     expect(send).toBeDisabled();
     expect(send).toHaveProp(
       'accessibilityHint',
-      '“chart.png” is still importing. Wait for it, or remove it, to send.',
+      'Add a recipient to send. “chart.png” is still importing. Wait for it, or remove it, to send.',
     );
     // Command-Return does nothing while Send waits for the file, as a tap does.
     const freeze = lastFreeze();
