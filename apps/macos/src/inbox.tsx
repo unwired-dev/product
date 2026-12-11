@@ -1102,6 +1102,7 @@ function SaveSearchRow({
       </Text>
       <Pressable
         accessibilityRole="button"
+        style={styles.saveSearchTarget}
         onPress={() => {
           // Searching from the Outbox searches every Inbox.
           void actions.save(query, view.outbox === true ? allInboxes : view);
