@@ -55,7 +55,8 @@ journey=${2:-testIndependentWindowsCloseReopenAndQuit}
 # times and waits out each journal write; the typing response journey connects the performance
 # mailboxes first; the composer signature journey types two signatures and opens Settings four
 # times; the template settings journey starts three templates and types one; the connection
-# colors journey moves a mailbox to a new Profile through Private Sync.
+# colors journey moves a mailbox to a new Profile through Private Sync; the Draft editor signature
+# journey types a signature in Settings before it composes.
 allowance=120
 [[ "$journey" == testWarmCachePerformance ]] && allowance=1200
 [[ "$journey" == testTypingResponse ]] && allowance=600
@@ -72,6 +73,7 @@ allowance=120
 [[ "$journey" == testComposerRecoveryAfterForceQuit ]] && allowance=300
 [[ "$journey" == testSlashCommandMenu* ]] && allowance=300
 [[ "$journey" == testComposerSignature* ]] && allowance=600
+[[ "$journey" == testDraftEditorSignature* ]] && allowance=300
 [[ "$journey" == testTemplateSettings* ]] && allowance=600
 [[ "$journey" == testConnectionColors* ]] && allowance=600
 [[ "$journey" == testSavedSearches* ]] && allowance=600

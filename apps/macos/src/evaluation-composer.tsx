@@ -53,8 +53,9 @@ import {
   profileOf,
   recipientRole,
   sameContent,
+  signatureOffer,
   withAsset,
-  withSender,
+  withSignedSender,
 } from '@private-email/mail-core/drafts';
 import { applyTemplate } from '@private-email/mail-core/mail-templates';
 import {
@@ -133,6 +134,7 @@ import {
 } from './composer.tsx';
 import { MenuPresence, ToolbarButton } from './design.tsx';
 import { DroppedAssistance } from './draft-assistance.tsx';
+import { DraftSignature } from './draft-signature.tsx';
 import {
   copiesShown,
   PageFormatBar,
@@ -166,16 +168,44 @@ import { usePalette } from './theme.ts';
 import { TranslationContext } from './translation.tsx';
 
 const s = composerStyles;
+// The regular composer's minimum body height.
+const bodyHeight = 160;
+const signedInset = 14;
 const styles = StyleSheet.create({
   controls: { zIndex: 1 },
   scroll: { flexGrow: 1 },
-  // The regular composer's minimum body height.
-  body: { flex: 1, minHeight: 160 },
+  body: { flex: 1, minHeight: bodyHeight },
+  page: { flex: 1 },
+  signedPage: { flexGrow: 0, flexShrink: 1 },
 });
 
 // The body as the current composer draws it: Reading Body's 22pt lines at 15pt, 32pt in, in the
-// primary text colour, with no space between paragraphs beyond their lines.
-const pageStyle = `document.documentElement.style.cssText = '--draft-inset-top: ${s.body.paddingTop}px; --draft-inset-x: ${s.body.paddingHorizontal}px; --draft-font-size: ${s.body.fontSize}px; --draft-line-height: calc(${s.body.lineHeight} / ${s.body.fontSize}); --draft-paragraph-gap: 0; --draft-text: light-dark(${palette.light.textPrimary}, ${palette.dark.textPrimary})';`;
+// primary text colour, with no space between paragraphs beyond their lines. A signed Draft's page
+// ends 14pt below its last line's box, where the approved S1 frames put the signature's caption
+// (#3916).
+const pageStyle = (signed: boolean) =>
+  `document.documentElement.style.cssText = '--draft-inset-top: ${s.body.paddingTop}px; ${signed ? `--draft-inset-bottom: ${signedInset}px; ` : ''}--draft-inset-x: ${s.body.paddingHorizontal}px; --draft-font-size: ${s.body.fontSize}px; --draft-line-height: calc(${s.body.lineHeight} / ${s.body.fontSize}); --draft-paragraph-gap: 0; --draft-text: light-dark(${palette.light.textPrimary}, ${palette.dark.textPrimary})'; document.documentElement.toggleAttribute('data-draft-flush-end', ${signed});`;
+
+// The signature's caret moves, which the current composer follows for its Undo history; the page
+// keeps its own.
+const ignore = () => undefined;
+// As in the current composer, a signed Draft's page ends after the last line it reports, down to the
+// room its signature leaves, and the space after the signature grows instead; an unsigned page
+// fills the body.
+const pageLayout = (
+  draft: Draft,
+  reported: number | undefined,
+  signature: number,
+) => {
+  if (draft.signature === undefined || reported === undefined) {
+    return { area: { minHeight: bodyHeight + signature }, page: styles.page };
+  }
+  const minHeight = Math.min(reported, bodyHeight);
+  return {
+    area: { minHeight: minHeight + signature },
+    page: [styles.signedPage, { flexBasis: reported, minHeight }],
+  };
+};
 
 // Command-Return goes to File's hidden Send, as from the current composer's fields: ProseMirror
 // cancels every Return, so WebKit would never pass the unhandled key equivalent on to the menu.
@@ -460,6 +490,12 @@ function EvaluationEditor({
   };
   // Undefined until the page reports that it is ready for commands.
   const [pageState, setPageState] = useState<PageState>();
+  // Where the page's last line ends, and the signature's height, so a signed Draft's page ends
+  // there and its signature follows that line.
+  const [pageHeight, setPageHeight] = useState<number>();
+  const [signatureHeight, setSignatureHeight] = useState(0);
+  // The connection a From change kept an edited signature for, whose banner offers its own.
+  const [signatureOffered, setSignatureOffered] = useState<string>();
   const pageNow = useRef<PageState>(undefined);
   // Selection reports may arrive before the body at their revision.
   const bodyRevision = useRef(0);
@@ -612,9 +648,10 @@ function EvaluationEditor({
   // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this edit.
   // An edit in this editor only; the store learns of it on Save or Send. The body a frozen report
   // carries, even one that arrives late, leaves a failed finish's notice in place.
+  const refuses = () => busy.current && paused.current === undefined;
   // fallow-ignore-next-line complexity -- The lifecycle and composer suites cover each branch.
   const change = (next: Draft, frozen = false) => {
-    if (busy.current && paused.current === undefined) {
+    if (refuses()) {
       return;
     }
     authored.current = next;
@@ -1272,7 +1309,7 @@ function EvaluationEditor({
       // as files dropped on the current composer are.
       void add('drop', false);
     } else if (message.type === 'height') {
-      // The Mac page shows no signature yet, so it keeps filling the body (#3902).
+      setPageHeight(message.height);
     } else if (message.key === 'Escape') {
       // With no menu open, Escape in the body stops a running Writing tools request as its Cancel
       // does; the body losing focus does not.
@@ -1302,8 +1339,17 @@ function EvaluationEditor({
   // oxlint-disable-next-line react/hook-use-state -- Injected once, before the page's script.
   const [injected] = useState(
     () =>
-      `${pageTypingProbe()}window.draftEditor = ${JSON.stringify({ document: opening.body, attachments: opening.attachments ?? [], label: t('drafts.body') })}; ${pageStyle} ${sendKey} true;`,
+      `${pageTypingProbe()}window.draftEditor = ${JSON.stringify({ document: opening.body, attachments: opening.attachments ?? [], label: t('drafts.body') })}; ${pageStyle(opening.signature !== undefined)} ${sendKey} true;`,
   );
+  // A signature added or removed restyles the page's body once it is ready.
+  const signedPage = draft.signature !== undefined;
+  const styled = useRef(opening.signature !== undefined);
+  useEffect(() => {
+    if (ready && styled.current !== signedPage) {
+      styled.current = signedPage;
+      view.current?.injectJavaScript(`${pageStyle(signedPage)} true;`);
+    }
+  }, [ready, signedPage]);
   // Entries still being typed become recipients; an invalid one keeps the Draft here.
   const finishEntries = () => {
     let finished = authored.current;
@@ -1580,12 +1626,34 @@ function EvaluationEditor({
   // Controls appear once the page reports that it is ready for commands.
   const shown = stopped || closing === 'saving' ? undefined : pageState;
   usePageIndentMenu(bodyID, shown, run);
+  const editable = closing !== 'saving' && !sending;
+  const sized = pageLayout(draft, pageHeight, signatureHeight);
   const sender = (
     <SendingMailbox
       draft={draft}
-      editable={!locked}
+      editable={editable}
       onChange={(mailbox) => {
-        change(withSender(authored.current, mailbox));
+        // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this From change.
+        // One edit changes From and the signature that follows it.
+        const before = authored.current;
+        const next = withSignedSender(before, mailbox);
+        if (next === before) {
+          return;
+        }
+        change(next);
+        // The banner's choice, or the warning when the signature cannot be read and the Draft has
+        // none.
+        setSignatureOffered(signatureOffer(next, mailbox));
+        if (
+          next.signature !== undefined &&
+          next.signature !== before.signature
+        ) {
+          AccessibilityInfo.announceForAccessibilityWithOptions(
+            t('drafts.signature.changed', { address: mailbox.address }),
+            { queue: true },
+          );
+        }
+        // fallow-ignore-end code-duplication
       }}
     />
   );
@@ -1841,116 +1909,151 @@ function EvaluationEditor({
             setThanking(undefined);
           }}
         />
-        {stopped ? (
-          <View style={s.fill} />
-        ) : (
-          // The web view reports its frame inside its own wrapper, so the body measures its place in the
-          // scrolling area here, for the Slash Command Menu.
-          <View
-            style={styles.body}
-            testID={bodyID}
-            onLayout={({ nativeEvent }) => {
-              slashMenu.placeBody(nativeEvent.layout);
-              recipientMenu.placeBody(nativeEvent.layout);
-            }}>
-            <WebView
-              ref={view}
-              allowsInlineMediaPlayback={false}
-              allowsLinkPreview={false}
-              cacheEnabled={false}
-              // An array, as in the message body: a string crashes React Native macOS 0.83.
-              dataDetectorTypes={['none']}
-              incognito
-              injectedJavaScriptBeforeContentLoaded={injected}
-              javaScriptCanOpenWindowsAutomatically={false}
-              mediaPlaybackRequiresUserAction
-              onContentProcessDidTerminate={stop}
-              onError={stop}
-              onMessage={({ nativeEvent }) => {
-                if (!mounted.current || pageStopped.current) {
-                  return;
-                }
-                // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this report handling.
-                const message = decodeMessage(nativeEvent.data);
-                // In `Testing` builds, the typing probe's notes are the page's only other messages.
-                if (message === undefined) {
-                  recordPageProbe(nativeEvent.data);
-                  return;
-                }
-                if (message.type !== 'update') {
-                  request(message);
-                  return;
-                }
-                // A delayed report of an earlier body revision never replaces a newer one.
-                if (message.revision < (pageNow.current?.revision ?? 0)) {
-                  return;
-                }
-                const {
-                  document: reported,
-                  attachments: attached = [],
-                  type: _,
-                  frozen,
-                  request: freeze,
-                  ...next
-                } = message;
-                const flushed =
-                  frozen && next.revision === bodyRevision.current;
-                const was = pageNow.current?.selection;
-                menus.moved(was, next, reported !== undefined);
-                pageNow.current = next;
-                setPageState(next);
-                if (reported === undefined || flushed) {
+        {/* The web view reports its frame inside its own wrapper, so the body measures its place in
+        the scrolling area here, for the Slash Command Menu. */}
+        <View
+          style={[styles.body, sized.area]}
+          onLayout={({ nativeEvent }) => {
+            slashMenu.placeBody(nativeEvent.layout);
+            recipientMenu.placeBody(nativeEvent.layout);
+          }}>
+          {stopped ? (
+            <View style={s.fill} />
+          ) : (
+            <View
+              style={sized.page}
+              testID={bodyID}>
+              <WebView
+                ref={view}
+                allowsInlineMediaPlayback={false}
+                allowsLinkPreview={false}
+                cacheEnabled={false}
+                // An array, as in the message body: a string crashes React Native macOS 0.83.
+                dataDetectorTypes={['none']}
+                incognito
+                injectedJavaScriptBeforeContentLoaded={injected}
+                javaScriptCanOpenWindowsAutomatically={false}
+                mediaPlaybackRequiresUserAction
+                onContentProcessDidTerminate={stop}
+                onError={stop}
+                onMessage={({ nativeEvent }) => {
+                  if (!mounted.current || pageStopped.current) {
+                    return;
+                  }
+                  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this report handling.
+                  const message = decodeMessage(nativeEvent.data);
+                  // In `Testing` builds, the typing probe's notes are the page's only other messages.
+                  if (message === undefined) {
+                    recordPageProbe(nativeEvent.data);
+                    return;
+                  }
+                  if (message.type !== 'update') {
+                    request(message);
+                    return;
+                  }
+                  // A delayed report of an earlier body revision never replaces a newer one.
+                  if (message.revision < (pageNow.current?.revision ?? 0)) {
+                    return;
+                  }
+                  const {
+                    document: reported,
+                    attachments: attached = [],
+                    type: _,
+                    frozen,
+                    request: freeze,
+                    ...next
+                  } = message;
+                  const flushed =
+                    frozen && next.revision === bodyRevision.current;
+                  const was = pageNow.current?.selection;
+                  menus.moved(was, next, reported !== undefined);
+                  pageNow.current = next;
+                  setPageState(next);
+                  if (reported === undefined || flushed) {
+                    if (freeze !== undefined) {
+                      paused.current?.(freeze);
+                    }
+                    return;
+                  }
+                  bodyRevision.current = next.revision;
+                  replacing.current = false;
+                  const previous = authored.current;
+                  const { body, attachments } = knownAssets(known.current, {
+                    document: reported,
+                    attachments: attached,
+                  });
+                  // Adding an attachment reports the body unchanged.
+                  retire(!sameContent({ ...previous, body }, previous));
+                  change(
+                    {
+                      ...previous,
+                      body,
+                      ...(attachments.length === 0 &&
+                      previous.attachments === undefined
+                        ? {}
+                        : { attachments }),
+                    },
+                    frozen,
+                  );
+                  reportedEdit(
+                    next.replaced,
+                    { body: textOf(previous.body), selection: was },
+                    { ...next, body: textOf(body) },
+                  );
+                  afterSlash(next.replaced);
+                  afterTemplate(next);
+                  afterRecipient(next);
+                  afterThanks(next);
                   if (freeze !== undefined) {
                     paused.current?.(freeze);
                   }
-                  return;
+                }}
+                // Only the page itself loads; every navigation it could start is cancelled.
+                onShouldStartLoadWithRequest={({ url, navigationType }) =>
+                  url === 'about:blank' && navigationType === 'other'
                 }
-                bodyRevision.current = next.revision;
-                replacing.current = false;
-                const previous = authored.current;
-                const { body, attachments } = knownAssets(known.current, {
-                  document: reported,
-                  attachments: attached,
-                });
-                // Adding an attachment reports the body unchanged.
-                retire(!sameContent({ ...previous, body }, previous));
-                change(
-                  {
-                    ...previous,
-                    body,
-                    ...(attachments.length === 0 &&
-                    previous.attachments === undefined
-                      ? {}
-                      : { attachments }),
-                  },
-                  frozen,
-                );
-                reportedEdit(
-                  next.replaced,
-                  { body: textOf(previous.body), selection: was },
-                  { ...next, body: textOf(body) },
-                );
-                afterSlash(next.replaced);
-                afterTemplate(next);
-                afterRecipient(next);
-                afterThanks(next);
-                if (freeze !== undefined) {
-                  paused.current?.(freeze);
-                }
+                pointerEvents={closing === 'saving' ? 'none' : 'auto'}
+                originWhitelist={['*']}
+                setSupportMultipleWindows={false}
+                source={source}
+                style={[
+                  styles.page,
+                  { backgroundColor: colors.surfaceContent },
+                ]}
                 // fallow-ignore-end code-duplication
+              />
+            </View>
+          )}
+          <View
+            onLayout={({ nativeEvent }) => {
+              setSignatureHeight(nativeEvent.layout.height);
+            }}>
+            <DraftSignature
+              draft={draft}
+              getDraft={getDraft}
+              offered={signatureOffered}
+              editable={editable}
+              onChange={(next) => {
+                change(next);
               }}
-              // Only the page itself loads; every navigation it could start is cancelled.
-              onShouldStartLoadWithRequest={({ url, navigationType }) =>
-                url === 'about:blank' && navigationType === 'other'
-              }
-              pointerEvents={closing === 'saving' ? 'none' : 'auto'}
-              originWhitelist={['*']}
-              setSupportMultipleWindows={false}
-              source={source}
-              style={[styles.body, { backgroundColor: colors.surfaceContent }]}
+              onMove={ignore}
+              onSettle={() => {
+                // A banner choice queued behind Save or Send changed nothing.
+                if (!refuses()) {
+                  setSignatureOffered(undefined);
+                }
+              }}
+              onBack={() => {
+                // The signature's text view keeps the window's first responder until the web view
+                // takes it.
+                view.current?.requestFocus();
+                run({ type: 'focus' });
+              }}
+              testID={bodyID.replace('composer-body', 'page-signature')}
+              arrows
             />
           </View>
-        )}
+        </View>
         <BodySlashMenu
           shown={slashMenu.shown}
           titleOf={slashMenu.titleOf}
@@ -1995,7 +2098,7 @@ function EvaluationEditor({
           getDraft={getDraft}
           focusTo={addressing}
           required={blocked === 'recipients'}
-          editable={!locked}
+          editable={editable}
           onChange={changeFields}
           onCaretMove={() => {
             setOpen(undefined);

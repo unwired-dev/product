@@ -10,6 +10,7 @@ import { rewriteInput } from '@private-email/mail-core/assistance';
 import { createDrafts, draftsOf } from '@private-email/mail-core/drafts';
 import { createMailboxes } from '@private-email/mail-core/mailboxes';
 import { createOutbox } from '@private-email/mail-core/outbox';
+import { typedBody } from '@private-email/mail-core/responses';
 import { imagesOf, textOf } from '@private-email/mail-core/semantic-document';
 import { createSyntheticDrafts } from '@private-email/mail-core/testing/drafts';
 import {
@@ -22,6 +23,7 @@ import {
   syntheticRewrite,
   syntheticTranslation,
 } from '@private-email/mail-core/testing/mock-session';
+import { syntheticMailboxes } from '@private-email/mail-core/testing/registration-vault';
 import {
   act,
   fireEvent,
@@ -30,7 +32,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react-native';
-import { AccessibilityInfo } from 'react-native';
+import { AccessibilityInfo, StyleSheet } from 'react-native';
 
 import { MailAssistanceProfileContext } from '../src/mail-assistance-lifetime.ts';
 import { AssistanceContext } from '../src/message-summary.tsx';
@@ -109,6 +111,33 @@ function scrollOf(
     ? element
     : scrollOf(element.parent);
 }
+// fallow-ignore-start code-duplication -- The iPhone and iPad page composer's suite signs its mailboxes the same way.
+// Alex's and Other's mailboxes, each with its own signature.
+const signedAccount = {
+  ...registration,
+  getSnapshot: () => ({
+    ...registration.getSnapshot(),
+    snapshot: {
+      ...registration.getSnapshot().snapshot,
+      mailboxes: JSON.stringify([
+        {
+          id: alex,
+          address: 'alex@example.invalid',
+          state: 'connected',
+          signature: typedBody('Alex Morgan'),
+        },
+        {
+          id: syntheticMailboxes['other@example.invalid'],
+          address: 'other@example.invalid',
+          state: 'connected',
+          signature: typedBody('Other Person'),
+        },
+      ]),
+    },
+  }),
+};
+const signatureKept = 'You edited this signature, so it wasn’t replaced.';
+// fallow-ignore-end code-duplication
 const saveBlocked =
   'This Draft could not be saved, so it stays open. Try again, or discard it.';
 // Reopens a saved Draft while its native import is pending, then completes it before an exit.
@@ -263,7 +292,7 @@ describe('the Tiptap evaluation composer', () => {
       }),
     ]).toStrictEqual([false]);
     expect(page.props.injectedJavaScriptBeforeContentLoaded).toBe(
-      'window.draftEditor = {"document":[{"kind":"paragraph","spans":[]}],"attachments":[],"label":"Message body"}; document.documentElement.style.cssText = \'--draft-inset-top: 12px; --draft-inset-x: 32px; --draft-font-size: 15px; --draft-line-height: calc(22 / 15); --draft-paragraph-gap: 0; --draft-text: light-dark(rgba(0, 0, 0, 0.85), rgba(255, 255, 255, 0.85))\'; addEventListener(\'keydown\', (event) => { if (event.key === \'Enter\' && event.metaKey && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.isComposing) event.stopPropagation(); }, true); true;',
+      'window.draftEditor = {"document":[{"kind":"paragraph","spans":[]}],"attachments":[],"label":"Message body"}; document.documentElement.style.cssText = \'--draft-inset-top: 12px; --draft-inset-x: 32px; --draft-font-size: 15px; --draft-line-height: calc(22 / 15); --draft-paragraph-gap: 0; --draft-text: light-dark(rgba(0, 0, 0, 0.85), rgba(255, 255, 255, 0.85))\'; document.documentElement.toggleAttribute(\'data-draft-flush-end\', false); addEventListener(\'keydown\', (event) => { if (event.key === \'Enter\' && event.metaKey && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.isComposing) event.stopPropagation(); }, true); true;',
     );
 
     // Edits stay in the editor: nothing is saved, and no saving status is shown.
@@ -2487,6 +2516,171 @@ describe('the Tiptap evaluation composer', () => {
         ),
       ).toHaveLength(1);
       expect(drafts.getOutbox()).toStrictEqual([]);
+    } finally {
+      outbox.dispose();
+    }
+  });
+
+  it("starts a Draft with its From identity's signature after the page body and follows From changes", async () => {
+    expect.hasAssertions();
+    // As the app's host makes them, Drafts start with their From identity's signature.
+    const drafts = createDrafts(
+      createSyntheticDrafts(() => 'synthetic-product-account').native,
+      signedAccount,
+      undefined,
+      { signed: true },
+    );
+    await render(
+      <App
+        drafts={drafts}
+        account={signedAccount}
+      />,
+    );
+    await press('New Message');
+    const { typed, report } = simulatedPage();
+    await report({});
+    // S1: the signature follows the page body under a caption naming its identity, and the page
+    // ends 14pt below its last line, flush with that line's block.
+    const first = screen.getByLabelText('Signature for alex@example.invalid');
+    expect(first).toHaveTextContent('Alex Morgan');
+    expect(
+      screen.getByTestId('message-webview').props
+        .injectedJavaScriptBeforeContentLoaded,
+    ).toContain(
+      "--draft-inset-bottom: 14px; --draft-inset-x: 32px; --draft-font-size: 15px; --draft-line-height: calc(22 / 15); --draft-paragraph-gap: 0; --draft-text: light-dark(rgba(0, 0, 0, 0.85), rgba(255, 255, 255, 0.85))'; document.documentElement.toggleAttribute('data-draft-flush-end', true);",
+    );
+    // The page ends where it reports its last line does, so the signature follows that line.
+    const webview = screen.getByTestId('message-webview');
+    await act(async () => {
+      await fireEvent(webview, 'message', {
+        nativeEvent: { data: JSON.stringify({ type: 'height', height: 63 }) },
+      });
+    });
+    expect(StyleSheet.flatten(webview.parent?.props.style)).toMatchObject({
+      flexBasis: 63,
+      minHeight: 63,
+    });
+    // S2: changing From swaps an unedited signature.
+    await press('Send from alex@example.invalid');
+    await chooseMenuItem('other@example.invalid');
+    const signature = screen.getByLabelText(
+      'Signature for other@example.invalid',
+    );
+    expect(signature).toHaveTextContent('Other Person');
+    // Shift-Tab in the signature returns to the page body, as Up Arrow from its first row does
+    // through the native Shift-Tab it stands in for, under the page signature's name.
+    const backTab = {
+      key: 'Tab',
+      shiftKey: true,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+    };
+    expect(signature.props.keyDownEvents).toStrictEqual([backTab]);
+    expect(
+      screen.getByTestId(/^page-signature/u).props.accessibilityLabel,
+    ).toBe('Signature for other@example.invalid');
+    focusRequests.count = 0;
+    await fireEvent(signature, 'keyDown', { nativeEvent: backTab });
+    expect([focusRequests.count, lastCommand()]).toStrictEqual([
+      1,
+      commandScript({ type: 'focus' }),
+    ]);
+    // S3: an edited signature stays through a From change, which offers the identity's instead.
+    await act(async () => {
+      fireEvent.changeText(signature, 'Other');
+    });
+    expect(screen.getByLabelText('Edited signature')).toBeOnTheScreen();
+    expect(screen.queryByText(signatureKept)).not.toBeOnTheScreen();
+    await press('Send from other@example.invalid');
+    await chooseMenuItem('alex@example.invalid');
+    expect(screen.getByText(signatureKept)).toBeOnTheScreen();
+    expect(screen.getByLabelText('Edited signature')).toHaveTextContent(
+      'Other',
+    );
+    await press('Replace Signature');
+    expect(screen.queryByText(signatureKept)).not.toBeOnTheScreen();
+    expect(
+      screen.getByLabelText('Signature for alex@example.invalid'),
+    ).toHaveTextContent('Alex Morgan');
+    // A page body edit keeps the signature, and Save stores both.
+    await typed('Hello');
+    await press('Close');
+    await answer('Save');
+    const [saved] = draftsOf(drafts.getSnapshot());
+    expect(saved?.body).toStrictEqual([
+      { kind: 'paragraph', spans: [{ text: 'Hello' }] },
+    ]);
+    expect(saved?.signature).toStrictEqual(typedBody('Alex Morgan'));
+    expect(saved?.from).toBe('alex@example.invalid');
+    // The saved Draft reopens with its signature; deleting all its text removes it, and the page
+    // fills the body again.
+    await press(/^Draft\./u);
+    const reopened = screen.getByTestId('message-webview');
+    await simulatedPage().report({});
+    injectedScripts.length = 0;
+    await act(async () => {
+      fireEvent.changeText(
+        screen.getByLabelText('Signature for alex@example.invalid'),
+        '',
+      );
+    });
+    expect(screen.queryByLabelText(/^Signature for/u)).not.toBeOnTheScreen();
+    expect(injectedScripts).toContainEqual(
+      expect.stringContaining(
+        "toggleAttribute('data-draft-flush-end', false); true;",
+      ),
+    );
+    expect(StyleSheet.flatten(reopened.parent?.props.style)).toMatchObject({
+      flex: 1,
+    });
+  });
+
+  it('queues an edited signature on Send', async () => {
+    expect.hasAssertions();
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, signedAccount, undefined, {
+      signed: true,
+    });
+    await drafts.load();
+    await drafts.create({ id: alex, address: 'alex@example.invalid' });
+    const [created] = draftsOf(drafts.getSnapshot());
+    ok(created, 'Expected the created Draft');
+    await drafts.update(
+      { ...created, to: [{ address: 'sam@example.invalid' }] },
+      created,
+    );
+    const mailboxes = createMailboxes(
+      syntheticConnections({ [alex]: createSyntheticGmail({ messages: 1 }) }),
+      signedAccount,
+    );
+    await mailboxes.load();
+    const outbox = createOutbox({
+      drafts,
+      mailboxes,
+      registration: { ...signedAccount, resume: () => Promise.resolve() },
+      claims: storage.delivery,
+    });
+    try {
+      await render(
+        <App
+          drafts={drafts}
+          account={signedAccount}
+          outbox={outbox}
+        />,
+      );
+      await press(/^Draft\./u);
+      await simulatedPage().report({});
+      await act(async () => {
+        fireEvent.changeText(
+          screen.getByLabelText('Signature for alex@example.invalid'),
+          'Alex Morgan, away',
+        );
+      });
+      await press('Send');
+      expect(
+        drafts.getOutbox().map(({ draft }) => draft.signature),
+      ).toStrictEqual([typedBody('Alex Morgan, away')]);
     } finally {
       outbox.dispose();
     }

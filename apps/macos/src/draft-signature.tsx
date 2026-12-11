@@ -64,8 +64,15 @@ const styles = StyleSheet.create({
 
 // Command-Z and Shift-Command-Z, which go to the Draft's history rather than the text view's, and
 // Shift-Tab, which returns to the body.
+const backTab = {
+  key: 'Tab',
+  shiftKey: true,
+  altKey: false,
+  ctrlKey: false,
+  metaKey: false,
+};
 const signatureKeys = [
-  { key: 'Tab', shiftKey: true, altKey: false, ctrlKey: false, metaKey: false },
+  backTab,
   ...['z', 'Z'].flatMap((key) =>
     [false, true].map((shiftKey) => ({
       key,
@@ -115,13 +122,16 @@ export function DraftSignature({
   readonly onMove: () => void;
   // Replace, Remove or Keep answered the banner a From change raised.
   readonly onSettle: () => void;
-  // Command-Z, or with Shift Redo, through the Draft's history.
-  readonly onUndo: (redo: boolean) => void;
-  // Shift-Tab in the signature, which returns to the body.
+  // Command-Z, or with Shift Redo, through the Draft's history; without it the signature has no
+  // Undo, as Edit › Undo never reaches a text view.
+  readonly onUndo?: (redo: boolean) => void;
+  // Shift-Tab in the signature, which returns to the body; on the Draft editor page Up Arrow from
+  // its first row stands in for it (ComposerFormatting.m).
   readonly onBack: () => void;
-  readonly input: RefObject<TextInput | null>;
-  // Names the signature for Down Arrow from the body's last line, while `arrows` are the body's
-  // own and no menu takes them (ComposerFormatting.m).
+  readonly input?: RefObject<TextInput | null>;
+  // Names the signature for the arrow keys ComposerFormatting.m moves by: Down Arrow from the
+  // current composer body's last line, while `arrows` are the body's own and no menu takes them,
+  // and as "page-signature<composer>" Up Arrow from the page signature's first row.
   readonly testID: string;
   readonly arrows: boolean;
 }) {
@@ -193,6 +203,7 @@ export function DraftSignature({
       }
     }, 0);
   };
+  const keys = onUndo === undefined ? [backTab] : signatureKeys;
   const kept = t('drafts.signature.kept');
   // Each From change that raises the banner is heard, even when the last one raised it too.
   useOutcomeAnnouncement(
@@ -231,12 +242,12 @@ export function DraftSignature({
             editable={editable}
             accessibilityState={{ disabled: !editable }}
             enableFocusRing={false}
-            keyDownEvents={signatureKeys}
+            keyDownEvents={keys}
             multiline
             onKeyDown={({ nativeEvent }) => {
               const { key, shiftKey, altKey, ctrlKey, metaKey } = nativeEvent;
               if (
-                !signatureKeys.some(
+                !keys.some(
                   (handled) =>
                     handled.key === key &&
                     handled.shiftKey === shiftKey &&
@@ -250,7 +261,7 @@ export function DraftSignature({
               if (key === 'Tab') {
                 onBack();
               } else {
-                onUndo(shiftKey);
+                onUndo?.(shiftKey);
               }
             }}
             onChangeText={(text) => {

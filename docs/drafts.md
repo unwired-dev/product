@@ -600,10 +600,11 @@ be, unless Keep Edited Signature kept the Draft without one; Try Again adds the
 signature once it reads, and Send stays available. With a hardware keyboard,
 Down Arrow from the body's last line moves into the signature; on Mac and iPad,
 Tab outside a list does too, and Shift-Tab moves back. A signature holds no Inline Image, so Insert Image is
-unavailable while it has the caret. On iPhone and iPad the
+unavailable while it has the caret. The
 [Draft editor page](draft-editor-evaluation.md) composer starts its Drafts with the
 signature too and shows it after the page body, with the same banner and warning
-([#3902](https://github.com/unwired-dev/product/issues/3902)); the Mac one does not yet.
+(iPhone and iPad [#3902](https://github.com/unwired-dev/product/issues/3902), Mac
+[#3916](https://github.com/unwired-dev/product/issues/3916)).
 
 A [Mail Template](domain/messages-and-delivery.md) has a name, a subject and a
 body ([#2022](https://github.com/unwired-dev/product/issues/2022), a first slice

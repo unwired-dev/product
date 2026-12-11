@@ -169,19 +169,22 @@ their controls stop accepting input and leave VoiceOver immediately.
   among the notices above the body before **Send** is pressed. Too large, changed
   elsewhere and storage refusals still appear only after **Send**
   ([#3911](https://github.com/unwired-dev/product/issues/3911)).
-- **Signature.** On iPhone and iPad, a New Message, reply or forward starts with its
+- **Signature.** On every host, a New Message, reply or forward starts with its
   From identity's signature, and the editor shows the current composer's
   [signature](drafts.md) after the page body and above the quoted text
-  ([#3902](https://github.com/unwired-dev/product/issues/3902)). As in the current
+  (iPhone and iPad [#3902](https://github.com/unwired-dev/product/issues/3902), Mac
+  [#3916](https://github.com/unwired-dev/product/issues/3916)). As in the current
   composer and the approved S1 frames, a signed Draft's page ends after its last line,
   which the page reports, so the caption follows that line and the space after the
   signature grows; a longer body scrolls in the page above the signature. The editor
   shows its caption, its
   editing, the banner a From change raises for an edited signature, and the warning
-  with **Try Again** when the signature cannot be read. On iPad, Shift-Tab in the
-  signature returns to the page body. Tab in the page does not reach the signature,
-  and Command-Z in the signature stays the field's own, apart from the page's Undo.
-  The Mac editor's Drafts still start without a signature, which it does not show.
+  with **Try Again** when the signature cannot be read. On the Mac the page ends 14pt
+  below its last line's box, where the S1 frames put the caption. On iPad and Mac,
+  Shift-Tab in the signature returns to the page body, and on the Mac so does Up Arrow
+  from its first line. Tab and Down Arrow in the page do not reach the signature.
+  Command-Z in the signature stays the field's own on iPhone and iPad, apart from the
+  page's Undo; on the Mac, which keeps no text field Undo, it does nothing there.
 - **Leaving.** Opening another Draft, **New Message** or received mail
   asks the same question first, on iPhone and iPad in a system alert; it leaves once the Draft is saved, deleted or
   unchanged. On Mac, Command-W, the window's close button and Quit ask too, and the
