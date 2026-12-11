@@ -181,7 +181,9 @@ leaves the device or reaches Convex. It covers every message of the searched vie
 that this device holds: the newest 200 each view saves and all of its
 [downloaded history](#historical-metadata-backfill), which typing a query reveals
 in the list as scrolling to its end would, without asking Gmail
-([#3787](https://github.com/unwired-dev/product/issues/3787)). While the backfill is paused or
+([#3787](https://github.com/unwired-dev/product/issues/3787)); a Microsoft folder reveals
+[its own](microsoft-mail.md#historical-metadata-backfill) in the same way
+([#3949](https://github.com/unwired-dev/product/issues/3949)). While the backfill is paused or
 being replaced, search also covers the mail this device saved that the list cannot show yet:
 mail synchronization returned to the view that is older than the history read so far, and the
 pages a pass after an expired history ID has saved. Only the search results show them: other

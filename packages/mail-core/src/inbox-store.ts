@@ -90,7 +90,10 @@ import {
   resultView,
   undoOf,
 } from './gmail-actions.ts';
-import { createHistoryReveals } from './gmail-history-reveals.ts';
+import {
+  createHistoryReveals,
+  historyOf,
+} from './gmail-history-reveals.ts';
 import {
   keepingBodies,
   keptBodies,
@@ -801,7 +804,9 @@ const withRefills = (
 };
 
 // Microsoft's folder histories once Graph confirmed `message` in `labels`: the folder it left records
-// its removal, so it no longer counts there before that folder reads again. A folder it moved into records it, so an older removal there no longer hides it, as a draft when
+// its removal, so it no longer counts there before that folder reads again. The folder it is in
+// records it, so an older removal there no longer hides it and its revealed row shows a confirmed
+// flag change, as a draft when
 // its folder's history last read one or it is a Sent row addressed to nobody: a row saved before
 // Graph was asked `isDraft` has no mark, and leaving Sent Items drops its recipients.
 const confirmedIn = (
@@ -824,16 +829,17 @@ const confirmedIn = (
       : state;
   return {
     ...history,
-    folders: history.folders.map((entry) =>
-      labels.includes(entry.folder) === labelsOf(message).includes(entry.folder)
-        ? entry
-        : {
+    folders: history.folders.map((entry) => {
+      const into = labels.includes(entry.folder);
+      return into || labelsOf(message).includes(entry.folder)
+        ? {
             ...entry,
             history: recorded(entry.history, [
-              [message.id, labels.includes(entry.folder) ? known : undefined],
+              [message.id, into ? known : undefined],
             ]),
-          },
-    ),
+          }
+        : entry;
+    }),
   };
 };
 
@@ -1794,13 +1800,17 @@ export function createInboxStore(
       ...saved.map((entry) => ({
         label: entry.label,
         messages: organized(
-          reveals.withRevealed(entry.label, entry.messages, document?.history),
+          reveals.withRevealed(
+            entry.label,
+            entry.messages,
+            historyOf(document, entry.label),
+          ),
           changes,
           entry.label,
         ),
         status: viewStatus(entry),
         ...searchOnly(entry.label),
-        ...(reveals.revealedAll(entry, document?.history)
+        ...(reveals.revealedAll(entry, historyOf(document, entry.label))
           ? {}
           : { limited: true as const }),
       })),
@@ -1846,7 +1856,7 @@ export function createInboxStore(
       reveals.withRevealed(
         'INBOX',
         document?.messages ?? [],
-        document?.history,
+        historyOf(document, 'INBOX'),
       ),
       changes,
     );

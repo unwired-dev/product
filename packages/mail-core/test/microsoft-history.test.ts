@@ -1,5 +1,6 @@
 import type { GmailInboxState } from '@private-email/mail-core/inbox-store';
 
+import { gmailAction } from '@private-email/mail-core/gmail-actions';
 import { createInboxStore } from '@private-email/mail-core/inbox-store';
 import { createSyntheticGraph } from '@private-email/mail-core/testing/graph-mailbox';
 import * as Schema from 'effect/Schema';
@@ -1196,5 +1197,91 @@ describe('microsoft historical metadata backfill', () => {
     ).toHaveLength(11);
     const folders = await downloaded(graph);
     expect(folders.get('INBOX')).toStrictEqual(sorted(ids));
+  });
+});
+
+describe('microsoft downloaded history in lists and search', () => {
+  // The messages a folder shows; the Inbox is its own list.
+  const shown = (inbox: Inbox, label: string) => {
+    const state = ready(inbox.getSnapshot());
+    return (
+      label === 'INBOX'
+        ? state.messages
+        : (state.views?.find((view) => view.label === label)?.messages ?? [])
+    ).map(({ id }) => id);
+  };
+
+  it('searches and scrolls each folder through its own downloaded history, asking Microsoft nothing', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const projects = graph.createFolder('Projects');
+    const inboxIds = delivered(graph, 300, 'inbox').toReversed();
+    const projectIds = delivered(graph, 400, projects).toReversed();
+    delivered(graph, 230, 'deleteditems');
+    const inbox = createInbox(graph.native);
+    await inbox.load();
+    await inbox.openView(projects);
+    await inbox.openView('TRASH');
+    await backfilled(inbox);
+    // Moved out of the Inbox in Outlook after its history was downloaded.
+    const moved = inboxIds.at(-1) ?? '';
+    graph.move(moved, projects);
+    await inbox.load();
+    await vi.waitFor(async () => {
+      expect((await downloaded(graph)).get(projects)).toContain(moved);
+    });
+    expect(shown(inbox, 'INBOX')).toStrictEqual(inboxIds.slice(0, 200));
+    const asked = graph.requests.length;
+
+    const end = inbox.searchHistory('INBOX');
+    await inbox.showOlder('INBOX', Infinity);
+    expect(shown(inbox, 'INBOX')).toStrictEqual(inboxIds.slice(0, -1));
+    end();
+
+    // Scrolling a folder past its cached messages shows the next page of its history.
+    expect(shown(inbox, projects)).toStrictEqual(projectIds.slice(0, 200));
+    await inbox.showOlder(projects);
+    const scrolled = shown(inbox, projects);
+    expect(scrolled.length).toBeGreaterThanOrEqual(250);
+    expect(scrolled.length).toBeLessThan(400);
+    expect(scrolled).toStrictEqual(projectIds.slice(0, scrolled.length));
+    await inbox.showOlder(projects, Infinity);
+    expect(shown(inbox, projects)).toStrictEqual([...projectIds, moved]);
+
+    // Deleted Items stays out of history, as Gmail's Trash does.
+    await inbox.showOlder('TRASH', Infinity);
+    expect(shown(inbox, 'TRASH')).toHaveLength(200);
+    expect(graph.requests.length).toBe(asked);
+  });
+
+  it('marks read and archives revealed mail, which stays settled after a reload', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const ids = delivered(graph, 260, 'inbox').toReversed();
+    const inbox = createInbox(graph.native);
+    await inbox.load();
+    await backfilled(inbox);
+    await inbox.showOlder('INBOX', Infinity);
+    const revealed = ready(inbox.getSnapshot()).messages;
+    expect(revealed.map(({ id }) => id)).toStrictEqual(ids);
+    const toRead = revealed.slice(0, -1).findLast(({ unread }) => unread);
+    const toArchive = revealed.at(-1);
+    if (toRead === undefined || toArchive === undefined) {
+      throw new Error('Expected revealed mail');
+    }
+
+    await inbox.organize(toRead, gmailAction.read);
+    await inbox.organize(toArchive, gmailAction.archive);
+    await inbox.load();
+
+    const state = ready(inbox.getSnapshot());
+    expect(state.pending).toBe(0);
+    expect(state.messages.map(({ id }) => id)).toStrictEqual(
+      ids.filter((id) => id !== toArchive.id),
+    );
+    expect(state.messages.find(({ id }) => id === toRead.id)?.unread).toBe(
+      false,
+    );
+    expect(graph.folderOf(toArchive.id)).toBe('archive');
   });
 });

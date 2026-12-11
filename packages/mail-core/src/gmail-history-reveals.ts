@@ -54,6 +54,28 @@ const frontierOf = (
     : (frontier ?? oldest);
 };
 
+// The history a view reveals: Gmail's All Mail, which every view filters, or a Microsoft folder's own.
+export const historyOf = (
+  document: MailboxDocument | undefined,
+  label: string,
+) =>
+  document?.graphHistory === undefined
+    ? document?.history
+    : document.graphHistory.folders.find(({ folder }) => folder === label)
+        ?.history;
+
+// Whether a listing is refilling a cache: Gmail's, or a Microsoft folder's until its delta round is
+// current and while it awaits the refill of a cache a settlement shortened.
+const refilling = (
+  checkpoint:
+    | MailboxDocument['checkpoint']
+    | NonNullable<MailboxDocument['views']>[number]['checkpoint'],
+) =>
+  checkpoint?.kind === 'backfill' ||
+  checkpoint?.kind === 'graph-listing' ||
+  (checkpoint?.kind === 'graph-current' &&
+    checkpoint.refillUntil !== undefined);
+
 const cachedOf = (document: MailboxDocument | undefined, label: string) =>
   label === 'INBOX'
     ? (document?.messages ?? [])
@@ -75,8 +97,8 @@ const covered = (document: MailboxDocument | undefined, label: string) => {
   }
   const listing =
     label === 'INBOX'
-      ? document.checkpoint.kind === 'backfill'
-      : view?.listing !== undefined;
+      ? refilling(document.checkpoint)
+      : view?.listing !== undefined || refilling(view?.checkpoint);
   return cached.length < cacheLimit && !listing;
 };
 
@@ -238,7 +260,12 @@ export function createHistoryReveals<E>({
   // A short cache is complete only after its listing finishes; a removal can leave a refill
   // interrupted. Otherwise every segment must be revealed. Spam and Trash stay outside history.
   const revealedAll = (
-    { label, messages, listing }: NonNullable<MailboxDocument['views']>[number],
+    {
+      label,
+      messages,
+      listing,
+      checkpoint,
+    }: NonNullable<MailboxDocument['views']>[number],
     history: MailboxHistory | undefined,
   ) => {
     const pass = history === undefined ? undefined : shownPass(history);
@@ -246,7 +273,9 @@ export function createHistoryReveals<E>({
       return false;
     }
     return (
-      (messages.length < cacheLimit && listing === undefined) ||
+      (messages.length < cacheLimit &&
+        listing === undefined &&
+        !refilling(checkpoint)) ||
       reveals.get(label)?.names.length === pass.segments.length
     );
   };
@@ -309,7 +338,7 @@ export function createHistoryReveals<E>({
         let changed = unpublished.delete(label);
         for (;;) {
           const current = snapshot();
-          const history = current?.document?.history;
+          const history = historyOf(current?.document, label);
           if (evicted(current?.document, label)) {
             reveals.delete(label);
           }
@@ -397,12 +426,13 @@ export function createHistoryReveals<E>({
         return undefined;
       }
       const document = snapshot()?.document;
+      const history = historyOf(document, label);
       const covers = covered(document, label);
       const existing = reveals.get(label);
       // A scroll in a view its cache covers reads nothing. Search reads the history even then: the
       // backfill can store mail restored to the view before its next synchronization lists it.
       if (
-        document?.history === undefined ||
+        history === undefined ||
         covers === undefined ||
         (covers && existing === undefined && count !== Infinity)
       ) {
@@ -420,8 +450,7 @@ export function createHistoryReveals<E>({
       const visible =
         count === Infinity
           ? 0
-          : withRevealed(label, cachedOf(document, label), document.history)
-              .length;
+          : withRevealed(label, cachedOf(document, label), history).length;
       // A new cursor, or a scroll's turning unlimited, can show rows with no segment left to read.
       if (
         existing === undefined ||
