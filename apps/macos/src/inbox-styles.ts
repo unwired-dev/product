@@ -13,7 +13,7 @@ export const styles = StyleSheet.create({
   panes: { flex: 1, flexDirection: 'row' },
   column: { width: listWidth, borderRightWidth: StyleSheet.hairlineWidth },
   // With the sidebar hidden, the window controls' row: its toggle follows AppKit's controls,
-  // centered 26pt down, and the title starts 16pt below it as in the Figma narrow window.
+  // centered 26pt down, and the heading starts below it as in the Figma narrow window.
   controls: {
     height: 40,
     paddingTop: spacing.m,
@@ -22,11 +22,13 @@ export const styles = StyleSheet.create({
     paddingLeft: 84,
   },
   headingRow: { flexDirection: 'row', alignItems: 'flex-start' },
+  // The frames' List Header: the title 22pt down, centred on the Select button, and the
+  // subtitle 9pt under it.
   heading: {
     flex: 1,
-    gap: 1,
+    gap: 9,
     paddingHorizontal: 14,
-    paddingTop: spacing.l,
+    paddingTop: 22,
     paddingBottom: 10,
   },
   title: { ...textStyles.title3Emphasized },
