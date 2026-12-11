@@ -1251,6 +1251,17 @@ final class InboxTests: XCTestCase {
     XCTAssertFalse(app.buttons["Outbox"].exists)
     app.buttons["All Inboxes"].tap()
     XCTAssertTrue(rowan.waitForExistence(timeout: 10))
+    // #3975: Primary's Drafts screen leaves out Work's Draft. Its count comes from the same Drafts,
+    // so without a count the Primary Profile has none to list.
+    let counted = app.buttons.matching(
+      NSPredicate(format: "label == %@ AND value MATCHES %@", "Drafts", "[0-9]+ Drafts?")
+    ).firstMatch
+    if counted.waitForExistence(timeout: 5) {
+      showDrafts(app)
+      XCTAssertFalse(draft.waitForExistence(timeout: 5))
+      showAllInboxes(app)
+      XCTAssertTrue(rowan.waitForExistence(timeout: 10))
+    }
     // Synthetic Graph holds the Work report a minute after the Undo Send Window.
     XCTAssertLessThan(
       Date().timeIntervalSince(sentAt), 70, "The Primary Profile was checked after Work's send")
@@ -4489,6 +4500,7 @@ final class InboxTests: XCTestCase {
     func reopen(docked: (() -> Void)? = nil) {
       app.terminate()
       app.launch()
+      showDrafts(app)
       XCTAssertTrue(draft.waitForExistence(timeout: 30))
       for _ in 0..<5 where !draft.isHittable {
         app.swipeDown()
@@ -4567,6 +4579,8 @@ final class InboxTests: XCTestCase {
     func open(_ destination: String?) {
       app.terminate()
       app.launch()
+      // The journey left the Drafts screen, which a relaunch keeps; Settings opens from All Inboxes.
+      if destination == nil { showAllInboxes(app) }
       // A tap before the Inbox lists its messages can reach the palette's button before its handler.
       XCTAssertTrue(
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Outlook update 001"))
