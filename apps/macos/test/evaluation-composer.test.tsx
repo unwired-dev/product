@@ -546,11 +546,12 @@ describe('the Tiptap evaluation composer', () => {
     const native: NativeAssistance = {
       availability: () => Promise.resolve('available'),
       summarize: () => Promise.reject(new Error('unused')),
-      // Never settles: the request keeps running.
-      rewrite: (request) => {
-        asked.push(request);
-        return Promise.withResolvers<unknown>().promise;
-      },
+      // Records the request and never settles, so it keeps running.
+      rewrite: (request) =>
+        // oxlint-disable-next-line promise/avoid-new -- The request runs until the test cancels it.
+        new Promise<unknown>(() => {
+          asked.push(request);
+        }),
       suggestReply: () => Promise.reject(new Error('unused')),
       cancel: (request) => {
         cancelled.push(request);
