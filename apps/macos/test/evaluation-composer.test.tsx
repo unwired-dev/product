@@ -1662,9 +1662,9 @@ describe('the Tiptap evaluation composer', () => {
     const dropped = lastAdded();
     // Files dropped elsewhere on the composer, such as on Subject, are attached too, as on the
     // current composer.
-    storage.addFile('file:///notes.txt', 'notes');
+    storage.addFile('file:///photo.png', 'photo');
     await drop('Subject', [
-      { uri: 'file:///notes.txt', name: 'notes.txt', type: 'text/plain' },
+      { uri: 'file:///photo.png', name: 'photo.png', type: 'image/png' },
     ]);
     const droppedOutside = lastAdded();
     // The page can name only assets the host gave it.
@@ -1705,7 +1705,7 @@ describe('the Tiptap evaluation composer', () => {
       resized: commandScript({ type: 'resize', id: chart.id, width: 1024 }),
       pasted: ['Pasted image'],
       dropped: { images: [], attachments: ['scan.png'] },
-      droppedOutside: { images: [], attachments: ['notes.txt'] },
+      droppedOutside: { images: [], attachments: ['photo.png'] },
       removed: { type: 'remove', id: plan.id },
       stored: {
         body: body({ text: 'Hi ' }),
