@@ -824,7 +824,10 @@ presentation authorizes them, cache restoration and Never, loads ending with the
 reader and the Inbox, a new UIDVALIDITY restoring nothing, and the display budget shared
 with Gmail readers. `test/imap-sent-recipients.test.ts` checks which mail keeps whom it was
 addressed to, and `test/imap-sent-history.test.ts` which saved Sent message to an address
-is the latest; `test/thread-mail.test.ts` lists the saved mail of pinned Threads. `test/imap-attachments.test.ts` lists an attachment without a server
+is the latest. `test/thread-mail.test.ts` lists the saved mail of pinned Threads. It also
+reopens a Thread offline, reads the saved Inbox body and downloads the missing Sent
+reply body on retry once the server is reachable.
+`test/imap-attachments.test.ts` lists an attachment without a server
 read, downloads its exact bytes from the message source, opens and shares it, and covers
 an unreachable server, a refused password, locked storage, an expunged message,
 cancellation that aborts the source read and frees its load once the read ends, a new
