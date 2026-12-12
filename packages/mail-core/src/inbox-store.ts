@@ -5138,6 +5138,9 @@ export function createInboxStore(
               : cachedMessages(shown.document).find(
                   ({ id }) => id === message.id,
                 )) ??
+              (state.kind === 'ready'
+                ? listedMessage(state, message.id)
+                : undefined) ??
               found.get(message.id)?.message ??
               message,
           ),
