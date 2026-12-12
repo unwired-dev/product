@@ -216,6 +216,14 @@ export class SyncFailure extends Schema.TaggedError<
   ),
 }) {}
 
+// An answer for another Thread cannot confirm which held replies were deleted.
+export const threadMismatch = () =>
+  new SyncFailure({
+    kind: 'retry',
+    cause: 'thread mismatch',
+    diagnostic: 'another thread',
+  });
+
 // A message or history that Gmail no longer has.
 export class GmailNotFound extends Schema.TaggedError<
   GmailNotFound,
