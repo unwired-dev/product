@@ -416,7 +416,18 @@ failure pauses both kinds of work until the next Inbox synchronization.
   password again, as synchronization does. A folder that is gone or refuses its
   UIDVALIDITY is skipped until the next launch.
 
-Downloaded history is not shown in folder lists or searched yet. Scrolling past a
+While a saved search of a cached folder is under way, the folder lists its downloaded history
+too, so search covers every message of it this device holds, also offline
+([#3977](https://github.com/unwired-dev/product/issues/3977)). The history is read from this
+device's encrypted segments only, the segments a commit adds or renames as they change;
+nothing is asked of the server and nothing new is stored. Each folder lists only its own history at its cached UIDVALIDITY, without the rows a
+read or move marked gone. Only the search results show these rows: other windows' lists and the
+unread counts leave them out, as for [Gmail](gmail-inbox.md#searching-saved-mail). A
+history row shows read state and the star as downloaded, or as changed here since: a change
+the server confirms is saved in the message's downloaded row too, so it still shows once the
+cache no longer lists the message. A change another client makes is not seen in a downloaded
+row, which no later pass reads again. A reader opened on a history row keeps showing it after
+the search ends. A segment that cannot be read leaves the cached messages searched. Scrolling past a
 folder's cached messages still shows only those messages.
 
 ## Reading

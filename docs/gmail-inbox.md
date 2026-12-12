@@ -183,7 +183,9 @@ that this device holds: the newest 200 each view saves and all of its
 in the list as scrolling to its end would, without asking Gmail
 ([#3787](https://github.com/unwired-dev/product/issues/3787)); a Microsoft folder reveals
 [its own](microsoft-mail.md#historical-metadata-backfill) in the same way
-([#3949](https://github.com/unwired-dev/product/issues/3949)). While the backfill is paused or
+([#3949](https://github.com/unwired-dev/product/issues/3949)), and an IMAP folder's search lists
+[its own](imap-mailboxes.md#historical-metadata-backfill), though scrolling does not reveal it
+([#3977](https://github.com/unwired-dev/product/issues/3977)). While the backfill is paused or
 being replaced, search also covers the mail this device saved that the list cannot show yet:
 mail synchronization returned to the view that is older than the history read so far, which
 stays saved until the backfill reaches its date, and the pages a pass after an expired history

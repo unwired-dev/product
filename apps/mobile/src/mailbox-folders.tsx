@@ -7,6 +7,7 @@ import {
   favoriteRow,
   folderListing,
   gmailMailbox,
+  historyMailbox,
   folderUnlisted,
   inboxUnlisted,
   listedFolder,
@@ -34,7 +35,8 @@ import { PinsContext } from './pins.tsx';
 
 const noSubscription = () => () => undefined;
 
-// A Gmail view whose downloaded history a list reveals below its saved messages.
+// A Gmail or Microsoft view whose downloaded history a list reveals below its saved messages, or an
+// IMAP folder whose downloaded history its saved search lists.
 type HistoryView = Readonly<{
   mailbox: InboxMailbox | undefined;
   label: string;
@@ -44,7 +46,7 @@ type HistoryView = Readonly<{
 const revealHistory = (views: readonly HistoryView[], count?: number) =>
   Promise.all(
     views.flatMap(({ mailbox, label }) => {
-      const store = gmailMailbox(mailbox)?.inbox;
+      const store = historyMailbox(mailbox)?.inbox;
       return store === undefined ? [] : [store.showOlder(label, count)];
     }),
   );
@@ -57,7 +59,7 @@ const historyState = ({ mailbox, label }: HistoryView) =>
         mailbox.id,
         label,
         folderUnlisted(mailbox, label),
-        JSON.stringify(gmailMailbox(mailbox)?.state.history),
+        JSON.stringify(historyMailbox(mailbox)?.history),
       ].join('\t');
 
 /**
@@ -67,7 +69,7 @@ const historyState = ({ mailbox, label }: HistoryView) =>
  * to its end would, so saved results cover it without asking the mail server.
  *
  * @param {string} query - The query typed, if any.
- * @param {HistoryView[]} views - The Gmail views searched.
+ * @param {HistoryView[]} views - The views and IMAP folders searched.
  * @param {boolean} bodiesSearched - Whether the saved bodies have answered.
  * @returns {boolean} False until the bodies have answered and the views' stored
  *   history is shown.
@@ -84,7 +86,7 @@ export function useSearchedHistory(
       ? undefined
       : views
           .map(({ mailbox, label }) =>
-            [mailbox?.id, label, gmailMailbox(mailbox) !== undefined].join(
+            [mailbox?.id, label, historyMailbox(mailbox) !== undefined].join(
               '\t',
             ),
           )
@@ -92,7 +94,7 @@ export function useSearchedHistory(
   const search = useEffectEvent(() =>
     views.flatMap(
       ({ mailbox, label }) =>
-        gmailMailbox(mailbox)?.inbox.searchHistory(label) ?? [],
+        historyMailbox(mailbox)?.inbox.searchHistory(label) ?? [],
     ),
   );
   useEffect(() => {
