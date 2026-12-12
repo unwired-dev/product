@@ -1222,6 +1222,24 @@ With a message open, R opens a Reply whose Subject starts with "Re: ". Then
 R, Shift-R and F pressed one by one in the search field type `rRf` there and
 start no other response.
 
+## Mac open row menu journey
+
+The `testOpenRowMenu` journey uses the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3984](https://github.com/unwired-dev/product/issues/3984)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testOpenRowMenu
+```
+
+With a message open, Control-clicking its row shows Reply, Reply All, Forward,
+Archive, Move to…, Pin and Delete, captured as "Open row menu" for the design
+judge against the Context — Row frames. Choosing Reply All opens a Reply whose
+Subject starts with "Re: ". `testOpenRowMenuDark` runs it in Dark.
+
 ## Mac composer focus journey
 
 The `testComposerOpeningFocus` journey uses the same
@@ -1355,6 +1373,26 @@ template leaves without asking, and the Pilot follow-up opens again with its sav
 subject. A further change then meets Quit, which asks too; Don't Save closes Settings
 and the app quits. The captures "No templates", "New Template", "M1 Insert Variable", "Save
 changes question" and "M1 Templates" are named with the appearance.
+
+## Mac Manage Templates journey
+
+The `testManageTemplates` journey and its `Dark` variant use the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey), without its Gmail mailbox
+([#3987](https://github.com/unwired-dev/product/issues/3987)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testManageTemplates
+```
+
+A New Message saves the frames' three templates through New Template from This
+Message…: Lease confirmation and Out of office with their subjects, and Shipping
+address with none. The Templates menu then lists them above New Template from This
+Message… and Manage Templates…, captured as "Templates menu" for the design judge
+against the Templates menu frames. Manage Templates… opens Settings at Templates
+with Lease confirmation open, and the Draft stays open.
 
 ## Mac connection colors journey
 

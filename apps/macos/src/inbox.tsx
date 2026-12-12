@@ -2139,6 +2139,7 @@ export function Inbox({
                     selected?.mailbox === item.mailbox.id &&
                     selected.id === item.message.id
                   }
+                  connection={item.mailbox.id}
                   checked={selection.checked(item.mailbox.id, item.message.id)}
                   status={
                     section.key === 'gmail' || results === undefined

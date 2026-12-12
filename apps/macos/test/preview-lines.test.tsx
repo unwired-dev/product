@@ -54,6 +54,7 @@ describe('settings › Appearance › Message list', () => {
           mailbox={undefined}
           status={undefined}
           selected={false}
+          connection="alex"
           onSelect={jest.fn()}
           now={Date.parse(message!.receivedAt)}
         />

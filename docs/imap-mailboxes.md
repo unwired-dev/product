@@ -244,8 +244,8 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   [last update](gmail-inbox.md#behavior).
 - After a successful folder synchronization, a saved body is removed when its
   message appears in neither a cached folder's list nor a still-shown view of an
-  evicted folder. This includes messages expunged from a folder or replaced by a new
-  UIDVALIDITY.
+  evicted folder, and no folder's downloaded history keeps it. This includes messages
+  expunged from a folder or replaced by a new UIDVALIDITY.
   Bodies for rows still shown from an evicted folder remain eligible for retention.
   Those rows survive an Inbox reload while the folder remains selectable, including
   password repair for the same connection. Closing access or replacing the
@@ -427,8 +427,14 @@ history row shows read state and the star as downloaded, or as changed here sinc
 the server confirms is saved in the message's downloaded row too, so it still shows once the
 cache no longer lists the message. A change another client makes is not seen in a downloaded
 row, which no later pass reads again. A reader opened on a history row keeps showing it after
-the search ends. A segment that cannot be read leaves the cached messages searched. Scrolling past a
-folder's cached messages still shows only those messages.
+the search ends. The body it opens is kept as Gmail keeps one opened from All Mail's history,
+under the same body budget, so it reopens offline and saved search matches it
+([#3992](https://github.com/unwired-dev/product/issues/3992)). The folder's history records it
+until the message leaves that history: a move or a folder read marks it gone, an expunge check
+drops it, a new UIDVALIDITY discards the history, or the folder is retired. A body the budget
+evicted leaves the record the next time that history keeps a body. A segment that cannot be read
+leaves the cached messages searched. Scrolling past a folder's cached messages still shows only
+those messages.
 
 ## Reading
 

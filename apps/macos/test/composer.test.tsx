@@ -522,7 +522,13 @@ const saveAndClose = async () => {
 async function composeWithTemplates(
   edit: (draft: Draft) => Draft,
   seed?: (store: ReturnType<typeof createMailTemplates>) => Promise<void>,
-  sync?: NativeSendReminderSync,
+  {
+    sync,
+    openAccount = ignore,
+  }: {
+    readonly sync?: NativeSendReminderSync;
+    readonly openAccount?: (destination?: string) => void;
+  } = {},
 ) {
   const registration = account(connected(['alex@example.invalid']));
   const storage = createSyntheticDrafts(() => 'synthetic-product-account');
@@ -548,6 +554,7 @@ async function composeWithTemplates(
         initialDraft={id}
         mailTemplates={templates.store}
         sendReminders={reminders.store}
+        openAccount={openAccount}
       />,
     );
     await screen.findByLabelText('Message body');
@@ -1097,6 +1104,60 @@ describe('composing Drafts', () => {
     for (const name of tokens) {
       expect(screen.getByRole('button', { name })).toBeOnTheScreen();
     }
+  });
+
+  it('leads the open message’s row menu with the reader’s Reply, Reply All and Forward, as on iPhone and iPad (#3984)', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const gmail = createSyntheticGmail({ messages: 0 });
+    gmail.createLabel('Travel');
+    gmail.deliver({ subject: 'Lunch' });
+    const message = gmail.deliver({
+      subject: 'Plans',
+      content: { text: 'Shall we meet on Friday?' },
+      headers: { To: 'alex@example.invalid', Cc: 'carol@example.invalid' },
+    });
+    await render(
+      <ReaderApp
+        drafts={createDrafts(storage.native, registration)}
+        gmail={gmail}
+        message={message}
+        registration={registration}
+        listed
+      />,
+    );
+    await screen.findByRole('button', { name: 'Reply All' });
+    const titles = (name: RegExp) =>
+      assetMenuOf(screen.getByRole('button', { name })).sections.map(
+        ({ items }) => items.map(({ title }) => title),
+      );
+    expect(titles(/\. Plans/u)).toStrictEqual([
+      ['Reply', 'Reply All', 'Forward'],
+      ['Archive', 'Move to…'],
+      [expect.stringMatching(/^Mark as /u), 'Pin'],
+      ['Delete'],
+    ]);
+    // Another row keeps its own actions.
+    expect(titles(/\. Lunch/u)).toStrictEqual([
+      ['Archive'],
+      ['Mark as Read', 'Pin'],
+      ['Delete'],
+    ]);
+    const { sections, onSelect } = assetMenuOf(
+      screen.getByRole('button', { name: /\. Plans/u }),
+    );
+    expect(
+      sections[1]?.items[1]?.items?.map(({ title }) => title),
+    ).toStrictEqual(['Travel']);
+    const replyAll = sections[0]?.items[1];
+    ok(replyAll);
+    await act(async () => {
+      onSelect({ nativeEvent: { id: replyAll.id } });
+    });
+    await expect(
+      screen.findByRole('button', { name: 'Cc: carol@example.invalid' }),
+    ).resolves.toBeOnTheScreen();
   });
 
   describe('thank and Reply (#3897)', () => {
@@ -4460,7 +4521,12 @@ describe('composing Drafts', () => {
           },
         ],
       },
-      { items: [{ id: 'save', title: 'New Template from This Message…' }] },
+      {
+        items: [
+          { id: 'save', title: 'New Template from This Message…' },
+          { id: 'manage', title: 'Manage Templates…' },
+        ],
+      },
     ]);
     await chooseMenuItem('Lease confirmation');
     expect(shownBody()).toStrictEqual([
@@ -4511,7 +4577,12 @@ describe('composing Drafts', () => {
           { id: 'tryAgain', title: 'Try Again' },
         ],
       },
-      { items: [{ id: 'save', title: 'New Template from This Message…' }] },
+      {
+        items: [
+          { id: 'save', title: 'New Template from This Message…' },
+          { id: 'manage', title: 'Manage Templates…' },
+        ],
+      },
     ];
     const listed = [
       {
@@ -4529,7 +4600,12 @@ describe('composing Drafts', () => {
           },
         ],
       },
-      { items: [{ id: 'save', title: 'New Template from This Message…' }] },
+      {
+        items: [
+          { id: 'save', title: 'New Template from This Message…' },
+          { id: 'manage', title: 'Manage Templates…' },
+        ],
+      },
     ];
     // Reads settle before the menu opens again; it shows what it had when it opened.
     const settled = async (profile = defaultProfile) => {
@@ -4576,6 +4652,28 @@ describe('composing Drafts', () => {
     await settled();
     await press('Templates');
     expect(menuSections()).toStrictEqual(listed);
+  });
+
+  it('opens Settings › Templates from Manage Templates… and keeps the Draft open', async () => {
+    expect.hasAssertions();
+    const openAccount = jest.fn<undefined, [string?]>();
+    await composeWithTemplates(
+      (draft) => ({
+        ...draft,
+        subject: 'Rent reminder',
+        body: [{ kind: 'paragraph', spans: [{ text: 'Rent is due' }] }],
+      }),
+      undefined,
+      { openAccount },
+    );
+    await press('Templates');
+    await chooseMenuItem('Manage Templates…');
+    expect(openAccount.mock.calls).toStrictEqual([['templates']]);
+    expect(screen.getByLabelText('Subject')).toHaveProp(
+      'value',
+      'Rent reminder',
+    );
+    expect(shownBody()).toStrictEqual([[{ text: 'Rent is due' }]]);
   });
 
   it('saves a Draft as a new template and stores nothing it refuses', async () => {
@@ -4810,6 +4908,35 @@ describe('composing Drafts', () => {
     expect(screen.getByLabelText('Subject')).toHaveProp('value', 'This window');
     expect(screen.queryByText(/^Reminder for /u)).toBeNull();
     reading.mockRestore();
+  });
+
+  it('says a reminder whose time has passed is due and nothing was sent', async () => {
+    expect.hasAssertions();
+    const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+    const pending =
+      'One of your devices will remind you to finish this Draft. It won’t send it.';
+    const due = 'This reminder is due. Nothing has been sent.';
+    const subject = await composeWithTemplates((draft) => ({
+      ...draft,
+      subject: 'Keys for the flat',
+    }));
+    const remindAt = async (dueAt: number) => {
+      await subject.reminders.store.remind(defaultProfile, {
+        draft: subject.id,
+        dueAt,
+        timeZone,
+      });
+      await screen.unmount();
+      await subject.reopen();
+    };
+
+    await remindAt(Date.now() + 3_600_000);
+    expect(screen.getByText(pending)).toBeOnTheScreen();
+    expect(screen.queryByText(due)).toBeNull();
+
+    await remindAt(Date.now() - 3_600_000);
+    expect(screen.getByText(due)).toBeOnTheScreen();
+    expect(screen.queryByText(pending)).toBeNull();
   });
 
   it('keeps a stale editor on its own conflicting copy', async () => {
@@ -6470,11 +6597,14 @@ function ReaderApp({
   message,
   senders,
   mailboxes: providedMailboxes,
+  listed = false,
 }: {
   readonly registration: ReturnType<typeof account>;
   readonly drafts: ReturnType<typeof createDrafts>;
   readonly gmail: ReturnType<typeof createSyntheticGmail>;
   readonly message: string;
+  // Whether the list shows the open message's row selected, as an Inbox window does.
+  readonly listed?: boolean;
   readonly senders?: ReturnType<typeof mailboxesOf>;
   readonly mailboxes?: MailboxList;
 }) {
@@ -6508,7 +6638,7 @@ function ReaderApp({
           composing={composing}
           onCompose={setComposing}
           onSelect={ignore}
-          selected={undefined}
+          selected={listed ? { mailbox: alex, id: message } : undefined}
         />
         {composing === undefined ? (
           <View testID="message-reader">

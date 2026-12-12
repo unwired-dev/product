@@ -167,6 +167,9 @@ const FolderHistorySchema = Schema.Struct({
   complete: Schema.optionalKey(Schema.Literal(true)),
   // Some segment's messages were saved with their recipients.
   addressed: Schema.optionalKey(Schema.Literal(true)),
+  // Messages no cached folder lists whose bodies, opened from this history, the device keeps until
+  // they leave it (#3992).
+  bodies: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
 });
 export type ImapFolderHistory = typeof FolderHistorySchema.Type;
 

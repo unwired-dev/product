@@ -1,17 +1,30 @@
 import type { Message } from '@private-email/mail-core';
+import type { Command } from '@private-email/mail-core/commands';
 import type { Draft } from '@private-email/mail-core/drafts';
 import type { ImapMessage } from '@private-email/mail-core/imap-inbox';
 import type { GmailMessage } from '@private-email/mail-core/inbox-store';
 import type { ReactNode } from 'react';
 
-import { rowContextMenu } from '@private-email/mail-core/context-menu';
+import { commandTarget } from '@private-email/mail-core/commands';
+import {
+  messageCommands,
+  readerRowMenu,
+  rowContextMenu,
+} from '@private-email/mail-core/context-menu';
 import { draftRowLabel, draftSummary } from '@private-email/mail-core/drafts';
 import {
   messageRowLabel,
   messageRowPreview,
 } from '@private-email/mail-core/mailboxes';
 import { previewOf, textOf } from '@private-email/mail-core/semantic-document';
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -20,6 +33,7 @@ import {
   View,
 } from 'react-native';
 
+import { useCommandRegistry } from './command-palette.tsx';
 import { ContextMenu, SFSymbol } from './design.tsx';
 import { styles } from './inbox-styles.ts';
 import { Label } from './label.tsx';
@@ -35,6 +49,8 @@ export type RowAction = Readonly<{
   run: () => void;
 }>;
 const noActions: readonly RowAction[] = [];
+const noCommands: readonly Command[] = [];
+const noSubscription = () => () => undefined;
 
 // Whether Shift was held for a click, which React Native macOS reports on the press's touch.
 const shifted = (touch: object) =>
@@ -110,6 +126,10 @@ interface MessageRowProps {
   readonly now: number;
   // The last row above the next day's divider, which draws no separator.
   readonly beforeDivider?: boolean | undefined;
+  // The message's mailbox. While the row is selected, its message is open in the reader, and the
+  // row's menu leads with the reader's Reply, Reply All and Forward and adds its Move to…, as on
+  // iPhone and iPad.
+  readonly connection: string;
 }
 
 type DrawnRowProps = Omit<MessageRowProps, 'actions'> & {
@@ -152,6 +172,7 @@ function DrawnRowView({
   onRun,
   now,
   beforeDivider = false,
+  connection,
 }: DrawnRowProps) {
   const colors = usePalette();
   const primaryColor = selected ? colors.accentOnFill : colors.textPrimary;
@@ -163,18 +184,33 @@ function DrawnRowView({
   const previewLines = usePreviewLines(useProfile());
   const attachment = 'attachment' in message && message.attachment;
   const label = messageRowLabel(t, message, { pinned, mailbox, status });
+  // Only the open message's row follows the commands the reader offers.
+  const registry = useCommandRegistry();
+  const offered = useSyncExternalStore(
+    selected ? registry.subscribe : noSubscription,
+    () => (selected ? registry.getSnapshot() : noCommands),
+  );
+  const menu = rowContextMenu(
+    t,
+    message.id,
+    actions.map(({ name }) => ({
+      name,
+      run: () => {
+        onRun(name);
+      },
+    })),
+  );
+  const target = commandTarget(connection, message);
   const row = (
     <ContextMenu
-      sections={rowContextMenu(
-        t,
-        message.id,
-        actions.map(({ name }) => ({
-          name,
-          run: () => {
-            onRun(name);
-          },
-        })),
-      )}>
+      sections={
+        selected
+          ? readerRowMenu(t, menu, {
+              target,
+              commands: messageCommands(offered, target),
+            })
+          : menu
+      }>
       <Pressable
         accessibilityActions={actions.map(({ name, label: actionLabel }) => ({
           name,
