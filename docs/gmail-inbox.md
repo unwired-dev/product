@@ -2352,6 +2352,10 @@ first and next pages, independent authorization/server refusals, and literal `+`
 query encoding.
 Real Gmail search semantics are pre-release evidence.
 
+In the synthetic Gmail test for #4028, a complete Thread refresh drops a deleted
+reply while a search is in flight. The older search response cannot put the
+reply back in the Thread or the Inbox's held results.
+
 The attachment/search integration journey downloads and presents an archived
 result without caching its body, preserves the file through ordinary synchronization,
 and deletes it on remote or optimistic Inbox removal, last-reader closure and Inbox
