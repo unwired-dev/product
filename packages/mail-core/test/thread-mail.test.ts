@@ -765,26 +765,57 @@ describe('the saved IMAP mail of some Threads', () => {
 describe("the saved IMAP mail of an opened message's Thread", () => {
   const root = '<plans@example.invalid>';
 
-  it('reopens replies offline without the original message and retries the missing Sent body online', async () => {
+  it('opens the same Thread offline from either reply when the original is missing', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Sent', ['sent']);
+    const parent = '<question@example.invalid>';
+    const subject = 'Re: Plans';
+    const received = `7.${imap.deliver('INBOX', {
+      subject,
+      received: day(1),
+      messageId: parent,
+      inReplyTo: root,
+    })}.INBOX`;
+    const sent = `3.${imap.deliver('Sent', {
+      subject,
+      received: day(2),
+      inReplyTo: parent,
+      firstReference: root,
+    })}.Sent`;
+    imap.deliver('INBOX', { subject, received: day(3) });
+    const inbox = await downloaded(imap);
+    await inbox.openFolder('Sent');
+    inbox.forget();
+
+    imap.server.failure = 'offline';
+    const reopened = createImapInbox(imap.native);
+    onTestFinished(() => reopened.forget());
+    await reopened.load();
+    const reads = imap.server.reads.length;
+    const expected = [sent, received];
+    expect(ids(await reopened.savedThread(sent))).toStrictEqual(expected);
+    expect(ids(await reopened.savedThread(received))).toStrictEqual(expected);
+    expect(imap.server.reads).toHaveLength(reads);
+  });
+
+  it('reopens the Thread offline without Drafts, Spam or Trash and retries the missing Sent body online', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
     imap.addFolder('Sent', ['sent']);
     imap.addFolder('Drafts', ['drafts']);
     imap.addFolder('Junk', ['junk']);
     imap.addFolder('Trash', ['trash']);
-    const parent = '<question@example.invalid>';
     const opened = `7.${imap.deliver('INBOX', {
-      subject: 'Re: Plans',
+      subject: 'Plans',
       received: day(1),
-      messageId: parent,
-      inReplyTo: root,
+      messageId: root,
       body: 'Which day?',
     })}.INBOX`;
     const reply = `3.${imap.deliver('Sent', {
       subject: 'Re: Plans',
       received: day(2),
-      inReplyTo: parent,
-      firstReference: root,
+      inReplyTo: root,
       body: 'Friday works.',
     })}.Sent`;
     imap.deliver('Drafts', {
@@ -803,7 +834,7 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
       received: day(5),
       inReplyTo: root,
     });
-    imap.deliver('INBOX', { subject: 'Re: Plans', received: day(6) });
+    imap.deliver('INBOX', { subject: 'Plans', received: day(6) });
     const inbox = await downloaded(imap);
     inbox.retainMessage(opened);
     await inbox.readMessage(opened);
@@ -814,11 +845,9 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
     onTestFinished(() => reopened.forget());
     await reopened.load();
     const reads = imap.server.reads.length;
-    const fromInbox = ids(await reopened.savedThread(opened));
-    const fromSent = ids(await reopened.savedThread(reply));
-    expect([fromInbox, fromSent]).toStrictEqual([
-      [reply, opened],
-      [reply, opened],
+    expect(ids(await reopened.savedThread(opened))).toStrictEqual([
+      reply,
+      opened,
     ]);
     reopened.retainMessage(opened);
     await reopened.readMessage(opened);
