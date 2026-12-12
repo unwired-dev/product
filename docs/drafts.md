@@ -696,8 +696,8 @@ On iPhone the Add files menu ends with Insert Template…, and on iPad the forma
 bar ends with the Templates button
 ([#2047](https://github.com/unwired-dev/product/issues/2047)). Either opens a menu
 of the Draft's Mail Profile's templates, never another Profile's, each with
-"Subject: …" or "No subject · body only", then New Template from This Message….
-Choosing a template applies it by the rules above. New Template from This
+"Subject: …" or "No subject · body only", then New Template from This Message…
+and Manage Templates…. Choosing a template applies it by the rules above. New Template from This
 Message… asks for a name in the system text prompt and saves the Draft's subject
 and body, without recipients or files, as a new template of the Draft's Profile;
 the Draft does not change. A blank name, a body with an Inline Image or a table, or a
@@ -706,8 +706,11 @@ templates when it opens and after it saves one. As on Mac, a read that fails kee
 the Profile's last list; when there is none, the menu says Templates unavailable
 in the system menu's section title, on iPad in place of its Insert Template title
 and on iPhone at the top of the Insert Template… submenu, and Try Again reads them again
-([#3474](https://github.com/unwired-dev/product/issues/3474)). Manage Templates… follows in
-a later #850 slice.
+([#3474](https://github.com/unwired-dev/product/issues/3474)). Manage Templates… opens
+Settings at Templates. In a regular iPad window Settings covers the composer, which keeps
+its Draft as it is beneath it; the iPhone and compact iPad sheet first leaves the composer
+as a command chosen in its Command Palette does, asking about a changed Draft, and Cancel
+opens nothing ([#3996](https://github.com/unwired-dev/product/issues/3996)).
 
 On Mac, Settings › Templates, after Signatures, edits the templates
 ([#3739](https://github.com/unwired-dev/product/issues/3739), a slice of

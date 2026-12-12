@@ -1876,7 +1876,10 @@ describe('the Tiptap evaluation composer', () => {
             ['Lease confirmation', 'Subject: Lease signing on Thursday', false],
             ['Steps', 'No subject · body only', false],
           ],
-          [['New Template from This Message…', undefined, undefined]],
+          [
+            ['New Template from This Message…', undefined, undefined],
+            ['Manage Templates…', undefined, undefined],
+          ],
         ]);
       });
       await chooseTemplateItem('Lease confirmation');
@@ -2020,9 +2023,12 @@ describe('the Tiptap evaluation composer', () => {
     },
   );
 
-  const save = [['New Template from This Message…', undefined, undefined]];
+  const save = [
+    ['New Template from This Message…', undefined, undefined],
+    ['Manage Templates…', undefined, undefined],
+  ];
 
-  // A Profile without templates keeps Insert Template, with New Template from This Message… under it.
+  // A Profile without templates keeps Insert Template, with New Template from This Message… and Manage Templates… under it.
   it.each([
     [
       'a template',

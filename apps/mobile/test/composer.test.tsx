@@ -596,9 +596,11 @@ async function composeWithTemplates(
   {
     seed,
     sync,
+    openAccount,
   }: Readonly<{
     seed?: (store: ReturnType<typeof createMailTemplates>) => Promise<void>;
     sync?: NativeSendReminderSync;
+    openAccount?: (destination?: string) => void;
   }> = {},
 ) {
   const registration = account(connected(['alex@example.invalid']));
@@ -628,6 +630,7 @@ async function composeWithTemplates(
             initialDraft={id}
             mailTemplates={templates.store}
             sendReminders={reminders.store}
+            {...(openAccount === undefined ? {} : { openAccount })}
           />
         </ComposerLayoutContext>
       </StrictMode>,
@@ -5212,7 +5215,10 @@ describe('composing Drafts', () => {
           ],
           ['Shipping address', 'No subject · body only', undefined],
         ],
-        [['New Template from This Message…', undefined, undefined]],
+        [
+          ['New Template from This Message…', undefined, undefined],
+          ['Manage Templates…', undefined, undefined],
+        ],
       ]);
       await chooseTemplateItem('Lease confirmation');
       expect(shownSpans()).toStrictEqual([
@@ -5251,7 +5257,10 @@ describe('composing Drafts', () => {
           });
         },
       });
-      const save = [['New Template from This Message…', undefined, undefined]];
+      const save = [
+        ['New Template from This Message…', undefined, undefined],
+        ['Manage Templates…', undefined, undefined],
+      ];
       const unavailable = [
         [['Templates unavailable'], ['Try Again', undefined, undefined]],
         save,
@@ -5301,7 +5310,7 @@ describe('composing Drafts', () => {
       await settled();
       expect(templateGroups()).toStrictEqual(listed);
       // A Profile without templates read on Try Again keeps iPad's Insert Template, with New
-      // Template from This Message… under it.
+      // Template from This Message… and Manage Templates… under it.
       templates.state.unreadable = true;
       await moveTo('work');
       expect(templateGroups()).toStrictEqual(unavailable);
@@ -5311,6 +5320,26 @@ describe('composing Drafts', () => {
       expect(templateGroups()).toStrictEqual([...empty, [...heading, ...save]]);
     },
   );
+
+  // A composer outside a sheet, as in a regular iPad window, lies beneath Settings.
+  it('opens Settings at Templates from Manage Templates… and keeps the Draft open as it is', async () => {
+    expect.hasAssertions();
+    const openAccount = jest.fn<undefined, [string?]>();
+    await composeWithTemplates('regular', (draft) => draft, { openAccount });
+    await fireEvent.changeText(
+      screen.getByLabelText('Subject'),
+      'Lease signing',
+    );
+    await chooseTemplateItem('Manage Templates…');
+    // The window's Profile scopes Settings, as for every destination it opens.
+    expect(openAccount.mock.calls).toStrictEqual([
+      ['templates', undefined, { profile: defaultProfile }],
+    ]);
+    expect(screen.getByLabelText('Subject')).toHaveProp(
+      'value',
+      'Lease signing',
+    );
+  });
 
   it.each(['compact'] as const)(
     'saves a Draft as a new template on %s and stores nothing it refuses',

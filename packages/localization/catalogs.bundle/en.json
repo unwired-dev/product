@@ -1654,6 +1654,7 @@
       "subject": "Subject: {{subject}}",
       "bodyOnly": "No subject · body only",
       "newFromMessage": "New Template from This Message…",
+      "manage": "Manage Templates…",
       "nameTitle": "New Template",
       "nameDetail": "Saves this message’s subject and body, without recipients or files, as a template for this Profile.",
       "name": "Template name",
