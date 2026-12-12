@@ -1555,9 +1555,31 @@ reorder handle, and dragging Microsoft's handle above Gmail's moves it first. Af
 Standard Order returns Gmail to the top. The captures "I1 Connections" and "I3 Editing" (iPad:
 "P1 Connections" and "P3 Editing order") are named with the appearance. The accessibility audit
 accepts its Dynamic Type finding only for Use Standard Order, a SwiftUI button the audit cannot
-measure: the journey relaunches at the largest text size, scrolls to the button, checks that it is
-hittable and more than 1.5 times its default height, and captures "Accounts at the largest text
-size".
+measure, and on iPhone for the footer, which it at times reports as only partly growing: the
+journey relaunches at the largest text size, scrolls to the button, checks that it is hittable and
+that it and the footer are more than 1.5 times their default height, and captures "Accounts at the
+largest text size".
+
+## iPhone and iPad connection colors journey
+
+`testConnectionColors` runs on a `registration-performance` Release build with
+`UNWIRED_JOURNEY=testConnectionColors`
+([#3997](https://github.com/unwired-dev/product/issues/3997)). It signs in with Apple, connects
+Microsoft, adds the synthetic Gmail mailbox and confirms the Recovery Key, then opens Settings ›
+Accounts, in landscape on iPad. Gmail's row reads "Gmail, other@example.invalid, No color" and
+opens its Color page, where No color is selected, and audits it. Blue saves; Teal, the second Color save, which
+the synthetic Convex refuses once, keeps Blue selected and shows "Couldn’t save Teal. Gmail stays Blue.", which VoiceOver reads
+with the address, "Couldn’t save Teal. other@example.invalid stays Blue.", captured as "I2 Color, save failed" (iPad: "P2 …") before the page's accessibility audit.
+**Try Again** saves Teal, and back on Accounts the row names it, captured as "I1 Accounts,
+colored" (iPad: "P1 …"). Settings' way back to the Inbox then shows Gmail's unread dots in Teal,
+captured as "Inbox, Gmail colored Teal". It then relaunches at the largest text size and opens the
+Color page again for a third audit, before scrolling, and its header and footer must each be at
+least half as tall again, captured as "Color at the largest text size". The relaunch starts the
+synthetic Convex again, so Blue saves and Purple is refused, and the toast's **Try Again** must be
+half as wide again as at the default size. The audit reports iPhone's footer as only partly
+growing; on iPad, with the toast showing, any of the page's header, Color names, footer and **Try
+Again**, several in one run or none, which the size checks above cover; and the iPad Light toast's glass **Try Again** as failing contrast though its
+drawn label measures 10.2:1. All are known gaps. Captures are named with the appearance.
 
 ## iPhone and iPad New Label journey
 

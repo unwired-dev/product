@@ -490,6 +490,11 @@ read it from the root `.env.local` or the `MICROSOFT_GRAPH_CLIENT_ID` repository
 
 ## Deterministic evidence
 
+In `packages/mail-core/test/pins-mailbox.test.ts`, two synthetic Microsoft mailboxes
+share the same conversation and message IDs. Pins lists each mailbox’s own Inbox
+message and Sent reply once. Only the mailbox missing the Thread asks Graph for it.
+Unpinning the saved Thread leaves both messages from the other mailbox in Pins.
+
 Shared tests drive the Microsoft Inbox through a controlled Graph mailbox: the
 first list and delta round, later changes after relaunch, partial and repeated delta identities, an expired delta link,
 bounded delta continuation work with saved progress for retry,
@@ -512,10 +517,37 @@ account's first mailbox without asking Google for mail, and cover cancellation, 
 consent, a missing mail scope, an unavailable mailbox and reauthorization. Both
 hosts' rendered tests connect Microsoft mail first and show its Inbox.
 
+In `packages/mail-core/test/microsoft-mail.test.ts`, the Inbox loads a Sent Items
+reply through Thread history. When synthetic Graph returns HTTP 503 for the
+reply’s body, the received message stays readable and both messages stay in
+order. Retrying just the body shows the reply’s text without duplicating
+either message. This checks the adapter only, without a native client or a
+live mailbox.
+
 In `packages/mail-core/test/thread-history.test.ts`, a [Thread refresh](catch-up.md#thread-view)
 that reaches the 100-message limit adds an archived message missing from the first
 read. The Inbox keeps a Sent reply deleted from synthetic Graph until a complete
-read confirms it is gone.
+read confirms it is gone. If the second page returns HTTP 503, the Inbox keeps
+the previous Thread and shows none of the new replies from the first page.
+A successful retry adds the new replies and removes the deleted one.
+The test also checks the 100-page limit independently of the message count.
+When 100 empty pages each link to a new page, the read stops as incomplete
+without requesting page 101. On retry, a Sent reply on the final page after
+99 empty pages joins the opened message and the read completes.
+When the first two 50-message pages share a message, the read reaches the
+Sent reply on page three and completes with 100 distinct messages. Adding a
+101st message leaves the same 100 in the Thread and the read incomplete.
+
+Another test reads one message per page from synthetic Graph. When a reply
+moves from Sent Items to Deleted Items, the refreshed Inbox Thread keeps the
+archived message and omits the reply. The reply’s own Thread in Deleted Items
+lists only that message, without Sent recipients. Moving it back and refreshing
+restores the reply once, in order, with its recipients.
+
+The tests also cover a move while the Thread is loading. The first page lists a
+reply in Sent Items. Before the next page arrives, a search finds that reply in
+Deleted Items. The completed read adds the archived message and keeps the reply
+in Deleted Items. A fresh read picks up its return to Sent Items.
 
 History tests in `packages/mail-core/test/microsoft-history.test.ts` download the
 Inbox, Sent Items, Archive and a folder of the mailbox's own while leaving out Deleted

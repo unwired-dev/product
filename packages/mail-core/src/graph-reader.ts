@@ -71,6 +71,7 @@ import {
   providerWrite,
   rejectedGrant,
   SyncFailure,
+  threadMismatch,
 } from './mailbox-read.ts';
 import { calendarPart, calendarType, partText } from './message-body.ts';
 import {
@@ -1128,28 +1129,37 @@ export function createGraphReader(
     }
     let url = graphThread(threadId, threadLimit);
     const seen = new Set<string>();
-    const rows: Array<Parameters<typeof placedMessage>[0]> = [];
+    const rows = new Map<string, Parameters<typeof placedMessage>[0]>();
     let complete = false;
     while (seen.size < threadLimit && !seen.has(url)) {
       seen.add(url);
-      const page = yield* graphRead(scope)(url, decodeGraphSearch);
-      const remaining = threadLimit - rows.length;
-      rows.push(...page.value.slice(0, remaining));
+      const page = yield* graphRead(scope)(url, decodeGraphSearch).pipe(
+        Effect.filterOrFail(
+          ({ value }) => value.every((row) => row.conversationId === threadId),
+          threadMismatch,
+        ),
+      );
+      // Overlapping pages can repeat a message. Count its ID once and keep its last placement.
+      for (const row of page.value) {
+        rows.set(row.id, row);
+      }
       const next = page['@odata.nextLink'];
-      if (next === undefined || rows.length === threadLimit) {
-        complete = next === undefined && page.value.length <= remaining;
+      if (next === undefined || rows.size >= threadLimit) {
+        complete = next === undefined && rows.size <= threadLimit;
         break;
       }
       url = next;
     }
-    if (rows.length === 0 && complete) {
+    if (rows.size === 0 && complete) {
       return id === undefined
         ? yield* loneMessage(scope, threadId)
         : Option.none<ThreadRead>();
     }
     const roles = yield* folderRoles(scope);
     return Option.some<ThreadRead>({
-      messages: rows.map((message) => placedMessage(message, roles)),
+      messages: [...rows.values()]
+        .slice(0, threadLimit)
+        .map((message) => placedMessage(message, roles)),
       complete,
     });
   });

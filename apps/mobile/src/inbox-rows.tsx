@@ -73,6 +73,7 @@ function Marked({
 export function MessageRow({
   message,
   mailbox,
+  unreadColor,
   status,
   selected,
   pinned = false,
@@ -88,6 +89,8 @@ export function MessageRow({
   readonly message: Message | GmailMessage | ImapMessage;
   // Shown when the Inbox holds more than one mailbox.
   readonly mailbox: string | undefined;
+  // The unread dot's fill: its connection's display Color, or the accent without one.
+  readonly unreadColor: string;
   // Whether a search result's body is saved on this device, once known.
   readonly status: string | undefined;
   readonly selected: boolean;
@@ -260,6 +263,7 @@ export function MessageRow({
               )}
               {message.unread ? (
                 <View
+                  testID="unread-dot"
                   style={[
                     unread,
                     {
@@ -267,7 +271,7 @@ export function MessageRow({
                       backgroundColor:
                         pressed || (ipad && checked === true)
                           ? colors.accentInk
-                          : colors.accentUnread,
+                          : unreadColor,
                     },
                     selected && { backgroundColor: colors.accentOnFill },
                   ]}

@@ -541,6 +541,12 @@ still without asking the provider, until a message of the Thread is saved; the s
 from then on. It resolves `read` once the
 provider answered, also with no such Thread, and `failed` when it could not be read.
 
+If Microsoft repeats a message across pages, Pins lists it once by message ID
+([#4053](https://github.com/unwired-dev/product/issues/4053)). In the synthetic Graph
+test in `packages/mail-core/test/pins-mailbox.test.ts`, a Sent reply ends one page
+and starts the next. Pins lists the newer message, the reply and the original in
+that order. This test does not exercise live Graph or the native clients.
+
 `createPinsMailbox` (`@private-email/mail-core/mailboxes`, [#3593](https://github.com/unwired-dev/product/issues/3593))
 puts these answers together for one window: it reads the [Pins](#pins) of the window's mailboxes,
 asks each store for its pinned Threads' saved mail and lists the messages newest first across
@@ -2233,6 +2239,10 @@ relaunch, removed labels, the bound of eight views and the listing that refills 
   message IDs (#4014). When one connection loses an archived reply, its body
   reports missing and the next complete Thread read drops it. The other
   connection keeps its own reply and readable body;
+- attachment cleanup when a complete Thread refresh drops two deleted Gmail
+  replies (#4045). With both readers still open, the store discards one file
+  on refresh and the other when the synthetic save returns. This test exercises
+  mail-core with synthetic Gmail and storage, without a live account or native files;
 - received attachments (#610): listing names, sizes and availability without
   attachment requests, oversized attachments, safe names, exact-byte downloads,
   incomplete and undecodable data, transfer-abort propagation, cancellation including during the native save,
@@ -2351,6 +2361,17 @@ suite sends search GET requests through the real URLSession transport with contr
 first and next pages, independent authorization/server refusals, and literal `+` and `&`
 query encoding.
 Real Gmail search semantics are pre-release evidence.
+
+The synthetic Gmail tests for #4028 and #4059 delay a search until a complete
+Thread read confirms a reply is gone. The older search cannot put the reply
+in the Thread or the Inbox's held results, even if it found the reply first.
+Results from other Threads and a newer search for a new reply still appear.
+Native and live Gmail verification remain with #846.
+
+The synthetic Gmail test for #4034 keeps the reader open while a complete
+Thread refresh removes a deleted archived reply. Its body arrives after the
+refresh and stays out of both the reader and the body cache. Native and live
+Gmail verification remain with #846.
 
 The attachment/search integration journey downloads and presents an archived
 result without caching its body, preserves the file through ordinary synchronization,

@@ -45,15 +45,14 @@ const newestUid = Order.flip(
   Order.mapInput(Order.Number, ({ uid }: Readonly<ServerMessage>) => uid),
 );
 
-// The message's Content-Type, Content-Disposition and List-Id fields, unfolded, as a header-only
-// FETCH reports them.
+// The top-level fields used by the synthetic FETCH responses, unfolded.
 const mimeHeaders = (raw: string) =>
   (raw.split(/\r\n\r\n/u)[0] ?? '')
     .replaceAll(/\r\n[ \t]+/gu, ' ')
     .split('\r\n')
     .flatMap((line) => {
       const match =
-        /^(?<name>content-(?:type|disposition)|list-id):\s*(?<value>.*)$/iu.exec(
+        /^(?<name>content-(?:type|disposition)|list-id|message-id|in-reply-to|references):\s*(?<value>.*)$/iu.exec(
           line,
         );
       return match?.groups === undefined
@@ -64,12 +63,21 @@ const mimeHeaders = (raw: string) =>
 // What a FETCH of the message's envelope, flags, date, size, Content-Type and List-Id fields
 // reports.
 const envelope = ({ raw, ...message }: Readonly<ServerMessage>) => {
+  const headers = mimeHeaders(raw);
   const fields = (field: string) =>
-    mimeHeaders(raw)
+    headers
       .filter(({ name }) => name.toLowerCase() === field)
       .map(({ value }) => value);
+  const firstId = (field: string) =>
+    fields(field)[0]?.match(/<[^<>\s]+>/u)?.[0];
+  const messageId = firstId('message-id');
+  const inReplyTo = firstId('in-reply-to');
+  const firstReference = firstId('references');
   const contentTypes = fields('content-type');
   return {
+    ...(messageId === undefined ? {} : { messageId }),
+    ...(inReplyTo === undefined ? {} : { inReplyTo }),
+    ...(firstReference === undefined ? {} : { firstReference }),
     ...message,
     size: raw.length,
     ...(contentTypes.length === 0 ? {} : { contentTypes }),

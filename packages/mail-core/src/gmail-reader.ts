@@ -72,6 +72,7 @@ import {
   providerRead,
   providerWrite,
   SyncFailure,
+  threadMismatch,
 } from './mailbox-read.ts';
 import {
   decodeAttachment,
@@ -121,7 +122,10 @@ const MetadataSchema = Schema.Struct({
 const decodeMetadata = json(MetadataSchema);
 // Only a nonempty Thread can confirm that a previously held reply is gone.
 const decodeThread = json(
-  Schema.Struct({ messages: Schema.NonEmptyArray(MetadataSchema) }),
+  Schema.Struct({
+    id: GmailId,
+    messages: Schema.NonEmptyArray(MetadataSchema),
+  }),
 );
 const isGmailId = Schema.is(GmailId);
 
@@ -942,6 +946,12 @@ export function createGmailReader(
   ) =>
     isGmailId(threadId)
       ? gmail(scope)(`threads/${threadId}`, metadataQuery, decodeThread).pipe(
+          Effect.filterOrFail(
+            ({ id, messages }) =>
+              id === threadId &&
+              messages.every((message) => message.threadId === threadId),
+            threadMismatch,
+          ),
           Effect.map(({ messages }) =>
             Option.some<ThreadRead>({
               messages: messages.flatMap((message) =>

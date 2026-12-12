@@ -488,6 +488,46 @@ describe('reading Microsoft mail through Graph', () => {
     });
   });
 
+  it('retries a Sent reply’s body without reopening the Microsoft Thread', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const conversation = 'plans';
+    const opened = graph.deliver({
+      conversation,
+      body: { contentType: 'text', content: 'Lunch at noon?' },
+    });
+    const sent = graph.deliver({
+      conversation,
+      folder: 'sentitems',
+      recipients: { to: ['rowan@example.invalid'] },
+      body: { contentType: 'text', content: 'Noon works.' },
+    });
+    const inbox = microsoftInbox(graph);
+    const thread = () =>
+      threadMessages(inbox.getSnapshot(), opened).map(({ id }) => id);
+    const readable = (text: string) => ({
+      kind: 'ready',
+      presentation: { readable: { paragraphs: [[{ text }]] } },
+    });
+    await inbox.load();
+    await inbox.readMessage(opened);
+    expect(thread()).toStrictEqual([opened]);
+    await expect(inbox.findThread(opened)).resolves.toBe('complete');
+
+    graph.fail({ status: 503 });
+    await inbox.readMessage(sent);
+    expect(inbox.messageBody(sent)).toStrictEqual({
+      kind: 'unavailable',
+      reason: 'download',
+    });
+    expect(inbox.messageBody(opened)).toMatchObject(readable('Lunch at noon?'));
+    expect(thread()).toStrictEqual([sent, opened]);
+
+    await inbox.readMessage(sent);
+    expect(inbox.messageBody(sent)).toMatchObject(readable('Noon works.'));
+    expect(thread()).toStrictEqual([sent, opened]);
+  });
+
   it('reads an HTML body with its inline image, answers it, and downloads an attachment by its own size', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();

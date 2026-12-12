@@ -181,6 +181,21 @@ const graphThreadReads = (graph: ReturnType<typeof createSyntheticGraph>) =>
     url.searchParams.get('$filter')?.startsWith('conversationId eq'),
   ).length;
 
+// The second page starts with the last message of the first.
+const overlapThreadPages = (graph: ReturnType<typeof createSyntheticGraph>) => {
+  const request = graph.native.graphRequest;
+  graph.native.graphRequest = (url, owner) => {
+    const page = new URL(url);
+    if (
+      page.searchParams.get('$filter')?.startsWith('conversationId') &&
+      page.searchParams.get('$skip') === '2'
+    ) {
+      page.searchParams.set('$skip', '1');
+    }
+    return request(page.href, owner);
+  };
+};
+
 // `inbox` as a window sees it: its pinned Thread reads wait for `held`, `change` tells the window
 // its store changed, and `synchronize` that it synchronized again.
 const observed = (inbox: GmailInbox, held: Promise<unknown>) => {
@@ -261,6 +276,61 @@ describe('the Pins mailbox of a window', () => {
     ]);
     expect(window.mailbox.listed().failed).toBe(false);
     expect(window.changed).toHaveBeenCalledWith();
+  });
+
+  it('keeps saved and fetched Microsoft Threads separate when their Graph IDs match', async () => {
+    expect.hasAssertions();
+    const saved = createSyntheticGraph();
+    const remote = createSyntheticGraph();
+    const conversation = 'plan';
+    const deliver = (graph: typeof saved, subject: string, start: number) => {
+      const original = graph.deliver({ conversation, subject, at: day(start) });
+      const reply = graph.deliver({
+        conversation,
+        subject: `Re: ${subject}`,
+        at: day(start + 1),
+        folder: 'sentitems',
+        recipients: { to: ['maya@example.invalid'] },
+      });
+      return { original, reply };
+    };
+    const { original, reply } = deliver(saved, 'Work', 1);
+    const work = await gmailInbox(saved.native, 'microsoft-graph');
+    const home = await gmailInbox(remote.native, 'microsoft-graph');
+    // This Thread reached the second mailbox after its last synchronization.
+    expect(deliver(remote, 'Home', 3)).toStrictEqual({ original, reply });
+    const { pins } = pinStorage();
+    await pins.pin('work', conversation);
+    await pins.pin('home', conversation);
+    const window = pinsWindow(pins, [
+      { id: 'work', provider: 'microsoft-graph', inbox: work },
+      { id: 'home', provider: 'microsoft-graph', inbox: home },
+    ]);
+    const rows = async () => {
+      await window.listed();
+      return window.mailbox
+        .listed()
+        .entries.map(({ mailbox, message, folder }) => [
+          mailbox.id,
+          message.id,
+          folder,
+          message.subject,
+        ]);
+    };
+    const homeRows = [
+      ['home', reply, 'SENT', 'Re: Home'],
+      ['home', original, 'INBOX', 'Home'],
+    ];
+    await expect(rows()).resolves.toStrictEqual([
+      ...homeRows,
+      ['work', reply, 'SENT', 'Re: Work'],
+      ['work', original, 'INBOX', 'Work'],
+    ]);
+
+    await pins.unpin('work', conversation);
+    await expect(rows()).resolves.toStrictEqual(homeRows);
+    expect(graphThreadReads(saved)).toBe(0);
+    expect(graphThreadReads(remote)).toBe(1);
   });
 
   it('lists each pinned message in the folder whose actions it has', async () => {
@@ -594,6 +664,31 @@ describe('the Pins mailbox of a window', () => {
       gmail: ['threads/plan', 'threads/unknown'],
       graph: 1,
     });
+  });
+
+  it('lists a pinned Sent reply once when Microsoft Thread pages overlap', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 2 });
+    const inbox = await gmailInbox(graph.native, 'microsoft-graph');
+    const conversation = 'plan';
+    const original = graph.deliver({ conversation, at: day(1) });
+    const reply = graph.deliver({
+      conversation,
+      at: day(2),
+      folder: 'sentitems',
+    });
+    const latest = graph.deliver({ conversation, at: day(3) });
+    overlapThreadPages(graph);
+    const { pins } = pinStorage();
+    await pins.pin('outlook', conversation);
+    const window = pinsWindow(pins, [
+      { id: 'outlook', provider: 'microsoft-graph', inbox },
+    ]);
+    await expect(window.listed()).resolves.toStrictEqual([
+      `outlook ${latest}`,
+      `outlook ${reply}`,
+      `outlook ${original}`,
+    ]);
   });
 
   it('lists no message held before of a pinned Thread its provider no longer has', async () => {

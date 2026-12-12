@@ -54,7 +54,10 @@ import {
 import { useAddMailboxDetail } from './add-mailbox.tsx';
 import { AppearanceSettings } from './appearance-settings.tsx';
 import { BlockedSenderSettings } from './blocked-senders.tsx';
-import { ConnectionOrderSettings } from './connection-order.tsx';
+import {
+  ConnectionOrderSettings,
+  useConnectionColorDetail,
+} from './connection-order.tsx';
 import { ArrowKeys, Button, Glass, Notice } from './design.tsx';
 import {
   ErrorReportingContext,
@@ -465,7 +468,7 @@ function SettingsCover({
 // over Email Accounts, and a Trusted Device over Account & Devices.
 function pageDetail(
   destination: SettingsDestination | undefined,
-  // Each destination's page: a Trusted Device, and iPhone's Add a Mailbox.
+  // Each destination's page: a Trusted Device, iPhone's Add a Mailbox and a connection's Color.
   pages: Partial<Record<SettingsDestination, SettingsDetail | undefined>>,
   reporting: Pick<SettingsDetail, 'title' | 'onBack'>,
 ): {
@@ -505,25 +508,29 @@ function listEdit(
     : undefined;
 }
 
-// The editable list `destination` shows: Blocked Senders, or Accounts' connection order.
+// The editable list `destination` shows: Blocked Senders, or Accounts' connections, whose rows open
+// their Color page.
 function EditableList({
   destination,
   editing,
   profiles,
   mailboxes,
   store,
+  onColor,
 }: {
   readonly destination: SettingsDestination | undefined;
   readonly editing: boolean;
   readonly profiles: readonly MailProfile[];
   readonly mailboxes: RegistrationScreen['mailboxes'];
   readonly store: Registration;
+  readonly onColor: (connection: string) => void;
 }) {
   return destination === 'connections' ? (
     <ConnectionOrderSettings
       mailboxes={mailboxes}
       store={store}
       editing={editing}
+      onColor={onColor}
     />
   ) : (
     <BlockedSenderSettings
@@ -561,6 +568,10 @@ function SettingsPage({
   const approves = screen.privateSync.approvesDevices;
   const trustedDevice = useTrustedDeviceDetail({ approves, button, store });
   const addMailbox = useAddMailboxDetail({ store, button, microsoft });
+  const connectionColor = useConnectionColorDetail({
+    mailboxes: screen.mailboxes,
+    store,
+  });
   // An explicit Inbox request wins; otherwise pending setup opens Account & Devices,
   // then iPad's first destination or iPhone's list of them.
   const [destination, setDestination] = useState<
@@ -585,6 +596,7 @@ function SettingsPage({
       setDestination(request.destination);
       trustedDevice.forget();
       addMailbox.close();
+      connectionColor.close();
     }
   }
   const [editing, setEditing] = useState<SettingsDestination>();
@@ -593,11 +605,16 @@ function SettingsPage({
     setEditing(undefined);
     trustedDevice.forget();
     addMailbox.close();
+    connectionColor.close();
     setDestination(next);
   };
   const { destination: selectedDestination, detail } = pageDetail(
     destination,
-    { account: trustedDevice.shown, mailboxes: addMailbox.shown },
+    {
+      account: trustedDevice.shown,
+      mailboxes: addMailbox.shown,
+      connections: connectionColor.shown,
+    },
     {
       title: t('errorReporting.title'),
       onBack: () => {
@@ -693,6 +710,9 @@ function SettingsPage({
             profiles={profilesOf(snapshot)}
             mailboxes={screen.mailboxes}
             store={store}
+            onColor={(connection) => {
+              connectionColor.open(connection);
+            }}
           />
         )}
         {actions.settings && selectedDestination !== undefined ? (

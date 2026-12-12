@@ -765,6 +765,40 @@ describe('the saved IMAP mail of some Threads', () => {
 describe("the saved IMAP mail of an opened message's Thread", () => {
   const root = '<plans@example.invalid>';
 
+  it('opens the same Thread offline from either reply when the original is missing', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Sent', ['sent']);
+    const parent = '<question@example.invalid>';
+    const subject = 'Re: Plans';
+    const received = `7.${imap.deliver('INBOX', {
+      subject,
+      received: day(1),
+      messageId: parent,
+      inReplyTo: root,
+    })}.INBOX`;
+    const sent = `3.${imap.deliver('Sent', {
+      subject,
+      received: day(2),
+      inReplyTo: parent,
+      firstReference: root,
+    })}.Sent`;
+    imap.deliver('INBOX', { subject, received: day(3) });
+    const inbox = await downloaded(imap);
+    await inbox.openFolder('Sent');
+    inbox.forget();
+
+    imap.server.failure = 'offline';
+    const reopened = createImapInbox(imap.native);
+    onTestFinished(() => reopened.forget());
+    await reopened.load();
+    const reads = imap.server.reads.length;
+    const expected = [sent, received];
+    expect(ids(await reopened.savedThread(sent))).toStrictEqual(expected);
+    expect(ids(await reopened.savedThread(received))).toStrictEqual(expected);
+    expect(imap.server.reads).toHaveLength(reads);
+  });
+
   it('reopens the Thread offline without Drafts, Spam or Trash and retries the missing Sent body online', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
@@ -837,6 +871,144 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
     });
   });
 
+  it('discards a saved Thread read across a lock even when the same mailbox generation reopens', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Sent', ['sent']);
+    const opened = `7.${imap.deliver('INBOX', {
+      subject: 'Plans',
+      received: day(1),
+      messageId: root,
+    })}.INBOX`;
+    const sent = `3.${imap.deliver('Sent', {
+      subject: 'Re: Plans',
+      received: day(2),
+      inReplyTo: root,
+    })}.Sent`;
+    const inbox = await downloaded(imap);
+    const { generation } = imap.cache;
+    const { openMailboxSegment } = imap.native;
+    const requested = Promise.withResolvers<undefined>();
+    const resume = Promise.withResolvers<undefined>();
+    vi.spyOn(imap.native, 'openMailboxSegment').mockImplementationOnce(
+      async (...args) => {
+        const segment = await openMailboxSegment(...args);
+        requested.resolve(undefined);
+        await resume.promise;
+        return segment;
+      },
+    );
+    const pending = inbox.savedThread(opened);
+    await requested.promise;
+    vi.spyOn(imap.native, 'openMailbox').mockRejectedValueOnce({
+      code: 'locked',
+    });
+    await inbox.load();
+    expect(inbox.getSnapshot().kind).toBe('locked');
+    await inbox.load();
+    expect([inbox.getSnapshot().kind, imap.cache.generation]).toStrictEqual([
+      'ready',
+      generation,
+    ]);
+
+    resume.resolve(undefined);
+    expect([await pending, inbox.message(sent)]).toStrictEqual([
+      undefined,
+      undefined,
+    ]);
+    expect(ids(await inbox.savedThread(opened))).toStrictEqual([sent, opened]);
+    const close = inbox.retainMessage(sent);
+    await inbox.readMessage(sent);
+    expect(inbox.messageBody(sent)?.kind).toBe('ready');
+    close();
+  });
+
+  it('holds no partial Thread while Sent history is missing and retries offline', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Archive', ['archive']);
+    imap.addFolder('Sent', ['sent']);
+    const opened = `7.${imap.deliver('INBOX', {
+      subject: 'Plans',
+      received: day(1),
+      messageId: root,
+    })}.INBOX`;
+    const reply = { subject: 'Re: Plans', inReplyTo: root };
+    const archived = `3.${imap.deliver('Archive', { ...reply, received: day(2) })}.Archive`;
+    const sent = `3.${imap.deliver('Sent', { ...reply, received: day(3) })}.Sent`;
+    const inbox = await downloaded(imap);
+    imap.server.failure = 'offline';
+    const reads = imap.server.reads.length;
+    const segment = [...imap.segments].find(([, text]) => text.includes(sent));
+    assert.ok(segment);
+    imap.segments.delete(segment[0]);
+    const logged = vi.spyOn(console, 'error').mockReturnValue(undefined);
+    await expect(inbox.savedThread(opened)).resolves.toStrictEqual(failed);
+    logged.mockRestore();
+    expect([inbox.message(archived), inbox.message(sent)]).toStrictEqual([
+      undefined,
+      undefined,
+    ]);
+
+    imap.segments.set(...segment);
+    const thread = [sent, archived, opened];
+    expect([
+      ids(await inbox.savedThread(opened)),
+      ids(await inbox.savedThread(archived)),
+      ids(await inbox.savedThread(sent)),
+    ]).toStrictEqual([thread, thread, thread]);
+    expect(imap.server.reads).toHaveLength(reads);
+  });
+
+  it('never opens a different message that reused a Sent reply’s UID after the folder was recreated', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Sent', ['sent']);
+    const opened = `7.${imap.deliver('INBOX', {
+      subject: 'Plans',
+      received: day(1),
+      messageId: root,
+    })}.INBOX`;
+    const reply = { subject: 'Re: Plans', received: day(2), inReplyTo: root };
+    const uid = imap.deliver('Sent', reply);
+    const old = `3.${uid}.Sent`;
+    const inbox = await downloaded(imap);
+    expect(ids(await inbox.savedThread(opened))).toStrictEqual([old, opened]);
+
+    // Reset the UID counter and change UIDVALIDITY before reusing the old number.
+    imap.addFolder('Sent', ['sent']);
+    imap.renumber('Sent');
+    const reused = imap.deliver('Sent', {
+      subject: reply.subject,
+      received: day(4),
+      messageId: '<other@example.invalid>',
+      body: 'Unrelated.',
+    });
+    expect(reused).toBe(uid);
+    const fresh = `4.${imap.deliver('Sent', {
+      ...reply,
+      received: day(3),
+      body: 'Friday works.',
+    })}.Sent`;
+
+    const close = inbox.retainMessage(old);
+    await inbox.readMessage(old);
+    expect(inbox.messageBody(old)).toStrictEqual({
+      kind: 'unavailable',
+      reason: 'imap-missing',
+    });
+    close();
+
+    await inbox.openFolder('Sent');
+    expect(ids(await inbox.savedThread(opened))).toStrictEqual([fresh, opened]);
+    inbox.retainMessage(fresh);
+    await inbox.readMessage(fresh);
+    expect(inbox.messageBody(fresh)).toMatchObject({
+      kind: 'ready',
+      presentation: { readable: { paragraphs: [[{ text: 'Friday works.' }]] } },
+    });
+  });
+
   it('lists only the folder of a message opened from Spam or Trash', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
@@ -857,6 +1029,51 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
     const inbox = await downloaded(imap);
     await inbox.openFolder('Trash');
     expect(ids(await inbox.savedThread(first))).toStrictEqual([second, first]);
+  });
+
+  it('lists a reply only in Trash until Undo restores it with a new Sent UID', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Sent', ['sent']);
+    imap.addFolder('Trash', ['trash']);
+    const opened = `7.${imap.deliver('INBOX', {
+      subject: 'Plans',
+      received: day(1),
+      messageId: root,
+    })}.INBOX`;
+    const reply = `3.${imap.deliver('Sent', {
+      subject: 'Re: Plans',
+      received: day(2),
+      inReplyTo: root,
+      body: 'See you Friday.',
+    })}.Sent`;
+    const inbox = await downloaded(imap);
+    expect(ids(await inbox.savedThread(opened))).toStrictEqual([reply, opened]);
+
+    await inbox.organize(inbox.message(reply)!, {
+      kind: 'trash',
+      destination: 'Trash',
+    });
+    await inbox.openFolder('Trash');
+    expect(ids(await inbox.savedThread(opened))).toStrictEqual([opened]);
+    const trashed = '3.1.Trash';
+    expect(ids(await inbox.savedThread(trashed))).toStrictEqual([trashed]);
+
+    await inbox.undo();
+    await inbox.openFolder('Sent');
+    const restored = '3.2.Sent';
+    expect(ids(await inbox.savedThread(opened))).toStrictEqual([
+      restored,
+      opened,
+    ]);
+    inbox.retainMessage(restored);
+    await inbox.readMessage(restored);
+    expect(inbox.messageBody(restored)).toMatchObject({
+      kind: 'ready',
+      presentation: {
+        readable: { paragraphs: [[{ text: 'See you Friday.' }]] },
+      },
+    });
   });
 
   it('answers nothing for a Draft, which opens alone', async () => {

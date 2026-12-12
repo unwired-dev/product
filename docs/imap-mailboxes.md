@@ -811,26 +811,51 @@ capability limits, read state, archive with Undo, changes made to several messag
 once with their one notice and Undo, an outage across relaunch, unknown
 move outcomes, durable COPY continuation, concurrent removals, a new UIDVALIDITY,
 changed roles, a removed destination, settled folder views, search scope and limits,
-and IDLE interruption and recovery. The shared tests use a controlled provider fixture
+and IDLE interruption and recovery. In `test/thread-mail.test.ts`, moving a Sent reply
+to Trash leaves the original message in the Inbox Thread. The Thread opened in Trash
+shows only the reply. After Undo, the Inbox Thread lists the reply once under its new
+Sent UID, and its body opens. The shared tests use a controlled provider fixture
 ([`testing/imap-mailbox.ts`](../packages/mail-core/src/testing/imap-mailbox.ts)), rather
 than a wire server, through the real Inbox store and encrypted-cache contract. They
 also cover registration through the synthetic vault and MIME parsing against
-`postal-mime`. The sending journeys (`test/imap-send.test.ts`) run the real Draft store,
+`postal-mime`. In `test/imap.test.ts`, two IMAP hosts serve the same address with
+matching Thread roots and UIDs but different Sent replies. When one host recreates
+Sent and reuses the UID for unrelated mail, only its Thread loses the reply.
+The other connection still lists and opens its own reply.
+
+The sending journeys (`test/imap-send.test.ts`) run the real Draft store,
 Outbox and IMAP Inbox against controlled native bridge fixtures for IMAP and SMTP: one submission from
 the sending connection only, a delivered copy without Bcc and a Sent copy with it and
 the same Message-ID, an open Sent folder showing the filed copy, a lost filing answer and
 a relaunch while filing without a second copy or submission, each refusal before acceptance, an ambiguous acceptance confirmed
 only by one Sent copy, a stop after acceptance read as unknown, and refusal without a
-Sent folder or verified SMTP. `test/imap-registration.test.ts` checks that SMTP is
+Sent folder or verified SMTP. In `test/imap-responses.test.ts`, the Outbox files a
+reply in Sent. After synchronization, opening the saved Thread from either message
+lists the filed reply once above the received message. The first References ID
+links them even though In-Reply-To names a different message.
+`test/imap-registration.test.ts` checks that SMTP is
 verified on its own with its own password and that each form builds its reviewed SMTP
 endpoint. `test/imap-remote-content.test.ts` checks that remote images load only once a
 presentation authorizes them, cache restoration and Never, loads ending with the last
 reader and the Inbox, a new UIDVALIDITY restoring nothing, and the display budget shared
 with Gmail readers. `test/imap-sent-recipients.test.ts` checks which mail keeps whom it was
 addressed to, and `test/imap-sent-history.test.ts` which saved Sent message to an address
-is the latest. `test/thread-mail.test.ts` lists the saved mail of pinned Threads. It also
+is the latest. `test/thread-mail.test.ts` lists the saved mail of pinned Threads.
+With the original message missing, the first References ID ties a Sent reply to
+an Inbox reply. After an offline restart, opening either cached reply lists both
+newest first without a server read. Unrelated mail with the same subject stays
+separate. Another test
 reopens a Thread offline, reads the saved Inbox body and downloads the missing Sent
-reply body on retry once the server is reachable.
+reply body on retry once the server is reachable. When the synthetic server recreates
+Sent with a new UIDVALIDITY and reuses the reply's UID for unrelated mail with the
+same subject, the old reply reports a missing body. After a refresh, the Thread
+lists the new linked reply and the original message, and the new reply opens.
+With a saved Sent history segment missing, the offline Thread lookup fails
+and exposes neither the archived reply nor the Sent reply. Restoring the segment
+and retrying in the same Inbox lists all three messages newest first without
+a server read. If storage locks during a saved Thread lookup, the old lookup
+returns nothing even after the same mailbox generation reopens. Only a fresh
+lookup makes the Sent reply available to the reader again.
 `test/imap-attachments.test.ts` lists an attachment without a server
 read, downloads its exact bytes from the message source, opens and shares it, and covers
 an unreachable server, a refused password, locked storage, an expunged message,
