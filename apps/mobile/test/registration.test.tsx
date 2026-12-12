@@ -28,6 +28,7 @@ import {
   syntheticTrustedDevice,
 } from '@private-email/mail-core/testing/registration-scenarios';
 import { syntheticMailboxes } from '@private-email/mail-core/testing/registration-vault';
+import { connectionPalette, palette } from '@private-email/mail-core/theme';
 import {
   act,
   fireEvent,
@@ -42,6 +43,7 @@ import {
   Alert,
   AppState,
   Dimensions,
+  StyleSheet,
   TextInput,
   TurboModuleRegistry,
 } from 'react-native';
@@ -3164,10 +3166,17 @@ describe('product registration', () => {
       mailboxesOf(store.getSnapshot().snapshot)
         .filter((mailbox) => mailbox.profile === profile)
         .map(({ address }) => address);
-    const move = async (address: string, actionName: string) => {
-      const text = await screen.findByText(address);
-      const row = text.parent;
+    // The list row that holds `address`, the one offering the system list's actions.
+    const rowOf = (address: string) => {
+      const row = screen
+        .getAllByTestId('list-row')
+        .find((item) => within(item).queryByText(address) !== null);
       assert.ok(row);
+      return row;
+    };
+    const move = async (address: string, actionName: string) => {
+      await screen.findByText(address);
+      const row = rowOf(address);
       await act(async () => {
         await fireEvent(row, 'accessibilityAction', {
           nativeEvent: { actionName },
@@ -3198,8 +3207,7 @@ describe('product registration', () => {
       screen.findByText('alex@example.invalid'),
     ).resolves.toBeVisible();
     expect(
-      screen.getByText('alex@example.invalid').parent?.props
-        .accessibilityActions,
+      rowOf('alex@example.invalid').props.accessibilityActions,
     ).toStrictEqual([]);
     await press('Edit');
     await move('alex@example.invalid', 'moveDown');
@@ -3228,6 +3236,112 @@ describe('product registration', () => {
         'alex@example.invalid',
         'casey@example.invalid',
       ]);
+    });
+    /* oxlint-enable vitest/max-expects */
+  });
+
+  it('colors each Profile’s accounts from their Color page in Settings › Accounts, their unread dots take it, and a failed save keeps the last color with Try Again', async () => {
+    /* oxlint-disable vitest/max-expects -- One journey proves the per-Profile rows, a saved color in the list and a failed save retried. */
+    expect.hasAssertions();
+    const { sync, vault } = await createTwoProfileRegistration();
+    const store = createRegistration(vault);
+    await render(
+      <RegistrationGate
+        store={started(store)}
+        preview={false}>
+        <ConnectedInbox />
+      </RegistrationGate>,
+    );
+    const colors = () =>
+      mailboxesOf(store.getSnapshot().snapshot).map(({ address, color }) => [
+        address,
+        color,
+      ]);
+    // The unread dots' fills in the message list.
+    const dots = () =>
+      screen
+        .queryAllByTestId('unread-dot', { includeHiddenElements: true })
+        .map((dot) => StyleSheet.flatten(dot.props.style)?.backgroundColor);
+    await waitFor(() => {
+      expect(dots().length).toBeGreaterThan(0);
+    });
+    // Without a color, unread dots keep the accent.
+    expect(new Set(dots())).toStrictEqual(
+      new Set([palette.light.accentUnread]),
+    );
+    const press = async (name: string) => {
+      await act(async () => {
+        await fireEvent.press(await screen.findByRole('button', { name }));
+      });
+    };
+    await openAccount();
+    await openSettings('Accounts');
+    // Each Profile lists its own accounts, each naming its color in words.
+    await expect(screen.findByText('Primary Profile')).resolves.toBeVisible();
+    expect(screen.getByText('Work')).toBeVisible();
+    expect(
+      screen.getByRole('button', {
+        name: 'Gmail, alex@example.invalid, No color',
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('button', {
+        name: 'Gmail, other@example.invalid, No color',
+      }),
+    ).toBeVisible();
+    // A row opens its Color page, which checks the stored color.
+    await press('Gmail, alex@example.invalid, No color');
+    const page = within(await screen.findByTestId('connection-color-detail'));
+    expect(page.getByText('Gmail · alex@example.invalid')).toBeVisible();
+    expect(
+      page.getByText(
+        'The dot appears with the connection’s name and tints its unread dots. VoiceOver reads the color.',
+      ),
+    ).toBeVisible();
+    expect(page.getByRole('button', { name: 'No color' })).toBeSelected();
+    await act(async () => {
+      await fireEvent.press(page.getByRole('button', { name: 'Teal' }));
+    });
+    await waitFor(() => {
+      expect(page.getByRole('button', { name: 'Teal' })).toBeSelected();
+    });
+    // The color syncs with the connection, the row names it and its unread dots take it.
+    expect(colors()).toStrictEqual(
+      expect.arrayContaining([
+        ['alex@example.invalid', 'teal'],
+        ['other@example.invalid', undefined],
+      ]),
+    );
+    // The Accounts page beneath the Color page names it too.
+    expect(
+      screen.getByRole('button', {
+        name: 'Gmail, alex@example.invalid, Teal',
+        includeHiddenElements: true,
+      }),
+    ).toBeOnTheScreen();
+    await waitFor(() => {
+      expect(dots()).toContain(connectionPalette.light.teal);
+    });
+    // Offline, a new color is not saved: the page keeps Teal and the toast offers Try Again.
+    sync.offline = true;
+    await act(async () => {
+      await fireEvent.press(page.getByRole('button', { name: 'Green' }));
+    });
+    await expect(
+      page.findByText('Couldn’t save Green. Gmail stays Teal.'),
+    ).resolves.toBeOnTheScreen();
+    expect(page.getByRole('button', { name: 'Teal' })).toBeSelected();
+    expect(colors()).toContainEqual(['alex@example.invalid', 'teal']);
+    sync.offline = false;
+    await act(async () => {
+      await fireEvent.press(page.getByRole('button', { name: 'Try Again' }));
+    });
+    await waitFor(() => {
+      expect(page.getByRole('button', { name: 'Green' })).toBeSelected();
+    });
+    expect(colors()).toContainEqual(['alex@example.invalid', 'green']);
+    await waitFor(() => {
+      expect(dots()).toContain(connectionPalette.light.green);
     });
     /* oxlint-enable vitest/max-expects */
   });

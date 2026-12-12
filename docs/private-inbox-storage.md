@@ -181,7 +181,9 @@ registration store already offers these operations:
   connections within each Profile
   ([#3891](https://github.com/unwired-dev/product/issues/3891)), and iPhone and iPad
   arrange the order in Settings › Accounts
-  ([#3864](https://github.com/unwired-dev/product/issues/3864)); the rest is tracked in
+  ([#3864](https://github.com/unwired-dev/product/issues/3864)) and choose a
+  connection's Color on its Color page
+  ([#3997](https://github.com/unwired-dev/product/issues/3997)); the rest is tracked in
   [#1669](https://github.com/unwired-dev/product/issues/1669).
 - **Default Sending Identity**
   ([#2018](https://github.com/unwired-dev/product/issues/2018)) needs Private Sync.

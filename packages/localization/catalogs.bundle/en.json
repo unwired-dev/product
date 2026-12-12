@@ -285,7 +285,10 @@
     "footer": "Drag a connection to reorder it within its Profile. Order and colors sync to your other devices.",
     "saveFailed": "Couldn’t save {{color}}. {{connection}} stays {{current}}.",
     "saveFailed_cleared": "Couldn’t remove {{connection}}’s color. It stays {{current}}.",
-    "saveFailed_uncolored": "Couldn’t save {{color}}. {{connection}} stays without a color."
+    "saveFailed_uncolored": "Couldn’t save {{color}}. {{connection}} stays without a color.",
+    "title": "Color",
+    "heading": "{{provider}} · {{address}}",
+    "pageFooter": "The dot appears with the connection’s name and tints its unread dots. VoiceOver reads the color."
   },
   "registration": {
     "welcome": {
