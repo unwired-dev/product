@@ -147,8 +147,8 @@ export function MessageRow({
   const organizing = selecting
     ? { sections: noSections, actions: noActions }
     : { sections, actions };
-  // The separator draws over the row's last point beside the menu's view, so the lifted preview
-  // leaves it out.
+  // iPhone draws the separator over the row's last point beside the menu's view, so the lifted
+  // preview leaves it out. iPad draws it in the row, which its selection gutter insets.
   return (
     <View style={styles.rowSpacing}>
       <ContextMenu
@@ -273,11 +273,18 @@ export function MessageRow({
                   ]}
                 />
               ) : null}
+              <RowEdge
+                style={edge}
+                shown={ipad}
+              />
             </>
           )}
         </Pressable>
       </ContextMenu>
-      <RowEdge style={edge} />
+      <RowEdge
+        style={edge}
+        shown={!ipad}
+      />
     </View>
   );
 }
@@ -393,11 +400,18 @@ function ConflictLine({
   );
 }
 
-// A row's separator or iPad's seam, when the row draws one.
-function RowEdge({ style }: { readonly style: ViewStyle | undefined }) {
+// A row's separator or iPad's seam, when the row draws one. It never takes the row's touches.
+function RowEdge({
+  style,
+  shown,
+}: {
+  readonly style: ViewStyle | undefined;
+  readonly shown: boolean;
+}) {
   const colors = usePalette();
-  return style === undefined ? null : (
+  return style === undefined || !shown ? null : (
     <View
+      pointerEvents="none"
       testID="row-separator"
       style={[style, { backgroundColor: colors.separator }]}
     />
