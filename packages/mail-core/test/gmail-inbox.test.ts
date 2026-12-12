@@ -847,6 +847,37 @@ describe('synchronizing a Gmail Inbox', () => {
     expect(found).not.toContain(deleted);
   });
 
+  it.each(['TRASH', 'SPAM'])(
+    'keeps a reply moved to %s out of its Thread when an older search found it first',
+    async (label) => {
+      expect.hasAssertions();
+      const {
+        gmail,
+        inbox,
+        deleted: reply,
+        read,
+        held,
+      } = delayedInvoiceSearch();
+      const opened = gmail.deliver({ thread: reply });
+      await inbox.load();
+
+      const searching = inbox.searchGmail('Invoice');
+      await read.promise;
+      gmail.setLabel(reply, label, true);
+      await expect(inbox.findThread(opened)).resolves.toBe('complete');
+      held.resolve(undefined);
+      await searching;
+
+      const thread = () =>
+        threadMessages(inbox.getSnapshot(), opened).map(({ id }) => id);
+      expect(thread()).toStrictEqual([opened]);
+
+      gmail.setLabel(reply, label, false);
+      await inbox.searchGmail('Invoice');
+      expect(thread()).toStrictEqual([opened, reply]);
+    },
+  );
+
   it('holds a result sent to Trash through a read of its Thread, so Undo returns it', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
