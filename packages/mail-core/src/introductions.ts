@@ -136,7 +136,7 @@ export type Introduced = Readonly<{
 
 // The introducer a received message from `self`'s point of view lets Thank and Reply thank, and the
 // person they introduced. Several possible introducers need the question of who it was first, which
-// no host asks yet.
+// only the Mac asks yet (through introductionOf).
 export const thankedIn = (
   message: Parameters<typeof introductionOf>[0],
   self: string,

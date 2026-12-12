@@ -120,9 +120,9 @@ const MetadataSchema = Schema.Struct({
   ),
 });
 const decodeMetadata = json(MetadataSchema);
-// A Thread's messages, each as a message's metadata reads.
+// Only a nonempty Thread can confirm that a previously held reply is gone.
 const decodeThread = json(
-  Schema.Struct({ messages: Schema.optionalKey(Schema.Array(MetadataSchema)) }),
+  Schema.Struct({ messages: Schema.NonEmptyArray(MetadataSchema) }),
 );
 const isGmailId = Schema.is(GmailId);
 
@@ -944,11 +944,11 @@ export function createGmailReader(
     isGmailId(threadId)
       ? gmail(scope)(`threads/${threadId}`, metadataQuery, decodeThread).pipe(
           Effect.filterOrFail(
-            ({ messages = [] }) =>
+            ({ messages }) =>
               messages.every((message) => message.threadId === threadId),
             threadMismatch,
           ),
-          Effect.map(({ messages = [] }) =>
+          Effect.map(({ messages }) =>
             Option.some<ThreadRead>({
               messages: messages.flatMap((message) =>
                 Option.toArray(listedMetadata(message, true)),

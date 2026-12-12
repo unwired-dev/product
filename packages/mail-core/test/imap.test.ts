@@ -999,6 +999,85 @@ describe('connecting IMAP mailboxes', () => {
     stale();
   });
 
+  it('downloads Thread bodies in reader order before prefetch even when cache misses arrive in reverse', async () => {
+    expect.hasAssertions();
+    const now = Date.UTC(2026, 9, 20);
+    vi.useFakeTimers({ now });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const imap = createSyntheticImap();
+    const root = '<plan@example.invalid>';
+    imap.deliver('INBOX', { subject: 'Plan', messageId: root });
+    for (const subject of ['Nearer', 'Opened', 'Newest']) {
+      imap.deliver('INBOX', { subject, inReplyTo: root });
+    }
+    const recent = imap.deliver('INBOX', { subject: 'Recent', received: now });
+    const headers = Promise.withResolvers<undefined>();
+    const { imapHeaders } = imap.native;
+    vi.spyOn(imap.native, 'imapHeaders').mockImplementationOnce(
+      async (...args) => {
+        await headers.promise;
+        return imapHeaders(...args);
+      },
+    );
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const [, ...messages] = ready(inbox.getSnapshot()).messages;
+    // The Mac reader opens the second row, then reads outward, newer first at a tie.
+    const order = [1, 0, 2, 3].map((index) => messages[index]!);
+    const misses = order.map(() => Promise.withResolvers<unknown>());
+    const lookup = vi.spyOn(imap.native, 'openMessageBody');
+    for (const miss of misses) {
+      lookup.mockReturnValueOnce(miss.promise);
+    }
+    const reads = order.map(({ id }) => inbox.readMessage(id));
+    const [opened, ...others] = misses;
+    for (const miss of others.toReversed()) {
+      miss.resolve({ document: null });
+    }
+    // Prefetch is ready to start while the opened message's cache lookup is pending.
+    headers.resolve(undefined);
+    await vi.runAllTimersAsync();
+    opened!.resolve({ document: null });
+    await vi.runAllTimersAsync();
+    await Promise.all(reads);
+    expect(
+      imap.server.reads.filter((read) => read.startsWith('message ')),
+    ).toStrictEqual([
+      ...order.map(({ uid }) => `message INBOX ${uid}`),
+      `message INBOX ${recent}`,
+    ]);
+  });
+
+  it('starts queued downloads in order after a cache hit and a failed lookup', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    for (const subject of ['Last', 'Next', 'Failed', 'Cached']) {
+      imap.deliver('INBOX', { subject });
+    }
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const { messages } = ready(inbox.getSnapshot());
+    const first = messages[0]!;
+    await inbox.readMessage(first.id);
+    imap.server.reads.length = 0;
+
+    const hit = Promise.withResolvers<unknown>();
+    const failure = Promise.withResolvers<unknown>();
+    vi.spyOn(imap.native, 'openMessageBody')
+      .mockReturnValueOnce(hit.promise)
+      .mockReturnValueOnce(failure.promise);
+    const reads = messages.map(({ id }) => inbox.readMessage(id));
+    hit.resolve({ document: imap.bodies.get(first.id) });
+    await reads[0];
+    failure.reject({ code: 'offline' });
+    await Promise.all(reads);
+    expect(
+      imap.server.reads.filter((read) => read.startsWith('message ')),
+    ).toStrictEqual(['message INBOX 2', 'message INBOX 1']);
+  });
+
   it('keeps a body another reader holds when one reader releases twice', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();

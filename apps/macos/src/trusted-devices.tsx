@@ -376,6 +376,7 @@ function RemoveDevice({
           name: symbolOf(device),
           color: colors.accentInk,
           tile: colors.fillQuiet,
+          outline: true,
         },
       })) &&
       store.getSnapshot().snapshot === owner

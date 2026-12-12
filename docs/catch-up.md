@@ -82,16 +82,20 @@ still opens the single-message reader; Catch Up bubbles will open the Thread vie
   folder. It follows Microsoft's [page links](https://learn.microsoft.com/en-us/graph/api/user-list-messages?view=graph-rest-1.0)
   for up to 100 messages across at most 100 pages ([#4004](https://github.com/unwired-dev/product/issues/4004)).
   It holds them as search results are held, in memory only, so the
-  Thread lists them, and keeps only messages of that Thread identity outside Spam and
-  Trash; a complete read also drops held ones the provider no longer has. It resolves
+  Thread lists them. For a Thread opened from Spam or Trash, it adds only messages
+  from that same folder. For any other Thread, it excludes both folders
+  ([#4006](https://github.com/unwired-dev/product/issues/4006)). A complete read also drops
+  held messages the provider no longer has. It resolves
   `complete`, `incomplete` when Microsoft has more or repeats a page link, or undefined
   when nothing was read: the message is unknown or has no Thread identity, the provider
   has no such Thread, or the Inbox closed or changed. No reader calls it yet; the Pins
   mailbox reads a pinned Thread with no saved mail the same way, through `readPinnedThread`
   ([Gmail Inbox](gmail-inbox.md#saved-mail-of-pinned-threads)).
-  If any message belongs to a different Thread, the store rejects the whole response
-  and keeps the replies it already held. `findThread` returns undefined and
-  `readPinnedThread` returns `failed` ([#4010](https://github.com/unwired-dev/product/issues/4010)).
+  The store rejects the whole response if any message belongs to a different
+  Thread ([#4010](https://github.com/unwired-dev/product/issues/4010)) or if Gmail
+  returns HTTP 200 with a missing or empty `messages` list. In either case it keeps
+  previously loaded replies. `findThread` returns undefined and `readPinnedThread`
+  returns `failed`.
 - It scrolls to the opened message and highlights it
   (`accessibilityState.selected`); it takes the `accent/selection-subtle` tint and
   a 4pt bar only while the Command Palette targets it as the Selected Message.
