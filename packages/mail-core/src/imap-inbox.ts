@@ -3551,9 +3551,11 @@ export function createImapInbox(
     return owns(scope) ? answered : undefined;
   });
 
-  // The folder history, at the row's UIDVALIDITY, of a history row a search or an open reader shows.
+  // The folder history, at the row's UIDVALIDITY, of a history row a search under way shows. Its
+  // rows follow the committed history; a row an open reader kept after its search ended may have
+  // left it since, so its body is not kept.
   const keptHistory = (id: string) => {
-    const row = searchedRow(id) ?? readerRows.get(id);
+    const row = searchedRow(id);
     return row === undefined
       ? undefined
       : document?.history?.find(

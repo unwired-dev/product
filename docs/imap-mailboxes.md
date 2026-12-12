@@ -427,13 +427,14 @@ history row shows read state and the star as downloaded, or as changed here sinc
 the server confirms is saved in the message's downloaded row too, so it still shows once the
 cache no longer lists the message. A change another client makes is not seen in a downloaded
 row, which no later pass reads again. A reader opened on a history row keeps showing it after
-the search ends. The body it opens is kept as Gmail keeps one opened from All Mail's history,
-under the same body budget, so it reopens offline and saved search matches it
+the search ends. A body opened while the search lasts is kept as Gmail keeps one opened from All
+Mail's history, under the same body budget, so it reopens offline and saved search matches it
 ([#3992](https://github.com/unwired-dev/product/issues/3992)). The folder's history records it
 until the message leaves that history: a move or a folder read marks it gone, an expunge check
 drops it, a new UIDVALIDITY discards the history, or the folder is retired. A body the budget
-evicted leaves the record the next time that history keeps a body. A segment that cannot be read leaves the cached messages searched. Scrolling past a
-folder's cached messages still shows only those messages.
+evicted leaves the record the next time that history keeps a body. A segment that cannot be read
+leaves the cached messages searched. Scrolling past a folder's cached messages still shows only
+those messages.
 
 ## Reading
 

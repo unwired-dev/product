@@ -56,6 +56,26 @@ const searched = async (inbox: Inbox, folder: string) => {
   return end;
 };
 
+// Holds each expunge check's server read until released.
+const holdChecks = (imap: Imap) => {
+  const history = imap.native.imapHistory;
+  const checking = Promise.withResolvers<undefined>();
+  const release = Promise.withResolvers<undefined>();
+  vi.spyOn(imap.native, 'imapHistory').mockImplementation(
+    async (scope, request) => {
+      if (request.known.length > 0) {
+        checking.resolve(undefined);
+        await release.promise;
+      }
+      return history(scope, request);
+    },
+  );
+  return {
+    checking: checking.promise,
+    release: () => release.resolve(undefined),
+  };
+};
+
 const subjects = (messages: ReadonlyArray<{ subject: string }>) =>
   messages.map(({ subject }) => subject);
 // The subjects `folder <from>` down to `folder <to>`, newest first.
@@ -364,6 +384,36 @@ describe('saved search of IMAP downloaded history', () => {
     await inbox.load();
     expect(imap.bodies.has(archived.id)).toBe(false);
     expect(imap.bodies.has(expunged.id)).toBe(false);
+  });
+
+  it('keeps no body for a row an expunge check dropped while its download waited to be kept', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 250);
+    const inbox = await opened(imap);
+    const end = await searched(inbox, 'INBOX');
+    const row = inboxRow(inbox, 'INBOX 20');
+    // Downloaded before the message leaves the server.
+    const source = await imap.native.imapMessage(
+      { address: '', generation: '' },
+      { folder: row.folder, uidValidity: row.uidValidity, uid: row.uid },
+    );
+    vi.spyOn(imap.native, 'imapMessage').mockResolvedValueOnce(source);
+    // The expunge check holds the connection while the download completes.
+    const { checking, release } = holdChecks(imap);
+    inbox.retainMessage(row.id, Symbol('reader'));
+    end();
+    imap.expunge('INBOX', row.uid);
+    imap.deliver('INBOX', { subject: 'Newer' });
+    await inbox.load();
+    await checking;
+
+    const reading = inbox.readMessage(row.id);
+    release();
+    await reading;
+    await inbox.load();
+    expect(imap.cache.document).not.toContain(row.id);
+    expect(imap.bodies.has(row.id)).toBe(false);
   });
 
   it('leaves the cached rows and every other segment searchable when one segment cannot be read', async () => {
