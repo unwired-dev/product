@@ -1942,10 +1942,12 @@ RCT_EXPORT_METHOD(show:(nonnull NSNumber *)anchor
   if (symbol != nil) {
     NSColor *color = UnwiredColor(symbol[@"color"]) ?: NSColor.labelColor;
     NSColor *tile = UnwiredColor(RCTNilIfNull(symbol[@"tile"]));
-    // On a tile the outline alone: the second layer is a device's screen.
+    // On a tile every layer in the one colour, or the outline alone: a device's second layer is its screen.
     NSImageSymbolConfiguration *look = [[NSImageSymbolConfiguration configurationWithPointSize:tile ? 21 : 40 weight:NSFontWeightRegular]
         configurationByApplyingConfiguration:tile
-            ? [NSImageSymbolConfiguration configurationWithPaletteColors:@[color, NSColor.clearColor]]
+            ? [NSImageSymbolConfiguration configurationWithPaletteColors:[RCTNilIfNull(symbol[@"outline"]) boolValue]
+                                                                            ? @[color, NSColor.clearColor]
+                                                                            : @[color]]
             : [NSImageSymbolConfiguration configurationWithHierarchicalColor:color]];
     NSImage *icon = [[NSImage imageWithSystemSymbolName:[RCTConvert NSString:symbol[@"name"]] accessibilityDescription:nil]
         imageWithSymbolConfiguration:look];
