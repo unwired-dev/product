@@ -5,6 +5,7 @@ import type { Draft } from '@private-email/mail-core/drafts';
 import type { ImapMessage } from '@private-email/mail-core/imap-inbox';
 import type { GmailMessage } from '@private-email/mail-core/inbox-store';
 import type { ReactNode } from 'react';
+import type { ViewStyle } from 'react-native';
 
 import {
   messageCommands,
@@ -197,11 +198,7 @@ export function MessageRow({
                     large && styles.senderWrap,
                     {
                       color: primaryColor,
-                      // iPhone's frames set every sender semibold; iPad's only an unread one.
-                      fontWeight:
-                        query === undefined && (message.unread || !ipad)
-                          ? '600'
-                          : '400',
+                      fontWeight: senderWeight(message.unread, query),
                     },
                   ]}
                   numberOfLines={large ? 0 : 1}>
@@ -280,12 +277,7 @@ export function MessageRow({
           )}
         </Pressable>
       </ContextMenu>
-      {edge === undefined ? null : (
-        <View
-          testID="row-separator"
-          style={[edge, { backgroundColor: colors.separator }]}
-        />
-      )}
+      <RowEdge style={edge} />
     </View>
   );
 }
@@ -399,6 +391,23 @@ function ConflictLine({
       {t('drafts.conflictBadge')}
     </Text>
   );
+}
+
+// A row's separator or iPad's seam, when the row draws one.
+function RowEdge({ style }: { readonly style: ViewStyle | undefined }) {
+  const colors = usePalette();
+  return style === undefined ? null : (
+    <View
+      testID="row-separator"
+      style={[style, { backgroundColor: colors.separator }]}
+    />
+  );
+}
+
+// Search keeps the sender regular around its matches. Otherwise iPhone's frames set every sender
+// semibold, and iPad's only an unread one.
+function senderWeight(unread: boolean, query: string | undefined) {
+  return query === undefined && (unread || !ipad) ? '600' : '400';
 }
 
 // iPad's selection circle stands in the gutter before the row, and a tap there selects it.
