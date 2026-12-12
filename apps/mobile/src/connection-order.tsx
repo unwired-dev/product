@@ -54,7 +54,7 @@ import type { SettingsDetail } from './settings.tsx';
 
 import { Toast } from './design.tsx';
 import { useLocalization } from './localization.ts';
-import { useConnectionPalette, usePalette } from './theme.ts';
+import { useAppearance, useConnectionPalette, usePalette } from './theme.ts';
 
 const device = Platform.OS === 'ios' && Platform.isPad ? 'ipad' : 'iphone';
 // The frames' list metrics: iPad's section edges and row insets, and the footer's gap to Use
@@ -73,15 +73,17 @@ const insets = (vertical: number, bottom = vertical) =>
 // iPad's wider section margins would move the header and footer off the rows' text.
 const aligned = device === 'ipad' ? [padding({ leading: -6 })] : [];
 
+// Where the I2 and P2 frames place the toast: 74pt from the bottom on iPhone, clear of the home
+// indicator, and 12pt above the window's edge on iPad.
+const toastBottom = device === 'ipad' ? spacing.m : 74;
+
 const styles = StyleSheet.create({
   page: { flex: 1 },
   toast: {
     position: 'absolute',
     left: spacing.l,
     right: spacing.l,
-    // As the frames place it: 12pt above the window's edge on iPad, and on iPhone 12pt above
-    // where the Inbox's search bar floats.
-    bottom: device === 'ipad' ? spacing.m : 74,
+    bottom: toastBottom,
     alignItems: 'center',
   },
 });
@@ -176,6 +178,7 @@ export function ConnectionOrderSettings({
   readonly onColor: (connection: string) => void;
 }) {
   const colors = usePalette();
+  const appearance = useAppearance();
   const { t } = useLocalization();
   const { snapshot } = useSyncExternalStore(store.subscribe, store.getSnapshot);
   // A dropped order, shown until its save settles, so the row stays where it was dropped.
@@ -326,7 +329,12 @@ export function ConnectionOrderSettings({
                                     }
                                   : { textStyle: 'body' },
                               ),
-                              foregroundStyle(colors.textSecondary),
+                              // The I1 Dark frame takes the system's secondary label there.
+                              foregroundStyle(
+                                device !== 'ipad' && appearance === 'dark'
+                                  ? colors.labelSecondary
+                                  : colors.textSecondary,
+                              ),
                             ]}>
                             {connectionColorName(t, color)}
                           </Text>
@@ -408,6 +416,8 @@ function ConnectionColorPage({
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
+  // The toast's height while it shows; the list ends above it so it covers no row or footer.
+  const [toast, setToast] = useState(0);
   const { busy, colorFailure } = useSyncExternalStore(
     store.subscribe,
     store.getSnapshot,
@@ -428,6 +438,7 @@ function ConnectionColorPage({
           modifiers={[
             listStyle('insetGrouped'),
             scrollContentBackground('hidden'),
+            ...(toast > 0 ? [padding({ bottom: toast + toastBottom })] : []),
           ]}>
           <Section
             modifiers={sides}
@@ -493,7 +504,10 @@ function ConnectionColorPage({
       </Host>
       <View
         pointerEvents="box-none"
-        style={styles.toast}>
+        style={styles.toast}
+        onLayout={({ nativeEvent }) => {
+          setToast(nativeEvent.layout.height);
+        }}>
         <Toast
           open={
             chosen?.connection === mailbox.id && colorFailure === mailbox.id

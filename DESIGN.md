@@ -398,12 +398,14 @@ content.
   `accent/unread`. The pop-up, and on iPhone and iPad the row, names the Color in words.
   iPhone and iPad draw the dot and ring as the `circle.fill` and `circle` symbols in the
   name's text style at small scale, not as text, which the contrast audit would measure,
-  and hide them from accessibility. The row ends with the Color's name in `text/secondary`
-  8pt before its chevron: Body and a 17pt semibold `labelTertiary` chevron on iPhone,
-  Subheadline Medium and a 15pt semibold `text/secondary` chevron on iPad. The Color
-  page's separators start under the dot. Its failed-save toast sits 12pt above where the
-  Inbox's search bar floats on iPhone (74pt from the bottom) and 12pt above the window's
-  edge on iPad.
+  and hide them from accessibility. The row ends with the Color's name 8pt before its
+  chevron: on iPhone in Body, `text/secondary` in Light and `labelSecondary` in Dark as
+  the I1 frames bind them, with a 17pt semibold `labelTertiary` chevron; on iPad in
+  Subheadline Medium `text/secondary` with a 15pt semibold `text/secondary` chevron.
+  The Color page's separators start under the dot. Its failed-save toast, and Accounts'
+  order-failure toast, sit where the I2 and P2 frames place it: 74pt from the bottom of
+  the iPhone screen, clear of the home indicator, and 12pt above the window's edge on
+  iPad. While the toast shows, the Color page's list ends above it.
 - Monograms and avatars are circles. A Mail Profile monogram fills the circle
   with its Profile Color (Graphite is `brand/monogram`) and shows its Icon, an SF
   Symbol at regular weight, or its name's first letter in `brand/on-deep`. On Mac
