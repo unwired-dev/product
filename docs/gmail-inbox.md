@@ -965,9 +965,10 @@ message body and plain-text link spans have no app context menu yet.
 On the Mac, the row's and the header's menus show the keys the app answers in
 their shortcut column, as the approved Context — Row frames draw them: R, Shift-R
 and F for Reply, Reply All and Forward, E for Archive, Delete for Delete and
-Shift-L for Pin or Unpin. They are hints only: the keys act on the open message
-through the window's own key handling, never on the menu's row, and do nothing
-while a menu is open ([#3986](https://github.com/unwired-dev/product/issues/3986)).
+Shift-L for Pin or Unpin. They are hints only: the keys keep the window's own
+targets, described in the [Mac guide](macos-client.md), never the menu's row, and
+do nothing while a menu is open
+([#3986](https://github.com/unwired-dev/product/issues/3986)).
 
 A change shows at once with **Saving the change on this device…** until local
 storage confirms it; on the Mac a move shows only its toast. It then becomes a durable **Pending Provider Action** before
