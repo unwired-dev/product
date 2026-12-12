@@ -5,7 +5,7 @@ packages:
 
 overrides:
   baseline-browser-mapping: 2.11.43
-  electron-to-chromium: 1.5.504
+  electron-to-chromium: 1.5.506
 
 catalog:
   '@csstools/css-parser-algorithms': 4.0.3
