@@ -278,6 +278,61 @@ describe('the Pins mailbox of a window', () => {
     expect(window.changed).toHaveBeenCalledWith();
   });
 
+  it('keeps saved and fetched Microsoft Threads separate when their Graph IDs match', async () => {
+    expect.hasAssertions();
+    const saved = createSyntheticGraph();
+    const remote = createSyntheticGraph();
+    const conversation = 'plan';
+    const deliver = (graph: typeof saved, subject: string, start: number) => {
+      const original = graph.deliver({ conversation, subject, at: day(start) });
+      const reply = graph.deliver({
+        conversation,
+        subject: `Re: ${subject}`,
+        at: day(start + 1),
+        folder: 'sentitems',
+        recipients: { to: ['maya@example.invalid'] },
+      });
+      return { original, reply };
+    };
+    const { original, reply } = deliver(saved, 'Work', 1);
+    const work = await gmailInbox(saved.native, 'microsoft-graph');
+    const home = await gmailInbox(remote.native, 'microsoft-graph');
+    // This Thread reached the second mailbox after its last synchronization.
+    expect(deliver(remote, 'Home', 3)).toStrictEqual({ original, reply });
+    const { pins } = pinStorage();
+    await pins.pin('work', conversation);
+    await pins.pin('home', conversation);
+    const window = pinsWindow(pins, [
+      { id: 'work', provider: 'microsoft-graph', inbox: work },
+      { id: 'home', provider: 'microsoft-graph', inbox: home },
+    ]);
+    const rows = async () => {
+      await window.listed();
+      return window.mailbox
+        .listed()
+        .entries.map(({ mailbox, message, folder }) => [
+          mailbox.id,
+          message.id,
+          folder,
+          message.subject,
+        ]);
+    };
+    const homeRows = [
+      ['home', reply, 'SENT', 'Re: Home'],
+      ['home', original, 'INBOX', 'Home'],
+    ];
+    await expect(rows()).resolves.toStrictEqual([
+      ...homeRows,
+      ['work', reply, 'SENT', 'Re: Work'],
+      ['work', original, 'INBOX', 'Work'],
+    ]);
+
+    await pins.unpin('work', conversation);
+    await expect(rows()).resolves.toStrictEqual(homeRows);
+    expect(graphThreadReads(saved)).toBe(0);
+    expect(graphThreadReads(remote)).toBe(1);
+  });
+
   it('lists each pinned message in the folder whose actions it has', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();
