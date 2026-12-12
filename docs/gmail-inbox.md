@@ -2362,9 +2362,11 @@ first and next pages, independent authorization/server refusals, and literal `+`
 query encoding.
 Real Gmail search semantics are pre-release evidence.
 
-In the synthetic Gmail test for #4028, a complete Thread refresh drops a deleted
-reply while a search is in flight. The older search response cannot put the
-reply back in the Thread or the Inbox's held results.
+The synthetic Gmail tests for #4028 and #4059 delay a search until a complete
+Thread read confirms a reply is gone. The older search cannot put the reply
+in the Thread or the Inbox's held results, even if it found the reply first.
+Results from other Threads and a newer search for a new reply still appear.
+Native and live Gmail verification remain with #846.
 
 The synthetic Gmail test for #4034 keeps the reader open while a complete
 Thread refresh removes a deleted archived reply. Its body arrives after the
