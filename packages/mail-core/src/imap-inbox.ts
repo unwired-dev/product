@@ -68,11 +68,14 @@ import {
 } from './imap-actions.ts';
 import {
   applyHistoryRead,
+  historyBodies,
   historyProgress,
   historyRequest,
   nextHistoryFolder,
   historySegmentNames,
   searchedHistory,
+  withBodies,
+  withoutLeftBodies,
 } from './imap-history.ts';
 import {
   applyFolderRead,
@@ -2088,10 +2091,10 @@ export function createImapInbox(
     }
   });
 
-  // Bodies of messages that no cached folder lists and no view still shows leave the device, so
-  // expunged or reset mail never crowds out bodies that stay listed. Open readers' and the recent
-  // working set's bodies stay protected as far as they fit. A skipped prune happens after the
-  // next folder read.
+  // Bodies of messages that no cached folder lists, no view still shows and no history keeps leave
+  // the device, so expunged or reset mail never crowds out bodies that stay listed. Open readers'
+  // and the recent working set's bodies stay protected as far as they fit. A skipped prune happens
+  // after the next folder read.
   const pruneBodies = Effect.gen(function* () {
     const scope = opened;
     if (scope === undefined || document === undefined) {
@@ -2107,6 +2110,9 @@ export function createImapInbox(
         ),
       ].map(({ id }) => id),
     );
+    for (const id of historyBodies(document)) {
+      kept.add(id);
+    }
     const { protectedIds } = yield* bodyProtection;
     yield* call(() =>
       native.retainMessageBodies(scope, [...kept], protectedIds),
@@ -2347,21 +2353,25 @@ export function createImapInbox(
     }
     return { names, segments, rows } satisfies RevisedSegments;
   });
-  // Commits with the revised segments in place of those they replace.
+  // Commits with the revised segments in place of those they replace. A message that left the
+  // history takes its kept body with it.
   const commitRevised = (next: ImapDocument, revised: RevisedSegments) => {
-    const { names, segments } = revised;
+    const { names, segments, rows } = revised;
     if (names.size === 0) {
       return commit(next);
     }
     const rewritten: ImapDocument = {
       ...next,
-      history: (next.history ?? []).map((history) => ({
-        ...history,
-        segments: history.segments.map((segment) => ({
-          ...segment,
-          name: names.get(segment.name) ?? segment.name,
+      history: withoutLeftBodies(
+        (next.history ?? []).map((history) => ({
+          ...history,
+          segments: history.segments.map((segment) => ({
+            ...segment,
+            name: names.get(segment.name) ?? segment.name,
+          })),
         })),
-      })),
+        rows.values(),
+      ),
     };
     return commit(
       rewritten,
@@ -3541,6 +3551,57 @@ export function createImapInbox(
     return owns(scope) ? answered : undefined;
   });
 
+  // The folder history, at the row's UIDVALIDITY, of a history row a search or an open reader shows.
+  const keptHistory = (id: string) => {
+    const row = searchedRow(id) ?? readerRows.get(id);
+    return row === undefined
+      ? undefined
+      : document?.history?.find(
+          ({ folder, uidValidity }) =>
+            folder === row.folder && uidValidity === row.uidValidity,
+        );
+  };
+  // Records a history row's body in its folder history, then has `admit` store it at the recorded
+  // revision, so no prune in between drops it. Kept bodies the budget evicted are forgotten.
+  const recordHistoryBody = Effect.fnUntraced(function* <E>(
+    scope: Scope,
+    id: string,
+    admit: (revision: number) => Effect.Effect<unknown, E>,
+  ) {
+    const recorded = keptHistory(id)?.bodies;
+    const { stored } =
+      recorded === undefined
+        ? { stored: [] }
+        : yield* decodeStoredBodies(
+            yield* call(() => native.listMessageBodies(scope, recorded)),
+          ).pipe(Effect.mapError(malformed));
+    const saved = keptHistory(id);
+    if (
+      document === undefined ||
+      saved === undefined ||
+      listed(id) ||
+      !current(scope)
+    ) {
+      return { admitted: false };
+    }
+    const kept = new Set(stored);
+    yield* commit({
+      ...document,
+      history: (document.history ?? []).map((entry) =>
+        entry === saved
+          ? withBodies(entry, [
+              ...(entry.bodies ?? []).filter((body) => kept.has(body)),
+              id,
+            ])
+          : entry,
+      ),
+    });
+    const revision = opened?.revision;
+    return revision === undefined
+      ? { admitted: false }
+      : yield* admit(revision);
+  });
+
   // Opens a body from this device, or downloads it; windows opening the same message share one read.
   const readMessage = (id: string) => {
     if (bodies.get(id)?.kind === 'ready') {
@@ -3594,25 +3655,36 @@ export function createImapInbox(
               ),
             );
         const cache = opened;
-        // Bodies are stored only for listed messages of the open cache; a full cache keeps none.
+        // Bodies are stored only for listed messages of the open cache, or for rows its downloaded
+        // history lists, which records them; a full cache keeps none.
+        const fromHistory = !listed(id) && keptHistory(id) !== undefined;
         if (
           body !== kept &&
           cache !== undefined &&
-          listed(id) &&
+          (fromHistory || listed(id)) &&
           current(scope)
         ) {
           const text = yield* encodeBodyDocument(body).pipe(
             Effect.mapError(malformed),
           );
-          const { selected, protectedIds } = yield* bodyProtection;
-          yield* call(() =>
-            native.commitMessageBody(scope, id, {
-              document: text,
-              // Opening a selected message keeps its prefetch status.
-              tier: selected.includes(id) ? 'prefetched' : 'opened',
-              protectedIds,
-              expectedRevision: cache.revision,
-            }),
+          const admit = (revision: number) =>
+            bodyProtection.pipe(
+              Effect.flatMap(({ selected, protectedIds }) =>
+                call(() =>
+                  native.commitMessageBody(scope, id, {
+                    document: text,
+                    // Opening a selected message keeps its prefetch status.
+                    tier: selected.includes(id) ? 'prefetched' : 'opened',
+                    protectedIds,
+                    expectedRevision: revision,
+                  }),
+                ),
+              ),
+            );
+          yield* (
+            fromHistory
+              ? foreground.withPermit(recordHistoryBody(scope, id, admit))
+              : admit(cache.revision)
           ).pipe(
             Effect.flatMap((reply) =>
               decodeBodyCommit(reply).pipe(Effect.mapError(malformed)),

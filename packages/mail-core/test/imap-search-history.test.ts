@@ -299,6 +299,73 @@ describe('saved search of IMAP downloaded history', () => {
     end();
   });
 
+  it('keeps a body opened from a history row, which reopens offline after a synchronization and relaunch', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 250);
+    const inbox = await opened(imap);
+    let end = await searched(inbox, 'INBOX');
+    const { id } = inboxRow(inbox, 'INBOX 10');
+    const close = inbox.retainMessage(id, Symbol('reader'));
+    await inbox.readMessage(id);
+    close();
+    end();
+    // A folder synchronization prunes the bodies no cached folder lists.
+    await inbox.load();
+    expect(imap.bodies.has(id)).toBe(true);
+
+    imap.server.failure = 'offline';
+    const relaunched = createImapInbox(imap.native);
+    await relaunched.load();
+    end = await searched(relaunched, 'INBOX');
+    await expect(relaunched.savedBodies([id])).resolves.toStrictEqual(
+      new Set([id]),
+    );
+    const reader = Symbol('offline reader');
+    relaunched.retainMessage(id, reader);
+    const reads = imap.server.reads.length;
+    await relaunched.readMessage(id);
+    expect(relaunched.messageBody(id, reader)?.kind).toBe('ready');
+    expect(imap.server.reads).toHaveLength(reads);
+    end();
+  });
+
+  it('lets a kept history body go once its message leaves the folder’s history', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 250);
+    const inbox = await opened(imap);
+    const end = await searched(inbox, 'INBOX');
+    const archived = inboxRow(inbox, 'INBOX 10');
+    const expunged = inboxRow(inbox, 'INBOX 20');
+    for (const { id } of [archived, expunged]) {
+      inbox.retainMessage(id, Symbol(id));
+      await inbox.readMessage(id);
+      expect(imap.bodies.has(id)).toBe(true);
+    }
+    await inbox.organize(archived, { kind: 'archive', destination: 'Archive' });
+    await vi.waitFor(() => {
+      expect(ready(inbox.getSnapshot()).pending).toBe(0);
+    });
+    // The move's answer takes the body out of the history's record at once.
+    expect(imap.cache.document).not.toContain(archived.id);
+    expect(imap.cache.document).toContain(expunged.id);
+    end();
+    // The second leaves the server; an expunge check of its downloaded segment drops it.
+    imap.expunge('INBOX', expunged.uid);
+    imap.deliver('INBOX', { subject: 'Newer' });
+    await inbox.load();
+    await vi.waitFor(
+      () => {
+        expect(imap.cache.document).not.toContain(expunged.id);
+      },
+      { timeout: 30_000 },
+    );
+    await inbox.load();
+    expect(imap.bodies.has(archived.id)).toBe(false);
+    expect(imap.bodies.has(expunged.id)).toBe(false);
+  });
+
   it('leaves the cached rows and every other segment searchable when one segment cannot be read', async () => {
     expect.hasAssertions();
     const imap = createImap();
