@@ -892,6 +892,16 @@ const rowLabel = (conflict: boolean, shortened: boolean) => {
   return shortened ? 'drafts.rowLabelShortened' : 'drafts.rowLabel';
 };
 
+// What VoiceOver hears for a Draft's row, wherever it is listed.
+export const draftRowLabel = (t: Translate, draft: Draft) => {
+  const { subject, recipients, from, shortened } = draftSummary(t, draft);
+  return t(rowLabel(draft.conflict === true, shortened), {
+    subject,
+    recipients,
+    from,
+  });
+};
+
 // One Draft in the Inbox list, labelled apart from received mail.
 function DraftRowView({
   draft,
@@ -909,14 +919,10 @@ function DraftRowView({
   // The sending mailbox stays visible whatever the body holds.
   const preview = previewOf(textOf(draft.body));
   // One line each: long metadata is cut before it is rendered or announced.
-  const { subject, recipients, from, shortened } = draftSummary(t, draft);
+  const { subject, recipients, from } = draftSummary(t, draft);
   return (
     <Pressable
-      accessibilityLabel={t(rowLabel(draft.conflict === true, shortened), {
-        subject,
-        recipients,
-        from,
-      })}
+      accessibilityLabel={draftRowLabel(t, draft)}
       accessibilityRole="button"
       accessibilityState={{ selected }}
       onPress={() => {

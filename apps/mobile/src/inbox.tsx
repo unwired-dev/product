@@ -58,7 +58,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Keyboard, SectionList, Text, View } from 'react-native';
+import { Keyboard, Platform, SectionList, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeAreaView } from 'react-native-screens/experimental';
 
@@ -90,6 +90,7 @@ import { HeadingTitle, InboxHeading, SelectionKeys } from './inbox-heading.tsx';
 import {
   DateDivider,
   DownloadingOlder,
+  DraftListRow,
   MessageRow,
   SkeletonRows,
 } from './inbox-rows.tsx';
@@ -159,8 +160,12 @@ import { usePalette } from './theme.ts';
 const composeNothing = () => undefined;
 
 // A Draft as a row of the Inbox list, apart from received mail.
-type DraftItem = Readonly<{ draft: Draft }>;
+// A Draft's row; on iPhone's Drafts screen, whether it ends a day above the next day's divider.
+type DraftItem = Readonly<{ draft: Draft; beforeDivider?: boolean }>;
 type OutboxItem = Readonly<{ outbox: OutboxSnapshotEntry }>;
+
+// iPhone lists Drafts on its Drafts screen alone, never in an Inbox (#3957).
+const iphone = Platform.OS === 'ios' && !ipad;
 
 // The Drafts an Inbox lists: none where it offers no composer.
 const listedDrafts = (
@@ -249,6 +254,37 @@ const rowContent = (item: Parameters<typeof rowKey>[0]) => {
 // Names the mailbox a notice is about when the Inbox holds more than one.
 const about = (t: Translate, address: string | undefined, text: string) =>
   address === undefined ? text : t('inbox.about', { address, text });
+
+// A Draft in the list: a message row on iPhone's Drafts screen, otherwise the Inbox's Draft row.
+function ListedDraft({
+  item,
+  onDraftsScreen,
+  now,
+  onOpen,
+  selected,
+}: {
+  readonly item: DraftItem;
+  readonly onDraftsScreen: boolean;
+  readonly now: number;
+  readonly onOpen: (id: string) => Promise<void>;
+  readonly selected: boolean;
+}) {
+  return onDraftsScreen ? (
+    <DraftListRow
+      draft={item.draft}
+      now={now}
+      onOpen={onOpen}
+      selected={selected}
+      beforeDivider={item.beforeDivider === true}
+    />
+  ) : (
+    <DraftRow
+      draft={item.draft}
+      onOpen={onOpen}
+      selected={selected}
+    />
+  );
+}
 
 // A Gmail mailbox whose grant was refused asks for access again; the Sync Status Capsule reports
 // progress and other failures.
@@ -704,29 +740,56 @@ const searchSections = <T,>(
     : []),
 ];
 
-// The Outbox view shows its own heading over the Outbox alone, with no older mail or footer.
+// iPhone's Drafts screen: the Drafts under the list's date headings, newest first.
+const draftDateSections = (
+  drafts: readonly Draft[],
+  now: number,
+  settings: Parameters<typeof messageDateSections>[2],
+) =>
+  messageDateSections(
+    drafts.map((draft) => ({
+      draft,
+      message: { receivedAt: new Date(draft.updatedAt).toISOString() },
+    })),
+    now,
+    settings,
+  );
+
+// The Outbox and Drafts views show their own heading over their own rows, with no older mail; only
+// an empty Drafts view has a footer, its empty state.
+type OwnView =
+  | Readonly<{
+      title: string;
+      subtitle: string;
+      footer?: ReactElement | undefined;
+    }>
+  | undefined;
 const withOutboxView = (
-  outboxView: Readonly<{ title: string; subtitle: string }> | undefined,
+  outboxView: OwnView,
+  draftsView: OwnView,
   list: Readonly<{
     title: string;
     subtitle: string;
     onEndReached: () => void;
     footer: ReactElement;
   }>,
-) =>
-  outboxView === undefined
+) => {
+  const own = outboxView ?? draftsView;
+  return own === undefined
     ? list
     : {
-        title: outboxView.title,
-        subtitle: outboxView.subtitle,
+        title: own.title,
+        subtitle: own.subtitle,
         onEndReached: undefined,
-        footer: undefined,
+        footer: own.footer,
       };
+};
 
-// The Outbox view lists the Outbox alone. Otherwise Drafts come before received mail, and a search
-// lists matching messages alone.
+// The Outbox and Drafts views list the Outbox or Drafts alone. Otherwise Drafts come before
+// received mail, and a search lists matching messages alone.
 function inboxSections<M>({
   outbox,
+  draftsView,
   drafts,
   messages,
   online,
@@ -734,6 +797,10 @@ function inboxSections<M>({
 }: Readonly<{
   // The Outbox view, while it shows the Outbox's messages.
   outbox: Readonly<{ entries: readonly OutboxSnapshotEntry[] }> | undefined;
+  // iPhone's Drafts screen, while it shows the Drafts.
+  draftsView:
+    | ReadonlyArray<Readonly<{ key: string; data: readonly DraftItem[] }>>
+    | undefined;
   drafts: readonly Draft[];
   messages: ReadonlyArray<Readonly<{ key: string; data: readonly M[] }>>;
   online: OnlineSections<M>;
@@ -748,6 +815,9 @@ function inboxSections<M>({
         })),
       },
     ];
+  }
+  if (draftsView !== undefined) {
+    return draftsView;
   }
   const draftRows = searching
     ? []
@@ -803,11 +873,80 @@ const unconnectedProfile = (
         },
       };
 
+// The window Profile's Drafts: on iPhone its Drafts screen alone lists them, while Drafts is chosen
+// and the window offers a composer; elsewhere the Inbox lists them before its mail.
+function listedDraftsView(
+  t: Translate,
+  {
+    drafts,
+    account,
+    profile,
+    chosen,
+    loaded,
+    canCompose,
+    searching,
+    now,
+    settings,
+  }: Readonly<{
+    drafts: readonly Draft[];
+    account: ContextType<typeof AccountContext>;
+    profile: string;
+    chosen: boolean;
+    // Whether the Drafts store has loaded: until then its notice, not an empty state, shows.
+    loaded: boolean;
+    canCompose: boolean;
+    searching: boolean;
+    now: number;
+    settings: Parameters<typeof messageDateSections>[2];
+  }>,
+) {
+  const owned = profileDrafts({ drafts, outbox: [], account, profile }).drafts;
+  if (!iphone) {
+    return {
+      inbox: owned,
+      heading: undefined,
+      sections: undefined,
+    };
+  }
+  if (!chosen || !canCompose || searching) {
+    return {
+      inbox: [],
+      heading: undefined,
+      sections: undefined,
+    };
+  }
+  const days = draftDateSections(owned, now, settings);
+  return {
+    inbox: [],
+    heading: {
+      title: t('drafts.heading'),
+      subtitle: profileName(t, profile, account?.profiles ?? []),
+      footer:
+        loaded && owned.length === 0 ? (
+          <EmptyInbox
+            title={t('drafts.empty')}
+            detail={t('drafts.emptyDetail')}
+            unconnected={undefined}
+          />
+        ) : undefined,
+    },
+    sections: days.map(({ key, data }, day) => ({
+      key,
+      data: data.map(({ draft }, row): DraftItem => ({
+        draft,
+        beforeDivider: day < days.length - 1 && row === data.length - 1,
+      })),
+    })),
+  };
+}
+
 // The empty Inbox: no mail arrived or Filter hides it all, or its Profile has no mailbox to list.
 function EmptyInbox({
+  title,
   detail,
   unconnected,
 }: {
+  readonly title?: string;
   readonly detail: string;
   readonly unconnected: ReturnType<typeof unconnectedProfile>;
 }) {
@@ -823,7 +962,9 @@ function EmptyInbox({
         />
       </View>
       <Text style={[styles.emptyTitle, { color: colors.textSecondary }]}>
-        {unconnected === undefined ? t('inbox.empty') : t('inbox.noMailboxes')}
+        {unconnected === undefined
+          ? (title ?? t('inbox.empty'))
+          : t('inbox.noMailboxes')}
       </Text>
       <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
         {unconnected === undefined
@@ -1322,8 +1463,21 @@ export function Inbox({
     canCompose: onCompose !== undefined,
     listed: outboxView !== undefined,
   });
+  const draftsList = listedDraftsView(t, {
+    drafts,
+    account,
+    profile,
+    chosen: view.drafts === true,
+    loaded: draftState.kind === 'ready',
+    canCompose: onCompose !== undefined,
+    searching,
+    now,
+    settings,
+  });
+  const draftsShown = draftsList.sections !== undefined;
   const sections = inboxSections({
-    drafts: profileDrafts({ drafts, outbox: [], account, profile }).drafts,
+    draftsView: draftsList.sections,
+    drafts: draftsList.inbox,
     outbox: outboxView,
     messages: dated,
     online,
@@ -1339,6 +1493,7 @@ export function Inbox({
       view.unified,
       view.pins,
       outboxView === undefined,
+      draftsShown,
       searching,
       searched,
       searchState.searchesAll,
@@ -1814,7 +1969,8 @@ export function Inbox({
         revealing.current = undefined;
       }
     };
-  }, [extended]);
+    // `revealing` is a ref, which never changes; oxlint cannot tell once React Compiler skips Inbox.
+  }, [extended, revealing]);
   const empty = (
     <EmptyInbox
       unconnected={unconnected}
@@ -1825,50 +1981,54 @@ export function Inbox({
       }
     />
   );
-  const { onEndReached, footer, ...heading } = withOutboxView(outboxView, {
-    title,
-    subtitle: subtitleOf(t, unconnected, {
-      scope: scopeName,
-      status,
-      signIn,
+  const { onEndReached, footer, ...heading } = withOutboxView(
+    outboxView,
+    draftsList.heading,
+    {
       title,
-    }),
-    onEndReached: showOlder,
-    footer: searching ? (
-      <>
-        <WidenedPreferencesNotice
-          widened={searchState.searchesAll}
-          read={searchable !== undefined}
-        />
-        <SearchFooter
-          search={searchState}
-          mailboxes={searchable}
-          shown={searchedMailboxes}
-          ready={ready}
-          unlisted={unlisted}
-          scopeName={scopeName}
-          folderName={folderName}
-        />
-      </>
-    ) : (
-      <InboxFooter
-        unconnected={unconnected !== undefined}
-        connected={gmail}
-        limited={limited}
-        downloading={downloading}
-        oldest={ordinary.at(-1)}
-        now={now}
-        empty={hasNoMail({
-          ready,
-          syncing,
-          count: inboxRows.length,
-          failure,
-        })}
-        syncing={syncing}>
-        {empty}
-      </InboxFooter>
-    ),
-  });
+      subtitle: subtitleOf(t, unconnected, {
+        scope: scopeName,
+        status,
+        signIn,
+        title,
+      }),
+      onEndReached: showOlder,
+      footer: searching ? (
+        <>
+          <WidenedPreferencesNotice
+            widened={searchState.searchesAll}
+            read={searchable !== undefined}
+          />
+          <SearchFooter
+            search={searchState}
+            mailboxes={searchable}
+            shown={searchedMailboxes}
+            ready={ready}
+            unlisted={unlisted}
+            scopeName={scopeName}
+            folderName={folderName}
+          />
+        </>
+      ) : (
+        <InboxFooter
+          unconnected={unconnected !== undefined}
+          connected={gmail}
+          limited={limited}
+          downloading={downloading}
+          oldest={ordinary.at(-1)}
+          now={now}
+          empty={hasNoMail({
+            ready,
+            syncing,
+            count: inboxRows.length,
+            failure,
+          })}
+          syncing={syncing}>
+          {empty}
+        </InboxFooter>
+      ),
+    },
+  );
   // Where scrolling stopped, which the throttled scroll events may have left unreported: it
   // decides the kept row, and within the list's own 2 pt end threshold it shows older mail.
   const settled = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -1992,12 +2152,21 @@ export function Inbox({
                   />
                 );
               }
-              return section.key === 'saved' ||
+              if (
+                section.key === 'saved' ||
                 section === topSection ||
                 first === undefined ||
-                !('message' in first) ? null : (
+                'outbox' in first
+              ) {
+                return null;
+              }
+              return (
                 <DateDivider
-                  receivedAt={first.message.receivedAt}
+                  receivedAt={
+                    'draft' in first
+                      ? new Date(first.draft.updatedAt).toISOString()
+                      : first.message.receivedAt
+                  }
                   now={now}
                   selecting={selection.selecting}
                 />
@@ -2122,8 +2291,10 @@ export function Inbox({
                 );
               }
               return 'draft' in item ? (
-                <DraftRow
-                  draft={item.draft}
+                <ListedDraft
+                  item={item}
+                  onDraftsScreen={draftsShown}
+                  now={now}
                   onOpen={openDraft}
                   selected={composing === item.draft.id}
                 />

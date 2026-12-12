@@ -144,6 +144,9 @@ function App({
               view={view}
               onView={setView}
               onOutbox={showOutbox}
+              onDrafts={() => {
+                setView({ drafts: true });
+              }}
               onProfile={() => undefined}
             />
             <Inbox
@@ -754,6 +757,7 @@ describe('sending a Draft', () => {
           <App sender={sender} />
         </AssistanceContext>,
       );
+      await press('Drafts');
       await press(
         'Draft. Lunch. To sam@example.invalid. From alex@example.invalid',
       );
@@ -841,6 +845,7 @@ describe('sending a Draft', () => {
       );
       await press('Close');
       await press('Save Draft');
+      await press('Drafts');
       await press(
         'Draft. After refusal. To sam@example.invalid. From alex@example.invalid',
       );
