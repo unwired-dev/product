@@ -519,6 +519,12 @@ read confirms it is gone. If the second page returns HTTP 503, the Inbox keeps
 the previous Thread and shows none of the new replies from the first page.
 A successful retry adds the new replies and removes the deleted one.
 
+Another test reads one message per page from synthetic Graph. When a reply
+moves from Sent Items to Deleted Items, the refreshed Inbox Thread keeps the
+archived message and omits the reply. The reply’s own Thread in Deleted Items
+lists only that message, without Sent recipients. Moving it back and refreshing
+restores the reply once, in order, with its recipients.
+
 History tests in `packages/mail-core/test/microsoft-history.test.ts` download the
 Inbox, Sent Items, Archive and a folder of the mailbox's own while leaving out Deleted
 Items, list messages sharing one receipt across pages once each, also when messages
