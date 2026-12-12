@@ -1,9 +1,9 @@
-import type { Draft, Recipient } from '@private-email/mail-core/drafts';
+import type { Draft } from '@private-email/mail-core/drafts';
+import type { Introduced } from '@private-email/mail-core/introductions';
 import type { ReactNode } from 'react';
 
-import { firstNameOf } from '@private-email/mail-core/drafts';
 import {
-  introductionOf,
+  calledBy,
   thankAndReply,
 } from '@private-email/mail-core/introductions';
 import { radius, spacing, typography } from '@private-email/mail-core/theme';
@@ -67,30 +67,6 @@ const styles = StyleSheet.create({
   },
 });
 
-// Who made an introduction and the person it introduced, as Thank and Reply answers them.
-export type Introduced = Readonly<{
-  introducer: Recipient;
-  introduced: Recipient;
-}>;
-
-// The introducer a received message from `self`'s point of view lets Thank and Reply thank, and the
-// person they introduced. Several possible introducers need M1's question first, which the Mac does
-// not ask yet.
-export const thankedIn = (
-  message: Parameters<typeof introductionOf>[0],
-  self: string,
-  identities: readonly string[],
-): Introduced | undefined => {
-  const introduction = introductionOf(message, { self, identities });
-  if (introduction === undefined) {
-    return undefined;
-  }
-  const [introducer, ...others] = introduction.introducers;
-  return others.length > 0
-    ? undefined
-    : { introducer, introduced: introduction.introduced };
-};
-
 // The reply Drafts Thank and Reply opened, whose composer reviews the change before anything moves.
 const reviews = new Map<string, Introduced>();
 
@@ -107,10 +83,6 @@ export const useThankReview = (draft: string) => {
   }, [draft]);
   return [review, setReview] as const;
 };
-
-// How the reader names a person: their first name, or their address without a display name.
-const calledBy = ({ name, address }: Recipient) =>
-  (name === undefined ? undefined : firstNameOf(name)) ?? address;
 
 // More's Thank and Reply, which the reader's response controls offer to its toolbar.
 const ThankMenu = createContext<

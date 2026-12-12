@@ -246,7 +246,7 @@ export function PhoneControls({
                       title: templates.unavailable,
                       items: templateItems(templates, page),
                     },
-                    { items: [templates.save] },
+                    { items: templates.actions },
                   ],
                 },
               ],
@@ -325,7 +325,7 @@ export function PadFormatBar({
   const templateSections = padTemplateSections(
     templates.heading,
     templateItems(templates, page),
-    templates.save,
+    templates.actions,
   );
   const assets = assetPickers.map(([label, from, inline, icon]) => ({
     key: label,

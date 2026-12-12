@@ -5,6 +5,7 @@ import type {
   ImapMessage,
 } from '@private-email/mail-core/imap-inbox';
 import type { GmailInbox } from '@private-email/mail-core/inbox-store';
+import type { Introduced } from '@private-email/mail-core/introductions';
 import type { MailboxConnection } from '@private-email/mail-core/registration';
 import type { ResponseKind } from '@private-email/mail-core/responses';
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react';
@@ -25,6 +26,7 @@ import {
 import { canOrganize } from '@private-email/mail-core/gmail-actions';
 import { listedMessage } from '@private-email/mail-core/inbox-store';
 import { threadMessages } from '@private-email/mail-core/inbox-store';
+import { thankedIn } from '@private-email/mail-core/introductions';
 import { startResponse } from '@private-email/mail-core/responses';
 import { ipadListScale, radius, spacing } from '@private-email/mail-core/theme';
 import {
@@ -131,6 +133,11 @@ import {
 } from './registration-gate.tsx';
 import { ReplySheet } from './reply-sheet.tsx';
 import { SidebarToggleContext } from './sidebar-toggle.tsx';
+import {
+  OfferThankAndReply,
+  offerReview,
+  ThankAndReplyScope,
+} from './thank-and-reply.tsx';
 import { textStyles, usePalette } from './theme.ts';
 import { MessageTranslation } from './translation.tsx';
 import { UnsubscribeBanner, useUnsubscribeToast } from './unsubscribe.tsx';
@@ -582,6 +589,30 @@ function ResponseStatusNotice({
   );
 }
 
+// The introduction iPad's More offers Thank and Reply for, as `sender` received it (#3999). iPhone's
+// Reply sheet has no place for it yet (#4000).
+const introductionIn = (
+  subject: string,
+  source: Pick<Parameters<typeof thankedIn>[0], 'headers'> | undefined,
+  {
+    sender,
+    mailboxes,
+  }: Readonly<{
+    sender: MailboxConnection;
+    mailboxes: readonly MailboxConnection[];
+  }>,
+) =>
+  compact || source === undefined
+    ? undefined
+    : thankedIn(
+        { subject, headers: source.headers },
+        sender.address,
+        // Only the sending Mail Profile's own addresses are this person's.
+        mailboxes
+          .filter(({ profile }) => profile === sender.profile)
+          .map(({ address }) => address),
+      );
+
 // Reply, Reply All and Forward, once an opened message's body and headers are read. A response
 // always sends from the reader's own mailbox; one that cannot send offers none.
 function ResponseActions({
@@ -645,7 +676,13 @@ function ResponseActions({
   const received = t('message.received', {
     date: dateFormat.format(new Date(message.receivedAt)),
   });
-  const start = async (kind: ResponseKind) => {
+  const thanked = introductionIn(message.subject, source, {
+    sender,
+    mailboxes,
+  });
+  // Thank and Reply starts Reply All, whose composer reviews the change before anything moves.
+  // fallow-ignore-start code-duplication -- The Mac reader starts a response the same way: the apps share no UI package.
+  const start = async (kind: ResponseKind, people?: Introduced) => {
     if (
       !mounted.current ||
       starting.current ||
@@ -684,6 +721,9 @@ function ResponseActions({
         },
       );
       if (mounted.current && draft !== undefined) {
+        if (people !== undefined) {
+          offerReview(draft, people);
+        }
         onCompose(draft);
       }
     } catch {
@@ -698,6 +738,7 @@ function ResponseActions({
       setPending(undefined);
     }
   };
+  // fallow-ignore-end code-duplication
   return (
     <>
       {ready ? (
@@ -724,6 +765,14 @@ function ResponseActions({
         />
       ) : (
         <>
+          <OfferThankAndReply
+            target={commandTarget(mailbox?.id, message).id}
+            people={thanked}
+            disabled={disabled}
+            onThank={(people) => {
+              void start('replyAll', people);
+            }}
+          />
           {disabled ? null : (
             <ResponseKeys
               onResponse={(kind) => {
@@ -869,21 +918,23 @@ function MessageToolbar({
   return (
     // The reader beneath an open composer offers no responses and takes no organizing keys.
     <OrganizeKeysContext value={onCompose !== undefined}>
-      <MessageActions
-        id={message.id}
-        folder={folder}
-        onClose={onClose}
-        panel={panel}
-        onPanel={onPanel}>
-        {onCompose === undefined ? null : (
-          <ResponseActions
-            key={`${address}:${message.id}`}
-            message={message}
-            onCompose={onCompose}
-            onPanel={onPanel}
-          />
-        )}
-      </MessageActions>
+      <ThankAndReplyScope>
+        <MessageActions
+          id={message.id}
+          folder={folder}
+          onClose={onClose}
+          panel={panel}
+          onPanel={onPanel}>
+          {onCompose === undefined ? null : (
+            <ResponseActions
+              key={`${address}:${message.id}`}
+              message={message}
+              onCompose={onCompose}
+              onPanel={onPanel}
+            />
+          )}
+        </MessageActions>
+      </ThankAndReplyScope>
     </OrganizeKeysContext>
   );
 }

@@ -5909,6 +5909,86 @@ final class InboxTests: XCTestCase {
     attachScreen("Files with the PDF", of: XCUIScreen.main, to: self)
   }
 
+  // #3999: iPad's More leads with Thank and Reply for Ondřej Beneš's introduction of Lena Fischer
+  // (P1). The Reply All opens with Review these changes (P2); Apply Changes moves Ondřej to Bcc and
+  // Lena to To with the Recipients changed toast (P3), whose Undo puts them back.
+  func testIPadThankAndReply() throws {
+    continueAfterFailure = false
+    try XCTSkipUnless(
+      UIDevice.current.userInterfaceIdiom == .pad, "iPhone's Reply sheet has no Thank and Reply")
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock {
+      XCUIDevice.shared.orientation = .portrait
+      if app.state != .notRunning { app.terminate() }
+    }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    app.buttons["Continue"].tap()
+    app.buttons["Sign in with Apple"].tap()
+    XCTAssertTrue(app.buttons["Microsoft 365 and Outlook"].waitForExistence(timeout: 15))
+    app.buttons["Microsoft 365 and Outlook"].tap()
+    XCTAssertTrue(text("connected on this device", in: app).waitForExistence(timeout: 15))
+    // The introduction came to the Gmail mailbox.
+    openSettings("Email Accounts", in: app)
+    addMailbox("Gmail", in: app)
+    XCTAssertTrue(text("other@example.invalid", in: app).waitForExistence(timeout: 15))
+    openSettings("Account & Devices", in: app)
+    enter(
+      String(app.staticTexts["recovery-key"].label.suffix(4)),
+      into: app.textFields["Last four characters"], in: app)
+    app.buttons["Confirm Recovery Key"].tap()
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Intro: Mara, meet Lena"))
+      .firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 30))
+    // Landscape, as the approved frames draw it.
+    rotate(app, to: .landscapeLeft)
+    row.tap()
+    // Reply All is enabled once the reader has read the message's headers.
+    let replyAll = app.buttons["Reply All"]
+    XCTAssertTrue(replyAll.waitForExistence(timeout: 15))
+    waitUntil({ replyAll.isEnabled }, timeout: 15)
+    // Thank and Reply joins More once the message's headers load; a menu opened before then lacks
+    // it, so close it and open More again.
+    // The system menu reads the subtitle with the title.
+    let item = app.buttons["Thank Ondřej and Reply to Lena, Moves Ondřej to Bcc"]
+    for _ in 0..<5 {
+      app.buttons["More"].tap()
+      if item.waitForExistence(timeout: 3) { break }
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.9)).tap()
+    }
+    XCTAssertTrue(item.isEnabled)
+    _ = settledFrame(of: item)
+    // An app screenshot clips the landscape iPad window to its portrait bounds.
+    attachScreen("P1 More with Thank and Reply", of: XCUIScreen.main, to: self)
+    item.tap()
+
+    let ondrej = app.buttons["To: Ondřej Beneš <ondrej@example.invalid>"]
+    let bcc = app.buttons["Bcc: Ondřej Beneš <ondrej@example.invalid>"]
+    let apply = app.buttons["Apply Changes"]
+    XCTAssertTrue(apply.waitForExistence(timeout: 30))
+    XCTAssertTrue(ondrej.exists)
+    _ = settledFrame(of: apply)
+    attachScreen("P2 Review these changes", of: XCUIScreen.main, to: self)
+    apply.tap()
+    let changed = app.staticTexts["Recipients changed"].firstMatch
+    XCTAssertTrue(changed.waitForExistence(timeout: 10))
+    XCTAssertTrue(bcc.exists)
+    XCTAssertTrue(app.buttons["To: Lena Fischer <lena.fischer@example.invalid>"].exists)
+    _ = settledFrame(of: changed)
+    attachScreen("P3 Recipients changed", of: XCUIScreen.main, to: self)
+    // The toast's Undo, nearest its message, puts every change back.
+    let undo = app.buttons.matching(NSPredicate(format: "label == %@", "Undo"))
+      .allElementsBoundByIndex.min {
+        abs($0.frame.midY - changed.frame.midY) < abs($1.frame.midY - changed.frame.midY)
+      }
+    try XCTUnwrap(undo).tap()
+    XCTAssertTrue(ondrej.waitForExistence(timeout: 10))
+    XCTAssertFalse(bcc.exists)
+    XCTAssertTrue(app.buttons["Cc: Lena Fischer <lena.fischer@example.invalid>"].exists)
+  }
+
   // #2907: each presenter stays shown, its controls in reach, while the device turns to Landscape
   // and back, the link confirmation too (#2909); iPad's More menu closes as the system closes
   // menus at a turn. CI covers the iPad Filters popover and `testComposerSheet` the iPhone composer.
