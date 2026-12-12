@@ -127,8 +127,14 @@ transport and known native exit gaps.
   next successful save makes its removal durable. Selecting the new Draft's row
   or another editor adding content keeps it available.
 - **Drafts** are listed in the Inbox column apart from received mail, newest edit
-  first. Each row is labelled `DRAFT` and names its subject, recipients and sending
-  mailbox. A **From** line always shows the sending address, followed by a
+  first, on iPad and Mac. Each row there is labelled `DRAFT` and names its subject,
+  recipients and sending mailbox. On iPhone the Inbox lists no Drafts: **Drafts**,
+  the last row of Mailboxes with the number of the Mail Profile's Drafts, opens the
+  Drafts screen, which lists them alone under the list's date headings and restores
+  on relaunch like any other view
+  ([#3957](https://github.com/unwired-dev/product/issues/3957)). Each iPhone row is
+  drawn as a message row: recipients and time, subject, excerpt, then the **From**
+  line, and a conflicting copy adds its **DRAFT · CONFLICT** label below. On iPad and Mac a **From** line always shows the sending address, followed by a
   one-line excerpt from the start of the body when its plain-text form is nonempty.
   Block breaks become spaces, including empty blocks; whitespace is preserved.
   The subject, recipient summary, From address and body excerpt show bounded
@@ -138,7 +144,9 @@ transport and known native exit gaps.
   shortened** when metadata is cut. Recipient names (or addresses when
   unnamed) are grouped under **To**,
   **Cc** and **Bcc**, separated by `·`; empty groups are omitted and an empty
-  recipient list says **No recipients**. The accessible row name keeps those same
+  recipient list says **No recipients**. On iPhone's Drafts screen a Draft
+  addressed To alone shows its names without **To**, as a message row names its
+  sender. The accessible row name keeps those same
   roles within the preview; later recipients or groups may fall beyond its end.
   Bcc names appear in the sender's Draft list, including a Bcc-only Draft, within
   that same bound. The composer retains the full subject and recipients for
@@ -690,7 +698,9 @@ why. The composer reads the templates when it opens and after it saves one. A re
 that fails keeps the Profile's last list; when there is none, as while storage is
 locked, the menu's heading says Templates unavailable and Try Again reads them again
 ([#2048](https://github.com/unwired-dev/product/issues/2048)), so the Profile never
-looks as if it had no templates.
+looks as if it had no templates. The menu ends with Manage Templates…, which opens
+Settings at Templates beside the composer; the Draft stays open and unchanged
+([#3987](https://github.com/unwired-dev/product/issues/3987)).
 
 On iPhone the Add files menu ends with Insert Template…, and on iPad the format
 bar ends with the Templates button
@@ -1332,7 +1342,10 @@ Thursday, and **Next Week** on the first Monday after tomorrow at 8:00. Choosing
 one saves the Draft as Save does, keeps the composer open and stores the
 reminder for the Draft's Mail Profile; a failed save or write is reported and
 stores nothing. The composer shows a stored reminder in a banner ("Reminder for
-tomorrow, 08:00 (Prague)") with **Change** and **Remove Reminder**. Sending,
+tomorrow, 08:00 (Prague)") with **Change** and **Remove Reminder**. Its note
+says a device will remind and nothing is sent; once the reminder's time has
+passed it reads "This reminder is due. Nothing has been sent."
+([#3935](https://github.com/unwired-dev/product/issues/3935)). Sending,
 discarding or closing an empty Draft from the composer removes the reminder of
 the Draft it sent or removed, whichever window set it; a conflicting copy sent
 from a stale window leaves the original's reminder alone, and so does a stale

@@ -1268,6 +1268,33 @@ const deltaReads = (graph: Graph, folder: string, act: () => void) => {
   };
 };
 
+// Holds the next delta read until `release` resolves.
+const holdingDelta = (graph: Graph) => {
+  const reached = Promise.withResolvers<undefined>();
+  const release = Promise.withResolvers<undefined>();
+  let holding = false;
+  return {
+    native: {
+      ...graph.native,
+      graphRequest: async (url, owner) => {
+        if (holding && url.includes('/messages/delta')) {
+          holding = false;
+          reached.resolve(undefined);
+          await release.promise;
+        }
+        return graph.native.graphRequest(url, owner);
+      },
+    } satisfies Graph['native'],
+    hold: () => {
+      holding = true;
+      return reached.promise;
+    },
+    release: () => {
+      release.resolve(undefined);
+    },
+  };
+};
+
 // Whether a request reads `folder`'s delta.
 const folderDelta = (folder: string) => (url: string) =>
   url.includes(folder) && url.includes('/messages/delta');
@@ -1852,8 +1879,16 @@ describe('microsoft downloaded history in lists and search', () => {
     const end = inbox.searchHistory('INBOX');
     await inbox.showOlder('INBOX', Infinity);
     const searched = shown(inbox, 'INBOX');
+    // A body opened from a row only search shows is kept with the folder history too.
+    const onlyInSearch = defined(restored.at(-1));
+    await inbox.readMessage(onlyInSearch);
     end();
     expect(searched).toStrictEqual([...ids.slice(0, 200), ...restored]);
+    const scope = await graph.native.openMailbox();
+    const { stored } = await graph.native.listMessageBodies(scope, [
+      onlyInSearch,
+    ]);
+    expect(stored).toStrictEqual([onlyInSearch]);
 
     // The download lists all but the oldest 22, which the next fold still holds.
     history.allow(13);
@@ -1902,6 +1937,104 @@ describe('microsoft downloaded history in lists and search', () => {
         ?.find(({ label }) => label === projects)
         ?.messages.find(({ id }) => id === moved)?.unread,
     }).toStrictEqual({ pending: 0, unread: false });
+  });
+
+  it("keeps a body opened from a folder's downloaded history across a relaunch until its message leaves that folder", async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const projects = graph.createFolder('Projects');
+    const oldest = defined(delivered(graph, 260, projects).at(0));
+    const inbox = createInbox(graph.native);
+    await inbox.load();
+    await inbox.openView(projects);
+    await backfilled(inbox);
+    await inbox.showOlder(projects, Infinity);
+    await inbox.readMessage(oldest);
+    inbox.forget();
+
+    // Synchronization prunes bodies outside the cached views; this one stays with its folder history.
+    const relaunched = createInbox(graph.native);
+    await relaunched.load();
+    await relaunched.showOlder(projects, Infinity);
+    const asked = graph.requests.length;
+    await relaunched.readMessage(oldest);
+
+    expect(relaunched.messageBody(oldest)?.kind).toBe('ready');
+    expect(
+      graph.requests
+        .slice(asked)
+        .filter(({ pathname }) => pathname.includes(oldest)),
+    ).toStrictEqual([]);
+    // Saved-body search reads the bodies savedBodies names.
+    await expect(relaunched.savedBodies([oldest])).resolves.toStrictEqual(
+      new Set([oldest]),
+    );
+
+    graph.move(oldest, 'deleteditems');
+    await relaunched.load();
+    const scope = await graph.native.openMailbox();
+    // Inspect physical membership: savedBodies leaves out messages no list shows.
+    const { stored } = await graph.native.listMessageBodies(scope, [oldest]);
+    expect(stored).toStrictEqual([]);
+  });
+
+  it('keeps an opened folder history body when synchronization rebases over its retention record', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const projects = graph.createFolder('Projects');
+    const oldest = defined(delivered(graph, 260, projects).at(0));
+    const held = holdingDelta(graph);
+    const reader = createInbox(held.native);
+    const writer = createInbox(held.native);
+    await reader.load();
+    await reader.openView(projects);
+    await backfilled(reader);
+    await reader.showOlder(projects, Infinity);
+
+    // The writer commits new mail over the document the reader saves the body's record in.
+    graph.deliver({ subject: 'Arrives during the read', folder: 'inbox' });
+    const reached = held.hold();
+    const syncing = writer.load();
+    await reached;
+    await reader.readMessage(oldest);
+    held.release();
+    await syncing;
+
+    const scope = await graph.native.openMailbox();
+    const { stored } = await graph.native.listMessageBodies(scope, [oldest]);
+    expect(stored).toStrictEqual([oldest]);
+  });
+
+  it('keeps a body opened from a folder history while another folder caches a stale copy', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const projects = graph.createFolder('Projects');
+    const moved = defined(delivered(graph, 1, 'inbox').at(0));
+    delivered(graph, 260, projects);
+    const reads = deltaReads(graph, projects, () => {
+      graph.move(moved, projects);
+    });
+    const inbox = createInbox(reads.native);
+    await inbox.load();
+    await inbox.openView(projects);
+    await backfilled(inbox);
+    // Moved in Outlook once the Inbox's round ended, so its cache keeps a stale copy.
+    reads.arm();
+    await inbox.load();
+    await vi.waitFor(async () => {
+      const folders = await downloaded(graph);
+      expect(folders.get(projects)).toContain(moved);
+    });
+    await inbox.showOlder(projects, Infinity);
+    await inbox.readMessage(moved);
+
+    // The Inbox's next round drops its stale copy; Projects' history keeps the body.
+    graph.deliver({ subject: 'Next Inbox round', folder: 'inbox' });
+    await inbox.load();
+    expect(shown(inbox, 'INBOX')).not.toContain(moved);
+    const scope = await graph.native.openMailbox();
+    const { stored } = await graph.native.listMessageBodies(scope, [moved]);
+    expect(stored).toStrictEqual([moved]);
   });
 
   it('marks read and archives revealed mail, which stays settled after a reload', async () => {

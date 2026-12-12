@@ -280,6 +280,57 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
   }
 
+  // #3984: the row of the message open in the reader offers the reader's Reply, Reply All and
+  // Forward next to Archive, Move to…, Pin and Delete, and its Reply All opens a Reply. The
+  // capture is judged against the Context — Row frames, 132:83812 and 132:84326.
+  func testOpenRowMenu() throws {
+    try openRowMenu(appearance: "Light")
+  }
+
+  func testOpenRowMenuDark() throws {
+    try openRowMenu(appearance: "Dark")
+  }
+
+  private func openRowMenu(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    let row = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Gmail update 001"))
+      .firstMatch
+    row.click()
+    let reply = window.buttons["Reply"]
+    XCTAssertTrue(reply.waitForExistence(timeout: 30))
+    waitUntil { reply.isEnabled }
+    row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
+    // File's hidden Reply, Reply All and Forward share the titles; only the row menu's are hittable.
+    func item(_ title: String) -> XCUIElement? {
+      app.menuItems.matching(NSPredicate(format: "title == %@", title)).allElementsBoundByIndex
+        .first { $0.isHittable }
+    }
+    waitUntil { item("Reply All") != nil }
+    for title in ["Reply", "Forward", "Archive", "Move to…", "Pin", "Delete"] {
+      XCTAssertNotNil(item(title), title)
+    }
+    // The menu is its own window, so the screen holds it.
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Open row menu (\(appearance))"
+    shot.lifetime = .keepAlways
+    add(shot)
+    try XCTUnwrap(item("Reply All")).click()
+    let subject = window.textFields["Subject"]
+    XCTAssertTrue(subject.waitForExistence(timeout: 30))
+    XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
+  }
+
   // #3734: an opened Draft takes keyboard focus, To until it has a recipient and then the body, so
   // J, R, typing and Command-Return answer a message without the pointer.
   func testComposerOpeningFocus() throws {
@@ -1516,6 +1567,76 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(
       app.textFields.matching(NSPredicate(format: "value == %@", "Cold start")).firstMatch
         .waitForExistence(timeout: 60))
+  }
+
+  // #3987: the composer's Templates menu ends with Manage Templates…, which opens Settings ›
+  // Templates and leaves the Draft open. The capture is judged against the Templates menu
+  // frames, 89:34026 and 89:35331.
+  func testManageTemplates() throws {
+    try manageTemplates(appearance: "Light")
+  }
+
+  func testManageTemplatesDark() throws {
+    try manageTemplates(appearance: "Dark")
+  }
+
+  private func manageTemplates(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSignIn(window)
+    window.buttons["New Message"].click()
+    let subject = window.textFields["Subject"]
+    XCTAssertTrue(subject.waitForExistence(timeout: 30))
+    let templates = window.menuButtons["Templates"]
+    let sheet = window.sheets.firstMatch
+    // The frames' three templates, each saved from the Draft's subject at the time.
+    for (name, text) in [
+      ("Lease confirmation", "Lease signing on Thursday"), ("Out of office", "Away until 27 October"),
+      ("Shipping address", ""),
+    ] {
+      subject.click()
+      subject.typeKey("a", modifierFlags: .command)
+      subject.typeKey(.delete, modifierFlags: [])
+      if !text.isEmpty { subject.typeText(text) }
+      templates.click()
+      app.menuItems["New Template from This Message…"].click()
+      XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+      sheet.textFields.firstMatch.typeText(name)
+      sheet.buttons["Save Template"].click()
+      XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
+    }
+    let shipping = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Shipping address"))
+      .firstMatch
+    // The composer reads its templates again after a save; a menu opened before that ends shows
+    // the earlier list.
+    templates.click()
+    if !shipping.waitForExistence(timeout: 5) {
+      app.typeKey(.escape, modifierFlags: [])
+      templates.click()
+      XCTAssertTrue(shipping.waitForExistence(timeout: 10))
+    }
+    let manage = app.menuItems["Manage Templates…"]
+    XCTAssertTrue(manage.exists)
+    // The menu is its own window, so the screen holds it.
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Templates menu (\(appearance))"
+    shot.lifetime = .keepAlways
+    add(shot)
+    manage.click()
+    let settings = app.windows["settings-window"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 15))
+    XCTAssertTrue(text("Edit “Lease confirmation”", in: settings).waitForExistence(timeout: 15))
+    // The Draft stays open in the Inbox window.
+    XCTAssertTrue(subject.exists)
   }
 
   // #3739: Settings › Templates starts three templates by name, writes the M1 frame's Pilot

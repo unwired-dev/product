@@ -1159,7 +1159,7 @@ function correspondentsFor(
 }
 
 // Whether Cc and Bcc show: also for text saved in them, which would otherwise hide why Send waits.
-const showsCopies = (draft: Draft) =>
+export const showsCopies = (draft: Draft) =>
   draft.copies === true ||
   draft.cc.length + draft.bcc.length > 0 ||
   entryOf(draft, 'cc') !== '' ||
@@ -3088,7 +3088,8 @@ export function useCloseQuestion({
 
 // The format bar's Templates control: the Mail Profile's templates for the Draft from `connection`,
 // read when it opens, after it saves one and on Try Again, and saving the Draft as `getDraft` gives
-// it, when chosen, as a new template under the name asked for. The Draft itself does not change.
+// it, when chosen, as a new template under the name asked for. Manage Templates… opens Settings ›
+// Templates beside the composer. The Draft itself does not change.
 export function DraftTemplates({
   connection,
   disabled,
@@ -3102,7 +3103,8 @@ export function DraftTemplates({
 }) {
   const { t } = useLocalization();
   const store = useMailTemplates();
-  const profile = profileOf(connection, use(AccountContext)?.mailboxes ?? []);
+  const account = use(AccountContext);
+  const profile = profileOf(connection, account?.mailboxes ?? []);
   // Each Profile's last list read, or undefined when its reads have all failed.
   const [templates, setTemplates] = useState<
     ReadonlyMap<string, readonly StoredMailTemplate[] | undefined>
@@ -3203,6 +3205,9 @@ export function DraftTemplates({
         }}
         onSave={() => {
           void save();
+        }}
+        onManage={() => {
+          account?.openAccount('templates');
         }}
       />
     </View>

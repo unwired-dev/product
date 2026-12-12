@@ -3,7 +3,7 @@ import type { ViewProps } from 'react-native';
 
 import {
   reminderCity,
-  reminderDay,
+  reminderBanner,
   reminderTimes,
 } from '@private-email/mail-core/send-reminders';
 import { radius, spacing } from '@private-email/mail-core/theme';
@@ -439,32 +439,10 @@ export function ReminderBanner({
   const change = useRef<View>(null);
   const picker = useReminderPicker(true, reminder, onRemind);
   const openReminders = useReminderMenu(onRemind, picker.open);
-  const { dueAt, timeZone } = reminder;
-  const when = {
-    time: formatAt(settings.locale, dueAt, {
-      timeZone,
-      hour: '2-digit',
-      minute: '2-digit',
-    }),
-    city: reminderCity(timeZone),
-  };
-  const now = useNow();
-  const day = reminderDay(reminder, now);
-  let message = t('drafts.reminder.on', {
-    ...when,
-    date: formatAt(settings.locale, dueAt, {
-      timeZone,
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short',
-    }),
+  const { message, note } = reminderBanner(reminder, useNow(), {
+    t,
+    locale: settings.locale,
   });
-  if (day === 0) {
-    message = t('drafts.reminder.today', when);
-  } else if (day === 1) {
-    message = t('drafts.reminder.tomorrow', when);
-  }
-  const note = t('drafts.reminder.note');
   return (
     <View style={[styles.banner, { backgroundColor: colors.fillQuiet }]}>
       {/* React Native macOS exposes plain Text to accessibility only through an accessible parent. */}

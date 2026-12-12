@@ -443,6 +443,16 @@ describe('window Profiles', () => {
     await expect(places.read('account-1', 'fourth')).resolves.toBeUndefined();
   });
 
+  it('restores the Drafts view', async () => {
+    expect.hasAssertions();
+    const { places } = windowPlaceStorage();
+    const drafts = { profile: 'work', view: { drafts: true } };
+    await places.save('account-1', 'scene', drafts);
+    await expect(places.read('account-1', 'scene')).resolves.toStrictEqual(
+      drafts,
+    );
+  });
+
   it('keeps the places of the 32 windows that saved one last', async () => {
     expect.hasAssertions();
     const { places } = windowPlaceStorage();

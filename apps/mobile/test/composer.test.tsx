@@ -382,6 +382,9 @@ function App({
               {...(composeFrom === 'inbox' ? {} : { onCompose: compose })}
               view={view}
               onView={setView}
+              onDrafts={() => {
+                setView({ drafts: true });
+              }}
               onProfile={() => undefined}
             />
             <Inbox
@@ -1753,6 +1756,7 @@ describe('composing Drafts', () => {
       'Draft. No subject. No recipients. From alex@example.invalid';
     const work = 'Draft. No subject. No recipients. From other@example.invalid';
     const app = await render(view('work'));
+    await press('Drafts');
     await expect(
       screen.findByRole('button', { name: work }),
     ).resolves.toBeOnTheScreen();
@@ -1992,6 +1996,7 @@ describe('composing Drafts', () => {
       'oliver@example.com',
     );
     await saveDraft();
+    await press('Drafts');
     expect(
       screen.getByRole('button', {
         name: 'Draft. Studio review. To Maya Chen, oliver@example.com. From alex@example.invalid',
@@ -1999,13 +2004,14 @@ describe('composing Drafts', () => {
     ).toBeOnTheScreen();
     await first.unmount();
 
-    // After relaunch the Draft is listed apart from received mail and opens for editing.
+    // After relaunch the Draft is listed on the Drafts screen and opens for editing.
     await render(
       <App
         drafts={createDrafts(storage.native, registration)}
         registration={registration}
       />,
     );
+    await press('Drafts');
     await press(
       'Draft. Studio review. To Maya Chen, oliver@example.com. From alex@example.invalid',
     );
@@ -3492,6 +3498,7 @@ describe('composing Drafts', () => {
     expect(subjects()).toStrictEqual(['Asked']);
     // An unchanged saved Draft closes at once.
     const row = 'Draft. Asked. No recipients. From alex@example.invalid';
+    await press('Drafts');
     await press(row);
     await press('Close');
     expect(screen.queryByLabelText('Subject')).toBeNull();
@@ -3623,7 +3630,7 @@ describe('composing Drafts', () => {
     },
   );
 
-  it('shows saved Drafts while the Inbox loads without claiming received mail is empty', async () => {
+  it('lists saved Drafts on the Drafts screen, not in the loading Inbox, without claiming received mail is empty', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));
     const storage = createSyntheticDrafts(() => 'synthetic-product-account');
@@ -3650,7 +3657,7 @@ describe('composing Drafts', () => {
       },
       registration,
     );
-    await render(
+    const inbox = (view: MailboxView) => (
       <InboxProvider
         drafts={drafts}
         mailboxes={mailboxes}>
@@ -3658,23 +3665,32 @@ describe('composing Drafts', () => {
           onCompose={ignore}
           onSelect={ignore}
           selected={undefined}
+          view={view}
         />
-      </InboxProvider>,
+      </InboxProvider>
     );
+    const app = await render(inbox({}));
     const name = 'Draft. No subject. No recipients. From alex@example.invalid';
     await expect(
-      screen.findByRole('button', { name }),
+      screen.findByLabelText('Loading Inbox'),
     ).resolves.toBeOnTheScreen();
-    expect(screen.getByLabelText('Loading Inbox')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name })).not.toBeOnTheScreen();
     expect(screen.queryByText('No Mail')).not.toBeOnTheScreen();
     expect(
       screen.queryByLabelText('Search senders and subjects'),
     ).not.toBeOnTheScreen();
+    await app.rerender(inbox({ drafts: true }));
+    await expect(
+      screen.findByRole('button', { name }),
+    ).resolves.toBeOnTheScreen();
+    expect(screen.getByRole('header', { name: /^Drafts/u })).toBeOnTheScreen();
+    expect(screen.queryByText('No Mail')).not.toBeOnTheScreen();
     await act(async () => {
       release();
     });
+    await app.rerender(inbox({}));
     await expect(screen.findByText('No Mail')).resolves.toBeOnTheScreen();
-    expect(screen.getByRole('button', { name })).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name })).not.toBeOnTheScreen();
   });
 
   it('offers New Message only outside native toolbar search', async () => {
@@ -3732,6 +3748,7 @@ describe('composing Drafts', () => {
     );
     const draftName = /^Draft\. Synthetic message 0\./u;
     await saveDraft();
+    await press('Drafts');
     await expect(
       screen.findByRole('button', { name: draftName }),
     ).resolves.toHaveProp('accessibilityState', { selected: false });
@@ -3781,6 +3798,7 @@ describe('composing Drafts', () => {
     await expect(
       screen.findByRole('button', { name: draftName }),
     ).resolves.toBeOnTheScreen();
+    await press('All Inboxes');
     const inboxName =
       /^Unread\. Maya Chen\. Synthetic message 0\. Attachment$/u;
     const inboxRow = () => screen.getByRole('button', { name: inboxName });
@@ -3827,6 +3845,7 @@ describe('composing Drafts', () => {
     await press('Save Draft');
     expect(screen.queryByLabelText('Subject')).not.toBeOnTheScreen();
     expect(inboxRow()).toHaveProp('accessibilityState', { selected: true });
+    await press('Drafts');
     await expect(
       screen.findByRole('button', {
         name: /^Draft\. Authored while searching\./u,
@@ -3870,6 +3889,7 @@ describe('composing Drafts', () => {
         registration={registration}
       />,
     );
+    await press('Drafts');
     await press('Draft. No subject. No recipients. From alex@example.invalid');
     expect(screen.getByLabelText('Subject')).toHaveProp('value', '');
     // The record keeps the stored version the edits started from.
@@ -4223,6 +4243,7 @@ describe('composing Drafts', () => {
       expect(screen.queryByLabelText('Subject')).toBeNull();
     });
     expect(records()).toBe(0);
+    await press('Drafts');
     await press('Draft. Plan. No recipients. From alex@example.invalid');
     await fireEvent.changeText(screen.getByLabelText('Subject'), 'Gone');
     await activate();
@@ -4407,6 +4428,7 @@ describe('composing Drafts', () => {
     await inWindow(second, 'Close');
     await inWindow(second, 'Save Draft');
     storage.setLocked(false);
+    await inWindow(second, 'Drafts');
     const copy = second.getByRole('button', {
       name: /^Conflicting Draft\. Second window\./u,
     });
@@ -4778,6 +4800,7 @@ describe('composing Drafts', () => {
         ).toBeOnTheScreen();
       });
       await saveDraft();
+      await press('Drafts');
       await press(
         'Draft. During discard. No recipients. From alex@example.invalid',
       );
@@ -4940,6 +4963,7 @@ describe('composing Drafts', () => {
       'One Two Three',
     );
     await saveDraft();
+    await press('Drafts');
     await press(
       'Draft. One Two Three. No recipients. From alex@example.invalid',
     );
@@ -5720,6 +5744,9 @@ describe('composing Drafts', () => {
             await reminders.store.synchronize();
           });
         };
+        const pending =
+          'One of your devices will remind you to finish this Draft. It won’t send it.';
+        const due = 'This reminder is due. Nothing has been sent.';
 
         // Tomorrow at 9:00, then today at 18:00, in Prague.
         await remindOther(Date.UTC(2026, 9, 13, 7));
@@ -5729,6 +5756,16 @@ describe('composing Drafts', () => {
         await remindOther(Date.UTC(2026, 9, 12, 16));
         await pulled();
         await screen.findByText(/^Reminder for today, .+ \(Prague\)$/u);
+        expect(screen.getByText(pending)).toBeOnTheScreen();
+        expect(screen.queryByText(due)).toBeNull();
+        // Today at 9:00, which has passed: the reminder is due.
+        await remindOther(Date.UTC(2026, 9, 12, 7));
+        await pulled();
+        await screen.findByText(due);
+        expect(
+          screen.getByText(/^Reminder for today, .+ \(Prague\)$/u),
+        ).toBeOnTheScreen();
+        expect(screen.queryByText(pending)).toBeNull();
         await other.cancel(defaultProfile, id);
         await other.synchronize();
         await pulled();
@@ -6424,6 +6461,7 @@ describe('composing Drafts', () => {
     expect(id).toBeDefined();
     await fireEvent.changeText(await screen.findByLabelText('Subject'), 'Kept');
     await saveDraft();
+    await press('Drafts');
     await press('Draft. Kept. No recipients. From alex@example.invalid');
     await fireEvent.changeText(
       await screen.findByLabelText('To'),
@@ -6524,6 +6562,7 @@ describe('composing Drafts', () => {
       />,
     );
     const rowName = `Conflicting Draft. ${'S'.repeat(299)}. To ${'R'.repeat(296)}. From ${'f'.repeat(300)}. Preview shortened.`;
+    await press('Drafts');
     await expect(
       screen.findByRole('button', { name: rowName }),
     ).resolves.toBeOnTheScreen();
@@ -6577,6 +6616,7 @@ describe('composing Drafts', () => {
       />,
     );
     await screen.findByRole('button', { name: 'New Message' });
+    await press('Drafts');
     storage.hold();
     await press('New Message');
     await press('Draft. No subject. No recipients. From alex@example.invalid');
@@ -8033,6 +8073,7 @@ describe('composing Drafts', () => {
     await inWindow(second, 'Close');
     await inWindow(second, 'Save Draft');
     storage.setLocked(false);
+    await inWindow(second, 'Drafts');
     expect(
       second.getByRole('button', { name: /^Conflicting Draft\./u }),
     ).toHaveProp('accessibilityState', { selected: true });
@@ -8307,6 +8348,7 @@ describe('adding files and images to a Draft', () => {
     ok(before, 'Expected a Draft with an image');
     const originalImages = imagesOf(textOf(before.body));
     expect(originalImages[0]?.state).toBe('complete');
+    await press('Drafts');
     await act(async () => {
       await fireEvent.press(screen.getByRole('button', { name: /^Draft\./u }));
     });
