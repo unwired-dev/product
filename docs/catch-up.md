@@ -80,8 +80,10 @@ still opens the single-message reader; Catch Up bubbles will open the Thread vie
   provider ([#3323](https://github.com/unwired-dev/product/issues/3323)): Gmail's
   `threads/<threadId>`, or Microsoft's messages with that `conversationId` in every
   folder, at most 100. It holds them as search results are held, in memory only, so the
-  Thread lists them, and keeps only messages of that Thread identity outside Spam and
-  Trash; a complete read also drops held ones the provider no longer has. It resolves `complete`, `incomplete` when Microsoft has more, or undefined
+  Thread lists them. For a Thread opened from Spam or Trash, it adds only messages
+  from that same folder. For any other Thread, it excludes both folders
+  ([#4006](https://github.com/unwired-dev/product/issues/4006)). A complete read also drops
+  held messages the provider no longer has. It resolves `complete`, `incomplete` when Microsoft has more, or undefined
   when nothing was read: the message is unknown or has no Thread identity, the provider
   has no such Thread, or the Inbox closed or changed. No reader calls it yet; the Pins
   mailbox reads a pinned Thread with no saved mail the same way, through `readPinnedThread`

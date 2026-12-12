@@ -71,6 +71,49 @@ describe('reading the rest of a Thread from its provider', () => {
     expect(threadOf(inbox, other)).toStrictEqual([other]);
   });
 
+  it('finds a new Gmail reply in Spam only for a Thread opened there', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const deliver = (label: string) => {
+      const id = gmail.deliver({ thread: 'a1' });
+      gmail.archive(id);
+      gmail.setLabel(id, label, true);
+      return id;
+    };
+    const opened = deliver('SPAM');
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await inbox.openView('SPAM');
+    const reply = deliver('SPAM');
+    const trashed = deliver('TRASH');
+
+    await expect(inbox.findThread(opened)).resolves.toBe('complete');
+
+    expect(threadOf(inbox, opened)).toStrictEqual([reply, opened]);
+    expect(heldMessage(inbox, trashed)).toBeUndefined();
+  });
+
+  it('finds a new reply in Microsoft Deleted Items without adding Junk Email or archived mail', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 50 });
+    const conversation = 'AAQk-t=';
+    const opened = graph.deliver({ conversation, folder: 'deleteditems' });
+    const inbox = createInboxStore(graph.native, {
+      provider: 'microsoft-graph',
+    });
+    await inbox.load();
+    await inbox.openView('TRASH');
+    const reply = graph.deliver({ conversation, folder: 'deleteditems' });
+    const junk = graph.deliver({ conversation, folder: 'junkemail' });
+    const archived = graph.deliver({ conversation, folder: 'archive' });
+
+    await expect(inbox.findThread(opened)).resolves.toBe('complete');
+
+    expect(threadOf(inbox, opened)).toStrictEqual([reply, opened]);
+    expect(heldMessage(inbox, junk)).toBeUndefined();
+    expect(heldMessage(inbox, archived)).toBeUndefined();
+  });
+
   it('keeps only messages of the asked Thread identity', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
