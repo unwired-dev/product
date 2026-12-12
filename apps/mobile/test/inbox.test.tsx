@@ -712,8 +712,9 @@ describe('preview Inbox', () => {
     const readRow = screen.getByRole('button', {
       name: 'Maya Chen. A little more room to think',
     });
+    // iPhone's frames keep a read sender semibold; the dot alone marks unread.
     expect(within(readRow).getByText('Maya Chen')).toHaveStyle({
-      fontWeight: '400',
+      fontWeight: '600',
     });
     expect(
       within(readRow).getByText('A little more room to think'),

@@ -114,13 +114,17 @@ export function MessageRow({
 }) {
   const selecting = checked !== undefined;
   const unread = [styles.unread, selecting && styles.unreadSelecting];
-  const edge = edgeStyle(selected || checked === true || beforeDivider, joined);
   const colors = usePalette();
   const primaryColor = selected ? colors.accentOnFill : colors.textPrimary;
   const secondaryColor = selected ? colors.accentOnFill : colors.textSecondary;
   const { t } = useLocalization();
   const time = useMessageTime(message.receivedAt, now);
   const [previewing, setPreviewing] = useState(false);
+  // The lifted iPhone preview leaves the row's separator out.
+  const edge = edgeStyle(
+    selected || checked === true || beforeDivider || previewing,
+    joined,
+  );
   // At accessibility text sizes the row wraps rather than cutting each line short.
   const large = useLargeText();
   // Compact wraps the subject and keeps one preview line at every text size.
@@ -195,8 +199,11 @@ export function MessageRow({
                   large && styles.senderWrap,
                   {
                     color: primaryColor,
+                    // iPhone's frames set every sender semibold; iPad's only an unread one.
                     fontWeight:
-                      query === undefined && message.unread ? '600' : '400',
+                      query === undefined && (message.unread || !ipad)
+                        ? '600'
+                        : '400',
                   },
                 ]}
                 numberOfLines={large ? 0 : 1}>

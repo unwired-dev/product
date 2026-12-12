@@ -71,13 +71,13 @@ export const styles = StyleSheet.create({
   // The frame's 15pt circle in its 18pt slot.
   selectCircle: { width: 18, height: 18 },
   selectingDivider: { paddingLeft: 24 },
-  // A row's rule spans the frames' full row, under the focus ring's 2pt border.
+  // A row's 1pt rule spans the frames' full row, under the focus ring's 2pt border.
   separator: {
     position: 'absolute',
     left: -2,
     right: -2,
     bottom: -2,
-    height: StyleSheet.hairlineWidth,
+    height: 1,
   },
   rowHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   sender: { ...textStyles.body, flex: 1 },
