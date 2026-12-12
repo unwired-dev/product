@@ -1561,7 +1561,17 @@ describe('iPad reader', () => {
   it('leaves a changed composer sheet before Manage Templates… opens Settings at Templates', async () => {
     expect.hasAssertions();
     const openAccount = jest.fn<undefined, [string?]>();
-    await replyFromReader(true, { openAccount });
+    let closeRoute = ignore;
+    // The route holds the composer after Save Draft, so Settings waits until it closes.
+    await replyFromReader(true, {
+      openAccount,
+      reopen: true,
+      onOpen: (open) => {
+        closeRoute = () => {
+          open(undefined);
+        };
+      },
+    });
     await fireEvent.changeText(
       screen.getByLabelText('Message body', { includeHiddenElements: true }),
       'Friday works.',
@@ -1572,6 +1582,8 @@ describe('iPad reader', () => {
     await fireEvent.press(
       await screen.findByRole('button', { name: 'Save Draft' }),
     );
+    expect(openAccount).not.toHaveBeenCalled();
+    await act(closeRoute);
     await waitFor(() => {
       expect(openAccount.mock.calls).toStrictEqual([['templates']]);
     });
