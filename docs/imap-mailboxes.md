@@ -221,7 +221,9 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   still shows one message. `savedThread` lists an
   opened message's Thread from the mail saved in every folder but Drafts, without asking the
   server: outside Spam and Trash it leaves out their messages; opened from Spam or Trash it
-  lists only that folder's.
+  lists only that folder's. If the set of Spam and Trash folders changes while
+  saved history loads, the store discards the result before making any replies
+  available to the reader. The next lookup uses the new folders.
 - On iPhone and iPad, pulling down the list synchronizes the shown folder, or the
   Inbox of each shown connection, as described for the
   [Gmail Inbox](gmail-inbox.md#gmail-inbox-synchronization). With another folder
