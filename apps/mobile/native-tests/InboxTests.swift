@@ -4856,10 +4856,10 @@ final class InboxTests: XCTestCase {
           && label
             == "The dot appears with the connection’s name and tints its unread dots. VoiceOver reads the color."):
       return "Accounts or Color page footer, which grows with the text size (#3997)"
-    // On iPad, with the failure toast showing, the audit reports one of the Color page's header,
-    // Color names and footer, or Try Again, as partly growing in each run. Each passes the audit on
-    // "Color" and at the largest text size, where testConnectionColors measures the header, footer
-    // and Try Again growing (#3997).
+    // On iPad, with the failure toast showing, the audit can report any of the Color page's header,
+    // Color names and footer, and Try Again, as partly growing, several in one run or none. Each
+    // passes the audit on "Color" and at the largest text size, where testConnectionColors measures
+    // the header and footer growing, and Try Again's width with the toast showing (#3997).
     case .dynamicType
     where UIDevice.current.userInterfaceIdiom == .pad && screen == "Color, save failed"
       && issue.compactDescription == "Dynamic Type font sizes are partially unsupported"

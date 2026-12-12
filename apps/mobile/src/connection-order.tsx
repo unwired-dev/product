@@ -72,6 +72,15 @@ const insets = (vertical: number, bottom = vertical) =>
     : [];
 // iPad's wider section margins would move the header and footer off the rows' text.
 const aligned = device === 'ipad' ? [padding({ leading: -6 })] : [];
+// The frames' text styles and sizes on iPad and iPhone.
+const ipad = device === 'ipad';
+const captionStyle = ipad ? 'footnote' : 'subheadline';
+// The first group's header sits lower under the title, as the frames place it.
+const firstCaption = [padding({ top: ipad ? 9 : 13 })];
+const rowStyle = ipad ? 'subheadline' : 'body';
+const checkSize = ipad ? 12 : 14;
+// The gap before an Accounts row's Color name, which ends where P1 ends it before its 12pt chevron.
+const valueSpacing = ipad ? 10.5 : 8;
 
 // Where the I2 and P2 frames place the toast: 74pt from the bottom on iPhone, clear of the home
 // indicator, and 12pt above the window's edge on iPad.
@@ -111,7 +120,7 @@ function Dot({ color }: { readonly color: ProfileColor | undefined }) {
       systemName={color === undefined ? 'circle' : 'circle.fill'}
       color={fills[color ?? 'none']}
       modifiers={[
-        font({ textStyle: device === 'ipad' ? 'subheadline' : 'body' }),
+        font({ textStyle: rowStyle }),
         imageScale('small'),
         accessibilityHidden(),
       ]}
@@ -125,7 +134,6 @@ function Caption({
   emphasized = false,
   children,
 }: {
-  // The first group's header sits lower under the title, as the frames place it.
   readonly first?: boolean;
   readonly emphasized?: boolean;
   readonly children: string;
@@ -135,15 +143,48 @@ function Caption({
     <Text
       modifiers={[
         font({
-          textStyle: device === 'ipad' ? 'footnote' : 'subheadline',
+          textStyle: captionStyle,
           ...(emphasized && { weight: 'semibold' as const }),
         }),
         foregroundStyle(colors.textSecondary),
         ...aligned,
-        ...(first ? [padding({ top: device === 'ipad' ? 9 : 13 })] : []),
+        ...(first ? firstCaption : []),
       ]}>
       {children}
     </Text>
+  );
+}
+
+// An Accounts row's Color name and chevron, as the I1 and P1 frames draw them.
+function ColorValue({ color }: { readonly color: ProfileColor | undefined }) {
+  const colors = usePalette();
+  const appearance = useAppearance();
+  const { t } = useLocalization();
+  return (
+    <>
+      <Text
+        modifiers={[
+          font(
+            ipad
+              ? { textStyle: 'subheadline', weight: 'medium' }
+              : { textStyle: 'body' },
+          ),
+          // The I1 Dark frame takes the system's secondary label there.
+          foregroundStyle(
+            !ipad && appearance === 'dark'
+              ? colors.labelSecondary
+              : colors.textSecondary,
+          ),
+        ]}>
+        {connectionColorName(t, color)}
+      </Text>
+      <Image
+        systemName="chevron.right"
+        color={ipad ? colors.textSecondary : colors.labelTertiary}
+        // P1's chevron ink measures 6×11pt.
+        modifiers={[font({ size: ipad ? 12 : 17, weight: 'semibold' })]}
+      />
+    </>
   );
 }
 
@@ -181,7 +222,6 @@ export function ConnectionOrderSettings({
   readonly onColor: (connection: string) => void;
 }) {
   const colors = usePalette();
-  const appearance = useAppearance();
   const { t } = useLocalization();
   const { snapshot } = useSyncExternalStore(store.subscribe, store.getSnapshot);
   // A dropped order, shown until its save settles, so the row stays where it was dropped.
@@ -277,10 +317,7 @@ export function ConnectionOrderSettings({
                           <Dot color={color} />
                           <Text
                             modifiers={[
-                              font({
-                                textStyle:
-                                  device === 'ipad' ? 'subheadline' : 'body',
-                              }),
+                              font({ textStyle: rowStyle }),
                               foregroundStyle(colors.textPrimary),
                             ]}>
                             {name}
@@ -318,44 +355,11 @@ export function ConnectionOrderSettings({
                         }}>
                         {/* A plain button takes taps only where its label draws; the row takes them all. */}
                         <HStack
-                          spacing={8}
+                          spacing={valueSpacing}
                           modifiers={[contentShape(shapes.rectangle())]}>
                           {text}
                           <Spacer />
-                          <Text
-                            modifiers={[
-                              font(
-                                device === 'ipad'
-                                  ? {
-                                      textStyle: 'subheadline',
-                                      weight: 'medium',
-                                    }
-                                  : { textStyle: 'body' },
-                              ),
-                              // The I1 Dark frame takes the system's secondary label there.
-                              foregroundStyle(
-                                device !== 'ipad' && appearance === 'dark'
-                                  ? colors.labelSecondary
-                                  : colors.textSecondary,
-                              ),
-                            ]}>
-                            {connectionColorName(t, color)}
-                          </Text>
-                          <Image
-                            systemName="chevron.right"
-                            color={
-                              device === 'ipad'
-                                ? colors.textSecondary
-                                : colors.labelTertiary
-                            }
-                            modifiers={[
-                              font({
-                                // P1's chevron ink measures 6×11pt.
-                                size: device === 'ipad' ? 12 : 17,
-                                weight: 'semibold',
-                              }),
-                            ]}
-                          />
+                          <ColorValue color={color} />
                         </HStack>
                       </Button>
                     );
@@ -489,9 +493,7 @@ function ConnectionColorPage({
                   <Dot color={color} />
                   <Text
                     modifiers={[
-                      font({
-                        textStyle: device === 'ipad' ? 'subheadline' : 'body',
-                      }),
+                      font({ textStyle: rowStyle }),
                       foregroundStyle(colors.textPrimary),
                     ]}>
                     {connectionColorName(t, color)}
@@ -500,7 +502,7 @@ function ConnectionColorPage({
                   {color === mailbox.color ? (
                     <Image
                       systemName="checkmark"
-                      size={device === 'ipad' ? 12 : 14}
+                      size={checkSize}
                       color={colors.textSecondary}
                     />
                   ) : null}

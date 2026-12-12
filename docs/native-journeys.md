@@ -1539,8 +1539,8 @@ Color page again for a third audit, before scrolling, and its header and footer 
 least half as tall again, captured as "Color at the largest text size". The relaunch starts the
 synthetic Convex again, so Blue saves and Purple is refused, and the toast's **Try Again** must be
 half as wide again as at the default size. The audit reports iPhone's footer as only partly
-growing; on iPad, with the toast showing, one of the page's header, Color names, footer or **Try
-Again** in each run; and the iPad Light toast's glass **Try Again** as failing contrast though its
+growing; on iPad, with the toast showing, any of the page's header, Color names, footer and **Try
+Again**, several in one run or none, which the size checks above cover; and the iPad Light toast's glass **Try Again** as failing contrast though its
 drawn label measures 10.2:1. All are known gaps. Captures are named with the appearance.
 
 ## iPhone and iPad New Label journey

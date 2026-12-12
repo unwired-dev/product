@@ -678,7 +678,7 @@ type ResponseKey = 'reply' | 'replyAll' | 'forward';
 export type OrganizeKey = 'archive' | 'trash' | 'pin';
 
 // Command-F, Command-1, Command-N and Command-Z.
-export type InboxKey = 'search' | 'allInboxes' | 'newMessage' | 'undo';
+type InboxKey = 'search' | 'allInboxes' | 'newMessage' | 'undo';
 
 // Command-A, Escape or Command-period, and Shift-Down and Shift-Up.
 export type SelectionKey = 'selectAll' | 'done' | 'extendDown' | 'extendUp';
@@ -1083,8 +1083,15 @@ export function Monogram({
   );
 }
 
+// A fixed capsule width, at most the space there is, gives the message the room before the action.
+const toastWidth = (width: number | undefined) =>
+  width === undefined
+    ? { capsule: null, text: null }
+    : { capsule: { width, maxWidth: '100%' as const }, text: styles.toastFill };
+
 // The glass toast: a symbol, the message with an optional second line, and one action. It stays
 // mounted while it fades out.
+// fallow-ignore-next-line complexity -- The detail, action and fixed width each show only when given.
 export function Toast({
   open,
   symbol,
@@ -1117,15 +1124,12 @@ export function Toast({
     return null;
   }
   const ink = { color: colors.textPrimary };
+  const fixed = toastWidth(width);
   return (
     <Animated.View
       accessibilityElementsHidden={!open}
       pointerEvents={open ? 'auto' : 'none'}
-      style={[
-        styles.toast,
-        width === undefined ? null : { width, maxWidth: '100%' },
-        motion.style,
-      ]}>
+      style={[styles.toast, fixed.capsule, motion.style]}>
       <Glass cornerRadius={24} />
       <View style={styles.toastSymbol}>
         <SFSymbol
@@ -1134,11 +1138,7 @@ export function Toast({
           color={colors.textPrimary}
         />
       </View>
-      <View
-        style={[
-          styles.toastText,
-          width === undefined ? null : styles.toastFill,
-        ]}>
+      <View style={[styles.toastText, fixed.text]}>
         {/* At most the two lines DESIGN.md gives a toast; VoiceOver reads it whole. */}
         <Text
           accessibilityLabel={messageLabel}
