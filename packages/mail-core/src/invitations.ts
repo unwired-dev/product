@@ -15,6 +15,7 @@ import type { BodyDocument } from './message-body.ts';
 import type { Outbox, OutboxSnapshotEntry } from './outbox.ts';
 import type { MailProvider } from './registration-snapshot.ts';
 
+import { firstNameOf } from './drafts.ts';
 import { imapPresetOf } from './imap-setup.ts';
 import { listedMessage } from './inbox-store.ts';
 import {
@@ -24,6 +25,7 @@ import {
   sendableAddress,
 } from './outgoing-message.ts';
 import { windowsZones } from './windows-zones.ts';
+import { zoneLinks } from './zone-links.ts';
 
 // The response a person chooses for a meeting invitation, as its iCalendar participation status.
 export type InvitationChoice = 'accepted' | 'tentative' | 'declined';
@@ -37,6 +39,9 @@ export type InvitationDetails = Readonly<{
   end?: InvitationTime;
   location?: string;
   organizer: Recipient;
+  // The IANA zone a timed start names with its TZID, the organizer's own as far as the invitation
+  // tells; a UTC or all-day start names none.
+  zone?: string;
   // Every meeting's start, the first included, when the invitation is a weekly series.
   starts?: readonly number[];
   // The original start of the one meeting of a series the invitation is for (its RECURRENCE-ID),
@@ -541,6 +546,13 @@ const recurrenceOf = (event: readonly Line[], start: InvitationTime) => {
     : time.at;
 };
 
+// The IANA zone a timed start names with its TZID; a UTC or all-day start names none.
+const zoneOfStart = (event: readonly Line[], start: InvitationTime) => {
+  const line = find(event, 'DTSTART');
+  const zone = start.allDay || line === undefined ? undefined : zoneOf(line);
+  return zone === undefined ? {} : { zone };
+};
+
 const detailsOf = (
   event: readonly Line[],
   start: InvitationTime,
@@ -560,6 +572,7 @@ const detailsOf = (
     ...(end === null ? {} : { end }),
     ...(location === undefined ? {} : { location: text(location.value) }),
     organizer,
+    ...zoneOfStart(event, start),
     ...series,
     ...(recurrence === null || series.starts !== undefined
       ? {}
@@ -1586,23 +1599,36 @@ export type InvitationFormats = Readonly<{
 
 const days = { weekday: 'short', day: 'numeric', month: 'short' } as const;
 
-export const createInvitationFormats = (locale: string): InvitationFormats => ({
-  day: new Intl.DateTimeFormat(locale, { ...days, year: 'numeric' }),
+export const createInvitationFormats = (
+  locale: string,
+  // The device's zone, as the person's language settings name it; the runtime's when omitted.
+  timeZone?: string,
+): InvitationFormats => ({
+  day: new Intl.DateTimeFormat(locale, { ...days, year: 'numeric', timeZone }),
   allDay: new Intl.DateTimeFormat(locale, {
     ...days,
     year: 'numeric',
     timeZone: 'UTC',
   }),
-  time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }),
-  weekday: new Intl.DateTimeFormat('en-US', { weekday: 'short' }),
-  dayMonth: new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }),
+  time: new Intl.DateTimeFormat(locale, {
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone,
+  }),
+  weekday: new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone }),
+  dayMonth: new Intl.DateTimeFormat(locale, {
+    day: 'numeric',
+    month: 'short',
+    timeZone,
+  }),
   date: new Intl.DateTimeFormat(locale, {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
+    timeZone,
   }),
-  year: new Intl.DateTimeFormat(locale, { year: 'numeric' }),
-  earlierDay: new Intl.DateTimeFormat(locale, days),
+  year: new Intl.DateTimeFormat(locale, { year: 'numeric', timeZone }),
+  earlierDay: new Intl.DateTimeFormat(locale, { ...days, timeZone }),
   earlierAllDay: new Intl.DateTimeFormat(locale, { ...days, timeZone: 'UTC' }),
 });
 
@@ -1740,6 +1766,63 @@ export const invitationWas = (
       earlier,
     ),
   });
+
+// The place an IANA zone names, such as Lisbon for Europe/Lisbon; a zone without one names itself.
+const placeOf = (zone: string) =>
+  zone.includes('/') && !zone.startsWith('Etc/')
+    ? (zone.split('/').at(-1) ?? zone).replaceAll('_', ' ')
+    : zone;
+
+// A zone by its current name: runtimes keep a link's name, such as US/Eastern.
+const named = (zone: string) => zoneLinks[zone] ?? zone;
+
+// The meeting's time for the organizer, beneath the device's: "Your time (Prague). For Lena in
+// Lisbon: 13:00–14:00.", with the day too when theirs differs. Undefined for an all-day or UTC
+// start, or when the organizer's zone is the device's.
+export function invitationOrganizerTime(
+  t: Translate,
+  formats: InvitationFormats,
+  { zone, start, end, organizer }: InvitationDetails,
+): string | undefined {
+  const { locale, timeZone: yours } = formats.time.resolvedOptions();
+  if (zone === undefined || start.allDay || yours === undefined) {
+    return undefined;
+  }
+  const theirs: InvitationFormats = {
+    ...formats,
+    day: new Intl.DateTimeFormat(locale, {
+      ...days,
+      year: 'numeric',
+      timeZone: zone,
+    }),
+    time: new Intl.DateTimeFormat(locale, {
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZone: zone,
+    }),
+  };
+  // The same zone by any of its names adds no line.
+  if (named(theirs.time.resolvedOptions().timeZone) === named(yours)) {
+    return undefined;
+  }
+  const times = end === undefined ? [start.at] : [start.at, end.at];
+  // On the device's one day, only the organizer's times; otherwise their days as well.
+  const oneDay =
+    new Set(
+      times.flatMap((at) => [theirs.day.format(at), formats.day.format(at)]),
+    ).size === 1;
+  const [from, to] = times.map((at) => theirs.time.format(at));
+  const hours =
+    to === undefined ? from : t('invitation.times', { start: from, end: to });
+  return t('invitation.organizerTime', {
+    yours: placeOf(yours),
+    name: (organizer.name && firstNameOf(organizer.name)) ?? organizer.address,
+    place: placeOf(zone),
+    when: oneDay
+      ? hours
+      : invitationWhen(t, theirs, { start, ...(end && { end }) }),
+  });
+}
 
 // An offline device or a refused sign-in, which the mailbox's sync names before anything is sent.
 const blockedBy = (sync: string | undefined) => {

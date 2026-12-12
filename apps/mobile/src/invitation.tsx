@@ -36,6 +36,7 @@ import {
   imapServer,
   invitationProvider,
   invitationOf,
+  invitationOrganizerTime,
   invitationResponses,
   createInvitationFormats,
   invitationResponding,
@@ -137,8 +138,8 @@ const choices = ['accepted', 'tentative', 'declined'] as const;
 const useFormats = () => {
   const { settings } = useLocalization();
   return useMemo(
-    () => createInvitationFormats(settings.locale),
-    [settings.locale],
+    () => createInvitationFormats(settings.locale, settings.timeZone),
+    [settings.locale, settings.timeZone],
   );
 };
 
@@ -188,6 +189,7 @@ function Details({
   const { t } = useLocalization();
   const formats = useFormats();
   const when = invitationWhen(t, formats, details);
+  const theirs = invitationOrganizerTime(t, formats, details);
   const repeats =
     unanswerable === 'ambiguous'
       ? undefined
@@ -258,19 +260,20 @@ function Details({
       <View style={styles.details}>
         <DetailRow
           label={t('invitation.when')}
-          spoken={[when, repeats, was].filter((line) => line !== undefined)}>
+          spoken={[when, theirs, repeats, was].filter(
+            (line) => line !== undefined,
+          )}>
           <Text style={[styles.text, { color: colors.textPrimary }]}>
             {when}
           </Text>
-          {repeats === undefined ? null : (
-            <Text style={[styles.text, { color: colors.textSecondary }]}>
-              {repeats}
-            </Text>
-          )}
-          {was === undefined ? null : (
-            <Text style={[styles.text, { color: colors.textSecondary }]}>
-              {was}
-            </Text>
+          {[theirs, repeats, was].map((line) =>
+            line === undefined ? null : (
+              <Text
+                key={line}
+                style={[styles.text, { color: colors.textSecondary }]}>
+                {line}
+              </Text>
+            ),
           )}
         </DetailRow>
         {details.location === undefined ? null : (

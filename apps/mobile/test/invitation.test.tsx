@@ -239,6 +239,31 @@ async function openedImap(connection: Partial<MailboxConnection>) {
 }
 
 describe('meeting invitations in the iPhone and iPad reader', () => {
+  it('gives the organizer’s own time beneath the When time', async () => {
+    expect.hasAssertions();
+    // Kiritimati's clock, 14 hours ahead, differs from the fixture's UTC.
+    const { app } = await opened(
+      invitation('alex@example.invalid')
+        .replace(
+          'DTSTART:20261106T130000Z',
+          'DTSTART;TZID=Pacific/Kiritimati:20261107T030000',
+        )
+        .replace(
+          'DTEND:20261106T140000Z',
+          'DTEND;TZID=Pacific/Kiritimati:20261107T040000',
+        ),
+    );
+    try {
+      await expect(
+        screen.findByText(
+          /^Your time \(.+\)\. For Lena in Kiritimati: .*3:00.*4:00.*\.$/u,
+        ),
+      ).resolves.toBeOnTheScreen();
+    } finally {
+      await app.unmount();
+    }
+  });
+
   it('ignores a queued response after the reader closes', async () => {
     expect.hasAssertions();
     const { gmail, app } = await opened(invitation('alex@example.invalid'));
@@ -724,7 +749,8 @@ describe('meeting invitations in the iPhone and iPad reader', () => {
 
   it('answers only the one meeting of a series it invites to', async () => {
     expect.hasAssertions();
-    const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    // The device's zone in the language settings fixture.
+    const zone = 'UTC';
     const { gmail, app } = await opened(
       invitation('alex@example.invalid', [
         `RECURRENCE-ID;TZID=${zone}:20261106T120000`,
@@ -761,7 +787,8 @@ describe('meeting invitations in the iPhone and iPad reader', () => {
 
   it('offers nothing for a series update that names no one meeting', async () => {
     expect.hasAssertions();
-    const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    // The device's zone in the language settings fixture.
+    const zone = 'UTC';
     const { app } = await opened(
       invitation('alex@example.invalid', [
         'RRULE:FREQ=WEEKLY;COUNT=7',

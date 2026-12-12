@@ -444,8 +444,9 @@ static UIMenu *UnwiredMenu(NSArray<NSDictionary *> *sections, void (^select)(NSS
 // Hides the native navigation bar while a compact screen shows its own header. A screen that names
 // its Back in backLabel keeps the system bar instead, with backCount beside the chevron, surface
 // behind the bar, its React Native child as the bar's title and, given menuSections, More (…)
-// beside Back. Given doneLabel, the screen is selecting: Select All takes Back's place and Done,
-// filled with accent, the trailing end.
+// beside Back and, given previousLabel and nextLabel, Previous and Next at the trailing end. Given
+// doneLabel, the screen is selecting: Select All takes Back's place and Done, filled with accent,
+// the trailing end.
 @interface UnwiredNavigationChromeView : UIView
 @property (nonatomic, weak) UINavigationController *navigation;
 @property (nonatomic, weak) UINavigationController *stack;
@@ -465,6 +466,13 @@ static UIMenu *UnwiredMenu(NSArray<NSDictionary *> *sections, void (^select)(NSS
 @property (nonatomic, strong) UIColor *accent;
 @property (nonatomic, copy) RCTDirectEventBlock onSelectAll;
 @property (nonatomic, copy) RCTDirectEventBlock onDone;
+@property (nonatomic, copy) NSString *previousLabel;
+@property (nonatomic, copy) NSString *nextLabel;
+@property (nonatomic) BOOL previousEnabled;
+@property (nonatomic) BOOL nextEnabled;
+@property (nonatomic, copy) RCTDirectEventBlock onStep;
+@property (nonatomic, strong) UIBarButtonItem *previousItem;
+@property (nonatomic, strong) UIBarButtonItem *nextItem;
 // What the bar's items last showed, since the legacy interop sets every prop on each update and a
 // new More would close its open menu.
 @property (nonatomic, copy) NSArray *itemsKey;
@@ -630,8 +638,12 @@ static UIImage *UnwiredCountDisk(NSString *count)
   if (item == nil) return;
   NSArray *itemsKey = @[
     [NSValue valueWithNonretainedObject:item], self.menuSections ?: @[], self.menuLabel ?: @"",
-    self.selectAllLabel ?: @"", self.doneLabel ?: @"", self.accent ?: NSNull.null
+    self.selectAllLabel ?: @"", self.doneLabel ?: @"", self.accent ?: NSNull.null,
+    self.previousLabel ?: @"", self.nextLabel ?: @""
   ];
+  // Moving to another message only enables or disables the steps, so they keep their press.
+  self.previousItem.enabled = self.previousEnabled;
+  self.nextItem.enabled = self.nextEnabled;
   if ([itemsKey isEqualToArray:self.itemsKey]) return;
   self.itemsKey = itemsKey;
   __weak UnwiredNavigationChromeView *weakSelf = self;
@@ -655,7 +667,12 @@ static UIImage *UnwiredCountDisk(NSString *count)
     item.rightBarButtonItems = @[ done ];
     return;
   }
-  item.rightBarButtonItems = nil;
+  // The system bar draws adjacent items in one glass capsule, as the Thread frames draw the steps.
+  self.previousItem = [self stepItem:NO];
+  self.nextItem = [self stepItem:YES];
+  item.rightBarButtonItems = self.previousItem == nil || self.nextItem == nil
+      ? nil
+      : @[ self.nextItem, self.previousItem ];
   if (self.menuSections.count == 0) {
     item.leftBarButtonItems = nil;
     return;
@@ -668,6 +685,24 @@ static UIImage *UnwiredCountDisk(NSString *count)
   more.accessibilityLabel = self.menuLabel;
   item.leftItemsSupplementBackButton = YES;
   item.leftBarButtonItems = @[ more ];
+}
+
+// Previous (chevron.up) or Next (chevron.down) message, with its label for VoiceOver.
+- (UIBarButtonItem *)stepItem:(BOOL)next
+{
+  NSString *label = next ? self.nextLabel : self.previousLabel;
+  if (label.length == 0) return nil;
+  __weak UnwiredNavigationChromeView *weakSelf = self;
+  UIBarButtonItem *step = [[UIBarButtonItem alloc]
+      initWithPrimaryAction:[UIAction actionWithTitle:label
+                                                image:[UIImage systemImageNamed:next ? @"chevron.down" : @"chevron.up"]
+                                           identifier:nil
+                                              handler:^(__kindof UIAction *action) {
+                                                if (weakSelf.onStep) weakSelf.onStep(@{@"next" : @(next)});
+                                              }]];
+  step.accessibilityLabel = label;
+  step.enabled = next ? self.nextEnabled : self.previousEnabled;
+  return step;
 }
 @end
 
@@ -701,6 +736,11 @@ RCT_EXPORT_VIEW_PROPERTY(doneLabel, NSString)
 RCT_EXPORT_VIEW_PROPERTY(accent, UIColor)
 RCT_EXPORT_VIEW_PROPERTY(onSelectAll, RCTDirectEventBlock)
 RCT_EXPORT_VIEW_PROPERTY(onDone, RCTDirectEventBlock)
+RCT_EXPORT_VIEW_PROPERTY(previousLabel, NSString)
+RCT_EXPORT_VIEW_PROPERTY(nextLabel, NSString)
+RCT_EXPORT_VIEW_PROPERTY(previousEnabled, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(nextEnabled, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(onStep, RCTDirectEventBlock)
 - (UIView *)view { return [UnwiredNavigationChromeView new]; }
 @end
 
