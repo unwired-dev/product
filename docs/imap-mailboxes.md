@@ -831,9 +831,12 @@ presentation authorizes them, cache restoration and Never, loads ending with the
 reader and the Inbox, a new UIDVALIDITY restoring nothing, and the display budget shared
 with Gmail readers. `test/imap-sent-recipients.test.ts` checks which mail keeps whom it was
 addressed to, and `test/imap-sent-history.test.ts` which saved Sent message to an address
-is the latest. `test/thread-mail.test.ts` lists the saved mail of pinned Threads. It also
-reopens a Thread offline, reads the saved Inbox body and downloads the missing Sent
-reply body on retry once the server is reachable. When the synthetic server recreates
+is the latest. `test/thread-mail.test.ts` lists the saved mail of pinned Threads. After
+an offline restart, opening either the Inbox or Sent reply lists both newest first,
+even when the original message is missing. The first References ID links the Sent
+reply to the Thread. Unrelated mail with the same subject stays separate. The test
+reads the saved Inbox body and downloads the missing Sent body on retry once the
+server is reachable. When the synthetic server recreates
 Sent with a new UIDVALIDITY and reuses the reply's UID for unrelated mail with the
 same subject, the old reply reports a missing body. After a refresh, the Thread
 lists the new linked reply and the original message, and the new reply opens.
