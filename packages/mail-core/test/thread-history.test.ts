@@ -105,28 +105,28 @@ describe('reading the rest of a Thread from its provider', () => {
     expect(threadOf(inbox, opened)).toStrictEqual([opened]);
   });
 
-  it('rejects a mixed Microsoft Thread before holding any messages for Pins', async () => {
+  it('rejects a Microsoft Thread when message 101 belongs to another Thread', async () => {
     expect.hasAssertions();
-    const graph = createSyntheticGraph();
-    const inbox = createInboxStore(
-      {
-        ...graph.native,
-        graphRequest: async (url, owner) => {
-          const response = await graph.native.graphRequest(url, owner);
-          return {
-            ...response,
-            body: response.body.replace(
-              '"conversationId":"plan"',
-              '"conversationId":"other"',
-            ),
-          };
-        },
-      },
-      { provider: 'microsoft-graph' },
-    );
+    const graph = createSyntheticGraph({ pageSize: 60 });
+    const inbox = createInboxStore(graph.native, {
+      provider: 'microsoft-graph',
+    });
     await inbox.load();
-    graph.deliver({ conversation: 'plan' });
-    graph.deliver({ conversation: 'plan' });
+    for (let index = 0; index < 100; index += 1) {
+      graph.deliver({ conversation: 'plan' });
+    }
+    const last = graph.deliver({ conversation: 'plan' });
+    const request = graph.native.graphRequest;
+    graph.native.graphRequest = async (url, owner) => {
+      const response = await request(url, owner);
+      return {
+        ...response,
+        body: response.body.replace(
+          `"id":"${last}","conversationId":"plan"`,
+          `"id":"${last}","conversationId":"other"`,
+        ),
+      };
+    };
 
     await expect(inbox.readPinnedThread('plan')).resolves.toBe('failed');
     expect(ready(inbox.getSnapshot()).found).toBeUndefined();

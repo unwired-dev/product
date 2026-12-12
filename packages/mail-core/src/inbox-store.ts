@@ -4737,20 +4737,6 @@ export function createInboxStore(
     foreground.withPermit(
       readResults((since) =>
         providerReader.thread(scope, thread).pipe(
-          // A different Thread cannot confirm that any of our held replies were deleted.
-          Effect.filterOrFail(
-            (read) =>
-              Option.isNone(read) ||
-              read.value.messages.every(
-                ({ threadId }) => threadId === thread.threadId,
-              ),
-            () =>
-              new SyncFailure({
-                kind: 'retry',
-                cause: 'thread mismatch',
-                diagnostic: 'another thread',
-              }),
-          ),
           Effect.map((read) => {
             if (!stillShows(mailbox, reading)) {
               return undefined;
