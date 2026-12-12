@@ -1339,7 +1339,10 @@ Thursday, and **Next Week** on the first Monday after tomorrow at 8:00. Choosing
 one saves the Draft as Save does, keeps the composer open and stores the
 reminder for the Draft's Mail Profile; a failed save or write is reported and
 stores nothing. The composer shows a stored reminder in a banner ("Reminder for
-tomorrow, 08:00 (Prague)") with **Change** and **Remove Reminder**. Sending,
+tomorrow, 08:00 (Prague)") with **Change** and **Remove Reminder**. Its note
+says a device will remind and nothing is sent; once the reminder's time has
+passed it reads "This reminder is due. Nothing has been sent."
+([#3935](https://github.com/unwired-dev/product/issues/3935)). Sending,
 discarding or closing an empty Draft from the composer removes the reminder of
 the Draft it sent or removed, whichever window set it; a conflicting copy sent
 from a stale window leaves the original's reminder alone, and so does a stale

@@ -4865,6 +4865,35 @@ describe('composing Drafts', () => {
     reading.mockRestore();
   });
 
+  it('says a reminder whose time has passed is due and nothing was sent', async () => {
+    expect.hasAssertions();
+    const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+    const pending =
+      'One of your devices will remind you to finish this Draft. It won’t send it.';
+    const due = 'This reminder is due. Nothing has been sent.';
+    const subject = await composeWithTemplates((draft) => ({
+      ...draft,
+      subject: 'Keys for the flat',
+    }));
+    const remindAt = async (dueAt: number) => {
+      await subject.reminders.store.remind(defaultProfile, {
+        draft: subject.id,
+        dueAt,
+        timeZone,
+      });
+      await screen.unmount();
+      await subject.reopen();
+    };
+
+    await remindAt(Date.now() + 3_600_000);
+    expect(screen.getByText(pending)).toBeOnTheScreen();
+    expect(screen.queryByText(due)).toBeNull();
+
+    await remindAt(Date.now() - 3_600_000);
+    expect(screen.getByText(due)).toBeOnTheScreen();
+    expect(screen.queryByText(pending)).toBeNull();
+  });
+
   it('keeps a stale editor on its own conflicting copy', async () => {
     expect.hasAssertions();
     const registration = account(connected(['alex@example.invalid']));

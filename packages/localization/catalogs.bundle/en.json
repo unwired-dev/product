@@ -1513,6 +1513,7 @@
       "todayAt": "Today, {{time}}",
       "dayAt": "{{day}} {{time}}",
       "note": "One of your devices will remind you to finish this Draft. It won’t send it.",
+      "due": "This reminder is due. Nothing has been sent.",
       "today": "Reminder for today, {{time}} ({{city}})",
       "tomorrow": "Reminder for tomorrow, {{time}} ({{city}})",
       "on": "Reminder for {{date}}, {{time}} ({{city}})",
