@@ -1541,30 +1541,37 @@ final class WindowTests: XCTestCase {
     app.launch()
     addTeardownBlock { if app.state != .notRunning { app.terminate() } }
     let window = app.windows["Inbox 1"]
-    performanceSetup(app, window: window)
+    performanceSignIn(window)
     window.buttons["New Message"].click()
     let subject = window.textFields["Subject"]
     XCTAssertTrue(subject.waitForExistence(timeout: 30))
-    subject.click()
-    subject.typeText("Lease signing on Thursday")
-    // One template, so the menu lists it as the frame does.
     let templates = window.menuButtons["Templates"]
-    templates.click()
-    app.menuItems["New Template from This Message…"].click()
     let sheet = window.sheets.firstMatch
-    XCTAssertTrue(sheet.waitForExistence(timeout: 10))
-    sheet.textFields.firstMatch.typeText("Lease confirmation")
-    sheet.buttons["Save Template"].click()
-    XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
-    let lease = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Lease confirmation"))
+    // The frames' three templates, each saved from the Draft's subject at the time.
+    for (name, text) in [
+      ("Lease confirmation", "Lease signing on Thursday"), ("Out of office", "Away until 27 October"),
+      ("Shipping address", ""),
+    ] {
+      subject.click()
+      subject.typeKey("a", modifierFlags: .command)
+      subject.typeKey(.delete, modifierFlags: [])
+      if !text.isEmpty { subject.typeText(text) }
+      templates.click()
+      app.menuItems["New Template from This Message…"].click()
+      XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+      sheet.textFields.firstMatch.typeText(name)
+      sheet.buttons["Save Template"].click()
+      XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
+    }
+    let shipping = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Shipping address"))
       .firstMatch
-    // The composer reads its templates again after the save; a menu opened before that ends shows
+    // The composer reads its templates again after a save; a menu opened before that ends shows
     // the earlier list.
     templates.click()
-    if !lease.waitForExistence(timeout: 5) {
+    if !shipping.waitForExistence(timeout: 5) {
       app.typeKey(.escape, modifierFlags: [])
       templates.click()
-      XCTAssertTrue(lease.waitForExistence(timeout: 10))
+      XCTAssertTrue(shipping.waitForExistence(timeout: 10))
     }
     let manage = app.menuItems["Manage Templates…"]
     XCTAssertTrue(manage.exists)
@@ -1578,7 +1585,7 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(settings.waitForExistence(timeout: 15))
     XCTAssertTrue(text("Edit “Lease confirmation”", in: settings).waitForExistence(timeout: 15))
     // The Draft stays open in the Inbox window.
-    XCTAssertEqual(subject.value as? String, "Lease signing on Thursday")
+    XCTAssertTrue(subject.exists)
   }
 
   // #3739: Settings › Templates starts three templates by name, writes the M1 frame's Pilot
