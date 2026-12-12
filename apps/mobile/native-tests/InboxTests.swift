@@ -4856,6 +4856,13 @@ final class InboxTests: XCTestCase {
           && label
             == "The dot appears with the connection’s name and tints its unread dots. VoiceOver reads the color."):
       return "Accounts or Color page footer, which grows with the text size (#3997)"
+    // The Color page's header, which grows with the text size all the same: testConnectionColors
+    // measures it (#3997).
+    case .dynamicType
+    where screen.hasPrefix("Color")
+      && issue.compactDescription == "Dynamic Type font sizes are partially unsupported"
+      && issue.element?.elementType == .staticText && label == "Gmail · other@example.invalid":
+      return "Color page header, which grows with the text size (#3997)"
     // The iPad toast's Try Again, a SwiftUI button on glass, fails the contrast audit in Light,
     // though its drawn label measures 10.2:1 against the toast (#3997).
     case .contrast
@@ -5549,6 +5556,7 @@ final class InboxTests: XCTestCase {
     let footer = app.staticTexts.matching(
       NSPredicate(format: "label BEGINSWITH %@", "The dot appears")
     ).firstMatch
+    XCTAssertTrue(header.waitForExistence(timeout: 15))
     let heights = (header: header.frame.height, footer: footer.frame.height)
     XCTAssertGreaterThan(heights.header, 0)
     XCTAssertGreaterThan(heights.footer, 0)
