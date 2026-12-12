@@ -18,6 +18,7 @@ import {
 import {
   accessibilityAddTraits,
   accessibilityElement,
+  accessibilityHidden,
   accessibilityLabel,
   buttonStyle,
   contentShape,
@@ -25,6 +26,7 @@ import {
   environment,
   font,
   foregroundStyle,
+  imageScale,
   listRowBackground,
   listRowInsets,
   listSectionMargins,
@@ -92,12 +94,20 @@ const offered = [
 ] as const;
 
 // A connection's Color as a dot before its name: filled in its Color, or a gray ring without one.
+// A symbol rather than a text glyph, which the contrast audit would measure as text, sized by the
+// name beside it as the frames draw it. It only decorates the name, so accessibility skips it.
 function Dot({ color }: { readonly color: ProfileColor | undefined }) {
   const fills = useConnectionPalette();
   return (
-    <Text modifiers={[foregroundStyle(fills[color ?? 'none'])]}>
-      {color === undefined ? '○' : '●'}
-    </Text>
+    <Image
+      systemName={color === undefined ? 'circle' : 'circle.fill'}
+      color={fills[color ?? 'none']}
+      modifiers={[
+        font({ textStyle: device === 'ipad' ? 'subheadline' : 'body' }),
+        imageScale('small'),
+        accessibilityHidden(),
+      ]}
+    />
   );
 }
 

@@ -396,6 +396,9 @@ content.
   Settings › Accounts, beside its Mac pop-up and on each choice of the iPhone and iPad
   Color page, and as its unread dots. A connection without one shows a gray `○` and keeps
   `accent/unread`. The pop-up, and on iPhone and iPad the row, names the Color in words.
+  iPhone and iPad draw the dot and ring as the `circle.fill` and `circle` symbols in the
+  name's text style at small scale, not as text, which the contrast audit would measure,
+  and hide them from accessibility.
 - Monograms and avatars are circles. A Mail Profile monogram fills the circle
   with its Profile Color (Graphite is `brand/monogram`) and shows its Icon, an SF
   Symbol at regular weight, or its name's first letter in `brand/on-deep`. On Mac

@@ -1533,7 +1533,10 @@ the synthetic Convex refuses once, keeps Blue selected and shows "Couldn’t sav
 Blue.", captured as "I2 Color, save failed" (iPad: "P2 …") before the page's accessibility audit.
 **Try Again** saves Teal, and back on Accounts the row names it, captured as "I1 Accounts,
 colored" (iPad: "P1 …"). Settings' way back to the Inbox then shows Gmail's unread dots in Teal,
-captured as "Inbox, Gmail colored Teal". Captures are named with the appearance.
+captured as "Inbox, Gmail colored Teal". It then relaunches at the largest text size and opens the
+Color page again, whose header and footer, which the audit at times reports as not growing, must
+each be at least half as tall again, captured as "Color at the largest text size". Captures are named with the
+appearance.
 
 ## iPhone and iPad New Label journey
 

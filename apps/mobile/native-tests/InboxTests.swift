@@ -4843,6 +4843,18 @@ final class InboxTests: XCTestCase {
     where UIDevice.current.userInterfaceIdiom == .pad
       && issue.element?.identifier == "select-messages" && label == "Select":
       return "Select glass button, whose drawn label passes contrast (#3604)"
+    // The Color page's header and footer, which grow with the text size all the same:
+    // testConnectionColors measures them (#3997).
+    case .dynamicType
+    where screen == "Color" && issue.element?.elementType == .staticText
+      && (label.hasPrefix("The dot appears") || label == "Gmail · other@example.invalid"):
+      return "Color page header or footer, which grows with the text size (#3997)"
+    // The iPad toast's Try Again, a SwiftUI button on glass, fails the contrast audit in Light,
+    // though its drawn label measures 10.2:1 against the toast (#3997).
+    case .contrast
+    where UIDevice.current.userInterfaceIdiom == .pad && screen == "Color"
+      && issue.element?.elementType == .button && label == "Try Again":
+      return "toast's glass Try Again, whose drawn label passes contrast (#3997)"
     // WCAG sets no contrast for an inactive control, such as the Link Editor's Apply before a link.
     case .contrast where issue.element?.elementType == .button && issue.element?.isEnabled == false:
       return "inactive control"
@@ -5452,28 +5464,7 @@ final class InboxTests: XCTestCase {
     // Use Standard Order grows with the text size, which the audit misses for the hosted button.
     let height = standard.frame.height
     XCTAssertGreaterThan(height, 0)
-    app.terminate()
-    app.launchArguments += [
-      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
-    ]
-    app.launch()
-    let accounts = app.buttons["Accounts"]
-    if pad {
-      waitWithoutWelcome(
-        for: accounts, app.buttons["Show Sidebar"], app.buttons["Hide Sidebar"], in: app)
-      if !accounts.exists {
-        showSidebar(app)
-        app.buttons["Settings"].firstMatch.tap()
-      }
-    } else {
-      let back = app.buttons["Back to Mailboxes"]
-      waitWithoutWelcome(for: accounts, back, in: app)
-      if !accounts.exists {
-        back.tap()
-        app.buttons["Account"].tap()
-      }
-    }
-    openSettings("Accounts", in: app)
+    openAccountsAtLargestText(app, pad: pad)
     // At this size the list builds the button's row only once it scrolls into view.
     XCTAssertTrue(gmail.waitForExistence(timeout: 15))
     for _ in 0..<10 where !(standard.exists && standard.isHittable) { app.swipeUp() }
@@ -5538,6 +5529,14 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(blue.isSelected)
     attachScreen(pad ? "P2 Color, save failed" : "I2 Color, save failed", of: screen, to: self)
     try audit(app, "Color")
+    // The header and footer grow with the text size, which the audit at times misses for them.
+    let header = app.staticTexts["Gmail · other@example.invalid"]
+    let footer = app.staticTexts.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "The dot appears")
+    ).firstMatch
+    let heights = (header: header.frame.height, footer: footer.frame.height)
+    XCTAssertGreaterThan(heights.header, 0)
+    XCTAssertGreaterThan(heights.footer, 0)
     app.buttons["Try Again"].tap()
     let teal = app.buttons["Teal"]
     waitUntil { teal.isSelected }
@@ -5558,6 +5557,42 @@ final class InboxTests: XCTestCase {
       app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Quarterly planning"))
         .firstMatch.waitForExistence(timeout: 30))
     attachScreen("Inbox, Gmail colored Teal", of: screen, to: self)
+    openAccountsAtLargestText(app, pad: pad)
+    let gmail = app.buttons["Gmail, other@example.invalid, Teal"]
+    XCTAssertTrue(gmail.waitForExistence(timeout: 15))
+    gmail.tap()
+    XCTAssertTrue(header.waitForExistence(timeout: 15))
+    XCTAssertGreaterThan(header.frame.height, heights.header * 1.5)
+    for _ in 0..<10 where !(footer.exists && footer.isHittable) { app.swipeUp() }
+    XCTAssertTrue(footer.isHittable)
+    XCTAssertGreaterThan(footer.frame.height, heights.footer * 1.5)
+    attachScreen("Color at the largest text size", of: screen, to: self)
+  }
+
+  // Relaunches the app at the largest text size and opens Settings › Accounts.
+  private func openAccountsAtLargestText(_ app: XCUIApplication, pad: Bool) {
+    app.terminate()
+    app.launchArguments += [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+    ]
+    app.launch()
+    let accounts = app.buttons["Accounts"]
+    if pad {
+      waitWithoutWelcome(
+        for: accounts, app.buttons["Show Sidebar"], app.buttons["Hide Sidebar"], in: app)
+      if !accounts.exists {
+        showSidebar(app)
+        app.buttons["Settings"].firstMatch.tap()
+      }
+    } else {
+      let back = app.buttons["Back to Mailboxes"]
+      waitWithoutWelcome(for: accounts, back, in: app)
+      if !accounts.exists {
+        back.tap()
+        app.buttons["Account"].tap()
+      }
+    }
+    openSettings("Accounts", in: app)
   }
 
   // #2898: on iPhone a Gmail reader's Reply, Labels, New Label and Move sheets each stay in place
