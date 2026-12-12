@@ -818,7 +818,12 @@ Sent UID, and its body opens. The shared tests use a controlled provider fixture
 ([`testing/imap-mailbox.ts`](../packages/mail-core/src/testing/imap-mailbox.ts)), rather
 than a wire server, through the real Inbox store and encrypted-cache contract. They
 also cover registration through the synthetic vault and MIME parsing against
-`postal-mime`. The sending journeys (`test/imap-send.test.ts`) run the real Draft store,
+`postal-mime`. In `test/imap.test.ts`, two IMAP hosts serve the same address with
+matching Thread roots and UIDs but different Sent replies. When one host recreates
+Sent and reuses the UID for unrelated mail, only its Thread loses the reply.
+The other connection still lists and opens its own reply.
+
+The sending journeys (`test/imap-send.test.ts`) run the real Draft store,
 Outbox and IMAP Inbox against controlled native bridge fixtures for IMAP and SMTP: one submission from
 the sending connection only, a delivered copy without Bcc and a Sent copy with it and
 the same Message-ID, an open Sent folder showing the filed copy, a lost filing answer and
