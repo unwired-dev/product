@@ -5419,8 +5419,13 @@ final class InboxTests: XCTestCase {
     addMailbox("Microsoft 365 and Outlook", in: app)
     XCTAssertTrue(text("casey@example.invalid", in: app).waitForExistence(timeout: 15))
     openSettings("Accounts", in: app)
-    let gmail = text("other@example.invalid", in: app)
-    let microsoft = text("casey@example.invalid", in: app)
+    // Each row reads its provider, address and Color as one element, a button outside Edit.
+    let row = { (name: String) in
+      app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", name))
+        .firstMatch
+    }
+    let gmail = row("Gmail, other@example.invalid")
+    let microsoft = row("Microsoft, casey@example.invalid")
     XCTAssertTrue(gmail.waitForExistence(timeout: 15))
     XCTAssertLessThan(gmail.frame.minY, microsoft.frame.minY)
     attachScreen(pad ? "P1 Connections" : "I1 Connections", of: screen, to: self)

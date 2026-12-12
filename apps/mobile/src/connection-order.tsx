@@ -20,6 +20,7 @@ import {
   accessibilityElement,
   accessibilityLabel,
   buttonStyle,
+  contentShape,
   disabled,
   environment,
   font,
@@ -31,6 +32,7 @@ import {
   listStyle,
   padding,
   scrollContentBackground,
+  shapes,
 } from '@expo/ui/swift-ui/modifiers';
 import { profileMailboxes } from '@private-email/mail-core/mailboxes';
 import { profileName } from '@private-email/mail-core/profile-windows';
@@ -291,7 +293,13 @@ export function ConnectionOrderSettings({
                       </HStack>
                     ) : (
                       <Button
-                        modifiers={[...row, buttonStyle('plain'), label]}
+                        modifiers={[
+                          ...row,
+                          buttonStyle('plain'),
+                          // A plain button takes taps only on what it draws; the row takes them all.
+                          contentShape(shapes.rectangle()),
+                          label,
+                        ]}
                         onPress={() => {
                           onColor(id);
                         }}>
@@ -416,6 +424,7 @@ function ConnectionColorPage({
                 key={color ?? 'none'}
                 modifiers={[
                   buttonStyle('plain'),
+                  contentShape(shapes.rectangle()),
                   disabled(busy),
                   listRowBackground(colors.fillQuiet),
                   ...insets(13),
