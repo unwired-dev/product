@@ -541,6 +541,12 @@ still without asking the provider, until a message of the Thread is saved; the s
 from then on. It resolves `read` once the
 provider answered, also with no such Thread, and `failed` when it could not be read.
 
+If Microsoft repeats a message across pages, Pins lists it once by message ID
+([#4053](https://github.com/unwired-dev/product/issues/4053)). In the synthetic Graph
+test in `packages/mail-core/test/pins-mailbox.test.ts`, a Sent reply ends one page
+and starts the next. Pins lists the newer message, the reply and the original in
+that order. This test does not exercise live Graph or the native clients.
+
 `createPinsMailbox` (`@private-email/mail-core/mailboxes`, [#3593](https://github.com/unwired-dev/product/issues/3593))
 puts these answers together for one window: it reads the [Pins](#pins) of the window's mailboxes,
 asks each store for its pinned Threads' saved mail and lists the messages newest first across
@@ -2356,9 +2362,11 @@ first and next pages, independent authorization/server refusals, and literal `+`
 query encoding.
 Real Gmail search semantics are pre-release evidence.
 
-In the synthetic Gmail test for #4028, a complete Thread refresh drops a deleted
-reply while a search is in flight. The older search response cannot put the
-reply back in the Thread or the Inbox's held results.
+The synthetic Gmail tests for #4028 and #4059 delay a search until a complete
+Thread read confirms a reply is gone. The older search cannot put the reply
+in the Thread or the Inbox's held results, even if it found the reply first.
+Results from other Threads and a newer search for a new reply still appear.
+Native and live Gmail verification remain with #846.
 
 The synthetic Gmail test for #4034 keeps the reader open while a complete
 Thread refresh removes a deleted archived reply. Its body arrives after the

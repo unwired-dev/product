@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 import type { ResponseKind } from '@private-email/mail-core/responses';
 
@@ -67,7 +69,6 @@ const received = [
   'Date: Tue, 01 Sep 2026 09:00:00 +0000',
   'Message-ID: <m2@example.invalid>',
   'In-Reply-To: <m1@example.invalid>',
-  'References: <m0@example.invalid> <m1@example.invalid>',
   'MIME-Version: 1.0',
   'Content-Type: multipart/mixed; boundary="mixed"',
   '',
@@ -90,7 +91,7 @@ const later = (milliseconds: number) => {
 };
 
 // A device whose work connection received Maya's message, opened in the reader.
-async function answering(smtp = true) {
+async function answering(smtp = true, earlier: readonly string[] = []) {
   const server = createSyntheticProductSync();
   const servers = {
     work: createSyntheticImap({ address: work.address }),
@@ -98,7 +99,13 @@ async function answering(smtp = true) {
   };
   servers.work.addFolder('Sent', ['sent']);
   servers.home.addFolder('Sent', ['sent']);
-  servers.work.deliver('INBOX', { subject: 'Plans', raw: received });
+  const firstReference = '<m0@example.invalid>';
+  const references = [firstReference, ...earlier, '<m1@example.invalid>'];
+  servers.work.deliver('INBOX', {
+    subject: 'Plans',
+    firstReference,
+    raw: `References: ${references.join(' ')}\r\n${received}`,
+  });
   const phone = await device(server, account, 'phone');
   phone.change(snapshot(smtp));
   const mailboxes = createMailboxes(
@@ -237,7 +244,7 @@ describe('answering IMAP mail', () => {
   });
 
   /* oxlint-disable vitest/max-expects -- One journey proves reply creation, quoting and delivery end to end. */
-  it('replies from the receiving connection, threaded and quoted, and sends it with threading headers', async () => {
+  it('replies from the receiving connection and files the quoted reply in the same Thread', async () => {
     expect.hasAssertions();
     const reading = await answering();
     try {
@@ -276,15 +283,35 @@ describe('answering IMAP mail', () => {
       });
       expect(parsed.text).toMatch(/Noon works\.[\s\S]*Lunch at noon\?/u);
       expect(reading.servers.home.smtp.accepted).toStrictEqual([]);
+
+      await reading.inbox.openFolder('Sent');
+      const sent = reading.inbox.folder('Sent');
+      assert.equal(sent.kind, 'ready');
+      const filed = present(sent.messages[0], 'the filed reply');
+      for (const opened of [reading.message, filed]) {
+        await expect(
+          reading.inbox.savedThread(opened.id),
+        ).resolves.toMatchObject({
+          kind: 'read',
+          messages: [
+            { id: filed.id, thread: '<m0@example.invalid>' },
+            { id: reading.message.id },
+          ],
+        });
+      }
     } finally {
       reading.dispose();
     }
   });
   /* oxlint-enable vitest/max-expects */
 
-  it('replies to all except the receiving address', async () => {
+  it('replies to all except the receiving address and keeps a long Thread’s root', async () => {
     expect.hasAssertions();
-    const reading = await answering();
+    const earlier = Array.from(
+      { length: 18 },
+      (_, i) => `<old${i}@example.invalid>`,
+    );
+    const reading = await answering(true, earlier);
     try {
       await reading.inbox.readMessage(reading.message.id);
       const id = present(await reading.start('replyAll'), 'the reply');
@@ -308,6 +335,12 @@ describe('answering IMAP mail', () => {
         'jo@example.invalid',
       ]);
       expect(parsed.inReplyTo).toBe('<m2@example.invalid>');
+      expect(parsed.references?.split(/\s+/u)).toStrictEqual([
+        reading.message.thread,
+        ...earlier.slice(1),
+        '<m1@example.invalid>',
+        '<m2@example.invalid>',
+      ]);
     } finally {
       reading.dispose();
     }

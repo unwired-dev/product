@@ -65,18 +65,19 @@ const microsoftThreadWithEmptyPages = async () => {
   return { read, opened, sent };
 };
 
-const failNextThreadContinuation = (
+const onNextThreadContinuation = (
   graph: ReturnType<typeof createSyntheticGraph>,
+  before: () => void | Promise<void>,
 ) => {
   const request = graph.native.graphRequest;
-  graph.native.graphRequest = (url, owner) => {
+  graph.native.graphRequest = async (url, owner) => {
     const { searchParams } = new URL(url);
     if (
       searchParams.has('$skip') &&
       searchParams.get('$filter')?.startsWith('conversationId')
     ) {
       graph.native.graphRequest = request;
-      graph.fail({ status: 503 });
+      await before();
     }
     return request(url, owner);
   };
@@ -164,39 +165,42 @@ describe('reading the rest of a Thread from its provider', () => {
     expect(heldMessage(inbox, archived)).toBeUndefined();
   });
 
-  it('keeps held replies until Gmail answers for the requested Thread', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail();
-    const reply = gmail.deliver({ thread: 'b2' });
-    gmail.archive(reply);
-    const opened = gmail.deliver({ thread: 'b2' });
-    const stranger = gmail.deliver({ thread: 'c3' });
-    gmail.archive(stranger);
-    let answer = 'b2';
-    const inbox = createInboxStore({
-      ...gmail.native,
-      gmailRequest: (path, query, request) =>
-        gmail.native.gmailRequest(
-          path.replace('threads/b2', `threads/${answer}`),
-          query,
-          request,
-        ),
-    });
-    await inbox.load();
-    await inbox.findThread(opened);
-    expect(threadOf(inbox, opened)).toStrictEqual([opened, reply]);
+  it.each([
+    { id: 'b2', threadId: 'c3' },
+    { id: 'c3', threadId: 'b2' },
+    { id: undefined, threadId: 'b2' },
+  ])(
+    'keeps held replies when Gmail answers for b2 with id $id and message threadId $threadId',
+    async ({ id, threadId }) => {
+      expect.hasAssertions();
+      const gmail = createSyntheticGmail();
+      const reply = gmail.deliver({ thread: 'b2' });
+      gmail.archive(reply);
+      const opened = gmail.deliver({ thread: 'b2' });
+      const inbox = createInboxStore(gmail.native);
+      await inbox.load();
+      await inbox.findThread(opened);
+      expect(threadOf(inbox, opened)).toStrictEqual([opened, reply]);
 
-    gmail.remove(reply);
-    answer = 'c3';
-    const result = await inbox.findThread(opened);
-    expect(threadOf(inbox, opened)).toStrictEqual([opened, reply]);
-    expect(heldMessage(inbox, stranger)).toBeUndefined();
-    expect(result).toBeUndefined();
+      gmail.remove(reply);
+      const answer = {
+        status: 200,
+        body: JSON.stringify({
+          id,
+          messages: [{ id: 'stranger', threadId, internalDate: '1' }],
+        }),
+      };
+      gmail.fail(answer, answer);
+      const result = await inbox.findThread(opened);
+      const pinned = await inbox.readPinnedThread('b2');
+      expect(threadOf(inbox, opened)).toStrictEqual([opened, reply]);
+      expect([result, pinned]).toStrictEqual([undefined, 'failed']);
+      expect(heldMessage(inbox, 'stranger')).toBeUndefined();
 
-    answer = 'b2';
-    await inbox.findThread(opened);
-    expect(threadOf(inbox, opened)).toStrictEqual([opened]);
-  });
+      await inbox.findThread(opened);
+      expect(threadOf(inbox, opened)).toStrictEqual([opened]);
+    },
+  );
 
   it('rejects a Microsoft Thread when message 101 belongs to another Thread', async () => {
     expect.hasAssertions();
@@ -266,8 +270,8 @@ describe('reading the rest of a Thread from its provider', () => {
     expect(threadOf(inbox, opened)).toStrictEqual([opened, earlier, deleted]);
 
     gmail.fail(
-      { status: 200, body: '{}' },
-      { status: 200, body: '{"messages":[]}' },
+      { status: 200, body: '{"id":"f6"}' },
+      { status: 200, body: '{"id":"f6","messages":[]}' },
     );
     await expect(inbox.findThread(opened)).resolves.toBeUndefined();
     await expect(inbox.readPinnedThread('f6')).resolves.toBe('failed');
@@ -429,6 +433,44 @@ describe('reading the rest of a Thread from its provider', () => {
     expect(threadOf(inbox, continued)).toStrictEqual([continued]);
   });
 
+  it('reads the 100th distinct Microsoft message when Thread pages overlap', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 50 });
+    const conversation = 'AAQk-o=';
+    const opened = graph.deliver({ conversation });
+    const archived = Array.from({ length: 98 }, () =>
+      graph.deliver({ conversation, folder: 'archive' }),
+    );
+    const sent = graph.deliver({ conversation, folder: 'sentitems' });
+    const inbox = createInboxStore(graph.native, {
+      provider: 'microsoft-graph',
+    });
+    await inbox.load();
+
+    // Page two repeats the last message of page one, leaving the reply on page three.
+    const request = graph.native.graphRequest;
+    graph.native.graphRequest = (url, owner) =>
+      request(url.replace('%24skip=50', '%24skip=49'), owner);
+    const expected = [sent, ...archived.toReversed(), opened];
+    const read = async () => ({
+      status: await inbox.findThread(opened),
+      messages: threadOf(inbox, opened),
+    });
+    await expect(read()).resolves.toStrictEqual({
+      status: 'complete',
+      messages: expected,
+    });
+    expect(
+      graph.requests.some((url) => url.searchParams.get('$skip') === '99'),
+    ).toBe(true);
+
+    graph.deliver({ conversation, folder: 'archive' });
+    await expect(read()).resolves.toStrictEqual({
+      status: 'incomplete',
+      messages: expected,
+    });
+  });
+
   it('reads a Sent reply on Microsoft Thread page 100 but stops before page 101', async () => {
     expect.hasAssertions();
     const { read, opened, sent } = await microsoftThreadWithEmptyPages();
@@ -490,6 +532,38 @@ describe('reading the rest of a Thread from its provider', () => {
     await expectSentReply();
   });
 
+  it('keeps a newer move to Deleted Items when a Microsoft Thread finishes loading', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 1 });
+    const conversation = 'AAQk-m=';
+    const sent = graph.deliver({
+      conversation,
+      folder: 'sentitems',
+      subject: 'Itinerary',
+    });
+    const archived = graph.deliver({ conversation, folder: 'archive' });
+    const opened = graph.deliver({ conversation });
+    const inbox = createInboxStore(graph.native, {
+      provider: 'microsoft-graph',
+    });
+    await inbox.load();
+
+    // The first page still places the reply in Sent Items.
+    onNextThreadContinuation(graph, async () => {
+      graph.move(sent, 'deleteditems');
+      await inbox.searchGmail('itinerary');
+      expect(heldMessage(inbox, sent)?.labels).toContain('TRASH');
+    });
+    await expect(inbox.findThread(opened)).resolves.toBe('complete');
+    expect(threadOf(inbox, opened)).toStrictEqual([opened, archived]);
+    expect(heldMessage(inbox, sent)?.labels).toContain('TRASH');
+
+    graph.move(sent, 'sentitems');
+    await inbox.findThread(opened);
+    expect(threadOf(inbox, opened)).toStrictEqual([opened, archived, sent]);
+    expect(heldMessage(inbox, sent)?.labels).toContain('SENT');
+  });
+
   it('keeps the previous Microsoft Thread until a failed second page succeeds on retry', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ pageSize: 2 });
@@ -506,7 +580,7 @@ describe('reading the rest of a Thread from its provider', () => {
     graph.purge(sent);
     const first = graph.deliver({ folder: 'archive', conversation });
     const second = graph.deliver({ folder: 'archive', conversation });
-    failNextThreadContinuation(graph);
+    onNextThreadContinuation(graph, () => graph.fail({ status: 503 }));
 
     const shown: string[][] = [];
     const stop = inbox.subscribe(() => shown.push(threadOf(inbox, opened)));

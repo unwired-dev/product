@@ -32,7 +32,7 @@ import { imageCharacter } from './semantic-document.ts';
 
 export type ResponseKind = 'reply' | 'replyAll' | 'forward';
 
-// The most earlier message identifiers a reply's References keeps, as RFC 5322 suggests trimming.
+// The maximum number of message identifiers in a reply's References.
 const referenceLimit = 20;
 
 const messageIds = (header: string | undefined) =>
@@ -299,7 +299,11 @@ function replied(
       ...ancestry.filter((id) => id !== inReplyTo),
       ...(inReplyTo === undefined ? [] : [inReplyTo]),
     ]),
-  ].slice(-referenceLimit);
+  ];
+  // IMAP groups the Thread by the first ID. Trim the oldest replies after it.
+  if (references.length > referenceLimit) {
+    references.splice(1, references.length - referenceLimit);
+  }
   const quoted = documentOf([
     ...blocksOf(
       'paragraph',

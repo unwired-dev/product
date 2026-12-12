@@ -363,8 +363,12 @@ Shared journeys in `packages/mail-core/test/outbox.test.ts`,
 `outbox-recovery.test.ts` and `outbox-authorization.test.ts` use the real Draft
 store, Gmail Inbox and Outbox with synthetic Draft storage, Gmail and Convex
 claims. They send a formatted reply with an inline image and an attachment once
-after the Undo Send Window, and parse it with an independent MIME parser. They also
-cover:
+after the Undo Send Window, and parse it with an independent MIME parser.
+The [Thread history check](catch-up.md#thread-view) reads the original message's
+Thread from synthetic Gmail before and after delivery. Only the original appears
+during Undo Send. After delivery the Sent reply appears once above it, outside
+the Inbox, and another message with the same subject stays in its own Thread.
+These journeys also cover:
 
 - Undo before anything is claimed or sent, with the Draft continuing on another
   device, and refusal when cancellation cannot be saved;

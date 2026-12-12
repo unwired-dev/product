@@ -40,9 +40,11 @@ const ready = (state: ImapInboxState) => {
   return state;
 };
 
-// The only connection's IMAP Inbox store.
-const imapInbox = (mailboxes: Readonly<ReturnType<typeof createMailboxes>>) => {
-  const [entry] = mailboxes.getConnections();
+const imapInbox = (
+  mailboxes: Readonly<ReturnType<typeof createMailboxes>>,
+  index = 0,
+) => {
+  const entry = mailboxes.getConnections()[index];
   if (entry === undefined || !('openFolder' in entry.inbox)) {
     throw new Error('Expected an IMAP connection');
   }
@@ -305,6 +307,87 @@ describe('connecting IMAP mailboxes', () => {
         state: 'connected',
       }),
     ]);
+  });
+
+  it('keeps a Sent folder reset local to one IMAP Thread when two hosts share an address and UIDs', async () => {
+    expect.hasAssertions();
+    const device = createSyntheticDevice();
+    const store = createRegistration(createSyntheticVault(device).vault);
+    await store.register('apple');
+    const account = setup(device.imap.password);
+    await store.connectImap(account);
+    await store.connectImap({ ...account, host: 'other.example.invalid' });
+    const [first, second] = mailboxesOf(store.getSnapshot().snapshot);
+    Vitest.assert.isDefined(first);
+    Vitest.assert.isDefined(second);
+
+    const root = '<plans@example.invalid>';
+    const server = (subject: string) => {
+      const imap = createSyntheticImap();
+      imap.addFolder('Sent', ['sent']);
+      imap.deliver('INBOX', {
+        subject: 'Plans',
+        messageId: root,
+        received: Date.UTC(2020, 0, 1),
+      });
+      imap.deliver('Sent', {
+        subject,
+        inReplyTo: root,
+        received: Date.UTC(2020, 0, 2),
+        body: `${subject} works.`,
+      });
+      return imap;
+    };
+    const monday = server('Monday');
+    const friday = server('Friday');
+    const mailboxes = createMailboxes(
+      syntheticConnections(
+        {},
+        { [first.id]: monday.native, [second.id]: friday.native },
+      ),
+      store,
+    );
+    const reset = imapInbox(mailboxes);
+    const unchanged = imapInbox(mailboxes, 1);
+    onTestFinished(() => reset.forget());
+    onTestFinished(() => unchanged.forget());
+    await mailboxes.load();
+    await Promise.all([reset.openFolder('Sent'), unchanged.openFolder('Sent')]);
+    const opened = '7.1.INBOX';
+    const reply = '3.1.Sent';
+    const thread = (subject: string) => ({
+      kind: 'read',
+      messages: [{ id: reply, subject }, { id: opened }],
+    });
+    const body = async (inbox: ReturnType<typeof imapInbox>) => {
+      inbox.retainMessage(reply);
+      await inbox.readMessage(reply);
+      return readyBody(inbox.messageBody(reply)).presentation.readable;
+    };
+    await expect(reset.savedThread(opened)).resolves.toMatchObject(
+      thread('Monday'),
+    );
+    await expect(unchanged.savedThread(opened)).resolves.toMatchObject(
+      thread('Friday'),
+    );
+    await expect(body(reset)).resolves.toMatchObject({
+      paragraphs: [[{ text: 'Monday works.' }]],
+    });
+
+    monday.addFolder('Sent', ['sent']);
+    monday.renumber('Sent');
+    expect(monday.deliver('Sent', { subject: 'Monday' })).toBe(1);
+    await reset.openFolder('Sent');
+    await expect(reset.savedThread(opened)).resolves.toMatchObject({
+      kind: 'read',
+      messages: [{ id: opened }],
+    });
+    await expect(unchanged.savedThread(opened)).resolves.toMatchObject(
+      thread('Friday'),
+    );
+    await expect(body(unchanged)).resolves.toMatchObject({
+      paragraphs: [[{ text: 'Friday works.' }]],
+    });
   });
 
   it('reconciles expunged history through the connection-bound IMAP store', async () => {
