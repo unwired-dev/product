@@ -1098,6 +1098,62 @@ describe('composing Drafts', () => {
     }
   });
 
+  it('leads the open message’s row menu with the reader’s Reply, Reply All and Forward, as on iPhone and iPad (#3984)', async () => {
+    expect.hasAssertions();
+    const registration = account(connected(['alex@example.invalid']));
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const gmail = createSyntheticGmail({ messages: 0 });
+    gmail.createLabel('Travel');
+    gmail.deliver({ subject: 'Lunch' });
+    const message = gmail.deliver({
+      subject: 'Plans',
+      content: { text: 'Shall we meet on Friday?' },
+      headers: { To: 'alex@example.invalid', Cc: 'carol@example.invalid' },
+    });
+    await render(
+      <ReaderApp
+        drafts={createDrafts(storage.native, registration)}
+        gmail={gmail}
+        message={message}
+        registration={registration}
+        listed
+      />,
+    );
+    await screen.findByRole('button', { name: 'Reply All' });
+    const titles = (name: RegExp) =>
+      assetMenuOf(screen.getByRole('button', { name })).sections.map(
+        ({ items }) =>
+          items.map(({ title, items: choices }) =>
+            choices === undefined
+              ? title
+              : [title, choices.map((choice) => choice.title)],
+          ),
+      );
+    expect(titles(/\. Plans/u)).toStrictEqual([
+      ['Reply', 'Reply All', 'Forward'],
+      ['Archive', ['Move to…', ['Travel']]],
+      [expect.stringMatching(/^Mark as /u), 'Pin'],
+      ['Delete'],
+    ]);
+    // Another row keeps its own actions.
+    expect(titles(/\. Lunch/u)).toStrictEqual([
+      ['Archive'],
+      ['Mark as Read', 'Pin'],
+      ['Delete'],
+    ]);
+    const { sections, onSelect } = assetMenuOf(
+      screen.getByRole('button', { name: /\. Plans/u }),
+    );
+    const replyAll = sections[0]?.items[1];
+    ok(replyAll);
+    await act(async () => {
+      onSelect({ nativeEvent: { id: replyAll.id } });
+    });
+    await expect(
+      screen.findByRole('button', { name: 'Cc: carol@example.invalid' }),
+    ).resolves.toBeOnTheScreen();
+  });
+
   describe('thank and Reply (#3897)', () => {
     const ondrej = 'To: Ondřej Beneš <ondrej@example.invalid>';
     const lena = 'Cc: Lena Fischer <lena@example.invalid>';
@@ -6420,11 +6476,14 @@ function ReaderApp({
   message,
   senders,
   mailboxes: providedMailboxes,
+  listed = false,
 }: {
   readonly registration: ReturnType<typeof account>;
   readonly drafts: ReturnType<typeof createDrafts>;
   readonly gmail: ReturnType<typeof createSyntheticGmail>;
   readonly message: string;
+  // Whether the list shows the open message's row selected, as an Inbox window does.
+  readonly listed?: boolean;
   readonly senders?: ReturnType<typeof mailboxesOf>;
   readonly mailboxes?: MailboxList;
 }) {
@@ -6458,7 +6517,7 @@ function ReaderApp({
           composing={composing}
           onCompose={setComposing}
           onSelect={ignore}
-          selected={undefined}
+          selected={listed ? { mailbox: alex, id: message } : undefined}
         />
         {composing === undefined ? (
           <View testID="message-reader">
