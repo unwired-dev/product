@@ -128,6 +128,35 @@ export const introductionOf = (
     : { introducers: [sender], introduced: only };
 };
 
+// Who made an introduction and the person it introduced, as Thank and Reply answers them.
+export type Introduced = Readonly<{
+  introducer: Recipient;
+  introduced: Recipient;
+}>;
+
+// The introducer a received message from `self`'s point of view lets Thank and Reply thank, and the
+// person they introduced. Several possible introducers need the question of who it was first, which
+// no host asks yet.
+export const thankedIn = (
+  message: Parameters<typeof introductionOf>[0],
+  self: string,
+  identities: readonly string[],
+): Introduced | undefined => {
+  const introduction = introductionOf(message, { self, identities });
+  if (introduction === undefined) {
+    return undefined;
+  }
+  const [introducer, ...others] = introduction.introducers;
+  return others.length > 0
+    ? undefined
+    : { introducer, introduced: introduction.introduced };
+};
+
+// How the reader names a person in Thank and Reply: their first name, or their address without a
+// display name.
+export const calledBy = ({ name, address }: Recipient) =>
+  (name === undefined ? undefined : firstNameOf(name)) ?? address;
+
 type RecipientField = 'to' | 'cc' | 'bcc';
 
 // One recipient Thank and Reply moves, from the field it was in.

@@ -114,6 +114,7 @@ import {
 } from './reading.ts';
 import { SettingsCoveredContext } from './registration-gate.tsx';
 import { ThreadActionsContext } from './reply-sheet.tsx';
+import { useThankMenu } from './thank-and-reply.tsx';
 import { useAppearance, usePalette } from './theme.ts';
 import { useUnsubscribeItems } from './unsubscribe.tsx';
 
@@ -626,6 +627,7 @@ const menuActions = (t: ReturnType<typeof useLocalization>['t']) =>
 // iPhone toolbar has no Delete or Pin, so its menu ends with Delete and starts with Pin. Its last
 // group's Message Zoom…, dimmed until the message shows formatted mail, opens Zooming one message
 // on More.
+// fallow-ignore-next-line complexity -- Each section is one hook's items; the iPad reader suite opens each.
 function MoreButton({
   id,
   more,
@@ -648,7 +650,9 @@ function MoreButton({
   const colors = usePalette();
   const zoom = useMessageZoom(id);
   const formatted = useFormatted(id);
-  // iPad's More leads with Print… in its own group, as P1 draws it; iPhone's frames have none.
+  // iPad's More leads with Thank and Reply for an introduction, as #1676's P1 draws it, then Print…
+  // in its own group, as #2804's P1 draws it; iPhone's frames have neither.
+  const thank = useThankMenu();
   const print = usePrintMenu();
   const [zooming, setZooming] = useState(false);
   const titled = menuActions(t);
@@ -689,6 +693,7 @@ function MoreButton({
           accessibilityLabel={t('message.more')}
           hitSlop={compact ? undefined : scaledToolbarSlop}
           sections={[
+            { items: thank },
             { items: print },
             {
               items: [
