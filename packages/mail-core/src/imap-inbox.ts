@@ -1337,9 +1337,13 @@ export function createImapInbox(
   };
   // History rows an open reader shows after their search ended, until it closes.
   const readerRows = new Map<string, ImapMessage>();
+  // The segment each of them was listed from. Any rewrite renames it, so a row whose segment the
+  // history still names is still in it, unchanged.
+  const readerSegments = new Map<string, string>();
   // Another mailbox, or none, reads each searched folder's history again.
   const forgetSearched = () => {
     readerRows.clear();
+    readerSegments.clear();
     for (const name of searchedSegments.keys()) {
       searchedSegments.set(name, new Map());
     }
@@ -2739,6 +2743,7 @@ export function createImapInbox(
       const [retained] = settledMessages([shown], change, answer);
       if (retained === undefined) {
         readerRows.delete(change.message.id);
+        readerSegments.delete(change.message.id);
       } else {
         readerRows.set(change.message.id, retained);
       }
@@ -3551,16 +3556,20 @@ export function createImapInbox(
     return owns(scope) ? answered : undefined;
   });
 
-  // The folder history, at the row's UIDVALIDITY, of a history row a search under way shows. Its
-  // rows follow the committed history; a row an open reader kept after its search ended may have
-  // left it since, so its body is not kept.
+  // The folder history, at the row's UIDVALIDITY, of a history row a search under way shows, or
+  // an open reader kept after its search ended while the history still names its segment.
   const keptHistory = (id: string) => {
-    const row = searchedRow(id);
+    const searched = searchedRow(id);
+    const row = searched ?? readerRows.get(id);
+    const segment = readerSegments.get(id);
     return row === undefined
       ? undefined
       : document?.history?.find(
-          ({ folder, uidValidity }) =>
-            folder === row.folder && uidValidity === row.uidValidity,
+          ({ folder, uidValidity, segments }) =>
+            folder === row.folder &&
+            uidValidity === row.uidValidity &&
+            (searched !== undefined ||
+              segments.some(({ name }) => name === segment)),
         );
   };
   // Records a history row's body in its folder history, then has `admit` store it at the recorded
@@ -4670,6 +4679,12 @@ export function createImapInbox(
           const row = searchedRow(id);
           if (row?.folder === folder) {
             readerRows.set(id, row);
+            const segment = [...(searchedSegments.get(folder) ?? [])].find(
+              ([, rows]) => rows.some((message) => message.id === id),
+            )?.[0];
+            if (segment !== undefined) {
+              readerSegments.set(id, segment);
+            }
           }
         }
         searchedSegments.delete(folder);
@@ -4836,6 +4851,7 @@ export function createImapInbox(
         if (count <= 0) {
           readers.delete(id);
           readerRows.delete(id);
+          readerSegments.delete(id);
           attachments.discard(id);
           remoteContent.release(id);
           bodies.delete(id);

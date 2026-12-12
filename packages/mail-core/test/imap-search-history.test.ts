@@ -386,6 +386,37 @@ describe('saved search of IMAP downloaded history', () => {
     expect(imap.bodies.has(expunged.id)).toBe(false);
   });
 
+  it('keeps a body whose download ends after its search', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 250);
+    const inbox = await opened(imap);
+    const end = await searched(inbox, 'INBOX');
+    const { id } = inboxRow(inbox, 'INBOX 10');
+    const download = imap.native.imapMessage;
+    const started = Promise.withResolvers<undefined>();
+    const resume = Promise.withResolvers<undefined>();
+    vi.spyOn(imap.native, 'imapMessage').mockImplementationOnce(
+      async (scope, request) => {
+        const source = await download(scope, request);
+        started.resolve(undefined);
+        await resume.promise;
+        return source;
+      },
+    );
+    const reader = Symbol('reader');
+    inbox.retainMessage(id, reader);
+    const reading = inbox.readMessage(id);
+    await started.promise;
+    end();
+    resume.resolve(undefined);
+    await reading;
+
+    expect(inbox.messageBody(id, reader)?.kind).toBe('ready');
+    await inbox.load();
+    expect(imap.bodies.has(id)).toBe(true);
+  });
+
   it('keeps no body for a row an expunge check dropped while its download waited to be kept', async () => {
     expect.hasAssertions();
     const imap = createImap();
