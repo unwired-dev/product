@@ -25,8 +25,9 @@ import { textStyles, usePalette } from './theme.ts';
 // The P2 card: 400pt wide, centred, with 16pt padding and 10pt between its lines. A narrower
 // composer narrows it and stacks its buttons once they no longer fit side by side.
 const styles = StyleSheet.create({
-  // P2's card and P3's toast float over the body, above the address fields.
-  anchor: { height: 0, zIndex: 1 },
+  // P2's card and P3's toast float over the body, above the address fields. The anchor takes no
+  // room, but keeps a 1pt frame: UIKit leaves a zero-size view's subviews out of accessibility.
+  anchor: { height: 1, marginTop: -1, zIndex: 1 },
   review: {
     position: 'absolute',
     bottom: spacing.l,

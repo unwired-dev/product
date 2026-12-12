@@ -5912,14 +5912,14 @@ final class InboxTests: XCTestCase {
     waitUntil({ replyAll.isEnabled }, timeout: 15)
     // Thank and Reply joins More once the message's headers load; a menu opened before then lacks
     // it, so close it and open More again.
-    let item = app.buttons["Thank Ondřej and Reply to Lena"]
+    // The system menu reads the subtitle with the title.
+    let item = app.buttons["Thank Ondřej and Reply to Lena, Moves Ondřej to Bcc"]
     for _ in 0..<5 {
       app.buttons["More"].tap()
       if item.waitForExistence(timeout: 3) { break }
       app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.9)).tap()
     }
     XCTAssertTrue(item.isEnabled)
-    XCTAssertTrue(app.staticTexts["Moves Ondřej to Bcc"].exists)
     _ = settledFrame(of: item)
     // An app screenshot clips the landscape iPad window to its portrait bounds.
     attachScreen("P1 More with Thank and Reply", of: XCUIScreen.main, to: self)
@@ -5933,7 +5933,7 @@ final class InboxTests: XCTestCase {
     _ = settledFrame(of: apply)
     attachScreen("P2 Review these changes", of: XCUIScreen.main, to: self)
     apply.tap()
-    let changed = app.staticTexts["Recipients changed"]
+    let changed = app.staticTexts["Recipients changed"].firstMatch
     XCTAssertTrue(changed.waitForExistence(timeout: 10))
     XCTAssertTrue(bcc.exists)
     XCTAssertTrue(app.buttons["To: Lena Fischer <lena.fischer@example.invalid>"].exists)
