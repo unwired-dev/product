@@ -512,6 +512,11 @@ account's first mailbox without asking Google for mail, and cover cancellation, 
 consent, a missing mail scope, an unavailable mailbox and reauthorization. Both
 hosts' rendered tests connect Microsoft mail first and show its Inbox.
 
+In `packages/mail-core/test/thread-history.test.ts`, a [Thread refresh](catch-up.md#thread-view)
+that reaches the 100-message limit adds an archived message missing from the first
+read. The Inbox keeps a Sent reply deleted from synthetic Graph until a complete
+read confirms it is gone.
+
 History tests in `packages/mail-core/test/microsoft-history.test.ts` download the
 Inbox, Sent Items, Archive and a folder of the mailbox's own while leaving out Deleted
 Items, list messages sharing one receipt across pages once each, also when messages

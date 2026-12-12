@@ -349,23 +349,44 @@ describe('reading the rest of a Thread from its provider', () => {
   });
 
   it.each([50, 60])(
-    'limits a Microsoft conversation to 100 messages with pages of %i',
+    'keeps a Sent reply missing from an incomplete Microsoft Thread read with pages of %i',
     async (pageSize) => {
       expect.hasAssertions();
       const graph = createSyntheticGraph({ pageSize });
-      for (let index = 0; index < 101; index += 1) {
-        graph.deliver({ folder: 'archive', conversation: 'AAQk-y=' });
-      }
-      const latest = graph.deliver({ conversation: 'AAQk-y=' });
+      const conversation = 'AAQk-y=';
+      const sent = graph.deliver({ folder: 'sentitems', conversation });
+      const older = Array.from({ length: 99 }, () =>
+        graph.deliver({ folder: 'archive', conversation }),
+      ).toReversed();
+      const archived = graph.deliver({ folder: 'archive', conversation });
+      const latest = graph.deliver({ conversation });
       const inbox = createInboxStore(graph.native, {
         provider: 'microsoft-graph',
       });
       await inbox.load();
 
-      await expect(inbox.findThread(latest)).resolves.toBe('incomplete');
+      const read = async () => ({
+        status: await inbox.findThread(latest),
+        messages: threadOf(inbox, latest),
+      });
 
       // The first 100 across two pages, plus the opened message already listed.
-      expect(threadOf(inbox, latest)).toHaveLength(101);
+      await expect(read()).resolves.toStrictEqual({
+        status: 'incomplete',
+        messages: [latest, ...older, sent],
+      });
+
+      graph.purge(sent);
+      await expect(read()).resolves.toStrictEqual({
+        status: 'incomplete',
+        messages: [latest, archived, ...older, sent],
+      });
+
+      graph.purge(archived);
+      await expect(read()).resolves.toStrictEqual({
+        status: 'complete',
+        messages: [latest, ...older],
+      });
     },
   );
 });
