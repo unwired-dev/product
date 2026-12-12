@@ -4843,16 +4843,20 @@ final class InboxTests: XCTestCase {
     where UIDevice.current.userInterfaceIdiom == .pad
       && issue.element?.identifier == "select-messages" && label == "Select":
       return "Select glass button, whose drawn label passes contrast (#3604)"
-    // The Color page's header and footer, which grow with the text size all the same:
-    // testConnectionColors measures them (#3997).
+    // iPhone's Color page footer, which grows with the text size all the same:
+    // testConnectionColors measures it (#3997).
     case .dynamicType
-    where screen == "Color" && issue.element?.elementType == .staticText
-      && (label.hasPrefix("The dot appears") || label == "Gmail · other@example.invalid"):
-      return "Color page header or footer, which grows with the text size (#3997)"
+    where UIDevice.current.userInterfaceIdiom == .phone && screen.hasPrefix("Color")
+      && issue.compactDescription == "Dynamic Type font sizes are partially unsupported"
+      && issue.element?.elementType == .staticText
+      && label
+        == "The dot appears with the connection’s name and tints its unread dots. VoiceOver reads the color.":
+      return "Color page footer, which grows with the text size (#3997)"
     // The iPad toast's Try Again, a SwiftUI button on glass, fails the contrast audit in Light,
     // though its drawn label measures 10.2:1 against the toast (#3997).
     case .contrast
-    where UIDevice.current.userInterfaceIdiom == .pad && screen == "Color"
+    where UIDevice.current.userInterfaceIdiom == .pad && screen == "Color, save failed"
+      && ProcessInfo.processInfo.environment["UNWIRED_APPEARANCE"] == "light"
       && issue.element?.elementType == .button && label == "Try Again":
       return "toast's glass Try Again, whose drawn label passes contrast (#3997)"
     // WCAG sets no contrast for an inactive control, such as the Link Editor's Apply before a link.
@@ -5520,6 +5524,7 @@ final class InboxTests: XCTestCase {
     let blue = app.buttons["Blue"]
     XCTAssertTrue(blue.waitForExistence(timeout: 15))
     XCTAssertTrue(app.buttons["No color"].isSelected)
+    try audit(app, "Color")
     blue.coordinate(withNormalizedOffset: middle).tap()
     waitUntil { blue.isSelected }
     app.buttons["Teal"].tap()
@@ -5528,7 +5533,7 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(failed.firstMatch.waitForExistence(timeout: 15))
     XCTAssertTrue(blue.isSelected)
     attachScreen(pad ? "P2 Color, save failed" : "I2 Color, save failed", of: screen, to: self)
-    try audit(app, "Color")
+    try audit(app, "Color, save failed")
     // The header and footer grow with the text size, which the audit at times misses for them.
     let header = app.staticTexts["Gmail · other@example.invalid"]
     let footer = app.staticTexts.matching(
@@ -5563,6 +5568,8 @@ final class InboxTests: XCTestCase {
     gmail.tap()
     XCTAssertTrue(header.waitForExistence(timeout: 15))
     XCTAssertGreaterThan(header.frame.height, heights.header * 1.5)
+    // Audited before scrolling to the footer, which tucks the top rows under the navigation bar.
+    try audit(app, "Color at the largest text size")
     for _ in 0..<10 where !(footer.exists && footer.isHittable) { app.swipeUp() }
     XCTAssertTrue(footer.isHittable)
     XCTAssertGreaterThan(footer.frame.height, heights.footer * 1.5)

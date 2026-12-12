@@ -398,7 +398,12 @@ content.
   `accent/unread`. The pop-up, and on iPhone and iPad the row, names the Color in words.
   iPhone and iPad draw the dot and ring as the `circle.fill` and `circle` symbols in the
   name's text style at small scale, not as text, which the contrast audit would measure,
-  and hide them from accessibility.
+  and hide them from accessibility. The row ends with the Color's name in `text/secondary`
+  8pt before its chevron: Body and a 17pt semibold `labelTertiary` chevron on iPhone,
+  Subheadline Medium and a 15pt semibold `text/secondary` chevron on iPad. The Color
+  page's separators start under the dot. Its failed-save toast sits 12pt above where the
+  Inbox's search bar floats on iPhone (74pt from the bottom) and 12pt above the window's
+  edge on iPad.
 - Monograms and avatars are circles. A Mail Profile monogram fills the circle
   with its Profile Color (Graphite is `brand/monogram`) and shows its Icon, an SF
   Symbol at regular weight, or its name's first letter in `brand/on-deep`. On Mac

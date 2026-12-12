@@ -68,7 +68,7 @@ const sides =
     : [];
 const insets = (vertical: number, bottom = vertical) =>
   device === 'ipad'
-    ? [listRowInsets({ top: vertical, bottom, leading: 14, trailing: 18 })]
+    ? [listRowInsets({ top: vertical, bottom, leading: 14, trailing: 13 })]
     : [];
 // iPad's wider section margins would move the header and footer off the rows' text.
 const aligned = device === 'ipad' ? [padding({ leading: -6 })] : [];
@@ -79,7 +79,9 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: spacing.l,
     right: spacing.l,
-    bottom: spacing.xl,
+    // As the frames place it: 12pt above the window's edge on iPad, and on iPhone 12pt above
+    // where the Inbox's search bar floats.
+    bottom: device === 'ipad' ? spacing.m : 74,
     alignItems: 'center',
   },
 });
@@ -310,24 +312,37 @@ export function ConnectionOrderSettings({
                         }}>
                         {/* A plain button takes taps only where its label draws; the row takes them all. */}
                         <HStack
-                          spacing={6}
+                          spacing={8}
                           modifiers={[contentShape(shapes.rectangle())]}>
                           {text}
                           <Spacer />
                           <Text
                             modifiers={[
-                              font({
-                                textStyle:
-                                  device === 'ipad' ? 'subheadline' : 'body',
-                              }),
+                              font(
+                                device === 'ipad'
+                                  ? {
+                                      textStyle: 'subheadline',
+                                      weight: 'medium',
+                                    }
+                                  : { textStyle: 'body' },
+                              ),
                               foregroundStyle(colors.textSecondary),
                             ]}>
                             {connectionColorName(t, color)}
                           </Text>
                           <Image
                             systemName="chevron.right"
-                            size={14}
-                            color={colors.labelTertiary}
+                            color={
+                              device === 'ipad'
+                                ? colors.textSecondary
+                                : colors.labelTertiary
+                            }
+                            modifiers={[
+                              font({
+                                size: device === 'ipad' ? 15 : 17,
+                                weight: 'semibold',
+                              }),
+                            ]}
                           />
                         </HStack>
                       </Button>
@@ -466,7 +481,7 @@ function ConnectionColorPage({
                   {color === mailbox.color ? (
                     <Image
                       systemName="checkmark"
-                      size={14}
+                      size={device === 'ipad' ? 12 : 14}
                       color={colors.textSecondary}
                     />
                   ) : null}
