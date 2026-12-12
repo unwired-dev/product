@@ -280,9 +280,9 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
   }
 
-  // #3984: the row of the message open in the reader starts its menu with the reader's Reply,
-  // Reply All and Forward, adds Move to… after Archive, and each item runs the reader's command.
-  // The captures are named after the 132:83812 and 132:84326 frames.
+  // #3984: the row of the message open in the reader offers the reader's Reply, Reply All and
+  // Forward next to Archive, Move to…, Pin and Delete, and its Reply All opens a Reply. The
+  // capture is judged against the Context — Row frames, 132:83812 and 132:84326.
   func testOpenRowMenu() throws {
     try openRowMenu(appearance: "Light")
   }
