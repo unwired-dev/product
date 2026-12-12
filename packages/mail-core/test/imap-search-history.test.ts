@@ -56,6 +56,25 @@ const searched = async (inbox: Inbox, folder: string) => {
   return end;
 };
 
+// Holds the next message download, already read from the server, until released.
+const holdDownload = (imap: Imap) => {
+  const download = imap.native.imapMessage;
+  const started = Promise.withResolvers<undefined>();
+  const resume = Promise.withResolvers<undefined>();
+  vi.spyOn(imap.native, 'imapMessage').mockImplementationOnce(
+    async (scope, request) => {
+      const source = await download(scope, request);
+      started.resolve(undefined);
+      await resume.promise;
+      return source;
+    },
+  );
+  return {
+    started: started.promise,
+    resume: () => resume.resolve(undefined),
+  };
+};
+
 // Holds each expunge check's server read until released.
 const holdChecks = (imap: Imap) => {
   const history = imap.native.imapHistory;
@@ -386,34 +405,57 @@ describe('saved search of IMAP downloaded history', () => {
     expect(imap.bodies.has(expunged.id)).toBe(false);
   });
 
-  it('keeps a body whose download ends after its search', async () => {
+  it('keeps a body whose download ends after its search, which marked it read', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 250);
+    const inbox = await opened(imap);
+    const end = await searched(inbox, 'INBOX');
+    const row = inboxRow(inbox, 'INBOX 10');
+    const { started, resume } = holdDownload(imap);
+    const reader = Symbol('reader');
+    inbox.retainMessage(row.id, reader);
+    const reading = inbox.readMessage(row.id);
+    await started;
+    end();
+    // Marking it read rewrites the segment that holds it.
+    await inbox.readOpened(row);
+    await vi.waitFor(() => {
+      expect(inbox.message(row.id)?.unread).toBe(false);
+      expect(ready(inbox.getSnapshot()).pending).toBe(0);
+    });
+    resume();
+    await reading;
+
+    expect(inbox.messageBody(row.id, reader)?.kind).toBe('ready');
+    await inbox.load();
+    expect(imap.bodies.has(row.id)).toBe(true);
+  });
+
+  it('keeps a body whose download ends after an expunge check rewrote its segment', async () => {
     expect.hasAssertions();
     const imap = createImap();
     fill(imap, 'INBOX', 250);
     const inbox = await opened(imap);
     const end = await searched(inbox, 'INBOX');
     const { id } = inboxRow(inbox, 'INBOX 10');
-    const download = imap.native.imapMessage;
-    const started = Promise.withResolvers<undefined>();
-    const resume = Promise.withResolvers<undefined>();
-    vi.spyOn(imap.native, 'imapMessage').mockImplementationOnce(
-      async (scope, request) => {
-        const source = await download(scope, request);
-        started.resolve(undefined);
-        await resume.promise;
-        return source;
-      },
-    );
-    const reader = Symbol('reader');
-    inbox.retainMessage(id, reader);
-    const reading = inbox.readMessage(id);
-    await started.promise;
+    const neighbor = inboxRow(inbox, 'INBOX 20');
+    const { started, resume } = holdDownload(imap);
+    const { checking, release } = holdChecks(imap);
+    inbox.retainMessage(id, Symbol('reader'));
     end();
-    resume.resolve(undefined);
+    imap.expunge('INBOX', neighbor.uid);
+    imap.deliver('INBOX', { subject: 'Newer' });
+    await inbox.load();
+    await checking;
+    const reading = inbox.readMessage(id);
+    await started;
+    resume();
+    release();
     await reading;
 
-    expect(inbox.messageBody(id, reader)?.kind).toBe('ready');
     await inbox.load();
+    expect([...imap.segments.values()].join('\n')).not.toContain(neighbor.id);
     expect(imap.bodies.has(id)).toBe(true);
   });
 

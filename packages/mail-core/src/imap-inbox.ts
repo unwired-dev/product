@@ -1337,9 +1337,32 @@ export function createImapInbox(
   };
   // History rows an open reader shows after their search ended, until it closes.
   const readerRows = new Map<string, ImapMessage>();
-  // The segment each of them was listed from. Any rewrite renames it, so a row whose segment the
+  // The segment that holds each of them. Any rewrite renames a segment, so a row whose segment the
   // history still names is still in it, unchanged.
   const readerSegments = new Map<string, string>();
+  // Follows each reader row into the segment a commit just wrote in place of its own; one no
+  // segment holds any more, or that left its folder, is no longer in the history.
+  const followReaderSegments = (
+    written: ReadonlyMap<string, readonly ImapMessage[]>,
+  ) => {
+    const named = new Set(
+      document === undefined ? [] : historySegmentNames(document),
+    );
+    for (const [id, segment] of readerSegments) {
+      if (!named.has(segment)) {
+        const next = [...written].find(
+          ([name, rows]) =>
+            named.has(name) &&
+            rows.some((row) => row.id === id && row.left !== true),
+        )?.[0];
+        if (next === undefined) {
+          readerSegments.delete(id);
+        } else {
+          readerSegments.set(id, next);
+        }
+      }
+    }
+  };
   // Another mailbox, or none, reads each searched folder's history again.
   const forgetSearched = () => {
     readerRows.clear();
@@ -1864,6 +1887,7 @@ export function createImapInbox(
     );
   // A searched folder holds the segments a commit rewrote under their new names, as saved.
   const adoptRevised = ({ names, rows }: RevisedSegments) => {
+    followReaderSegments(rows);
     for (const [folder, read] of searchedSegments) {
       if ([...names.keys()].some((replaced) => read.has(replaced))) {
         searchedSegments.set(
@@ -4057,6 +4081,7 @@ export function createImapInbox(
       );
     }
     yield* commit(next, { segments, keep: historySegmentNames(next) });
+    followReaderSegments(step.written);
   });
   // One Historical Metadata Backfill read of the next folder, committed with the segment it saved.
   // A folder the server no longer selects is skipped. False once every folder settled or is skipped.
