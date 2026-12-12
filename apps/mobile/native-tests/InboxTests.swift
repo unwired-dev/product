@@ -5906,9 +5906,10 @@ final class InboxTests: XCTestCase {
     // Landscape, as the approved frames draw it.
     rotate(app, to: .landscapeLeft)
     row.tap()
-    XCTAssertTrue(
-      app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "piloting Kestrel"))
-        .firstMatch.waitForExistence(timeout: 15))
+    // Reply All is enabled once the reader has read the message's headers.
+    let replyAll = app.buttons["Reply All"]
+    XCTAssertTrue(replyAll.waitForExistence(timeout: 15))
+    waitUntil({ replyAll.isEnabled }, timeout: 15)
     // Thank and Reply joins More once the message's headers load; a menu opened before then lacks
     // it, so close it and open More again.
     let item = app.buttons["Thank Ondřej and Reply to Lena"]

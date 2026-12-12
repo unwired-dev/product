@@ -1556,6 +1556,13 @@ describe('iPad reader', () => {
       ).toBeOnTheScreen();
       expect(screen.getByText(`Adds “${thanks}”`)).toBeOnTheScreen();
       expect(recipients()).toStrictEqual([ondrej, lena]);
+      // Text typed during the review stays through Apply.
+      await act(async () => {
+        await fireEvent.changeText(
+          screen.getByLabelText('Message body'),
+          'Glad to meet you, Lena.',
+        );
+      });
 
       // P3: Apply Changes moves both and adds the line, and the toast's Undo puts it all back.
       await press('Apply Changes');
@@ -1568,7 +1575,9 @@ describe('iPad reader', () => {
           name: 'Bcc: Ondřej Beneš <ondrej@example.invalid>',
         }),
       ).toBeOnTheScreen();
-      expect(screen.getByLabelText('Message body')).toHaveTextContent(thanks);
+      expect(screen.getByLabelText('Message body')).toHaveTextContent(
+        `${thanks} Glad to meet you, Lena.`,
+      );
       expect(screen.getByText('Recipients changed')).toBeOnTheScreen();
       const toast = screen.getByText('Recipients changed').parent!.parent!;
       await act(async () => {
@@ -1577,6 +1586,9 @@ describe('iPad reader', () => {
         );
       });
       expect(recipients()).toStrictEqual([ondrej, lena]);
+      expect(screen.getByLabelText('Message body')).toHaveTextContent(
+        'Glad to meet you, Lena.',
+      );
       expect(screen.getByLabelText('Message body')).not.toHaveTextContent(
         thanks,
       );
