@@ -410,6 +410,7 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => ({
     children,
   }),
   imageScale: (scale) => ({ $type: 'imageScale', scale }),
+  alignmentGuide: (guide, value) => ({ $type: 'alignmentGuide', guide, value }),
   accessibilityHidden: (hidden = true) => ({
     $type: 'accessibilityHidden',
     hidden,

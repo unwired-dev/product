@@ -20,6 +20,7 @@ import {
   accessibilityElement,
   accessibilityHidden,
   accessibilityLabel,
+  alignmentGuide,
   buttonStyle,
   contentShape,
   disabled,
@@ -446,7 +447,11 @@ function ConnectionColorPage({
                 }}>
                 <HStack
                   spacing={4}
-                  modifiers={[contentShape(shapes.rectangle())]}>
+                  modifiers={[
+                    contentShape(shapes.rectangle()),
+                    // The frames start each separator under the dot, not the name.
+                    alignmentGuide('listRowSeparatorLeading', 0),
+                  ]}>
                   <Dot color={color} />
                   <Text
                     modifiers={[
