@@ -2320,6 +2320,64 @@ final class WindowTests: XCTestCase {
     XCTAssertFalse(thanks.exists)
   }
 
+  // #4002: Lena's message about an introduction Ondřej or Tomáš made. More offers Thank and Reply to
+  // Lena, which asks who made the introduction (M1); choosing Tomáš opens the review for him.
+  func testThankWhoIntroduced() throws {
+    try thankWhoIntroduced(appearance: "Light")
+  }
+
+  func testThankWhoIntroducedDark() throws {
+    try thankWhoIntroduced(appearance: "Dark")
+  }
+
+  private func thankWhoIntroduced(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    let row = window.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Introduction: Mara and Lena")
+    ).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 60))
+    // The frames' 1280×800 window.
+    let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+      .withOffset(CGVector(dx: -2, dy: -2))
+    corner.click(
+      forDuration: 0.2,
+      thenDragTo: corner.withOffset(
+        CGVector(dx: 1280 - window.frame.width, dy: 800 - window.frame.height)),
+      withVelocity: .slow, thenHoldForDuration: 0.5)
+    row.click()
+    let more = window.menuButtons["More"]
+    XCTAssertTrue(more.waitForExistence(timeout: 15))
+    let item = app.menuItems["Thank and Reply to Lena"]
+    for _ in 0..<5 {
+      more.click()
+      if item.waitForExistence(timeout: 3) { break }
+      app.typeKey(.escape, modifierFlags: [])
+    }
+    item.click()
+    let tomas = window.sheets.firstMatch.buttons["Tomáš Král"]
+    XCTAssertTrue(tomas.waitForExistence(timeout: 10))
+    XCTAssertTrue(window.sheets.firstMatch.buttons["Ondřej Beneš"].exists)
+    XCTAssertTrue(window.sheets.firstMatch.buttons["Not Now"].exists)
+    let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    attachment.name = "M1 Who made this introduction (\(appearance))"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    tomas.click()
+    XCTAssertTrue(text("Review these changes", in: window).waitForExistence(timeout: 30))
+    XCTAssertTrue(window.buttons["Cc: Tomáš Král <tomas@example.invalid>"].exists)
+  }
+
   // #2594: Send's menu offers Send Now, which hands the message to the Outbox with no Undo Send
   // Window, so it never waits as "Sending soon".
   func testSendNow() throws {

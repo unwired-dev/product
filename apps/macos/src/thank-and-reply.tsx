@@ -177,7 +177,15 @@ export function OfferThankAndReply({
         },
       ),
       buttons: [
-        ...introducers.map(({ name, address }) => name ?? address),
+        ...introducers.map(({ name, address }) => {
+          if (name === undefined) {
+            return address;
+          }
+          // Two people of one name are told apart by their addresses.
+          return introducers.filter((other) => other.name === name).length > 1
+            ? `${name} (${address})`
+            : name;
+        }),
         t('message.notNow'),
       ],
       symbol: {
