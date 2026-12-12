@@ -2356,6 +2356,11 @@ In the synthetic Gmail test for #4028, a complete Thread refresh drops a deleted
 reply while a search is in flight. The older search response cannot put the
 reply back in the Thread or the Inbox's held results.
 
+The synthetic Gmail test for #4034 keeps the reader open while a complete
+Thread refresh removes a deleted archived reply. Its body arrives after the
+refresh and stays out of both the reader and the body cache. Native and live
+Gmail verification remain with #846.
+
 The attachment/search integration journey downloads and presents an archived
 result without caching its body, preserves the file through ordinary synchronization,
 and deletes it on remote or optimistic Inbox removal, last-reader closure and Inbox
