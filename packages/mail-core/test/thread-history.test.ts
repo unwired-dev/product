@@ -584,12 +584,27 @@ describe('reading the rest of a Thread from its provider', () => {
 
     const shown: string[][] = [];
     const stop = inbox.subscribe(() => shown.push(threadOf(inbox, opened)));
-    const result = await inbox.findThread(opened);
+    const unavailable = await inbox.findThread(opened);
+
+    // A continuation on the Graph host can still point outside this mailbox.
+    const request = graph.native.graphRequest;
+    graph.native.graphRequest = async (url, owner) => {
+      const page = await request(url, owner);
+      return {
+        ...page,
+        body: page.body.replace('/me/messages?', '/users/other/messages?'),
+      };
+    };
+    const wrongMailbox = await inbox.findThread(opened);
+    graph.native.graphRequest = request;
+    expect([unavailable, wrongMailbox]).toStrictEqual([undefined, undefined]);
+    expect(graph.requests.map(({ pathname }) => pathname)).not.toContain(
+      '/v1.0/users/other/messages',
+    );
     stop();
     for (const messages of [...shown, threadOf(inbox, opened)]) {
       expect(messages).toStrictEqual([opened, sent]);
     }
-    expect(result).toBeUndefined();
 
     await expect(inbox.findThread(opened)).resolves.toBe('complete');
     expect(threadOf(inbox, opened)).toStrictEqual([second, first, opened]);
