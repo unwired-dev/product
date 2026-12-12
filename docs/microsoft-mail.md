@@ -529,6 +529,11 @@ archived message and omits the reply. The reply’s own Thread in Deleted Items
 lists only that message, without Sent recipients. Moving it back and refreshing
 restores the reply once, in order, with its recipients.
 
+The tests also cover a move while the Thread is loading. The first page lists a
+reply in Sent Items. Before the next page arrives, a search finds that reply in
+Deleted Items. The completed read adds the archived message and keeps the reply
+in Deleted Items. A fresh read picks up its return to Sent Items.
+
 History tests in `packages/mail-core/test/microsoft-history.test.ts` download the
 Inbox, Sent Items, Archive and a folder of the mailbox's own while leaving out Deleted
 Items, list messages sharing one receipt across pages once each, also when messages
