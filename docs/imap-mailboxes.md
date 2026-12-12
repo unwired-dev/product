@@ -811,7 +811,10 @@ capability limits, read state, archive with Undo, changes made to several messag
 once with their one notice and Undo, an outage across relaunch, unknown
 move outcomes, durable COPY continuation, concurrent removals, a new UIDVALIDITY,
 changed roles, a removed destination, settled folder views, search scope and limits,
-and IDLE interruption and recovery. The shared tests use a controlled provider fixture
+and IDLE interruption and recovery. In `test/thread-mail.test.ts`, moving a Sent reply
+to Trash leaves the original message in the Inbox Thread. The Thread opened in Trash
+shows only the reply. After Undo, the Inbox Thread lists the reply once under its new
+Sent UID, and its body opens. The shared tests use a controlled provider fixture
 ([`testing/imap-mailbox.ts`](../packages/mail-core/src/testing/imap-mailbox.ts)), rather
 than a wire server, through the real Inbox store and encrypted-cache contract. They
 also cover registration through the synthetic vault and MIME parsing against
