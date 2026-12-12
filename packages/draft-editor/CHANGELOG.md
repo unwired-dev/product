@@ -1,5 +1,272 @@
 # @private-email/draft-editor
 
+## 0.2.0
+
+### Minor Changes
+
+- 37dd285: The Tiptap Draft editor page edits a Draft's tables: Tab and Shift-Tab move
+  between cells, Tab leaves the last cell without adding a row, Return adds a line
+  in a cell, Backspace after a table selects it and a second deletes it as one Undo
+  step, and the caret's cell is outlined. A table the page cannot edit unchanged is
+  kept as it is. The composers still give the page the Draft's text without its
+  tables.
+
+  The page's `draftEditor.document`, its `update` message's `document` and the
+  `replace` command now carry a `TableDocument`.
+
+- 972916c: The Tiptap Draft editor page keeps a Draft's alignment, list levels, text colors, backgrounds,
+  font families and sizes through opening, editing and saving, and shows them as the current
+  composer does, with Dark colors and per-level list numbering. Typing, Return, joined blocks,
+  edits of a selection, marks and block kinds keep them as the current composer does; pasted HTML
+  still carries none. mail-core's new `body-display` entry
+  point holds `formatStyleOf`, `isListKind`, `listNumbersOf` and `markersOf` without a schema
+  library, so the page can bundle them; `semantic-document` still exports the first three (#2884).
+- dcc9072: The composers on the Draft editor page open a Draft with its tables, and save and send the tables as edited there. Rewrites, translation, reply suggestions, links, the Slash Command Menu and placed images act on the text around the tables; while the selection is in a table, the Link control, Writing tools and the Slash Command Menu are unavailable. The page's `update` message carries `table` for such a selection, `knownAssets` takes and returns a body with tables, no image added or moved inline replaces a table, `withText` takes the replaced text range so a rewrite stays on its side of a table, and `linkAt` finds the link the Link control edits.
+
+### Patch Changes
+
+- fb5b3a4: An inline image in a Semantic Message Document can carry a display `width` of 320, 640 or 1024 (Small, Medium or Large; Original without one). Formatting, typing, line breaks, Undo, cut and paste and storage keep it, and outgoing HTML gives the image that `width` while sending its original bytes. The Draft editor page carries the width and takes a `resize` command that sets or clears it for every use of one image as one undoable edit (#2487, part of #1735).
+- 00ee1d1: The evaluation composer opens Attach on iPhone, and Writing tools on iPhone and iPad, as system menus, as the regular composer does.
+  On iPhone, both composers' Attach and Writing tools menus end at the trailing edge and bottom of the composer controls, which hide while a menu is open, and list their actions top-down. The regular composer's iPhone controls now end 16pt from the trailing edge, as the frames draw them. The iPhone compose sheet shows the system grabber. On iPhone, the evaluation composer's header, From and body sit where the frames place them, and its body text uses the primary text colour. Paste Image shows two pages. iPad and Mac keep their sheet top and editor text as before.
+- 6149408: On the Mac, the Slash Command Menu lists Attach File… and Insert Image… under Insert after the Basic Blocks, then, with Mail Assistance on, the Writing tools that apply in the format bar's groups. Typing filters them, and choosing one removes the typed command as one Undo step and runs it as the format bar does. The Draft editor page shows the same menu (#2791).
+- 6fef500: The Draft editor page keeps the first line's layout for edits across lines inside a table cell, keeps a table's grid when an edit runs into it, selects a kept table that ends the body before Delete removes it, and leaves a caret after Select All and Return.
+- a2d2027: On Mac, files dropped on the Draft editor page of `registration-draft-editor` builds are
+  attached, as on the current composer: native code reads them from the drag pasteboard, and the
+  page still never reads their data (#2950).
+- b9e1782: On iPhone and iPad, the Draft editor page opens the current composer's Slash Command Menu when `/` is typed first in a body block. The menu hangs under the caret's line, the page hands it Return, Tab, the arrows and Escape, and its choice is one page edit that one Undo reverts.
+- a2a2c32: The Draft editor page keeps the caret after a word the system capitalizes or corrects as you type, so the next keys follow it instead of landing inside the word.
+- 5dc1d7b: On Mac, typing through an inline prediction in the Draft editor page leaves the word once, with the caret after it; Tab still accepts the prediction, Escape dismisses it, and a word picked from the completion bubble is added.
+- e97ad73: On the Mac, the Draft editor page opens the Mac composer's Slash Command Menu when `/` is typed first in a body block. The menu hangs under the `/`, whose left edge the page now reports with the caret's line, the page hands it Return, Tab, the arrows and Escape, and a chosen block is one page edit that one Undo reverts.
+- 39e75bf: The Draft editor page indents and outdents list items as the current composer does: Outdent and Indent beside the list buttons, Tab and Shift-Tab in a list, and Format › Increase Indent and Decrease Indent on the Mac, each as one Undo step (#3261).
+- 220c0da: On the Mac the Draft editor page draws its body as the current composer's: 32pt in, in Reading Body's 22pt lines at 15pt, in the primary text colour, with no space between paragraphs beyond their lines. On every host a bullet is the body font's `•`, about 4pt across, and a list follows a paragraph 4pt below it, as the #1679 frames draw them (#3266).
+- da8c82a: On the Mac, the Draft editor page opens the Mac composer's Recipient Suggestions when `@` is typed at a paragraph start or after whitespace. The menu hangs under the `@`, whose line the page now reports, the page hands it Return, Tab, the arrows and Escape (only Escape for No Matches), and a choice is one page edit that adds the person to To; one Undo restores the `@` and removes that person, and Redo applies both again.
+- 4ec8a84: Draft editor page: Close, Save Draft, Expand and Send wait at most 5 seconds for the page to
+  confirm its last edits. A page that never answers, or no page view at all, now fails the
+  finish with Try Again and resumes editing, instead of leaving the editor saving and a pending
+  navigation, window close or Quit waiting for good (#3461).
+- eee7fd4: The Draft editor page's inline script escapes `</script` and `<!--` in any case. A word picked from the completion bubble cancels a pick still waiting, so only the last one is applied. `formatStyleOf` shows a text color that is not `#rrggbb` in Dark's `text/primary` instead of looping forever, and its lightening toward white stops at white (#3464, part of #3357).
+- c991952: In the Draft editor page, a body that is only a table keeps the caret in its first cell after the host replaces the body or places images after an import, so those images become Attachments as anywhere in a table, in one update (#3466).
+- b79228d: The Draft editor page shows an Inline Image at its display width (Small, Medium or Large), fitted to the body with its height following the aspect ratio, and a size change updates the shown image in place (#3469).
+- 53429c7: On iPhone and iPad the Draft editor page draws its body as the #2071 frames do: a paragraph adds no space beyond its lines, so a greeting, an empty line and the caret sit on three consecutive lines, and the caret takes the accent fill. On iPhone a short body ends its last line where the frames' body box does, so its first line moves up as lines are added until it reaches the top. In the regular iPad layout the body starts 36.8pt in and 24pt below the format bar, in 25pt lines of the primary text colour, as the current composer's; a compact window and a resize follow the layout. Regular-width iPad recipient tokens in both composers are their name alone, 23.6pt tall in the list's body type, as on iPhone, and the new message card sits 30pt below the status bar and 36pt above the screen edge or keyboard, with the frames' 1.15× Mac Sheet corners, stroke and shadow (`cardShadow`). The Mac page keeps its body styling (#3540).
+- ec16591: New entry points for code that used to reach into these packages by path:
+  `@private-email/localization/languages.json` (the shipped languages),
+  `@private-email/contracts/fixtures/productSync.payloadChanged.error.json` and
+  `@private-email/draft-editor/build` (the editor page build used by the apps'
+  Metro configs).
+- 301a36e: iPhone and iPad Draft editor page: a New Message, reply or forward starts with its From identity's signature, which the composer shows and edits after the page body's last line and follows through From changes, as the current composer does. The page reports where its last line ends in a `height` message (#3902).
+- f8de7a8: On the Mac, Escape in the Draft editor page body now stops a running Writing tools request and closes its card, as **Cancel** does and as the current composer does. It applies only while no menu shows. The body losing focus stops nothing: the page marks the Escape it posts as it loses focus as `left` (#3903).
+- f12f033: On the Mac, the Draft editor page composer shows Thank and Reply's **Review these changes**; **Apply Changes** adds the thank-you line as one page edit and moves the recipients once the page reports it, and the **Recipients changed** toast's **Undo**, or the page's Command-Z, puts them back. The page's `undo` command takes an optional body revision and does nothing once the body has moved past it (#3948).
+- d374520: Draft editor page: Tab and Shift-Tab indent and outdent the selected list items whenever Indent and Outdent would, including a selection that starts in a quote or paragraph and runs into a list, as the current composers do since #2782 (#3959).
+- bf62cd0: Export `mountEditor` internally from `packages/draft-editor/src/editor.ts` so tests can remount the editor without reloading the module, fast-path UTC recurrence expansion and lift nullable registration schema decoding in `@private-email/mail-core`, and cache synthetic mailbox test harnesses to cut workspace test runtime by over 60%.
+- 0302409: Refresh dependencies to the latest compatible versions: Effect 4.1.5, Convex 1.51, jose 6.2.18, i18next 27.2 and react-i18next 18.0, parse5 8.1, the CSS parser 4.0.3 and Tiptap 3.34 in the Draft editor page. The Mac app moves to React Native macOS 0.83, with React Native 0.83.10 and React 19.2, and to WebView 14.0.1, the version iPhone and iPad use. In Effect 4.1 a request that waits for a lock can no longer take a free lock ahead of an earlier waiter, so a history backfill step in a Gmail, Microsoft or IMAP Inbox now steps aside for any Inbox request that is waiting, such as a synchronization, a change being sent or Discard Change, so a history read no longer delays them. Each tagged error class now carries a type brand, so another class with the same fields no longer type-checks as it.
+- Updated dependencies [f6bdbd4]
+- Updated dependencies [2b6b0a2]
+- Updated dependencies [ce04f2c]
+- Updated dependencies [22026ed]
+- Updated dependencies [6d21e32]
+- Updated dependencies [643fe96]
+- Updated dependencies [e662cb5]
+- Updated dependencies [9b3b88c]
+- Updated dependencies [fd50bbb]
+- Updated dependencies [e015cfb]
+- Updated dependencies [e74502a]
+- Updated dependencies [6dcbd4b]
+- Updated dependencies [3f2363b]
+- Updated dependencies [1872d39]
+- Updated dependencies [16ef069]
+- Updated dependencies [4698039]
+- Updated dependencies [dbb1218]
+- Updated dependencies [3b19eb2]
+- Updated dependencies [44a7672]
+- Updated dependencies [c416829]
+- Updated dependencies [17eb728]
+- Updated dependencies [b981eff]
+- Updated dependencies [4a29bf4]
+- Updated dependencies [005823d]
+- Updated dependencies [fb5b3a4]
+- Updated dependencies [21ef44a]
+- Updated dependencies [9a7cf95]
+- Updated dependencies [d0534ac]
+- Updated dependencies [41140eb]
+- Updated dependencies [7f14b01]
+- Updated dependencies [e49531b]
+- Updated dependencies [4f84d5a]
+- Updated dependencies [768201e]
+- Updated dependencies [b2ff343]
+- Updated dependencies [f539826]
+- Updated dependencies [a1e183e]
+- Updated dependencies [0f25336]
+- Updated dependencies [811634a]
+- Updated dependencies [1250d61]
+- Updated dependencies [98348fc]
+- Updated dependencies [ee744fd]
+- Updated dependencies [9f819a0]
+- Updated dependencies [3e2a738]
+- Updated dependencies [50a787b]
+- Updated dependencies [677485c]
+- Updated dependencies [ce6b413]
+- Updated dependencies [8c26803]
+- Updated dependencies [1f68c5c]
+- Updated dependencies [ac45565]
+- Updated dependencies [9cba349]
+- Updated dependencies [c95a25b]
+- Updated dependencies [aa9ba6e]
+- Updated dependencies [a8e8d3f]
+- Updated dependencies [2ed2a21]
+- Updated dependencies [9776ab0]
+- Updated dependencies [c164dce]
+- Updated dependencies [c02f7b3]
+- Updated dependencies [592aac1]
+- Updated dependencies [fe92fe9]
+- Updated dependencies [4fda2a6]
+- Updated dependencies [f5b82b9]
+- Updated dependencies [c995d5d]
+- Updated dependencies [f05195f]
+- Updated dependencies [f14bf7b]
+- Updated dependencies [5f1fa3a]
+- Updated dependencies [1ff7a94]
+- Updated dependencies [eaa3ffc]
+- Updated dependencies [b14694f]
+- Updated dependencies [0fa2962]
+- Updated dependencies [82e8d34]
+- Updated dependencies [07d0ee3]
+- Updated dependencies [361a4f3]
+- Updated dependencies [70e2779]
+- Updated dependencies [ae1ee73]
+- Updated dependencies [209dfa9]
+- Updated dependencies [ea9225a]
+- Updated dependencies [9322f52]
+- Updated dependencies [90f337b]
+- Updated dependencies [972916c]
+- Updated dependencies [8dd9f59]
+- Updated dependencies [8fd1735]
+- Updated dependencies [c181143]
+- Updated dependencies [a2d2027]
+- Updated dependencies [90c6a63]
+- Updated dependencies [33508c9]
+- Updated dependencies [3c710f3]
+- Updated dependencies [320d3e9]
+- Updated dependencies [4e72a1a]
+- Updated dependencies [2dd6518]
+- Updated dependencies [bba3bab]
+- Updated dependencies [06323ec]
+- Updated dependencies [f375899]
+- Updated dependencies [d6e84a2]
+- Updated dependencies [5df441d]
+- Updated dependencies [5df441d]
+- Updated dependencies [3e852e6]
+- Updated dependencies [2fcf2ba]
+- Updated dependencies [27cd600]
+- Updated dependencies [432b580]
+- Updated dependencies [20dffd7]
+- Updated dependencies [c66d1e5]
+- Updated dependencies [0bbef9d]
+- Updated dependencies [be5faed]
+- Updated dependencies [1c2229f]
+- Updated dependencies [d42a5f1]
+- Updated dependencies [e5aca89]
+- Updated dependencies [171ce0e]
+- Updated dependencies [68096df]
+- Updated dependencies [c568e4a]
+- Updated dependencies [259b6a6]
+- Updated dependencies [43c399e]
+- Updated dependencies [dcc9072]
+- Updated dependencies [2d7d34a]
+- Updated dependencies [89920f7]
+- Updated dependencies [b856a1a]
+- Updated dependencies [edc4320]
+- Updated dependencies [bc129d3]
+- Updated dependencies [7e5528f]
+- Updated dependencies [005ce24]
+- Updated dependencies [67401fe]
+- Updated dependencies [82db165]
+- Updated dependencies [997766d]
+- Updated dependencies [504337b]
+- Updated dependencies [df52e0f]
+- Updated dependencies [5d9918c]
+- Updated dependencies [234ffa1]
+- Updated dependencies [9b9041e]
+- Updated dependencies [083d9fb]
+- Updated dependencies [bb88d29]
+- Updated dependencies [5745f9b]
+- Updated dependencies [5e23449]
+- Updated dependencies [c7e7f71]
+- Updated dependencies [eee7fd4]
+- Updated dependencies [5934029]
+- Updated dependencies [29dccb5]
+- Updated dependencies [2d544c9]
+- Updated dependencies [741faaa]
+- Updated dependencies [7c82211]
+- Updated dependencies [341a2fc]
+- Updated dependencies [7b93ddf]
+- Updated dependencies [3484387]
+- Updated dependencies [72f9f63]
+- Updated dependencies [f2af5ee]
+- Updated dependencies [a8fcd22]
+- Updated dependencies [53429c7]
+- Updated dependencies [0df6fe0]
+- Updated dependencies [783bce8]
+- Updated dependencies [e25266d]
+- Updated dependencies [2a13f8d]
+- Updated dependencies [834172b]
+- Updated dependencies [dfd0d3d]
+- Updated dependencies [915ceaf]
+- Updated dependencies [825c4d7]
+- Updated dependencies [be9a93b]
+- Updated dependencies [599b193]
+- Updated dependencies [5b3ddf1]
+- Updated dependencies [d89bdc1]
+- Updated dependencies [9e1a34d]
+- Updated dependencies [267e253]
+- Updated dependencies [f8186e6]
+- Updated dependencies [f2ce0f6]
+- Updated dependencies [7cfcb1f]
+- Updated dependencies [15c58c4]
+- Updated dependencies [e1b63d9]
+- Updated dependencies [b397d63]
+- Updated dependencies [0704db7]
+- Updated dependencies [e3f279f]
+- Updated dependencies [bf43274]
+- Updated dependencies [3b2095c]
+- Updated dependencies [eea826a]
+- Updated dependencies [c5d4a27]
+- Updated dependencies [7638839]
+- Updated dependencies [8c25620]
+- Updated dependencies [1f9690a]
+- Updated dependencies [c5ba7cc]
+- Updated dependencies [1b79e9b]
+- Updated dependencies [0630470]
+- Updated dependencies [c1c26db]
+- Updated dependencies [0751886]
+- Updated dependencies [4c5803e]
+- Updated dependencies [6e2dd7c]
+- Updated dependencies [fb83293]
+- Updated dependencies [e825671]
+- Updated dependencies [b0d0d36]
+- Updated dependencies [74dfcee]
+- Updated dependencies [f3d23eb]
+- Updated dependencies [0eb2a78]
+- Updated dependencies [903d145]
+- Updated dependencies [d5a4716]
+- Updated dependencies [aa9ec29]
+- Updated dependencies [aa9ec29]
+- Updated dependencies [578e748]
+- Updated dependencies [56fbef8]
+- Updated dependencies [c4398db]
+- Updated dependencies [81b38a7]
+- Updated dependencies [b22fb2a]
+- Updated dependencies [477531e]
+- Updated dependencies [1608b80]
+- Updated dependencies [e1784c1]
+- Updated dependencies [881b1b5]
+- Updated dependencies [82b0388]
+- Updated dependencies [1dc4424]
+- Updated dependencies [6012a23]
+- Updated dependencies [894f620]
+- Updated dependencies [bf62cd0]
+- Updated dependencies [0302409]
+  - @private-email/mail-core@0.2.0
+
 ## 0.1.0
 
 ### Minor Changes
