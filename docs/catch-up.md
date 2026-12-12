@@ -24,7 +24,8 @@ exists. Only the Thread view is implemented so far (see
   “me” bubbles.
 - The newest message is at the bottom. Catch Up opens at an unread divider above
   the oldest message not yet seen in Catch Up; with nothing unseen, it opens at
-  the bottom.
+  the bottom. On iPhone, combine the day and unread markers when they fall
+  above the same bubble. Otherwise keep each at its own boundary.
 - When the oldest unseen message is inside a collapsed category bubble, the
   divider sits above the bubble, which stays collapsed.
 - Messages that enter Catch Up on first open, from a newly connected
@@ -50,7 +51,9 @@ exists. Only the Thread view is implemented so far (see
 - Swiping right on a bubble opens quick reply: a composer bar at the bottom with a
   chip quoting the message and showing its recipients. It replies to everyone when
   the message had several recipients and sends through the Outbox with an undo
-  window. Quoted history follows the existing Reply All Draft behavior.
+  window. On iPhone the chip leads with Reply or Reply All and the recipients;
+  the subject is secondary. Quoted history follows the existing Reply All Draft
+  behavior.
 - Long-pressing a bubble opens archive, delete, mark unread, reply and open Thread.
   Archive, delete and mark unread are labelled as Thread actions and act on the
   whole Thread, changing all its bubbles together. Reply and quick reply target

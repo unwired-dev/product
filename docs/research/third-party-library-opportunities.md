@@ -186,10 +186,10 @@ signing, or the explicit Apple check at deletion time.
 
 ## 4. `@legendapp/list`: list for the Catch Up feed
 
-**Problem.** Catch Up is a chat-style feed with the newest message at the bottom.
-It opens at an unread divider, marks items seen as they scroll past, and expands
-collapsed bubbles inline (`docs/catch-up.md:24-53`;
-[#807](https://github.com/unwired-dev/product/issues/807),
+**Problem.** [Catch Up](../catch-up.md#behavior) is a chat-style feed with the
+newest message at the bottom. It opens at an unread divider, marks items seen
+as they scroll past, and expands collapsed bubbles inline
+([#807](https://github.com/unwired-dev/product/issues/807),
 [#810](https://github.com/unwired-dev/product/issues/810),
 [#813](https://github.com/unwired-dev/product/issues/813)). Today both hosts use
 React Native `SectionList` (`apps/mobile/src/inbox.tsx:785`,
@@ -253,8 +253,8 @@ spec-tokenizer-first.
 
 ## 6. Already installed: swipe actions on mobile
 
-Catch Up's swipe-right quick reply (`docs/catch-up.md:49`,
-[#811](https://github.com/unwired-dev/product/issues/811)) needs no new library on
+Catch Up's [swipe-right quick reply](../catch-up.md#behavior)
+([#811](https://github.com/unwired-dev/product/issues/811)) needs no new library on
 mobile. `react-native-gesture-handler` 2.32.0 and Reanimated 4.5.1 are already in
 the `mobile` catalog, though no `apps/mobile/src` file imports them yet.
 `react-native-gesture-handler/ReanimatedSwipeable` is a drop-in Reanimated
