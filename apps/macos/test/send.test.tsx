@@ -1002,6 +1002,14 @@ describe('sending a Draft', () => {
             <App sender={sender} />
           </AssistanceContext>,
         );
+        await press('Drafts');
+        // The Drafts row alone is selected in the sidebar.
+        expect(
+          screen.getByRole('button', { name: 'Drafts', selected: true }),
+        ).toBeOnTheScreen();
+        expect(
+          screen.queryByRole('button', { name: 'All Inboxes', selected: true }),
+        ).toBeNull();
         await press(
           'Draft. Lunch. To sam@example.invalid. From alex@example.invalid',
         );
@@ -1139,6 +1147,7 @@ describe('sending a Draft', () => {
       await act(async () => {
         chooseSheetButton('Save');
       });
+      await press('Drafts');
       await press(
         'Draft. After refusal. To sam@example.invalid. From alex@example.invalid',
       );

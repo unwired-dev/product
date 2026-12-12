@@ -1,3 +1,5 @@
+import * as Struct from 'effect/Struct';
+
 import type {
   HistoryRead,
   ImapDocument,
@@ -128,6 +130,41 @@ function reconciled(
   };
 }
 
+// The history keeping the bodies `ids` names, which it keeps no more otherwise.
+export const withBodies = (
+  history: ImapFolderHistory,
+  ids: readonly string[],
+): ImapFolderHistory =>
+  ids.length === 0
+    ? Struct.omit(history, ['bodies'])
+    : { ...history, bodies: [...new Set(ids)] };
+
+// The history without the kept bodies of `left`, messages that left it.
+const withoutBodies = (history: ImapFolderHistory, left: ReadonlySet<string>) =>
+  history.bodies?.some((id) => left.has(id)) === true
+    ? withBodies(
+        history,
+        history.bodies.filter((id) => !left.has(id)),
+      )
+    : history;
+
+// Every body the document's histories keep.
+export const historyBodies = (document: ImapDocument) =>
+  (document.history ?? []).flatMap(({ bodies }) => bodies ?? []);
+
+// The histories without the kept bodies of the rows `revised` marks as having left.
+export const withoutLeftBodies = (
+  histories: readonly ImapFolderHistory[],
+  revised: Iterable<readonly ImapMessage[]>,
+) => {
+  const left = new Set(
+    [...revised].flatMap((rows) =>
+      rows.filter((row) => row.left === true).map(({ id }) => id),
+    ),
+  );
+  return histories.map((history) => withoutBodies(history, left));
+};
+
 // Applies one history read to the folder's history. A pass saves the read's messages as segment
 // `name`; an expunge check keeps only the `checked` segment's messages the server still holds.
 export function applyHistoryRead(
@@ -164,7 +201,14 @@ export function applyHistoryRead(
       checked.filter(({ uid }) => present.has(uid)),
       name,
     );
-    const updated = { ...base, segments, checking: next };
+    const expunged = new Set(
+      checked.filter(({ uid }) => !present.has(uid)).map(({ id }) => id),
+    );
+    const updated = {
+      ...withoutBodies(base, expunged),
+      segments,
+      checking: next,
+    };
     return next < segments.length
       ? { history: updated, written, settled: false }
       : { ...decided(updated, read, true), written };

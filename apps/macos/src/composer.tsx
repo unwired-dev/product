@@ -89,7 +89,6 @@ import {
   recipientLabel,
   recipientRole,
   domainRecipients,
-  draftSummary,
   profileOf,
   sendingMailboxes,
   pickLimit,
@@ -127,7 +126,6 @@ import {
   listIndentAt,
   marksAt,
   clip,
-  previewOf,
   record,
   redo,
   plainText,
@@ -152,7 +150,6 @@ import Clipboard from '@react-native-clipboard/clipboard';
 import {
   createContext,
   Fragment,
-  memo,
   use,
   useCallback,
   useEffect,
@@ -495,23 +492,6 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   sender: { flexShrink: 1 },
-  section: {
-    ...textStyles.bodyEmphasized,
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.s,
-  },
-  row: {
-    marginHorizontal: spacing.s,
-    padding: 14,
-    gap: 4,
-    borderWidth: 2,
-    borderRadius: radius.row,
-    borderCurve: 'continuous',
-  },
-  rowTitle: { flexDirection: 'row', gap: spacing.s, alignItems: 'center' },
-  badge: { ...textStyles.subheadline, fontWeight: '600' },
-  rowSubject: { ...textStyles.body, flex: 1 },
-  rowDetail: { ...textStyles.body },
   footer: { ...textStyles.body, paddingHorizontal: spacing.xl },
 });
 
@@ -582,105 +562,6 @@ const shortcuts = [
   { key: 'Z', metaKey: true, shiftKey: true },
 ];
 
-const rowLabel = (conflict: boolean, shortened: boolean) => {
-  if (conflict) {
-    return shortened
-      ? 'drafts.conflictRowLabelShortened'
-      : 'drafts.conflictRowLabel';
-  }
-  return shortened ? 'drafts.rowLabelShortened' : 'drafts.rowLabel';
-};
-
-// One Draft in the Inbox list, labelled apart from received mail.
-function DraftRowView({
-  draft,
-  selected,
-  onOpen,
-}: {
-  readonly draft: Draft;
-  readonly selected: boolean;
-  readonly onOpen: (id: string) => Promise<void>;
-}) {
-  const colors = usePalette();
-  const primaryColor = selected ? colors.accentOnFill : colors.textPrimary;
-  const secondaryColor = selected ? colors.accentOnFill : colors.textSecondary;
-  const focusColor = selected ? colors.accentOnFill : colors.accentInk;
-  const { t } = useLocalization();
-  const [focused, setFocused] = useState(false);
-  // The sending mailbox stays visible whatever the body holds.
-  const preview = previewOf(textOf(draft.body));
-  // One line each: long metadata is cut before it is rendered or announced.
-  const { subject, recipients, from, shortened } = draftSummary(t, draft);
-  return (
-    <Pressable
-      accessibilityLabel={t(rowLabel(draft.conflict === true, shortened), {
-        subject,
-        recipients,
-        from,
-      })}
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      // The row's accent/ink ring replaces the system focus ring.
-      enableFocusRing={false}
-      focusable
-      onBlur={() => {
-        setFocused(false);
-      }}
-      onFocus={() => {
-        setFocused(true);
-      }}
-      onPress={() => {
-        void onOpen(draft.id);
-      }}
-      style={({ pressed }) => [
-        styles.row,
-        {
-          backgroundColor: pressed
-            ? colors.accentSelectionSubtle
-            : colors.surfaceContent,
-          borderColor: focused ? focusColor : 'transparent',
-        },
-        selected && { backgroundColor: colors.accentFill },
-      ]}>
-      <View style={styles.rowTitle}>
-        <Text
-          style={[
-            styles.badge,
-            { color: selected ? colors.accentOnFill : colors.accentInk },
-          ]}>
-          {draft.conflict === true
-            ? t('drafts.conflictBadge')
-            : t('drafts.badge')}
-        </Text>
-        <Text
-          numberOfLines={1}
-          style={[styles.rowSubject, { color: primaryColor }]}>
-          {subject}
-        </Text>
-      </View>
-      <Text
-        numberOfLines={1}
-        style={[styles.rowDetail, { color: secondaryColor }]}>
-        {recipients}
-      </Text>
-      <Text
-        numberOfLines={1}
-        style={[styles.rowDetail, { color: secondaryColor }]}>
-        {t('drafts.from', { from })}
-      </Text>
-      {preview === '' ? null : (
-        <Text
-          numberOfLines={1}
-          style={[styles.rowDetail, { color: secondaryColor }]}>
-          {preview}
-        </Text>
-      )}
-    </Pressable>
-  );
-}
-
-export const DraftRow = memo(DraftRowView);
-
 // Opens a Draft in the composer once the open one, if another, can be left.
 export function useOpenDraft(
   composing: string | undefined,
@@ -744,21 +625,6 @@ export function DraftList() {
           />
         </View>
       ) : null}
-    </View>
-  );
-}
-
-export function DraftHeading() {
-  const colors = usePalette();
-  const { t } = useLocalization();
-  return (
-    <View
-      accessible
-      accessibilityLabel={t('drafts.heading')}
-      accessibilityRole="header">
-      <Text style={[styles.section, { color: colors.textSecondary }]}>
-        {t('drafts.heading')}
-      </Text>
     </View>
   );
 }
@@ -1159,7 +1025,7 @@ function correspondentsFor(
 }
 
 // Whether Cc and Bcc show: also for text saved in them, which would otherwise hide why Send waits.
-const showsCopies = (draft: Draft) =>
+export const showsCopies = (draft: Draft) =>
   draft.copies === true ||
   draft.cc.length + draft.bcc.length > 0 ||
   entryOf(draft, 'cc') !== '' ||
@@ -3088,7 +2954,8 @@ export function useCloseQuestion({
 
 // The format bar's Templates control: the Mail Profile's templates for the Draft from `connection`,
 // read when it opens, after it saves one and on Try Again, and saving the Draft as `getDraft` gives
-// it, when chosen, as a new template under the name asked for. The Draft itself does not change.
+// it, when chosen, as a new template under the name asked for. Manage Templates… opens Settings ›
+// Templates beside the composer. The Draft itself does not change.
 export function DraftTemplates({
   connection,
   disabled,
@@ -3102,7 +2969,8 @@ export function DraftTemplates({
 }) {
   const { t } = useLocalization();
   const store = useMailTemplates();
-  const profile = profileOf(connection, use(AccountContext)?.mailboxes ?? []);
+  const account = use(AccountContext);
+  const profile = profileOf(connection, account?.mailboxes ?? []);
   // Each Profile's last list read, or undefined when its reads have all failed.
   const [templates, setTemplates] = useState<
     ReadonlyMap<string, readonly StoredMailTemplate[] | undefined>
@@ -3203,6 +3071,9 @@ export function DraftTemplates({
         }}
         onSave={() => {
           void save();
+        }}
+        onManage={() => {
+          account?.openAccount('templates');
         }}
       />
     </View>

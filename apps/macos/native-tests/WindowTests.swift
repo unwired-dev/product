@@ -91,6 +91,84 @@ final class WindowTests: XCTestCase {
     XCTAssertFalse(text("Gmail update 003”", in: window).exists)
   }
 
+  // #3986: a row's menu and the open message's header menu show the keys the app answers, as the
+  // Context — Row frames (132:83812, 132:84326) draw them, and E still archives the open message,
+  // not the row whose menu showed it. The captures are named with the appearance.
+  func testMenuShortcuts() throws {
+    try menuShortcuts(appearance: "Light")
+  }
+
+  func testMenuShortcutsDark() throws {
+    try menuShortcuts(appearance: "Dark")
+  }
+
+  private func menuShortcuts(appearance: String) throws {
+    continueAfterFailure = false
+    let env = ProcessInfo.processInfo.environment
+    XCTAssertEqual(env["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    func row(_ subject: String) -> XCUIElement {
+      window.buttons.matching(NSPredicate(format: "label CONTAINS %@", subject)).firstMatch
+    }
+    // Hidden Edit and File items share the titles; only the open menu's are hittable.
+    func item(_ title: String) -> XCUIElement? {
+      app.menuItems.matching(NSPredicate(format: "title == %@", title)).allElementsBoundByIndex
+        .first { $0.isHittable }
+    }
+    func capture(_ name: String) {
+      // The menu is its own window, so the screen holds it.
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = "\(name) (\(appearance))"
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+
+    row("Gmail update 001").click()
+    let reply = window.buttons["Reply"]
+    XCTAssertTrue(reply.waitForExistence(timeout: 30))
+    waitUntil { reply.isEnabled }
+    // As in the frames, the menu is another row's than the open message's.
+    row("Quarterly planning").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      .rightClick()
+    waitUntil { item("Archive") != nil }
+    for title in ["Pin", "Delete"] {
+      XCTAssertNotNil(item(title), title)
+    }
+    capture("Row menu shortcuts")
+    // The shown key is only a hint: E with the menu open archives neither message.
+    app.typeKey("e", modifierFlags: [])
+    XCTAssertFalse(text("Archived:", in: window).waitForExistence(timeout: 3))
+    XCTAssertNotNil(item("Archive"))
+    app.typeKey(.escape, modifierFlags: [])
+    waitUntil { item("Archive") == nil }
+
+    let mailbox = window.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "In "))
+      .firstMatch
+    XCTAssertTrue(mailbox.waitForExistence(timeout: 10))
+    mailbox.rightClick()
+    waitUntil { item("Reply All") != nil }
+    for title in ["Reply", "Forward", "Pin", "Delete"] {
+      XCTAssertNotNil(item(title), title)
+    }
+    capture("Header menu shortcuts")
+    app.typeKey(.escape, modifierFlags: [])
+    waitUntil { item("Reply All") == nil }
+
+    // The app's own key handling still answers E, for the open message.
+    app.typeKey("e", modifierFlags: [])
+    XCTAssertTrue(text("Archived: “Gmail update 001”", in: window).waitForExistence(timeout: 15))
+    XCTAssertTrue(row("Gmail update 001").waitForNonExistence(timeout: 10))
+    XCTAssertTrue(row("Quarterly planning").exists)
+  }
+
   // #3527: Select starts selecting, Shift-click selects the rows between, Edit › Select All
   // (Command-A) selects every listed message, and Archive moves the selection with one Undo.
   // The captures "Bulk Selection" and "Bulk Undo" are named with the appearance.
@@ -280,6 +358,57 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
   }
 
+  // #3984: the row of the message open in the reader offers the reader's Reply, Reply All and
+  // Forward next to Archive, Move to…, Pin and Delete, and its Reply All opens a Reply. The
+  // capture is judged against the Context — Row frames, 132:83812 and 132:84326.
+  func testOpenRowMenu() throws {
+    try openRowMenu(appearance: "Light")
+  }
+
+  func testOpenRowMenuDark() throws {
+    try openRowMenu(appearance: "Dark")
+  }
+
+  private func openRowMenu(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    let row = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Gmail update 001"))
+      .firstMatch
+    row.click()
+    let reply = window.buttons["Reply"]
+    XCTAssertTrue(reply.waitForExistence(timeout: 30))
+    waitUntil { reply.isEnabled }
+    row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
+    // File's hidden Reply, Reply All and Forward share the titles; only the row menu's are hittable.
+    func item(_ title: String) -> XCUIElement? {
+      app.menuItems.matching(NSPredicate(format: "title == %@", title)).allElementsBoundByIndex
+        .first { $0.isHittable }
+    }
+    waitUntil { item("Reply All") != nil }
+    for title in ["Reply", "Forward", "Archive", "Move to…", "Pin", "Delete"] {
+      XCTAssertNotNil(item(title), title)
+    }
+    // The menu is its own window, so the screen holds it.
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Open row menu (\(appearance))"
+    shot.lifetime = .keepAlways
+    add(shot)
+    try XCTUnwrap(item("Reply All")).click()
+    let subject = window.textFields["Subject"]
+    XCTAssertTrue(subject.waitForExistence(timeout: 30))
+    XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
+  }
+
   // #3734: an opened Draft takes keyboard focus, To until it has a recipient and then the body, so
   // J, R, typing and Command-Return answer a message without the pointer.
   func testComposerOpeningFocus() throws {
@@ -348,6 +477,7 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(save.waitForExistence(timeout: 10))
     save.click()
     XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
+    showDrafts(window)
     let draft = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Draft. Re: "))
       .firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 10))
@@ -1133,6 +1263,7 @@ final class WindowTests: XCTestCase {
     // The other Draft kept its page body: it reopens with it.
     window.buttons["Close"].click()
     XCTAssertTrue(body.waitForNonExistence(timeout: 10))
+    showDrafts(window)
     let other = window.buttons.matching(
       NSPredicate(format: "label CONTAINS %@", "Kept Draft")
     ).firstMatch
@@ -1187,6 +1318,7 @@ final class WindowTests: XCTestCase {
     saveOnClose(window)
     // Reopened with its recipient, the Draft takes focus in its page body, so keys typed with no
     // click land there.
+    showDrafts(window)
     let draft = window.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft. "))
       .firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 10))
@@ -1200,6 +1332,7 @@ final class WindowTests: XCTestCase {
     attach("Draft editor page addressed Draft typed without the pointer")
     saveOnClose(window)
     // Forward has no recipient, so To takes focus; the unchanged Draft closes without asking.
+    window.buttons["All Inboxes"].click()
     app.typeKey("j", modifierFlags: [])
     let reply = window.buttons["Reply"]
     XCTAssertTrue(reply.waitForExistence(timeout: 30))
@@ -1516,6 +1649,76 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(
       app.textFields.matching(NSPredicate(format: "value == %@", "Cold start")).firstMatch
         .waitForExistence(timeout: 60))
+  }
+
+  // #3987: the composer's Templates menu ends with Manage Templates…, which opens Settings ›
+  // Templates and leaves the Draft open. The capture is judged against the Templates menu
+  // frames, 89:34026 and 89:35331.
+  func testManageTemplates() throws {
+    try manageTemplates(appearance: "Light")
+  }
+
+  func testManageTemplatesDark() throws {
+    try manageTemplates(appearance: "Dark")
+  }
+
+  private func manageTemplates(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSignIn(window)
+    window.buttons["New Message"].click()
+    let subject = window.textFields["Subject"]
+    XCTAssertTrue(subject.waitForExistence(timeout: 30))
+    let templates = window.menuButtons["Templates"]
+    let sheet = window.sheets.firstMatch
+    // The frames' three templates, each saved from the Draft's subject at the time.
+    for (name, text) in [
+      ("Lease confirmation", "Lease signing on Thursday"), ("Out of office", "Away until 27 October"),
+      ("Shipping address", ""),
+    ] {
+      subject.click()
+      subject.typeKey("a", modifierFlags: .command)
+      subject.typeKey(.delete, modifierFlags: [])
+      if !text.isEmpty { subject.typeText(text) }
+      templates.click()
+      app.menuItems["New Template from This Message…"].click()
+      XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+      sheet.textFields.firstMatch.typeText(name)
+      sheet.buttons["Save Template"].click()
+      XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
+    }
+    let shipping = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Shipping address"))
+      .firstMatch
+    // The composer reads its templates again after a save; a menu opened before that ends shows
+    // the earlier list.
+    templates.click()
+    if !shipping.waitForExistence(timeout: 5) {
+      app.typeKey(.escape, modifierFlags: [])
+      templates.click()
+      XCTAssertTrue(shipping.waitForExistence(timeout: 10))
+    }
+    let manage = app.menuItems["Manage Templates…"]
+    XCTAssertTrue(manage.exists)
+    // The menu is its own window, so the screen holds it.
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Templates menu (\(appearance))"
+    shot.lifetime = .keepAlways
+    add(shot)
+    manage.click()
+    let settings = app.windows["settings-window"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 15))
+    XCTAssertTrue(text("Edit “Lease confirmation”", in: settings).waitForExistence(timeout: 15))
+    // The Draft stays open in the Inbox window.
+    XCTAssertTrue(subject.exists)
   }
 
   // #3739: Settings › Templates starts three templates by name, writes the M1 frame's Pilot
@@ -3100,6 +3303,7 @@ final class WindowTests: XCTestCase {
     app.terminate()
     app.launch()
     let relaunched = app.windows["Inbox 1"]
+    showDrafts(relaunched)
     let draft = relaunched.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft."))
       .firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 20))
@@ -3868,6 +4072,7 @@ final class WindowTests: XCTestCase {
     app.terminate()
     app.launch()
     let relaunched = app.windows["Inbox 1"]
+    showDrafts(relaunched)
     let draft = relaunched.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Draft."))
       .firstMatch
     XCTAssertTrue(draft.waitForExistence(timeout: 20))
@@ -4183,6 +4388,8 @@ final class WindowTests: XCTestCase {
     evaluationLinkJourney(app)
     window.buttons["Close"].click()
     waitUntil { window.webViews.count == 0 }
+    // Reopening the Draft left the window on Drafts; the message is in the Inbox.
+    window.buttons["All Inboxes"].click()
     window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Garden plans for spring"))
       .firstMatch.click()
     window.buttons["Reply"].click()
@@ -4279,7 +4486,16 @@ final class WindowTests: XCTestCase {
         : NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Draft.", title))
   }
 
+  // The sidebar's Drafts row shows the Drafts screen, the only list of Drafts (#3966).
+  private func showDrafts(_ window: XCUIElement) {
+    let drafts = window.buttons["Drafts"]
+    // Restoring the session after a launch can take a while on a loaded host.
+    XCTAssertTrue(drafts.waitForExistence(timeout: 45))
+    drafts.click()
+  }
+
   private func openDraft(_ window: XCUIElement, _ label: NSPredicate) {
+    showDrafts(window)
     let draft = window.buttons.matching(label).firstMatch
     // Restoring the session after a launch can take a while on a loaded host.
     XCTAssertTrue(draft.waitForExistence(timeout: 45))
@@ -4996,12 +5212,13 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(subject.waitForExistence(timeout: 10))
     subject.click()
     subject.typeText("Warm composer")
-    // Close asks to save the edit, and the Inbox lists the Draft once Save stores it (#1609).
+    // Close asks to save the edit, and the Drafts screen lists the Draft once Save stores it (#1609).
     window.buttons["Close"].click()
     let save = window.sheets.firstMatch.buttons["Save"]
     XCTAssertTrue(save.waitForExistence(timeout: 10))
     save.click()
     XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
+    showDrafts(window)
     XCTAssertTrue(row("Draft. Warm composer").waitForExistence(timeout: 10))
     measure("warm-composer", budget: 200, count: 10) { _ in
       let start = uptime()
@@ -5118,6 +5335,7 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(save.waitForExistence(timeout: 10))
     save.click()
     XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
+    showDrafts(window)
     let draft = window.buttons.matching(
       NSPredicate(format: "label CONTAINS %@", "Draft. Warm composer")
     ).firstMatch
@@ -6143,9 +6361,14 @@ final class WindowTests: XCTestCase {
     subject.click()
     subject.typeText("Work agenda")
     saveOnClose(work)
+    showDrafts(work)
     XCTAssertTrue(work.buttons.matching(draft).firstMatch.waitForExistence(timeout: 30))
     lists(primary, gmail, without: microsoft)
+    // The Primary Profile's Drafts screen lists none of Work's Drafts.
+    showDrafts(primary)
+    XCTAssertTrue(text("No Drafts", in: primary).waitForExistence(timeout: 15))
     XCTAssertFalse(primary.buttons.matching(draft).firstMatch.exists)
+    primary.buttons["All Inboxes"].click()
     attach(work, "Work window with its Draft")
 
     // #1909, #2421: Work's sidebar offers its Outbox after Sent for the Undo Send Window, opening it
@@ -6188,11 +6411,14 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(settings.waitForNonExistence(timeout: 10))
     XCTAssertTrue(primary.buttons["Inbox. In \(microsoft.0)"].waitForExistence(timeout: 30))
     XCTAssertTrue(row(primary, microsoft.1).waitForExistence(timeout: 30))
-    XCTAssertTrue(primary.buttons.matching(draft).firstMatch.waitForExistence(timeout: 30))
     waitUntil {
-      !work.buttons["Inbox. In \(microsoft.0)"].exists
-        && !row(work, microsoft.1).exists && !work.buttons.matching(draft).firstMatch.exists
+      !work.buttons["Inbox. In \(microsoft.0)"].exists && !row(work, microsoft.1).exists
     }
+    showDrafts(primary)
+    XCTAssertTrue(primary.buttons.matching(draft).firstMatch.waitForExistence(timeout: 30))
+    showDrafts(work)
+    XCTAssertTrue(text("No Drafts", in: work).waitForExistence(timeout: 30))
+    XCTAssertFalse(work.buttons.matching(draft).firstMatch.exists)
     attach(primary, "Primary Profile window after moving back")
   }
 
@@ -7641,22 +7867,24 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(toggled.waitForExistence(timeout: 10))
     assertProviderActionsSettled(window, provider: "Microsoft")
     XCTAssertEqual(typed.value as? String, "Keyboard replyKeyboard reply")
-    // The composer hides the search field; Search Mail shows it again. Clearing the query lists
-    // the Inbox, with the Draft.
+    // The composer hides the search field; Search Mail shows it again, and clearing the query lists
+    // the Inbox again.
     runCommand("Search Mail", in: app)
     waitForFocus(search)
     app.typeKey("a", modifierFlags: .command)
     app.typeKey(.delete, modifierFlags: [])
-    let draft = row("Draft. Re: Outlook update 003")
-    XCTAssertTrue(draft.waitForExistence(timeout: 15))
     // Only Save stores the reply (#1609) and its link (#1792); Close asks first.
     window.buttons["Close"].click()
     let save = window.sheets.firstMatch.buttons["Save"]
     XCTAssertTrue(save.waitForExistence(timeout: 10))
     save.click()
     XCTAssertTrue(typed.waitForNonExistence(timeout: 10))
+    let draft = row("Draft. Re: Outlook update 003")
+    showDrafts(window)
+    XCTAssertTrue(draft.waitForExistence(timeout: 15))
     app.terminate()
     app.launch()
+    showDrafts(window)
     XCTAssertTrue(draft.waitForExistence(timeout: 30))
     draft.click()
     XCTAssertTrue(typed.waitForExistence(timeout: 15))

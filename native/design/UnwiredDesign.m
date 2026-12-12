@@ -1382,6 +1382,14 @@ static NSMenuItem *UnwiredMenuItem(NSDictionary *item, id target, NSColor *destr
   if (subtitle.length > 0) menuItem.subtitle = subtitle;
   menuItem.state = [item[@"checked"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
   menuItem.enabled = ![item[@"disabled"] boolValue];
+  // A `shortcut` shows the key the app answers, `key` (`delete` for ⌫) with `shift` optional, in
+  // AppKit's shortcut column.
+  NSDictionary *shortcut = [item[@"shortcut"] isKindOfClass:NSDictionary.class] ? item[@"shortcut"] : nil;
+  NSString *key = UnwiredBridgeText(shortcut[@"key"]);
+  if (key.length > 0) {
+    menuItem.keyEquivalent = [key isEqualToString:@"delete"] ? @"\b" : key;
+    menuItem.keyEquivalentModifierMask = [shortcut[@"shift"] boolValue] ? NSEventModifierFlagShift : 0;
+  }
   NSArray<NSDictionary *> *items = item[@"items"];
   NSArray<NSDictionary *> *sections = item[@"sections"];
   if (items != nil || sections != nil) {

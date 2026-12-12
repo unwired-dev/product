@@ -1,10 +1,15 @@
-import type { Draft, Recipient } from '@private-email/mail-core/drafts';
-import type { Introduction } from '@private-email/mail-core/introductions';
+import type { Draft } from '@private-email/mail-core/drafts';
+import type {
+  Introduced,
+  Introduction,
+} from '@private-email/mail-core/introductions';
 import type { ReactNode, RefObject } from 'react';
 import type { View as NativeView } from 'react-native';
 
-import { firstNameOf } from '@private-email/mail-core/drafts';
-import { thankAndReply } from '@private-email/mail-core/introductions';
+import {
+  calledBy,
+  thankAndReply,
+} from '@private-email/mail-core/introductions';
 import { radius, spacing, typography } from '@private-email/mail-core/theme';
 import {
   createContext,
@@ -74,12 +79,6 @@ const styles = StyleSheet.create({
   },
 });
 
-// Who made an introduction and the person it introduced, as Thank and Reply answers them.
-export type Introduced = Readonly<{
-  introducer: Recipient;
-  introduced: Recipient;
-}>;
-
 // The reply Drafts Thank and Reply opened, whose composer reviews the change before anything moves.
 const reviews = new Map<string, Introduced>();
 
@@ -96,10 +95,6 @@ export const useThankReview = (draft: string) => {
   }, [draft]);
   return [review, setReview] as const;
 };
-
-// How the reader names a person: their first name, or their address without a display name.
-const calledBy = ({ name, address }: Recipient) =>
-  (name === undefined ? undefined : firstNameOf(name)) ?? address;
 
 // More's Thank and Reply, which the reader's response controls offer to its toolbar.
 const ThankMenu = createContext<

@@ -113,8 +113,8 @@ The Podfile check requires the mise-managed Ruby and accepts only literal pod na
 
 Each window has three columns: a floating Liquid Glass Mailboxes sidebar
 (the window's [Profile Switcher](private-inbox-storage.md#mail-profiles),
-**All Inboxes**, each Mailbox Connection with its Inbox and IMAP folders, and
-**Settings**), the message list and the reader, as in the Figma Inbox frames. The
+**All Inboxes**, each Mailbox Connection with its Inbox and IMAP folders, then
+**Drafts** and **Settings** at its bottom), the message list and the reader, as in the Figma Inbox frames. The
 Inbox and Settings windows hide their title and draw a transparent title bar over
 full-size content, so the window controls sit on the sidebar's glass. The title
 stays for the Window menu and accessibility. Windows never merge into tabs: the app
@@ -227,7 +227,7 @@ Otherwise a launch opens one new window in the Startup Profile. The Settings
 window is never restored.
 
 A restored window also shows its own chosen view again (a Unified Mailbox, a
-mailbox's Inbox, an IMAP or Microsoft folder, a Gmail view or the Outbox) and
+mailbox's Inbox, an IMAP or Microsoft folder, a Gmail view, the Outbox or Drafts) and
 its selected message ([#3369](https://github.com/unwired-dev/product/issues/3369)).
 AppKit saves only a random place token with the window. Under that token the
 window keeps its place in `window-places.enc`, which native code seals for the
@@ -272,7 +272,9 @@ they work only in an Inbox window with no open sheet and no focused text field,
 text view or web view (a formatted message body or the Draft editor page),
 which keep the keys for typing. Their Edit menu items are hidden, as the
 approved menu frames draw none; the Keyboard Shortcuts sheet lists them
-([#3444](https://github.com/unwired-dev/product/issues/3444)). While the window
+([#3444](https://github.com/unwired-dev/product/issues/3444)), and the row and
+header context menus show them beside their items
+([#3986](https://github.com/unwired-dev/product/issues/3986)). While the window
 is selecting, each presses the selection pane's matching Archive, Delete or Pin
 (Unpin) instead, while that button is offered; with nothing selected they do
 nothing ([#3746](https://github.com/unwired-dev/product/issues/3746)).

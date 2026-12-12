@@ -246,7 +246,7 @@ export function PhoneControls({
                       title: templates.unavailable,
                       items: templateItems(templates, page),
                     },
-                    { items: [templates.save] },
+                    { items: templates.actions },
                   ],
                 },
               ],
@@ -325,7 +325,7 @@ export function PadFormatBar({
   const templateSections = padTemplateSections(
     templates.heading,
     templateItems(templates, page),
-    templates.save,
+    templates.actions,
   );
   const assets = assetPickers.map(([label, from, inline, icon]) => ({
     key: label,
@@ -489,7 +489,14 @@ export function DraftFields({
       onFocus={below.handleFieldFocus}
       onBlur={below.handleFieldBlur}
       required={required && field === 'to'}
-      onChange={onChange}
+      // An edit in Cc or Bcc keeps both shown for the Draft, even once they are empty.
+      onChange={
+        field === 'to'
+          ? onChange
+          : (next: Draft) => {
+              onChange({ ...next, copies: true });
+            }
+      }
       onCaretMove={onCaretMove}
       trailing={trailing}
     />

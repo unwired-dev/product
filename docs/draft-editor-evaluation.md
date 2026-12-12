@@ -173,8 +173,10 @@ their controls stop accepting input and leave VoiceOver immediately.
   body below the fold, and **Send** stays pressable while it waits for a recipient:
   a press, or Command-Return, scrolls to the field it waits for, To or the field
   whose text it refuses, and focuses it, with its reason
-  ([#3954](https://github.com/unwired-dev/product/issues/3954)). On iPhone and iPad,
-  Cc and Bcc show while either holds unfinished text, as in the current composer.
+  ([#3954](https://github.com/unwired-dev/product/issues/3954)). As in the current
+  composers, Cc and Bcc show while either holds unfinished text, and once either is
+  edited both stay shown for the Draft, even when the edit removes their last
+  recipient ([#3982](https://github.com/unwired-dev/product/issues/3982)).
   As in the current composer, a mailbox that needs sign-in again shows the
   Authorization Needed banner with **Sign In…** under From, where it stays in view
   as the Draft scrolls: on iPhone and in a compact iPad window under the From row,
@@ -296,7 +298,9 @@ the current composer's:
   chosen before that report is not inserted. The templates are
   unavailable while the selection is in a table. **New Template from This
   Message…** saves the Subject and the body the page last reported, refusing
-  images and tables as the current composer does.
+  images and tables as the current composer does, and **Manage Templates…** opens
+  Settings at Templates as it does there
+  ([#3996](https://github.com/unwired-dev/product/issues/3996)).
   On Mac the current composer's [Mail Templates](drafts.md#composing)
   pull-down, **Templates**, ends the format bar
   ([#3374](https://github.com/unwired-dev/product/issues/3374)). A template's
@@ -308,7 +312,8 @@ the current composer's:
   Subject was edited by hand since. A template chosen while that report, or the report of
   another replacement such as a link edit, is still awaited is not inserted. **Templates** is unavailable while the selection is in a table.
   **New Template from This Message…** saves the Subject and the body the page
-  last reported, refusing images and tables as the current composer does. The
+  last reported, refusing images and tables as the current composer does, and
+  **Manage Templates…** opens Settings at Templates. The
   controls appear once the page reports that it has
   loaded, so no command or accepted result can reach a page that cannot apply it.
   Each press is one command to the page. A mark applies to the selection, or to the

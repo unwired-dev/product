@@ -6,6 +6,7 @@ import type {
   ImapMessage,
 } from '@private-email/mail-core/imap-inbox';
 import type { GmailInbox } from '@private-email/mail-core/inbox-store';
+import type { Introduced } from '@private-email/mail-core/introductions';
 import type { ResponseKind } from '@private-email/mail-core/responses';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 
@@ -44,7 +45,6 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import type { SavedAttachment } from './message-body.tsx';
 import type { InboxStore } from './private-storage.ts';
-import type { Introduced } from './thank-and-reply.tsx';
 
 import { Action } from './action.tsx';
 import {

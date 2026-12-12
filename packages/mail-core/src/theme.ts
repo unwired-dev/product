@@ -77,7 +77,7 @@ export const palette = {
     textDisabled: '#60626A',
     // A grouped row's second line, as the iPhone and iPad Settings Row draws it.
     textDetail: 'rgba(0, 0, 0, 0.6)',
-    // Opaque text on a Mac review card's glass, as the #1676 Thank and Reply frames draw it.
+    // Opaque text on a review card's glass, as the #1676 Thank and Reply frames draw it.
     textOnGlass: '#000000',
     // Mac Apple Labels/Secondary (50% black Light / 55% white Dark), outside the Unwired collection.
     labelSecondary: 'rgba(0, 0, 0, 0.5)',

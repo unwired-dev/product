@@ -56,12 +56,7 @@ import type { MailboxView } from './sidebar.tsx';
 
 import { Action } from './action.tsx';
 import { RegisterCommands, useMenuCommand } from './command-palette.tsx';
-import {
-  DraftHeading,
-  DraftList,
-  DraftRow,
-  useOpenDraft,
-} from './composer.tsx';
+import { DraftList, useOpenDraft } from './composer.tsx';
 import {
   Button,
   Notice,
@@ -79,6 +74,7 @@ import {
 import {
   DateDivider,
   DownloadingOlder,
+  DraftListRow,
   MessageRow,
   SkeletonRows,
 } from './inbox-rows.tsx';
@@ -139,7 +135,7 @@ import { useConnectionPalette, usePalette } from './theme.ts';
 // The open-Draft callback for an Inbox without Drafts, stable so Draft rows stay memoized.
 const composeNothing = () => undefined;
 
-// A Draft as a row of the Inbox list, apart from received mail.
+// A Draft as a row of the Drafts screen.
 type DraftItem = Readonly<{ draft: Draft }>;
 type OutboxItem = Readonly<{ outbox: OutboxSnapshotEntry }>;
 
@@ -678,21 +674,26 @@ const searchSections = <T,>(
 ];
 // fallow-ignore-end code-duplication
 
-// The Outbox view lists the Outbox alone. Otherwise Drafts come before received mail, and a search
-// lists matching messages alone.
+// The Outbox view lists the Outbox alone and the Drafts screen the Drafts alone; otherwise the list
+// shows received mail, or a search's matching messages.
 function inboxSections<M>({
   outbox,
   drafts,
   messages,
   online,
-  searching,
 }: Readonly<{
   // The Outbox's messages while the Outbox view shows them.
   outbox: readonly OutboxSnapshotEntry[] | undefined;
-  drafts: readonly Draft[];
+  // The Drafts screen while it shows the Drafts.
+  drafts:
+    | Readonly<{
+        sections: ReadonlyArray<
+          Readonly<{ key: string; data: readonly DraftItem[] }>
+        >;
+      }>
+    | undefined;
   messages: ReadonlyArray<Readonly<{ key: string; data: readonly M[] }>>;
   online: OnlineSections<M>;
-  searching: boolean;
 }>) {
   if (outbox !== undefined) {
     return [
@@ -704,13 +705,72 @@ function inboxSections<M>({
       },
     ];
   }
-  const draftRows = searching
-    ? []
-    : drafts.map((draft): OutboxItem | DraftItem | M => ({ draft }));
-  return [
-    ...(draftRows.length === 0 ? [] : [{ key: 'drafts', data: draftRows }]),
-    ...searchSections<OutboxItem | DraftItem | M>(messages, online),
-  ];
+  if (drafts !== undefined) {
+    return drafts.sections.map(({ key, data }) => ({
+      key,
+      data: data.map((item): OutboxItem | DraftItem | M => item),
+    }));
+  }
+  return searchSections<OutboxItem | DraftItem | M>(messages, online);
+}
+
+// The view that lists its own rows, with no older mail: the Outbox view, or else the Drafts screen.
+const ownListOf = <O, D>(outbox: O | undefined, drafts: D | undefined) =>
+  outbox ?? drafts;
+
+// When a Draft was last edited, which names the day it is listed under.
+const editedAt = (draft: Draft) => new Date(draft.updatedAt).toISOString();
+
+// The Drafts screen: the window Profile's Drafts alone, newest first under the list's date headings,
+// while Drafts is chosen and the window offers a composer. A search lists mail instead.
+function draftsScreen(
+  t: Translate,
+  {
+    drafts,
+    chosen,
+    loaded,
+    canCompose,
+    searching,
+    now,
+    settings,
+  }: Readonly<{
+    drafts: readonly Draft[];
+    chosen: boolean;
+    // Whether the Drafts store has loaded: until then its notice, not an empty state, shows.
+    loaded: boolean;
+    canCompose: boolean;
+    searching: boolean;
+    now: number;
+    settings: Parameters<typeof messageDateSections>[2];
+  }>,
+) {
+  if (!chosen || !canCompose || searching) {
+    return undefined;
+  }
+  const days = messageDateSections(
+    drafts.map((draft) => ({
+      draft,
+      message: { receivedAt: editedAt(draft) },
+    })),
+    now,
+    settings,
+  );
+  return {
+    title: t('drafts.heading'),
+    subtitle: t('drafts.count', { count: drafts.length }),
+    sections: days.map(({ key, data }) => ({
+      key,
+      data: data.map(({ draft }): DraftItem => ({ draft })),
+    })),
+    footer:
+      loaded && drafts.length === 0 ? (
+        <EmptyInbox
+          icon="doc"
+          title={t('drafts.empty')}
+          detail={t('drafts.emptyDetail')}
+        />
+      ) : null,
+  };
 }
 
 // A mail server the online search could not reach, which the subtitle reports as Offline.
@@ -1114,7 +1174,10 @@ function SaveSearchRow({
           variant="banner"
           onPress={() => {
             // Searching from the Outbox searches every Inbox.
-            void actions.save(query, view.outbox === true ? allInboxes : view);
+            void actions.save(
+              query,
+              view.outbox === true || view.drafts === true ? allInboxes : view,
+            );
           }}
         />
       </View>
@@ -1173,7 +1236,6 @@ export function Inbox({
   useEffect(() => {
     forgetRetired(outbox);
   }, [outbox]);
-  const drafts = listedDrafts(draftState, onCompose !== undefined);
   const openDraft = useOpenDraft(composing, onCompose ?? composeNothing);
   const outboxActions = useOutboxActions(openDraft);
   const reload = useReloadMailboxes();
@@ -1181,6 +1243,13 @@ export function Inbox({
   const colors = usePalette();
   const { t, settings } = useLocalization();
   const profile = useProfile();
+  // The window Profile's Drafts, which the Drafts screen lists.
+  const { drafts } = profileDrafts({
+    drafts: listedDrafts(draftState, onCompose !== undefined),
+    outbox: [],
+    account,
+    profile,
+  });
   const search = useRef<TextInput>(null);
   const composeSearch = useComposeSearch(composing, search, {
     open: savedSearch !== undefined,
@@ -1309,12 +1378,20 @@ export function Inbox({
       onView({ outbox: true });
     },
   });
+  const draftsView = draftsScreen(t, {
+    drafts,
+    chosen: view.drafts === true,
+    loaded: draftState.kind === 'ready',
+    canCompose: onCompose !== undefined,
+    searching: results !== undefined,
+    now,
+    settings,
+  });
   const sections = inboxSections({
-    drafts: profileDrafts({ drafts, outbox, account, profile }).drafts,
+    drafts: draftsView,
     outbox: outboxView?.entries,
     messages: dated,
     online,
-    searching: results !== undefined,
   });
   // The listed messages a selection can hold, in list order, with the section listing each.
   const selectableRows = sections.flatMap(({ key, data }) =>
@@ -1376,6 +1453,7 @@ export function Inbox({
       view.unified,
       view.pins,
       outboxView === undefined,
+      draftsView === undefined,
       searched,
       ...shown.map(({ inbox }) => inbox),
       ...shown.map(({ state }) => state.kind === 'ready'),
@@ -1556,7 +1634,8 @@ export function Inbox({
     } else {
       onExtended(selection.extended.up);
     }
-  }, [selection.extended]);
+    // `revealing` is a ref, which never changes; oxlint cannot tell here.
+  }, [selection.extended, revealing]);
   // Rows render again when the selection or a result's saved state changes.
   const rows = useMemo(
     () => ({ selected, saved, composing }),
@@ -1640,7 +1719,8 @@ export function Inbox({
     saved: savedSearch,
   });
   const { emptyScope } = listHeading;
-  const { title, subtitle: heading } = outboxView ?? listHeading;
+  const own = ownListOf(outboxView, draftsView);
+  const { title, subtitle: heading } = own ?? listHeading;
   // While selecting, the subtitle counts the selection.
   const subtitle = selection.subtitle(heading);
   // fallow-ignore-start code-duplication -- The apps share no UI package; iPhone and iPad offer a row's actions the same way.
@@ -1916,13 +1996,10 @@ export function Inbox({
             );
           }}
           contentContainerStyle={styles.list}
-          onEndReached={outboxView === undefined ? showOlder : undefined}
+          onEndReached={own === undefined ? showOlder : undefined}
           sections={placed}
           stickySectionHeadersEnabled={false}
           renderSectionHeader={({ section }) => {
-            if (section.key === 'drafts') {
-              return <DraftHeading />;
-            }
             if (section.key === 'gmail') {
               return (
                 <OnlineHeading
@@ -1932,22 +2009,31 @@ export function Inbox({
               );
             }
             const [first] = section.data;
-            return section.key === 'saved' ||
-              first === undefined ||
-              !('message' in first) ? null : (
+            if (section.key === 'saved' || first === undefined) {
+              return null;
+            }
+            if ('draft' in first) {
+              return (
+                <DateDivider
+                  receivedAt={editedAt(first.draft)}
+                  now={now}
+                />
+              );
+            }
+            return 'message' in first ? (
               <View style={selection.selecting && styles.selectingDivider}>
                 <DateDivider
                   receivedAt={first.message.receivedAt}
                   now={now}
                 />
               </View>
-            );
+            ) : null;
           }}
           extraData={[rows, selection.selecting, selection.chosen]}
           keyExtractor={rowKey}
           ListHeaderComponent={onCompose === undefined ? null : <DraftList />}
           ListFooterComponent={
-            outboxView === undefined ? (
+            own === undefined ? (
               <ListFooter
                 unconnected={unconnected}
                 profile={profile}
@@ -1969,10 +2055,17 @@ export function Inbox({
                 folder={{ limited, downloading, oldest: ordinary.at(-1), now }}
                 gmail={gmail}
               />
-            ) : null
+            ) : (
+              own.footer
+            )
           }
           ListFooterComponentStyle={styles.listFooter}
           renderItem={({ item, section, index }) => {
+            // The next day's divider follows a day's last row.
+            const beforeDivider =
+              index === section.data.length - 1 &&
+              placed[placed.indexOf(section) + 1]?.key.startsWith('saved\n') ===
+                true;
             if ('outbox' in item) {
               const { draft, invitation } = item.outbox;
               return (
@@ -1993,10 +2086,12 @@ export function Inbox({
               );
             }
             return 'draft' in item ? (
-              <DraftRow
+              <DraftListRow
                 draft={item.draft}
+                now={now}
                 onOpen={openDraft}
                 selected={composing === item.draft.id}
+                beforeDivider={beforeDivider}
               />
             ) : (
               <MovingRow
@@ -2023,13 +2118,7 @@ export function Inbox({
                     ? resultActions(item.mailbox, item.message)
                     : rowActions(item.mailbox, item.message)
                   ).filter(({ name }) => !paletteOnly(name))}
-                  // The next day's divider follows a day's last row.
-                  beforeDivider={
-                    index === section.data.length - 1 &&
-                    placed[placed.indexOf(section) + 1]?.key.startsWith(
-                      'saved\n',
-                    ) === true
-                  }
+                  beforeDivider={beforeDivider}
                   now={now}
                   onSelect={(extend) => {
                     if (selection.selecting) {
@@ -2050,6 +2139,7 @@ export function Inbox({
                     selected?.mailbox === item.mailbox.id &&
                     selected.id === item.message.id
                   }
+                  connection={item.mailbox.id}
                   checked={selection.checked(item.mailbox.id, item.message.id)}
                   status={
                     section.key === 'gmail' || results === undefined

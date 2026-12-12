@@ -1,14 +1,30 @@
 import type { Message } from '@private-email/mail-core';
+import type { Command } from '@private-email/mail-core/commands';
+import type { Draft } from '@private-email/mail-core/drafts';
 import type { ImapMessage } from '@private-email/mail-core/imap-inbox';
 import type { GmailMessage } from '@private-email/mail-core/inbox-store';
 import type { ReactNode } from 'react';
 
-import { rowContextMenu } from '@private-email/mail-core/context-menu';
+import { commandTarget } from '@private-email/mail-core/commands';
+import {
+  messageCommands,
+  readerRowMenu,
+  rowContextMenu,
+} from '@private-email/mail-core/context-menu';
+import { draftRowLabel, draftSummary } from '@private-email/mail-core/drafts';
 import {
   messageRowLabel,
   messageRowPreview,
 } from '@private-email/mail-core/mailboxes';
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { previewOf, textOf } from '@private-email/mail-core/semantic-document';
+import {
+  memo,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -17,6 +33,7 @@ import {
   View,
 } from 'react-native';
 
+import { useCommandRegistry } from './command-palette.tsx';
 import { ContextMenu, SFSymbol } from './design.tsx';
 import { styles } from './inbox-styles.ts';
 import { Label } from './label.tsx';
@@ -32,6 +49,8 @@ export type RowAction = Readonly<{
   run: () => void;
 }>;
 const noActions: readonly RowAction[] = [];
+const noCommands: readonly Command[] = [];
+const noSubscription = () => () => undefined;
 
 // Whether Shift was held for a click, which React Native macOS reports on the press's touch.
 const shifted = (touch: object) =>
@@ -42,6 +61,49 @@ const shifted = (touch: object) =>
 const sidebarInsets: Readonly<Record<string, number>> = { 1: -2, 3: 2 };
 const sidebarInset = () =>
   sidebarInsets[String(Settings.get('NSTableViewDefaultSizeMode'))] ?? 0;
+
+// The accent a row's focus ring and labels take, on its fill while selected.
+const accentOf = (colors: ReturnType<typeof usePalette>, selected: boolean) =>
+  selected ? colors.accentOnFill : colors.accentInk;
+
+// A row's padding, fill and focus ring, which message and Draft rows share.
+const rowStyle = (
+  colors: ReturnType<typeof usePalette>,
+  {
+    pressed,
+    focused,
+    selected,
+  }: Readonly<{ pressed: boolean; focused: boolean; selected: boolean }>,
+) => [
+  styles.row,
+  {
+    paddingTop: styles.row.paddingTop + sidebarInset(),
+    paddingBottom: styles.row.paddingBottom + sidebarInset(),
+    backgroundColor: pressed ? colors.accentSelectionSubtle : 'transparent',
+    borderColor: focused ? accentOf(colors, selected) : 'transparent',
+  },
+  selected && { backgroundColor: colors.accentFill },
+];
+
+// fallow-ignore-start code-duplication -- iPhone and iPad draw the same paperclip: the apps share no UI package.
+// A row's paperclip beside its time while it has files.
+function Paperclip({
+  shown,
+  color,
+}: {
+  readonly shown: boolean;
+  readonly color: string;
+}) {
+  return shown ? (
+    <SFSymbol
+      name="paperclip"
+      // Two points under the time, as the frames draw it.
+      size={styles.date.fontSize - 2}
+      color={color}
+    />
+  ) : null;
+}
+// fallow-ignore-end code-duplication
 
 interface MessageRowProps {
   readonly message: Message | GmailMessage | ImapMessage;
@@ -64,6 +126,10 @@ interface MessageRowProps {
   readonly now: number;
   // The last row above the next day's divider, which draws no separator.
   readonly beforeDivider?: boolean | undefined;
+  // The message's mailbox. While the row is selected, its message is open in the reader, and the
+  // row's menu leads with the reader's Reply, Reply All and Forward and adds its Move to…, as on
+  // iPhone and iPad.
+  readonly connection: string;
 }
 
 type DrawnRowProps = Omit<MessageRowProps, 'actions'> & {
@@ -106,31 +172,45 @@ function DrawnRowView({
   onRun,
   now,
   beforeDivider = false,
+  connection,
 }: DrawnRowProps) {
   const colors = usePalette();
   const primaryColor = selected ? colors.accentOnFill : colors.textPrimary;
   const secondaryColor = selected ? colors.accentOnFill : colors.textSecondary;
-  const focusColor = selected ? colors.accentOnFill : colors.accentInk;
   const unread = unreadColor ?? colors.accentUnread;
   const { t } = useLocalization();
   const time = useMessageTime(message.receivedAt, now);
   const [focused, setFocused] = useState(false);
   const previewLines = usePreviewLines(useProfile());
-  const inset = sidebarInset();
   const attachment = 'attachment' in message && message.attachment;
   const label = messageRowLabel(t, message, { pinned, mailbox, status });
+  // Only the open message's row follows the commands the reader offers.
+  const registry = useCommandRegistry();
+  const offered = useSyncExternalStore(
+    selected ? registry.subscribe : noSubscription,
+    () => (selected ? registry.getSnapshot() : noCommands),
+  );
+  const menu = rowContextMenu(
+    t,
+    message.id,
+    actions.map(({ name }) => ({
+      name,
+      run: () => {
+        onRun(name);
+      },
+    })),
+  );
+  const target = commandTarget(connection, message);
   const row = (
     <ContextMenu
-      sections={rowContextMenu(
-        t,
-        message.id,
-        actions.map(({ name }) => ({
-          name,
-          run: () => {
-            onRun(name);
-          },
-        })),
-      )}>
+      sections={
+        selected
+          ? readerRowMenu(t, menu, {
+              target,
+              commands: messageCommands(offered, target),
+            })
+          : menu
+      }>
       <Pressable
         accessibilityActions={actions.map(({ name, label: actionLabel }) => ({
           name,
@@ -153,16 +233,7 @@ function DrawnRowView({
           onSelect(shifted(nativeEvent));
         }}
         style={({ pressed }) => [
-          styles.row,
-          {
-            paddingTop: styles.row.paddingTop + inset,
-            paddingBottom: styles.row.paddingBottom + inset,
-            backgroundColor: pressed
-              ? colors.accentSelectionSubtle
-              : 'transparent',
-            borderColor: focused ? focusColor : 'transparent',
-          },
-          selected && { backgroundColor: colors.accentFill },
+          ...rowStyle(colors, { pressed, focused, selected }),
           checked === true && {
             backgroundColor: colors.accentSelectionSubtle,
           },
@@ -188,18 +259,10 @@ function DrawnRowView({
                   color={selected ? colors.accentOnFill : colors.statusWarning}
                 />
               ) : null}
-              {
-                // fallow-ignore-start code-duplication -- iPhone and iPad draw the same paperclip: the apps share no UI package.
-                attachment ? (
-                  <SFSymbol
-                    name="paperclip"
-                    // Two points under the time, as the frames draw it.
-                    size={styles.date.fontSize - 2}
-                    color={secondaryColor}
-                  />
-                ) : null
-                // fallow-ignore-end code-duplication
-              }
+              <Paperclip
+                shown={attachment}
+                color={secondaryColor}
+              />
               <Text
                 numberOfLines={1}
                 style={[styles.date, { color: secondaryColor }]}>
@@ -315,6 +378,111 @@ export function MessageRow({
     />
   );
 }
+
+// fallow-ignore-start code-duplication -- iPhone's Drafts screen draws the same row: the apps share no UI package.
+// A Draft on the Drafts screen, drawn as a message row: its recipients and time, subject, excerpt
+// and sending address, and a conflicting copy's label.
+export function DraftListRow({
+  draft,
+  now,
+  selected,
+  beforeDivider,
+  onOpen,
+}: {
+  readonly draft: Draft;
+  readonly now: number;
+  readonly selected: boolean;
+  // The last row above the next day's divider, which draws no separator.
+  readonly beforeDivider: boolean;
+  readonly onOpen: (id: string) => Promise<void>;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  const primaryColor = selected ? colors.accentOnFill : colors.textPrimary;
+  const secondaryColor = selected ? colors.accentOnFill : colors.textSecondary;
+  const [focused, setFocused] = useState(false);
+  // Its VoiceOver label keeps the recipients' roles.
+  const { subject, recipients, from } = draftSummary(t, draft, true);
+  const time = useMessageTime(new Date(draft.updatedAt).toISOString(), now);
+  // An empty body has no excerpt line.
+  const preview = previewOf(textOf(draft.body));
+  return (
+    <Pressable
+      accessibilityLabel={draftRowLabel(t, draft)}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      focusable
+      onBlur={() => {
+        setFocused(false);
+      }}
+      onFocus={() => {
+        setFocused(true);
+      }}
+      onPress={() => {
+        void onOpen(draft.id);
+      }}
+      style={({ pressed }) => [
+        ...rowStyle(colors, { pressed, focused, selected }),
+        // The frames' Draft rows end 2pt lower than message rows.
+        { paddingBottom: styles.row.paddingBottom + 2 + sidebarInset() },
+      ]}>
+      <View style={styles.rowHeading}>
+        <Text
+          numberOfLines={1}
+          style={[styles.sender, { color: primaryColor }]}>
+          {recipients}
+        </Text>
+        <Paperclip
+          shown={
+            draft.attachments !== undefined && draft.attachments.length > 0
+          }
+          color={secondaryColor}
+        />
+        <Text
+          numberOfLines={1}
+          style={[styles.date, { color: secondaryColor }]}>
+          {time}
+        </Text>
+      </View>
+      <Text
+        numberOfLines={1}
+        style={[styles.subject, { color: primaryColor }]}>
+        {subject}
+      </Text>
+      {preview === '' ? null : (
+        <Text
+          numberOfLines={1}
+          style={[styles.preview, { color: secondaryColor }]}>
+          {preview}
+        </Text>
+      )}
+      <Text
+        numberOfLines={1}
+        style={[styles.mailbox, { color: secondaryColor }]}>
+        {t('drafts.from', { from })}
+      </Text>
+      {draft.conflict === true ? (
+        <Text
+          numberOfLines={1}
+          style={[styles.mailbox, { color: accentOf(colors, selected) }]}>
+          {t('drafts.conflictBadge')}
+        </Text>
+      ) : null}
+      {selected || beforeDivider ? null : (
+        <View
+          testID="row-separator"
+          style={[
+            styles.separator,
+            styles.draftSeparator,
+            { backgroundColor: colors.separator },
+          ]}
+        />
+      )}
+    </Pressable>
+  );
+}
+
+// fallow-ignore-end code-duplication
 
 // A row while the list is selecting, after its selection circle.
 function SelectingRow({

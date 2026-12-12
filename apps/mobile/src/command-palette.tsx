@@ -109,10 +109,14 @@ export function CommandKeyScope({
 
 // The palette opened from inside a system sheet, which the sheet shows over its own content.
 const SheetPaletteContext = createContext<ReactNode>(null);
-// How the palette a sheet shows leaves the sheet's composer before a command runs.
+// How a command chosen in a system sheet, from its palette or its composer's menus, leaves the
+// sheet's composer before it runs; undefined outside a sheet.
 const SheetLeaveContext = createContext<(() => Promise<boolean>) | undefined>(
   undefined,
 );
+export function useSheetLeave() {
+  return use(SheetLeaveContext);
+}
 
 // An iPad command input's frame in the window. The palette opens as a popover beneath it, its
 // field taking the input's place, as the iPad Palette frames draw it.
@@ -605,8 +609,10 @@ export function SheetPalette({
       onPalette={() => {
         open(undefined, true);
       }}>
-      {children}
-      <SheetLeaveContext value={leave}>{palette}</SheetLeaveContext>
+      <SheetLeaveContext value={leave}>
+        {children}
+        {palette}
+      </SheetLeaveContext>
     </ArrowKeys>
   );
 }

@@ -40,6 +40,7 @@ describe('mac row handlers', () => {
         mailbox={undefined}
         status={undefined}
         selected={false}
+        connection="alex"
         onSelect={onSelect}
         actions={[{ name: 'archive', label: 'Archive', run: archive }]}
         now={Date.parse(message!.receivedAt)}
@@ -102,6 +103,7 @@ describe('outlook categories on Mac rows', () => {
             mailbox={undefined}
             status={undefined}
             selected={false}
+            connection="alex"
             onSelect={jest.fn()}
             now={Date.parse(shown.receivedAt)}
           />

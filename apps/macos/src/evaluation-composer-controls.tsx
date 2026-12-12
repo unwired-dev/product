@@ -17,6 +17,7 @@ import {
   composerStyles,
   DraftTemplates,
   Recipients,
+  showsCopies,
   WritingTools,
 } from './composer.tsx';
 import { ToolbarButton } from './design.tsx';
@@ -139,10 +140,6 @@ export function PageFormatBar({
   );
 }
 
-// Once Cc or Bcc is shown or holds a recipient, both stay shown for the Draft.
-export const copiesShown = (draft: Draft) =>
-  draft.copies === true || draft.cc.length + draft.bcc.length > 0;
-
 // Subject, To, and Cc and Bcc once shown, below the body.
 export function DraftFields({
   draft,
@@ -173,7 +170,14 @@ export function DraftFields({
       field={field}
       focusOnOpen={field === 'to' && focusTo}
       required={field === 'to' && required}
-      onChange={onChange}
+      // An edit in Cc or Bcc keeps both shown for the Draft, even once they are empty.
+      onChange={
+        field === 'to'
+          ? onChange
+          : (next: Draft) => {
+              onChange({ ...next, copies: true });
+            }
+      }
       onCaretMove={onCaretMove}
       trailing={trailing}
     />
@@ -199,7 +203,7 @@ export function DraftFields({
       </View>
       {recipients(
         'to',
-        copiesShown(draft) ? undefined : (
+        showsCopies(draft) ? undefined : (
           <Action
             variant="composer"
             disabled={!editable}
@@ -211,7 +215,7 @@ export function DraftFields({
           />
         ),
       )}
-      {copiesShown(draft) ? (
+      {showsCopies(draft) ? (
         <>
           {recipients('cc')}
           {recipients('bcc')}

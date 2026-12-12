@@ -104,6 +104,7 @@
     "whoIntroducedBoth": "{{names}} and {{last}} are both on this message. The person you thank moves to Bcc.",
     "whoIntroducedAll": "{{names}} and {{last}} are all on this message. The person you thank moves to Bcc.",
     "notNow": "Not Now",
+    "thankAndReplyMove": "Moves {{introducer}} to Bcc",
     "closeResponses": "Close",
     "respondFailed": "The reply or forward didn’t open. Choose Reply or Forward again."
   },
@@ -1385,7 +1386,6 @@
       "saveOther": "Save Other Draft and Return"
     },
     "loading": "Loading Draft",
-    "badge": "DRAFT",
     "rowLabel": "Draft. {{subject}}. {{recipients}}. From {{from}}",
     "rowLabelShortened": "Draft. {{subject}}. {{recipients}}. From {{from}}. Preview shortened.",
     "from": "From {{from}}",
@@ -1518,6 +1518,7 @@
       "todayAt": "Today, {{time}}",
       "dayAt": "{{day}} {{time}}",
       "note": "One of your devices will remind you to finish this Draft. It won’t send it.",
+      "due": "This reminder is due. Nothing has been sent.",
       "today": "Reminder for today, {{time}} ({{city}})",
       "tomorrow": "Reminder for tomorrow, {{time}} ({{city}})",
       "on": "Reminder for {{date}}, {{time}} ({{city}})",
@@ -1663,6 +1664,7 @@
       "subject": "Subject: {{subject}}",
       "bodyOnly": "No subject · body only",
       "newFromMessage": "New Template from This Message…",
+      "manage": "Manage Templates…",
       "nameTitle": "New Template",
       "nameDetail": "Saves this message’s subject and body, without recipients or files, as a template for this Profile.",
       "name": "Template name",

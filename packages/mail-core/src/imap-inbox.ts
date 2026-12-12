@@ -68,11 +68,14 @@ import {
 } from './imap-actions.ts';
 import {
   applyHistoryRead,
+  historyBodies,
   historyProgress,
   historyRequest,
   nextHistoryFolder,
   historySegmentNames,
   searchedHistory,
+  withBodies,
+  withoutLeftBodies,
 } from './imap-history.ts';
 import {
   applyFolderRead,
@@ -1334,9 +1337,51 @@ export function createImapInbox(
   };
   // History rows an open reader shows after their search ended, until it closes.
   const readerRows = new Map<string, ImapMessage>();
+  // The segment that holds each of them. Any rewrite renames a segment, so a row whose segment the
+  // history still names is still in it, unchanged.
+  const readerSegments = new Map<string, string>();
+  // Follows each reader row into the segment a commit just wrote in place of its own; one no
+  // segment holds any more, or that left its folder, is no longer in the history.
+  const followReaderSegments = (
+    written: ReadonlyMap<string, readonly ImapMessage[]>,
+  ) => {
+    const named = new Set(
+      document === undefined ? [] : historySegmentNames(document),
+    );
+    for (const [id, segment] of readerSegments) {
+      if (!named.has(segment)) {
+        const next = [...written].find(
+          ([name, rows]) =>
+            named.has(name) &&
+            rows.some((row) => row.id === id && row.left !== true),
+        )?.[0];
+        if (next === undefined) {
+          readerSegments.delete(id);
+        } else {
+          readerSegments.set(id, next);
+        }
+      }
+    }
+  };
+  // Keeps the history row a search shows an open reader, with the segment that holds it, so it
+  // outlasts the search and its folder's cache.
+  const keepReaderRow = (id: string) => {
+    const row = searchedRow(id);
+    if (row === undefined) {
+      return;
+    }
+    readerRows.set(id, row);
+    const segment = [...(searchedSegments.get(row.folder) ?? [])].find(
+      ([, rows]) => rows.some((message) => message.id === id),
+    )?.[0];
+    if (segment !== undefined) {
+      readerSegments.set(id, segment);
+    }
+  };
   // Another mailbox, or none, reads each searched folder's history again.
   const forgetSearched = () => {
     readerRows.clear();
+    readerSegments.clear();
     for (const name of searchedSegments.keys()) {
       searchedSegments.set(name, new Map());
     }
@@ -1855,21 +1900,15 @@ export function createImapInbox(
         ),
       ),
     );
-  // A searched folder holds the segments a commit rewrote under their new names, as saved.
-  const adoptRevised = ({ names, rows }: RevisedSegments) => {
+  // A searched folder holds the segments a commit wrote as saved, in place of those it replaced.
+  const adoptWritten = (
+    written: ReadonlyMap<string, readonly ImapMessage[]>,
+  ) => {
+    followReaderSegments(written);
     for (const [folder, read] of searchedSegments) {
-      if ([...names.keys()].some((replaced) => read.has(replaced))) {
-        searchedSegments.set(
-          folder,
-          new Map(
-            [...read].map(([segment, held]) => {
-              const name = names.get(segment);
-              return name === undefined
-                ? [segment, held]
-                : [name, rows.get(name) ?? held];
-            }),
-          ),
-        );
+      const kept = keptSegments(segmentNames(folder), read, written);
+      if (kept !== undefined) {
+        searchedSegments.set(folder, kept);
       }
     }
   };
@@ -1960,7 +1999,7 @@ export function createImapInbox(
   const commit = Effect.fnUntraced(function* (
     next: ImapDocument,
     history?: HistoryWrite,
-    revised?: RevisedSegments,
+    written?: ReadonlyMap<string, readonly ImapMessage[]>,
   ) {
     const scope = opened;
     if (scope === undefined || forgotten) {
@@ -1987,8 +2026,8 @@ export function createImapInbox(
     opened = { ...scope, revision: reply.revision };
     document = next;
     retireSuperseded();
-    if (revised !== undefined) {
-      adoptRevised(revised);
+    if (written !== undefined) {
+      adoptWritten(written);
     }
     refreshSearched();
   });
@@ -2088,10 +2127,10 @@ export function createImapInbox(
     }
   });
 
-  // Bodies of messages that no cached folder lists and no view still shows leave the device, so
-  // expunged or reset mail never crowds out bodies that stay listed. Open readers' and the recent
-  // working set's bodies stay protected as far as they fit. A skipped prune happens after the
-  // next folder read.
+  // Bodies of messages that no cached folder lists, no view still shows and no history keeps leave
+  // the device, so expunged or reset mail never crowds out bodies that stay listed. Open readers'
+  // and the recent working set's bodies stay protected as far as they fit. A skipped prune happens
+  // after the next folder read.
   const pruneBodies = Effect.gen(function* () {
     const scope = opened;
     if (scope === undefined || document === undefined) {
@@ -2107,6 +2146,9 @@ export function createImapInbox(
         ),
       ].map(({ id }) => id),
     );
+    for (const id of historyBodies(document)) {
+      kept.add(id);
+    }
     const { protectedIds } = yield* bodyProtection;
     yield* call(() =>
       native.retainMessageBodies(scope, [...kept], protectedIds),
@@ -2347,26 +2389,30 @@ export function createImapInbox(
     }
     return { names, segments, rows } satisfies RevisedSegments;
   });
-  // Commits with the revised segments in place of those they replace.
+  // Commits with the revised segments in place of those they replace. A message that left the
+  // history takes its kept body with it.
   const commitRevised = (next: ImapDocument, revised: RevisedSegments) => {
-    const { names, segments } = revised;
+    const { names, segments, rows } = revised;
     if (names.size === 0) {
       return commit(next);
     }
     const rewritten: ImapDocument = {
       ...next,
-      history: (next.history ?? []).map((history) => ({
-        ...history,
-        segments: history.segments.map((segment) => ({
-          ...segment,
-          name: names.get(segment.name) ?? segment.name,
+      history: withoutLeftBodies(
+        (next.history ?? []).map((history) => ({
+          ...history,
+          segments: history.segments.map((segment) => ({
+            ...segment,
+            name: names.get(segment.name) ?? segment.name,
+          })),
         })),
-      })),
+        rows.values(),
+      ),
     };
     return commit(
       rewritten,
       { segments, keep: historySegmentNames(rewritten) },
-      revised,
+      rows,
     );
   };
   const synchronizeFolder = Effect.fnUntraced(function* (name: string) {
@@ -2729,6 +2775,7 @@ export function createImapInbox(
       const [retained] = settledMessages([shown], change, answer);
       if (retained === undefined) {
         readerRows.delete(change.message.id);
+        readerSegments.delete(change.message.id);
       } else {
         readerRows.set(change.message.id, retained);
       }
@@ -2786,7 +2833,17 @@ export function createImapInbox(
         diagnostic: 'Inbox closed',
       });
     }
-    const next = settle(document, change, answer);
+    const answered = settle(document, change, answer);
+    // A message that left its folder takes its kept body with it, even when its segment was unread.
+    const next: ImapDocument =
+      revise === withoutRecipients
+        ? {
+            ...answered,
+            history: withoutLeftBodies(answered.history ?? [], [
+              [withoutRecipients(message)],
+            ]),
+          }
+        : answered;
     return yield* row === undefined ? commit(next) : commitRevised(next, row);
   });
 
@@ -3541,6 +3598,63 @@ export function createImapInbox(
     return owns(scope) ? answered : undefined;
   });
 
+  // The folder history, at the row's UIDVALIDITY, of a history row a search under way shows, or
+  // an open reader kept after its search ended while the history still names its segment.
+  const keptHistory = (id: string) => {
+    const searched = searchedRow(id);
+    const row = searched ?? readerRows.get(id);
+    const segment = readerSegments.get(id);
+    return row === undefined
+      ? undefined
+      : document?.history?.find(
+          ({ folder, uidValidity, segments }) =>
+            folder === row.folder &&
+            uidValidity === row.uidValidity &&
+            (searched !== undefined ||
+              segments.some(({ name }) => name === segment)),
+        );
+  };
+  // Records a history row's body in its folder history, then has `admit` store it at the recorded
+  // revision, so no prune in between drops it. Kept bodies the budget evicted are forgotten.
+  const recordHistoryBody = Effect.fnUntraced(function* <E>(
+    scope: Scope,
+    id: string,
+    admit: (revision: number) => Effect.Effect<unknown, E>,
+  ) {
+    const recorded = keptHistory(id)?.bodies;
+    const { stored } =
+      recorded === undefined
+        ? { stored: [] }
+        : yield* decodeStoredBodies(
+            yield* call(() => native.listMessageBodies(scope, recorded)),
+          ).pipe(Effect.mapError(malformed));
+    const saved = keptHistory(id);
+    if (
+      document === undefined ||
+      saved === undefined ||
+      listed(id) ||
+      !current(scope)
+    ) {
+      return { admitted: false };
+    }
+    const kept = new Set(stored);
+    yield* commit({
+      ...document,
+      history: (document.history ?? []).map((entry) =>
+        entry === saved
+          ? withBodies(entry, [
+              ...(entry.bodies ?? []).filter((body) => kept.has(body)),
+              id,
+            ])
+          : entry,
+      ),
+    });
+    const revision = opened?.revision;
+    return revision === undefined
+      ? { admitted: false }
+      : yield* admit(revision);
+  });
+
   // Opens a body from this device, or downloads it; windows opening the same message share one read.
   const readMessage = (id: string) => {
     if (bodies.get(id)?.kind === 'ready') {
@@ -3573,46 +3687,59 @@ export function createImapInbox(
           Option.filter((body) => body.id === id && body.excluded !== true),
         );
         const kept = Option.getOrUndefined(saved);
-        if (kept?.headers !== undefined) {
-          return kept;
-        }
         // A body saved before its headers were kept is read again, so the message can be answered;
         // without the server it still opens as saved.
         const download = explicitLoad(bodyOf(message));
-        const body = yield* kept === undefined
-          ? download
-          : download.pipe(
-              Effect.catchIf(
-                (failure) => !changesAccess(failure.kind),
-                ({ kind, diagnostic }) =>
-                  expected(kind)
-                    ? Effect.succeed(kept)
-                    : Effect.logError(
-                        'IMAP saved body refresh failed:',
-                        diagnostic,
-                      ).pipe(Effect.as(kept)),
-              ),
-            );
+        const refreshed =
+          kept === undefined
+            ? download
+            : download.pipe(
+                Effect.catchIf(
+                  (failure) => !changesAccess(failure.kind),
+                  ({ kind, diagnostic }) =>
+                    expected(kind)
+                      ? Effect.succeed(kept)
+                      : Effect.logError(
+                          'IMAP saved body refresh failed:',
+                          diagnostic,
+                        ).pipe(Effect.as(kept)),
+                ),
+              );
+        const body = kept?.headers === undefined ? yield* refreshed : kept;
         const cache = opened;
-        // Bodies are stored only for listed messages of the open cache; a full cache keeps none.
+        // Bodies are stored only for listed messages of the open cache, or for rows its downloaded
+        // history lists, which records them; a full cache keeps none. A body saved while its
+        // message was listed is recorded once it opens from history.
+        const history = listed(id) ? undefined : keptHistory(id);
+        const fromHistory = history !== undefined;
         if (
-          body !== kept &&
+          (body !== kept ||
+            (fromHistory && !(history.bodies ?? []).includes(id))) &&
           cache !== undefined &&
-          listed(id) &&
+          (fromHistory || listed(id)) &&
           current(scope)
         ) {
           const text = yield* encodeBodyDocument(body).pipe(
             Effect.mapError(malformed),
           );
-          const { selected, protectedIds } = yield* bodyProtection;
-          yield* call(() =>
-            native.commitMessageBody(scope, id, {
-              document: text,
-              // Opening a selected message keeps its prefetch status.
-              tier: selected.includes(id) ? 'prefetched' : 'opened',
-              protectedIds,
-              expectedRevision: cache.revision,
-            }),
+          const admit = (revision: number) =>
+            bodyProtection.pipe(
+              Effect.flatMap(({ selected, protectedIds }) =>
+                call(() =>
+                  native.commitMessageBody(scope, id, {
+                    document: text,
+                    // Opening a selected message keeps its prefetch status.
+                    tier: selected.includes(id) ? 'prefetched' : 'opened',
+                    protectedIds,
+                    expectedRevision: revision,
+                  }),
+                ),
+              ),
+            );
+          yield* (
+            fromHistory
+              ? foreground.withPermit(recordHistoryBody(scope, id, admit))
+              : admit(cache.revision)
           ).pipe(
             Effect.flatMap((reply) =>
               decodeBodyCommit(reply).pipe(Effect.mapError(malformed)),
@@ -3973,7 +4100,11 @@ export function createImapInbox(
         Effect.mapError(malformed),
       );
     }
-    yield* commit(next, { segments, keep: historySegmentNames(next) });
+    yield* commit(
+      next,
+      { segments, keep: historySegmentNames(next) },
+      step.written,
+    );
   });
   // One Historical Metadata Backfill read of the next folder, committed with the segment it saved.
   // A folder the server no longer selects is skipped. False once every folder settled or is skipped.
@@ -4593,9 +4724,8 @@ export function createImapInbox(
         }
         historySearches.delete(folder);
         for (const id of readers.keys()) {
-          const row = searchedRow(id);
-          if (row?.folder === folder) {
-            readerRows.set(id, row);
+          if (searchedRow(id)?.folder === folder) {
+            keepReaderRow(id);
           }
         }
         searchedSegments.delete(folder);
@@ -4728,6 +4858,7 @@ export function createImapInbox(
     // Visible readers keep their body; the last one to close releases it.
     retainMessage: (id: string, reader?: symbol) => {
       readers.set(id, (readers.get(id) ?? 0) + 1);
+      keepReaderRow(id);
       if (reader === undefined) {
         legacyReaders.set(id, (legacyReaders.get(id) ?? 0) + 1);
       } else {
@@ -4762,6 +4893,7 @@ export function createImapInbox(
         if (count <= 0) {
           readers.delete(id);
           readerRows.delete(id);
+          readerSegments.delete(id);
           attachments.discard(id);
           remoteContent.release(id);
           bodies.delete(id);

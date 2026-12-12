@@ -126,16 +126,20 @@ transport and known native exit gaps.
   Draft disappears from the list immediately; when storage refuses saving, the
   next successful save makes its removal durable. Selecting the new Draft's row
   or another editor adding content keeps it available.
-- **Drafts** are listed in the Inbox column apart from received mail, newest edit
-  first, on iPad and Mac. Each row there is labelled `DRAFT` and names its subject,
-  recipients and sending mailbox. On iPhone the Inbox lists no Drafts: **Drafts**,
-  the last row of Mailboxes with the number of the Mail Profile's Drafts, opens the
-  Drafts screen, which lists them alone under the list's date headings and restores
-  on relaunch like any other view
-  ([#3957](https://github.com/unwired-dev/product/issues/3957)). Each iPhone row is
+- **Drafts** are not listed in the Inbox. **Drafts**, with the number of the Mail
+  Profile's Drafts, opens the Drafts screen, which lists them alone, newest edit
+  first under the list's date headings, and restores on relaunch like any other
+  view. On iPhone it is the last row of Mailboxes
+  ([#3957](https://github.com/unwired-dev/product/issues/3957)). On iPad
+  ([#3975](https://github.com/unwired-dev/product/issues/3975)) and the Mac
+  ([#3966](https://github.com/unwired-dev/product/issues/3966)) it sits at the
+  bottom of the sidebar above **Settings**, and the list's subtitle counts the
+  Drafts. On iPhone and iPad, choosing **Drafts** ends a search, and on iPad the Drafts
+  screen offers no **Filter**. A Draft chosen there opens in the composer: beside the list on the Mac,
+  and as a Draft opens elsewhere on iPhone and iPad. Each row there is
   drawn as a message row: recipients and time, subject, excerpt, then the **From**
-  line, and a conflicting copy adds its **DRAFT · CONFLICT** label below. On iPad and Mac a **From** line always shows the sending address, followed by a
-  one-line excerpt from the start of the body when its plain-text form is nonempty.
+  line, and a conflicting copy adds its **DRAFT · CONFLICT** label below. The
+  one-line excerpt comes from the start of the body when its plain-text form is nonempty.
   Block breaks become spaces, including empty blocks; whitespace is preserved.
   The subject, recipient summary, From address and body excerpt show bounded
   prefixes; a long body or recipient list does not need to be read in full to
@@ -144,7 +148,7 @@ transport and known native exit gaps.
   shortened** when metadata is cut. Recipient names (or addresses when
   unnamed) are grouped under **To**,
   **Cc** and **Bcc**, separated by `·`; empty groups are omitted and an empty
-  recipient list says **No recipients**. On iPhone's Drafts screen a Draft
+  recipient list says **No recipients**. On the Drafts screen a Draft
   addressed To alone shows its names without **To**, as a message row names its
   sender. The accessible row name keeps those same
   roles within the preview; later recipients or groups may fall beyond its end.
@@ -698,14 +702,16 @@ why. The composer reads the templates when it opens and after it saves one. A re
 that fails keeps the Profile's last list; when there is none, as while storage is
 locked, the menu's heading says Templates unavailable and Try Again reads them again
 ([#2048](https://github.com/unwired-dev/product/issues/2048)), so the Profile never
-looks as if it had no templates.
+looks as if it had no templates. The menu ends with Manage Templates…, which opens
+Settings at Templates beside the composer; the Draft stays open and unchanged
+([#3987](https://github.com/unwired-dev/product/issues/3987)).
 
 On iPhone the Add files menu ends with Insert Template…, and on iPad the format
 bar ends with the Templates button
 ([#2047](https://github.com/unwired-dev/product/issues/2047)). Either opens a menu
 of the Draft's Mail Profile's templates, never another Profile's, each with
-"Subject: …" or "No subject · body only", then New Template from This Message….
-Choosing a template applies it by the rules above. New Template from This
+"Subject: …" or "No subject · body only", then New Template from This Message…
+and Manage Templates…. Choosing a template applies it by the rules above. New Template from This
 Message… asks for a name in the system text prompt and saves the Draft's subject
 and body, without recipients or files, as a new template of the Draft's Profile;
 the Draft does not change. A blank name, a body with an Inline Image or a table, or a
@@ -714,8 +720,11 @@ templates when it opens and after it saves one. As on Mac, a read that fails kee
 the Profile's last list; when there is none, the menu says Templates unavailable
 in the system menu's section title, on iPad in place of its Insert Template title
 and on iPhone at the top of the Insert Template… submenu, and Try Again reads them again
-([#3474](https://github.com/unwired-dev/product/issues/3474)). Manage Templates… follows in
-a later #850 slice.
+([#3474](https://github.com/unwired-dev/product/issues/3474)). Manage Templates… opens
+Settings at Templates. In a regular iPad window Settings covers the composer, which keeps
+its Draft as it is beneath it; the iPhone and compact iPad sheet first leaves the composer
+as a command chosen in its Command Palette does, asking about a changed Draft, and Cancel
+opens nothing ([#3996](https://github.com/unwired-dev/product/issues/3996)).
 
 On Mac, Settings › Templates, after Signatures, edits the templates
 ([#3739](https://github.com/unwired-dev/product/issues/3739), a slice of
@@ -1173,8 +1182,16 @@ editor's content is preserved and response preparation stops.
   change. A change that no longer holds
   only closes the review. The Mac Draft editor page composer shows the same
   review ([#3948](https://github.com/unwired-dev/product/issues/3948); see the
-  [evaluation](draft-editor-evaluation.md)). The thank-you line setting and
-  iPhone and iPad come in later slices.
+  [evaluation](draft-editor-evaluation.md)). On iPad
+  ([#3999](https://github.com/unwired-dev/product/issues/3999)), the reader's ⋯
+  menu lists the same item first, in its own section with **Moves Ondřej to
+  Bcc** beneath it, and the Reply All Draft opens with the review floating over
+  the body above the address fields. Apply Changes is one step of the
+  composer's history, and the **Recipients changed** toast's **Undo** restores
+  the Draft while it is still the one Apply Changes made. Choosing who made an
+  introduction on iPad, the thank-you line setting, iPhone
+  ([#4000](https://github.com/unwired-dev/product/issues/4000)) and the iPad
+  Draft editor page come in later slices.
 
 `startResponse` in `@private-email/mail-core/responses` performs these steps for
 both hosts; `withSender` in `@private-email/mail-core/drafts` changes a Draft's
@@ -1343,7 +1360,10 @@ Thursday, and **Next Week** on the first Monday after tomorrow at 8:00. Choosing
 one saves the Draft as Save does, keeps the composer open and stores the
 reminder for the Draft's Mail Profile; a failed save or write is reported and
 stores nothing. The composer shows a stored reminder in a banner ("Reminder for
-tomorrow, 08:00 (Prague)") with **Change** and **Remove Reminder**. Sending,
+tomorrow, 08:00 (Prague)") with **Change** and **Remove Reminder**. Its note
+says a device will remind and nothing is sent; once the reminder's time has
+passed it reads "This reminder is due. Nothing has been sent."
+([#3935](https://github.com/unwired-dev/product/issues/3935)). Sending,
 discarding or closing an empty Draft from the composer removes the reminder of
 the Draft it sent or removed, whichever window set it; a conflicting copy sent
 from a stale window leaves the original's reminder alone, and so does a stale
