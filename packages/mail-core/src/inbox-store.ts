@@ -297,10 +297,13 @@ export const listedUnread = (
     messages?: ReadonlyArray<Readonly<{ id: string; unread: boolean }>>;
     searchOnly?: readonly string[];
   }>,
-) =>
-  list.messages?.filter(
-    ({ id, unread }) => unread && list.searchOnly?.includes(id) !== true,
-  ).length ?? 0;
+) => {
+  const searchOnly = new Set(list.searchOnly);
+  return (
+    list.messages?.filter(({ id, unread }) => unread && !searchOnly.has(id))
+      .length ?? 0
+  );
+};
 
 // Historical Metadata Backfill progress: All Mail messages stored on this device, and Gmail's
 // count when it reported one. A failed read pauses an unfinished backfill until the next
