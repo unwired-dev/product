@@ -761,7 +761,8 @@ export function ReminderBanner({
     }),
     city: reminderCity(timeZone),
   };
-  const day = reminderDay(reminder, useNow());
+  const now = useNow();
+  const day = reminderDay(reminder, now);
   let message = t('drafts.reminder.on', {
     ...when,
     date: formatAt(settings.locale, dueAt, {
@@ -783,7 +784,7 @@ export function ReminderBanner({
           {message}
         </Text>
         <Text style={[textStyles.footnote, { color: colors.textSecondary }]}>
-          {t('drafts.reminder.note')}
+          {t(now < dueAt ? 'drafts.reminder.note' : 'drafts.reminder.due')}
         </Text>
       </View>
       <View style={styles.actions}>

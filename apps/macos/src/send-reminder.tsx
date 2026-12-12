@@ -464,7 +464,7 @@ export function ReminderBanner({
   } else if (day === 1) {
     message = t('drafts.reminder.tomorrow', when);
   }
-  const note = t('drafts.reminder.note');
+  const note = t(now < dueAt ? 'drafts.reminder.note' : 'drafts.reminder.due');
   return (
     <View style={[styles.banner, { backgroundColor: colors.fillQuiet }]}>
       {/* React Native macOS exposes plain Text to accessibility only through an accessible parent. */}

@@ -5691,6 +5691,9 @@ describe('composing Drafts', () => {
             await reminders.store.synchronize();
           });
         };
+        const pending =
+          'One of your devices will remind you to finish this Draft. It won’t send it.';
+        const due = 'This reminder is due. Nothing has been sent.';
 
         // Tomorrow at 9:00, then today at 18:00, in Prague.
         await remindOther(Date.UTC(2026, 9, 13, 7));
@@ -5700,6 +5703,16 @@ describe('composing Drafts', () => {
         await remindOther(Date.UTC(2026, 9, 12, 16));
         await pulled();
         await screen.findByText(/^Reminder for today, .+ \(Prague\)$/u);
+        expect(screen.getByText(pending)).toBeOnTheScreen();
+        expect(screen.queryByText(due)).toBeNull();
+        // Today at 9:00, which has passed: the reminder is due.
+        await remindOther(Date.UTC(2026, 9, 12, 7));
+        await pulled();
+        await screen.findByText(due);
+        expect(
+          screen.getByText(/^Reminder for today, .+ \(Prague\)$/u),
+        ).toBeOnTheScreen();
+        expect(screen.queryByText(pending)).toBeNull();
         await other.cancel(defaultProfile, id);
         await other.synchronize();
         await pulled();
