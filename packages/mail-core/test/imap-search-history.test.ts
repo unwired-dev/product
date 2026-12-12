@@ -532,6 +532,37 @@ describe('saved search of IMAP downloaded history', () => {
     end();
   });
 
+  it('keeps a body whose download ends after its folder’s cache was evicted during the search', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 10);
+    fill(imap, 'Archive', 300);
+    const others = Array.from({ length: 8 }, (_, index) => `Folder ${index}`);
+    for (const name of others) {
+      imap.addFolder(name);
+      imap.deliver(name, { subject: `In ${name}` });
+    }
+    const inbox = await opened(imap);
+    await inbox.openFolder('Archive');
+    const end = await searched(inbox, 'Archive');
+    const id = String(readyView(inbox.folder('Archive')).messages.at(-1)?.id);
+    const { started, resume } = holdDownload(imap);
+    inbox.retainMessage(id, Symbol('reader'));
+    const reading = inbox.readMessage(id);
+    await started;
+    // Opening other folders evicts the Archive cache; its history stays downloaded.
+    for (const name of others) {
+      await inbox.openFolder(name);
+    }
+    resume();
+    await reading;
+    end();
+
+    await inbox.load();
+    expect(imap.cache.document).not.toContain('"name":"Archive","cache"');
+    expect(imap.bodies.has(id)).toBe(true);
+  });
+
   it('keeps no body for a row an expunge check dropped while its download waited to be kept', async () => {
     expect.hasAssertions();
     const imap = createImap();

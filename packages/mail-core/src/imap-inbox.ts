@@ -1363,6 +1363,21 @@ export function createImapInbox(
       }
     }
   };
+  // Keeps the history row a search shows an open reader, with the segment that holds it, so it
+  // outlasts the search and its folder's cache.
+  const keepReaderRow = (id: string) => {
+    const row = searchedRow(id);
+    if (row === undefined) {
+      return;
+    }
+    readerRows.set(id, row);
+    const segment = [...(searchedSegments.get(row.folder) ?? [])].find(
+      ([, rows]) => rows.some((message) => message.id === id),
+    )?.[0];
+    if (segment !== undefined) {
+      readerSegments.set(id, segment);
+    }
+  };
   // Another mailbox, or none, reads each searched folder's history again.
   const forgetSearched = () => {
     readerRows.clear();
@@ -4699,15 +4714,8 @@ export function createImapInbox(
         }
         historySearches.delete(folder);
         for (const id of readers.keys()) {
-          const row = searchedRow(id);
-          if (row?.folder === folder) {
-            readerRows.set(id, row);
-            const segment = [...(searchedSegments.get(folder) ?? [])].find(
-              ([, rows]) => rows.some((message) => message.id === id),
-            )?.[0];
-            if (segment !== undefined) {
-              readerSegments.set(id, segment);
-            }
+          if (searchedRow(id)?.folder === folder) {
+            keepReaderRow(id);
           }
         }
         searchedSegments.delete(folder);
@@ -4840,6 +4848,7 @@ export function createImapInbox(
     // Visible readers keep their body; the last one to close releases it.
     retainMessage: (id: string, reader?: symbol) => {
       readers.set(id, (readers.get(id) ?? 0) + 1);
+      keepReaderRow(id);
       if (reader === undefined) {
         legacyReaders.set(id, (legacyReaders.get(id) ?? 0) + 1);
       } else {
