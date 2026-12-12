@@ -1472,7 +1472,7 @@ describe('mail profiles', () => {
     ]);
   });
 
-  it('stores a signature chosen during foreground verification once it finishes', async () => {
+  it('stores a signature and a Color chosen during foreground verification once it finishes', async () => {
     expect.hasAssertions();
     const { vault, mailboxId } = await connected();
     const id = await mailboxId();
@@ -1496,12 +1496,15 @@ describe('mail profiles', () => {
     const resuming = store.resume();
     await entered.promise;
     const choosing = store.chooseSignature(id, signed('Alex'));
+    const coloring = store.colorMailbox(id, 'teal');
     release.resolve(undefined);
-    await Promise.all([resuming, choosing]);
+    await Promise.all([resuming, choosing, coloring]);
     expect(signatures(store.getSnapshot().snapshot)).toStrictEqual([
       [expect.any(String), ['Alex']],
     ]);
+    expect(mailboxesOf(store.getSnapshot().snapshot)[0]?.color).toBe('teal');
     expect(store.getSnapshot().signatureFailure).toBeUndefined();
+    expect(store.getSnapshot().colorFailure).toBeUndefined();
   });
 
   it('removes only a Profile that owns no live connection', async () => {

@@ -277,6 +277,12 @@ Settings › **Accounts** lists each Mail Profile's Mailbox Connections in a Swi
 on its edit mode, whose drag handles reorder a connection within its Profile, and
 **Use Standard Order** returns every Profile to the order its connections were added.
 A move that cannot be saved keeps the last order and shows a toast with **Try Again**.
+Each row also starts with the connection's Color dot and names its Color in words
+([#3997](https://github.com/unwired-dev/product/issues/3997)). Outside Edit, the row opens
+its **Color** page, a SwiftUI `List` of No color and the five Colors with a check on the
+saved one; a choice saves it, and the connection's unread dots in the message list take it.
+A save that fails keeps the last Color and shows a toast naming both Colors, with
+**Try Again**.
 
 ## Install and run
 

@@ -1,4 +1,3 @@
-import type { Translate } from '@private-email/localization';
 import type {
   MailboxConnection,
   ProfileColor,
@@ -10,6 +9,8 @@ import type { ReactElement } from 'react';
 import { profileMailboxes } from '@private-email/mail-core/mailboxes';
 import { profileName } from '@private-email/mail-core/profile-windows';
 import {
+  connectionColorFailure,
+  connectionColorName,
   orderedProfiles,
   profilesOf,
   refusedOrders,
@@ -49,9 +50,6 @@ const offered = [
   'teal',
   'green',
 ] as const;
-
-const colorName = (t: Translate, color: ProfileColor | undefined) =>
-  t(color === undefined ? 'connectionColors.none' : `profiles.colors.${color}`);
 
 type Choice = Readonly<{ connection: string; color: ProfileColor | undefined }>;
 
@@ -101,13 +99,11 @@ export function ConnectionColorToast({
     return null;
   }
   const failed = (connection: string) =>
-    t('connectionColors.saveFailed', {
-      color: colorName(t, chosen.color),
+    connectionColorFailure(
+      t,
+      { chosen: chosen.color, current: mailbox.color },
       connection,
-      current: colorName(t, mailbox.color),
-      ...(chosen.color === undefined && { context: 'cleared' }),
-      ...(mailbox.color === undefined && { context: 'uncolored' }),
-    });
+    );
   return (
     <Toast
       open={colorFailure === chosen.connection}
@@ -453,7 +449,7 @@ export function ConnectionColors({
                   accessibilityLabel={t('connectionColors.row', {
                     provider,
                     address: mailbox.address,
-                    color: colorName(t, mailbox.color),
+                    color: connectionColorName(t, mailbox.color),
                   })}>
                   <Dot color={mailbox.color} />
                   <PopUp
@@ -462,10 +458,10 @@ export function ConnectionColors({
                       address: mailbox.address,
                     })}
                     disabled={busy}
-                    label={colorName(t, mailbox.color)}
+                    label={connectionColorName(t, mailbox.color)}
                     items={offered.map((color) => ({
                       key: color ?? 'none',
-                      title: colorName(t, color),
+                      title: connectionColorName(t, color),
                       symbol: color === undefined ? 'circle' : 'circle.fill',
                       symbolColor: fills[color ?? 'none'],
                       checked: color === mailbox.color,

@@ -77,9 +77,10 @@ Work's Outbox when the Primary Profile is checked
 ([#1912](https://github.com/unwired-dev/product/issues/1912)).
 In `registration-performance` the synthetic Convex refuses the second Color save of a
 connection's display record once, and the second save of an order once, for the Mac
-connection colors journey
+and the iPhone and iPad connection colors journeys
 ([#3802](https://github.com/unwired-dev/product/issues/3802),
-[#3891](https://github.com/unwired-dev/product/issues/3891)).
+[#3891](https://github.com/unwired-dev/product/issues/3891),
+[#3997](https://github.com/unwired-dev/product/issues/3997)).
 Its synthetic [Private Sync](private-product-sync.md#deterministic-evidence)
 backend keeps the run's encrypted records in the same Keychain service, so new
 accounts present a Recovery Key and relaunches keep their keys. Like Convex, it

@@ -4918,6 +4918,40 @@ final class InboxTests: XCTestCase {
     where UIDevice.current.userInterfaceIdiom == .pad
       && issue.element?.identifier == "select-messages" && label == "Select":
       return "Select glass button, whose drawn label passes contrast (#3604)"
+    // iPhone's Accounts and Color page footers, which grow with the text size all the same:
+    // testConnectionOrder and testConnectionColors measure them (#3997).
+    case .dynamicType
+    where UIDevice.current.userInterfaceIdiom == .phone
+      && issue.compactDescription == "Dynamic Type font sizes are partially unsupported"
+      && issue.element?.elementType == .staticText
+      && (screen == "Accounts"
+        && label
+          == "Tap Edit, then drag to reorder within a Profile. Order and colors sync to your other devices."
+        || screen.hasPrefix("Color")
+          && label
+            == "The dot appears with the connection’s name and tints its unread dots. VoiceOver reads the color."):
+      return "Accounts or Color page footer, which grows with the text size (#3997)"
+    // On iPad, with the failure toast showing, the audit can report any of the Color page's header,
+    // Color names and footer, and Try Again, as partly growing, several in one run or none. Each
+    // passes the audit on "Color" and at the largest text size, where testConnectionColors measures
+    // the header and footer growing, and Try Again's width with the toast showing (#3997).
+    case .dynamicType
+    where UIDevice.current.userInterfaceIdiom == .pad && screen == "Color, save failed"
+      && issue.compactDescription == "Dynamic Type font sizes are partially unsupported"
+      && (issue.element?.elementType == .staticText
+        && [
+          "Gmail · other@example.invalid", "No color", "Blue", "Indigo", "Purple", "Teal", "Green",
+          "The dot appears with the connection’s name and tints its unread dots. VoiceOver reads the color.",
+        ].contains(label)
+        || issue.element?.elementType == .button && label == "Try Again"):
+      return "Color page under the failure toast, which grows with the text size (#3997)"
+    // The iPad toast's Try Again, a SwiftUI button on glass, fails the contrast audit in Light,
+    // though its drawn label measures 10.2:1 against the toast (#3997).
+    case .contrast
+    where UIDevice.current.userInterfaceIdiom == .pad && screen == "Color, save failed"
+      && ProcessInfo.processInfo.environment["UNWIRED_APPEARANCE"] == "light"
+      && issue.element?.elementType == .button && label == "Try Again":
+      return "toast's glass Try Again, whose drawn label passes contrast (#3997)"
     // WCAG sets no contrast for an inactive control, such as the Link Editor's Apply before a link.
     case .contrast where issue.element?.elementType == .button && issue.element?.isEnabled == false:
       return "inactive control"
@@ -5494,8 +5528,13 @@ final class InboxTests: XCTestCase {
     addMailbox("Microsoft 365 and Outlook", in: app)
     XCTAssertTrue(text("casey@example.invalid", in: app).waitForExistence(timeout: 15))
     openSettings("Accounts", in: app)
-    let gmail = text("other@example.invalid", in: app)
-    let microsoft = text("casey@example.invalid", in: app)
+    // Each row reads its provider, address and Color as one element, a button outside Edit.
+    let row = { (name: String) in
+      app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", name))
+        .firstMatch
+    }
+    let gmail = row("Gmail, other@example.invalid")
+    let microsoft = row("Microsoft, casey@example.invalid")
     XCTAssertTrue(gmail.waitForExistence(timeout: 15))
     XCTAssertLessThan(gmail.frame.minY, microsoft.frame.minY)
     attachScreen(pad ? "P1 Connections" : "I1 Connections", of: screen, to: self)
@@ -5519,9 +5558,137 @@ final class InboxTests: XCTestCase {
     standard.tap()
     waitUntil { gmail.frame.minY < microsoft.frame.minY }
     try audit(app, "Accounts")
-    // Use Standard Order grows with the text size, which the audit misses for the hosted button.
+    // Use Standard Order and the footer grow with the text size, which the audit misses at times.
     let height = standard.frame.height
     XCTAssertGreaterThan(height, 0)
+    let footer = app.staticTexts.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Tap Edit, then drag")
+    ).firstMatch
+    let footerHeight = footer.frame.height
+    XCTAssertGreaterThan(footerHeight, 0)
+    openAccountsAtLargestText(app, pad: pad)
+    // At this size the list builds the button's row only once it scrolls into view.
+    XCTAssertTrue(gmail.waitForExistence(timeout: 15))
+    for _ in 0..<10 where !(standard.exists && standard.isHittable) { app.swipeUp() }
+    XCTAssertTrue(standard.isHittable)
+    XCTAssertGreaterThan(standard.frame.height, height * 1.5)
+    XCTAssertGreaterThan(footer.frame.height, footerHeight * 1.5)
+    attachScreen("Accounts at the largest text size", of: screen, to: self)
+  }
+
+  // #3997: Settings › Accounts names each account's Color, and its row opens the Color page, where
+  // a choice saves it. The synthetic Convex refuses the second Color save once, which keeps the last
+  // Color and offers Try Again.
+  func testConnectionColors() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    app.buttons["Continue"].tap()
+    app.buttons["Sign in with Apple"].tap()
+    XCTAssertTrue(app.buttons["Microsoft 365 and Outlook"].waitForExistence(timeout: 15))
+    app.buttons["Microsoft 365 and Outlook"].tap()
+    XCTAssertTrue(text("connected on this device", in: app).waitForExistence(timeout: 15))
+    openSettings("Email Accounts", in: app)
+    addMailbox("Gmail", in: app)
+    XCTAssertTrue(text("other@example.invalid", in: app).waitForExistence(timeout: 15))
+    openSettings("Account & Devices", in: app)
+    enter(
+      String(app.staticTexts["recovery-key"].label.suffix(4)),
+      into: app.textFields["Last four characters"], in: app)
+    app.buttons["Confirm Recovery Key"].tap()
+    XCTAssertTrue(
+      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Quarterly planning"))
+        .firstMatch.waitForExistence(timeout: 30))
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    // An app screenshot clips the landscape iPad window to its portrait bounds.
+    let screen: any XCUIScreenshotProviding = pad ? XCUIScreen.main : app
+    if pad {
+      rotate(app, to: .landscapeLeft)
+      app.buttons["Settings"].firstMatch.tap()
+    } else {
+      app.buttons["Back to Mailboxes"].tap()
+      app.buttons["Account"].tap()
+    }
+    openSettings("Accounts", in: app)
+    let row = app.buttons["Gmail, other@example.invalid, No color"]
+    XCTAssertTrue(row.waitForExistence(timeout: 15))
+    XCTAssertTrue(app.buttons["Microsoft, casey@example.invalid, No color"].exists)
+    // Taps land in the blank middle of each row, which the whole row answers.
+    let middle = CGVector(dx: 0.62, dy: 0.5)
+    row.coordinate(withNormalizedOffset: middle).tap()
+    let blue = app.buttons["Blue"]
+    XCTAssertTrue(blue.waitForExistence(timeout: 15))
+    XCTAssertTrue(app.buttons["No color"].isSelected)
+    try audit(app, "Color")
+    blue.coordinate(withNormalizedOffset: middle).tap()
+    waitUntil { blue.isSelected }
+    app.buttons["Teal"].tap()
+    let failed = app.staticTexts.matching(
+      NSPredicate(format: "label == %@", "Couldn’t save Teal. other@example.invalid stays Blue."))
+    XCTAssertTrue(failed.firstMatch.waitForExistence(timeout: 15))
+    XCTAssertTrue(blue.isSelected)
+    attachScreen(pad ? "P2 Color, save failed" : "I2 Color, save failed", of: screen, to: self)
+    try audit(app, "Color, save failed")
+    // The header and footer grow with the text size, which the audit at times misses for them.
+    let header = app.staticTexts["Gmail · other@example.invalid"]
+    let footer = app.staticTexts.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "The dot appears")
+    ).firstMatch
+    XCTAssertTrue(header.waitForExistence(timeout: 15))
+    let heights = (header: header.frame.height, footer: footer.frame.height)
+    XCTAssertGreaterThan(heights.header, 0)
+    XCTAssertGreaterThan(heights.footer, 0)
+    let retry = app.buttons["Try Again"]
+    // Its width, as its height starts at the 44pt touch target's minimum.
+    let retryWidth = retry.frame.width
+    XCTAssertGreaterThan(retryWidth, 0)
+    retry.tap()
+    let teal = app.buttons["Teal"]
+    waitUntil { teal.isSelected }
+    if pad {
+      app.buttons["Back"].firstMatch.tap()
+    } else {
+      app.navigationBars.buttons["BackButton"].tap()
+    }
+    XCTAssertTrue(
+      app.buttons["Gmail, other@example.invalid, Teal"].waitForExistence(timeout: 15))
+    attachScreen(pad ? "P1 Accounts, colored" : "I1 Accounts, colored", of: screen, to: self)
+    // The Inbox's unread dots of the Gmail mailbox take Teal.
+    if !pad {
+      app.navigationBars.buttons["BackButton"].tap()
+    }
+    app.buttons[settingsExit].firstMatch.tap()
+    XCTAssertTrue(
+      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Quarterly planning"))
+        .firstMatch.waitForExistence(timeout: 30))
+    attachScreen("Inbox, Gmail colored Teal", of: screen, to: self)
+    openAccountsAtLargestText(app, pad: pad)
+    let gmail = app.buttons["Gmail, other@example.invalid, Teal"]
+    XCTAssertTrue(gmail.waitForExistence(timeout: 15))
+    gmail.tap()
+    XCTAssertTrue(header.waitForExistence(timeout: 15))
+    XCTAssertGreaterThan(header.frame.height, heights.header * 1.5)
+    // Audited before scrolling to the footer, which tucks the top rows under the navigation bar.
+    try audit(app, "Color at the largest text size")
+    // A relaunch starts the synthetic Convex again, which refuses this second Color save too, so the
+    // toast's Try Again shows at this size.
+    blue.tap()
+    waitUntil { blue.isSelected }
+    app.buttons["Purple"].tap()
+    XCTAssertTrue(retry.waitForExistence(timeout: 15))
+    XCTAssertGreaterThan(retry.frame.width, retryWidth * 1.5)
+    for _ in 0..<10 where !(footer.exists && footer.isHittable) { app.swipeUp() }
+    XCTAssertTrue(footer.isHittable)
+    XCTAssertGreaterThan(footer.frame.height, heights.footer * 1.5)
+    attachScreen("Color at the largest text size", of: screen, to: self)
+  }
+
+  // Relaunches the app at the largest text size and opens Settings › Accounts.
+  private func openAccountsAtLargestText(_ app: XCUIApplication, pad: Bool) {
     app.terminate()
     app.launchArguments += [
       "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
@@ -5544,12 +5711,6 @@ final class InboxTests: XCTestCase {
       }
     }
     openSettings("Accounts", in: app)
-    // At this size the list builds the button's row only once it scrolls into view.
-    XCTAssertTrue(gmail.waitForExistence(timeout: 15))
-    for _ in 0..<10 where !(standard.exists && standard.isHittable) { app.swipeUp() }
-    XCTAssertTrue(standard.isHittable)
-    XCTAssertGreaterThan(standard.frame.height, height * 1.5)
-    attachScreen("Accounts at the largest text size", of: screen, to: self)
   }
 
   // #2898: on iPhone a Gmail reader's Reply, Labels, New Label and Move sheets each stay in place

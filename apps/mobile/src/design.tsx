@@ -450,6 +450,8 @@ const styles = StyleSheet.create({
   },
   toastSymbol: { width: 22, alignItems: 'center' },
   toastText: { flexShrink: 1 },
+  // With a fixed width, the message takes the room before the action, which keeps to the end.
+  toastFill: { flex: 1 },
   toastMessage: { ...textStyles.subheadlineEmphasized },
   toastDetail: { ...textStyles.footnote },
   // 6pt more before the action; its 44pt target extends 10pt above and below the 24pt content.
@@ -679,7 +681,7 @@ type ResponseKey = 'reply' | 'replyAll' | 'forward';
 export type OrganizeKey = 'archive' | 'trash' | 'pin';
 
 // Command-F, Command-1, Command-N and Command-Z.
-export type InboxKey = 'search' | 'allInboxes' | 'newMessage' | 'undo';
+type InboxKey = 'search' | 'allInboxes' | 'newMessage' | 'undo';
 
 // Command-A, Escape or Command-period, and Shift-Down and Shift-Up.
 export type SelectionKey = 'selectAll' | 'done' | 'extendDown' | 'extendUp';
@@ -1084,9 +1086,15 @@ export function Monogram({
   );
 }
 
+// A fixed capsule width, at most the space there is, gives the message the room before the action.
+const toastWidth = (width: number | undefined) =>
+  width === undefined
+    ? { capsule: null, text: null }
+    : { capsule: { width, maxWidth: '100%' as const }, text: styles.toastFill };
+
 // The glass toast: an optional symbol, the message with an optional second line, and one action.
 // It stays mounted while it fades out.
-// fallow-ignore-next-line complexity -- Each optional part shows or not; the unsubscribe and Thank and Reply suites show each.
+// fallow-ignore-next-line complexity -- Each optional part, and the fixed width, shows or not; the unsubscribe and Thank and Reply suites show each.
 export function Toast({
   open,
   symbol,
@@ -1096,6 +1104,7 @@ export function Toast({
   action,
   accessibilityLabel,
   onAction,
+  width,
 }: {
   readonly open: boolean;
   // None shows the message alone, as an outcome with its own Undo.
@@ -1109,6 +1118,8 @@ export function Toast({
   // The action's spoken name, when its label alone does not say what it acts on.
   readonly accessibilityLabel?: string | undefined;
   readonly onAction?: (() => void) | undefined;
+  // A frame's fixed capsule width, at most the space there is; without one the toast hugs its text.
+  readonly width?: number | undefined;
 }) {
   const colors = usePalette();
   const appearance = useAppearance();
@@ -1117,11 +1128,12 @@ export function Toast({
     return null;
   }
   const ink = { color: colors.textPrimary };
+  const fixed = toastWidth(width);
   return (
     <Animated.View
       accessibilityElementsHidden={!open}
       pointerEvents={open ? 'auto' : 'none'}
-      style={[styles.toast, motion.style]}>
+      style={[styles.toast, fixed.capsule, motion.style]}>
       <Glass cornerRadius={24} />
       {symbol === undefined ? null : (
         <View style={styles.toastSymbol}>
@@ -1132,7 +1144,7 @@ export function Toast({
           />
         </View>
       )}
-      <View style={styles.toastText}>
+      <View style={[styles.toastText, fixed.text]}>
         {/* At most the two lines DESIGN.md gives a toast; VoiceOver reads it whole. */}
         <Text
           accessibilityLabel={messageLabel}

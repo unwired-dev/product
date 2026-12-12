@@ -393,8 +393,19 @@ content.
   [Components](#components) describes how it opens.
 - A Mailbox Connection's display Color uses the system colors in
   `connectionPalette`, not the darker Profile Colors: a `●` before its name in
-  Settings › Accounts, beside its pop-up, and as its unread dots. A connection without
-  one shows a gray `○` and keeps `accent/unread`. The pop-up names the Color in words.
+  Settings › Accounts, beside its Mac pop-up and on each choice of the iPhone and iPad
+  Color page, and as its unread dots. A connection without one shows a gray `○` and keeps
+  `accent/unread`. The pop-up, and on iPhone and iPad the row, names the Color in words.
+  iPhone and iPad draw the dot and ring as the `circle.fill` and `circle` symbols in the
+  name's text style at small scale, not as text, which the contrast audit would measure,
+  and hide them from accessibility. The row ends with the Color's name before its
+  chevron, 8pt on iPhone and 10.5pt on iPad: on iPhone in Body, `text/secondary` in Light and `labelSecondary` in Dark as
+  the I1 frames bind them, with a 17pt semibold `labelTertiary` chevron; on iPad in
+  Subheadline Medium `text/secondary` with a 12pt semibold `text/secondary` chevron symbol, the 6×11pt ink of P1's 15pt text chevron.
+  The Color page's separators start under the dot. Its failed-save toast, and Accounts'
+  order-failure toast, sit where the I2 and P2 frames place it: 74pt from the bottom of
+  the iPhone screen, clear of the home indicator, and 12pt above the window's edge on
+  iPad, where it is P2's capsule, up to 502pt within the detail column's insets, with Try Again at its end. While the toast shows, the Color page's list ends above it.
 - Monograms and avatars are circles. A Mail Profile monogram fills the circle
   with its Profile Color (Graphite is `brand/monogram`) and shows its Icon, an SF
   Symbol at regular weight, or its name's first letter in `brand/on-deep`. On Mac

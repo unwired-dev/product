@@ -153,6 +153,8 @@ export type SettingsDetail = Readonly<{
   backOnly?: boolean;
   // The content draws the title as its heading, so iPhone's bar leaves it out.
   heading?: boolean;
+  // The content is a system list, which scrolls itself.
+  list?: boolean;
 }>;
 
 // The detail's title in iPhone's bar, unless its content draws it as a heading.
@@ -661,7 +663,8 @@ function SettingsColumn({
         accessory={
           <>
             {accessory}
-            {edit === undefined ? null : (
+            {/* Edit belongs to the destination's list, not to a detail over it. */}
+            {edit === undefined || detail !== undefined ? null : (
               <Host matchContents>
                 <SwiftUIButton
                   label={t(edit.editing ? 'common.done' : 'settings.edit')}
@@ -1053,7 +1056,9 @@ export function SettingsWorkspace({
 // destination, the focused field and an IMAP form's Connect stay above the keyboard (#3090).
 export function DetailContent({ detail }: { readonly detail: SettingsDetail }) {
   const scroll = useRef<KeyboardAwareScrollViewRef>(null);
-  return (
+  return detail.list === true ? (
+    <View style={styles.page}>{detail.content}</View>
+  ) : (
     <KeyboardAwareScrollView
       ref={scroll}
       contentContainerStyle={styles.content}
