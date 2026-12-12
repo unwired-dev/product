@@ -830,7 +830,10 @@ with Gmail readers. `test/imap-sent-recipients.test.ts` checks which mail keeps 
 addressed to, and `test/imap-sent-history.test.ts` which saved Sent message to an address
 is the latest. `test/thread-mail.test.ts` lists the saved mail of pinned Threads. It also
 reopens a Thread offline, reads the saved Inbox body and downloads the missing Sent
-reply body on retry once the server is reachable.
+reply body on retry once the server is reachable. When the synthetic server recreates
+Sent with a new UIDVALIDITY and reuses the reply's UID for unrelated mail with the
+same subject, the old reply reports a missing body. After a refresh, the Thread
+lists the new linked reply and the original message, and the new reply opens.
 `test/imap-attachments.test.ts` lists an attachment without a server
 read, downloads its exact bytes from the message source, opens and shares it, and covers
 an unreachable server, a refused password, locked storage, an expunged message,
