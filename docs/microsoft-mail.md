@@ -523,6 +523,12 @@ When 100 empty pages each link to a new page, the read stops as incomplete
 without requesting page 101. On retry, a Sent reply on the final page after
 99 empty pages joins the opened message and the read completes.
 
+Another test reads one message per page from synthetic Graph. When a reply
+moves from Sent Items to Deleted Items, the refreshed Inbox Thread keeps the
+archived message and omits the reply. The reply’s own Thread in Deleted Items
+lists only that message, without Sent recipients. Moving it back and refreshing
+restores the reply once, in order, with its recipients.
+
 History tests in `packages/mail-core/test/microsoft-history.test.ts` download the
 Inbox, Sent Items, Archive and a folder of the mailbox's own while leaving out Deleted
 Items, list messages sharing one receipt across pages once each, also when messages

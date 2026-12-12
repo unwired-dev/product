@@ -441,14 +441,26 @@ describe('reading the rest of a Thread from its provider', () => {
     });
     await inbox.load();
 
-    await expect(inbox.findThread(latest)).resolves.toBe('complete');
+    const expectSentReply = async () => {
+      await expect(inbox.findThread(latest)).resolves.toBe('complete');
+      expect(threadOf(inbox, latest)).toStrictEqual([latest, sent, archived]);
+      expect(heldMessage(inbox, archived)?.labels).toContain('ARCHIVE');
+      expect(heldMessage(inbox, sent)).toMatchObject({
+        labels: expect.arrayContaining(['SENT']),
+        recipients: ['maya@example.invalid'],
+      });
+    };
+    await expectSentReply();
 
-    expect(threadOf(inbox, latest)).toStrictEqual([latest, sent, archived]);
-    expect(heldMessage(inbox, archived)?.labels).toContain('ARCHIVE');
-    expect(heldMessage(inbox, sent)).toMatchObject({
-      labels: expect.arrayContaining(['SENT']),
-      recipients: ['maya@example.invalid'],
-    });
+    graph.move(sent, 'deleteditems');
+    await expect(inbox.findThread(latest)).resolves.toBe('complete');
+    expect(threadOf(inbox, latest)).toStrictEqual([latest, archived]);
+    expect(threadOf(inbox, sent)).toStrictEqual([sent]);
+    expect(heldMessage(inbox, sent)?.labels).toContain('TRASH');
+    expect(heldMessage(inbox, sent)?.recipients).toBeUndefined();
+
+    graph.move(sent, 'sentitems');
+    await expectSentReply();
   });
 
   it('keeps the previous Microsoft Thread until a failed second page succeeds on retry', async () => {
