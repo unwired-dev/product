@@ -143,7 +143,8 @@ export function OfferThankAndReply({
       key: `${target}\nthank`,
       title: t('message.thankAndReply', { introducer, introduced }),
       subtitle: t('message.thankAndReplyMove', { introducer }),
-      symbol: 'arrowshape.turn.up.left',
+      // P1 draws the item without a symbol.
+      symbol: '',
       disabled,
       run: () => {
         thank();
@@ -225,7 +226,7 @@ export function ThankReview({
           <View style={styles.buttons}>
             <View style={styles.button}>
               <Button
-                size="compact"
+                size="small"
                 label={t('drafts.introduction.keep')}
                 disabled={disabled}
                 onPress={onKeep}
@@ -233,7 +234,7 @@ export function ThankReview({
             </View>
             <View style={styles.button}>
               <Button
-                size="compact"
+                size="small"
                 fill="accent"
                 label={t('drafts.introduction.apply')}
                 disabled={disabled}

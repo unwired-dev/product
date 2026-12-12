@@ -408,6 +408,7 @@ const styles = StyleSheet.create({
   buttonFill: {
     minHeight: 28,
     justifyContent: 'center',
+    alignItems: 'center',
     paddingHorizontal: spacing.m,
     borderRadius: radius.control,
     borderCurve: 'continuous',
@@ -453,6 +454,8 @@ const styles = StyleSheet.create({
   toastDetail: { ...textStyles.footnote },
   // 6pt more before the action; its 44pt target extends 10pt above and below the 24pt content.
   toastAction: { marginLeft: 6, marginVertical: -10 },
+  // Without a symbol, #1676's P3 frames set the action 26pt from the message.
+  toastActionApart: { marginLeft: 16 },
   notice: {
     gap: spacing.s,
     paddingHorizontal: spacing.m,
@@ -1145,7 +1148,10 @@ export function Toast({
       {action === undefined ? null : (
         <Host
           matchContents
-          style={styles.toastAction}>
+          style={[
+            styles.toastAction,
+            symbol === undefined && styles.toastActionApart,
+          ]}>
           <SwiftUIButton
             // A press the system delivers once the toast starts to close does nothing.
             onPress={() => {
@@ -1354,7 +1360,8 @@ export function Button({
   readonly label: string;
   readonly onPress: () => void;
   readonly fill?: 'accent' | 'quiet';
-  readonly size?: 'regular' | 'compact';
+  // Small is compact with 13/16 labels, as Thank and Reply's review card draws them (#3999).
+  readonly size?: 'regular' | 'compact' | 'small';
   readonly disabled?: boolean;
   readonly destructive?: boolean;
   readonly accessibilityLabel?: string;
@@ -1363,7 +1370,7 @@ export function Button({
   const { fontScale, width } = useWindowDimensions();
   const inline = use(InlineButtons);
   const primary = fill === 'accent';
-  const compact = size === 'compact';
+  const compact = size !== 'regular';
   const filled = {
     backgroundColor: primary ? colors.accentFill : colors.fillQuiet,
   };
@@ -1372,8 +1379,13 @@ export function Button({
     color = colors.statusDestructive;
   }
   let labelStyle = primary ? textStyles.headline : textStyles.body;
-  if (compact) {
+  if (size === 'compact') {
     labelStyle = textStyles.subheadline;
+  } else if (size === 'small') {
+    labelStyle = {
+      ...typography.ipadList.subheadline,
+      fontWeight: primary ? '600' : '400',
+    };
   }
   const text = <Text style={[labelStyle, { color }]}>{label}</Text>;
   const matched = inline ? true : { vertical: true };
