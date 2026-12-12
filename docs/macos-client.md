@@ -272,7 +272,9 @@ they work only in an Inbox window with no open sheet and no focused text field,
 text view or web view (a formatted message body or the Draft editor page),
 which keep the keys for typing. Their Edit menu items are hidden, as the
 approved menu frames draw none; the Keyboard Shortcuts sheet lists them
-([#3444](https://github.com/unwired-dev/product/issues/3444)). While the window
+([#3444](https://github.com/unwired-dev/product/issues/3444)), and the row and
+header context menus show them beside their items
+([#3986](https://github.com/unwired-dev/product/issues/3986)). While the window
 is selecting, each presses the selection pane's matching Archive, Delete or Pin
 (Unpin) instead, while that button is offered; with nothing selected they do
 nothing ([#3746](https://github.com/unwired-dev/product/issues/3746)).

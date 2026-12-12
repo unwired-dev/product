@@ -23,6 +23,9 @@ export type MenuItem = Readonly<{
   checked?: boolean;
   // On the Mac, a value such as a time trailing the title on its line, in a right-aligned column.
   detail?: string;
+  // On the Mac, the key the app answers with this action, shown in the menu's shortcut column; the
+  // item itself never handles it.
+  shortcut?: Shortcut;
   // An action shown but unavailable now, and a spoken name fuller than its title.
   disabled?: boolean;
   accessibilityLabel?: string;
@@ -35,6 +38,9 @@ export type MenuItem = Readonly<{
     | Readonly<{ items: readonly MenuItem[] }>
     | Readonly<{ sections: readonly MenuSection[] }>
   );
+
+// A key equivalent as shown: a character, or Delete, optionally with Shift.
+export type Shortcut = Readonly<{ key: string; shift?: boolean }>;
 
 // A group of items set apart by separators; a palette shows them side by side on iPhone and iPad,
 // where a title heads the group.
@@ -53,6 +59,7 @@ export type NativeMenuItem = Readonly<{
   subtitle?: string | undefined;
   checked?: boolean | undefined;
   detail?: string | undefined;
+  shortcut?: Shortcut | undefined;
   disabled?: boolean | undefined;
   accessibilityLabel?: string | undefined;
   monogram?: Monogram | undefined;
@@ -74,6 +81,7 @@ export const menuState = (sections: readonly MenuSection[]) => {
         subtitle,
         checked,
         detail,
+        shortcut,
         disabled,
         accessibilityLabel,
         monogram,
@@ -87,6 +95,7 @@ export const menuState = (sections: readonly MenuSection[]) => {
         subtitle,
         checked,
         ...(detail === undefined ? {} : { detail }),
+        ...(shortcut === undefined ? {} : { shortcut }),
         disabled,
         accessibilityLabel,
         monogram,
@@ -126,6 +135,21 @@ export const messageCommands = (
       command.target?.id === target.id && command.disabled === undefined,
   );
 
+// The keys the Mac answers for the open message, which its menus show as the frames draw them.
+const shortcuts: Readonly<Partial<Record<string, Shortcut>>> = {
+  reply: { key: 'r' },
+  replyAll: { key: 'r', shift: true },
+  forward: { key: 'f' },
+  archive: { key: 'e' },
+  trash: { key: 'delete' },
+  pin: { key: 'l', shift: true },
+  unpin: { key: 'l', shift: true },
+};
+const shortcutOf = (name: string) => {
+  const shortcut = shortcuts[name];
+  return shortcut === undefined ? {} : { shortcut };
+};
+
 // The offered commands among `entries`, in their order; a command with choices is a submenu.
 const commandItems = (
   target: CommandTarget,
@@ -162,6 +186,7 @@ const commandItems = (
             title,
             symbol,
             destructive: id === 'trash',
+            ...shortcutOf(id),
             run,
           },
         ];
@@ -223,6 +248,7 @@ export const rowContextMenu = (
               title,
               symbol,
               destructive: name === 'trash',
+              ...shortcutOf(name),
               run: action.run,
             },
           ];
