@@ -135,7 +135,7 @@ native peers (gesture handler, Reanimated and Worklets) are explicitly installed
 for reproducible autolinking. `react-dom` is a development peer requirement and
 must not appear in the iOS production bundle.
 
-The selected baseline is Expo SDK 58 (`expo` 58.1.2, React Native 0.88.2,
+The selected baseline is Expo SDK 58 (`expo` 58.1.3, React Native 0.88.2,
 React 19.3.0), the SDK the [Expo Duo guide](https://expo.dev/blog/supporting-iphone-duo) names
 for Duo development, with every native peer at its SDK 58 bundled version. The
 Mac host keeps its separate `catalogs.macos` renderer (react-native-macos 0.83.1)
@@ -179,8 +179,8 @@ exceptions for the same packages, then verify a frozen install and
 
 ### Navigation
 
-The shell uses the navigation React Native Screens 4.31.0 and Expo Router 58.0.35
-provide on Expo 58.1.2 and React Native 0.88.2:
+The shell uses the navigation React Native Screens 4.31.0 and Expo Router 58.1.0
+provide on Expo 58.1.3 and React Native 0.88.2:
 
 - `Split.Host` with Mailboxes, Inbox and reader `Split.Column`s in
   [`app/_layout.tsx`](../apps/mobile/app/_layout.tsx). The split API is experimental
