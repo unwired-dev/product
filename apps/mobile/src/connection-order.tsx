@@ -84,7 +84,8 @@ const styles = StyleSheet.create({
   toast: {
     position: 'absolute',
     left: spacing.l,
-    right: spacing.l,
+    // P2 centres its capsule 2pt before the detail column's centre.
+    right: device === 'ipad' ? spacing.l + 4 : spacing.l,
     bottom: toastBottom,
     alignItems: 'center',
   },
@@ -349,7 +350,8 @@ export function ConnectionOrderSettings({
                             }
                             modifiers={[
                               font({
-                                size: device === 'ipad' ? 15 : 17,
+                                // P1's chevron ink measures 6×11pt.
+                                size: device === 'ipad' ? 12 : 17,
                                 weight: 'semibold',
                               }),
                             ]}

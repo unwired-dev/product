@@ -401,11 +401,11 @@ content.
   and hide them from accessibility. The row ends with the Color's name 8pt before its
   chevron: on iPhone in Body, `text/secondary` in Light and `labelSecondary` in Dark as
   the I1 frames bind them, with a 17pt semibold `labelTertiary` chevron; on iPad in
-  Subheadline Medium `text/secondary` with a 15pt semibold `text/secondary` chevron.
+  Subheadline Medium `text/secondary` with a 12pt semibold `text/secondary` chevron symbol, the 6×11pt ink of P1's 15pt text chevron.
   The Color page's separators start under the dot. Its failed-save toast, and Accounts'
   order-failure toast, sit where the I2 and P2 frames place it: 74pt from the bottom of
   the iPhone screen, clear of the home indicator, and 12pt above the window's edge on
-  iPad, where it is P2's 502pt capsule, with Try Again at its end. While the toast shows, the Color page's list ends above it.
+  iPad, where it is P2's 502pt capsule where the detail column has room, otherwise the column's width, with Try Again at its end. While the toast shows, the Color page's list ends above it.
 - Monograms and avatars are circles. A Mail Profile monogram fills the circle
   with its Profile Color (Graphite is `brand/monogram`) and shows its Icon, an SF
   Symbol at regular weight, or its name's first letter in `brand/on-deep`. On Mac

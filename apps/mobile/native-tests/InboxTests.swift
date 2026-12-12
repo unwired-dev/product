@@ -4856,6 +4856,20 @@ final class InboxTests: XCTestCase {
           && label
             == "The dot appears with the connection’s name and tints its unread dots. VoiceOver reads the color."):
       return "Accounts or Color page footer, which grows with the text size (#3997)"
+    // On iPad, with the failure toast showing, the audit reports one of the Color page's header,
+    // Color names and footer, or Try Again, as partly growing in each run. Each passes the audit on
+    // "Color" and at the largest text size, where testConnectionColors measures the header, footer
+    // and Try Again growing (#3997).
+    case .dynamicType
+    where UIDevice.current.userInterfaceIdiom == .pad && screen == "Color, save failed"
+      && issue.compactDescription == "Dynamic Type font sizes are partially unsupported"
+      && (issue.element?.elementType == .staticText
+        && [
+          "Gmail · other@example.invalid", "No color", "Blue", "Indigo", "Purple", "Teal", "Green",
+          "The dot appears with the connection’s name and tints its unread dots. VoiceOver reads the color.",
+        ].contains(label)
+        || issue.element?.elementType == .button && label == "Try Again"):
+      return "Color page under the failure toast, which grows with the text size (#3997)"
     // The iPad toast's Try Again, a SwiftUI button on glass, fails the contrast audit in Light,
     // though its drawn label measures 10.2:1 against the toast (#3997).
     case .contrast
@@ -5543,12 +5557,7 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(failed.firstMatch.waitForExistence(timeout: 15))
     XCTAssertTrue(blue.isSelected)
     attachScreen(pad ? "P2 Color, save failed" : "I2 Color, save failed", of: screen, to: self)
-    // On iPad the Dynamic Type audit reports a different row, header or footer of this page as
-    // partly growing in each run, though each passes it on "Color" without the toast and grows at
-    // the largest text size below.
-    try audit(
-      app, "Color, save failed",
-      for: pad ? XCUIAccessibilityAuditType.all.subtracting(.dynamicType) : .all)
+    try audit(app, "Color, save failed")
     // The header and footer grow with the text size, which the audit at times misses for them.
     let header = app.staticTexts["Gmail · other@example.invalid"]
     let footer = app.staticTexts.matching(
@@ -5558,7 +5567,11 @@ final class InboxTests: XCTestCase {
     let heights = (header: header.frame.height, footer: footer.frame.height)
     XCTAssertGreaterThan(heights.header, 0)
     XCTAssertGreaterThan(heights.footer, 0)
-    app.buttons["Try Again"].tap()
+    let retry = app.buttons["Try Again"]
+    // Its width, as its height starts at the 44pt touch target's minimum.
+    let retryWidth = retry.frame.width
+    XCTAssertGreaterThan(retryWidth, 0)
+    retry.tap()
     let teal = app.buttons["Teal"]
     waitUntil { teal.isSelected }
     if pad {
@@ -5586,6 +5599,13 @@ final class InboxTests: XCTestCase {
     XCTAssertGreaterThan(header.frame.height, heights.header * 1.5)
     // Audited before scrolling to the footer, which tucks the top rows under the navigation bar.
     try audit(app, "Color at the largest text size")
+    // A relaunch starts the synthetic Convex again, which refuses this second Color save too, so the
+    // toast's Try Again shows at this size.
+    blue.tap()
+    waitUntil { blue.isSelected }
+    app.buttons["Purple"].tap()
+    XCTAssertTrue(retry.waitForExistence(timeout: 15))
+    XCTAssertGreaterThan(retry.frame.width, retryWidth * 1.5)
     for _ in 0..<10 where !(footer.exists && footer.isHittable) { app.swipeUp() }
     XCTAssertTrue(footer.isHittable)
     XCTAssertGreaterThan(footer.frame.height, heights.footer * 1.5)

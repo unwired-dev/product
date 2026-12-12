@@ -1530,15 +1530,18 @@ largest text size".
 Microsoft, adds the synthetic Gmail mailbox and confirms the Recovery Key, then opens Settings ›
 Accounts, in landscape on iPad. Gmail's row reads "Gmail, other@example.invalid, No color" and
 opens its Color page, where No color is selected, and audits it. Blue saves; Teal, the second Color save, which
-the synthetic Convex refuses once, keeps Blue selected and shows "Couldn’t save Teal. other@example.invalid
-stays Blue.", captured as "I2 Color, save failed" (iPad: "P2 …") before the page's accessibility audit.
+the synthetic Convex refuses once, keeps Blue selected and shows "Couldn’t save Teal. Gmail stays Blue.", which VoiceOver reads
+with the address, "Couldn’t save Teal. other@example.invalid stays Blue.", captured as "I2 Color, save failed" (iPad: "P2 …") before the page's accessibility audit.
 **Try Again** saves Teal, and back on Accounts the row names it, captured as "I1 Accounts,
 colored" (iPad: "P1 …"). Settings' way back to the Inbox then shows Gmail's unread dots in Teal,
 captured as "Inbox, Gmail colored Teal". It then relaunches at the largest text size and opens the
 Color page again for a third audit, before scrolling, and its header and footer must each be at
-least half as tall again, captured as "Color at the largest text size". On iPad the save-failed audit leaves out Dynamic Type, which there reports a
-different row, header or footer each run. The audit reports iPhone's footer as only partly growing, and the iPad Light toast's glass **Try Again** as failing contrast though its drawn
-label measures 10.2:1; both are known gaps. Captures are named with the appearance.
+least half as tall again, captured as "Color at the largest text size". The relaunch starts the
+synthetic Convex again, so Blue saves and Purple is refused, and the toast's **Try Again** must be
+half as wide again as at the default size. The audit reports iPhone's footer as only partly
+growing; on iPad, with the toast showing, one of the page's header, Color names, footer or **Try
+Again** in each run; and the iPad Light toast's glass **Try Again** as failing contrast though its
+drawn label measures 10.2:1. All are known gaps. Captures are named with the appearance.
 
 ## iPhone and iPad New Label journey
 
