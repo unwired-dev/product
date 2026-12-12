@@ -7,7 +7,11 @@ import type {
 } from '../src/inbox-store.ts';
 
 import { createImapInbox } from '../src/imap-inbox.ts';
-import { createBodyLoads, createInboxStore } from '../src/inbox-store.ts';
+import {
+  createBodyLoads,
+  createInboxStore,
+  threadMessages,
+} from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 import { createSyntheticImap } from '../src/testing/imap-mailbox.ts';
 
@@ -47,6 +51,23 @@ const substituteFull = (
   const request = gmail.native.gmailRequest;
   gmail.native.gmailRequest = (...args) =>
     isFull(args[1]) ? reply(...args) : request(...args);
+};
+
+// Capture the body before removal, but deliver it afterwards.
+const holdBodyResponse = (gmail: ReturnType<typeof createSyntheticGmail>) => {
+  const captured = Promise.withResolvers<number>();
+  const release = Promise.withResolvers<undefined>();
+  const { gmailRequest } = gmail.native;
+  substituteFull(gmail, async (...request) => {
+    const reply = await gmailRequest(...request);
+    captured.resolve(reply.status);
+    await release.promise;
+    return reply;
+  });
+  return {
+    status: captured.promise,
+    release: () => release.resolve(undefined),
+  };
 };
 
 // Full-body replies wait until the test answers each one, recording the order Gmail was asked.
@@ -966,23 +987,45 @@ describe('reading Gmail message bodies', () => {
     const id = gmail.deliver();
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
-    const started = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
-    const { gmailRequest } = gmail.native;
-    substituteFull(gmail, async (...request) => {
-      const reply = await gmailRequest(...request);
-      started.resolve(undefined);
-      await release.promise;
-      return reply;
-    });
+    const held = holdBodyResponse(gmail);
     const pending = inbox.readMessage(id);
-    await started.promise;
+    await expect(held.status).resolves.toBe(200);
     gmail.archive(id);
     await inbox.load();
-    release.resolve(undefined);
+    held.release();
     await pending;
     expect(gmail.cachedBodies().size).toBe(0);
     expect(inbox.messageBody(id)).toBeUndefined();
+  });
+
+  it('discards a late body when a Thread refresh removes the reply from an open reader', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const reply = gmail.deliver({ thread: 'a1' });
+    gmail.archive(reply);
+    const opened = gmail.deliver({ thread: 'a1' });
+    const inbox = createInboxStore(gmail.native);
+    const thread = () =>
+      threadMessages(inbox.getSnapshot(), opened).map(({ id }) => id);
+    await inbox.load();
+    expect(thread()).toStrictEqual([opened]);
+    await inbox.findThread(opened);
+    expect(thread()).toStrictEqual([opened, reply]);
+
+    const close = inbox.retainMessage(reply);
+    const held = holdBodyResponse(gmail);
+    const pending = inbox.readMessage(reply);
+    await expect(held.status).resolves.toBe(200);
+    gmail.remove(reply);
+    await expect(inbox.findThread(opened)).resolves.toBe('complete');
+    expect(thread()).toStrictEqual([opened]);
+
+    held.release();
+    await pending;
+    expect(thread()).toStrictEqual([opened]);
+    expect(inbox.messageBody(reply)).toBeUndefined();
+    expect(gmail.cachedBodies().has(reply)).toBe(false);
+    close();
   });
 
   it('keeps displayed bodies available while other windows read more mail', async () => {
