@@ -20,14 +20,20 @@ cinnabar treatment.
   Keep the [Unsubscribe confirmation](../unsubscribe.md#the-iphone-and-ipad-reader).
   The three examples are independent; only the applicable offer appears.
 - **04 · [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3108-57463).**
-  Before Load Once and Always for This Sender, show the full address and say
-  that loading reveals the IP address and open time. Wrap rather than truncate
-  to fit the 101pt example. A saved exception still requires authentication.
+  In Ask, show the full sender address and explain that loading reveals the IP
+  address and open time. Wrap rather than truncate to fit the 101pt example.
+  Offer Always for This Sender or honor a saved exception only when the provider
+  reports the message as authenticated. Otherwise ask again and offer Load Once
+  ([#1995](https://github.com/unwired-dev/product/issues/1995)).
 - **07, 26 · [Mac](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3110-112461),
   [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3110-61623).**
   Keep the source day and time without inferring a calendar date. Separate
   closing the summary from dismissing its suggested follow-up.
 - **17, 18 · [iPad](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3107-82607).**
+  Automatic Private Cloud Thread summaries ([#1711](https://github.com/unwired-dev/product/issues/1711))
+  are off by default and require separate opt-in. Implementation awaits owner
+  approval after the first Private Cloud release. Until then, background
+  summaries stay on device.
   Prefix only generated previews with Summary. Preserve partial and stale
   warnings. Explain that turning off automatic summaries cancels pending work
   and deletes saved automatic summaries for selected mailboxes, not on-demand ones.

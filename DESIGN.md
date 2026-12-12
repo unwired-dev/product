@@ -543,11 +543,9 @@ form accessories, keyboards, status bar).
   [Mail Assistance Enablement](docs/message-summaries.md#mail-assistance-enablement)
   is off.
 - **Banners:** Translation, Remote Content and Authorization Needed use the quiet
-  fill and 10pt radius. Lead with the state and what the person can do. Put a
-  single short action beside the status when both fit. Stack controls below
-  longer text, multiple choices or warnings. Wrap for localization and larger
-  type rather than clipping, shrinking targets or hiding consent details.
-  Translation and remote-content
+  fill and 10pt radius. Stack actions below the message. Wrap for localization
+  and larger type rather than clipping, shrinking targets or hiding consent
+  details. Translation and remote-content
   consent belong beside their message in the reader, per
   [translation](docs/message-translation.md#behavior) and
   [remote-content requirements](docs/gmail-inbox.md#links-and-blocked-remote-content);
@@ -557,6 +555,9 @@ form accessories, keyboards, status bar).
   capsule buttons or text links. Inline, for a notice without a title: a 13pt
   symbol on the first line of the summary, which wraps beside it. A warning
   tints the banner with `status/warning` at 12%. iPad draws both at 1.15.
+- **Compact notices:** the Mac automatic replies notice (36) and iPhone reader
+  offers (37) put one action beside the status when both fit. Stack the action
+  below the text when space is tight.
 - **Compact iPhone reader:** the three examples in 37 represent different
   messages, not a stack. The mailing-list offer pairs Mailing list with
   Unsubscribe… (52pt). Verification shows the code, Not saved and Copy Code
