@@ -765,6 +765,40 @@ describe('the saved IMAP mail of some Threads', () => {
 describe("the saved IMAP mail of an opened message's Thread", () => {
   const root = '<plans@example.invalid>';
 
+  it('opens the same Thread offline from either reply when the original is missing', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Sent', ['sent']);
+    const parent = '<question@example.invalid>';
+    const subject = 'Re: Plans';
+    const received = `7.${imap.deliver('INBOX', {
+      subject,
+      received: day(1),
+      messageId: parent,
+      inReplyTo: root,
+    })}.INBOX`;
+    const sent = `3.${imap.deliver('Sent', {
+      subject,
+      received: day(2),
+      inReplyTo: parent,
+      firstReference: root,
+    })}.Sent`;
+    imap.deliver('INBOX', { subject, received: day(3) });
+    const inbox = await downloaded(imap);
+    await inbox.openFolder('Sent');
+    inbox.forget();
+
+    imap.server.failure = 'offline';
+    const reopened = createImapInbox(imap.native);
+    onTestFinished(() => reopened.forget());
+    await reopened.load();
+    const reads = imap.server.reads.length;
+    const expected = [sent, received];
+    expect(ids(await reopened.savedThread(sent))).toStrictEqual(expected);
+    expect(ids(await reopened.savedThread(received))).toStrictEqual(expected);
+    expect(imap.server.reads).toHaveLength(reads);
+  });
+
   it('reopens the Thread offline without Drafts, Spam or Trash and retries the missing Sent body online', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
