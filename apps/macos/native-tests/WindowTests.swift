@@ -280,6 +280,57 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
   }
 
+  // #3984: the row of the message open in the reader starts its menu with the reader's Reply,
+  // Reply All and Forward, adds Move to… after Archive, and each item runs the reader's command.
+  // The captures are named after the 132:83812 and 132:84326 frames.
+  func testOpenRowMenu() throws {
+    try openRowMenu(appearance: "Light")
+  }
+
+  func testOpenRowMenuDark() throws {
+    try openRowMenu(appearance: "Dark")
+  }
+
+  private func openRowMenu(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    let row = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Gmail update 001"))
+      .firstMatch
+    row.click()
+    let reply = window.buttons["Reply"]
+    XCTAssertTrue(reply.waitForExistence(timeout: 30))
+    waitUntil { reply.isEnabled }
+    row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
+    // File's hidden Reply, Reply All and Forward share the titles; only the row menu's are hittable.
+    func item(_ title: String) -> XCUIElement? {
+      app.menuItems.matching(NSPredicate(format: "title == %@", title)).allElementsBoundByIndex
+        .first { $0.isHittable }
+    }
+    waitUntil { item("Reply All") != nil }
+    for title in ["Reply", "Forward", "Archive", "Move to…", "Pin", "Delete"] {
+      XCTAssertNotNil(item(title), title)
+    }
+    // The menu is its own window, so the screen holds it.
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Open row menu (\(appearance))"
+    shot.lifetime = .keepAlways
+    add(shot)
+    try XCTUnwrap(item("Reply All")).click()
+    let subject = window.textFields["Subject"]
+    XCTAssertTrue(subject.waitForExistence(timeout: 30))
+    XCTAssertTrue((subject.value as? String ?? "").hasPrefix("Re: "))
+  }
+
   // #3734: an opened Draft takes keyboard focus, To until it has a recipient and then the body, so
   // J, R, typing and Command-Return answer a message without the pointer.
   func testComposerOpeningFocus() throws {
