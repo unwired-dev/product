@@ -1956,7 +1956,7 @@ is the same sheet ([#3797](https://github.com/unwired-dev/product/issues/3797)).
 opens the page in the system sheet over the Inbox, whose rows are out of reach. Swiping the
 untouched sheet down closes it. In a second New Message, with two paragraphs typed into the page,
 the swipe asks in a system alert with **Delete Draft**, **Save Draft** and **Cancel** while the
-sheet and its text stay; **Cancel** keeps both, and on the next swipe **Save Draft** closes the sheet. The Inbox then lists the Draft, which
+sheet and its text stay; **Cancel** keeps both, and on the next swipe **Save Draft** closes the sheet. The Drafts screen then lists the Draft, which
 reopens in the page with its text. On iPhone, **Send** without a recipient focuses To and keeps
 it, with **Add a recipient to send.**, in view above the keyboard; on iPad **Send** stays
 unavailable
@@ -2218,7 +2218,7 @@ were when dismissed. A valid destination applied with Return makes the control
 Edit Link, which offers Remove Link; one Undo removes the link and keeps the
 text, leaving Edit Link unavailable at the caret as on the Mac, and Redo
 restores it ([#3699](https://github.com/unwired-dev/product/issues/3699)), in iPad's expanded composer. After relaunch, which on iPhone first shows the
-restored reader and goes Back ([#3407](https://github.com/unwired-dev/product/issues/3407)), the Inbox lists the saved Draft,
+restored reader and goes Back ([#3407](https://github.com/unwired-dev/product/issues/3407)), the Drafts screen lists the saved Draft,
 which reopens with both edits and the link's destination; when the docked reply's iPad format bar is too narrow
 for it, Edit Link comes from **More Lists and Links**
 ([#2357](https://github.com/unwired-dev/product/issues/2357)). Each relaunched

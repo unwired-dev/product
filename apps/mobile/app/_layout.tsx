@@ -587,8 +587,8 @@ function MailShell({
   const [inboxVisible, setInboxVisible] = useState(false);
   // The Mailboxes column's choice, which the message list column shows.
   const [view, setView] = useState(initialView);
-  // Set each time View in Outbox or Mailboxes shows the Outbox, which ends a search that would list
-  // mail instead.
+  // Set each time View in Outbox or Mailboxes shows the Outbox, or Mailboxes shows Drafts, which
+  // ends a search that would list mail instead.
   const [outboxShown, setOutboxShown] = useState<object>();
   const saved = useOpenedSavedSearch();
 
@@ -661,6 +661,7 @@ function MailShell({
     },
     onDrafts: () => {
       handleView({ drafts: true });
+      setOutboxShown({});
     },
     savedSearches: saved.searches,
     savedSearch: saved.shown,
