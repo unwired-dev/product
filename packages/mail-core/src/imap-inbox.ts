@@ -3406,11 +3406,18 @@ export function createImapInbox(
     return yield* bodyDocument(message.id, payload);
   });
   // Downloads share the device's body loads: four at a time across connections, two for this one,
-  // and speculative prefetch elsewhere waits while an explicit read runs.
-  const explicitLoad = <A>(read: Effect.Effect<A, ImapFailure>) =>
+  // and speculative prefetch waits while an explicit read waits its turn or runs.
+  const explicitLoad = <A>(
+    read: Effect.Effect<A, ImapFailure>,
+    turn = Effect.void,
+  ) =>
     Effect.acquireUseRelease(
       shared.begin,
-      () => connectionLoads.withPermit(shared.loads.withPermit(read)),
+      () =>
+        Effect.andThen(
+          turn,
+          connectionLoads.withPermit(shared.loads.withPermit(read)),
+        ),
       () => shared.end,
     );
 
@@ -3710,8 +3717,9 @@ export function createImapInbox(
         const kept = Option.getOrUndefined(saved);
         // A body saved before its headers were kept is read again, so the message can be answered;
         // without the server it still opens as saved.
-        const download = turn.whenOpen(
-          explicitLoad(bodyOf(scope, message, advance)),
+        const download = explicitLoad(
+          bodyOf(scope, message, advance),
+          turn.await,
         );
         const refreshed =
           kept === undefined
