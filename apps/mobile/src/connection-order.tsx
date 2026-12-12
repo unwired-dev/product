@@ -76,6 +76,8 @@ const aligned = device === 'ipad' ? [padding({ leading: -6 })] : [];
 // Where the I2 and P2 frames place the toast: 74pt from the bottom on iPhone, clear of the home
 // indicator, and 12pt above the window's edge on iPad.
 const toastBottom = device === 'ipad' ? spacing.m : 74;
+// P2's capsule width on iPad; iPhone's toast fills the screen's width less its margins.
+const toastWidth = device === 'ipad' ? 502 : undefined;
 
 const styles = StyleSheet.create({
   page: { flex: 1 },
@@ -388,6 +390,7 @@ export function ConnectionOrderSettings({
         <Toast
           open={failed !== undefined}
           symbol="exclamationmark.triangle.fill"
+          width={toastWidth}
           message={t('mailboxes.orderFailed')}
           action={t('common.retry')}
           onAction={() => {
@@ -513,6 +516,7 @@ function ConnectionColorPage({
             chosen?.connection === mailbox.id && colorFailure === mailbox.id
           }
           symbol="exclamationmark.triangle.fill"
+          width={toastWidth}
           message={failed(name)}
           messageLabel={failed(mailbox.address)}
           action={t('common.retry')}

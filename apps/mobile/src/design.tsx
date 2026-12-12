@@ -449,6 +449,8 @@ const styles = StyleSheet.create({
   },
   toastSymbol: { width: 22, alignItems: 'center' },
   toastText: { flexShrink: 1 },
+  // With a fixed width, the message takes the room before the action, which keeps to the end.
+  toastFill: { flex: 1 },
   toastMessage: { ...textStyles.subheadlineEmphasized },
   toastDetail: { ...textStyles.footnote },
   // 6pt more before the action; its 44pt target extends 10pt above and below the 24pt content.
@@ -1092,6 +1094,7 @@ export function Toast({
   action,
   accessibilityLabel,
   onAction,
+  width,
 }: {
   readonly open: boolean;
   readonly symbol: string;
@@ -1104,6 +1107,8 @@ export function Toast({
   // The action's spoken name, when its label alone does not say what it acts on.
   readonly accessibilityLabel?: string | undefined;
   readonly onAction?: (() => void) | undefined;
+  // A frame's fixed capsule width, at most the space there is; without one the toast hugs its text.
+  readonly width?: number | undefined;
 }) {
   const colors = usePalette();
   const appearance = useAppearance();
@@ -1116,7 +1121,11 @@ export function Toast({
     <Animated.View
       accessibilityElementsHidden={!open}
       pointerEvents={open ? 'auto' : 'none'}
-      style={[styles.toast, motion.style]}>
+      style={[
+        styles.toast,
+        width === undefined ? null : { width, maxWidth: '100%' },
+        motion.style,
+      ]}>
       <Glass cornerRadius={24} />
       <View style={styles.toastSymbol}>
         <SFSymbol
@@ -1125,7 +1134,11 @@ export function Toast({
           color={colors.textPrimary}
         />
       </View>
-      <View style={styles.toastText}>
+      <View
+        style={[
+          styles.toastText,
+          width === undefined ? null : styles.toastFill,
+        ]}>
         {/* At most the two lines DESIGN.md gives a toast; VoiceOver reads it whole. */}
         <Text
           accessibilityLabel={messageLabel}
