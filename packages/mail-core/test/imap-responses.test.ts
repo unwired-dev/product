@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+
 import type { RegistrationSnapshot } from '@private-email/mail-core/registration';
 import type { ResponseKind } from '@private-email/mail-core/responses';
 
@@ -242,7 +244,7 @@ describe('answering IMAP mail', () => {
   });
 
   /* oxlint-disable vitest/max-expects -- One journey proves reply creation, quoting and delivery end to end. */
-  it('replies from the receiving connection, threaded and quoted, and sends it with threading headers', async () => {
+  it('replies from the receiving connection and files the quoted reply in the same Thread', async () => {
     expect.hasAssertions();
     const reading = await answering();
     try {
@@ -281,6 +283,22 @@ describe('answering IMAP mail', () => {
       });
       expect(parsed.text).toMatch(/Noon works\.[\s\S]*Lunch at noon\?/u);
       expect(reading.servers.home.smtp.accepted).toStrictEqual([]);
+
+      await reading.inbox.openFolder('Sent');
+      const sent = reading.inbox.folder('Sent');
+      assert.equal(sent.kind, 'ready');
+      const filed = present(sent.messages[0], 'the filed reply');
+      for (const opened of [reading.message, filed]) {
+        await expect(
+          reading.inbox.savedThread(opened.id),
+        ).resolves.toMatchObject({
+          kind: 'read',
+          messages: [
+            { id: filed.id, thread: '<m0@example.invalid>' },
+            { id: reading.message.id },
+          ],
+        });
+      }
     } finally {
       reading.dispose();
     }
