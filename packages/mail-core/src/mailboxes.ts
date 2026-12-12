@@ -66,6 +66,7 @@ export {
   withoutSearchLeft,
   withoutSearchOnly,
   gmailMailbox,
+  historyMailbox,
   gmailViewRow,
   gmailViewName,
   mailboxFolder,

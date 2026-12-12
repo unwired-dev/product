@@ -109,6 +109,23 @@ export const gmailMailbox = (mailbox: BrowsableMailbox | undefined) => {
     : undefined;
 };
 
+// The store that shows a ready mailbox's downloaded history, and how far that history has come:
+// a Gmail or Microsoft one, whose lists and searches reveal it, or an IMAP one, whose searches
+// list it (#3977).
+export const historyMailbox = (mailbox: BrowsableMailbox | undefined) => {
+  const gmail = gmailMailbox(mailbox);
+  if (gmail !== undefined) {
+    return { inbox: gmail.inbox, history: gmail.state.history };
+  }
+  const state = mailbox?.state;
+  return mailbox !== undefined &&
+    'openFolder' in mailbox.inbox &&
+    state?.kind === 'ready' &&
+    'imap' in state
+    ? { inbox: mailbox.inbox, history: state.history }
+    : undefined;
+};
+
 // How far a connection's Historical Metadata Backfill has come, with the provider's count when it
 // reported one.
 const historyStatus = (t: Translate, { downloaded, total }: HistoryProgress) =>
@@ -1031,6 +1048,44 @@ const folderMessages = (mailbox: BrowsableMailbox, name: string) => {
   );
 };
 
+// The rows a Gmail or Microsoft Inbox or view names under `key`.
+const gmailListed = (
+  key: 'searchOnly' | 'searchLeft',
+  mailbox: BrowsableMailbox,
+  folder: string,
+) => {
+  const state = gmailMailbox(mailbox)?.state;
+  return folder === inboxFolder
+    ? state?.[key]
+    : state?.views?.find((view) => view.label === folder)?.[key];
+};
+
+// The rows an IMAP Inbox or folder lists only for a saved search; it leaves none out.
+const imapListed = (
+  key: 'searchOnly' | 'searchLeft',
+  { inbox, state }: BrowsableMailbox,
+  folder: string,
+) => {
+  if (key !== 'searchOnly' || !('openFolder' in inbox)) {
+    return undefined;
+  }
+  if (folder === inboxFolder) {
+    return state.kind === 'ready' && 'imap' in state
+      ? state.searchOnly
+      : undefined;
+  }
+  const view = inbox.folder(folder);
+  return view.kind === 'ready' ? view.searchOnly : undefined;
+};
+
+// Each named list once as a set: a search can name a folder's whole downloaded history.
+const listedSets = new WeakMap<readonly string[], ReadonlySet<string>>();
+const listedSet = (ids: readonly string[]) => {
+  const known = listedSets.get(ids) ?? new Set(ids);
+  listedSets.set(ids, known);
+  return known;
+};
+
 // Entries without the rows their mailbox's Inbox or view names under `key`; the same entries
 // when it names none. A Unified Mailbox's row names its own folder: a Microsoft message keeps its
 // ID when it moves, so two of its rows can share one.
@@ -1046,13 +1101,11 @@ const withoutListed = <
   folderOf: (mailbox: string, id: string) => string,
 ) => {
   const named = ({ mailbox, message, folder: own }: E) => {
-    const state = gmailMailbox(mailbox)?.state;
     const folder = own ?? folderOf(mailbox.id, message.id);
-    const ids =
-      folder === inboxFolder
-        ? state?.[key]
-        : state?.views?.find((view) => view.label === folder)?.[key];
-    return ids?.includes(message.id) === true;
+    const ids = (
+      gmailMailbox(mailbox) === undefined ? imapListed : gmailListed
+    )(key, mailbox, folder);
+    return ids !== undefined && listedSet(ids).has(message.id);
   };
   return entries.some(named)
     ? entries.filter((entry) => !named(entry))
