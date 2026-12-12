@@ -5137,7 +5137,9 @@ export function createInboxStore(
               ? undefined
               : cachedMessages(shown.document).find(
                   ({ id }) => id === message.id,
-                )) ?? message,
+                )) ??
+              found.get(message.id)?.message ??
+              message,
           ),
         )
         .includes('UNREAD')

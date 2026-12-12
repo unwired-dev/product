@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+
 import type { GmailInboxState } from '@private-email/mail-core/inbox-store';
 
 import {
@@ -120,6 +122,31 @@ describe('reading the rest of a Thread from its provider', () => {
     });
     // Another Thread with the same subject stays apart.
     expect(threadOf(inbox, other)).toStrictEqual([other]);
+  });
+
+  it('marks an archived Gmail message read once when two readers open the same unread copy', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const archived = gmail.deliver({ thread: 'a1' });
+    gmail.archive(archived);
+    const reply = gmail.deliver({ thread: 'a1' });
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await inbox.findThread(reply);
+    const unread = heldMessage(inbox, archived);
+    assert.ok(unread?.unread);
+
+    await inbox.readOpened(unread);
+    await inbox.readOpened(unread);
+
+    expect(gmail.modifies).toStrictEqual([
+      { id: archived, add: [], remove: ['UNREAD'] },
+    ]);
+    await expect(inbox.findThread(reply)).resolves.toBe('complete');
+    expect(threadMessages(inbox.getSnapshot(), reply)).toMatchObject([
+      { id: reply, unread: true },
+      { id: archived, unread: false },
+    ]);
   });
 
   it('finds a new Gmail reply in Spam only for a Thread opened there', async () => {
