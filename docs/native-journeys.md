@@ -1222,6 +1222,24 @@ With a message open, R opens a Reply whose Subject starts with "Re: ". Then
 R, Shift-R and F pressed one by one in the search field type `rRf` there and
 start no other response.
 
+## Mac open row menu journey
+
+The `testOpenRowMenu` journey uses the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3984](https://github.com/unwired-dev/product/issues/3984)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testOpenRowMenu
+```
+
+With a message open, Control-clicking its row shows Reply, Reply All, Forward,
+Archive, Move to…, Pin and Delete, captured as "Open row menu" for the design
+judge against the Context — Row frames. Choosing Reply All opens a Reply whose
+Subject starts with "Re: ". `testOpenRowMenuDark` runs it in Dark.
+
 ## Mac composer focus journey
 
 The `testComposerOpeningFocus` journey uses the same
