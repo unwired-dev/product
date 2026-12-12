@@ -1,5 +1,38 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended"],
-  "minimumReleaseAge": "1 day"
+  "extends": ["config:recommended", "schedule:weekly"],
+  "minimumReleaseAge": "1 day",
+  "vulnerabilityAlerts": {
+    "minimumReleaseAge": "1 day"
+  },
+  "packageRules": [
+    {
+      "description": "Expo pins these through `expo install --check`, and some carry version-pinned patches: update them by hand as one SDK step (docs/expo-client.md)",
+      "matchDepTypes": ["pnpm.catalog.mobile"],
+      "groupName": "Expo SDK",
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "React Native macOS fixes the React Native and React versions, and react-native-macos carries a version-pinned patch",
+      "matchDepTypes": ["pnpm.catalog.macos"],
+      "groupName": "React Native macOS",
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "@effect/tsgo patches TypeScript, Oxlint and tsrs, and supports only the versions it lists (docs/expo-client.md)",
+      "matchPackageNames": ["typescript", "tsrs", "oxlint", "@effect/tsgo"],
+      "groupName": "TypeScript toolchain",
+      "dependencyDashboardApproval": true
+    },
+    {
+      "matchPackageNames": ["effect", "@effect/vitest"],
+      "groupName": "Effect"
+    },
+    {
+      "description": "Browser data packages release almost daily",
+      "matchDepTypes": ["pnpm-workspace.overrides"],
+      "matchPackageNames": ["baseline-browser-mapping", "electron-to-chromium"],
+      "groupName": "browser data"
+    }
+  ]
 }
