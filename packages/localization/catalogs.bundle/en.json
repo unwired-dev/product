@@ -99,6 +99,11 @@
     "replyAll": "Reply All",
     "forward": "Forward",
     "thankAndReply": "Thank {{introducer}} and Reply to {{introduced}}",
+    "thankAndReplyTo": "Thank and Reply to {{introduced}}",
+    "whoIntroduced": "Who made this introduction?",
+    "whoIntroducedBoth": "{{names}} and {{last}} are both on this message. The person you thank moves to Bcc.",
+    "whoIntroducedAll": "{{names}} and {{last}} are all on this message. The person you thank moves to Bcc.",
+    "notNow": "Not Now",
     "thankAndReplyMove": "Moves {{introducer}} to Bcc",
     "closeResponses": "Close",
     "respondFailed": "The reply or forward didn’t open. Choose Reply or Forward again."

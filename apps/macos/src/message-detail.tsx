@@ -25,7 +25,7 @@ import {
   listedMessage,
   threadMessages,
 } from '@private-email/mail-core/inbox-store';
-import { thankedIn } from '@private-email/mail-core/introductions';
+import { introductionOf } from '@private-email/mail-core/introductions';
 import { startResponse } from '@private-email/mail-core/responses';
 import { spacing } from '@private-email/mail-core/theme';
 import Clipboard from '@react-native-clipboard/clipboard';
@@ -512,13 +512,13 @@ function ResponseActions({
   const received = t('message.received', {
     date: dateFormat.format(new Date(message.receivedAt)),
   });
-  const thanked = thankedIn(
+  // Only the sending Mail Profile's own addresses are this person's.
+  const identities = mailboxes
+    .filter(({ profile }) => profile === sender.profile)
+    .map(({ address }) => address);
+  const introduction = introductionOf(
     { subject: message.subject, headers: source.headers },
-    sender.address,
-    // Only the sending Mail Profile's own addresses are this person's.
-    mailboxes
-      .filter(({ profile }) => profile === sender.profile)
-      .map(({ address }) => address),
+    { self: sender.address, identities },
   );
   // Thank and Reply starts Reply All, whose composer reviews the change before anything moves.
   const start = async (kind: ResponseKind, people?: Introduced) => {
@@ -594,7 +594,7 @@ function ResponseActions({
       />
       <OfferThankAndReply
         target={commandTarget(mailbox?.id, message).id}
-        people={thanked}
+        introduction={introduction}
         disabled={pending !== undefined}
         onThank={(people) => {
           void start('replyAll', people);

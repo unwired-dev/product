@@ -1260,6 +1260,75 @@ describe('composing Drafts', () => {
       expect(screen.queryByText('Recipients changed')).toBeNull();
     });
 
+    describe('with several possible introducers (#4002)', () => {
+      // Lena is the one introduced; Ondřej or Tomáš made the introduction.
+      const introductionByEither = async () => {
+        const registration = account(connected(['alex@example.invalid']));
+        const storage = createSyntheticDrafts(
+          () => 'synthetic-product-account',
+        );
+        const gmail = createSyntheticGmail({ messages: 0 });
+        const message = gmail.deliver({
+          from: 'Lena Fischer <lena@example.invalid>',
+          subject: 'Introduction: Alex and Lena',
+          content: { text: 'Ondřej and Tomáš both said I should write.' },
+          headers: {
+            To: 'alex@example.invalid',
+            Cc: 'Ondřej Beneš <ondrej@example.invalid>, Tomáš Král <tomas@example.invalid>',
+          },
+        });
+        await render(
+          <ReaderApp
+            drafts={createDrafts(storage.native, registration)}
+            gmail={gmail}
+            message={message}
+            registration={registration}
+          />,
+        );
+        await more();
+        expect(menuItems()[0]?.title).toBe('Thank and Reply to Lena');
+        await chooseMenuItem('Thank and Reply to Lena');
+        expect(sheetShown()).toMatchObject({
+          title: 'Who made this introduction?',
+          detail:
+            'Ondřej and Tomáš are both on this message. The person you thank moves to Bcc.',
+          buttons: ['Ondřej Beneš', 'Tomáš Král', 'Not Now'],
+        });
+      };
+      const tomas = 'Cc: Tomáš Král <tomas@example.invalid>';
+
+      it('asks who made it, then reviews thanking the person chosen', async () => {
+        expect.hasAssertions();
+        await introductionByEither();
+        await act(async () => {
+          chooseSheetButton('Tomáš Král');
+        });
+        await expect(
+          screen.findByText('Review these changes'),
+        ).resolves.toBeOnTheScreen();
+        expect(
+          screen.getByLabelText('Tomáš Král, from Cc to Bcc'),
+        ).toBeOnTheScreen();
+        expect(
+          screen.getByText('Adds “Thanks, Tomáš (moving you to Bcc).”'),
+        ).toBeOnTheScreen();
+        expect(screen.getByRole('button', { name: tomas })).toBeOnTheScreen();
+      });
+
+      it('opens a plain Reply All on Not Now', async () => {
+        expect.hasAssertions();
+        await introductionByEither();
+        await act(async () => {
+          chooseSheetButton('Not Now');
+        });
+        await expect(
+          screen.findByRole('button', { name: tomas }),
+        ).resolves.toBeOnTheScreen();
+        expect(screen.queryByText('Review these changes')).toBeNull();
+        expect(sheetShown()).toBeUndefined();
+      });
+    });
+
     it('leaves Thank and Reply out of More for a message that is not an introduction', async () => {
       expect.hasAssertions();
       await introduction('Kestrel pilot');

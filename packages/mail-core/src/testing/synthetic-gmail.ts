@@ -150,7 +150,8 @@ const syntheticPerformance: Readonly<Record<string, SyntheticGmailMessage>> =
   );
 
 // The `registration-performance` mailbox also holds Ondřej Beneš's introduction of Lena Fischer to
-// the added Gmail mailbox, read and below the base Inbox, which Thank and Reply answers (#3897).
+// the added Gmail mailbox, read and below the base Inbox, which Thank and Reply answers (#3897),
+// and Lena's reply to an introduction either of two people made (#4002).
 const syntheticIntroduction: Readonly<Record<string, SyntheticGmailMessage>> = {
   '19a0c0ffee000061': {
     from: 'Ondřej Beneš <ondrej@example.invalid>',
@@ -164,6 +165,26 @@ const syntheticIntroduction: Readonly<Record<string, SyntheticGmailMessage>> = {
       { name: 'From', value: 'Ondřej Beneš <ondrej@example.invalid>' },
       { name: 'To', value: 'Mara Novak <other@example.invalid>' },
       { name: 'Cc', value: 'Lena Fischer <lena.fischer@example.invalid>' },
+    ],
+  },
+  // Lena's own message about an introduction Ondřej or Tomáš made, so Thank and Reply asks who
+  // made it (#4002).
+  '19a0c0ffee000062': {
+    from: 'Lena Fischer <lena.fischer@example.invalid>',
+    subject: 'Introduction: Mara and Lena',
+    snippet:
+      'Ondřej and Tomáš both said I should talk to you about the Kestrel pilot.',
+    internalDate: '1758990000000',
+    labelIds: ['INBOX'],
+    text: 'Ondřej and Tomáš both said I should talk to you about the Kestrel pilot.',
+    headers: [
+      { name: 'From', value: 'Lena Fischer <lena.fischer@example.invalid>' },
+      { name: 'To', value: 'Mara Novak <other@example.invalid>' },
+      {
+        name: 'Cc',
+        value:
+          'Ondřej Beneš <ondrej@example.invalid>, Tomáš Král <tomas@example.invalid>',
+      },
     ],
   },
 };

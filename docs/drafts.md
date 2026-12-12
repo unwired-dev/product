@@ -1166,7 +1166,13 @@ editor's content is preserved and response preparation stops.
   review, and gives nothing when the moves or line reviewed would differ by then.
   On the Mac ([#3897](https://github.com/unwired-dev/product/issues/3897)), the
   reader's ⋯ menu lists **Thank Ondřej and Reply to Lena** first for an
-  introduction with one possible introducer, and nothing for several. It opens
+  introduction with one possible introducer. With several
+  ([#4002](https://github.com/unwired-dev/product/issues/4002)) it lists
+  **Thank and Reply to Lena**, which first asks **Who made this introduction?**
+  in a sheet with one button per possible introducer and **Not Now**; Not Now,
+  which Escape also answers, opens a plain Reply All without the review, and
+  the sheet closes without opening anything once the reader leaves the message.
+  Thank and Reply opens
   the Reply All Draft with **Review these changes** below the quoted message:
   each move, the line it adds, **Keep Recipients** and **Apply Changes**. Only
   the composer that first opens the Draft shows the review, and nothing changes
@@ -1183,7 +1189,7 @@ editor's content is preserved and response preparation stops.
   the body above the address fields. Apply Changes is one step of the
   composer's history, and the **Recipients changed** toast's **Undo** restores
   the Draft while it is still the one Apply Changes made. Choosing who made an
-  introduction, the thank-you line setting, iPhone
+  introduction on iPad, the thank-you line setting, iPhone
   ([#4000](https://github.com/unwired-dev/product/issues/4000)) and the iPad
   Draft editor page come in later slices.
 

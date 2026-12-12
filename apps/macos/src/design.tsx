@@ -472,8 +472,14 @@ type SheetQuestion = Readonly<{
   // The button Escape answers; the last unless given.
   cancel?: number;
   destructive?: number;
-  // An SF Symbol in place of the app icon, drawn small on its tile if it has one.
-  symbol?: Readonly<{ name: string; color: ColorValue; tile?: ColorValue }>;
+  // An SF Symbol in place of the app icon, drawn small on its tile if it has
+  // one; outline draws only its first layer, leaving a device's screen empty.
+  symbol?: Readonly<{
+    name: string;
+    color: ColorValue;
+    tile?: ColorValue;
+    outline?: boolean;
+  }>;
   // A complete selectable text below the detail that scrolls beyond a few lines.
   passage?: string;
   // A focused text field's placeholder, and the text it starts with; see askForText.
@@ -490,6 +496,7 @@ interface NativeAlert extends TurboModule {
         name: string;
         color: unknown;
         tile?: unknown;
+        outline?: boolean;
       }>;
     },
   ) => Promise<unknown>;
@@ -497,6 +504,19 @@ interface NativeAlert extends TurboModule {
 }
 
 let alertRequests = 0;
+
+// A question's symbol as UnwiredAlert reads it, with its colours processed.
+const nativeSymbol = ({
+  name,
+  color,
+  tile,
+  outline,
+}: NonNullable<SheetQuestion['symbol']>) => ({
+  name,
+  color: processColor(color),
+  ...(tile === undefined ? {} : { tile: processColor(tile) }),
+  ...(outline === undefined ? {} : { outline }),
+});
 
 // Asks in an AppKit alert sheet on `anchor`'s window. `answer` resolves the native answer when
 // `answers` accepts it, otherwise null; `retire` closes the sheet and ignores later native results.
@@ -520,16 +540,7 @@ function sheet<A>(
       request,
       symbol === undefined
         ? question
-        : {
-            ...question,
-            symbol: {
-              name: symbol.name,
-              color: processColor(symbol.color),
-              ...(symbol.tile === undefined
-                ? {}
-                : { tile: processColor(symbol.tile) }),
-            },
-          },
+        : { ...question, symbol: nativeSymbol(symbol) },
     );
     return current && answers(chosen) ? chosen : null;
   };
