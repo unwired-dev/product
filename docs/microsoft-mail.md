@@ -490,6 +490,11 @@ read it from the root `.env.local` or the `MICROSOFT_GRAPH_CLIENT_ID` repository
 
 ## Deterministic evidence
 
+In `packages/mail-core/test/pins-mailbox.test.ts`, two synthetic Microsoft mailboxes
+share the same conversation and message IDs. Pins lists each mailbox’s own Inbox
+message and Sent reply once. Only the mailbox missing the Thread asks Graph for it.
+Unpinning the saved Thread leaves both messages from the other mailbox in Pins.
+
 Shared tests drive the Microsoft Inbox through a controlled Graph mailbox: the
 first list and delta round, later changes after relaunch, partial and repeated delta identities, an expired delta link,
 bounded delta continuation work with saved progress for retry,
