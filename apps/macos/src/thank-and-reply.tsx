@@ -190,7 +190,7 @@ export function OfferThankAndReply({
       ],
       symbol: {
         name: 'square.and.pencil',
-        color: colors.textSecondary,
+        color: colors.accentInk,
         tile: colors.fillQuiet,
       },
     });
