@@ -430,6 +430,44 @@ describe('reading the rest of a Thread from its provider', () => {
     expect(threadOf(inbox, continued)).toStrictEqual([continued]);
   });
 
+  it('reads the 100th distinct Microsoft message when Thread pages overlap', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 50 });
+    const conversation = 'AAQk-o=';
+    const opened = graph.deliver({ conversation });
+    const archived = Array.from({ length: 98 }, () =>
+      graph.deliver({ conversation, folder: 'archive' }),
+    );
+    const sent = graph.deliver({ conversation, folder: 'sentitems' });
+    const inbox = createInboxStore(graph.native, {
+      provider: 'microsoft-graph',
+    });
+    await inbox.load();
+
+    // Page two repeats the last message of page one, leaving the reply on page three.
+    const request = graph.native.graphRequest;
+    graph.native.graphRequest = (url, owner) =>
+      request(url.replace('%24skip=50', '%24skip=49'), owner);
+    const expected = [sent, ...archived.toReversed(), opened];
+    const read = async () => ({
+      status: await inbox.findThread(opened),
+      messages: threadOf(inbox, opened),
+    });
+    await expect(read()).resolves.toStrictEqual({
+      status: 'complete',
+      messages: expected,
+    });
+    expect(
+      graph.requests.some((url) => url.searchParams.get('$skip') === '99'),
+    ).toBe(true);
+
+    graph.deliver({ conversation, folder: 'archive' });
+    await expect(read()).resolves.toStrictEqual({
+      status: 'incomplete',
+      messages: expected,
+    });
+  });
+
   it('reads a Sent reply on Microsoft Thread page 100 but stops before page 101', async () => {
     expect.hasAssertions();
     const { read, opened, sent } = await microsoftThreadWithEmptyPages();

@@ -522,6 +522,9 @@ The test also checks the 100-page limit independently of the message count.
 When 100 empty pages each link to a new page, the read stops as incomplete
 without requesting page 101. On retry, a Sent reply on the final page after
 99 empty pages joins the opened message and the read completes.
+When the first two 50-message pages share a message, the read reaches the
+Sent reply on page three and completes with 100 distinct messages. Adding a
+101st message leaves the same 100 in the Thread and the read incomplete.
 
 Another test reads one message per page from synthetic Graph. When a reply
 moves from Sent Items to Deleted Items, the refreshed Inbox Thread keeps the
