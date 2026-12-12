@@ -96,7 +96,6 @@ import {
   leftOutQuestion,
   onlyQueryIn,
   recipientLabel,
-  draftSummary,
   profileOf,
   recipientRole,
   recipientSuggestions,
@@ -110,7 +109,6 @@ import {
   signatureOffer,
   signatureOffers,
   withAsset,
-  draftRowLabel,
   withSignedSender,
 } from '@private-email/mail-core/drafts';
 import {
@@ -134,7 +132,6 @@ import {
   listIndentAt,
   marksAt,
   clip,
-  previewOf,
   record,
   redo,
   replaceSelection,
@@ -163,7 +160,6 @@ import { setStringAsync } from 'expo-clipboard';
 import {
   createContext,
   Fragment,
-  memo,
   use,
   useCallback,
   useEffect,
@@ -673,24 +669,6 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   tokenText: { ...textStyles.subheadline },
-  section: {
-    ...textStyles.footnote,
-    fontWeight: '600',
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.s,
-  },
-  row: {
-    marginHorizontal: spacing.s,
-    padding: 14,
-    gap: 4,
-    borderWidth: 2,
-    borderRadius: radius.row,
-    borderCurve: 'continuous',
-  },
-  rowTitle: { flexDirection: 'row', gap: spacing.s, alignItems: 'center' },
-  badge: { ...textStyles.footnote, fontWeight: '600' },
-  rowSubject: { ...textStyles.subheadline, flex: 1 },
-  rowDetail: { ...textStyles.footnote },
   footer: { ...textStyles.footnote, paddingHorizontal: spacing.xl },
 });
 
@@ -890,81 +868,6 @@ function Alert({
   );
 }
 
-// One Draft in the Inbox list, labelled apart from received mail.
-function DraftRowView({
-  draft,
-  selected,
-  onOpen,
-}: {
-  readonly draft: Draft;
-  readonly selected: boolean;
-  readonly onOpen: (id: string) => Promise<void>;
-}) {
-  const colors = usePalette();
-  const primaryColor = selected ? colors.accentOnFill : colors.textPrimary;
-  const secondaryColor = selected ? colors.accentOnFill : colors.textSecondary;
-  const { t } = useLocalization();
-  // The sending mailbox stays visible whatever the body holds.
-  const preview = previewOf(textOf(draft.body));
-  // One line each: long metadata is cut before it is rendered or announced.
-  const { subject, recipients, from } = draftSummary(t, draft);
-  return (
-    <Pressable
-      accessibilityLabel={draftRowLabel(t, draft)}
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      onPress={() => {
-        void onOpen(draft.id);
-      }}
-      style={({ pressed }) => [
-        styles.row,
-        {
-          backgroundColor: pressed
-            ? colors.accentSelectionSubtle
-            : colors.surfaceContent,
-          borderColor: 'transparent',
-        },
-        selected && { backgroundColor: colors.accentFill },
-      ]}>
-      <View style={styles.rowTitle}>
-        <Text
-          style={[
-            styles.badge,
-            { color: selected ? colors.accentOnFill : colors.accentInk },
-          ]}>
-          {draft.conflict === true
-            ? t('drafts.conflictBadge')
-            : t('drafts.badge')}
-        </Text>
-        <Text
-          numberOfLines={1}
-          style={[styles.rowSubject, { color: primaryColor }]}>
-          {subject}
-        </Text>
-      </View>
-      <Text
-        numberOfLines={1}
-        style={[styles.rowDetail, { color: secondaryColor }]}>
-        {recipients}
-      </Text>
-      <Text
-        numberOfLines={1}
-        style={[styles.rowDetail, { color: secondaryColor }]}>
-        {t('drafts.from', { from })}
-      </Text>
-      {preview === '' ? null : (
-        <Text
-          numberOfLines={1}
-          style={[styles.rowDetail, { color: secondaryColor }]}>
-          {preview}
-        </Text>
-      )}
-    </Pressable>
-  );
-}
-
-export const DraftRow = memo(DraftRowView);
-
 // Opens a Draft in the composer once the open one, if another, can be left.
 export function useOpenDraft(
   composing: string | undefined,
@@ -1032,18 +935,6 @@ export function DraftList() {
         </View>
       ) : null}
     </View>
-  );
-}
-
-export function DraftHeading() {
-  const colors = usePalette();
-  const { t } = useLocalization();
-  return (
-    <Text
-      accessibilityRole="header"
-      style={[styles.section, { color: colors.textSecondary }]}>
-      {t('drafts.heading')}
-    </Text>
   );
 }
 

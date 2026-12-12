@@ -1116,8 +1116,8 @@ export function createGraphReader(
   });
 
   // A Thread's messages in every folder, labeled as search results are; none when Graph names no
-  // conversation for the message or finds none. Graph orders no filtered read of a conversation, so
-  // a Thread longer than one read is incomplete.
+  // conversation for the message or finds none. Graph can return fewer than $top messages per
+  // page. Bound the walk even when it returns empty pages or repeats a continuation.
   const thread = Effect.fnUntraced(function* (
     scope: MailboxScope,
     { id, threadId }: Readonly<{ id?: string; threadId: string }>,
@@ -1126,20 +1126,31 @@ export function createGraphReader(
     if (threadId === id || !isGraphId(threadId)) {
       return Option.none<ThreadRead>();
     }
-    const page = yield* graphRead(scope)(
-      graphThread(threadId, threadLimit),
-      decodeGraphSearch,
-    );
-    const next = page['@odata.nextLink'];
-    if (page.value.length === 0 && next === undefined) {
+    let url = graphThread(threadId, threadLimit);
+    const seen = new Set<string>();
+    const rows: Array<Parameters<typeof placedMessage>[0]> = [];
+    let complete = false;
+    while (seen.size < threadLimit && !seen.has(url)) {
+      seen.add(url);
+      const page = yield* graphRead(scope)(url, decodeGraphSearch);
+      const remaining = threadLimit - rows.length;
+      rows.push(...page.value.slice(0, remaining));
+      const next = page['@odata.nextLink'];
+      if (next === undefined || rows.length === threadLimit) {
+        complete = next === undefined && page.value.length <= remaining;
+        break;
+      }
+      url = next;
+    }
+    if (rows.length === 0 && complete) {
       return id === undefined
         ? yield* loneMessage(scope, threadId)
         : Option.none<ThreadRead>();
     }
     const roles = yield* folderRoles(scope);
     return Option.some<ThreadRead>({
-      messages: page.value.map((message) => placedMessage(message, roles)),
-      complete: next === undefined,
+      messages: rows.map((message) => placedMessage(message, roles)),
+      complete,
     });
   });
 

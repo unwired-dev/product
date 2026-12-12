@@ -1381,7 +1381,6 @@
       "saveOther": "Save Other Draft and Return"
     },
     "loading": "Loading Draft",
-    "badge": "DRAFT",
     "rowLabel": "Draft. {{subject}}. {{recipients}}. From {{from}}",
     "rowLabelShortened": "Draft. {{subject}}. {{recipients}}. From {{from}}. Preview shortened.",
     "from": "From {{from}}",

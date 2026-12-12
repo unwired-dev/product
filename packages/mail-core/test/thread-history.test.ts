@@ -250,7 +250,7 @@ describe('reading the rest of a Thread from its provider', () => {
     await expect(inbox.findThread(opened)).resolves.toBeUndefined();
   });
 
-  it('reads no Microsoft conversation Graph named none for, and holds nothing when the read is gone or continues empty', async () => {
+  it('reads no unnamed Microsoft conversation and stops on a gone read or a repeated empty page', async () => {
     expect.hasAssertions();
     vi.spyOn(console, 'error').mockReturnValue(undefined);
     const graph = createSyntheticGraph({ pageSize: 50 });
@@ -262,24 +262,23 @@ describe('reading the rest of a Thread from its provider', () => {
         ...graph.native,
         graphRequest: async (url, owner) => {
           const answer = await graph.native.graphRequest(url, owner);
-          const conversation = /conversationId eq '(?<id>[^']+)'/u.exec(
-            decodeURIComponent(url),
-          )?.groups?.id;
+          const next = new URL(url);
+          const filter = next.searchParams.get('$filter');
+          next.searchParams.set('$skiptoken', '1');
           const answers: Record<string, typeof answer> = {
-            'AAQk-g=': { status: 410, body: '{}' },
-            'AAQk-c=': {
+            "conversationId eq 'AAQk-g='": { status: 410, body: '{}' },
+            "conversationId eq 'AAQk-c='": {
               status: 200,
               body: JSON.stringify({
                 value: [],
-                '@odata.nextLink':
-                  'https://graph.microsoft.com/v1.0/me/messages?$skiptoken=1',
+                '@odata.nextLink': next.toString(),
               }),
             },
           };
           // A listing that names no conversation for one message.
           return (
             // oxlint-disable-next-line vitest/no-conditional-in-test -- Two conversations answer otherwise.
-            answers[conversation ?? ''] ?? {
+            answers[filter ?? ''] ?? {
               ...answer,
               body: answer.body.replaceAll(
                 /"conversationId":"AAQk-n=",?/gu,
@@ -304,13 +303,13 @@ describe('reading the rest of a Thread from its provider', () => {
     ];
 
     expect(results).toStrictEqual([undefined, undefined, 'incomplete']);
-    expect(conversationReads()).toHaveLength(2);
+    expect(conversationReads()).toHaveLength(3);
     expect(threadOf(inbox, continued)).toStrictEqual([continued]);
   });
 
-  it('holds a Microsoft conversation’s messages from every folder', async () => {
+  it('holds a Microsoft conversation’s messages across short pages and folders', async () => {
     expect.hasAssertions();
-    const graph = createSyntheticGraph({ pageSize: 50 });
+    const graph = createSyntheticGraph({ pageSize: 1 });
     const archived = graph.deliver({
       subject: 'Plan',
       folder: 'archive',
@@ -341,21 +340,24 @@ describe('reading the rest of a Thread from its provider', () => {
     });
   });
 
-  it('says a Microsoft conversation is incomplete when Graph has more than it read', async () => {
-    expect.hasAssertions();
-    const graph = createSyntheticGraph({ pageSize: 50 });
-    for (let index = 0; index < 100; index += 1) {
-      graph.deliver({ folder: 'archive', conversation: 'AAQk-y=' });
-    }
-    const latest = graph.deliver({ conversation: 'AAQk-y=' });
-    const inbox = createInboxStore(graph.native, {
-      provider: 'microsoft-graph',
-    });
-    await inbox.load();
+  it.each([50, 60])(
+    'limits a Microsoft conversation to 100 messages with pages of %i',
+    async (pageSize) => {
+      expect.hasAssertions();
+      const graph = createSyntheticGraph({ pageSize });
+      for (let index = 0; index < 101; index += 1) {
+        graph.deliver({ folder: 'archive', conversation: 'AAQk-y=' });
+      }
+      const latest = graph.deliver({ conversation: 'AAQk-y=' });
+      const inbox = createInboxStore(graph.native, {
+        provider: 'microsoft-graph',
+      });
+      await inbox.load();
 
-    await expect(inbox.findThread(latest)).resolves.toBe('incomplete');
+      await expect(inbox.findThread(latest)).resolves.toBe('incomplete');
 
-    // The 100 Graph answered and the listed message it left out.
-    expect(threadOf(inbox, latest)).toHaveLength(101);
-  });
+      // The first 100 across two pages, plus the opened message already listed.
+      expect(threadOf(inbox, latest)).toHaveLength(101);
+    },
+  );
 });

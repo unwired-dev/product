@@ -273,8 +273,9 @@ const styles = StyleSheet.create({
   compactCount: { ...textStyles.subheadline },
   count: { ...typography.ipadList.body },
   // As the frames draw it, Settings sits 6.9pt beneath their 1.15pt rule and 11.2pt above the
-  // panel's edge.
+  // panel's edge; Drafts, above it, 6.9pt beneath the rule and above Settings.
   footer: {
+    gap: 6 * ipadListScale,
     paddingTop: 6 * ipadListScale,
     paddingBottom: 11.2,
     borderTopWidth: ipadListScale,
@@ -428,6 +429,27 @@ const countText = (
 ) =>
   count === 0 ? undefined : (countValue ?? t('mailboxes.unread', { count }));
 
+// What VoiceOver hears for an Item, its selection and the identifier journeys find it by.
+function itemModifiers({
+  label,
+  value,
+  selected,
+  testID,
+}: {
+  readonly label: string;
+  readonly value: string | undefined;
+  readonly selected: boolean;
+  readonly testID: string | undefined;
+}) {
+  return [
+    buttonStyle('plain'),
+    spokenLabel(label),
+    ...(value === undefined ? [] : [spokenValue(value)]),
+    ...(selected ? [accessibilityAddTraits(['isSelected'])] : []),
+    ...(testID === undefined ? [] : [accessibilityIdentifier(testID)]),
+  ];
+}
+
 // A sidebar item: the system button, with its tinted symbol, label and unread count as its label;
 // selection shows as fill, weight and the selected trait.
 function Item({
@@ -438,6 +460,7 @@ function Item({
   countValue,
   status,
   selected = false,
+  testID,
   onPress,
 }: {
   readonly icon: string;
@@ -449,6 +472,8 @@ function Item({
   // A problem beside the mailbox, in place of its count.
   readonly status?: string | undefined;
   readonly selected?: boolean;
+  // Tells the item from one with the same label, such as a Saved Search named Drafts.
+  readonly testID?: string;
   readonly onPress: () => void;
 }) {
   const colors = usePalette();
@@ -463,12 +488,12 @@ function Item({
       matchContents={{ vertical: true }}>
       <SwiftUIButton
         onPress={onPress}
-        modifiers={[
-          buttonStyle('plain'),
-          spokenLabel(accessibilityLabel),
-          ...(value === undefined ? [] : [spokenValue(value)]),
-          ...(selected ? [accessibilityAddTraits(['isSelected'])] : []),
-        ]}>
+        modifiers={itemModifiers({
+          label: accessibilityLabel,
+          value,
+          selected,
+          testID,
+        })}>
         <RNHostView matchContents={{ vertical: true }}>
           <View
             accessibilityElementsHidden
@@ -1655,15 +1680,6 @@ function DraftsRow({
   readonly onPress: (() => void) | undefined;
 }) {
   const colors = usePalette();
-  const { t } = useLocalization();
-  const account = use(AccountContext);
-  const profile = useProfile();
-  const count = profileDrafts({
-    drafts: draftsOf(useDrafts()),
-    outbox: [],
-    account,
-    profile,
-  }).drafts.length;
   if (!compact || onPress === undefined || editing) {
     return null;
   }
@@ -1674,21 +1690,55 @@ function DraftsRow({
         styles.draftsGroup,
         { backgroundColor: colors.fillQuiet },
       ]}>
-      <Item
-        icon="doc"
-        label={t('drafts.heading')}
-        count={count}
-        countValue={t('drafts.count', { count })}
-        selected={viewShown && view.drafts === true}
+      <DraftsItem
+        view={view}
+        viewShown={viewShown}
         onPress={onPress}
       />
     </View>
   );
 }
 
+// The Drafts item, with the number of the Profile's Drafts: iPhone ends Mailboxes with it, and
+// iPad pins it above Settings (#3975).
+function DraftsItem({
+  view,
+  viewShown,
+  onPress,
+}: {
+  readonly view: MailboxView;
+  readonly viewShown: boolean;
+  // None where Mailboxes offers no Drafts.
+  readonly onPress: (() => void) | undefined;
+}) {
+  const { t } = useLocalization();
+  const account = use(AccountContext);
+  const profile = useProfile();
+  const count = profileDrafts({
+    drafts: draftsOf(useDrafts()),
+    outbox: [],
+    account,
+    profile,
+  }).drafts.length;
+  if (onPress === undefined) {
+    return null;
+  }
+  return (
+    <Item
+      icon="doc"
+      label={t('drafts.heading')}
+      count={count}
+      countValue={t('drafts.count', { count })}
+      selected={viewShown && view.drafts === true}
+      testID="drafts"
+      onPress={onPress}
+    />
+  );
+}
+
 // The Mailboxes of the window's Profile: every Inbox together, the Unified Mailboxes with the
 // Outbox after Sent while it holds a message, then each Mailbox Connection with its folders, the
-// Saved Searches, and Settings last.
+// Saved Searches, then Drafts and Settings last.
 export function Mailboxes({
   view,
   onView,
@@ -1713,7 +1763,8 @@ export function Mailboxes({
   readonly onSelect?: (view: MailboxView) => void;
   // Shows the Outbox, ending a search, each time it is chosen; Mailboxes without it offer none.
   readonly onOutbox?: () => void;
-  // Shows the Profile's Drafts, the last row of iPhone's Mailboxes; Mailboxes without it offer none.
+  // Shows the Profile's Drafts, the last row of iPhone's Mailboxes and above Settings on iPad;
+  // Mailboxes without it offer none.
   readonly onDrafts?: () => void;
   // Switches the window to another Mail Profile.
   readonly onProfile: (profile: string) => void;
@@ -2072,6 +2123,11 @@ export function Mailboxes({
           ) : null}
           {compact || account === undefined ? null : (
             <View style={[styles.footer, { borderTopColor: colors.separator }]}>
+              <DraftsItem
+                view={view}
+                viewShown={viewShown}
+                onPress={onDrafts}
+              />
               <Item
                 icon="gearshape"
                 label={t('settings.title')}
