@@ -944,3 +944,29 @@ export const reminderDay = (
 // The city a time zone is named after, such as Prague for Europe/Prague.
 export const reminderCity = (timeZone: string) =>
   (timeZone.split('/').at(-1) ?? timeZone).replaceAll('_', ' ');
+
+// A Draft's reminder banner: when it is due, today, tomorrow or on its date, and whether it is due
+// already (#3935).
+export const reminderBanner = (
+  reminder: Pick<SendReminder, 'dueAt' | 'timeZone'>,
+  now: number,
+  { t, locale }: { readonly t: Translate; readonly locale: string },
+) => {
+  const { dueAt, timeZone } = reminder;
+  const format = (options: Readonly<Intl.DateTimeFormatOptions>) =>
+    new Intl.DateTimeFormat(locale, { timeZone, ...options }).format(dueAt);
+  const when = {
+    time: format({ hour: '2-digit', minute: '2-digit' }),
+    city: reminderCity(timeZone),
+  };
+  const note = t(now < dueAt ? 'drafts.reminder.note' : 'drafts.reminder.due');
+  const day = reminderDay(reminder, now);
+  if (day === 0) {
+    return { message: t('drafts.reminder.today', when), note };
+  }
+  if (day === 1) {
+    return { message: t('drafts.reminder.tomorrow', when), note };
+  }
+  const date = format({ weekday: 'short', day: 'numeric', month: 'short' });
+  return { message: t('drafts.reminder.on', { ...when, date }), note };
+};
