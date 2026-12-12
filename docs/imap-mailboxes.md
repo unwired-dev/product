@@ -824,7 +824,11 @@ the sending connection only, a delivered copy without Bcc and a Sent copy with i
 the same Message-ID, an open Sent folder showing the filed copy, a lost filing answer and
 a relaunch while filing without a second copy or submission, each refusal before acceptance, an ambiguous acceptance confirmed
 only by one Sent copy, a stop after acceptance read as unknown, and refusal without a
-Sent folder or verified SMTP. `test/imap-registration.test.ts` checks that SMTP is
+Sent folder or verified SMTP. In `test/imap-responses.test.ts`, the Outbox files a
+reply in Sent. After synchronization, opening the saved Thread from either message
+lists the filed reply once above the received message. The first References ID
+links them even though In-Reply-To names a different message.
+`test/imap-registration.test.ts` checks that SMTP is
 verified on its own with its own password and that each form builds its reviewed SMTP
 endpoint. `test/imap-remote-content.test.ts` checks that remote images load only once a
 presentation authorizes them, cache restoration and Never, loads ending with the last
