@@ -153,7 +153,7 @@ catalogs:
     '@expo/log-box': '58.0.16'
     '@expo/ui': '58.1.2'
     '@expo/metro-runtime': '58.0.19'
-    '@react-native/jest-preset': '0.88.2'
+    '@react-native/jest-preset': '0.89.0'
     '@react-native/metro-config': '0.88.2'
     '@testing-library/react-native': '14.1.1'
     '@types/jest': '30.0.0'
