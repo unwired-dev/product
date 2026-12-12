@@ -488,8 +488,8 @@ type Observed = Readonly<{ at: number; labels: readonly string[] | undefined }>;
 // Holds a provider's read of a Thread, which began at `since`, among the found messages. A Thread
 // never spans another Thread identity, whatever the provider answers. A message held from before
 // follows a move to either side so Undo can find it. A complete read also drops a held message
-// the provider no longer has, unless observed after the read began. Returns the messages it no
-// longer holds.
+// the provider no longer has, unless observed after the read began. Returns the IDs read and those
+// no longer held.
 const holdThread = (
   found: Map<string, Held>,
   {
@@ -523,7 +523,7 @@ const holdThread = (
       hold(message, since);
     }
   }
-  return dropped;
+  return { ids: read, dropped };
 };
 
 // ponytail: opened bodies held in memory; reopening an older one reads the encrypted cache again.
@@ -1572,8 +1572,11 @@ export function createInboxStore(
   // When a pending change to a message left the shown document while a read was under way,
   // however it left, as when an adopted cache no longer has it.
   const leftResults = new Map<string, number>();
-  // When a complete Thread read found a held message gone while other reads were under way.
-  const droppedResults = new Map<string, number>();
+  // An older search may be the first to find a reply a complete Thread read already found gone.
+  const completeThreads = new Map<
+    string,
+    Readonly<{ since: number; ids: ReadonlySet<string> }>
+  >();
   const stamp = () => {
     observations += 1;
     return observations;
@@ -1600,9 +1603,12 @@ export function createInboxStore(
   // longer has it.
   const hold = (message: GmailMessage, since: number) => {
     const latest = settledResults.get(message.id)?.at(-1);
+    const thread = completeThreads.get(message.threadId);
     if (
       (found.get(message.id)?.at ?? 0) > since ||
-      (droppedResults.get(message.id) ?? 0) > since
+      (thread !== undefined &&
+        thread.since > since &&
+        !thread.ids.has(message.id))
     ) {
       return;
     }
@@ -1630,7 +1636,7 @@ export function createInboxStore(
           if (asking === 0) {
             settledResults.clear();
             leftResults.clear();
-            droppedResults.clear();
+            completeThreads.clear();
           }
         }),
       ),
@@ -2087,7 +2093,7 @@ export function createInboxStore(
       found.clear();
       settledResults.clear();
       leftResults.clear();
-      droppedResults.clear();
+      completeThreads.clear();
     }
     const before = shown?.document?.pending ?? [];
     shown = {
@@ -3579,7 +3585,7 @@ export function createInboxStore(
     found.clear();
     settledResults.clear();
     leftResults.clear();
-    droppedResults.clear();
+    completeThreads.clear();
     pinnedReads.clear();
     requestedViews.clear();
     failedViews.clear();
@@ -4744,14 +4750,17 @@ export function createInboxStore(
             if (Option.isSome(read)) {
               // A message the provider no longer has is not held again by a read that began before;
               // one no longer held or listed releases its body and files, as settling does.
-              for (const dropped of holdThread(
+              const { ids, dropped } = holdThread(
                 found,
                 { threadId: thread.threadId, side, read: read.value, since },
                 hold,
-              )) {
-                droppedResults.set(dropped, stamp());
-                if (!listed(dropped)) {
-                  releaseBody(dropped);
+              );
+              if (read.value.complete) {
+                completeThreads.set(thread.threadId, { since, ids });
+              }
+              for (const id of dropped) {
+                if (!listed(id)) {
+                  releaseBody(id);
                 }
               }
             }
