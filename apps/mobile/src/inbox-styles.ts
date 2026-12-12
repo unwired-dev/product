@@ -104,10 +104,11 @@ export const styles = StyleSheet.create({
   // iPhone rows stand 8pt apart, their hairline 2pt above the next row, outside the row's menu
   // preview.
   rowSpacing: { marginBottom: ipad ? 0 : spacing.s },
-  // The design's 10/12/18pt row insets.
+  // The design's 10/12/18pt row insets. iPad's rows end in their separator's own 1pt band, scaled,
+  // as the frames' 79.4pt rows do.
   row: {
     paddingTop: ipad ? 8 * scale : 10,
-    paddingBottom: ipad ? 9 * scale : 12,
+    paddingBottom: ipad ? 10 * scale : 12,
     paddingLeft: ipad ? 22 * scale : 18,
     paddingRight: ipad ? spacing.m * scale : 2,
     gap: ipad ? scale : 2,
@@ -137,11 +138,12 @@ export const styles = StyleSheet.create({
     : { position: 'absolute', left: 16, top: 14 },
   // The iPhone row's lifted preview: the card's 16pt insets on both sides.
   rowPreview: { paddingLeft: spacing.l, paddingRight: spacing.l },
+  // The frames draw the separator across the row's full width.
   separator: {
     position: 'absolute',
-    left: 2,
-    right: 2,
-    bottom: ipad ? 2 : 2 - spacing.s,
+    left: 0,
+    right: 0,
+    bottom: ipad ? 0 : 2 - spacing.s,
     height: StyleSheet.hairlineWidth,
   },
   // iPad's seam between two selected rows, across the row's full width.

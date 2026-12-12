@@ -450,11 +450,11 @@ form accessories, keyboards, status bar).
   ([macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213513),
   [iPadOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213515),
   [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213517)).
-  Unread shows a stronger sender and subject weight and an accent
+  Unread shows a stronger sender weight, with the subject regular, and an accent
   dot. On iPhone and iPad, search uses regular sender and subject text with only
   the query's matching words emphasized; unread results retain the dot.
-  A hairline separator ends each row, except a selected row and a row directly
-  above a date divider.
+  A hairline separator across the row's full width ends each row, except a
+  selected row and a row directly above a date divider.
   Selected is the graphite fill with white text. Pointer hover tints an
   unselected row with `hover/row` and adds no hover actions
   ([macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213514)).

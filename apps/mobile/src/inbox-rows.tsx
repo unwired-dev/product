@@ -226,15 +226,9 @@ export function MessageRow({
                 {time}
               </Text>
             </View>
+            {/* The frames set an unread subject in the regular weight, under the emphasised sender. */}
             <Text
-              style={[
-                styles.subject,
-                {
-                  color: primaryColor,
-                  fontWeight:
-                    query === undefined && message.unread ? '600' : '400',
-                },
-              ]}
+              style={[styles.subject, { color: primaryColor }]}
               numberOfLines={subjectLines}>
               <Marked
                 text={message.subject}
