@@ -746,8 +746,7 @@ describe('synchronizing a Gmail Inbox', () => {
     });
   });
 
-  it('keeps a result Gmail confirmed deleted out when a search answer read before the deletion arrives afterwards', async () => {
-    expect.hasAssertions();
+  const delayedInvoiceSearch = () => {
     const gmail = createSyntheticGmail();
     const deleted = gmail.deliver({ subject: 'Invoice deleted' });
     gmail.archive(deleted);
@@ -758,7 +757,6 @@ describe('synchronizing a Gmail Inbox', () => {
       gmailRequest: async (path, query, request) => {
         const answer = await gmail.native.gmailRequest(path, query, request);
         // The search reads the result, then answers only after `held`.
-        // oxlint-disable-next-line vitest/no-conditional-in-test -- Only the result's read waits.
         if (path === `messages/${deleted}`) {
           read.resolve(undefined);
           await held.promise;
@@ -766,6 +764,12 @@ describe('synchronizing a Gmail Inbox', () => {
         return answer;
       },
     });
+    return { gmail, inbox, deleted, read, held };
+  };
+
+  it('keeps a result Gmail confirmed deleted out when a search answer read before the deletion arrives afterwards', async () => {
+    expect.hasAssertions();
+    const { gmail, inbox, deleted, read, held } = delayedInvoiceSearch();
     await inbox.load();
     const searching = inbox.searchGmail('Invoice');
     await read.promise;
@@ -776,6 +780,29 @@ describe('synchronizing a Gmail Inbox', () => {
     held.resolve(undefined);
     await searching;
     expect(ready(inbox.getSnapshot()).found).toBeUndefined();
+  });
+
+  it('keeps a deleted reply out of a refreshed Thread when an older search answers', async () => {
+    expect.hasAssertions();
+    const { gmail, inbox, deleted, read, held } = delayedInvoiceSearch();
+    const opened = gmail.deliver({ thread: deleted });
+    const thread = () =>
+      threadMessages(inbox.getSnapshot(), opened).map(({ id }) => id);
+    await inbox.load();
+    await inbox.findThread(opened);
+    expect(thread()).toStrictEqual([opened, deleted]);
+
+    const searching = inbox.searchGmail('Invoice');
+    await read.promise;
+    gmail.remove(deleted);
+    await expect(inbox.findThread(opened)).resolves.toBe('complete');
+    expect(thread()).toStrictEqual([opened]);
+
+    held.resolve(undefined);
+    await searching;
+    expect(thread()).toStrictEqual([opened]);
+    const { found } = ready(inbox.getSnapshot());
+    expect(found?.find(({ id }) => id === deleted)).toBeUndefined();
   });
 
   it('holds a result sent to Trash through a read of its Thread, so Undo returns it', async () => {
