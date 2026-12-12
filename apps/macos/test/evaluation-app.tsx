@@ -119,6 +119,8 @@ export function App({
           onCompose={setComposing}
           onSelect={() => undefined}
           selected={undefined}
+          // The list shows the Drafts screen, where the tests open their Draft.
+          view={{ drafts: true }}
         />
         {composing === undefined ? null : (
           <DraftComposer

@@ -110,6 +110,7 @@ import {
   signatureOffer,
   signatureOffers,
   withAsset,
+  draftRowLabel,
   withSignedSender,
 } from '@private-email/mail-core/drafts';
 import {
@@ -888,25 +889,6 @@ function Alert({
     </Banner>
   );
 }
-
-const rowLabel = (conflict: boolean, shortened: boolean) => {
-  if (conflict) {
-    return shortened
-      ? 'drafts.conflictRowLabelShortened'
-      : 'drafts.conflictRowLabel';
-  }
-  return shortened ? 'drafts.rowLabelShortened' : 'drafts.rowLabel';
-};
-
-// What VoiceOver hears for a Draft's row, wherever it is listed.
-export const draftRowLabel = (t: Translate, draft: Draft) => {
-  const { subject, recipients, from, shortened } = draftSummary(t, draft);
-  return t(rowLabel(draft.conflict === true, shortened), {
-    subject,
-    recipients,
-    from,
-  });
-};
 
 // One Draft in the Inbox list, labelled apart from received mail.
 function DraftRowView({
