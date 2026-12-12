@@ -91,6 +91,84 @@ final class WindowTests: XCTestCase {
     XCTAssertFalse(text("Gmail update 003”", in: window).exists)
   }
 
+  // #3986: a row's menu and the open message's header menu show the keys the app answers, as the
+  // Context — Row frames (132:83812, 132:84326) draw them, and E still archives the open message,
+  // not the row whose menu showed it. The captures are named with the appearance.
+  func testMenuShortcuts() throws {
+    try menuShortcuts(appearance: "Light")
+  }
+
+  func testMenuShortcutsDark() throws {
+    try menuShortcuts(appearance: "Dark")
+  }
+
+  private func menuShortcuts(appearance: String) throws {
+    continueAfterFailure = false
+    let env = ProcessInfo.processInfo.environment
+    XCTAssertEqual(env["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    func row(_ subject: String) -> XCUIElement {
+      window.buttons.matching(NSPredicate(format: "label CONTAINS %@", subject)).firstMatch
+    }
+    // Hidden Edit and File items share the titles; only the open menu's are hittable.
+    func item(_ title: String) -> XCUIElement? {
+      app.menuItems.matching(NSPredicate(format: "title == %@", title)).allElementsBoundByIndex
+        .first { $0.isHittable }
+    }
+    func capture(_ name: String) {
+      // The menu is its own window, so the screen holds it.
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = "\(name) (\(appearance))"
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+
+    row("Gmail update 001").click()
+    let reply = window.buttons["Reply"]
+    XCTAssertTrue(reply.waitForExistence(timeout: 30))
+    waitUntil { reply.isEnabled }
+    // As in the frames, the menu is another row's than the open message's.
+    row("Quarterly planning").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      .rightClick()
+    waitUntil { item("Archive") != nil }
+    for title in ["Pin", "Delete"] {
+      XCTAssertNotNil(item(title), title)
+    }
+    capture("Row menu shortcuts")
+    // The shown key is only a hint: E with the menu open archives neither message.
+    app.typeKey("e", modifierFlags: [])
+    XCTAssertFalse(text("Archived:", in: window).waitForExistence(timeout: 3))
+    XCTAssertNotNil(item("Archive"))
+    app.typeKey(.escape, modifierFlags: [])
+    waitUntil { item("Archive") == nil }
+
+    let mailbox = window.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "In "))
+      .firstMatch
+    XCTAssertTrue(mailbox.waitForExistence(timeout: 10))
+    mailbox.rightClick()
+    waitUntil { item("Reply All") != nil }
+    for title in ["Reply", "Forward", "Pin", "Delete"] {
+      XCTAssertNotNil(item(title), title)
+    }
+    capture("Header menu shortcuts")
+    app.typeKey(.escape, modifierFlags: [])
+    waitUntil { item("Reply All") == nil }
+
+    // The app's own key handling still answers E, for the open message.
+    app.typeKey("e", modifierFlags: [])
+    XCTAssertTrue(text("Archived: “Gmail update 001”", in: window).waitForExistence(timeout: 15))
+    XCTAssertTrue(row("Gmail update 001").waitForNonExistence(timeout: 10))
+    XCTAssertTrue(row("Quarterly planning").exists)
+  }
+
   // #3527: Select starts selecting, Shift-click selects the rows between, Edit › Select All
   // (Command-A) selects every listed message, and Archive moves the selection with one Undo.
   // The captures "Bulk Selection" and "Bulk Undo" are named with the appearance.
