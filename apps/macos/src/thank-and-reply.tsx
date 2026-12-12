@@ -1,10 +1,9 @@
-import type { Draft } from '@private-email/mail-core/drafts';
+import type { Draft, Recipient } from '@private-email/mail-core/drafts';
 import type {
   Introduced,
   Introduction,
 } from '@private-email/mail-core/introductions';
-import type { ReactNode, RefObject } from 'react';
-import type { View as NativeView } from 'react-native';
+import type { ReactNode } from 'react';
 
 import {
   calledBy,
@@ -39,6 +38,7 @@ import { textStyles, usePalette } from './theme.ts';
 // The M3 card: 380pt wide, centred, with 16pt padding and 10pt between its lines. A narrower
 // composer narrows it and stacks its buttons once they no longer fit side by side.
 const styles = StyleSheet.create({
+  anchor: { position: 'absolute', width: 0, height: 0 },
   // M3's card floats 12pt below the body's top, over the body, so the address fields stay in view.
   reviewAnchor: { height: 0, zIndex: 1 },
   review: {
@@ -78,6 +78,49 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
 });
+
+// The question's button for each possible introducer: their name, and their address too when
+// another of them has the same name.
+const buttonFor = (
+  { name, address }: Recipient,
+  index: number,
+  introducers: readonly Recipient[],
+) => {
+  if (name === undefined) {
+    return address;
+  }
+  const shared = introducers.some(
+    (other, at) => at !== index && other.name === name,
+  );
+  return shared ? `${name} (${address})` : name;
+};
+
+// M1's question, naming the possible introducers, with a button for each and Not Now last.
+const whoIntroduced = (
+  t: ReturnType<typeof useLocalization>['t'],
+  introducers: readonly Recipient[],
+) => {
+  const names = introducers.map(calledBy);
+  return {
+    title: t('message.whoIntroduced'),
+    detail: t(
+      introducers.length === 2
+        ? 'message.whoIntroducedBoth'
+        : 'message.whoIntroducedAll',
+      { names: names.slice(0, -1).join(', '), last: names.at(-1) },
+    ),
+    buttons: [...introducers.map(buttonFor), t('message.notNow')],
+  };
+};
+
+// The person the question's button `choice` names, or none for Not Now.
+const thankedBy = (
+  { introducers, introduced }: Introduction,
+  choice: number,
+): Introduced | undefined => {
+  const introducer = introducers[choice];
+  return introducer === undefined ? undefined : { introducer, introduced };
+};
 
 // The reply Drafts Thank and Reply opened, whose composer reviews the change before anything moves.
 const reviews = new Map<string, Introduced>();
@@ -123,25 +166,25 @@ export const useThankMenu = (): readonly PopUpItem[] => {
 
 // Offers More's Thank and Reply for the reader's open message `target` while it shows and is an
 // introduction. With several possible introducers it first asks who made it, M1 of #1676, in a sheet
-// on `anchor`'s window: `onThank` gets the person chosen, or none for Not Now, which replies to all
+// on the reader's window: `onThank` gets the person chosen, or none for Not Now, which replies to all
 // without the review. Unmounting withdraws the question.
 export function OfferThankAndReply({
   target,
   introduction,
   disabled,
-  anchor,
   onThank,
 }: {
   readonly target: string;
   readonly introduction: Introduction | undefined;
   readonly disabled: boolean;
-  readonly anchor: RefObject<NativeView | null>;
   readonly onThank: (people: Introduced | undefined) => void;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
   const setItem = use(ThankMenu)?.offer;
   const asked = useRef<ReturnType<typeof askInSheet>>(undefined);
+  // Where the question's sheet finds the reader's window.
+  const anchor = useRef<View>(null);
   useLayoutEffect(
     () => () => {
       asked.current?.retire();
@@ -152,37 +195,13 @@ export function OfferThankAndReply({
     if (introduction === undefined) {
       return;
     }
-    const { introducers, introduced } = introduction;
-    const [introducer, ...others] = introducers;
-    if (others.length === 0) {
-      onThank({ introducer, introduced });
+    if (introduction.introducers.length === 1) {
+      onThank(thankedBy(introduction, 0));
       return;
     }
-    const names = introducers.map(calledBy);
     asked.current?.retire();
     const asking = askInSheet(anchor.current, {
-      title: t('message.whoIntroduced'),
-      detail: t(
-        others.length === 1
-          ? 'message.whoIntroducedBoth'
-          : 'message.whoIntroducedAll',
-        {
-          names: names.slice(0, -1).join(', '),
-          last: names.at(-1),
-        },
-      ),
-      buttons: [
-        ...introducers.map(({ name, address }) => {
-          if (name === undefined) {
-            return address;
-          }
-          // Two people of one name are told apart by their addresses.
-          return introducers.filter((other) => other.name === name).length > 1
-            ? `${name} (${address})`
-            : name;
-        }),
-        t('message.notNow'),
-      ],
+      ...whoIntroduced(t, introduction.introducers),
       symbol: {
         name: 'square.and.pencil',
         color: colors.accentInk,
@@ -195,10 +214,7 @@ export function OfferThankAndReply({
       return;
     }
     asked.current = undefined;
-    const chosen = introducers[choice];
-    onThank(
-      chosen === undefined ? undefined : { introducer: chosen, introduced },
-    );
+    onThank(thankedBy(introduction, choice));
   });
   const title = (() => {
     if (introduction === undefined) {
@@ -230,7 +246,15 @@ export function OfferThankAndReply({
       setItem(undefined);
     };
   }, [setItem, target, title, disabled]);
-  return null;
+  // A native view the sheet can find its window by, outside the toolbar's layout.
+  return (
+    <View
+      ref={anchor}
+      collapsable={false}
+      pointerEvents="none"
+      style={styles.anchor}
+    />
+  );
 }
 
 // M3's Review these changes: each recipient Thank and Reply moves and the line it adds, floating

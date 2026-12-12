@@ -484,8 +484,6 @@ function ResponseActions({
   const dateFormat = useMessageDateFormat();
   const mounted = useRef(true);
   const starting = useRef(false);
-  // Where Thank and Reply asks who made an introduction.
-  const responses = useRef<View>(null);
   const [pending, setPending] = useState<ResponseKind | undefined>();
   const report = use(ResponseStatusContext);
   const source = useSyncExternalStore(inbox.subscribe, () =>
@@ -514,15 +512,13 @@ function ResponseActions({
   const received = t('message.received', {
     date: dateFormat.format(new Date(message.receivedAt)),
   });
+  // Only the sending Mail Profile's own addresses are this person's.
+  const identities = mailboxes
+    .filter(({ profile }) => profile === sender.profile)
+    .map(({ address }) => address);
   const introduction = introductionOf(
     { subject: message.subject, headers: source.headers },
-    {
-      self: sender.address,
-      // Only the sending Mail Profile's own addresses are this person's.
-      identities: mailboxes
-        .filter(({ profile }) => profile === sender.profile)
-        .map(({ address }) => address),
-    },
+    { self: sender.address, identities },
   );
   // Thank and Reply starts Reply All, whose composer reviews the change before anything moves.
   const start = async (kind: ResponseKind, people?: Introduced) => {
@@ -600,7 +596,6 @@ function ResponseActions({
         target={commandTarget(mailbox?.id, message).id}
         introduction={introduction}
         disabled={pending !== undefined}
-        anchor={responses}
         onThank={(people) => {
           void start('replyAll', people);
         }}
@@ -613,9 +608,7 @@ function ResponseActions({
           }
         }}
       />
-      <GlassGroup
-        ref={responses}
-        style={styles.responses}>
+      <GlassGroup style={styles.responses}>
         {actions.map(([kind, icon, label]) => (
           <ToolbarButton
             key={kind}

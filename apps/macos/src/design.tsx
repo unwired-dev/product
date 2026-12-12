@@ -2,7 +2,7 @@ import type {
   MenuSection,
   NativeMenuItem,
 } from '@private-email/mail-core/context-menu';
-import type { ReactNode, Ref } from 'react';
+import type { ReactNode } from 'react';
 import type {
   ColorValue,
   NativeSyntheticEvent,
@@ -505,6 +505,19 @@ interface NativeAlert extends TurboModule {
 
 let alertRequests = 0;
 
+// A question's symbol as UnwiredAlert reads it, with its colours processed.
+const nativeSymbol = ({
+  name,
+  color,
+  tile,
+  outline,
+}: NonNullable<SheetQuestion['symbol']>) => ({
+  name,
+  color: processColor(color),
+  ...(tile === undefined ? {} : { tile: processColor(tile) }),
+  ...(outline === undefined ? {} : { outline }),
+});
+
 // Asks in an AppKit alert sheet on `anchor`'s window. `answer` resolves the native answer when
 // `answers` accepts it, otherwise null; `retire` closes the sheet and ignores later native results.
 function sheet<A>(
@@ -527,19 +540,7 @@ function sheet<A>(
       request,
       symbol === undefined
         ? question
-        : {
-            ...question,
-            symbol: {
-              name: symbol.name,
-              color: processColor(symbol.color),
-              ...(symbol.tile === undefined
-                ? {}
-                : { tile: processColor(symbol.tile) }),
-              ...(symbol.outline === undefined
-                ? {}
-                : { outline: symbol.outline }),
-            },
-          },
+        : { ...question, symbol: nativeSymbol(symbol) },
     );
     return current && answers(chosen) ? chosen : null;
   };
@@ -622,18 +623,15 @@ export function GlassGroup({
   children,
   search = false,
   style,
-  ref,
 }: {
   readonly children: ReactNode;
   readonly search?: boolean;
   readonly style?: StyleProp<ViewStyle>;
-  readonly ref?: Ref<View>;
 }) {
   const colors = usePalette();
   const cornerRadius = StyleSheet.flatten(style)?.borderRadius;
   return (
     <View
-      ref={ref}
       style={[
         styles.group,
         {
