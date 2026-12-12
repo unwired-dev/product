@@ -451,7 +451,8 @@ form accessories, keyboards, status bar).
   [iPadOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213515),
   [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213517)).
   Unread shows a stronger sender weight, with the subject regular, and an accent
-  dot; on iPhone every sender is semibold, so the dot alone marks unread. On iPhone and iPad, search uses regular sender and subject text with only
+  dot; on iPhone every sender outside search is semibold, so the dot alone marks
+  unread. On iPhone and iPad, search uses regular sender and subject text with only
   the query's matching words emphasized; unread results retain the dot.
   A 1pt separator (1.15pt on iPad) across the row's full width, drawn as the
   row's last point, ends each row, except a selected row, a row directly above a

@@ -52,7 +52,7 @@ Interruption and protection terms are defined in the [privacy and sync glossary]
 - The interface uses an Apple-native, content-first visual system that respects the device's System, Light, or Dark appearance preference and renders coherently in either appearance
 - Mail lists and reading surfaces use a flat hierarchy with separators rather than nested cards; typography prioritizes sender, subject, and preview in that order
 - By default, each Thread-list row presents sender and time first, subject second, and a single-line preview plus only essential attachment, pin, Category, and source-connection status third; existing density and zero-through-three-line preview preferences preserve that hierarchy and retain each person's saved choice
-- Unread Threads use stronger sender and subject weight together with a small accent indicator; neither unread state nor any other status relies on color alone
+- Unread Threads use a stronger sender weight together with a small accent indicator, with the subject in the regular weight; on iPhone every sender outside search is semibold, so the indicator alone marks unread there. Neither unread state nor any other status relies on color alone
 - A real contact photo may aid recognition, but the list does not generate an initials avatar for every sender; swipe, pointer, and keyboard actions remain available without permanently filling rows with action buttons
 - One restrained accent color identifies selection and primary actions, while all other color communicates a labeled status and is never the only status indicator
 - Controls retain native platform sizing and comfortable hit targets; translucent material is reserved for floating controls and the nonmodal composer rather than ordinary content containers
