@@ -139,6 +139,16 @@ chosen one carrying the selected trait (#3154). Replace them with the inline
 `Picker` once Settings pages are a native `Form` (#1053) or `Host` sizes a
 `Form` to its content.
 
+**iPhone and iPad Color page.** A connection's Color page (`ConnectionColorPage`
+in `connection-order.tsx`) has a full-height `Host` and `List`, where an inline
+`Picker` draws checkmark rows. But a failed save keeps the stored Color checked
+(I2, P2; #3997), and `@expo/ui` 58.1.2's `PickerView.swift` keeps its own
+`@State` selection: a tap moves it, and only a changed `selection` prop moves it
+back. A refused save leaves the prop unchanged, so the check would stay on the
+Color that failed. Each Color is therefore a system `Button` row with a
+checkmark, the stored one carrying the selected trait. Replace it with the
+inline `Picker` once Expo UI resets the selection to the prop it is given.
+
 ## Skills
 
 Follow the [React skill requirements](../../AGENTS.md#coding-principles). Apply
