@@ -95,6 +95,22 @@ const holdChecks = (imap: Imap) => {
   };
 };
 
+// Holds reads of segments saved from now on until released.
+const holdNewSegments = (imap: Imap) => {
+  const saved = new Set(imap.segments.keys());
+  const read = imap.native.openMailboxSegment;
+  const release = Promise.withResolvers<undefined>();
+  vi.spyOn(imap.native, 'openMailboxSegment').mockImplementation(
+    async (scope, name) => {
+      if (!saved.has(name)) {
+        await release.promise;
+      }
+      return read(scope, name);
+    },
+  );
+  return () => release.resolve(undefined);
+};
+
 const subjects = (messages: ReadonlyArray<{ subject: string }>) =>
   messages.map(({ subject }) => subject);
 // The subjects `folder <from>` down to `folder <to>`, newest first.
@@ -457,6 +473,36 @@ describe('saved search of IMAP downloaded history', () => {
     await inbox.load();
     expect([...imap.segments.values()].join('\n')).not.toContain(neighbor.id);
     expect(imap.bodies.has(id)).toBe(true);
+  });
+
+  it('keeps a body whose download ends while its search rereads the segment an expunge check rewrote', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 250);
+    const inbox = await opened(imap);
+    const end = await searched(inbox, 'INBOX');
+    const { id } = inboxRow(inbox, 'INBOX 10');
+    const neighbor = inboxRow(inbox, 'INBOX 20');
+    const { started, resume } = holdDownload(imap);
+    const { checking, release } = holdChecks(imap);
+    inbox.retainMessage(id, Symbol('reader'));
+    imap.expunge('INBOX', neighbor.uid);
+    imap.deliver('INBOX', { subject: 'Newer' });
+    await inbox.load();
+    await checking;
+    const reading = inbox.readMessage(id);
+    await started;
+    const reread = holdNewSegments(imap);
+    release();
+    await vi.waitFor(() => {
+      expect([...imap.segments.values()].join('\n')).not.toContain(neighbor.id);
+    });
+    resume();
+    await reading;
+    reread();
+
+    expect(imap.bodies.has(id)).toBe(true);
+    end();
   });
 
   it('keeps no body for a row an expunge check dropped while its download waited to be kept', async () => {

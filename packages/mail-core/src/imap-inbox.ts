@@ -1885,22 +1885,15 @@ export function createImapInbox(
         ),
       ),
     );
-  // A searched folder holds the segments a commit rewrote under their new names, as saved.
-  const adoptRevised = ({ names, rows }: RevisedSegments) => {
-    followReaderSegments(rows);
+  // A searched folder holds the segments a commit wrote as saved, in place of those it replaced.
+  const adoptWritten = (
+    written: ReadonlyMap<string, readonly ImapMessage[]>,
+  ) => {
+    followReaderSegments(written);
     for (const [folder, read] of searchedSegments) {
-      if ([...names.keys()].some((replaced) => read.has(replaced))) {
-        searchedSegments.set(
-          folder,
-          new Map(
-            [...read].map(([segment, held]) => {
-              const name = names.get(segment);
-              return name === undefined
-                ? [segment, held]
-                : [name, rows.get(name) ?? held];
-            }),
-          ),
-        );
+      const kept = keptSegments(segmentNames(folder), read, written);
+      if (kept !== undefined) {
+        searchedSegments.set(folder, kept);
       }
     }
   };
@@ -1991,7 +1984,7 @@ export function createImapInbox(
   const commit = Effect.fnUntraced(function* (
     next: ImapDocument,
     history?: HistoryWrite,
-    revised?: RevisedSegments,
+    written?: ReadonlyMap<string, readonly ImapMessage[]>,
   ) {
     const scope = opened;
     if (scope === undefined || forgotten) {
@@ -2018,8 +2011,8 @@ export function createImapInbox(
     opened = { ...scope, revision: reply.revision };
     document = next;
     retireSuperseded();
-    if (revised !== undefined) {
-      adoptRevised(revised);
+    if (written !== undefined) {
+      adoptWritten(written);
     }
     refreshSearched();
   });
@@ -2404,7 +2397,7 @@ export function createImapInbox(
     return commit(
       rewritten,
       { segments, keep: historySegmentNames(rewritten) },
-      revised,
+      rows,
     );
   };
   const synchronizeFolder = Effect.fnUntraced(function* (name: string) {
@@ -4080,8 +4073,11 @@ export function createImapInbox(
         Effect.mapError(malformed),
       );
     }
-    yield* commit(next, { segments, keep: historySegmentNames(next) });
-    followReaderSegments(step.written);
+    yield* commit(
+      next,
+      { segments, keep: historySegmentNames(next) },
+      step.written,
+    );
   });
   // One Historical Metadata Backfill read of the next folder, committed with the segment it saved.
   // A folder the server no longer selects is skipped. False once every folder settled or is skipped.
