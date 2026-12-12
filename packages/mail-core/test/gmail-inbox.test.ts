@@ -752,9 +752,18 @@ describe('synchronizing a Gmail Inbox', () => {
     gmail.archive(deleted);
     const read = Promise.withResolvers<undefined>();
     const held = Promise.withResolvers<undefined>();
+    const refresh = {
+      wait: false,
+      started: Promise.withResolvers<undefined>(),
+      resume: Promise.withResolvers<undefined>(),
+    };
     const inbox = createInboxStore({
       ...gmail.native,
       gmailRequest: async (path, query, request) => {
+        if (refresh.wait && path.startsWith('threads/')) {
+          refresh.started.resolve(undefined);
+          await refresh.resume.promise;
+        }
         const answer = await gmail.native.gmailRequest(path, query, request);
         // The search reads the result, then answers only after `held`.
         if (path === `messages/${deleted}`) {
@@ -764,7 +773,7 @@ describe('synchronizing a Gmail Inbox', () => {
         return answer;
       },
     });
-    return { gmail, inbox, deleted, read, held };
+    return { gmail, inbox, deleted, read, held, refresh };
   };
 
   it('keeps a result Gmail confirmed deleted out when a search answer read before the deletion arrives afterwards', async () => {
@@ -782,9 +791,10 @@ describe('synchronizing a Gmail Inbox', () => {
     expect(ready(inbox.getSnapshot()).found).toBeUndefined();
   });
 
-  it('keeps a deleted reply out of a refreshed Thread when an older search answers', async () => {
+  it('keeps a deleted reply out when a search started during the refresh answers late', async () => {
     expect.hasAssertions();
-    const { gmail, inbox, deleted, read, held } = delayedInvoiceSearch();
+    const { gmail, inbox, deleted, read, held, refresh } =
+      delayedInvoiceSearch();
     const opened = gmail.deliver({ thread: deleted });
     const thread = () =>
       threadMessages(inbox.getSnapshot(), opened).map(({ id }) => id);
@@ -792,10 +802,14 @@ describe('synchronizing a Gmail Inbox', () => {
     await inbox.findThread(opened);
     expect(thread()).toStrictEqual([opened, deleted]);
 
+    refresh.wait = true;
+    const refreshing = inbox.findThread(opened);
+    await refresh.started.promise;
     const searching = inbox.searchGmail('Invoice');
     await read.promise;
     gmail.remove(deleted);
-    await expect(inbox.findThread(opened)).resolves.toBe('complete');
+    refresh.resume.resolve(undefined);
+    await expect(refreshing).resolves.toBe('complete');
     expect(thread()).toStrictEqual([opened]);
 
     held.resolve(undefined);

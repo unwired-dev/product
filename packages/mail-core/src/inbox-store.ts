@@ -1572,11 +1572,20 @@ export function createInboxStore(
   // When a pending change to a message left the shown document while a read was under way,
   // however it left, as when an adopted cache no longer has it.
   const leftResults = new Map<string, number>();
-  // An older search may be the first to find a reply a complete Thread read already found gone.
+  // A dropped reply stays gone even for a search begun during the Thread read. For a reply
+  // never held here, only a search older than the complete Thread read is stale.
+  const droppedResults = new Map<string, number>();
   const completeThreads = new Map<
     string,
     Readonly<{ since: number; ids: ReadonlySet<string> }>
   >();
+  const droppedSince = ({ id, threadId }: GmailMessage, since: number) => {
+    const thread = completeThreads.get(threadId);
+    return (
+      (droppedResults.get(id) ?? 0) > since ||
+      (thread !== undefined && thread.since > since && !thread.ids.has(id))
+    );
+  };
   const stamp = () => {
     observations += 1;
     return observations;
@@ -1603,12 +1612,9 @@ export function createInboxStore(
   // longer has it.
   const hold = (message: GmailMessage, since: number) => {
     const latest = settledResults.get(message.id)?.at(-1);
-    const thread = completeThreads.get(message.threadId);
     if (
       (found.get(message.id)?.at ?? 0) > since ||
-      (thread !== undefined &&
-        thread.since > since &&
-        !thread.ids.has(message.id))
+      droppedSince(message, since)
     ) {
       return;
     }
@@ -1636,6 +1642,7 @@ export function createInboxStore(
           if (asking === 0) {
             settledResults.clear();
             leftResults.clear();
+            droppedResults.clear();
             completeThreads.clear();
           }
         }),
@@ -2093,6 +2100,7 @@ export function createInboxStore(
       found.clear();
       settledResults.clear();
       leftResults.clear();
+      droppedResults.clear();
       completeThreads.clear();
     }
     const before = shown?.document?.pending ?? [];
@@ -3585,6 +3593,7 @@ export function createInboxStore(
     found.clear();
     settledResults.clear();
     leftResults.clear();
+    droppedResults.clear();
     completeThreads.clear();
     pinnedReads.clear();
     requestedViews.clear();
@@ -4759,6 +4768,7 @@ export function createInboxStore(
                 completeThreads.set(thread.threadId, { since, ids });
               }
               for (const id of dropped) {
+                droppedResults.set(id, stamp());
                 if (!listed(id)) {
                   releaseBody(id);
                 }
