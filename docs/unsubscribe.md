@@ -306,6 +306,11 @@ A message with a one-click or `mailto:` offer shows the Unsubscribe banner
 (`apps/mobile/src/unsubscribe.tsx`), above the message on iPhone and beneath
 its header on iPad, and the reader's More menu (⋯) adds **Unsubscribe…**; it
 counts the list's messages as on the Mac.
+The [approved compact iPhone offer](product/mail-design-review.md#inbox-and-reader)
+is a design target: show **Mailing list** and **Unsubscribe…** without a count
+line. This changes neither count calculation nor the confirmation, repair and
+request states. The iPad and Mac offers keep their existing count rules.
+
 **Unsubscribe…**, from the banner or the menu, opens a system alert that names
 the list, the sender and the receiving address, or for a `mailto:` offer the
 address it emails, the receiving address and that the email appears in Sent.

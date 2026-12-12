@@ -227,6 +227,10 @@ results for changed details on Mac, and on iPhone and iPad.
   Again** asks for the same text again and **Close** dismisses the card; on iPhone the two buttons share the
   card's width. **Proofread**, **Break into Paragraphs**, Suggest Reply and Generate a Draft never ask for
   clarification.
+  **Approved change, not yet shipped** ([#4037](https://github.com/unwired-dev/product/issues/4037)):
+  on iPhone and iPad replace **Try Again** in this state with **Edit Draft**.
+  Return to the original text without submitting it again or changing Undo
+  history. **Close**, other failure states and the Mac card are unchanged.
 - Send closes any assistance preview and cancels its pending request. Rewrite and
   Suggest Reply wait while Send is pending and become available again if it is refused.
 - When the model cannot run, the Draft is unchanged and the panel says why, with

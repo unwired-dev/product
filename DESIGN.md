@@ -10,6 +10,11 @@ such as Catch Up. It does not describe shipped coverage or change release scope;
 the feature guides and launch specification own those requirements. Layout
 dimensions describe the Figma reference mockups.
 
+The [12 December 2026 review](docs/product/mail-design-review.md) records the
+approved screen changes and their Light and Dark references. The single row
+action (35) and compact iPhone reader buttons (37) use Graphite:
+`accent/on-fill` on `accent/fill` in both appearances.
+
 The visual reference for screens and components is the Figma file
 [Unwired Mail — Design](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T).
 Its `Unwired` variable collection holds the color, spacing and radius values in
@@ -466,6 +471,11 @@ form accessories, keyboards, status bar).
   the query's matching words emphasized; unread results retain the dot.
   A hairline separator ends each row, except a selected row and a row directly
   above a date divider.
+  An eligible row has **one** trailing action, Copy Code or Track, beside the
+  preview and connection. Never add a banner or an action row. Keep the ordinary
+  row height (111pt iPhone, 97pt iPad, 86pt Mac in the examples) and a 44pt
+  mobile target. Secondary actions belong in the reader. A grouped Thread
+  offers Copy Code only for a clear code in its newest message.
   Selected is the graphite fill with white text. Pointer hover tints an
   unselected row with `hover/row` and adds no hover actions
   ([macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213514)).
@@ -513,9 +523,11 @@ form accessories, keyboards, status bar).
   The Summary card sits at the top of a Thread with a trailing `xmark` dismiss
   control on its header row and `"Made on this device · may be inaccurate"`
   secondary text beneath the summary; while summarizing it shows quiet
-  placeholder lines with Cancel. Deterministic on-device actions (Verification
-  Code copy, Package Tracking and Summary Card commitment actions) share the
-  cinnabar `on-device/surface` and `on-device/ink` tokens
+  placeholder lines with Cancel. Only the header `xmark` closes the whole card.
+  Dismiss sits beside Remind Me and Snooze and dismisses only that suggestion.
+  Verification Code, Package Tracking and Summary cards share the cinnabar
+  `on-device/surface` and `on-device/ink` tokens for the surface and marker,
+  distinct from the Graphite action buttons in 35 and 37
   ([macOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213513),
   [iPadOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213515),
   [iOS](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213518)).
@@ -531,8 +543,11 @@ form accessories, keyboards, status bar).
   [Mail Assistance Enablement](docs/message-summaries.md#mail-assistance-enablement)
   is off.
 - **Banners:** Translation, Remote Content and Authorization Needed use the quiet
-  fill and 10pt radius. Actions stack under the message so long localized
-  strings stay readable at the available width. Translation and remote-content
+  fill and 10pt radius. Lead with the state and what the person can do. Put a
+  single short action beside the status when both fit. Stack controls below
+  longer text, multiple choices or warnings. Wrap for localization and larger
+  type rather than clipping, shrinking targets or hiding consent details.
+  Translation and remote-content
   consent belong beside their message in the reader, per
   [translation](docs/message-translation.md#behavior) and
   [remote-content requirements](docs/gmail-inbox.md#links-and-blocked-remote-content);
@@ -542,6 +557,12 @@ form accessories, keyboards, status bar).
   capsule buttons or text links. Inline, for a notice without a title: a 13pt
   symbol on the first line of the summary, which wraps beside it. A warning
   tints the banner with `status/warning` at 12%. iPad draws both at 1.15.
+- **Compact iPhone reader:** the three examples in 37 represent different
+  messages, not a stack. The mailing-list offer pairs Mailing list with
+  Unsubscribe… (52pt). Verification shows the code, Not saved and Copy Code
+  (88pt). Package shows the carrier, arrival, number, destination domain and
+  Track (80pt); Copy Number moves to the number's menu. Both on-device cards
+  keep their marker and close control. These heights are examples, not caps.
 - **Toast / Outbox Row:** a toast is a Liquid Glass capsule with no fill of its
   own, 48pt tall with a 24pt radius, centred with its bottom edge 12pt above the
   search bar: 16pt leading and 20pt trailing padding, an 18pt symbol and the
@@ -702,7 +723,7 @@ form accessories, keyboards, status bar).
   [Draft translation](docs/message-translation.md#behavior). All sit at the
   body's inset above the text. On iPhone a Writing tools card (Rewrite Review,
   clarification, dropped result) is an `on-device/surface` card with 14pt
-  padding, 10pt between its parts (14pt above a clarification's Try Again and
+  padding, 10pt between its parts (14pt above a clarification's Edit Draft and
   Close) and 18pt corners, without a rim, its message Body 17/22; on iPad it is
   the Mac's card at 1.15×, 23pt beneath the format bar, its marker 12/15 medium
   and its message 17/25. On the Mac a running request shows that card too, with
@@ -879,7 +900,7 @@ These frame sizes differ from the device on purpose. Here the system wins:
   the slot's width. The owner accepted it on 2026-11-30
   ([#3217](https://github.com/unwired-dev/product/issues/3217)).
 - **Writing tools card buttons:** on iPhone and iPad the card's actions, such as
-  Try Again and Close, are SwiftUI buttons at the system's size, shape, fill and
+  Edit Draft and Close, are SwiftUI buttons at the system's size, shape, fill and
   label type: about 50pt tall with a regular 17pt label, where the iPhone frames
   draw 44pt capsules with 15/20 semibold labels and the iPad frames 32.2pt
   buttons with 6.9pt corners; their tinted fill is darker in Light and lighter
@@ -974,7 +995,8 @@ app follows under the issue named:
 - **Unsubscribe banner:** the Mac, iPhone and iPad banners leave out
   `Unsubscribe & Archive All…`
   ([2026-12-01 iOS frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213518)).
-  The line under the list name reads "N messages in this Inbox in the last 30
+  The compact iPhone offer in 37 omits the count even when known. In the
+  other presentations the line under the list name reads "N messages in this Inbox in the last 30
   days." in place of the frames' "17 since August, opened 2.", as the owner
   decided on 1 December 2026 (#2978), and is left out when the count isn't
   known, as for IMAP
