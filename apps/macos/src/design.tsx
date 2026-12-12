@@ -2,7 +2,7 @@ import type {
   MenuSection,
   NativeMenuItem,
 } from '@private-email/mail-core/context-menu';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import type {
   ColorValue,
   NativeSyntheticEvent,
@@ -612,15 +612,18 @@ export function GlassGroup({
   children,
   search = false,
   style,
+  ref,
 }: {
   readonly children: ReactNode;
   readonly search?: boolean;
   readonly style?: StyleProp<ViewStyle>;
+  readonly ref?: Ref<View>;
 }) {
   const colors = usePalette();
   const cornerRadius = StyleSheet.flatten(style)?.borderRadius;
   return (
     <View
+      ref={ref}
       style={[
         styles.group,
         {

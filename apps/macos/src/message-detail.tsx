@@ -24,6 +24,7 @@ import {
   listedMessage,
   threadMessages,
 } from '@private-email/mail-core/inbox-store';
+import { introductionOf } from '@private-email/mail-core/introductions';
 import { startResponse } from '@private-email/mail-core/responses';
 import { spacing } from '@private-email/mail-core/theme';
 import Clipboard from '@react-native-clipboard/clipboard';
@@ -103,7 +104,6 @@ import {
   OfferThankAndReply,
   ThankAndReplyScope,
   offerReview,
-  thankedIn,
 } from './thank-and-reply.tsx';
 import { textStyles, usePalette } from './theme.ts';
 import { MessageTranslation } from './translation.tsx';
@@ -484,6 +484,8 @@ function ResponseActions({
   const dateFormat = useMessageDateFormat();
   const mounted = useRef(true);
   const starting = useRef(false);
+  // Where Thank and Reply asks who made an introduction.
+  const responses = useRef<View>(null);
   const [pending, setPending] = useState<ResponseKind | undefined>();
   const report = use(ResponseStatusContext);
   const source = useSyncExternalStore(inbox.subscribe, () =>
@@ -512,13 +514,15 @@ function ResponseActions({
   const received = t('message.received', {
     date: dateFormat.format(new Date(message.receivedAt)),
   });
-  const thanked = thankedIn(
+  const introduction = introductionOf(
     { subject: message.subject, headers: source.headers },
-    sender.address,
-    // Only the sending Mail Profile's own addresses are this person's.
-    mailboxes
-      .filter(({ profile }) => profile === sender.profile)
-      .map(({ address }) => address),
+    {
+      self: sender.address,
+      // Only the sending Mail Profile's own addresses are this person's.
+      identities: mailboxes
+        .filter(({ profile }) => profile === sender.profile)
+        .map(({ address }) => address),
+    },
   );
   // Thank and Reply starts Reply All, whose composer reviews the change before anything moves.
   const start = async (kind: ResponseKind, people?: Introduced) => {
@@ -594,8 +598,9 @@ function ResponseActions({
       />
       <OfferThankAndReply
         target={commandTarget(mailbox?.id, message).id}
-        people={thanked}
+        introduction={introduction}
         disabled={pending !== undefined}
+        anchor={responses}
         onThank={(people) => {
           void start('replyAll', people);
         }}
@@ -608,7 +613,9 @@ function ResponseActions({
           }
         }}
       />
-      <GlassGroup style={styles.responses}>
+      <GlassGroup
+        ref={responses}
+        style={styles.responses}>
         {actions.map(([kind, icon, label]) => (
           <ToolbarButton
             key={kind}

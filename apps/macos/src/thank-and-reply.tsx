@@ -1,25 +1,32 @@
 import type { Draft, Recipient } from '@private-email/mail-core/drafts';
-import type { ReactNode } from 'react';
+import type { Introduction } from '@private-email/mail-core/introductions';
+import type { ReactNode, RefObject } from 'react';
+import type { View as NativeView } from 'react-native';
 
 import { firstNameOf } from '@private-email/mail-core/drafts';
-import {
-  introductionOf,
-  thankAndReply,
-} from '@private-email/mail-core/introductions';
+import { thankAndReply } from '@private-email/mail-core/introductions';
 import { radius, spacing, typography } from '@private-email/mail-core/theme';
 import {
   createContext,
   use,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import type { PopUpItem } from './composer-controls.tsx';
 
-import { Button, Glass, Toast, useOutcomeAnnouncement } from './design.tsx';
+import {
+  Button,
+  Glass,
+  Toast,
+  askInSheet,
+  useOutcomeAnnouncement,
+} from './design.tsx';
 import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
 import { textStyles, usePalette } from './theme.ts';
@@ -73,24 +80,6 @@ export type Introduced = Readonly<{
   introduced: Recipient;
 }>;
 
-// The introducer a received message from `self`'s point of view lets Thank and Reply thank, and the
-// person they introduced. Several possible introducers need M1's question first, which the Mac does
-// not ask yet.
-export const thankedIn = (
-  message: Parameters<typeof introductionOf>[0],
-  self: string,
-  identities: readonly string[],
-): Introduced | undefined => {
-  const introduction = introductionOf(message, { self, identities });
-  if (introduction === undefined) {
-    return undefined;
-  }
-  const [introducer, ...others] = introduction.introducers;
-  return others.length > 0
-    ? undefined
-    : { introducer, introduced: introduction.introduced };
-};
-
 // The reply Drafts Thank and Reply opened, whose composer reviews the change before anything moves.
 const reviews = new Map<string, Introduced>();
 
@@ -138,32 +127,89 @@ export const useThankMenu = (): readonly PopUpItem[] => {
 };
 
 // Offers More's Thank and Reply for the reader's open message `target` while it shows and is an
-// introduction Thank and Reply answers.
+// introduction. With several possible introducers it first asks who made it, M1 of #1676, in a sheet
+// on `anchor`'s window: `onThank` gets the person chosen, or none for Not Now, which replies to all
+// without the review. Unmounting withdraws the question.
 export function OfferThankAndReply({
   target,
-  people,
+  introduction,
   disabled,
+  anchor,
   onThank,
 }: {
   readonly target: string;
-  readonly people: Introduced | undefined;
+  readonly introduction: Introduction | undefined;
   readonly disabled: boolean;
-  readonly onThank: (people: Introduced) => void;
+  readonly anchor: RefObject<NativeView | null>;
+  readonly onThank: (people: Introduced | undefined) => void;
 }) {
+  const colors = usePalette();
   const { t } = useLocalization();
   const setItem = use(ThankMenu)?.offer;
-  const thank = useEffectEvent(() => {
-    if (people !== undefined) {
-      onThank(people);
+  const asked = useRef<ReturnType<typeof askInSheet>>(undefined);
+  useLayoutEffect(
+    () => () => {
+      asked.current?.retire();
+    },
+    [],
+  );
+  const thank = useEffectEvent(async () => {
+    if (introduction === undefined) {
+      return;
     }
+    const { introducers, introduced } = introduction;
+    const [introducer, ...others] = introducers;
+    if (others.length === 0) {
+      onThank({ introducer, introduced });
+      return;
+    }
+    const names = introducers.map(calledBy);
+    asked.current?.retire();
+    const asking = askInSheet(anchor.current, {
+      title: t('message.whoIntroduced'),
+      detail: t(
+        others.length === 1
+          ? 'message.whoIntroducedBoth'
+          : 'message.whoIntroducedAll',
+        {
+          names: names.slice(0, -1).join(', '),
+          last: names.at(-1),
+        },
+      ),
+      buttons: [
+        ...introducers.map(({ name, address }) => name ?? address),
+        t('message.notNow'),
+      ],
+      symbol: {
+        name: 'square.and.pencil',
+        color: colors.textSecondary,
+        tile: colors.fillQuiet,
+      },
+    });
+    asked.current = asking;
+    const choice = await asking.answer;
+    if (asked.current !== asking || choice === null) {
+      return;
+    }
+    asked.current = undefined;
+    const chosen = introducers[choice];
+    onThank(
+      chosen === undefined ? undefined : { introducer: chosen, introduced },
+    );
   });
-  const title =
-    people === undefined
-      ? undefined
-      : t('message.thankAndReply', {
-          introducer: calledBy(people.introducer),
-          introduced: calledBy(people.introduced),
-        });
+  const title = (() => {
+    if (introduction === undefined) {
+      return undefined;
+    }
+    const introduced = calledBy(introduction.introduced);
+    const [introducer, ...others] = introduction.introducers;
+    return others.length === 0
+      ? t('message.thankAndReply', {
+          introducer: calledBy(introducer),
+          introduced,
+        })
+      : t('message.thankAndReplyTo', { introduced });
+  })();
   useEffect(() => {
     if (setItem === undefined || title === undefined) {
       return undefined;
@@ -174,7 +220,7 @@ export function OfferThankAndReply({
       symbol: 'arrowshape.turn.up.left',
       disabled,
       run: () => {
-        thank();
+        void thank();
       },
     });
     return () => {
