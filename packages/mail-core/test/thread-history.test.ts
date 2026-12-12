@@ -32,6 +32,23 @@ const notesOf = (inbox: Inbox, id: string) => {
 const heldMessage = (inbox: Inbox, id: string) =>
   ready(inbox.getSnapshot()).found?.find((message) => message.id === id);
 
+const failNextThreadContinuation = (
+  graph: ReturnType<typeof createSyntheticGraph>,
+) => {
+  const request = graph.native.graphRequest;
+  graph.native.graphRequest = (url, owner) => {
+    const { searchParams } = new URL(url);
+    if (
+      searchParams.has('$skip') &&
+      searchParams.get('$filter')?.startsWith('conversationId')
+    ) {
+      graph.native.graphRequest = request;
+      graph.fail({ status: 503 });
+    }
+    return request(url, owner);
+  };
+};
+
 describe('reading the rest of a Thread from its provider', () => {
   it('holds a Gmail Thread’s messages from outside the Inbox, Sent replies included', async () => {
     expect.hasAssertions();
@@ -346,6 +363,37 @@ describe('reading the rest of a Thread from its provider', () => {
       labels: expect.arrayContaining(['SENT']),
       recipients: ['maya@example.invalid'],
     });
+  });
+
+  it('keeps the previous Microsoft Thread until a failed second page succeeds on retry', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 2 });
+    const conversation = 'AAQk-r=';
+    const sent = graph.deliver({ folder: 'sentitems', conversation });
+    const opened = graph.deliver({ conversation });
+    const inbox = createInboxStore(graph.native, {
+      provider: 'microsoft-graph',
+    });
+    await inbox.load();
+    await inbox.findThread(opened);
+    expect(threadOf(inbox, opened)).toStrictEqual([opened, sent]);
+
+    graph.purge(sent);
+    const first = graph.deliver({ folder: 'archive', conversation });
+    const second = graph.deliver({ folder: 'archive', conversation });
+    failNextThreadContinuation(graph);
+
+    const shown: string[][] = [];
+    const stop = inbox.subscribe(() => shown.push(threadOf(inbox, opened)));
+    const result = await inbox.findThread(opened);
+    stop();
+    for (const messages of [...shown, threadOf(inbox, opened)]) {
+      expect(messages).toStrictEqual([opened, sent]);
+    }
+    expect(result).toBeUndefined();
+
+    await expect(inbox.findThread(opened)).resolves.toBe('complete');
+    expect(threadOf(inbox, opened)).toStrictEqual([second, first, opened]);
   });
 
   it.each([50, 60])(
