@@ -689,15 +689,17 @@ export function createSyntheticGraph({
     const matching = [...messages.values()].filter(
       (each) => each.conversationId === id.replaceAll("''", "'"),
     );
-    const limit = Number(url.searchParams.get('$top'));
+    const offset = Number(url.searchParams.get('$skip') ?? 0);
+    const end =
+      offset + Math.min(pageSize, Number(url.searchParams.get('$top')));
+    const next = new URL(url);
+    next.searchParams.set('$skip', String(end));
     return respond({
-      value: matching.slice(0, limit).map((each) => ({
+      value: matching.slice(offset, end).map((each) => ({
         ...selected(url, each),
         parentFolderId: folderId(each.folder),
       })),
-      ...(matching.length > limit
-        ? { '@odata.nextLink': `${graph}/me/messages?$skiptoken=${limit}` }
-        : {}),
+      ...(matching.length > end ? { '@odata.nextLink': next.toString() } : {}),
     });
   };
 
