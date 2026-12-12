@@ -4843,15 +4843,19 @@ final class InboxTests: XCTestCase {
     where UIDevice.current.userInterfaceIdiom == .pad
       && issue.element?.identifier == "select-messages" && label == "Select":
       return "Select glass button, whose drawn label passes contrast (#3604)"
-    // iPhone's Color page footer, which grows with the text size all the same:
-    // testConnectionColors measures it (#3997).
+    // iPhone's Accounts and Color page footers, which grow with the text size all the same:
+    // testConnectionOrder and testConnectionColors measure them (#3997).
     case .dynamicType
-    where UIDevice.current.userInterfaceIdiom == .phone && screen.hasPrefix("Color")
+    where UIDevice.current.userInterfaceIdiom == .phone
       && issue.compactDescription == "Dynamic Type font sizes are partially unsupported"
       && issue.element?.elementType == .staticText
-      && label
-        == "The dot appears with the connection’s name and tints its unread dots. VoiceOver reads the color.":
-      return "Color page footer, which grows with the text size (#3997)"
+      && (screen == "Accounts"
+        && label
+          == "Tap Edit, then drag to reorder within a Profile. Order and colors sync to your other devices."
+        || screen.hasPrefix("Color")
+          && label
+            == "The dot appears with the connection’s name and tints its unread dots. VoiceOver reads the color."):
+      return "Accounts or Color page footer, which grows with the text size (#3997)"
     // The iPad toast's Try Again, a SwiftUI button on glass, fails the contrast audit in Light,
     // though its drawn label measures 10.2:1 against the toast (#3997).
     case .contrast
@@ -5465,15 +5469,21 @@ final class InboxTests: XCTestCase {
     standard.tap()
     waitUntil { gmail.frame.minY < microsoft.frame.minY }
     try audit(app, "Accounts")
-    // Use Standard Order grows with the text size, which the audit misses for the hosted button.
+    // Use Standard Order and the footer grow with the text size, which the audit misses at times.
     let height = standard.frame.height
     XCTAssertGreaterThan(height, 0)
+    let footer = app.staticTexts.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Tap Edit, then drag")
+    ).firstMatch
+    let footerHeight = footer.frame.height
+    XCTAssertGreaterThan(footerHeight, 0)
     openAccountsAtLargestText(app, pad: pad)
     // At this size the list builds the button's row only once it scrolls into view.
     XCTAssertTrue(gmail.waitForExistence(timeout: 15))
     for _ in 0..<10 where !(standard.exists && standard.isHittable) { app.swipeUp() }
     XCTAssertTrue(standard.isHittable)
     XCTAssertGreaterThan(standard.frame.height, height * 1.5)
+    XCTAssertGreaterThan(footer.frame.height, footerHeight * 1.5)
     attachScreen("Accounts at the largest text size", of: screen, to: self)
   }
 
