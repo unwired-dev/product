@@ -264,6 +264,48 @@ describe('the Tiptap evaluation composer', () => {
     expect([focused(), focusRequests.count]).toStrictEqual([1, 1]);
   });
 
+  it('keeps Cc and Bcc shown for typed text and after an edit removes their last recipient (#3982)', async () => {
+    expect.hasAssertions();
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await drafts.load();
+    await drafts.create({ id: alex, address: 'alex@example.invalid' });
+    const [created] = draftsOf(drafts.getSnapshot());
+    ok(created, 'Expected the created Draft');
+    // As a mailto link with an incomplete Cc address opens it: Cc shows its text and why Send waits.
+    await drafts.update(
+      {
+        ...created,
+        to: [{ address: 'sam@example.invalid' }],
+        entries: { cc: 'kim@example' },
+      },
+      created,
+    );
+    await render(<App drafts={drafts} />);
+    await press(/^Draft\./u);
+    await simulatedPage().report({});
+    expect(screen.getByLabelText('Cc')).toHaveProp('value', 'kim@example');
+    expect(
+      screen.getByText(
+        '“kim@example” is not a complete address. Correct it to send.',
+      ),
+    ).toBeOnTheScreen();
+    // Finishing the address, then removing it, leaves both fields shown.
+    await fireEvent.changeText(
+      screen.getByLabelText('Cc'),
+      'kim@example.invalid, ',
+    );
+    await press('Cc: kim@example.invalid');
+    expect(
+      screen.queryByRole('button', { name: 'Cc: kim@example.invalid' }),
+    ).toBeNull();
+    expect(screen.getByLabelText('Cc')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Bcc')).toBeOnTheScreen();
+    expect(
+      screen.queryByRole('button', { name: 'Show Cc and Bcc' }),
+    ).toBeNull();
+  });
+
   it('keeps edits in the editor until Save, and reopens them after relaunch', async () => {
     expect.hasAssertions();
     injectedScripts.length = 0;

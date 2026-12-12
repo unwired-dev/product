@@ -1159,7 +1159,7 @@ function correspondentsFor(
 }
 
 // Whether Cc and Bcc show: also for text saved in them, which would otherwise hide why Send waits.
-const showsCopies = (draft: Draft) =>
+export const showsCopies = (draft: Draft) =>
   draft.copies === true ||
   draft.cc.length + draft.bcc.length > 0 ||
   entryOf(draft, 'cc') !== '' ||
