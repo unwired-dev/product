@@ -765,15 +765,25 @@ describe('the saved IMAP mail of some Threads', () => {
 describe("the saved IMAP mail of an opened message's Thread", () => {
   const root = '<plans@example.invalid>';
 
-  it('lists the Thread in every folder but Drafts, Spam and Trash, and asks the server nothing', async () => {
+  it('reopens the Thread offline without Drafts, Spam or Trash and retries the missing Sent body online', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
     imap.addFolder('Sent', ['sent']);
     imap.addFolder('Drafts', ['drafts']);
     imap.addFolder('Junk', ['junk']);
     imap.addFolder('Trash', ['trash']);
-    const opened = `7.${imap.deliver('INBOX', { subject: 'Plans', received: day(1), messageId: root })}.INBOX`;
-    const reply = `3.${imap.deliver('Sent', { subject: 'Re: Plans', received: day(2), inReplyTo: root })}.Sent`;
+    const opened = `7.${imap.deliver('INBOX', {
+      subject: 'Plans',
+      received: day(1),
+      messageId: root,
+      body: 'Which day?',
+    })}.INBOX`;
+    const reply = `3.${imap.deliver('Sent', {
+      subject: 'Re: Plans',
+      received: day(2),
+      inReplyTo: root,
+      body: 'Friday works.',
+    })}.Sent`;
     imap.deliver('Drafts', {
       subject: 'Re: Plans',
       received: day(3),
@@ -792,10 +802,39 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
     });
     imap.deliver('INBOX', { subject: 'Plans', received: day(6) });
     const inbox = await downloaded(imap);
-    const reads = imap.server.reads.length;
+    inbox.retainMessage(opened);
+    await inbox.readMessage(opened);
+    inbox.forget();
+
     imap.server.failure = 'offline';
-    expect(ids(await inbox.savedThread(opened))).toStrictEqual([reply, opened]);
+    const reopened = createImapInbox(imap.native);
+    onTestFinished(() => reopened.forget());
+    await reopened.load();
+    const reads = imap.server.reads.length;
+    expect(ids(await reopened.savedThread(opened))).toStrictEqual([
+      reply,
+      opened,
+    ]);
+    reopened.retainMessage(opened);
+    await reopened.readMessage(opened);
+    expect(reopened.messageBody(opened)).toMatchObject({
+      kind: 'ready',
+      presentation: { readable: { paragraphs: [[{ text: 'Which day?' }]] } },
+    });
     expect(imap.server.reads).toHaveLength(reads);
+
+    reopened.retainMessage(reply);
+    await reopened.readMessage(reply);
+    expect(reopened.messageBody(reply)).toStrictEqual({
+      kind: 'unavailable',
+      reason: 'imap-download',
+    });
+    imap.server.failure = undefined;
+    await reopened.readMessage(reply);
+    expect(reopened.messageBody(reply)).toMatchObject({
+      kind: 'ready',
+      presentation: { readable: { paragraphs: [[{ text: 'Friday works.' }]] } },
+    });
   });
 
   it('lists only the folder of a message opened from Spam or Trash', async () => {
