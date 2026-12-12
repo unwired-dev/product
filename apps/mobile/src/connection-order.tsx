@@ -293,17 +293,14 @@ export function ConnectionOrderSettings({
                       </HStack>
                     ) : (
                       <Button
-                        modifiers={[
-                          ...row,
-                          buttonStyle('plain'),
-                          // A plain button takes taps only on what it draws; the row takes them all.
-                          contentShape(shapes.rectangle()),
-                          label,
-                        ]}
+                        modifiers={[...row, buttonStyle('plain'), label]}
                         onPress={() => {
                           onColor(id);
                         }}>
-                        <HStack spacing={6}>
+                        {/* A plain button takes taps only where its label draws; the row takes them all. */}
+                        <HStack
+                          spacing={6}
+                          modifiers={[contentShape(shapes.rectangle())]}>
                           {text}
                           <Spacer />
                           <Text
@@ -424,7 +421,6 @@ function ConnectionColorPage({
                 key={color ?? 'none'}
                 modifiers={[
                   buttonStyle('plain'),
-                  contentShape(shapes.rectangle()),
                   disabled(busy),
                   listRowBackground(colors.fillQuiet),
                   ...insets(13),
@@ -438,7 +434,9 @@ function ConnectionColorPage({
                     choose(color);
                   }
                 }}>
-                <HStack spacing={4}>
+                <HStack
+                  spacing={4}
+                  modifiers={[contentShape(shapes.rectangle())]}>
                   <Dot color={color} />
                   <Text
                     modifiers={[

@@ -697,9 +697,12 @@ export function createRegistration(
     connection: string,
     change: ReturnType<typeof request>,
   ) => {
-    // Leaving the signature editor, or dropping a reordered account, during foreground verification
-    // still stores the change.
-    const queued = setting === 'signatureFailure' || setting === 'orderFailure';
+    // Leaving the signature editor, dropping a reordered account, or retrying a connection's Color,
+    // during foreground verification still stores the change.
+    const queued =
+      setting === 'signatureFailure' ||
+      setting === 'orderFailure' ||
+      setting === 'colorFailure';
     const operation = change.pipe(
       Effect.catchTags({
         ProfileRefused: () => settingRefusal(setting, connection),

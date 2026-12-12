@@ -5523,11 +5523,13 @@ final class InboxTests: XCTestCase {
     let row = app.buttons["Gmail, other@example.invalid, No color"]
     XCTAssertTrue(row.waitForExistence(timeout: 15))
     XCTAssertTrue(app.buttons["Microsoft, casey@example.invalid, No color"].exists)
-    row.tap()
+    // Taps land in the blank middle of each row, which the whole row answers.
+    let middle = CGVector(dx: 0.62, dy: 0.5)
+    row.coordinate(withNormalizedOffset: middle).tap()
     let blue = app.buttons["Blue"]
     XCTAssertTrue(blue.waitForExistence(timeout: 15))
     XCTAssertTrue(app.buttons["No color"].isSelected)
-    blue.tap()
+    blue.coordinate(withNormalizedOffset: middle).tap()
     waitUntil { blue.isSelected }
     app.buttons["Teal"].tap()
     let failed = app.staticTexts.matching(
