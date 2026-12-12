@@ -90,8 +90,8 @@ Graphite neutrals with a single warm seal.
 | Primary text           | `text/primary`                  | Mirrors macOS Labels/Primary                                                    |
 | Secondary text         | `text/secondary`                | Previews, timestamps, captions, section headers                                 |
 | Disabled text          | `text/disabled`                 | Disabled control text and icon, replacing opacity dimming                       |
-| Detail text            | `textDetail` (code only)        | Settings Row second line, Mac review card lines: 60% black or white             |
-| Text on glass          | `textOnGlass` (code only)       | Mac review card title and names (Thank and Reply): opaque black or white        |
+| Detail text            | `textDetail` (code only)        | Settings Row second line, Mac and iPad review card lines: 60% black or white    |
+| Text on glass          | `textOnGlass` (code only)       | Mac and iPad review card title and names (Thank and Reply): opaque black/white  |
 | Secondary label        | `labelSecondary`                | Code only: Mac Labels/Secondary (50% black Light, 55% white Dark)               |
 | Tertiary label         | `labelTertiary`                 | Code only: Mac and iPhone Labels/Tertiary, a disclosure chevron                 |
 | Content surface        | `surface/content`               | Message list and reading pane                                                   |

@@ -1081,8 +1081,9 @@ export function Monogram({
   );
 }
 
-// The glass toast: a symbol, the message with an optional second line, and one action. It stays
-// mounted while it fades out.
+// The glass toast: an optional symbol, the message with an optional second line, and one action.
+// It stays mounted while it fades out.
+// fallow-ignore-next-line complexity -- Each optional part shows or not; the unsubscribe and Thank and Reply suites show each.
 export function Toast({
   open,
   symbol,
@@ -1094,7 +1095,8 @@ export function Toast({
   onAction,
 }: {
   readonly open: boolean;
-  readonly symbol: string;
+  // None shows the message alone, as an outcome with its own Undo.
+  readonly symbol?: string | undefined;
   readonly message: string;
   // What VoiceOver reads for the message, when the toast shows a shorter one.
   readonly messageLabel?: string | undefined;
@@ -1118,13 +1120,15 @@ export function Toast({
       pointerEvents={open ? 'auto' : 'none'}
       style={[styles.toast, motion.style]}>
       <Glass cornerRadius={24} />
-      <View style={styles.toastSymbol}>
-        <SFSymbol
-          name={symbol}
-          size={18}
-          color={colors.textPrimary}
-        />
-      </View>
+      {symbol === undefined ? null : (
+        <View style={styles.toastSymbol}>
+          <SFSymbol
+            name={symbol}
+            size={18}
+            color={colors.textPrimary}
+          />
+        </View>
+      )}
       <View style={styles.toastText}>
         {/* At most the two lines DESIGN.md gives a toast; VoiceOver reads it whole. */}
         <Text

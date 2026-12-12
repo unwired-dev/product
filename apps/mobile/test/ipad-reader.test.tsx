@@ -1285,6 +1285,11 @@ describe('iPad reader', () => {
       onInbox = ignore,
       reopen = false,
       onOpen = ignore,
+      delivered = {
+        from: 'Maya Chen <maya@example.invalid>',
+        subject: 'iPad plans',
+        content: { text: 'Shall we meet on Friday?' },
+      },
       respond = async () => {
         await fireEvent.press(
           await screen.findByRole('button', { name: 'Reply' }),
@@ -1296,6 +1301,10 @@ describe('iPad reader', () => {
       onInbox?: () => void;
       reopen?: boolean;
       onOpen?: (open: (draft: string | undefined) => void) => void;
+      // The message the reader opens.
+      delivered?: Parameters<
+        ReturnType<typeof createSyntheticGmail>['deliver']
+      >[0];
       respond?: (drafts: ReturnType<typeof createDrafts>) => Promise<void>;
     }> = {},
   ) => {
@@ -1313,11 +1322,7 @@ describe('iPad reader', () => {
       { getSnapshot: () => account, subscribe: () => ignore },
     );
     const gmail = createSyntheticGmail({ messages: 0 });
-    const message = gmail.deliver({
-      from: 'Maya Chen <maya@example.invalid>',
-      subject: 'iPad plans',
-      content: { text: 'Shall we meet on Friday?' },
-    });
+    const message = gmail.deliver(delivered);
     const inbox = createInboxStore(gmail.native);
     await render(
       <AccountContext
@@ -1480,6 +1485,130 @@ describe('iPad reader', () => {
       ]);
     },
   );
+
+  describe('thank and Reply (#3999)', () => {
+    const ondrej = 'To: Ondřej Beneš <ondrej@example.invalid>';
+    const lena = 'Cc: Lena Fischer <lena@example.invalid>';
+    const thanks = 'Thanks, Ondřej (moving you to Bcc).';
+    const thank = 'Thank Ondřej and Reply to Lena';
+    const introduction = {
+      from: 'Ondřej Beneš <ondrej@example.invalid>',
+      subject: 'Intro: Alex, meet Lena',
+      content: { text: 'You two should talk about the Kestrel pilot.' },
+      headers: {
+        To: 'alex@example.invalid',
+        Cc: 'Lena Fischer <lena@example.invalid>',
+      },
+    };
+    const moreItems = (): ReadonlyArray<{
+      id: string;
+      title: string;
+      subtitle?: string;
+    }> =>
+      screen
+        .getByLabelText('More')
+        .props.sections.flatMap(
+          ({ items }: { items: readonly unknown[] }) => items,
+        );
+    // Chooses More's Thank and Reply once the reader has read the introduction's headers.
+    const chooseThank = async () => {
+      await screen.findByRole('button', { name: 'Reply All' });
+      const item = moreItems().find(({ title }) => title === thank);
+      ok(item !== undefined);
+      await act(async () => {
+        await fireEvent(screen.getByLabelText('More'), 'select', {
+          nativeEvent: { id: item.id },
+        });
+      });
+    };
+    const recipients = () =>
+      [ondrej, lena, 'To: Lena Fischer <lena@example.invalid>'].filter(
+        (name) => screen.queryByRole('button', { name }) !== null,
+      );
+    const press = async (name: string) => {
+      await act(async () => {
+        await fireEvent.press(screen.getByRole('button', { name }));
+      });
+    };
+
+    /* oxlint-disable vitest/max-expects -- One journey covers P1, P2 and P3 on the same Draft. */
+    it('leads More for an introduction and reviews the Reply All before changing it', async () => {
+      expect.hasAssertions();
+      await replyFromReader(false, {
+        delivered: introduction,
+        respond: async () => {
+          await screen.findByRole('button', { name: 'Reply All' });
+          // P1: Thank and Reply leads More, with the move it makes beneath, then Print….
+          expect(moreItems().slice(0, 2)).toMatchObject([
+            { title: thank, subtitle: 'Moves Ondřej to Bcc' },
+            { title: 'Print…' },
+          ]);
+          await chooseThank();
+        },
+      });
+      // P2: nothing changes until Apply Changes.
+      expect(screen.getByText('Review these changes')).toBeOnTheScreen();
+      expect(
+        screen.getByLabelText('Ondřej Beneš, from To to Bcc'),
+      ).toBeOnTheScreen();
+      expect(
+        screen.getByLabelText('Lena Fischer, from Cc to To'),
+      ).toBeOnTheScreen();
+      expect(screen.getByText(`Adds “${thanks}”`)).toBeOnTheScreen();
+      expect(recipients()).toStrictEqual([ondrej, lena]);
+
+      // P3: Apply Changes moves both and adds the line, and the toast's Undo puts it all back.
+      await press('Apply Changes');
+      expect(screen.queryByText('Review these changes')).toBeNull();
+      expect(recipients()).toStrictEqual([
+        'To: Lena Fischer <lena@example.invalid>',
+      ]);
+      expect(
+        screen.getByRole('button', {
+          name: 'Bcc: Ondřej Beneš <ondrej@example.invalid>',
+        }),
+      ).toBeOnTheScreen();
+      expect(screen.getByLabelText('Message body')).toHaveTextContent(thanks);
+      expect(screen.getByText('Recipients changed')).toBeOnTheScreen();
+      const toast = screen.getByText('Recipients changed').parent!.parent!;
+      await act(async () => {
+        await fireEvent.press(
+          within(toast).getByRole('button', { name: 'Undo' }),
+        );
+      });
+      expect(recipients()).toStrictEqual([ondrej, lena]);
+      expect(screen.getByLabelText('Message body')).not.toHaveTextContent(
+        thanks,
+      );
+      expect(screen.queryByText('Review these changes')).toBeNull();
+    });
+    /* oxlint-enable vitest/max-expects */
+
+    it('keeps the recipients on Keep Recipients', async () => {
+      expect.hasAssertions();
+      await replyFromReader(false, {
+        delivered: introduction,
+        respond: chooseThank,
+      });
+      await press('Keep Recipients');
+      expect(screen.queryByText('Review these changes')).toBeNull();
+      expect(recipients()).toStrictEqual([ondrej, lena]);
+      expect(screen.queryByText('Recipients changed')).toBeNull();
+    });
+
+    it('leaves Thank and Reply out of More for a message that is not an introduction', async () => {
+      expect.hasAssertions();
+      await replyFromReader(false, {
+        delivered: { ...introduction, subject: 'Kestrel pilot' },
+        respond: async () => {
+          await screen.findByRole('button', { name: 'Reply All' });
+          expect(moreItems().map(({ title }) => title)).not.toContain(thank);
+          await press('Reply All');
+        },
+      });
+      expect(screen.queryByText('Review these changes')).toBeNull();
+    });
+  });
 
   it('swipes a composer sheet away with the palette it showed', async () => {
     expect.hasAssertions();

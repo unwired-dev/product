@@ -1616,6 +1616,19 @@ and chooses **More › Export as PDF…**, which must be enabled and follow Prin
 opens with the PDF named after the subject; saving it shows no failure alert, and the Files
 app then lists the PDF. Captures of the More menu, Save to Files and Files are kept.
 
+## iPad Thank and Reply journey
+
+`testIPadThankAndReply` runs on a `registration-performance` Release build with
+`UNWIRED_JOURNEY=testIPadThankAndReply` on iPad; iPhone skips it, since its Reply sheet has no
+Thank and Reply yet ([#3999](https://github.com/unwired-dev/product/issues/3999)). It signs in
+with Apple, connects the synthetic Microsoft and Gmail mailboxes, turns the iPad to landscape
+and opens Ondřej Beneš's introduction of Lena Fischer. **More** must lead with **Thank Ondřej and
+Reply to Lena** and **Moves Ondřej to Bcc** (P1). Choosing it opens the Reply All with **Review
+these changes** while Ondřej is still in To (P2); **Apply Changes** moves him to Bcc and Lena to To
+with the **Recipients changed** toast (P3), whose **Undo** puts Ondřej back in To and Lena in Cc.
+The captures "P1 More with Thank and Reply", "P2 Review these changes" and "P3 Recipients
+changed" are named with the appearance.
+
 ## iPhone and iPad presenter rotation journey
 
 `testPresenterRotation` runs on a `registration-declined` Release build with

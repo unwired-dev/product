@@ -263,6 +263,11 @@ import { AccountContext } from './registration-gate.tsx';
 import { ReminderBanner, SendMenu } from './send-reminder.tsx';
 import { ProgressBar } from './sync-status.tsx';
 import {
+  ThankedToast,
+  ThankReview,
+  useThankReview,
+} from './thank-and-reply.tsx';
+import {
   textStyles,
   useAppearance,
   useLargeText,
@@ -5306,6 +5311,10 @@ function Editor({
   const historyNow = useRef(history);
   // The signature banner each Draft in history shows, as `offered` below.
   const offers = useRef(signatureOffers(opening));
+  // Thank and Reply's review, which the Reply All it opened shows until Apply or Keep (#3999).
+  const [thanking, setThanking] = useThankReview(opening.id);
+  // The Draft Apply Changes made, whose toast offers Undo while it is the one shown.
+  const [thanked, setThanked] = useState<Draft>();
   // The connection a From change kept an edited signature for, whose banner offers its own; Undo
   // and Redo bring back each Draft's from `offers`.
   const [offered, setOffered] = useState<string>();
@@ -7007,6 +7016,34 @@ function Editor({
               onResize={resizeAsset}
             />
             <View style={below.pillClear} />
+            <ThankReview
+              draft={draft}
+              people={thanking}
+              disabled={sending}
+              onApply={(apply) => {
+                setThanking(undefined);
+                // A change that no longer holds, as after a moved recipient was removed, does
+                // nothing.
+                const next = apply(authored.current);
+                if (next !== undefined) {
+                  change(next);
+                  setThanked(historyNow.current.present);
+                }
+              }}
+              onKeep={() => {
+                setThanking(undefined);
+              }}
+            />
+            <ThankedToast
+              draft={draft}
+              applied={thanked}
+              onUndo={() => {
+                // Only while the Draft is still the one Apply Changes made, so a later edit stays.
+                if (historyNow.current.present === thanked) {
+                  travel(undo);
+                }
+              }}
+            />
             <View
               onLayout={({ nativeEvent }) => {
                 below.measureFields(nativeEvent.layout.height);

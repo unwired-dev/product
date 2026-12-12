@@ -1159,8 +1159,16 @@ editor's content is preserved and response preparation stops.
   change. A change that no longer holds
   only closes the review. The Mac Draft editor page composer shows the same
   review ([#3948](https://github.com/unwired-dev/product/issues/3948); see the
-  [evaluation](draft-editor-evaluation.md)). Choosing who made an introduction, the thank-you line
-  setting and iPhone and iPad come in later slices.
+  [evaluation](draft-editor-evaluation.md)). On iPad
+  ([#3999](https://github.com/unwired-dev/product/issues/3999)), the reader's ⋯
+  menu lists the same item first, in its own section with **Moves Ondřej to
+  Bcc** beneath it, and the Reply All Draft opens with the review floating over
+  the body above the address fields. Apply Changes is one step of the
+  composer's history, and the **Recipients changed** toast's **Undo** restores
+  the Draft while it is still the one Apply Changes made. Choosing who made an
+  introduction, the thank-you line setting, iPhone
+  ([#4000](https://github.com/unwired-dev/product/issues/4000)) and the iPad
+  Draft editor page come in later slices.
 
 `startResponse` in `@private-email/mail-core/responses` performs these steps for
 both hosts; `withSender` in `@private-email/mail-core/drafts` changes a Draft's

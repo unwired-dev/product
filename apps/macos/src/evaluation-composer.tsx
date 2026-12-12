@@ -13,6 +13,7 @@ import type {
   Recipient,
   SlashCommand,
 } from '@private-email/mail-core/drafts';
+import type { Introduced } from '@private-email/mail-core/introductions';
 import type { MailTemplate } from '@private-email/mail-core/mail-templates';
 import type { SendRefusal } from '@private-email/mail-core/outbox';
 import type {
@@ -100,7 +101,6 @@ import type {
   CaptureRequest,
   PageState,
 } from './evaluation-composer-controls.tsx';
-import type { Introduced } from './thank-and-reply.tsx';
 
 import { RegisterCommands } from './command-palette.tsx';
 import { ComposerActions } from './composer-controls.tsx';
