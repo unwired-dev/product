@@ -32,6 +32,39 @@ const notesOf = (inbox: Inbox, id: string) => {
 const heldMessage = (inbox: Inbox, id: string) =>
   ready(inbox.getSnapshot()).found?.find((message) => message.id === id);
 
+const microsoftThreadWithEmptyPages = async () => {
+  const graph = createSyntheticGraph();
+  const conversation = 'AAQk-p=';
+  const sent = graph.deliver({ conversation, folder: 'sentitems' });
+  const opened = graph.deliver({ conversation });
+  const inbox = createInboxStore(graph.native, {
+    provider: 'microsoft-graph',
+  });
+  await inbox.load();
+
+  const request = graph.native.graphRequest;
+  const read = async (emptyPages: number) => {
+    let pages = 0;
+    graph.native.graphRequest = (url, owner) => {
+      const next = new URL(url);
+      if (next.searchParams.get('$filter')?.startsWith('conversationId')) {
+        pages += 1;
+        if (pages <= emptyPages) {
+          next.searchParams.set('$skiptoken', String(pages));
+          graph.fail({
+            status: 200,
+            body: JSON.stringify({ value: [], '@odata.nextLink': next.href }),
+          });
+        }
+      }
+      return request(url, owner);
+    };
+    const status = await inbox.findThread(opened);
+    return { status, pages, messages: threadOf(inbox, opened) };
+  };
+  return { read, opened, sent };
+};
+
 const failNextThreadContinuation = (
   graph: ReturnType<typeof createSyntheticGraph>,
 ) => {
@@ -367,6 +400,22 @@ describe('reading the rest of a Thread from its provider', () => {
     expect(results).toStrictEqual([undefined, undefined, 'incomplete']);
     expect(conversationReads()).toHaveLength(3);
     expect(threadOf(inbox, continued)).toStrictEqual([continued]);
+  });
+
+  it('reads a Sent reply on Microsoft Thread page 100 but stops before page 101', async () => {
+    expect.hasAssertions();
+    const { read, opened, sent } = await microsoftThreadWithEmptyPages();
+
+    await expect(read(100)).resolves.toStrictEqual({
+      status: 'incomplete',
+      pages: 100,
+      messages: [opened],
+    });
+    await expect(read(99)).resolves.toStrictEqual({
+      status: 'complete',
+      pages: 100,
+      messages: [opened, sent],
+    });
   });
 
   it('holds a Microsoft conversation’s messages across short pages and folders', async () => {

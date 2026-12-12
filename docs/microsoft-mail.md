@@ -518,6 +518,10 @@ read. The Inbox keeps a Sent reply deleted from synthetic Graph until a complete
 read confirms it is gone. If the second page returns HTTP 503, the Inbox keeps
 the previous Thread and shows none of the new replies from the first page.
 A successful retry adds the new replies and removes the deleted one.
+The test also checks the 100-page limit independently of the message count.
+When 100 empty pages each link to a new page, the read stops as incomplete
+without requesting page 101. On retry, a Sent reply on the final page after
+99 empty pages joins the opened message and the read completes.
 
 History tests in `packages/mail-core/test/microsoft-history.test.ts` download the
 Inbox, Sent Items, Archive and a folder of the mailbox's own while leaving out Deleted
