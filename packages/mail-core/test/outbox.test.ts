@@ -9,6 +9,7 @@ import type { Draft } from '../src/drafts.ts';
 import type { Device } from './outbox-fixture.ts';
 
 import { createDrafts, draftsOf, profileDrafts } from '../src/drafts.ts';
+import { threadMessages } from '../src/inbox-store.ts';
 import { createMailboxes } from '../src/mailboxes.ts';
 import { createOutbox, undoSendWindow } from '../src/outbox.ts';
 import {
@@ -94,7 +95,17 @@ describe('sending a Draft through the Outbox', () => {
       () => phone,
       () => mac,
     );
+    const subject = 'Plán na říjen';
+    const thread = 'a7';
+    const original = gmail.deliver({
+      from: 'Sam Lee <sam@example.invalid>',
+      subject,
+      thread,
+      headers: { 'Message-ID': '<m-1@example.invalid>' },
+    });
+    const other = gmail.deliver({ subject });
     const sending = await sender(server, gmail, 'phone');
+    const { inbox } = present(sending.mailboxes.getSnapshot()[0], 'the Inbox');
     phone = sending;
     mac = await device(server, account, 'mac');
     const id = present(await sending.drafts.create(alex), 'a new Draft');
@@ -121,13 +132,13 @@ describe('sending a Draft through the Outbox', () => {
         to: [{ name: 'Sam Lee', address: 'sam@example.invalid' }],
         cc: [{ name: 'Žofie', address: 'zofie@example.invalid' }],
         bcc: [{ address: 'audit@example.invalid' }],
-        subject: 'Re: Plán na říjen',
+        subject: `Re: ${subject}`,
         body,
         attachments: [plan],
         response: {
           kind: 'reply',
-          message: 'm-1',
-          thread: { connection: alex.id, id: 'thread-7' },
+          message: original,
+          thread: { connection: alex.id, id: thread },
           inReplyTo: '<m-1@example.invalid>',
           references: ['<m-0@example.invalid>', '<m-1@example.invalid>'],
         },
@@ -164,7 +175,7 @@ describe('sending a Draft through the Outbox', () => {
         message: expect.objectContaining({
           segments: expect.any(Array),
           size: expect.any(Number),
-          threadId: 'thread-7',
+          threadId: thread,
         }),
         sendAt: clock.now + undoSendWindow,
         state: 'waiting',
@@ -179,6 +190,10 @@ describe('sending a Draft through the Outbox', () => {
     await sending.outbox.process();
     expect(gmail.sends).toStrictEqual([]);
     expect(server.claimsOf(account).size).toBe(0);
+    await expect(inbox.findThread(original)).resolves.toBe('complete');
+    expect(threadMessages(inbox.getSnapshot(), original)).toMatchObject([
+      { id: original },
+    ]);
 
     later(1);
     await sending.outbox.process();
@@ -189,7 +204,7 @@ describe('sending a Draft through the Outbox', () => {
       [`draft-delivery.${id}`, 'phone'],
     ]);
     const [sent] = gmail.sends;
-    expect(sent?.threadId).toBe('thread-7');
+    expect(sent?.threadId).toBe(thread);
     expect(sent?.raw).toContain('Date: Fri, 09 Oct 2026 12:00:00 +0000');
     expect(sending.drafts.getOutbox()).toStrictEqual([]);
     expect(
@@ -197,6 +212,16 @@ describe('sending a Draft through the Outbox', () => {
     ).toMatchObject({ sent: [{ id, message: sent?.id, sentAt: clock.now }] });
     expect(sending.storage.stored()?.document).not.toContain('"outbox"');
     expect(sending.storage.assets()).toStrictEqual([]);
+
+    await expect(inbox.findThread(original)).resolves.toBe('complete');
+    const refreshed = inbox.getSnapshot();
+    expect(threadMessages(refreshed, original)).toMatchObject([
+      { id: sent?.id, labels: ['SENT'] },
+      { id: original },
+    ]);
+    expect(refreshed).toMatchObject({
+      messages: [{ id: other }, { id: original }],
+    });
 
     const message = await PostalMime.parse(present(sent, 'a send').raw, {
       attachmentEncoding: 'utf8',
