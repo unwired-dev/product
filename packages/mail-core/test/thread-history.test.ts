@@ -164,39 +164,42 @@ describe('reading the rest of a Thread from its provider', () => {
     expect(heldMessage(inbox, archived)).toBeUndefined();
   });
 
-  it('keeps held replies until Gmail answers for the requested Thread', async () => {
-    expect.hasAssertions();
-    const gmail = createSyntheticGmail();
-    const reply = gmail.deliver({ thread: 'b2' });
-    gmail.archive(reply);
-    const opened = gmail.deliver({ thread: 'b2' });
-    const stranger = gmail.deliver({ thread: 'c3' });
-    gmail.archive(stranger);
-    let answer = 'b2';
-    const inbox = createInboxStore({
-      ...gmail.native,
-      gmailRequest: (path, query, request) =>
-        gmail.native.gmailRequest(
-          path.replace('threads/b2', `threads/${answer}`),
-          query,
-          request,
-        ),
-    });
-    await inbox.load();
-    await inbox.findThread(opened);
-    expect(threadOf(inbox, opened)).toStrictEqual([opened, reply]);
+  it.each([
+    { id: 'b2', threadId: 'c3' },
+    { id: 'c3', threadId: 'b2' },
+    { id: undefined, threadId: 'b2' },
+  ])(
+    'keeps held replies when Gmail answers for b2 with id $id and message threadId $threadId',
+    async ({ id, threadId }) => {
+      expect.hasAssertions();
+      const gmail = createSyntheticGmail();
+      const reply = gmail.deliver({ thread: 'b2' });
+      gmail.archive(reply);
+      const opened = gmail.deliver({ thread: 'b2' });
+      const inbox = createInboxStore(gmail.native);
+      await inbox.load();
+      await inbox.findThread(opened);
+      expect(threadOf(inbox, opened)).toStrictEqual([opened, reply]);
 
-    gmail.remove(reply);
-    answer = 'c3';
-    const result = await inbox.findThread(opened);
-    expect(threadOf(inbox, opened)).toStrictEqual([opened, reply]);
-    expect(heldMessage(inbox, stranger)).toBeUndefined();
-    expect(result).toBeUndefined();
+      gmail.remove(reply);
+      const answer = {
+        status: 200,
+        body: JSON.stringify({
+          id,
+          messages: [{ id: 'stranger', threadId, internalDate: '1' }],
+        }),
+      };
+      gmail.fail(answer, answer);
+      const result = await inbox.findThread(opened);
+      const pinned = await inbox.readPinnedThread('b2');
+      expect(threadOf(inbox, opened)).toStrictEqual([opened, reply]);
+      expect([result, pinned]).toStrictEqual([undefined, 'failed']);
+      expect(heldMessage(inbox, 'stranger')).toBeUndefined();
 
-    answer = 'b2';
-    await inbox.findThread(opened);
-    expect(threadOf(inbox, opened)).toStrictEqual([opened]);
-  });
+      await inbox.findThread(opened);
+      expect(threadOf(inbox, opened)).toStrictEqual([opened]);
+    },
+  );
 
   it('rejects a Microsoft Thread when message 101 belongs to another Thread', async () => {
     expect.hasAssertions();
@@ -266,8 +269,8 @@ describe('reading the rest of a Thread from its provider', () => {
     expect(threadOf(inbox, opened)).toStrictEqual([opened, earlier, deleted]);
 
     gmail.fail(
-      { status: 200, body: '{}' },
-      { status: 200, body: '{"messages":[]}' },
+      { status: 200, body: '{"id":"f6"}' },
+      { status: 200, body: '{"id":"f6","messages":[]}' },
     );
     await expect(inbox.findThread(opened)).resolves.toBeUndefined();
     await expect(inbox.readPinnedThread('f6')).resolves.toBe('failed');
