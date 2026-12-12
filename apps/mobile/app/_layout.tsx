@@ -348,16 +348,18 @@ function floatingComposer({
   ];
 }
 
-// Mailboxes, whose choice of a Mailbox, the Outbox or a Saved Search then shows its list by
+// Mailboxes, whose choice of a Mailbox, the Outbox, Drafts or a Saved Search then shows its list by
 // `onOpen`.
 function OpeningMailboxes({
   onOpen,
   onView,
   onOutbox,
+  onDrafts,
   onSavedSearch,
   ...props
 }: ComponentProps<typeof Mailboxes> & {
   readonly onOutbox: () => void;
+  readonly onDrafts: () => void;
   readonly onSavedSearch: NonNullable<
     ComponentProps<typeof Mailboxes>['onSavedSearch']
   >;
@@ -372,6 +374,10 @@ function OpeningMailboxes({
       }}
       onOutbox={() => {
         onOutbox();
+        onOpen();
+      }}
+      onDrafts={() => {
+        onDrafts();
         onOpen();
       }}
       onSavedSearch={(search) => {
@@ -652,6 +658,9 @@ function MailShell({
       saved.end();
       setView({ outbox: true });
       setOutboxShown({});
+    },
+    onDrafts: () => {
+      handleView({ drafts: true });
     },
     savedSearches: saved.searches,
     savedSearch: saved.shown,

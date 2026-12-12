@@ -1357,6 +1357,10 @@
   },
   "drafts": {
     "heading": "Drafts",
+    "empty": "No Drafts",
+    "emptyDetail": "Messages you start and save will appear here.",
+    "count_one": "{{count}} Draft",
+    "count_other": "{{count}} Drafts",
     "newMessage": "New Message",
     "saveDrafts": "Save Drafts",
     "listLocked": "Drafts are locked. Unlock your device and try again.",
