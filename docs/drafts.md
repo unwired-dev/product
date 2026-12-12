@@ -690,7 +690,9 @@ why. The composer reads the templates when it opens and after it saves one. A re
 that fails keeps the Profile's last list; when there is none, as while storage is
 locked, the menu's heading says Templates unavailable and Try Again reads them again
 ([#2048](https://github.com/unwired-dev/product/issues/2048)), so the Profile never
-looks as if it had no templates.
+looks as if it had no templates. The menu ends with Manage Templates…, which opens
+Settings at Templates beside the composer; the Draft stays open and unchanged
+([#3987](https://github.com/unwired-dev/product/issues/3987)).
 
 On iPhone the Add files menu ends with Insert Template…, and on iPad the format
 bar ends with the Templates button
@@ -707,7 +709,7 @@ the Profile's last list; when there is none, the menu says Templates unavailable
 in the system menu's section title, on iPad in place of its Insert Template title
 and on iPhone at the top of the Insert Template… submenu, and Try Again reads them again
 ([#3474](https://github.com/unwired-dev/product/issues/3474)). Manage Templates… follows in
-a later #850 slice.
+a later [#3933](https://github.com/unwired-dev/product/issues/3933) slice.
 
 On Mac, Settings › Templates, after Signatures, edits the templates
 ([#3739](https://github.com/unwired-dev/product/issues/3739), a slice of

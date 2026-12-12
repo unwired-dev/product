@@ -308,7 +308,8 @@ the current composer's:
   Subject was edited by hand since. A template chosen while that report, or the report of
   another replacement such as a link edit, is still awaited is not inserted. **Templates** is unavailable while the selection is in a table.
   **New Template from This Message…** saves the Subject and the body the page
-  last reported, refusing images and tables as the current composer does. The
+  last reported, refusing images and tables as the current composer does, and
+  **Manage Templates…** opens Settings at Templates. The
   controls appear once the page reports that it has
   loaded, so no command or accepted result can reach a page that cannot apply it.
   Each press is one command to the page. A mark applies to the selection, or to the
