@@ -512,6 +512,13 @@ account's first mailbox without asking Google for mail, and cover cancellation, 
 consent, a missing mail scope, an unavailable mailbox and reauthorization. Both
 hosts' rendered tests connect Microsoft mail first and show its Inbox.
 
+In `packages/mail-core/test/microsoft-mail.test.ts`, the Inbox loads a Sent Items
+reply through Thread history. When synthetic Graph returns HTTP 503 for the
+reply’s body, the received message stays readable and both messages stay in
+order. Retrying just the body shows the reply’s text without duplicating
+either message. This checks the adapter only, without a native client or a
+live mailbox.
+
 In `packages/mail-core/test/thread-history.test.ts`, a [Thread refresh](catch-up.md#thread-view)
 that reaches the 100-message limit adds an archived message missing from the first
 read. The Inbox keeps a Sent reply deleted from synthetic Graph until a complete
