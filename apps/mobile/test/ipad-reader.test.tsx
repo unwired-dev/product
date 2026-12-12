@@ -49,6 +49,7 @@ import { MessageDetail } from '../src/message-detail.tsx';
 import { PinsContext } from '../src/pins.tsx';
 import { AccountContext } from '../src/registration-gate.tsx';
 import { printPanel } from './print.ts';
+import { chooseTemplateItem } from './templates-menu.tsx';
 
 // Set the device boundary before the reader's platform-specific modules load.
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- Jest's platform adapter boundary.
@@ -1282,6 +1283,7 @@ describe('iPad reader', () => {
     {
       onLeave = ignore,
       onAccount = ignore,
+      openAccount = ignore,
       onInbox = ignore,
       reopen = false,
       onOpen = ignore,
@@ -1293,6 +1295,8 @@ describe('iPad reader', () => {
     }: Readonly<{
       onLeave?: (leave: ReturnType<typeof useLeaveComposer>) => void;
       onAccount?: () => void;
+      // Settings opening at a destination, as the app's Account does.
+      openAccount?: (destination?: string) => void;
       onInbox?: () => void;
       reopen?: boolean;
       onOpen?: (open: (draft: string | undefined) => void) => void;
@@ -1323,7 +1327,7 @@ describe('iPad reader', () => {
       <AccountContext
         value={{
           mailboxes: mailboxesOf(snapshot),
-          openAccount: ignore,
+          openAccount,
           authorizeMailbox: () => Promise.resolve(),
           refreshInbox: (load) => load(),
           account: 'synthetic-product-account',
@@ -1550,6 +1554,38 @@ describe('iPad reader', () => {
     );
     await waitFor(() => {
       expect(account).toHaveBeenCalledWith();
+    });
+    expect(screen.queryByLabelText('Message body')).not.toBeOnTheScreen();
+  });
+
+  it('leaves a changed composer sheet before Manage Templates… opens Settings at Templates', async () => {
+    expect.hasAssertions();
+    const openAccount = jest.fn<undefined, [string?]>();
+    let closeRoute = ignore;
+    // The route holds the composer after Save Draft, so Settings waits until it closes.
+    await replyFromReader(true, {
+      openAccount,
+      reopen: true,
+      onOpen: (open) => {
+        closeRoute = () => {
+          open(undefined);
+        };
+      },
+    });
+    await fireEvent.changeText(
+      screen.getByLabelText('Message body', { includeHiddenElements: true }),
+      'Friday works.',
+    );
+    await chooseTemplateItem('Manage Templates…');
+    // Settings would open beneath the sheet, so the Draft's question comes first.
+    expect(openAccount).not.toHaveBeenCalled();
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'Save Draft' }),
+    );
+    expect(openAccount).not.toHaveBeenCalled();
+    await act(closeRoute);
+    await waitFor(() => {
+      expect(openAccount.mock.calls).toStrictEqual([['templates']]);
     });
     expect(screen.queryByLabelText('Message body')).not.toBeOnTheScreen();
   });

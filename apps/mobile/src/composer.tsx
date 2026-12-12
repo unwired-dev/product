@@ -204,6 +204,7 @@ import {
   InSheet,
   useCloseSheetPalette,
   usePaletteHeader,
+  useSheetLeave,
 } from './command-palette.tsx';
 import {
   ComposerActions,
@@ -3262,11 +3263,30 @@ export function WritingTools({
   );
 }
 
+// Manage Templates…: Settings › Templates over the composer, which a sheet leaves first, as a
+// command chosen in its palette does.
+function useManageTemplatesItem(): MenuItem {
+  const { t } = useLocalization();
+  const account = use(AccountContext);
+  const leave = useSheetLeave();
+  return {
+    key: 'manage-templates',
+    title: t('drafts.templates.manage'),
+    symbol: 'gearshape',
+    run: async () => {
+      if (leave === undefined || (await leave())) {
+        account?.openAccount('templates');
+      }
+    },
+  };
+}
+
 // The Templates menu's items: the Mail Profile's templates for the Draft from `connection`, read
 // when the composer opens, after it saves one and on Try Again when they could not be, and saving
-// the Draft as `getDraft` gives it, when chosen, as a new template under the name asked for. The
-// Draft itself does not change.
+// the Draft as `getDraft` gives it, when chosen, as a new template under the name asked for, then
+// Manage Templates…. The Draft itself does not change.
 // fallow-ignore-start code-duplication -- The Mac composer reads its templates the same way: the apps share no UI package.
+// fallow-ignore-next-line complexity -- The composer and templates suites cover each branch.
 export function useTemplateItems({
   connection,
   getDraft,
@@ -3279,6 +3299,7 @@ export function useTemplateItems({
   const { t } = useLocalization();
   const store = useMailTemplates();
   const profile = profileOf(connection, use(AccountContext)?.mailboxes ?? []);
+  const manageItem = useManageTemplatesItem();
   // Each Profile's templates read, undefined when they could not be.
   const [templates, setTemplates] = useState<
     ReadonlyMap<string, readonly StoredMailTemplate[] | undefined>
@@ -3409,20 +3430,21 @@ export function useTemplateItems({
     // iPad's section title, which otherwise says Insert Template.
     heading: unavailable ?? t('drafts.templates.insert'),
     templates: items,
-    save: saveItem,
+    // New Template from This Message… and Manage Templates…, after the templates.
+    actions: [saveItem, manageItem],
   };
 }
 
-// iPad's Templates menu: the template `rows`, or with none New Template from This Message… alone,
-// under the `heading` title.
+// iPad's Templates menu: the template `rows`, or with none the `actions` alone, under the `heading`
+// title.
 export const padTemplateSections = (
   heading: string,
   rows: readonly MenuItem[],
-  save: MenuItem,
+  actions: readonly MenuItem[],
 ): MenuSection[] =>
   rows.length === 0
-    ? [{ title: heading, items: [save] }]
-    : [{ title: heading, items: rows }, { items: [save] }];
+    ? [{ title: heading, items: actions }]
+    : [{ title: heading, items: rows }, { items: actions }];
 
 // The Link Editor and Generate a Draft's prompt, kept above the composer's layouts so an open one
 // outlives a resize between them. On iPhone the Link Editor's sheet opens from the Format panel,
@@ -6497,7 +6519,7 @@ function Editor({
   const templateSections = padTemplateSections(
     templates.heading,
     templates.templates,
-    templates.save,
+    templates.actions,
   );
   const formatBar = (
     <FormatBar
@@ -6644,7 +6666,7 @@ function Editor({
                       title: templates.unavailable,
                       items: templates.templates,
                     },
-                    { items: [templates.save] },
+                    { items: templates.actions },
                   ],
                 },
               ],

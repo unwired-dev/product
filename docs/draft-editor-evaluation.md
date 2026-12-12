@@ -298,7 +298,9 @@ the current composer's:
   chosen before that report is not inserted. The templates are
   unavailable while the selection is in a table. **New Template from This
   Message…** saves the Subject and the body the page last reported, refusing
-  images and tables as the current composer does.
+  images and tables as the current composer does, and **Manage Templates…** opens
+  Settings at Templates as it does there
+  ([#3996](https://github.com/unwired-dev/product/issues/3996)).
   On Mac the current composer's [Mail Templates](drafts.md#composing)
   pull-down, **Templates**, ends the format bar
   ([#3374](https://github.com/unwired-dev/product/issues/3374)). A template's
