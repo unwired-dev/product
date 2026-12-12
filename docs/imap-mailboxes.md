@@ -844,7 +844,9 @@ lists the new linked reply and the original message, and the new reply opens.
 With a saved Sent history segment missing, the offline Thread lookup fails
 and exposes neither the archived reply nor the Sent reply. Restoring the segment
 and retrying in the same Inbox lists all three messages newest first without
-a server read.
+a server read. If storage locks during a saved Thread lookup, the old lookup
+returns nothing even after the same mailbox generation reopens. Only a fresh
+lookup makes the Sent reply available to the reader again.
 `test/imap-attachments.test.ts` lists an attachment without a server
 read, downloads its exact bytes from the message source, opens and shares it, and covers
 an unreachable server, a refused password, locked storage, an expunged message,

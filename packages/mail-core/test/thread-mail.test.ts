@@ -871,6 +871,58 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
     });
   });
 
+  it('discards a saved Thread read across a lock even when the same mailbox generation reopens', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Sent', ['sent']);
+    const opened = `7.${imap.deliver('INBOX', {
+      subject: 'Plans',
+      received: day(1),
+      messageId: root,
+    })}.INBOX`;
+    const sent = `3.${imap.deliver('Sent', {
+      subject: 'Re: Plans',
+      received: day(2),
+      inReplyTo: root,
+    })}.Sent`;
+    const inbox = await downloaded(imap);
+    const { generation } = imap.cache;
+    const { openMailboxSegment } = imap.native;
+    const requested = Promise.withResolvers<undefined>();
+    const resume = Promise.withResolvers<undefined>();
+    vi.spyOn(imap.native, 'openMailboxSegment').mockImplementationOnce(
+      async (...args) => {
+        const segment = await openMailboxSegment(...args);
+        requested.resolve(undefined);
+        await resume.promise;
+        return segment;
+      },
+    );
+    const pending = inbox.savedThread(opened);
+    await requested.promise;
+    vi.spyOn(imap.native, 'openMailbox').mockRejectedValueOnce({
+      code: 'locked',
+    });
+    await inbox.load();
+    expect(inbox.getSnapshot().kind).toBe('locked');
+    await inbox.load();
+    expect([inbox.getSnapshot().kind, imap.cache.generation]).toStrictEqual([
+      'ready',
+      generation,
+    ]);
+
+    resume.resolve(undefined);
+    expect([await pending, inbox.message(sent)]).toStrictEqual([
+      undefined,
+      undefined,
+    ]);
+    expect(ids(await inbox.savedThread(opened))).toStrictEqual([sent, opened]);
+    const close = inbox.retainMessage(sent);
+    await inbox.readMessage(sent);
+    expect(inbox.messageBody(sent)?.kind).toBe('ready');
+    close();
+  });
+
   it('holds no partial Thread while Sent history is missing and retries offline', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
