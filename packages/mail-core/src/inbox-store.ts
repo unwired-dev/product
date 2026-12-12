@@ -502,8 +502,7 @@ const holdThread = (
   }>,
   hold: (message: GmailMessage, since: number) => void,
 ) => {
-  const answered = messages.filter((message) => message.threadId === threadId);
-  const read = new Set(answered.map(({ id }) => id));
+  const read = new Set(messages.map(({ id }) => id));
   const dropped = [...found.values()]
     .filter(
       ({ message, at }) =>
@@ -516,7 +515,7 @@ const holdThread = (
   for (const id of dropped) {
     found.delete(id);
   }
-  for (const message of answered) {
+  for (const message of messages) {
     if (
       found.has(message.id) ||
       !message.labels?.some((label) => hiddenLabels.has(label))
@@ -4738,6 +4737,20 @@ export function createInboxStore(
     foreground.withPermit(
       readResults((since) =>
         providerReader.thread(scope, thread).pipe(
+          // A different Thread cannot confirm that any of our held replies were deleted.
+          Effect.filterOrFail(
+            (read) =>
+              Option.isNone(read) ||
+              read.value.messages.every(
+                ({ threadId }) => threadId === thread.threadId,
+              ),
+            () =>
+              new SyncFailure({
+                kind: 'retry',
+                cause: 'thread mismatch',
+                diagnostic: 'another thread',
+              }),
+          ),
           Effect.map((read) => {
             if (!stillShows(mailbox, reading)) {
               return undefined;
@@ -4759,10 +4772,7 @@ export function createInboxStore(
             answered?.(
               Option.match(read, {
                 onNone: () => [],
-                onSome: ({ messages }) =>
-                  messages
-                    .filter(({ threadId }) => threadId === thread.threadId)
-                    .map(({ id }) => id),
+                onSome: ({ messages }) => messages.map(({ id }) => id),
               }),
             );
             publish(render());
