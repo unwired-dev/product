@@ -5401,7 +5401,7 @@ export function createInboxStore(
           mailbox,
           threadId: thread,
           answered: (ids) => {
-            pinnedReads.set(thread, ids);
+            pinnedReads.set(thread, [...new Set(ids)]);
           },
         }).pipe(
           Effect.map(() => answered('read')),
