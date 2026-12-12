@@ -474,8 +474,10 @@ const bodyFailure = (kind: SyncFailure['kind']): MessageBodyState => {
   return { kind: 'unavailable', reason };
 };
 
-// Where a Thread read from its provider leaves messages out.
-const hiddenLabels = new Set(['SPAM', 'TRASH']);
+// A Thread lists the side it was opened from, both in the cache and on a provider read.
+const threadSide = (opened: GmailMessage) =>
+  ['SPAM', 'TRASH'].find((label) => labelsOf(opened).includes(label)) ??
+  allMail;
 
 // A message held for the reader, with the observation of it that it shows.
 type Held = Readonly<{ message: GmailMessage; at: number }>;
@@ -484,19 +486,20 @@ type Held = Readonly<{ message: GmailMessage; at: number }>;
 type Observed = Readonly<{ at: number; labels: readonly string[] | undefined }>;
 
 // Holds a provider's read of a Thread, which began at `since`, among the found messages. A Thread
-// never spans another Thread identity, whatever the provider answers, and it adds no Spam or Trash,
-// as search does; a message held from before follows to Spam or Trash, where `threadMessages`
-// leaves it out of the Thread and Undo finds it again. A complete read also drops a held message
+// never spans another Thread identity, whatever the provider answers. A message held from before
+// follows a move to either side so Undo can find it. A complete read also drops a held message
 // the provider no longer has, unless observed after the read began. Returns the messages it no
 // longer holds.
 const holdThread = (
   found: Map<string, Held>,
   {
     threadId,
+    side,
     read: { messages, complete },
     since,
   }: Readonly<{
     threadId: string;
+    side: string;
     read: ThreadRead;
     since: number;
   }>,
@@ -517,10 +520,7 @@ const holdThread = (
     found.delete(id);
   }
   for (const message of answered) {
-    if (
-      found.has(message.id) ||
-      !message.labels?.some((label) => hiddenLabels.has(label))
-    ) {
+    if (found.has(message.id) || inView(side, labelsOf(message))) {
       hold(message, since);
     }
   }
@@ -582,9 +582,7 @@ export function threadMessages(state: GmailInboxState, id: string) {
   if (opened === undefined) {
     return [];
   }
-  const side =
-    ['SPAM', 'TRASH'].find((label) => labelsOf(opened).includes(label)) ??
-    allMail;
+  const side = threadSide(opened);
   return Arr.sort(
     [...messages.values()].filter(
       (message) =>
@@ -4727,11 +4725,13 @@ export function createInboxStore(
     {
       mailbox,
       answered,
+      side = allMail,
       ...thread
     }: Readonly<{
       mailbox: MailboxScope | undefined;
       id?: string;
       threadId: string;
+      side?: string;
       answered?: (ids: readonly string[]) => void;
     }>,
   ) =>
@@ -4747,7 +4747,7 @@ export function createInboxStore(
               // one no longer held or listed releases its body and files, as settling does.
               for (const dropped of holdThread(
                 found,
-                { threadId: thread.threadId, read: read.value, since },
+                { threadId: thread.threadId, side, read: read.value, since },
                 hold,
               )) {
                 droppedResults.set(dropped, stamp());
@@ -5359,14 +5359,17 @@ export function createInboxStore(
       const scope = opened;
       const mailbox = shown?.scope;
       const reading = owner;
-      const threadId = threadMessages(state, id).find(
-        (message) => message.id === id,
-      )?.threadId;
-      if (scope === undefined || forgotten || !threadId) {
+      const message = threadMessages(state, id).find((each) => each.id === id);
+      if (scope === undefined || forgotten || !message?.threadId) {
         return Promise.resolve(undefined);
       }
       return runLogged(
-        holdProviderThread(scope, reading, { mailbox, id, threadId }).pipe(
+        holdProviderThread(scope, reading, {
+          mailbox,
+          id,
+          threadId: message.threadId,
+          side: threadSide(message),
+        }).pipe(
           Effect.map((read) =>
             Option.match(read ?? Option.none(), {
               onNone: () => undefined,
