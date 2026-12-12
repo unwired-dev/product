@@ -280,24 +280,51 @@ describe('reading the rest of a Thread from its provider', () => {
     expect(threadOf(inbox, opened)).toStrictEqual([opened]);
   });
 
-  it('releases the downloaded files of a held reply the provider no longer has', async () => {
+  it('discards attachments of deleted Gmail replies even when a save finishes after the Thread refresh', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     const reply = gmail.deliver({ thread: 'h8' });
+    const pending = gmail.deliver({ thread: 'h8' });
     const opened = gmail.deliver({ thread: 'h8' });
     gmail.archive(reply);
+    gmail.archive(pending);
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     await inbox.findThread(opened);
     const close = inbox.retainMessage(reply);
+    const closePending = inbox.retainMessage(pending);
     await inbox.readMessage(reply);
+    await inbox.readMessage(pending);
     await inbox.downloadAttachment(reply, notesOf(inbox, reply));
-    expect(gmail.savedFiles.size).toBe(1);
+
+    // The second file exists, but the store has not received its handle yet.
+    const save = gmail.native.saveAttachment;
+    const saved = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    gmail.native.saveAttachment = async (...args) => {
+      const result = await save(...args);
+      saved.resolve(undefined);
+      await release.promise;
+      return result;
+    };
+    const download = inbox.downloadAttachment(pending, notesOf(inbox, pending));
+    await saved.promise;
+    expect(gmail.savedFiles.size).toBe(2);
 
     gmail.remove(reply);
-    await inbox.findThread(opened);
+    gmail.remove(pending);
+    const refresh = await inbox.findThread(opened);
+    expect([refresh, threadOf(inbox, opened)]).toStrictEqual([
+      'complete',
+      [opened],
+    ]);
+    expect(gmail.savedFiles.size).toBe(1);
 
+    release.resolve(undefined);
+    await download;
     expect(gmail.savedFiles.size).toBe(0);
+    expect(inbox.messageAttachments(pending)).toBeUndefined();
+    closePending();
     close();
   });
 
