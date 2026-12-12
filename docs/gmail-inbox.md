@@ -2233,6 +2233,10 @@ relaunch, removed labels, the bound of eight views and the listing that refills 
   message IDs (#4014). When one connection loses an archived reply, its body
   reports missing and the next complete Thread read drops it. The other
   connection keeps its own reply and readable body;
+- attachment cleanup when a complete Thread refresh drops two deleted Gmail
+  replies (#4045). With both readers still open, the store discards one file
+  on refresh and the other when the synthetic save returns. This test exercises
+  mail-core with synthetic Gmail and storage, without a live account or native files;
 - received attachments (#610): listing names, sizes and availability without
   attachment requests, oversized attachments, safe names, exact-byte downloads,
   incomplete and undecodable data, transfer-abort propagation, cancellation including during the native save,
