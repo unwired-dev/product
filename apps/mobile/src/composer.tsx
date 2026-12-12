@@ -3257,12 +3257,30 @@ export function WritingTools({
   );
 }
 
+// Manage Templates…: Settings › Templates over the composer, which a sheet leaves first, as a
+// command chosen in its palette does.
+function useManageTemplatesItem(): MenuItem {
+  const { t } = useLocalization();
+  const account = use(AccountContext);
+  const leave = useSheetLeave();
+  return {
+    key: 'manage-templates',
+    title: t('drafts.templates.manage'),
+    symbol: 'gearshape',
+    run: async () => {
+      if (leave === undefined || (await leave())) {
+        account?.openAccount('templates');
+      }
+    },
+  };
+}
+
 // The Templates menu's items: the Mail Profile's templates for the Draft from `connection`, read
 // when the composer opens, after it saves one and on Try Again when they could not be, and saving
-// the Draft as `getDraft` gives it, when chosen, as a new template under the name asked for. Manage
-// Templates… opens Settings › Templates over the composer, which a sheet leaves first, as a command
-// chosen in its palette does. The Draft itself does not change.
+// the Draft as `getDraft` gives it, when chosen, as a new template under the name asked for, then
+// Manage Templates…. The Draft itself does not change.
 // fallow-ignore-start code-duplication -- The Mac composer reads its templates the same way: the apps share no UI package.
+// fallow-ignore-next-line complexity -- The composer and templates suites cover each branch.
 export function useTemplateItems({
   connection,
   getDraft,
@@ -3274,9 +3292,8 @@ export function useTemplateItems({
 }) {
   const { t } = useLocalization();
   const store = useMailTemplates();
-  const account = use(AccountContext);
-  const sheetLeave = useSheetLeave();
-  const profile = profileOf(connection, account?.mailboxes ?? []);
+  const profile = profileOf(connection, use(AccountContext)?.mailboxes ?? []);
+  const manageItem = useManageTemplatesItem();
   // Each Profile's templates read, undefined when they could not be.
   const [templates, setTemplates] = useState<
     ReadonlyMap<string, readonly StoredMailTemplate[] | undefined>
@@ -3400,16 +3417,6 @@ export function useTemplateItems({
     title: t('drafts.templates.newFromMessage'),
     symbol: 'plus',
     run: save,
-  };
-  const manageItem = {
-    key: 'manage-templates',
-    title: t('drafts.templates.manage'),
-    symbol: 'gearshape',
-    run: async () => {
-      if (sheetLeave === undefined || (await sheetLeave())) {
-        account?.openAccount('templates');
-      }
-    },
   };
   return {
     // The templates' section title when they could not be read.
