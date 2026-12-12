@@ -670,6 +670,64 @@ describe('message list', () => {
     }
   });
 
+  it('searches an IMAP Inbox’s downloaded history, which another window does not list (#3977)', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.deliver('INBOX', { subject: 'Café by the river' });
+    for (const index of Array.from({ length: 220 }, (_, at) => at)) {
+      imap.deliver('INBOX', { subject: `Message ${index}` });
+    }
+    const inbox = createImapInbox(imap.native);
+    try {
+      await inbox.load();
+      await waitFor(() => {
+        expect(inbox.getSnapshot()).toMatchObject({
+          history: { complete: true },
+        });
+      });
+      await render(
+        <InboxProvider mailboxes={singleMailbox(inbox, 'home-mailbox')}>
+          <View testID="searching-window">
+            <Inbox
+              onSelect={() => undefined}
+              selected={undefined}
+            />
+          </View>
+          <View testID="listing-window">
+            <Inbox
+              onSelect={() => undefined}
+              selected={undefined}
+            />
+          </View>
+        </InboxProvider>,
+      );
+      const searching = within(screen.getByTestId('searching-window'));
+      const listing = within(screen.getByTestId('listing-window'));
+      await listing.findByText('Message 219');
+      const reads = imap.server.reads.length;
+      // The synthetic mail server ignores accents, so only saved mail can match.
+      await fireEvent.changeText(
+        searching.getByLabelText('Search senders and subjects'),
+        'cafe river',
+      );
+      // Older than the 200 cached messages, it is found in the history this device downloaded.
+      await expect(
+        searching.findByText('Café by the river'),
+      ).resolves.toBeVisible();
+      expect(listing.queryByText('Café by the river')).toBeNull();
+      expect(listing.getByText(/unread/u)).toHaveTextContent(/ 200 unread /u);
+      // Only the mail server search asked the server.
+      expect(
+        imap.server.reads
+          .slice(reads)
+          .filter((read) => !read.startsWith('search ')),
+      ).toStrictEqual([]);
+    } finally {
+      await cleanup();
+      inbox.forget();
+    }
+  });
+
   it('keeps listing a match arrivals push out of the saved Inbox into the downloaded history (#3787)', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();

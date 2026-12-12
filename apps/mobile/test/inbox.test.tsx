@@ -1314,6 +1314,53 @@ describe('connected Gmail Inbox', () => {
     ).resolves.toBeVisible();
   });
 
+  it('lists matching mail from an IMAP folder’s downloaded history only while it is searched (#3977)', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Archive', ['archive']);
+    imap.deliver('Archive', { subject: 'Café by the river' });
+    for (const index of Array.from({ length: 220 }, (_, at) => at)) {
+      imap.deliver('Archive', { subject: `Filed ${index}` });
+    }
+    const inbox = createImapInbox(imap.native);
+    try {
+      await inbox.load();
+      await inbox.openFolder('Archive');
+      await waitFor(() => {
+        expect(inbox.getSnapshot()).toMatchObject({
+          history: { complete: true },
+        });
+      });
+      await render(
+        <InboxProvider mailboxes={singleMailbox(inbox, 'home-mailbox')}>
+          <Inbox
+            onSelect={() => undefined}
+            selected={undefined}
+            view={{ mailbox: 'home-mailbox', folder: 'Archive' }}
+          />
+        </InboxProvider>,
+      );
+      await screen.findByRole('button', { name: /Filed 219/u });
+      const field = screen.getByLabelText('Search senders and subjects');
+      await fireEvent(field, 'focus');
+      // The synthetic mail server ignores accents, so only saved mail can match.
+      await fireEvent.changeText(field, 'cafe river');
+      // Older than the 200 cached messages, it is found in the history this device downloaded.
+      await expect(
+        screen.findByRole('button', { name: /Café by the river/u }),
+      ).resolves.toBeVisible();
+
+      await fireEvent.changeText(field, '');
+      await waitFor(() => {
+        expect(inbox.folder('Archive')).not.toHaveProperty('searchOnly');
+      });
+      expect(inbox.folder('Archive')).toHaveProperty('messages.length', 200);
+    } finally {
+      await cleanup();
+      inbox.forget();
+    }
+  });
+
   it('leaves out of a search the mail it leaves out, which the list shows (#3958)', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail({ address: 'alex@example.invalid' });

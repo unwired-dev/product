@@ -192,6 +192,27 @@ export function applyHistoryRead(
     : { ...decided(updated, read, false), written };
 }
 
+// The downloaded rows a saved search of the folder lists beside its cached ones: those of the
+// segments `read` holds, at the cached folder's UIDVALIDITY, that the cache does not list and no
+// read or move marked gone. A folder without a cache lists none.
+export function searchedHistory(
+  document: ImapDocument | undefined,
+  folder: string,
+  read: ReadonlyMap<string, readonly ImapMessage[]>,
+) {
+  const cache = document?.mailboxes.find(({ name }) => name === folder)?.cache;
+  const history = document?.history?.find((saved) => saved.folder === folder);
+  if (cache === undefined || history?.uidValidity !== cache.uidValidity) {
+    return [];
+  }
+  const cached = new Set(cache.messages.map(({ id }) => id));
+  return history.segments.flatMap(({ name }) =>
+    (read.get(name) ?? []).filter(
+      (message) => message.left !== true && !cached.has(message.id),
+    ),
+  );
+}
+
 // Every segment the document's history names, which a history commit keeps.
 export const historySegmentNames = (document: ImapDocument) =>
   (document.history ?? []).flatMap(({ segments }) =>
