@@ -120,6 +120,7 @@ import {
   retires,
   runSlash,
   SendingMailbox,
+  showsCopies,
   slashEdit,
   transferred,
   useBodyRecipients,
@@ -135,11 +136,7 @@ import {
 import { MenuPresence, ToolbarButton } from './design.tsx';
 import { DroppedAssistance } from './draft-assistance.tsx';
 import { DraftSignature } from './draft-signature.tsx';
-import {
-  copiesShown,
-  PageFormatBar,
-  DraftFields,
-} from './evaluation-composer-controls.tsx';
+import { PageFormatBar, DraftFields } from './evaluation-composer-controls.tsx';
 import { useLocalization } from './localization.ts';
 import {
   DraftSenderContext,
@@ -1760,7 +1757,7 @@ function EvaluationEditor({
               attach: offered(shown !== undefined, () => {
                 void add('files', false);
               }),
-              copies: offered(!(locked || copiesShown(draft)), () => {
+              copies: offered(!(locked || showsCopies(draft)), () => {
                 change({ ...authored.current, copies: true });
               }),
               discard: offered(closing !== 'saving', askDiscard),

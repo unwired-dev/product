@@ -264,6 +264,52 @@ describe('the Tiptap evaluation composer', () => {
     expect([focused(), focusRequests.count]).toStrictEqual([1, 1]);
   });
 
+  // Opens a Draft to sam@example.invalid with `fields`, as a link or Reply All makes it (#3982).
+  const openWith = async (fields: Partial<Draft>) => {
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await drafts.load();
+    await drafts.create({ id: alex, address: 'alex@example.invalid' });
+    const [created] = draftsOf(drafts.getSnapshot());
+    ok(created, 'Expected the created Draft');
+    await drafts.update(
+      { ...created, to: [{ address: 'sam@example.invalid' }], ...fields },
+      created,
+    );
+    await render(<App drafts={drafts} />);
+    await press(/^Draft\./u);
+    await simulatedPage().report({});
+  };
+  const copiesShown = () => [
+    screen.queryByLabelText('Cc') !== null,
+    screen.queryByLabelText('Bcc') !== null,
+    screen.queryByRole('button', { name: 'Show Cc and Bcc' }) !== null,
+  ];
+
+  it('shows Cc and Bcc while Cc holds only typed text, with why Send waits (#3982)', async () => {
+    expect.hasAssertions();
+    // As a mailto link with an incomplete Cc address opens it.
+    await openWith({ entries: { cc: 'kim@example' } });
+    expect(copiesShown()).toStrictEqual([true, true, false]);
+    expect(screen.getByLabelText('Cc')).toHaveProp('value', 'kim@example');
+    expect(
+      screen.getByText(
+        '“kim@example” is not a complete address. Correct it to send.',
+      ),
+    ).toBeOnTheScreen();
+  });
+
+  it('keeps Cc and Bcc shown after an edit removes their last recipient (#3982)', async () => {
+    expect.hasAssertions();
+    // As Reply All opens it, with Cc shown for its recipient alone.
+    await openWith({ cc: [{ address: 'kim@example.invalid' }] });
+    await press('Cc: kim@example.invalid');
+    expect(
+      screen.queryByRole('button', { name: 'Cc: kim@example.invalid' }),
+    ).toBeNull();
+    expect(copiesShown()).toStrictEqual([true, true, false]);
+  });
+
   it('keeps edits in the editor until Save, and reopens them after relaunch', async () => {
     expect.hasAssertions();
     injectedScripts.length = 0;
@@ -1719,8 +1765,8 @@ describe('the Tiptap evaluation composer', () => {
       replacements: [applied],
     });
     expect(recipients()).toStrictEqual(moved);
+    // Removing them leaves Bcc shown, as an edit there does.
     await press(moved[1]!);
-    await press('Show Cc and Bcc');
     await act(async () => {
       await fireEvent.changeText(
         screen.getByLabelText('Bcc'),
