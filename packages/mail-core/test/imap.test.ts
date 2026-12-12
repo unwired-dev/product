@@ -999,6 +999,34 @@ describe('connecting IMAP mailboxes', () => {
     stale();
   });
 
+  it('downloads Thread bodies in reader order even when cache misses arrive in reverse', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    const root = '<plan@example.invalid>';
+    imap.deliver('INBOX', { subject: 'Plan', messageId: root });
+    for (const subject of ['Nearer', 'Opened', 'Newest']) {
+      imap.deliver('INBOX', { subject, inReplyTo: root });
+    }
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const { messages } = ready(inbox.getSnapshot());
+    // The Mac reader opens the second row, then reads outward, newer first at a tie.
+    const order = [1, 0, 2, 3].map((index) => messages[index]!);
+    const misses = order.map(() => Promise.withResolvers<unknown>());
+    const lookup = vi.spyOn(imap.native, 'openMessageBody');
+    for (const miss of misses) {
+      lookup.mockReturnValueOnce(miss.promise);
+    }
+    const reads = order.map(({ id }) => inbox.readMessage(id));
+    for (const miss of misses.toReversed()) {
+      miss.resolve({ document: null });
+    }
+    await Promise.all(reads);
+    expect(
+      imap.server.reads.filter((read) => read.startsWith('message ')),
+    ).toStrictEqual(order.map(({ uid }) => `message INBOX ${uid}`));
+  });
+
   it('keeps a body another reader holds when one reader releases twice', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();

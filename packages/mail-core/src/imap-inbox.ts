@@ -5,6 +5,7 @@ import * as Deferred from 'effect/Deferred';
 import * as Duration from 'effect/Duration';
 import * as Effect from 'effect/Effect';
 import * as Base64 from 'effect/encoding/Base64';
+import * as Latch from 'effect/Latch';
 import * as Option from 'effect/Option';
 import * as Pull from 'effect/Pull';
 import * as Random from 'effect/Random';
@@ -3349,6 +3350,7 @@ export function createImapInbox(
   const sourceOf = Effect.fnUntraced(function* (
     scope: Scope | undefined,
     message: ImapMessage,
+    started?: () => void,
   ) {
     if (scope === undefined) {
       return yield* new ImapFailure({
@@ -3370,6 +3372,7 @@ export function createImapInbox(
             uid: message.uid,
           },
         );
+        started?.();
         return read;
       }).pipe(
         Effect.onInterrupt(() =>
@@ -3390,10 +3393,18 @@ export function createImapInbox(
     }
     return payload;
   });
-  const bodyOf = (message: ImapMessage) =>
-    sourceOf(opened, message).pipe(
-      Effect.flatMap((payload) => bodyDocument(message.id, payload)),
+  const bodyOf = Effect.fnUntraced(function* (
+    scope: Scope,
+    message: ImapMessage,
+    started: () => void,
+  ) {
+    const payload = yield* sourceOf(
+      current(scope) ? scope : undefined,
+      message,
+      started,
     );
+    return yield* bodyDocument(message.id, payload);
+  });
   // Downloads share the device's body loads: four at a time across connections, two for this one,
   // and speculative prefetch elsewhere waits while an explicit read runs.
   const explicitLoad = <A>(read: Effect.Effect<A, ImapFailure>) =>
@@ -3655,6 +3666,9 @@ export function createImapInbox(
       : yield* admit(revision);
   });
 
+  // Cache lookups run together. Start downloads in reader order, letting the next one start
+  // as soon as the server read begins or the cache answers without a download.
+  const bodyStarts = new Set<Latch.Latch>();
   // Opens a body from this device, or downloads it; windows opening the same message share one read.
   const readMessage = (id: string) => {
     if (bodies.get(id)?.kind === 'ready') {
@@ -3673,6 +3687,13 @@ export function createImapInbox(
       bodies.set(id, { kind: 'loading' });
       notify();
     }
+    const turn = Latch.makeUnsafe(bodyStarts.size === 0);
+    bodyStarts.add(turn);
+    const advance = () => {
+      if (bodyStarts.delete(turn)) {
+        bodyStarts.values().next().value?.openUnsafe();
+      }
+    };
     const read = runLogged(
       Effect.gen(function* () {
         const prefetching = speculative.get(id);
@@ -3689,7 +3710,9 @@ export function createImapInbox(
         const kept = Option.getOrUndefined(saved);
         // A body saved before its headers were kept is read again, so the message can be answered;
         // without the server it still opens as saved.
-        const download = explicitLoad(bodyOf(message));
+        const download = turn.whenOpen(
+          explicitLoad(bodyOf(scope, message, advance)),
+        );
         const refreshed =
           kept === undefined
             ? download
@@ -3801,7 +3824,12 @@ export function createImapInbox(
           }),
         ),
         Effect.asVoid,
-        Effect.ensuring(Effect.sync(() => reading.delete(id))),
+        Effect.ensuring(
+          Effect.sync(() => {
+            advance();
+            reading.delete(id);
+          }),
+        ),
       ),
     );
     reading.set(id, read);

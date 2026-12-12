@@ -441,6 +441,10 @@ those messages.
 Opening a message downloads its source (up to 40 MB), subject to bounded MIME parsing,
 and retains the parsed readable body and admitted inline images in the Bounded
 Encrypted Body Cache for later opens without the server.
+When a reader requests several Thread bodies together, downloads start in the order
+it requests them, even if the cache answers out of order. On Mac the opened message
+comes first, then the others by distance from it. Two downloads can run at once
+per connection, four across the device.
 The reader shows sanitized HTML or plain text and inline `cid:` images within the
 per-message and shared display budgets, including repeated images and multiple windows.
 A reader held back by the shared budget shows its images once a Gmail or IMAP reader closes
