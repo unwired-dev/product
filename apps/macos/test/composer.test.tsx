@@ -522,8 +522,13 @@ const saveAndClose = async () => {
 async function composeWithTemplates(
   edit: (draft: Draft) => Draft,
   seed?: (store: ReturnType<typeof createMailTemplates>) => Promise<void>,
-  sync?: NativeSendReminderSync,
-  openAccount?: (destination?: string) => void,
+  {
+    sync,
+    openAccount = ignore,
+  }: {
+    readonly sync?: NativeSendReminderSync;
+    readonly openAccount?: (destination?: string) => void;
+  } = {},
 ) {
   const registration = account(connected(['alex@example.invalid']));
   const storage = createSyntheticDrafts(() => 'synthetic-product-account');
@@ -4560,8 +4565,7 @@ describe('composing Drafts', () => {
         body: [{ kind: 'paragraph', spans: [{ text: 'Rent is due' }] }],
       }),
       undefined,
-      undefined,
-      openAccount,
+      { openAccount },
     );
     await press('Templates');
     await chooseMenuItem('Manage Templates…');

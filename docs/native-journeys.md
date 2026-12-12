@@ -1356,6 +1356,26 @@ subject. A further change then meets Quit, which asks too; Don't Save closes Set
 and the app quits. The captures "No templates", "New Template", "M1 Insert Variable", "Save
 changes question" and "M1 Templates" are named with the appearance.
 
+## Mac Manage Templates journey
+
+The `testManageTemplates` journey and its `Dark` variant use the same
+`registration-performance` `Testing` build and setup as the
+[performance journey](#mac-performance-journey)
+([#3987](https://github.com/unwired-dev/product/issues/3987)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testManageTemplates
+```
+
+A New Message with the Subject "Lease signing on Thursday" is saved as the template
+Lease confirmation through New Template from This Message…. The Templates menu then
+lists it above New Template from This Message… and Manage Templates…, captured as
+"Templates menu" for the design judge against the Templates menu frames. Manage
+Templates… opens Settings at Templates with Lease confirmation open, and the Draft
+keeps its Subject.
+
 ## Mac connection colors journey
 
 The `testConnectionColors` journey and its `Dark` variant use the same

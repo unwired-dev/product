@@ -1518,6 +1518,69 @@ final class WindowTests: XCTestCase {
         .waitForExistence(timeout: 60))
   }
 
+  // #3987: the composer's Templates menu ends with Manage Templates…, which opens Settings ›
+  // Templates and leaves the Draft open. The capture is judged against the Templates menu
+  // frames, 89:34026 and 89:35331.
+  func testManageTemplates() throws {
+    try manageTemplates(appearance: "Light")
+  }
+
+  func testManageTemplatesDark() throws {
+    try manageTemplates(appearance: "Dark")
+  }
+
+  private func manageTemplates(appearance: String) throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
+      "-UnwiredAppearance", appearance.lowercased(),
+    ]
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows["Inbox 1"]
+    performanceSetup(app, window: window)
+    window.buttons["New Message"].click()
+    let subject = window.textFields["Subject"]
+    XCTAssertTrue(subject.waitForExistence(timeout: 30))
+    subject.click()
+    subject.typeText("Lease signing on Thursday")
+    // One template, so the menu lists it as the frame does.
+    let templates = window.menuButtons["Templates"]
+    templates.click()
+    app.menuItems["New Template from This Message…"].click()
+    let sheet = window.sheets.firstMatch
+    XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+    sheet.textFields.firstMatch.typeText("Lease confirmation")
+    sheet.buttons["Save Template"].click()
+    XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
+    let lease = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Lease confirmation"))
+      .firstMatch
+    // The composer reads its templates again after the save; a menu opened before that ends shows
+    // the earlier list.
+    templates.click()
+    if !lease.waitForExistence(timeout: 5) {
+      app.typeKey(.escape, modifierFlags: [])
+      templates.click()
+      XCTAssertTrue(lease.waitForExistence(timeout: 10))
+    }
+    let manage = app.menuItems["Manage Templates…"]
+    XCTAssertTrue(manage.exists)
+    // The menu is its own window, so the screen holds it.
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = "Templates menu (\(appearance))"
+    shot.lifetime = .keepAlways
+    add(shot)
+    manage.click()
+    let settings = app.windows["settings-window"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 15))
+    XCTAssertTrue(text("Edit “Lease confirmation”", in: settings).waitForExistence(timeout: 15))
+    // The Draft stays open in the Inbox window.
+    XCTAssertEqual(subject.value as? String, "Lease signing on Thursday")
+  }
+
   // #3739: Settings › Templates starts three templates by name, writes the M1 frame's Pilot
   // follow-up with a variable from Insert Variable, saves it and asks before leaving a change.
   // The captures are named after the #1714 frames.
