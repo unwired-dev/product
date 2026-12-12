@@ -385,6 +385,33 @@ describe('saved search of IMAP downloaded history', () => {
     end();
   });
 
+  it('keeps a body saved while its message was listed once it reopens from history', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 250);
+    const inbox = await opened(imap);
+    const { id } = inboxRow(inbox, 'INBOX 240');
+    const close = inbox.retainMessage(id, Symbol('reader'));
+    await inbox.readMessage(id);
+    close();
+    // Newer mail evicts the message from the cache, and that synchronization's prune is skipped.
+    for (let index = 0; index < 200; index += 1) {
+      imap.deliver('INBOX', { subject: `Newer ${index}` });
+    }
+    vi.spyOn(imap.native, 'retainMessageBodies').mockResolvedValueOnce(null);
+    await inbox.load();
+
+    const end = await searched(inbox, 'INBOX');
+    const reopen = inbox.retainMessage(id, Symbol('history reader'));
+    const reads = imap.server.reads.length;
+    await inbox.readMessage(id);
+    expect(imap.server.reads).toHaveLength(reads);
+    reopen();
+    end();
+    await inbox.load();
+    expect(imap.bodies.has(id)).toBe(true);
+  });
+
   it('lets a kept history body go once its message leaves the folder’s history', async () => {
     expect.hasAssertions();
     const imap = createImap();

@@ -3662,32 +3662,34 @@ export function createImapInbox(
           Option.filter((body) => body.id === id && body.excluded !== true),
         );
         const kept = Option.getOrUndefined(saved);
-        if (kept?.headers !== undefined) {
-          return kept;
-        }
         // A body saved before its headers were kept is read again, so the message can be answered;
         // without the server it still opens as saved.
         const download = explicitLoad(bodyOf(message));
-        const body = yield* kept === undefined
-          ? download
-          : download.pipe(
-              Effect.catchIf(
-                (failure) => !changesAccess(failure.kind),
-                ({ kind, diagnostic }) =>
-                  expected(kind)
-                    ? Effect.succeed(kept)
-                    : Effect.logError(
-                        'IMAP saved body refresh failed:',
-                        diagnostic,
-                      ).pipe(Effect.as(kept)),
-              ),
-            );
+        const refreshed =
+          kept === undefined
+            ? download
+            : download.pipe(
+                Effect.catchIf(
+                  (failure) => !changesAccess(failure.kind),
+                  ({ kind, diagnostic }) =>
+                    expected(kind)
+                      ? Effect.succeed(kept)
+                      : Effect.logError(
+                          'IMAP saved body refresh failed:',
+                          diagnostic,
+                        ).pipe(Effect.as(kept)),
+                ),
+              );
+        const body = kept?.headers === undefined ? yield* refreshed : kept;
         const cache = opened;
         // Bodies are stored only for listed messages of the open cache, or for rows its downloaded
-        // history lists, which records them; a full cache keeps none.
-        const fromHistory = !listed(id) && keptHistory(id) !== undefined;
+        // history lists, which records them; a full cache keeps none. A body saved while its
+        // message was listed is recorded once it opens from history.
+        const history = listed(id) ? undefined : keptHistory(id);
+        const fromHistory = history !== undefined;
         if (
-          body !== kept &&
+          (body !== kept ||
+            (fromHistory && !(history.bodies ?? []).includes(id))) &&
           cache !== undefined &&
           (fromHistory || listed(id)) &&
           current(scope)
