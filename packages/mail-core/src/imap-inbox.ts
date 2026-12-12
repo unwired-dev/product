@@ -2833,7 +2833,17 @@ export function createImapInbox(
         diagnostic: 'Inbox closed',
       });
     }
-    const next = settle(document, change, answer);
+    const answered = settle(document, change, answer);
+    // A message that left its folder takes its kept body with it, even when its segment was unread.
+    const next: ImapDocument =
+      revise === withoutRecipients
+        ? {
+            ...answered,
+            history: withoutLeftBodies(answered.history ?? [], [
+              [withoutRecipients(message)],
+            ]),
+          }
+        : answered;
     return yield* row === undefined ? commit(next) : commitRevised(next, row);
   });
 
