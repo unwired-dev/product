@@ -67,7 +67,6 @@ const received = [
   'Date: Tue, 01 Sep 2026 09:00:00 +0000',
   'Message-ID: <m2@example.invalid>',
   'In-Reply-To: <m1@example.invalid>',
-  'References: <m0@example.invalid> <m1@example.invalid>',
   'MIME-Version: 1.0',
   'Content-Type: multipart/mixed; boundary="mixed"',
   '',
@@ -90,7 +89,7 @@ const later = (milliseconds: number) => {
 };
 
 // A device whose work connection received Maya's message, opened in the reader.
-async function answering(smtp = true) {
+async function answering(smtp = true, earlier: readonly string[] = []) {
   const server = createSyntheticProductSync();
   const servers = {
     work: createSyntheticImap({ address: work.address }),
@@ -98,7 +97,13 @@ async function answering(smtp = true) {
   };
   servers.work.addFolder('Sent', ['sent']);
   servers.home.addFolder('Sent', ['sent']);
-  servers.work.deliver('INBOX', { subject: 'Plans', raw: received });
+  const firstReference = '<m0@example.invalid>';
+  const references = [firstReference, ...earlier, '<m1@example.invalid>'];
+  servers.work.deliver('INBOX', {
+    subject: 'Plans',
+    firstReference,
+    raw: `References: ${references.join(' ')}\r\n${received}`,
+  });
   const phone = await device(server, account, 'phone');
   phone.change(snapshot(smtp));
   const mailboxes = createMailboxes(
@@ -282,9 +287,13 @@ describe('answering IMAP mail', () => {
   });
   /* oxlint-enable vitest/max-expects */
 
-  it('replies to all except the receiving address', async () => {
+  it('replies to all except the receiving address and keeps a long Thread’s root', async () => {
     expect.hasAssertions();
-    const reading = await answering();
+    const earlier = Array.from(
+      { length: 18 },
+      (_, i) => `<old${i}@example.invalid>`,
+    );
+    const reading = await answering(true, earlier);
     try {
       await reading.inbox.readMessage(reading.message.id);
       const id = present(await reading.start('replyAll'), 'the reply');
@@ -308,6 +317,12 @@ describe('answering IMAP mail', () => {
         'jo@example.invalid',
       ]);
       expect(parsed.inReplyTo).toBe('<m2@example.invalid>');
+      expect(parsed.references?.split(/\s+/u)).toStrictEqual([
+        reading.message.thread,
+        ...earlier.slice(1),
+        '<m1@example.invalid>',
+        '<m2@example.invalid>',
+      ]);
     } finally {
       reading.dispose();
     }
