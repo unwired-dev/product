@@ -849,6 +849,13 @@ These frame sizes differ from the device on purpose. Here the system wins:
   #46312D in Dark), as the
   [native component rule](docs/agents/native-components.md#native-behavior-and-design)
   keeps it ([#3278](https://github.com/unwired-dev/product/issues/3278)).
+- **Mac menu shortcuts:** AppKit draws a menu item's key equivalent, such as
+  Archive's E, in its own lower-contrast shortcut colour (about #B9B9B9 on Light's
+  #F9F9F9 menu, #6A6A6A on Dark's #383838) where the Context — Row frames
+  (132:83812, 132:84326) draw #4F4F54 and #B0B0B5. NSMenuItem offers no colour
+  for it, and the
+  [native component rule](docs/agents/native-components.md#native-behavior-and-design)
+  keeps the system menu; the owner approved this on 2026-12-12 ([#3986](https://github.com/unwired-dev/product/issues/3986)).
 - **Inline Image display size:** the M1 frames (Mac 1243:3794, iPad 1243:1553,
   iPhone 1243:2) draw the image at **Medium · 640** 320pt wide on Mac and iPad
   and 240pt on iPhone, a scaled drawing; the Mac caption still reads
