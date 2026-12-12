@@ -529,6 +529,11 @@ archived message and omits the reply. The reply’s own Thread in Deleted Items
 lists only that message, without Sent recipients. Moving it back and refreshing
 restores the reply once, in order, with its recipients.
 
+In `packages/mail-core/test/pins-mailbox.test.ts`, synthetic Graph returns three
+messages with the same subject. A Pin by message ID opens only the message
+without a conversation ID. The reader gets the other message and its Sent Items
+reply together only after the test pins their conversation ID.
+
 History tests in `packages/mail-core/test/microsoft-history.test.ts` download the
 Inbox, Sent Items, Archive and a folder of the mailbox's own while leaving out Deleted
 Items, list messages sharing one receipt across pages once each, also when messages

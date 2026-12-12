@@ -631,39 +631,40 @@ describe('the Pins mailbox of a window', () => {
     });
   });
 
-  it('lists a pinned Microsoft message Graph named no conversation for', async () => {
+  it('uses a Microsoft message ID as a Pin only when Graph names no conversation', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();
-    const inbox = await gmailInbox(
-      {
-        ...graph.native,
-        graphRequest: async (url, scope) => {
-          const reply = await graph.native.graphRequest(url, scope);
-          return {
-            ...reply,
-            body: reply.body.replaceAll(
-              '"conversationId":"unnamed"',
-              '"conversationId":""',
-            ),
-          };
-        },
-      },
-      'microsoft-graph',
-    );
+    const inbox = await gmailInbox(graph.native, 'microsoft-graph');
+    const subject = 'Budget';
     const lone = graph.deliver({
-      at: day(1),
-      conversation: 'unnamed',
+      subject,
+      conversation: '',
       folder: 'archive',
+    });
+    const received = graph.deliver({ subject, conversation: 'plan' });
+    const reply = graph.deliver({
+      subject,
+      conversation: 'plan',
+      folder: 'sentitems',
     });
     const { pins } = pinStorage();
     await pins.pin('outlook', lone);
+    await pins.pin('outlook', received);
     const window = pinsWindow(pins, [
       { id: 'outlook', provider: 'microsoft-graph', inbox },
     ]);
-    await vi.waitFor(() => {
-      expect(window.mailbox.listed().entries).toHaveLength(1);
-    });
     await expect(window.listed()).resolves.toStrictEqual([`outlook ${lone}`]);
+    expect(threadMessages(inbox.getSnapshot(), received)).toStrictEqual([]);
+
+    await pins.pin('outlook', 'plan');
+    await expect(window.listed()).resolves.toStrictEqual([
+      `outlook ${reply}`,
+      `outlook ${received}`,
+      `outlook ${lone}`,
+    ]);
+    expect(
+      threadMessages(inbox.getSnapshot(), received).map(({ id }) => id),
+    ).toStrictEqual([reply, received]);
   });
 
   it('has not listed while a pinned Thread is read from its provider, and asks again after a failed read only once the mailbox synchronized', async () => {
