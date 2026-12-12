@@ -436,7 +436,10 @@ function ConnectionColorPage({
         );
   return (
     <View style={styles.page}>
-      <Host style={styles.page}>
+      {/* The page takes no text, and a keyboard closed before it opened must not shorten its list. */}
+      <Host
+        style={styles.page}
+        ignoreSafeArea="keyboard">
         <List
           modifiers={[
             listStyle('insetGrouped'),

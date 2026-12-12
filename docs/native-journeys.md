@@ -1536,8 +1536,8 @@ stays Blue.", captured as "I2 Color, save failed" (iPad: "P2 …") before the pa
 colored" (iPad: "P1 …"). Settings' way back to the Inbox then shows Gmail's unread dots in Teal,
 captured as "Inbox, Gmail colored Teal". It then relaunches at the largest text size and opens the
 Color page again for a third audit, before scrolling, and its header and footer must each be at
-least half as tall again, captured as "Color at the largest text size". The audit reports iPhone's footer and, at
-times, the header as only partly growing, and the iPad Light toast's glass **Try Again** as failing contrast though its drawn
+least half as tall again, captured as "Color at the largest text size". On iPad the save-failed audit leaves out Dynamic Type, which there reports a
+different row, header or footer each run. The audit reports iPhone's footer as only partly growing, and the iPad Light toast's glass **Try Again** as failing contrast though its drawn
 label measures 10.2:1; both are known gaps. Captures are named with the appearance.
 
 ## iPhone and iPad New Label journey

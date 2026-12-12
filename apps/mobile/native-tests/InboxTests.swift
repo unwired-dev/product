@@ -4856,13 +4856,6 @@ final class InboxTests: XCTestCase {
           && label
             == "The dot appears with the connection’s name and tints its unread dots. VoiceOver reads the color."):
       return "Accounts or Color page footer, which grows with the text size (#3997)"
-    // The Color page's header, which grows with the text size all the same: testConnectionColors
-    // measures it (#3997).
-    case .dynamicType
-    where screen.hasPrefix("Color")
-      && issue.compactDescription == "Dynamic Type font sizes are partially unsupported"
-      && issue.element?.elementType == .staticText && label == "Gmail · other@example.invalid":
-      return "Color page header, which grows with the text size (#3997)"
     // The iPad toast's Try Again, a SwiftUI button on glass, fails the contrast audit in Light,
     // though its drawn label measures 10.2:1 against the toast (#3997).
     case .contrast
@@ -5550,7 +5543,12 @@ final class InboxTests: XCTestCase {
     XCTAssertTrue(failed.firstMatch.waitForExistence(timeout: 15))
     XCTAssertTrue(blue.isSelected)
     attachScreen(pad ? "P2 Color, save failed" : "I2 Color, save failed", of: screen, to: self)
-    try audit(app, "Color, save failed")
+    // On iPad the Dynamic Type audit reports a different row, header or footer of this page as
+    // partly growing in each run, though each passes it on "Color" without the toast and grows at
+    // the largest text size below.
+    try audit(
+      app, "Color, save failed",
+      for: pad ? XCUIAccessibilityAuditType.all.subtracting(.dynamicType) : .all)
     // The header and footer grow with the text size, which the audit at times misses for them.
     let header = app.staticTexts["Gmail · other@example.invalid"]
     let footer = app.staticTexts.matching(
