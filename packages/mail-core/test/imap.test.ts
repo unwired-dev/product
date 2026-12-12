@@ -1050,6 +1050,34 @@ describe('connecting IMAP mailboxes', () => {
     ]);
   });
 
+  it('starts queued downloads in order after a cache hit and a failed lookup', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    for (const subject of ['Last', 'Next', 'Failed', 'Cached']) {
+      imap.deliver('INBOX', { subject });
+    }
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const { messages } = ready(inbox.getSnapshot());
+    const first = messages[0]!;
+    await inbox.readMessage(first.id);
+    imap.server.reads.length = 0;
+
+    const hit = Promise.withResolvers<unknown>();
+    const failure = Promise.withResolvers<unknown>();
+    vi.spyOn(imap.native, 'openMessageBody')
+      .mockReturnValueOnce(hit.promise)
+      .mockReturnValueOnce(failure.promise);
+    const reads = messages.map(({ id }) => inbox.readMessage(id));
+    hit.resolve({ document: imap.bodies.get(first.id) });
+    await reads[0];
+    failure.reject({ code: 'offline' });
+    await Promise.all(reads);
+    expect(
+      imap.server.reads.filter((read) => read.startsWith('message ')),
+    ).toStrictEqual(['message INBOX 2', 'message INBOX 1']);
+  });
+
   it('keeps a body another reader holds when one reader releases twice', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
