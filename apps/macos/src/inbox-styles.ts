@@ -78,6 +78,8 @@ export const styles = StyleSheet.create({
     bottom: 0,
     height: StyleSheet.hairlineWidth,
   },
+  // A Draft row's rule spans the frames' full row, under the focus ring's 2pt border.
+  draftSeparator: { left: -2, right: -2, bottom: -2 },
   rowHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   sender: { ...textStyles.body, flex: 1 },
   date: { ...textStyles.subheadline, flexShrink: 1 },

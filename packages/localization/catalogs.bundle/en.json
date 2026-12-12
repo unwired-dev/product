@@ -99,6 +99,7 @@
     "replyAll": "Reply All",
     "forward": "Forward",
     "thankAndReply": "Thank {{introducer}} and Reply to {{introduced}}",
+    "thankAndReplyMove": "Moves {{introducer}} to Bcc",
     "closeResponses": "Close",
     "respondFailed": "The reply or forward didn’t open. Choose Reply or Forward again."
   },
@@ -1360,6 +1361,10 @@
   },
   "drafts": {
     "heading": "Drafts",
+    "empty": "No Drafts",
+    "emptyDetail": "Messages you start and save will appear here.",
+    "count_one": "{{count}} Draft",
+    "count_other": "{{count}} Drafts",
     "newMessage": "New Message",
     "saveDrafts": "Save Drafts",
     "listLocked": "Drafts are locked. Unlock your device and try again.",
@@ -1379,7 +1384,6 @@
       "saveOther": "Save Other Draft and Return"
     },
     "loading": "Loading Draft",
-    "badge": "DRAFT",
     "rowLabel": "Draft. {{subject}}. {{recipients}}. From {{from}}",
     "rowLabelShortened": "Draft. {{subject}}. {{recipients}}. From {{from}}. Preview shortened.",
     "from": "From {{from}}",
@@ -1512,6 +1516,7 @@
       "todayAt": "Today, {{time}}",
       "dayAt": "{{day}} {{time}}",
       "note": "One of your devices will remind you to finish this Draft. It won’t send it.",
+      "due": "This reminder is due. Nothing has been sent.",
       "today": "Reminder for today, {{time}} ({{city}})",
       "tomorrow": "Reminder for tomorrow, {{time}} ({{city}})",
       "on": "Reminder for {{date}}, {{time}} ({{city}})",
@@ -1657,6 +1662,7 @@
       "subject": "Subject: {{subject}}",
       "bodyOnly": "No subject · body only",
       "newFromMessage": "New Template from This Message…",
+      "manage": "Manage Templates…",
       "nameTitle": "New Template",
       "nameDetail": "Saves this message’s subject and body, without recipients or files, as a template for this Profile.",
       "name": "Template name",

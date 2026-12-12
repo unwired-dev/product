@@ -578,6 +578,8 @@ export function useOutboxView({
         entries: outbox,
         title: t('outbox.heading'),
         subtitle: outboxSubtitle(t, outbox),
+        // The Outbox has no footer.
+        footer: null,
       }
     : undefined;
 }

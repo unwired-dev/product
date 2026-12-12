@@ -13,6 +13,7 @@ import type {
   Recipient,
   SlashCommand,
 } from '@private-email/mail-core/drafts';
+import type { Introduced } from '@private-email/mail-core/introductions';
 import type { MailTemplate } from '@private-email/mail-core/mail-templates';
 import type { SendRefusal } from '@private-email/mail-core/outbox';
 import type {
@@ -100,7 +101,6 @@ import type {
   CaptureRequest,
   PageState,
 } from './evaluation-composer-controls.tsx';
-import type { Introduced } from './thank-and-reply.tsx';
 
 import { RegisterCommands } from './command-palette.tsx';
 import { ComposerActions } from './composer-controls.tsx';
@@ -120,6 +120,7 @@ import {
   retires,
   runSlash,
   SendingMailbox,
+  showsCopies,
   slashEdit,
   transferred,
   useBodyRecipients,
@@ -135,11 +136,7 @@ import {
 import { MenuPresence, ToolbarButton } from './design.tsx';
 import { DroppedAssistance } from './draft-assistance.tsx';
 import { DraftSignature } from './draft-signature.tsx';
-import {
-  copiesShown,
-  PageFormatBar,
-  DraftFields,
-} from './evaluation-composer-controls.tsx';
+import { PageFormatBar, DraftFields } from './evaluation-composer-controls.tsx';
 import { useLocalization } from './localization.ts';
 import {
   DraftSenderContext,
@@ -1760,7 +1757,7 @@ function EvaluationEditor({
               attach: offered(shown !== undefined, () => {
                 void add('files', false);
               }),
-              copies: offered(!(locked || copiesShown(draft)), () => {
+              copies: offered(!(locked || showsCopies(draft)), () => {
                 change({ ...authored.current, copies: true });
               }),
               discard: offered(closing !== 'saving', askDiscard),

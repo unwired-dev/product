@@ -282,9 +282,23 @@ export const sameHistory = (
   a: MailboxHistory | undefined,
   b: MailboxHistory | undefined,
 ) => historyEquivalence(withoutBodies(a), withoutBodies(b));
-export const sameGraphHistory = Schema.toEquivalence(
+const graphHistoryEquivalence = Schema.toEquivalence(
   Schema.UndefinedOr(GraphHistorySchema),
 );
+const withoutFolderBodies = (history: GraphHistory | undefined) =>
+  history === undefined
+    ? undefined
+    : {
+        ...history,
+        folders: history.folders.map((entry) => ({
+          ...entry,
+          history: Struct.omit(entry.history, ['bodies', 'reconciling']),
+        })),
+      };
+export const sameGraphHistory = (
+  a: GraphHistory | undefined,
+  b: GraphHistory | undefined,
+) => graphHistoryEquivalence(withoutFolderBodies(a), withoutFolderBodies(b));
 // Graph folders advance independently of the Inbox, including opening or retiring a saved view.
 export const sameGraphViews = Schema.toEquivalence(
   Schema.Array(

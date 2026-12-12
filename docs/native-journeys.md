@@ -1222,6 +1222,24 @@ With a message open, R opens a Reply whose Subject starts with "Re: ". Then
 R, Shift-R and F pressed one by one in the search field type `rRf` there and
 start no other response.
 
+## Mac open row menu journey
+
+The `testOpenRowMenu` journey uses the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey)
+([#3984](https://github.com/unwired-dev/product/issues/3984)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testOpenRowMenu
+```
+
+With a message open, Control-clicking its row shows Reply, Reply All, Forward,
+Archive, Move to…, Pin and Delete, captured as "Open row menu" for the design
+judge against the Context — Row frames. Choosing Reply All opens a Reply whose
+Subject starts with "Re: ". `testOpenRowMenuDark` runs it in Dark.
+
 ## Mac composer focus journey
 
 The `testComposerOpeningFocus` journey uses the same
@@ -1355,6 +1373,26 @@ template leaves without asking, and the Pilot follow-up opens again with its sav
 subject. A further change then meets Quit, which asks too; Don't Save closes Settings
 and the app quits. The captures "No templates", "New Template", "M1 Insert Variable", "Save
 changes question" and "M1 Templates" are named with the appearance.
+
+## Mac Manage Templates journey
+
+The `testManageTemplates` journey and its `Dark` variant use the same
+`registration-performance` `Testing` build and sign-in as the
+[performance journey](#mac-performance-journey), without its Gmail mailbox
+([#3987](https://github.com/unwired-dev/product/issues/3987)):
+
+```sh
+mise exec -- pnpm --filter @private-email/macos test:native \
+  "$PWD/artifacts/macos-inbox/DerivedData/Build/Products/Testing/UnwiredMail.app" \
+  testManageTemplates
+```
+
+A New Message saves the frames' three templates through New Template from This
+Message…: Lease confirmation and Out of office with their subjects, and Shipping
+address with none. The Templates menu then lists them above New Template from This
+Message… and Manage Templates…, captured as "Templates menu" for the design judge
+against the Templates menu frames. Manage Templates… opens Settings at Templates
+with Lease confirmation open, and the Draft stays open.
 
 ## Mac connection colors journey
 
@@ -1637,6 +1675,19 @@ synthetic Gmail mailbox, turns the iPad to landscape, opens a message, waits for
 and chooses **More › Export as PDF…**, which must be enabled and follow Print…. Save to Files
 opens with the PDF named after the subject; saving it shows no failure alert, and the Files
 app then lists the PDF. Captures of the More menu, Save to Files and Files are kept.
+
+## iPad Thank and Reply journey
+
+`testIPadThankAndReply` runs on a `registration-performance` Release build with
+`UNWIRED_JOURNEY=testIPadThankAndReply` on iPad; iPhone skips it, since its Reply sheet has no
+Thank and Reply yet ([#3999](https://github.com/unwired-dev/product/issues/3999)). It signs in
+with Apple, connects the synthetic Microsoft and Gmail mailboxes, turns the iPad to landscape
+and opens Ondřej Beneš's introduction of Lena Fischer. **More** must lead with **Thank Ondřej and
+Reply to Lena** and **Moves Ondřej to Bcc** (P1). Choosing it opens the Reply All with **Review
+these changes** while Ondřej is still in To (P2); **Apply Changes** moves him to Bcc and Lena to To
+with the **Recipients changed** toast (P3), whose **Undo** puts Ondřej back in To and Lena in Cc.
+The captures "P1 More with Thank and Reply", "P2 Review these changes" and "P3 Recipients
+changed" are named with the appearance.
 
 ## iPhone and iPad presenter rotation journey
 
@@ -1927,7 +1978,7 @@ is the same sheet ([#3797](https://github.com/unwired-dev/product/issues/3797)).
 opens the page in the system sheet over the Inbox, whose rows are out of reach. Swiping the
 untouched sheet down closes it. In a second New Message, with two paragraphs typed into the page,
 the swipe asks in a system alert with **Delete Draft**, **Save Draft** and **Cancel** while the
-sheet and its text stay; **Cancel** keeps both, and on the next swipe **Save Draft** closes the sheet. The Inbox then lists the Draft, which
+sheet and its text stay; **Cancel** keeps both, and on the next swipe **Save Draft** closes the sheet. The Drafts screen then lists the Draft, which
 reopens in the page with its text. On iPhone, **Send** without a recipient focuses To and keeps
 it, with **Add a recipient to send.**, in view above the keyboard; on iPad **Send** stays
 unavailable
@@ -2189,7 +2240,7 @@ were when dismissed. A valid destination applied with Return makes the control
 Edit Link, which offers Remove Link; one Undo removes the link and keeps the
 text, leaving Edit Link unavailable at the caret as on the Mac, and Redo
 restores it ([#3699](https://github.com/unwired-dev/product/issues/3699)), in iPad's expanded composer. After relaunch, which on iPhone first shows the
-restored reader and goes Back ([#3407](https://github.com/unwired-dev/product/issues/3407)), the Inbox lists the saved Draft,
+restored reader and goes Back ([#3407](https://github.com/unwired-dev/product/issues/3407)), the Drafts screen lists the saved Draft,
 which reopens with both edits and the link's destination; when the docked reply's iPad format bar is too narrow
 for it, Edit Link comes from **More Lists and Links**
 ([#2357](https://github.com/unwired-dev/product/issues/2357)). Each relaunched

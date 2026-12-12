@@ -90,8 +90,8 @@ Graphite neutrals with a single warm seal.
 | Primary text           | `text/primary`                  | Mirrors macOS Labels/Primary                                                    |
 | Secondary text         | `text/secondary`                | Previews, timestamps, captions, section headers                                 |
 | Disabled text          | `text/disabled`                 | Disabled control text and icon, replacing opacity dimming                       |
-| Detail text            | `textDetail` (code only)        | Settings Row second line, Mac review card lines: 60% black or white             |
-| Text on glass          | `textOnGlass` (code only)       | Mac review card title and names (Thank and Reply): opaque black or white        |
+| Detail text            | `textDetail` (code only)        | Settings Row second line, Mac and iPad review card lines: 60% black or white    |
+| Text on glass          | `textOnGlass` (code only)       | Mac and iPad review card title and names (Thank and Reply): opaque black/white  |
 | Secondary label        | `labelSecondary`                | Code only: Mac Labels/Secondary (50% black Light, 55% white Dark)               |
 | Tertiary label         | `labelTertiary`                 | Code only: Mac and iPhone Labels/Tertiary, a disclosure chevron                 |
 | Content surface        | `surface/content`               | Message list and reading pane                                                   |
@@ -860,6 +860,13 @@ These frame sizes differ from the device on purpose. Here the system wins:
   #46312D in Dark), as the
   [native component rule](docs/agents/native-components.md#native-behavior-and-design)
   keeps it ([#3278](https://github.com/unwired-dev/product/issues/3278)).
+- **Mac menu shortcuts:** AppKit draws a menu item's key equivalent, such as
+  Archive's E, in its own lower-contrast shortcut colour (about #B9B9B9 on Light's
+  #F9F9F9 menu, #6A6A6A on Dark's #383838) where the Context — Row frames
+  (132:83812, 132:84326) draw #4F4F54 and #B0B0B5. NSMenuItem offers no colour
+  for it, and the
+  [native component rule](docs/agents/native-components.md#native-behavior-and-design)
+  keeps the system menu; the owner approved this on 2026-12-12 ([#3986](https://github.com/unwired-dev/product/issues/3986)).
 - **Inline Image display size:** the M1 frames (Mac 1243:3794, iPad 1243:1553,
   iPhone 1243:2) draw the image at **Medium · 640** 320pt wide on Mac and iPad
   and 240pt on iPhone, a scaled drawing; the Mac caption still reads
@@ -957,6 +964,13 @@ app follows under the issue named:
   panel is the system popover, centred below More's toolbar group and kept
   16 pt inside the window, and its Use … for All Messages button sizes to its
   title, where M2 draws it 212 pt wide.
+- **iPad Thank and Reply:** the #1676 P2 and P3 frames draw the review card and
+  the Recipients changed toast over an empty body, without the keyboard. In
+  the app's composer the keyboard is up, so both keep their anchor above the
+  Subject row and cover the editor content behind them, such as Show Quoted
+  Text, until the card is answered or the toast goes. Their Liquid Glass and
+  its shadow are the system's, a little darker below the card in Light than
+  the frames draw ([#3999](https://github.com/unwired-dev/product/issues/3999)).
 - **Unsubscribe banner:** the Mac, iPhone and iPad banners leave out
   `Unsubscribe & Archive All…`
   ([2026-12-01 iOS frame](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=2806-213518)).

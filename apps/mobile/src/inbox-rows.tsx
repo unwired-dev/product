@@ -1,6 +1,7 @@
 import type { Message } from '@private-email/mail-core';
 import type { Command, CommandTarget } from '@private-email/mail-core/commands';
 import type { MenuSection } from '@private-email/mail-core/context-menu';
+import type { Draft } from '@private-email/mail-core/drafts';
 import type { ImapMessage } from '@private-email/mail-core/imap-inbox';
 import type { GmailMessage } from '@private-email/mail-core/inbox-store';
 import type { ReactNode } from 'react';
@@ -10,11 +11,13 @@ import {
   readerRowMenu,
   rowContextMenu,
 } from '@private-email/mail-core/context-menu';
+import { draftRowLabel, draftSummary } from '@private-email/mail-core/drafts';
 import {
   matchedRanges,
   messageRowLabel,
   messageRowPreview,
 } from '@private-email/mail-core/mailboxes';
+import { previewOf, textOf } from '@private-email/mail-core/semantic-document';
 import { radius } from '@private-email/mail-core/theme';
 import { useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
@@ -286,6 +289,117 @@ export function MessageRow({
         )}
       </Pressable>
     </ContextMenu>
+  );
+}
+
+// A Draft on iPhone's Drafts screen, drawn as a message row: its recipients and time, subject,
+// preview and sending address.
+export function DraftListRow({
+  draft,
+  now,
+  selected,
+  beforeDivider,
+  onOpen,
+}: {
+  readonly draft: Draft;
+  readonly now: number;
+  readonly selected: boolean;
+  // The last row above the next day's divider, which draws no separator.
+  readonly beforeDivider: boolean;
+  readonly onOpen: (id: string) => Promise<void>;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  const primaryColor = selected ? colors.accentOnFill : colors.textPrimary;
+  const secondaryColor = selected ? colors.accentOnFill : colors.textSecondary;
+  // Its VoiceOver label keeps the recipients' roles.
+  const { subject, recipients, from } = draftSummary(t, draft, true);
+  const time = useMessageTime(new Date(draft.updatedAt).toISOString(), now);
+  // An empty body has no excerpt line, as in the Inbox's Draft rows.
+  const preview = previewOf(textOf(draft.body));
+  return (
+    <Pressable
+      accessibilityLabel={draftRowLabel(t, draft)}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      onPress={() => {
+        void onOpen(draft.id);
+      }}
+      style={({ pressed }) => [
+        styles.row,
+        styles.rowSpacing,
+        {
+          backgroundColor: pressed
+            ? colors.accentSelectionSubtle
+            : 'transparent',
+        },
+        selected && { backgroundColor: colors.accentFill },
+      ]}>
+      <View style={styles.rowHeading}>
+        <Text
+          numberOfLines={1}
+          style={[styles.sender, { color: primaryColor }]}>
+          {recipients}
+        </Text>
+        <Text
+          numberOfLines={1}
+          style={[styles.date, { color: secondaryColor }]}>
+          {time}
+        </Text>
+      </View>
+      <Text
+        numberOfLines={1}
+        style={[styles.subject, { color: primaryColor }]}>
+        {subject}
+      </Text>
+      {preview === '' ? null : (
+        <Text
+          numberOfLines={1}
+          style={[styles.preview, { color: secondaryColor }]}>
+          {preview}
+        </Text>
+      )}
+      <Text
+        numberOfLines={1}
+        style={[styles.mailbox, { color: secondaryColor }]}>
+        {t('drafts.from', { from })}
+      </Text>
+      <ConflictLine
+        draft={draft}
+        selected={selected}
+      />
+      {selected || beforeDivider ? null : (
+        <View
+          testID="row-separator"
+          style={[styles.separator, { backgroundColor: colors.separator }]}
+        />
+      )}
+    </Pressable>
+  );
+}
+
+// A conflicting copy keeps its visible label, as the Inbox's Draft row shows it.
+function ConflictLine({
+  draft,
+  selected,
+}: {
+  readonly draft: Draft;
+  readonly selected: boolean;
+}) {
+  const colors = usePalette();
+  const { t } = useLocalization();
+  if (draft.conflict !== true) {
+    return null;
+  }
+  return (
+    <Text
+      numberOfLines={1}
+      style={[
+        styles.mailbox,
+        { color: selected ? colors.accentOnFill : colors.accentInk },
+      ]}>
+      {t('drafts.conflictBadge')}
+    </Text>
   );
 }
 

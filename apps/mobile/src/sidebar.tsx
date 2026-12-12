@@ -27,6 +27,7 @@ import {
   tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { sidebarCommands } from '@private-email/mail-core/commands';
+import { draftsOf, profileDrafts } from '@private-email/mail-core/drafts';
 import { inboxFolder } from '@private-email/mail-core/imap-inbox';
 import {
   allInboxes,
@@ -102,7 +103,12 @@ import {
 } from './list-density.tsx';
 import { useLocalization } from './localization.ts';
 import { useAllMailboxes } from './mailbox-state.ts';
-import { useMailboxes, useProfile, useReloadMailboxes } from './mailbox.tsx';
+import {
+  useDrafts,
+  useMailboxes,
+  useProfile,
+  useReloadMailboxes,
+} from './mailbox.tsx';
 import { useProfileOutbox } from './outbox.tsx';
 import { ProfileMonogram, promptNewProfile } from './profile-settings.tsx';
 import { AccountContext } from './registration-gate.tsx';
@@ -117,14 +123,15 @@ import {
 } from './theme.ts';
 
 // What the message list shows: every mailbox of the Profile, one mailbox, one of its folders, a
-// Unified Mailbox of every mailbox, or the Profile's Outbox. The Inbox folder is the default of a
-// mailbox.
+// Unified Mailbox of every mailbox, the Profile's Outbox, or its Drafts. The Inbox folder is the
+// default of a mailbox.
 export type MailboxView = Readonly<{
   mailbox?: string | undefined;
   folder?: string | undefined;
   unified?: UnifiedRole | undefined;
   pins?: boolean | undefined;
   outbox?: boolean | undefined;
+  drafts?: boolean | undefined;
 }>;
 
 const compact = Platform.OS === 'ios' && !Platform.isPad;
@@ -177,6 +184,8 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     overflow: 'hidden',
   },
+  // The frames set Drafts 32pt below the group above it, with no header.
+  draftsGroup: { marginTop: 32 },
   // The frames' 28pt section header with 10pt above and below it.
   compactSection: {
     ...textStyles.headline,
@@ -264,8 +273,9 @@ const styles = StyleSheet.create({
   compactCount: { ...textStyles.subheadline },
   count: { ...typography.ipadList.body },
   // As the frames draw it, Settings sits 6.9pt beneath their 1.15pt rule and 11.2pt above the
-  // panel's edge.
+  // panel's edge; Drafts, above it, 6.9pt beneath the rule and above Settings.
   footer: {
+    gap: 6 * ipadListScale,
     paddingTop: 6 * ipadListScale,
     paddingBottom: 11.2,
     borderTopWidth: ipadListScale,
@@ -407,6 +417,38 @@ const framePin = {
 };
 const pinSize = (icon: string, size: number | undefined) =>
   icon === 'pin' ? size : undefined;
+// iPhone's Drafts row draws its `doc` about 12 by 14pt, smaller than the default symbol (#3957).
+const mailboxesSymbolSize = (icon: string) =>
+  icon === 'doc' && compact ? 13.5 : pinSize(icon, framePin.mailboxes);
+
+// What VoiceOver hears for an item's count: unread mail unless the item names it otherwise.
+const countText = (
+  t: Translate,
+  count: number,
+  countValue: string | undefined,
+) =>
+  count === 0 ? undefined : (countValue ?? t('mailboxes.unread', { count }));
+
+// What VoiceOver hears for an Item, its selection and the identifier journeys find it by.
+function itemModifiers({
+  label,
+  value,
+  selected,
+  testID,
+}: {
+  readonly label: string;
+  readonly value: string | undefined;
+  readonly selected: boolean;
+  readonly testID: string | undefined;
+}) {
+  return [
+    buttonStyle('plain'),
+    spokenLabel(label),
+    ...(value === undefined ? [] : [spokenValue(value)]),
+    ...(selected ? [accessibilityAddTraits(['isSelected'])] : []),
+    ...(testID === undefined ? [] : [accessibilityIdentifier(testID)]),
+  ];
+}
 
 // A sidebar item: the system button, with its tinted symbol, label and unread count as its label;
 // selection shows as fill, weight and the selected trait.
@@ -415,25 +457,30 @@ function Item({
   label,
   accessibilityLabel = label,
   count = 0,
+  countValue,
   status,
   selected = false,
+  testID,
   onPress,
 }: {
   readonly icon: string;
   readonly label: string;
   readonly accessibilityLabel?: string;
   readonly count?: number;
+  // What VoiceOver hears for the count; unread mail by default.
+  readonly countValue?: string;
   // A problem beside the mailbox, in place of its count.
   readonly status?: string | undefined;
   readonly selected?: boolean;
+  // Tells the item from one with the same label, such as a Saved Search named Drafts.
+  readonly testID?: string;
   readonly onPress: () => void;
 }) {
   const colors = usePalette();
   const { t } = useLocalization();
   // At accessibility text sizes labels wrap, as UIKit's sidebar lists do.
   const large = useLargeText();
-  const value =
-    status ?? (count === 0 ? undefined : t('mailboxes.unread', { count }));
+  const value = status ?? countText(t, count, countValue);
   return (
     // The list already applies the safe area; a second inset would move a scrolling row's label.
     <Host
@@ -441,12 +488,12 @@ function Item({
       matchContents={{ vertical: true }}>
       <SwiftUIButton
         onPress={onPress}
-        modifiers={[
-          buttonStyle('plain'),
-          spokenLabel(accessibilityLabel),
-          ...(value === undefined ? [] : [spokenValue(value)]),
-          ...(selected ? [accessibilityAddTraits(['isSelected'])] : []),
-        ]}>
+        modifiers={itemModifiers({
+          label: accessibilityLabel,
+          value,
+          selected,
+          testID,
+        })}>
         <RNHostView matchContents={{ vertical: true }}>
           <View
             accessibilityElementsHidden
@@ -459,7 +506,7 @@ function Item({
               <SFSymbol
                 name={icon}
                 color={colors.accentInk}
-                size={pinSize(icon, framePin.mailboxes)}
+                size={mailboxesSymbolSize(icon)}
               />
             </View>
             <Text
@@ -1490,7 +1537,12 @@ function Favorites({
                 icon={icon}
                 label={title}
                 count={unread}
-                selected={viewShown && allSelected && view.outbox !== true}
+                selected={
+                  viewShown &&
+                  allSelected &&
+                  view.outbox !== true &&
+                  view.drafts !== true
+                }
                 onPress={() => {
                   onView({});
                 }}
@@ -1612,14 +1664,87 @@ function SavedSearchRows({
   );
 }
 
+// iPhone's Drafts, a group of its own that ends Mailboxes, with the number of the Profile's Drafts.
+function DraftsRow({
+  view,
+  viewShown,
+  editing,
+  onPress,
+}: {
+  readonly view: MailboxView;
+  // Whether the list shows the view, which selects its row.
+  readonly viewShown: boolean;
+  // Edit hides Drafts, which no one can reorder or hide.
+  readonly editing: boolean;
+  // None where Mailboxes offers no Drafts.
+  readonly onPress: (() => void) | undefined;
+}) {
+  const colors = usePalette();
+  if (!compact || onPress === undefined || editing) {
+    return null;
+  }
+  return (
+    <View
+      style={[
+        styles.group,
+        styles.draftsGroup,
+        { backgroundColor: colors.fillQuiet },
+      ]}>
+      <DraftsItem
+        view={view}
+        viewShown={viewShown}
+        onPress={onPress}
+      />
+    </View>
+  );
+}
+
+// The Drafts item, with the number of the Profile's Drafts: iPhone ends Mailboxes with it, and
+// iPad pins it above Settings (#3975).
+function DraftsItem({
+  view,
+  viewShown,
+  onPress,
+}: {
+  readonly view: MailboxView;
+  readonly viewShown: boolean;
+  // None where Mailboxes offers no Drafts.
+  readonly onPress: (() => void) | undefined;
+}) {
+  const { t } = useLocalization();
+  const account = use(AccountContext);
+  const profile = useProfile();
+  const count = profileDrafts({
+    drafts: draftsOf(useDrafts()),
+    outbox: [],
+    account,
+    profile,
+  }).drafts.length;
+  if (onPress === undefined) {
+    return null;
+  }
+  return (
+    <Item
+      icon="doc"
+      label={t('drafts.heading')}
+      count={count}
+      countValue={t('drafts.count', { count })}
+      selected={viewShown && view.drafts === true}
+      testID="drafts"
+      onPress={onPress}
+    />
+  );
+}
+
 // The Mailboxes of the window's Profile: every Inbox together, the Unified Mailboxes with the
 // Outbox after Sent while it holds a message, then each Mailbox Connection with its folders, the
-// Saved Searches, and Settings last.
+// Saved Searches, then Drafts and Settings last.
 export function Mailboxes({
   view,
   onView,
   onSelect = onView,
   onOutbox,
+  onDrafts,
   savedSearches,
   savedSearch,
   onSavedSearch,
@@ -1638,6 +1763,9 @@ export function Mailboxes({
   readonly onSelect?: (view: MailboxView) => void;
   // Shows the Outbox, ending a search, each time it is chosen; Mailboxes without it offer none.
   readonly onOutbox?: () => void;
+  // Shows the Profile's Drafts, the last row of iPhone's Mailboxes and above Settings on iPad;
+  // Mailboxes without it offer none.
+  readonly onDrafts?: () => void;
   // Switches the window to another Mail Profile.
   readonly onProfile: (profile: string) => void;
   // Opens a new Draft's composer from iPhone's New Message; none where Mailboxes offers no composer.
@@ -1969,6 +2097,12 @@ export function Mailboxes({
                 editing={editing}
                 onOpen={onSavedSearch}
               />
+              <DraftsRow
+                view={view}
+                viewShown={viewShown}
+                editing={editing}
+                onPress={onDrafts}
+              />
             </ScrollView>
           </EdgeScrollContext>
           {compact && onCompose !== undefined ? (
@@ -1989,6 +2123,11 @@ export function Mailboxes({
           ) : null}
           {compact || account === undefined ? null : (
             <View style={[styles.footer, { borderTopColor: colors.separator }]}>
+              <DraftsItem
+                view={view}
+                viewShown={viewShown}
+                onPress={onDrafts}
+              />
               <Item
                 icon="gearshape"
                 label={t('settings.title')}

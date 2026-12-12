@@ -249,6 +249,10 @@ searches ([#3958](https://github.com/unwired-dev/product/issues/3958)).
 A folder never opened on this device shows none of its history until it is listed. A folder says
 that older mail stays in Microsoft until its download is complete and revealed.
 Junk Email and Deleted Items show only their newest 200.
+A body opened from a folder's downloaded history is kept as Gmail keeps one opened from All
+Mail's, under the same body budget, until the message leaves that folder's history, so it
+reopens offline and [saved search](gmail-inbox.md#searching-saved-mail) matches it
+([#3961](https://github.com/unwired-dev/product/issues/3961)).
 
 The [organizing actions](#organizing-and-searching) apply in every folder: Delete,
 Move to Spam and Move to take a message out of the folder it is listed in, and

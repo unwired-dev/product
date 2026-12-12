@@ -96,7 +96,6 @@ import {
   leftOutQuestion,
   onlyQueryIn,
   recipientLabel,
-  draftSummary,
   profileOf,
   recipientRole,
   recipientSuggestions,
@@ -133,7 +132,6 @@ import {
   listIndentAt,
   marksAt,
   clip,
-  previewOf,
   record,
   redo,
   replaceSelection,
@@ -162,7 +160,6 @@ import { setStringAsync } from 'expo-clipboard';
 import {
   createContext,
   Fragment,
-  memo,
   use,
   useCallback,
   useEffect,
@@ -204,6 +201,7 @@ import {
   InSheet,
   useCloseSheetPalette,
   usePaletteHeader,
+  useSheetLeave,
 } from './command-palette.tsx';
 import {
   ComposerActions,
@@ -262,6 +260,11 @@ import { AssistanceContext } from './message-summary.tsx';
 import { AccountContext } from './registration-gate.tsx';
 import { ReminderBanner, SendMenu } from './send-reminder.tsx';
 import { ProgressBar } from './sync-status.tsx';
+import {
+  ThankedToast,
+  ThankReview,
+  useThankReview,
+} from './thank-and-reply.tsx';
 import {
   textStyles,
   useAppearance,
@@ -666,24 +669,6 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   tokenText: { ...textStyles.subheadline },
-  section: {
-    ...textStyles.footnote,
-    fontWeight: '600',
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.s,
-  },
-  row: {
-    marginHorizontal: spacing.s,
-    padding: 14,
-    gap: 4,
-    borderWidth: 2,
-    borderRadius: radius.row,
-    borderCurve: 'continuous',
-  },
-  rowTitle: { flexDirection: 'row', gap: spacing.s, alignItems: 'center' },
-  badge: { ...textStyles.footnote, fontWeight: '600' },
-  rowSubject: { ...textStyles.subheadline, flex: 1 },
-  rowDetail: { ...textStyles.footnote },
   footer: { ...textStyles.footnote, paddingHorizontal: spacing.xl },
 });
 
@@ -883,94 +868,6 @@ function Alert({
   );
 }
 
-const rowLabel = (conflict: boolean, shortened: boolean) => {
-  if (conflict) {
-    return shortened
-      ? 'drafts.conflictRowLabelShortened'
-      : 'drafts.conflictRowLabel';
-  }
-  return shortened ? 'drafts.rowLabelShortened' : 'drafts.rowLabel';
-};
-
-// One Draft in the Inbox list, labelled apart from received mail.
-function DraftRowView({
-  draft,
-  selected,
-  onOpen,
-}: {
-  readonly draft: Draft;
-  readonly selected: boolean;
-  readonly onOpen: (id: string) => Promise<void>;
-}) {
-  const colors = usePalette();
-  const primaryColor = selected ? colors.accentOnFill : colors.textPrimary;
-  const secondaryColor = selected ? colors.accentOnFill : colors.textSecondary;
-  const { t } = useLocalization();
-  // The sending mailbox stays visible whatever the body holds.
-  const preview = previewOf(textOf(draft.body));
-  // One line each: long metadata is cut before it is rendered or announced.
-  const { subject, recipients, from, shortened } = draftSummary(t, draft);
-  return (
-    <Pressable
-      accessibilityLabel={t(rowLabel(draft.conflict === true, shortened), {
-        subject,
-        recipients,
-        from,
-      })}
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      onPress={() => {
-        void onOpen(draft.id);
-      }}
-      style={({ pressed }) => [
-        styles.row,
-        {
-          backgroundColor: pressed
-            ? colors.accentSelectionSubtle
-            : colors.surfaceContent,
-          borderColor: 'transparent',
-        },
-        selected && { backgroundColor: colors.accentFill },
-      ]}>
-      <View style={styles.rowTitle}>
-        <Text
-          style={[
-            styles.badge,
-            { color: selected ? colors.accentOnFill : colors.accentInk },
-          ]}>
-          {draft.conflict === true
-            ? t('drafts.conflictBadge')
-            : t('drafts.badge')}
-        </Text>
-        <Text
-          numberOfLines={1}
-          style={[styles.rowSubject, { color: primaryColor }]}>
-          {subject}
-        </Text>
-      </View>
-      <Text
-        numberOfLines={1}
-        style={[styles.rowDetail, { color: secondaryColor }]}>
-        {recipients}
-      </Text>
-      <Text
-        numberOfLines={1}
-        style={[styles.rowDetail, { color: secondaryColor }]}>
-        {t('drafts.from', { from })}
-      </Text>
-      {preview === '' ? null : (
-        <Text
-          numberOfLines={1}
-          style={[styles.rowDetail, { color: secondaryColor }]}>
-          {preview}
-        </Text>
-      )}
-    </Pressable>
-  );
-}
-
-export const DraftRow = memo(DraftRowView);
-
 // Opens a Draft in the composer once the open one, if another, can be left.
 export function useOpenDraft(
   composing: string | undefined,
@@ -1038,18 +935,6 @@ export function DraftList() {
         </View>
       ) : null}
     </View>
-  );
-}
-
-export function DraftHeading() {
-  const colors = usePalette();
-  const { t } = useLocalization();
-  return (
-    <Text
-      accessibilityRole="header"
-      style={[styles.section, { color: colors.textSecondary }]}>
-      {t('drafts.heading')}
-    </Text>
   );
 }
 
@@ -3256,11 +3141,30 @@ export function WritingTools({
   );
 }
 
+// Manage Templates…: Settings › Templates over the composer, which a sheet leaves first, as a
+// command chosen in its palette does.
+function useManageTemplatesItem(): MenuItem {
+  const { t } = useLocalization();
+  const account = use(AccountContext);
+  const leave = useSheetLeave();
+  return {
+    key: 'manage-templates',
+    title: t('drafts.templates.manage'),
+    symbol: 'gearshape',
+    run: async () => {
+      if (leave === undefined || (await leave())) {
+        account?.openAccount('templates');
+      }
+    },
+  };
+}
+
 // The Templates menu's items: the Mail Profile's templates for the Draft from `connection`, read
 // when the composer opens, after it saves one and on Try Again when they could not be, and saving
-// the Draft as `getDraft` gives it, when chosen, as a new template under the name asked for. The
-// Draft itself does not change.
+// the Draft as `getDraft` gives it, when chosen, as a new template under the name asked for, then
+// Manage Templates…. The Draft itself does not change.
 // fallow-ignore-start code-duplication -- The Mac composer reads its templates the same way: the apps share no UI package.
+// fallow-ignore-next-line complexity -- The composer and templates suites cover each branch.
 export function useTemplateItems({
   connection,
   getDraft,
@@ -3273,6 +3177,7 @@ export function useTemplateItems({
   const { t } = useLocalization();
   const store = useMailTemplates();
   const profile = profileOf(connection, use(AccountContext)?.mailboxes ?? []);
+  const manageItem = useManageTemplatesItem();
   // Each Profile's templates read, undefined when they could not be.
   const [templates, setTemplates] = useState<
     ReadonlyMap<string, readonly StoredMailTemplate[] | undefined>
@@ -3403,20 +3308,21 @@ export function useTemplateItems({
     // iPad's section title, which otherwise says Insert Template.
     heading: unavailable ?? t('drafts.templates.insert'),
     templates: items,
-    save: saveItem,
+    // New Template from This Message… and Manage Templates…, after the templates.
+    actions: [saveItem, manageItem],
   };
 }
 
-// iPad's Templates menu: the template `rows`, or with none New Template from This Message… alone,
-// under the `heading` title.
+// iPad's Templates menu: the template `rows`, or with none the `actions` alone, under the `heading`
+// title.
 export const padTemplateSections = (
   heading: string,
   rows: readonly MenuItem[],
-  save: MenuItem,
+  actions: readonly MenuItem[],
 ): MenuSection[] =>
   rows.length === 0
-    ? [{ title: heading, items: [save] }]
-    : [{ title: heading, items: rows }, { items: [save] }];
+    ? [{ title: heading, items: actions }]
+    : [{ title: heading, items: rows }, { items: actions }];
 
 // The Link Editor and Generate a Draft's prompt, kept above the composer's layouts so an open one
 // outlives a resize between them. On iPhone the Link Editor's sheet opens from the Format panel,
@@ -5306,6 +5212,10 @@ function Editor({
   const historyNow = useRef(history);
   // The signature banner each Draft in history shows, as `offered` below.
   const offers = useRef(signatureOffers(opening));
+  // Thank and Reply's review, which the Reply All it opened shows until Apply or Keep (#3999).
+  const [thanking, setThanking] = useThankReview(opening.id);
+  // The Draft Apply Changes made, whose toast offers Undo while it is the one shown.
+  const [thanked, setThanked] = useState<Draft>();
   // The connection a From change kept an edited signature for, whose banner offers its own; Undo
   // and Redo bring back each Draft's from `offers`.
   const [offered, setOffered] = useState<string>();
@@ -6491,7 +6401,7 @@ function Editor({
   const templateSections = padTemplateSections(
     templates.heading,
     templates.templates,
-    templates.save,
+    templates.actions,
   );
   const formatBar = (
     <FormatBar
@@ -6638,7 +6548,7 @@ function Editor({
                       title: templates.unavailable,
                       items: templates.templates,
                     },
-                    { items: [templates.save] },
+                    { items: templates.actions },
                   ],
                 },
               ],
@@ -7007,6 +6917,34 @@ function Editor({
               onResize={resizeAsset}
             />
             <View style={below.pillClear} />
+            <ThankReview
+              draft={draft}
+              people={thanking}
+              disabled={sending}
+              onApply={(apply) => {
+                setThanking(undefined);
+                // A change that no longer holds, as after a moved recipient was removed, does
+                // nothing.
+                const next = apply(authored.current);
+                if (next !== undefined) {
+                  change(next);
+                  setThanked(historyNow.current.present);
+                }
+              }}
+              onKeep={() => {
+                setThanking(undefined);
+              }}
+            />
+            <ThankedToast
+              draft={draft}
+              applied={thanked}
+              onUndo={() => {
+                // Only while the Draft is still the one Apply Changes made, so a later edit stays.
+                if (historyNow.current.present === thanked) {
+                  travel(undo);
+                }
+              }}
+            />
             <View
               onLayout={({ nativeEvent }) => {
                 below.measureFields(nativeEvent.layout.height);

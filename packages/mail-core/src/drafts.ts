@@ -242,9 +242,25 @@ export const firstNameOf = (name: string) =>
 export const recipientLabel = ({ name, address }: Recipient) =>
   name === undefined ? address : `${name} <${address}>`;
 
+// How a row names one role's recipients. With `bareTo`, a Draft addressed To alone shows its names
+// without the role, as iPhone's Drafts screen does (#3957).
+const groupOf = (t: Translate, draft: Draft, bareTo: boolean) =>
+  bareTo && draft.cc.length === 0 && draft.bcc.length === 0
+    ? (_field: 'to' | 'cc' | 'bcc', names: string) => names
+    : (field: 'to' | 'cc' | 'bcc', names: string) =>
+        t(`drafts.recipientGroups.${field}`, { recipients: names });
+
 // The recipients of a Draft by role, as its list row shows and announces them: a Bcc-only Draft
 // never reads as addressed To someone.
-export const recipientSummary = (t: Translate, draft: Draft, limit = 300) => {
+export const recipientSummary = (
+  t: Translate,
+  draft: Draft,
+  {
+    limit = 300,
+    bareTo = false,
+  }: Readonly<{ limit?: number; bareTo?: boolean }> = {},
+) => {
+  const groupNamed = groupOf(t, draft, bareTo);
   let summary = '';
   for (const field of ['to', 'cc', 'bcc'] as const) {
     const recipients = draft[field];
@@ -252,7 +268,7 @@ export const recipientSummary = (t: Translate, draft: Draft, limit = 300) => {
     let combined = summary;
     for (const [index, { name, address }] of recipients.entries()) {
       names += `${index === 0 ? '' : ', '}${(name ?? address).slice(0, limit + 1)}`;
-      const group = t(`drafts.recipientGroups.${field}`, { recipients: names });
+      const group = groupNamed(field, names);
       combined = summary === '' ? group : `${summary} · ${group}`;
       // A row shows one line: stop reading recipients once it is full.
       if (combined.length > limit) {
@@ -265,9 +281,9 @@ export const recipientSummary = (t: Translate, draft: Draft, limit = 300) => {
 };
 
 // Two extra code units distinguish a full prefix even when its end splits an emoji.
-export const draftSummary = (t: Translate, draft: Draft) => {
+export const draftSummary = (t: Translate, draft: Draft, bareTo = false) => {
   const subject = clip(draft.subject);
-  const summary = recipientSummary(t, draft, 302);
+  const summary = recipientSummary(t, draft, { limit: 302, bareTo });
   const recipients = clip(summary);
   const from = clip(draft.from);
   return {
@@ -279,6 +295,25 @@ export const draftSummary = (t: Translate, draft: Draft) => {
       recipients.length < summary.length ||
       from.length < draft.from.length,
   };
+};
+
+const rowLabel = (conflict: boolean, shortened: boolean) => {
+  if (conflict) {
+    return shortened
+      ? 'drafts.conflictRowLabelShortened'
+      : 'drafts.conflictRowLabel';
+  }
+  return shortened ? 'drafts.rowLabelShortened' : 'drafts.rowLabel';
+};
+
+// What VoiceOver hears for a Draft's row, wherever it is listed.
+export const draftRowLabel = (t: Translate, draft: Draft) => {
+  const { subject, recipients, from, shortened } = draftSummary(t, draft);
+  return t(rowLabel(draft.conflict === true, shortened), {
+    subject,
+    recipients,
+    from,
+  });
 };
 
 export type RecipientNotice = 'invalid' | 'duplicate';

@@ -542,6 +542,37 @@ describe('the Tiptap evaluation composer', () => {
     }
   });
 
+  it('keeps Cc and Bcc shown after an edit removes their last recipient (#3982)', async () => {
+    expect.hasAssertions();
+    const storage = createSyntheticDrafts(() => 'synthetic-product-account');
+    const drafts = createDrafts(storage.native, registration);
+    await drafts.load();
+    await drafts.create({ id: alex, address: 'alex@example.invalid' });
+    const [created] = draftsOf(drafts.getSnapshot());
+    ok(created, 'Expected the created Draft');
+    // As Reply All opens it, with Cc shown for its recipient alone.
+    await drafts.update(
+      {
+        ...created,
+        to: [{ address: 'sam@example.invalid' }],
+        cc: [{ address: 'kim@example.invalid' }],
+      },
+      created,
+    );
+    await render(<App drafts={drafts} />);
+    await press(/^Draft\./u);
+    await simulatedPage().report({});
+    await press('Cc: kim@example.invalid');
+    expect(
+      screen.queryByRole('button', { name: 'Cc: kim@example.invalid' }),
+    ).toBeNull();
+    expect(screen.getByLabelText('Cc')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Bcc')).toBeOnTheScreen();
+    expect(
+      screen.queryByRole('button', { name: 'Show Cc and Bcc' }),
+    ).toBeNull();
+  });
+
   it('keeps Send unavailable without a recipient in the regular layout', async () => {
     expect.hasAssertions();
     const storage = createSyntheticDrafts(() => 'synthetic-product-account');
@@ -1876,7 +1907,10 @@ describe('the Tiptap evaluation composer', () => {
             ['Lease confirmation', 'Subject: Lease signing on Thursday', false],
             ['Steps', 'No subject · body only', false],
           ],
-          [['New Template from This Message…', undefined, undefined]],
+          [
+            ['New Template from This Message…', undefined, undefined],
+            ['Manage Templates…', undefined, undefined],
+          ],
         ]);
       });
       await chooseTemplateItem('Lease confirmation');
@@ -2020,9 +2054,12 @@ describe('the Tiptap evaluation composer', () => {
     },
   );
 
-  const save = [['New Template from This Message…', undefined, undefined]];
+  const save = [
+    ['New Template from This Message…', undefined, undefined],
+    ['Manage Templates…', undefined, undefined],
+  ];
 
-  // A Profile without templates keeps Insert Template, with New Template from This Message… under it.
+  // A Profile without templates keeps Insert Template, with New Template from This Message… and Manage Templates… under it.
   it.each([
     [
       'a template',

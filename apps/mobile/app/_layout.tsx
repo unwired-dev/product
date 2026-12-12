@@ -348,16 +348,18 @@ function floatingComposer({
   ];
 }
 
-// Mailboxes, whose choice of a Mailbox, the Outbox or a Saved Search then shows its list by
+// Mailboxes, whose choice of a Mailbox, the Outbox, Drafts or a Saved Search then shows its list by
 // `onOpen`.
 function OpeningMailboxes({
   onOpen,
   onView,
   onOutbox,
+  onDrafts,
   onSavedSearch,
   ...props
 }: ComponentProps<typeof Mailboxes> & {
   readonly onOutbox: () => void;
+  readonly onDrafts: () => void;
   readonly onSavedSearch: NonNullable<
     ComponentProps<typeof Mailboxes>['onSavedSearch']
   >;
@@ -372,6 +374,10 @@ function OpeningMailboxes({
       }}
       onOutbox={() => {
         onOutbox();
+        onOpen();
+      }}
+      onDrafts={() => {
+        onDrafts();
         onOpen();
       }}
       onSavedSearch={(search) => {
@@ -581,8 +587,8 @@ function MailShell({
   const [inboxVisible, setInboxVisible] = useState(false);
   // The Mailboxes column's choice, which the message list column shows.
   const [view, setView] = useState(initialView);
-  // Set each time View in Outbox or Mailboxes shows the Outbox, which ends a search that would list
-  // mail instead.
+  // Set each time View in Outbox or Mailboxes shows the Outbox, or Mailboxes shows Drafts, which
+  // ends a search that would list mail instead.
   const [outboxShown, setOutboxShown] = useState<object>();
   const saved = useOpenedSavedSearch();
 
@@ -651,6 +657,10 @@ function MailShell({
     onOutbox: () => {
       saved.end();
       setView({ outbox: true });
+      setOutboxShown({});
+    },
+    onDrafts: () => {
+      handleView({ drafts: true });
       setOutboxShown({});
     },
     savedSearches: saved.searches,
