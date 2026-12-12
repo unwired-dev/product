@@ -5,6 +5,7 @@ import type { Draft } from '@private-email/mail-core/drafts';
 import type { ImapMessage } from '@private-email/mail-core/imap-inbox';
 import type { GmailMessage } from '@private-email/mail-core/inbox-store';
 import type { ReactNode } from 'react';
+import type { ViewStyle } from 'react-native';
 
 import {
   messageCommands,
@@ -117,12 +118,12 @@ export function MessageRow({
 }) {
   const selecting = checked !== undefined;
   const unread = [styles.unread, selecting && styles.unreadSelecting];
-  const edge = edgeStyle(selected || checked === true || beforeDivider, joined);
   const colors = usePalette();
   const primaryColor = selected ? colors.accentOnFill : colors.textPrimary;
   const secondaryColor = selected ? colors.accentOnFill : colors.textSecondary;
   const { t } = useLocalization();
   const time = useMessageTime(message.receivedAt, now);
+  const edge = edgeStyle(selected || checked === true || beforeDivider, joined);
   const [previewing, setPreviewing] = useState(false);
   // At accessibility text sizes the row wraps rather than cutting each line short.
   const large = useLargeText();
@@ -149,146 +150,146 @@ export function MessageRow({
   const organizing = selecting
     ? { sections: noSections, actions: noActions }
     : { sections, actions };
+  // iPhone draws the separator over the row's last point beside the menu's view, so the lifted
+  // preview leaves it out. iPad draws it in the row, which its selection gutter insets.
   return (
-    <ContextMenu
-      // iPhone lifts the row as its 22pt contextual preview, which holds the text 16pt in on both
-      // sides rather than the list's 18pt leading and 2pt trailing.
-      previewRadius={ipad ? radius.card : radius.mailboxGroup}
-      onPreview={ipad ? undefined : setPreviewing}
-      style={styles.rowSpacing}
-      sections={organizing.sections}>
-      <Pressable
-        accessibilityActions={organizing.actions.map(
-          ({ name, label: actionLabel }) => ({
-            name,
-            label: actionLabel,
-          }),
-        )}
-        accessibilityLabel={label}
-        accessibilityRole="button"
-        accessibilityState={{ selected: selected || checked === true }}
-        focusable
-        onAccessibilityAction={({ nativeEvent }) => {
-          actions.find(({ name }) => name === nativeEvent.actionName)?.run();
-        }}
-        hitSlop={selectingSlop(selecting)}
-        onPress={onSelect}
-        style={({ pressed }) => [
-          styles.row,
-          {
-            backgroundColor: pressed
-              ? colors.accentSelectionSubtle
-              : 'transparent',
-          },
-          selected && { backgroundColor: colors.accentFill },
-          selectingStyle(checked, colors),
-          previewing && styles.rowPreview,
-        ]}>
-        {({ pressed }) => (
-          <>
-            <SelectionCircle checked={checked} />
-            {/* A text size change keeps the sender's full-width basis on the mounted views, which
+    <View style={styles.rowSpacing}>
+      <ContextMenu
+        // iPhone lifts the row as its 22pt contextual preview, which holds the text 16pt in on both
+        // sides rather than the list's 18pt leading and 2pt trailing.
+        previewRadius={ipad ? radius.card : radius.mailboxGroup}
+        onPreview={ipad ? undefined : setPreviewing}
+        sections={organizing.sections}>
+        <Pressable
+          accessibilityActions={organizing.actions.map(
+            ({ name, label: actionLabel }) => ({
+              name,
+              label: actionLabel,
+            }),
+          )}
+          accessibilityLabel={label}
+          accessibilityRole="button"
+          accessibilityState={{ selected: selected || checked === true }}
+          focusable
+          onAccessibilityAction={({ nativeEvent }) => {
+            actions.find(({ name }) => name === nativeEvent.actionName)?.run();
+          }}
+          hitSlop={selectingSlop(selecting)}
+          onPress={onSelect}
+          style={({ pressed }) => [
+            styles.row,
+            {
+              backgroundColor: pressed
+                ? colors.accentSelectionSubtle
+                : 'transparent',
+            },
+            selected && { backgroundColor: colors.accentFill },
+            selectingStyle(checked, colors),
+            previewing && styles.rowPreview,
+          ]}>
+          {({ pressed }) => (
+            <>
+              <SelectionCircle checked={checked} />
+              {/* A text size change keeps the sender's full-width basis on the mounted views, which
                 hid the date (#3263); each layout mounts its own. */}
-            <View
-              key={large ? 'wrap' : 'row'}
-              style={[styles.rowHeading, large && styles.rowHeadingWrap]}>
+              <View
+                key={large ? 'wrap' : 'row'}
+                style={[styles.rowHeading, large && styles.rowHeadingWrap]}>
+                <Text
+                  style={[
+                    styles.sender,
+                    large && styles.senderWrap,
+                    {
+                      color: primaryColor,
+                      fontWeight: senderWeight(message.unread, query),
+                    },
+                  ]}
+                  numberOfLines={large ? 0 : 1}>
+                  <Marked
+                    text={message.sender}
+                    query={query}
+                  />
+                </Text>
+                {pinned ? (
+                  <SFSymbol
+                    name="pin.fill"
+                    size={11}
+                    color={
+                      selected ? colors.accentOnFill : colors.statusWarning
+                    }
+                  />
+                ) : null}
+                {attachment ? (
+                  <SFSymbol
+                    name="paperclip"
+                    // Two points under the time, as the frames draw it.
+                    size={styles.date.fontSize - 2}
+                    color={secondaryColor}
+                  />
+                ) : null}
+                <Text
+                  numberOfLines={1}
+                  style={[styles.date, { color: secondaryColor }]}>
+                  {time}
+                </Text>
+              </View>
+              {/* The frames set an unread subject in the regular weight, under the emphasised sender. */}
               <Text
-                style={[
-                  styles.sender,
-                  large && styles.senderWrap,
-                  {
-                    color: primaryColor,
-                    fontWeight:
-                      query === undefined && message.unread ? '600' : '400',
-                  },
-                ]}
-                numberOfLines={large ? 0 : 1}>
+                style={[styles.subject, { color: primaryColor }]}
+                numberOfLines={subjectLines}>
                 <Marked
-                  text={message.sender}
+                  text={message.subject}
                   query={query}
                 />
               </Text>
-              {pinned ? (
-                <SFSymbol
-                  name="pin.fill"
-                  size={11}
-                  color={selected ? colors.accentOnFill : colors.statusWarning}
+              <Text
+                style={[styles.preview, { color: secondaryColor }]}
+                numberOfLines={previewLines}>
+                {messageRowPreview(t, message)}
+              </Text>
+              {mailbox === undefined ? null : (
+                <Text
+                  numberOfLines={1}
+                  style={[styles.mailbox, { color: secondaryColor }]}>
+                  {t('inbox.inMailbox', { mailbox })}
+                </Text>
+              )}
+              {status === undefined ? null : (
+                <Text
+                  numberOfLines={1}
+                  style={[styles.mailbox, { color: secondaryColor }]}>
+                  {status}
+                </Text>
+              )}
+              {message.unread ? (
+                <View
+                  testID="unread-dot"
+                  style={[
+                    unread,
+                    {
+                      // A selected iPad row has the pressed fill, so its dot takes the pressed ink.
+                      backgroundColor:
+                        pressed || (ipad && checked === true)
+                          ? colors.accentInk
+                          : unreadColor,
+                    },
+                    selected && { backgroundColor: colors.accentOnFill },
+                  ]}
                 />
               ) : null}
-              {attachment ? (
-                <SFSymbol
-                  name="paperclip"
-                  // Two points under the time, as the frames draw it.
-                  size={styles.date.fontSize - 2}
-                  color={secondaryColor}
-                />
-              ) : null}
-              <Text
-                numberOfLines={1}
-                style={[styles.date, { color: secondaryColor }]}>
-                {time}
-              </Text>
-            </View>
-            <Text
-              style={[
-                styles.subject,
-                {
-                  color: primaryColor,
-                  fontWeight:
-                    query === undefined && message.unread ? '600' : '400',
-                },
-              ]}
-              numberOfLines={subjectLines}>
-              <Marked
-                text={message.subject}
-                query={query}
+              <RowEdge
+                style={edge}
+                shown={ipad}
               />
-            </Text>
-            <Text
-              style={[styles.preview, { color: secondaryColor }]}
-              numberOfLines={previewLines}>
-              {messageRowPreview(t, message)}
-            </Text>
-            {mailbox === undefined ? null : (
-              <Text
-                numberOfLines={1}
-                style={[styles.mailbox, { color: secondaryColor }]}>
-                {t('inbox.inMailbox', { mailbox })}
-              </Text>
-            )}
-            {status === undefined ? null : (
-              <Text
-                numberOfLines={1}
-                style={[styles.mailbox, { color: secondaryColor }]}>
-                {status}
-              </Text>
-            )}
-            {message.unread ? (
-              <View
-                testID="unread-dot"
-                style={[
-                  unread,
-                  {
-                    // A selected iPad row has the pressed fill, so its dot takes the pressed ink.
-                    backgroundColor:
-                      pressed || (ipad && checked === true)
-                        ? colors.accentInk
-                        : unreadColor,
-                  },
-                  selected && { backgroundColor: colors.accentOnFill },
-                ]}
-              />
-            ) : null}
-            {edge === undefined ? null : (
-              <View
-                testID="row-separator"
-                style={[edge, { backgroundColor: colors.separator }]}
-              />
-            )}
-          </>
-        )}
-      </Pressable>
-    </ContextMenu>
+            </>
+          )}
+        </Pressable>
+      </ContextMenu>
+      <RowEdge
+        style={edge}
+        shown={!ipad}
+      />
+    </View>
   );
 }
 
@@ -401,6 +402,30 @@ function ConflictLine({
       {t('drafts.conflictBadge')}
     </Text>
   );
+}
+
+// A row's separator or iPad's seam, when the row draws one. It never takes the row's touches.
+function RowEdge({
+  style,
+  shown,
+}: {
+  readonly style: ViewStyle | undefined;
+  readonly shown: boolean;
+}) {
+  const colors = usePalette();
+  return style === undefined || !shown ? null : (
+    <View
+      pointerEvents="none"
+      testID="row-separator"
+      style={[style, { backgroundColor: colors.separator }]}
+    />
+  );
+}
+
+// Search keeps the sender regular around its matches. Otherwise iPhone's frames set every sender
+// semibold, and iPad's only an unread one.
+function senderWeight(unread: boolean, query: string | undefined) {
+  return query === undefined && (unread || !ipad) ? '600' : '400';
 }
 
 // iPad's selection circle stands in the gutter before the row, and a tap there selects it.

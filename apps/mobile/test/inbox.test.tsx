@@ -277,9 +277,10 @@ describe('preview Inbox', () => {
         name: 'Unread. Maya Chen. A little more room to think',
       }),
     );
+    // Unread emphasises the sender; the frames keep its subject regular.
     expect(restored.getByText('Maya Chen')).toHaveStyle({ fontWeight: '600' });
     expect(restored.getByText('A little more room to think')).toHaveStyle({
-      fontWeight: '600',
+      fontWeight: '400',
     });
   });
 
@@ -711,8 +712,9 @@ describe('preview Inbox', () => {
     const readRow = screen.getByRole('button', {
       name: 'Maya Chen. A little more room to think',
     });
+    // iPhone's frames keep a read sender semibold; the dot alone marks unread.
     expect(within(readRow).getByText('Maya Chen')).toHaveStyle({
-      fontWeight: '400',
+      fontWeight: '600',
     });
     expect(
       within(readRow).getByText('A little more room to think'),

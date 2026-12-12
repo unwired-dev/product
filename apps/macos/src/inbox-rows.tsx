@@ -269,14 +269,9 @@ function DrawnRowView({
                 {time}
               </Text>
             </View>
+            {/* The frames set an unread subject in the regular weight, under the emphasised sender. */}
             <Text
-              style={[
-                styles.subject,
-                {
-                  color: primaryColor,
-                  fontWeight: message.unread ? '600' : '400',
-                },
-              ]}
+              style={[styles.subject, { color: primaryColor }]}
               numberOfLines={1}>
               {message.subject}
             </Text>
@@ -471,11 +466,7 @@ export function DraftListRow({
       {selected || beforeDivider ? null : (
         <View
           testID="row-separator"
-          style={[
-            styles.separator,
-            styles.draftSeparator,
-            { backgroundColor: colors.separator },
-          ]}
+          style={[styles.separator, { backgroundColor: colors.separator }]}
         />
       )}
     </Pressable>
