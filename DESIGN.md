@@ -393,8 +393,9 @@ content.
   [Components](#components) describes how it opens.
 - A Mailbox Connection's display Color uses the system colors in
   `connectionPalette`, not the darker Profile Colors: a `●` before its name in
-  Settings › Accounts, beside its pop-up, and as its unread dots. A connection without
-  one shows a gray `○` and keeps `accent/unread`. The pop-up names the Color in words.
+  Settings › Accounts, beside its Mac pop-up and on each choice of the iPhone and iPad
+  Color page, and as its unread dots. A connection without one shows a gray `○` and keeps
+  `accent/unread`. The pop-up, and on iPhone and iPad the row, names the Color in words.
 - Monograms and avatars are circles. A Mail Profile monogram fills the circle
   with its Profile Color (Graphite is `brand/monogram`) and shows its Icon, an SF
   Symbol at regular weight, or its name's first letter in `brand/on-deep`. On Mac

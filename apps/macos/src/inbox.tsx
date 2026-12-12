@@ -37,6 +37,7 @@ import {
   withoutSearchOnly,
 } from '@private-email/mail-core/mailboxes';
 import { profileName } from '@private-email/mail-core/profile-windows';
+import { connectionFill } from '@private-email/mail-core/registration';
 import {
   use,
   useDeferredValue,
@@ -1188,10 +1189,8 @@ export function Inbox({
   });
   const connections = profileMailboxes(account?.mailboxes ?? [], profile);
   const fills = useConnectionPalette();
-  const unreadColor = (mailbox: string) => {
-    const color = connections.find(({ id }) => id === mailbox)?.color;
-    return color === undefined ? undefined : fills[color];
-  };
+  const unreadColor = (mailbox: string) =>
+    connectionFill(fills, connections, mailbox);
   const unconnected = unconnectedAccount(account, connections, mailboxes);
   // Connections waiting for provider authorization have no Inbox until it is given again.
   const { keepsChoice, chosenWaiting, waiting } = inboxChoice({

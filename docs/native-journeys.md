@@ -1521,6 +1521,20 @@ measure: the journey relaunches at the largest text size, scrolls to the button,
 hittable and more than 1.5 times its default height, and captures "Accounts at the largest text
 size".
 
+## iPhone and iPad connection colors journey
+
+`testConnectionColors` runs on a `registration-performance` Release build with
+`UNWIRED_JOURNEY=testConnectionColors`
+([#3997](https://github.com/unwired-dev/product/issues/3997)). It signs in with Apple, connects
+Microsoft, adds the synthetic Gmail mailbox and confirms the Recovery Key, then opens Settings ›
+Accounts, in landscape on iPad. Gmail's row reads "Gmail, other@example.invalid, No color" and
+opens its Color page, where No color is selected. Blue saves; Teal, the second Color save, which
+the synthetic Convex refuses once, keeps Blue selected and shows "Couldn’t save Teal. Gmail stays
+Blue.", captured as "I2 Color, save failed" (iPad: "P2 …") before the page's accessibility audit.
+**Try Again** saves Teal, and back on Accounts the row names it, captured as "I1 Accounts,
+colored" (iPad: "P1 …"). Settings' way back to the Inbox then shows Gmail's unread dots in Teal,
+captured as "Inbox, Gmail colored Teal". Captures are named with the appearance.
+
 ## iPhone and iPad New Label journey
 
 `testNewLabel` runs on a `registration-declined` Release build with

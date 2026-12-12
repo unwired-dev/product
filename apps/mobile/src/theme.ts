@@ -1,4 +1,5 @@
 import {
+  connectionPalette,
   palette,
   profilePalette,
   typography,
@@ -25,4 +26,9 @@ export function usePalette() {
 // The Mail Profile Colors in the current appearance.
 export function useProfilePalette() {
   return profilePalette[useAppearance()];
+}
+
+// The Mailbox Connection Colors in the current appearance.
+export function useConnectionPalette() {
+  return connectionPalette[useAppearance()];
 }

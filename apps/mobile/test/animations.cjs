@@ -349,6 +349,7 @@ jest.mock('@expo/ui/swift-ui', () => {
         View,
         {
           key: keyExtractor(item, index),
+          testID: 'list-row',
           accessibilityActions: [
             ...(onDelete === undefined ? [] : [{ name: 'delete' }]),
             ...(onMove === undefined
@@ -404,6 +405,10 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => ({
     identifier,
   }),
   accessibilityLabel: (label) => ({ $type: 'accessibilityLabel', label }),
+  accessibilityElement: (children) => ({
+    $type: 'accessibilityElement',
+    children,
+  }),
   accessibilityRemoveTraits: (traits) => ({
     $type: 'accessibilityRemoveTraits',
     traits,

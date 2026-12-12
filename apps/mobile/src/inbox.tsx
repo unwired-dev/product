@@ -48,6 +48,7 @@ import {
   withoutSearchOnly,
 } from '@private-email/mail-core/mailboxes';
 import { profileName } from '@private-email/mail-core/profile-windows';
+import { connectionFill } from '@private-email/mail-core/registration';
 import { spacing } from '@private-email/mail-core/theme';
 import {
   use,
@@ -153,7 +154,7 @@ import {
   offline,
   refused,
 } from './sync-status.tsx';
-import { usePalette } from './theme.ts';
+import { useConnectionPalette, usePalette } from './theme.ts';
 
 // The open-Draft callback for an Inbox without Drafts, stable so Draft rows stay memoized.
 const composeNothing = () => undefined;
@@ -1195,6 +1196,9 @@ export function Inbox({
   const toolbar = usesToolbar(bar, onCompose);
   const indicatorInsets = useBarIndicatorInsets(toolbar);
   const connections = profileMailboxes(account?.mailboxes ?? [], profile);
+  const fills = useConnectionPalette();
+  const unreadColor = (mailbox: string) =>
+    connectionFill(fills, connections, mailbox) ?? colors.accentUnread;
   // Connections waiting for provider authorization have no Inbox until it is given again.
   const {
     keepsChoice,
@@ -2137,6 +2141,7 @@ export function Inbox({
                     mailbox={
                       several || spans ? item.mailbox.address : undefined
                     }
+                    unreadColor={unreadColor(item.mailbox.id)}
                     message={item.message}
                     pinned={pinned(item.mailbox.id, item.message)}
                     actions={(section.key === 'gmail'

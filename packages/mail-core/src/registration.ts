@@ -74,6 +74,43 @@ export const refusedOrders = async (
   return refused;
 };
 
+// A Mailbox Connection's display Color in words, or No color without one.
+export const connectionColorName = (
+  t: Translate,
+  color: ProfileColor | undefined,
+) =>
+  t(color === undefined ? 'connectionColors.none' : `profiles.colors.${color}`);
+
+// Why the `chosen` Color was not saved for `connection`, which keeps its `current` one.
+export const connectionColorFailure = (
+  t: Translate,
+  {
+    chosen,
+    current,
+  }: Readonly<{
+    chosen: ProfileColor | undefined;
+    current: ProfileColor | undefined;
+  }>,
+  connection: string,
+) =>
+  t('connectionColors.saveFailed', {
+    color: connectionColorName(t, chosen),
+    connection,
+    current: connectionColorName(t, current),
+    ...(chosen === undefined && { context: 'cleared' }),
+    ...(current === undefined && { context: 'uncolored' }),
+  });
+
+// The fill in `fills` of the display Color of `mailbox` among `connections`, if it has one.
+export const connectionFill = (
+  fills: Readonly<Record<ProfileColor, string>>,
+  connections: ReadonlyArray<Pick<MailboxConnection, 'id' | 'color'>>,
+  mailbox: string,
+) => {
+  const color = connections.find(({ id }) => id === mailbox)?.color;
+  return color === undefined ? undefined : fills[color];
+};
+
 export {
   MailProviderSchema,
   PrivateSyncStateSchema,

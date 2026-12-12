@@ -5477,6 +5477,82 @@ final class InboxTests: XCTestCase {
     attachScreen("Accounts at the largest text size", of: screen, to: self)
   }
 
+  // #3997: Settings › Accounts names each account's Color, and its row opens the Color page, where
+  // a choice saves it. The synthetic Convex refuses the second Color save once, which keeps the last
+  // Color and offers Try Again.
+  func testConnectionColors() throws {
+    continueAfterFailure = false
+    let environment = ProcessInfo.processInfo.environment
+    XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let app = XCUIApplication(bundleIdentifier: try XCTUnwrap(environment["UNWIRED_BUNDLE_ID"]))
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Your mail,\non your devices."].waitForExistence(timeout: 60))
+    app.buttons["Continue"].tap()
+    app.buttons["Sign in with Apple"].tap()
+    XCTAssertTrue(app.buttons["Microsoft 365 and Outlook"].waitForExistence(timeout: 15))
+    app.buttons["Microsoft 365 and Outlook"].tap()
+    XCTAssertTrue(text("connected on this device", in: app).waitForExistence(timeout: 15))
+    openSettings("Email Accounts", in: app)
+    addMailbox("Gmail", in: app)
+    XCTAssertTrue(text("other@example.invalid", in: app).waitForExistence(timeout: 15))
+    openSettings("Account & Devices", in: app)
+    enter(
+      String(app.staticTexts["recovery-key"].label.suffix(4)),
+      into: app.textFields["Last four characters"], in: app)
+    app.buttons["Confirm Recovery Key"].tap()
+    XCTAssertTrue(
+      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Quarterly planning"))
+        .firstMatch.waitForExistence(timeout: 30))
+    let pad = UIDevice.current.userInterfaceIdiom == .pad
+    // An app screenshot clips the landscape iPad window to its portrait bounds.
+    let screen: any XCUIScreenshotProviding = pad ? XCUIScreen.main : app
+    if pad {
+      rotate(app, to: .landscapeLeft)
+      app.buttons["Settings"].firstMatch.tap()
+    } else {
+      app.buttons["Back to Mailboxes"].tap()
+      app.buttons["Account"].tap()
+    }
+    openSettings("Accounts", in: app)
+    let row = app.buttons["Gmail, other@example.invalid, No color"]
+    XCTAssertTrue(row.waitForExistence(timeout: 15))
+    XCTAssertTrue(app.buttons["Microsoft, casey@example.invalid, No color"].exists)
+    row.tap()
+    let blue = app.buttons["Blue"]
+    XCTAssertTrue(blue.waitForExistence(timeout: 15))
+    XCTAssertTrue(app.buttons["No color"].isSelected)
+    blue.tap()
+    waitUntil { blue.isSelected }
+    app.buttons["Teal"].tap()
+    let failed = app.staticTexts.matching(
+      NSPredicate(format: "label == %@", "Couldn’t save Teal. other@example.invalid stays Blue."))
+    XCTAssertTrue(failed.firstMatch.waitForExistence(timeout: 15))
+    XCTAssertTrue(blue.isSelected)
+    attachScreen(pad ? "P2 Color, save failed" : "I2 Color, save failed", of: screen, to: self)
+    try audit(app, "Color")
+    app.buttons["Try Again"].tap()
+    let teal = app.buttons["Teal"]
+    waitUntil { teal.isSelected }
+    if pad {
+      app.buttons["Back"].firstMatch.tap()
+    } else {
+      app.navigationBars.buttons["BackButton"].tap()
+    }
+    XCTAssertTrue(
+      app.buttons["Gmail, other@example.invalid, Teal"].waitForExistence(timeout: 15))
+    attachScreen(pad ? "P1 Accounts, colored" : "I1 Accounts, colored", of: screen, to: self)
+    // The Inbox's unread dots of the Gmail mailbox take Teal.
+    if !pad {
+      app.navigationBars.buttons["BackButton"].tap()
+    }
+    app.buttons[settingsExit].firstMatch.tap()
+    XCTAssertTrue(
+      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Quarterly planning"))
+        .firstMatch.waitForExistence(timeout: 30))
+    attachScreen("Inbox, Gmail colored Teal", of: screen, to: self)
+  }
+
   // #2898: on iPhone a Gmail reader's Reply, Labels, New Label and Move sheets each stay in place
   // at a downward swipe released early, and close at a completed one, after which they open again.
   func testSheetSwipes() throws {
