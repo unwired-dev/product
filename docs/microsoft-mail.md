@@ -515,7 +515,9 @@ hosts' rendered tests connect Microsoft mail first and show its Inbox.
 In `packages/mail-core/test/thread-history.test.ts`, a [Thread refresh](catch-up.md#thread-view)
 that reaches the 100-message limit adds an archived message missing from the first
 read. The Inbox keeps a Sent reply deleted from synthetic Graph until a complete
-read confirms it is gone.
+read confirms it is gone. If the second page returns HTTP 503, the Inbox keeps
+the previous Thread and shows none of the new replies from the first page.
+A successful retry adds the new replies and removes the deleted one.
 
 History tests in `packages/mail-core/test/microsoft-history.test.ts` download the
 Inbox, Sent Items, Archive and a folder of the mailbox's own while leaving out Deleted
