@@ -871,6 +871,43 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
     });
   });
 
+  it('holds no partial Thread while Sent history is missing and retries offline', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Archive', ['archive']);
+    imap.addFolder('Sent', ['sent']);
+    const opened = `7.${imap.deliver('INBOX', {
+      subject: 'Plans',
+      received: day(1),
+      messageId: root,
+    })}.INBOX`;
+    const reply = { subject: 'Re: Plans', inReplyTo: root };
+    const archived = `3.${imap.deliver('Archive', { ...reply, received: day(2) })}.Archive`;
+    const sent = `3.${imap.deliver('Sent', { ...reply, received: day(3) })}.Sent`;
+    const inbox = await downloaded(imap);
+    imap.server.failure = 'offline';
+    const reads = imap.server.reads.length;
+    const segment = [...imap.segments].find(([, text]) => text.includes(sent));
+    assert.ok(segment);
+    imap.segments.delete(segment[0]);
+    const logged = vi.spyOn(console, 'error').mockReturnValue(undefined);
+    await expect(inbox.savedThread(opened)).resolves.toStrictEqual(failed);
+    logged.mockRestore();
+    expect([inbox.message(archived), inbox.message(sent)]).toStrictEqual([
+      undefined,
+      undefined,
+    ]);
+
+    imap.segments.set(...segment);
+    const thread = [sent, archived, opened];
+    expect([
+      ids(await inbox.savedThread(opened)),
+      ids(await inbox.savedThread(archived)),
+      ids(await inbox.savedThread(sent)),
+    ]).toStrictEqual([thread, thread, thread]);
+    expect(imap.server.reads).toHaveLength(reads);
+  });
+
   it('never opens a different message that reused a Sent reply’s UID after the folder was recreated', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();

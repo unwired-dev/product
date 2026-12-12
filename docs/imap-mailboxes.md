@@ -841,6 +841,10 @@ reply body on retry once the server is reachable. When the synthetic server recr
 Sent with a new UIDVALIDITY and reuses the reply's UID for unrelated mail with the
 same subject, the old reply reports a missing body. After a refresh, the Thread
 lists the new linked reply and the original message, and the new reply opens.
+With a saved Sent history segment missing, the offline Thread lookup fails
+and exposes neither the archived reply nor the Sent reply. Restoring the segment
+and retrying in the same Inbox lists all three messages newest first without
+a server read.
 `test/imap-attachments.test.ts` lists an attachment without a server
 read, downloads its exact bytes from the message source, opens and shares it, and covers
 an unreachable server, a refused password, locked storage, an expunged message,
