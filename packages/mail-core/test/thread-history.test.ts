@@ -114,28 +114,65 @@ describe('reading the rest of a Thread from its provider', () => {
     expect(heldMessage(inbox, archived)).toBeUndefined();
   });
 
-  it('keeps only messages of the asked Thread identity', async () => {
+  it('keeps held replies until Gmail answers for the requested Thread', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
+    const reply = gmail.deliver({ thread: 'b2' });
+    gmail.archive(reply);
     const opened = gmail.deliver({ thread: 'b2' });
     const stranger = gmail.deliver({ thread: 'c3' });
     gmail.archive(stranger);
+    let answer = 'b2';
     const inbox = createInboxStore({
       ...gmail.native,
-      // Gmail answering Thread b2 with Thread c3's messages.
       gmailRequest: (path, query, request) =>
         gmail.native.gmailRequest(
-          path.replace('threads/b2', 'threads/c3'),
+          path.replace('threads/b2', `threads/${answer}`),
           query,
           request,
         ),
     });
     await inbox.load();
+    await inbox.findThread(opened);
+    expect(threadOf(inbox, opened)).toStrictEqual([opened, reply]);
 
-    await expect(inbox.findThread(opened)).resolves.toBe('complete');
-
-    expect(threadOf(inbox, opened)).toStrictEqual([opened]);
+    gmail.remove(reply);
+    answer = 'c3';
+    const result = await inbox.findThread(opened);
+    expect(threadOf(inbox, opened)).toStrictEqual([opened, reply]);
     expect(heldMessage(inbox, stranger)).toBeUndefined();
+    expect(result).toBeUndefined();
+
+    answer = 'b2';
+    await inbox.findThread(opened);
+    expect(threadOf(inbox, opened)).toStrictEqual([opened]);
+  });
+
+  it('rejects a Microsoft Thread when message 101 belongs to another Thread', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 60 });
+    const inbox = createInboxStore(graph.native, {
+      provider: 'microsoft-graph',
+    });
+    await inbox.load();
+    for (let index = 0; index < 100; index += 1) {
+      graph.deliver({ conversation: 'plan' });
+    }
+    const last = graph.deliver({ conversation: 'plan' });
+    const request = graph.native.graphRequest;
+    graph.native.graphRequest = async (url, owner) => {
+      const response = await request(url, owner);
+      return {
+        ...response,
+        body: response.body.replace(
+          `"id":"${last}","conversationId":"plan"`,
+          `"id":"${last}","conversationId":"other"`,
+        ),
+      };
+    };
+
+    await expect(inbox.readPinnedThread('plan')).resolves.toBe('failed');
+    expect(ready(inbox.getSnapshot()).found).toBeUndefined();
   });
 
   it('reads nothing for a message it does not hold, and holds nothing when Gmail has no such Thread or fails', async () => {

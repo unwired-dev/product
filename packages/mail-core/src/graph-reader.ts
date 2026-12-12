@@ -71,6 +71,7 @@ import {
   providerWrite,
   rejectedGrant,
   SyncFailure,
+  threadMismatch,
 } from './mailbox-read.ts';
 import { calendarPart, calendarType, partText } from './message-body.ts';
 import {
@@ -1132,7 +1133,12 @@ export function createGraphReader(
     let complete = false;
     while (seen.size < threadLimit && !seen.has(url)) {
       seen.add(url);
-      const page = yield* graphRead(scope)(url, decodeGraphSearch);
+      const page = yield* graphRead(scope)(url, decodeGraphSearch).pipe(
+        Effect.filterOrFail(
+          ({ value }) => value.every((row) => row.conversationId === threadId),
+          threadMismatch,
+        ),
+      );
       const remaining = threadLimit - rows.length;
       rows.push(...page.value.slice(0, remaining));
       const next = page['@odata.nextLink'];

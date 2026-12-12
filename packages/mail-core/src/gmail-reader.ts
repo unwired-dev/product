@@ -72,6 +72,7 @@ import {
   providerRead,
   providerWrite,
   SyncFailure,
+  threadMismatch,
 } from './mailbox-read.ts';
 import {
   decodeAttachment,
@@ -942,6 +943,11 @@ export function createGmailReader(
   ) =>
     isGmailId(threadId)
       ? gmail(scope)(`threads/${threadId}`, metadataQuery, decodeThread).pipe(
+          Effect.filterOrFail(
+            ({ messages }) =>
+              messages.every((message) => message.threadId === threadId),
+            threadMismatch,
+          ),
           Effect.map(({ messages }) =>
             Option.some<ThreadRead>({
               messages: messages.flatMap((message) =>
