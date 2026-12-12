@@ -2375,7 +2375,10 @@ final class WindowTests: XCTestCase {
     add(attachment)
     tomas.click()
     XCTAssertTrue(text("Review these changes", in: window).waitForExistence(timeout: 30))
-    XCTAssertTrue(window.buttons["Cc: Tomáš Král <tomas@example.invalid>"].exists)
+    XCTAssertTrue(
+      window.descendants(matching: .any).matching(
+        NSPredicate(format: "label == %@", "Tomáš Král, from Cc to Bcc")
+      ).firstMatch.exists)
   }
 
   // #2594: Send's menu offers Send Now, which hands the message to the Outbox with no Undo Send
