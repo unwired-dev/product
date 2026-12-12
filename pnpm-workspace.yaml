@@ -4,7 +4,7 @@ packages:
   - 'apps/macos'
 
 overrides:
-  baseline-browser-mapping: 2.11.43
+  baseline-browser-mapping: 2.11.44
   electron-to-chromium: 1.5.504
 
 catalog:
