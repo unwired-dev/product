@@ -1,5 +1,35 @@
 # @private-email/convex
 
+## 0.1.1
+
+### Patch Changes
+
+- 6d21e32: Error reports for a failed operation whose error carries no JavaScript stack, such as a failed HTTP/envelope response or an asynchronous native rejection, now include the bundle coordinates where the operation was requested. They are taken only while error reporting is on and reach PostHog marked as synthetic operation call-site context, not as the throw site (#2331).
+- d99aeb2: Scheduled Send stops once Product Account deletion begins: delivery claims, handoff, revalidation, release and completion fail with `PRODUCT_ACCOUNT_DELETED`, and background wakeups claim no further devices and stop retrying, when the account is missing, its data is being deleted, its sign-in was revoked for deletion, or it is tombstoned (#3333).
+- 46b5c76: Error reporting delivery leases expire after 31 minutes, so a capture request
+  that never settled no longer blocks the installation's later captures or report
+  deletion. Deletion polling backs off from one minute to one hour, and while no
+  vendor profile has appeared it stops after about a day instead of polling every
+  minute forever; the deletion stays pending and status requests keep checking
+  (#3334).
+- f2116cb: The Gmail push webhook compares its verification token in constant time, by SHA-256 digest, and still refuses every request while no token is configured.
+- c943580: The push relay registers an APNs device token only when it is 1 to 256 hexadecimal digits, and stores it lowercase, so a token can no longer change the APNs request path. A device whose wakeup APNs refuses with `400 BadDeviceToken` or `400 DeviceTokenNotForTopic` now loses its push route as it does after `410`, and a Scheduled Send wakeup whose every device token APNs rejected this way is no longer retried every minute until its deadline (#3339).
+- 8de4883: A Draft delivery claim checks the Trusted Device credential before anything else, so a wrong or malformed credential, or a device of another account, gets the same `TRUSTED_DEVICE_RECONNECT_REQUIRED` refusal whether the named device is active, revoked or absent. Only a revoked device presenting its own credential still learns `TRUSTED_DEVICE_REVOKED`; a signed-out device is now told to reconnect (#3340).
+- 8a06dce: The Gmail push webhook verifies Pub/Sub's OIDC bearer token: Google's signature, issuer, expiry, the `GMAIL_PUSH_AUDIENCE` audience and the `GMAIL_PUSH_SERVICE_ACCOUNT` service account. A push with any other `Authorization` header is refused. The query-string `GMAIL_PUSH_VERIFICATION_TOKEN` still admits a push without one until it is unset after the rollout (#3430).
+- 9b2e9a8: A Microsoft Graph wakeup counts each claimed delivery as an attempt, so one whose delivery never reports back ends after the maximum attempts instead of being claimed again by its lease every 5 minutes (#3657).
+- 0be3df6: A Gmail push verifies pending routes by reading only the routes with a pending verification, its recipient lookup reads at most 100 of the digest's verified routes, newest first, and the schema drops five indexes no function read (#3663).
+- 8eb73d6: Product Account deletion removes up to 50 mail routes with their Microsoft Graph wakeup states, and up to 50 Trusted Devices with their push heartbeats, in each batch instead of one route or one device's heartbeats at a time, so an account with many mail routes is deleted within its deletion request. A failed background deletion batch now logs an allow-listed diagnostic of its cause (#3666).
+- 94a8fc3: The Private Sync listing passes a caller's row, byte and end-cursor limits to Convex and returns Convex's whole page result, including `pageStatus` and `splitCursor`; without an end cursor, a non-finite page size reads one page of at most 100 payloads (#3677).
+- bd50612: Every Convex function now declares its return validator. The last eight are the Error Reporting control, delivery-release, deletion-state and deletion-polling functions, the backend service-health capture, and the Apple revocation resume. Convex checks what each one returns, and callers get the same values as before (#3679).
+- f942cd7: A Microsoft Graph webhook request enqueues all of its notifications for the route in one mutation instead of one per notification, and that mutation refuses more than the 100 notifications one request may carry (#3695).
+- 24d5429: Scheduled Send claim revalidation is a mutation, so a pre-handoff claim that expired is never reported as still held from a cached query result (#3809, #2523).
+- 0302409: Refresh dependencies to the latest compatible versions: Effect 4.1.5, Convex 1.51, jose 6.2.18, i18next 27.2 and react-i18next 18.0, parse5 8.1, the CSS parser 4.0.3 and Tiptap 3.34 in the Draft editor page. The Mac app moves to React Native macOS 0.83, with React Native 0.83.10 and React 19.2, and to WebView 14.0.1, the version iPhone and iPad use. In Effect 4.1 a request that waits for a lock can no longer take a free lock ahead of an earlier waiter, so a history backfill step in a Gmail, Microsoft or IMAP Inbox now steps aside for any Inbox request that is waiting, such as a synchronization, a change being sent or Discard Change, so a history read no longer delays them. Each tagged error class now carries a type brand, so another class with the same fields no longer type-checks as it.
+- Updated dependencies [6d21e32]
+- Updated dependencies [ec16591]
+- Updated dependencies [94a8fc3]
+- Updated dependencies [0302409]
+  - @private-email/contracts@0.1.1
+
 ## 0.1.0
 
 ### Minor Changes
