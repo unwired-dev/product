@@ -1122,16 +1122,11 @@ describe('composing Drafts', () => {
     await screen.findByRole('button', { name: 'Reply All' });
     const titles = (name: RegExp) =>
       assetMenuOf(screen.getByRole('button', { name })).sections.map(
-        ({ items }) =>
-          items.map(({ title, items: choices }) =>
-            choices === undefined
-              ? title
-              : [title, choices.map((choice) => choice.title)],
-          ),
+        ({ items }) => items.map(({ title }) => title),
       );
     expect(titles(/\. Plans/u)).toStrictEqual([
       ['Reply', 'Reply All', 'Forward'],
-      ['Archive', ['Move to…', ['Travel']]],
+      ['Archive', 'Move to…'],
       [expect.stringMatching(/^Mark as /u), 'Pin'],
       ['Delete'],
     ]);
@@ -1144,6 +1139,9 @@ describe('composing Drafts', () => {
     const { sections, onSelect } = assetMenuOf(
       screen.getByRole('button', { name: /\. Plans/u }),
     );
+    expect(
+      sections[1]?.items[1]?.items?.map(({ title }) => title),
+    ).toStrictEqual(['Travel']);
     const replyAll = sections[0]?.items[1];
     ok(replyAll);
     await act(async () => {

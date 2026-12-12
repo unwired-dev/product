@@ -951,7 +951,7 @@ Mac. A row's menu lists the row's own actions in the design's order: **Archive**
 **Mark as Read** or **Mark as Unread**, **Pin** or **Unpin**,
 and, outside Trash and Spam, **Delete** (to Trash), placed last on every platform.
 The row of the message open in the reader starts with the reader's **Reply**, **Reply All**
-and **Forward** and adds its **Move to…** after **Archive**, on every platform
+and **Forward** and adds its **Move to…** after **Archive**, each while the reader offers it, on every platform
 ([#3984](https://github.com/unwired-dev/product/issues/3984)).
 Move to Spam stays a row accessibility action and a reader action outside those views. The
 open message's header lists Reply, Reply All and Forward, its read state,
