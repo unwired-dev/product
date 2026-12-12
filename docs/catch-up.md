@@ -97,10 +97,11 @@ still opens the single-message reader; Catch Up bubbles will open the Thread vie
   mailbox reads a pinned Thread with no saved mail the same way, through `readPinnedThread`
   ([Gmail Inbox](gmail-inbox.md#saved-mail-of-pinned-threads)).
   The store rejects the whole response if any message belongs to a different
-  Thread ([#4010](https://github.com/unwired-dev/product/issues/4010)) or if Gmail
-  returns HTTP 200 with a missing or empty `messages` list. In either case it keeps
-  previously loaded replies. `findThread` returns undefined and `readPinnedThread`
-  returns `failed`.
+  Thread ([#4010](https://github.com/unwired-dev/product/issues/4010)). Gmail’s
+  response must also name the requested Thread in its own `id` field
+  ([#4063](https://github.com/unwired-dev/product/issues/4063)) and include a nonempty
+  `messages` list. On rejection the store keeps previously loaded replies.
+  `findThread` returns undefined and `readPinnedThread` returns `failed`.
 - It scrolls to the opened message and highlights it
   (`accessibilityState.selected`); it takes the `accent/selection-subtle` tint and
   a 4pt bar only while the Command Palette targets it as the Selected Message.
