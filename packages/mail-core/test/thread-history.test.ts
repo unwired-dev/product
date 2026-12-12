@@ -165,7 +165,7 @@ describe('reading the rest of a Thread from its provider', () => {
     expect(ready(inbox.getSnapshot()).found).toBeUndefined();
   });
 
-  it('drops a held message of the Thread that moved to Trash or was deleted', async () => {
+  it('keeps held replies until a complete Gmail Thread confirms a move to Trash or deletion', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
     const deleted = gmail.deliver({ thread: 'f6' });
@@ -176,6 +176,14 @@ describe('reading the rest of a Thread from its provider', () => {
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     await inbox.findThread(opened);
+    expect(threadOf(inbox, opened)).toStrictEqual([opened, earlier, deleted]);
+
+    gmail.fail(
+      { status: 200, body: '{}' },
+      { status: 200, body: '{"messages":[]}' },
+    );
+    await expect(inbox.findThread(opened)).resolves.toBeUndefined();
+    await expect(inbox.readPinnedThread('f6')).resolves.toBe('failed');
     expect(threadOf(inbox, opened)).toStrictEqual([opened, earlier, deleted]);
 
     gmail.setLabel(earlier, 'TRASH', true);
