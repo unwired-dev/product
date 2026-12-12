@@ -65,18 +65,19 @@ const microsoftThreadWithEmptyPages = async () => {
   return { read, opened, sent };
 };
 
-const failNextThreadContinuation = (
+const onNextThreadContinuation = (
   graph: ReturnType<typeof createSyntheticGraph>,
+  before: () => void | Promise<void>,
 ) => {
   const request = graph.native.graphRequest;
-  graph.native.graphRequest = (url, owner) => {
+  graph.native.graphRequest = async (url, owner) => {
     const { searchParams } = new URL(url);
     if (
       searchParams.has('$skip') &&
       searchParams.get('$filter')?.startsWith('conversationId')
     ) {
       graph.native.graphRequest = request;
-      graph.fail({ status: 503 });
+      await before();
     }
     return request(url, owner);
   };
@@ -490,6 +491,38 @@ describe('reading the rest of a Thread from its provider', () => {
     await expectSentReply();
   });
 
+  it('keeps a newer move to Deleted Items when a Microsoft Thread finishes loading', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 1 });
+    const conversation = 'AAQk-m=';
+    const sent = graph.deliver({
+      conversation,
+      folder: 'sentitems',
+      subject: 'Itinerary',
+    });
+    const archived = graph.deliver({ conversation, folder: 'archive' });
+    const opened = graph.deliver({ conversation });
+    const inbox = createInboxStore(graph.native, {
+      provider: 'microsoft-graph',
+    });
+    await inbox.load();
+
+    // The first page still places the reply in Sent Items.
+    onNextThreadContinuation(graph, async () => {
+      graph.move(sent, 'deleteditems');
+      await inbox.searchGmail('itinerary');
+      expect(heldMessage(inbox, sent)?.labels).toContain('TRASH');
+    });
+    await expect(inbox.findThread(opened)).resolves.toBe('complete');
+    expect(threadOf(inbox, opened)).toStrictEqual([opened, archived]);
+    expect(heldMessage(inbox, sent)?.labels).toContain('TRASH');
+
+    graph.move(sent, 'sentitems');
+    await inbox.findThread(opened);
+    expect(threadOf(inbox, opened)).toStrictEqual([opened, archived, sent]);
+    expect(heldMessage(inbox, sent)?.labels).toContain('SENT');
+  });
+
   it('keeps the previous Microsoft Thread until a failed second page succeeds on retry', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ pageSize: 2 });
@@ -506,7 +539,7 @@ describe('reading the rest of a Thread from its provider', () => {
     graph.purge(sent);
     const first = graph.deliver({ folder: 'archive', conversation });
     const second = graph.deliver({ folder: 'archive', conversation });
-    failNextThreadContinuation(graph);
+    onNextThreadContinuation(graph, () => graph.fail({ status: 503 }));
 
     const shown: string[][] = [];
     const stop = inbox.subscribe(() => shown.push(threadOf(inbox, opened)));
