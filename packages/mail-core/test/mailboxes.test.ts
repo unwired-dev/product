@@ -10,6 +10,7 @@ import type {
 import type { MailboxConnection } from '../src/registration.ts';
 
 import { allMail, gmailAction, resultView } from '../src/gmail-actions.ts';
+import { threadMessages } from '../src/inbox-store.ts';
 import {
   createGmailSearch,
   createMailboxes,
@@ -1669,6 +1670,51 @@ describe('mailbox connections and the unified Inbox', () => {
       },
     });
     closeReopened();
+  });
+
+  it('keeps a missing reply local to its connection when Gmail Thread and message IDs repeat', async () => {
+    expect.hasAssertions();
+    const { gmail, mailboxes } = await twoMailboxes();
+    const deliver = (account: typeof gmail.alex, name: string) => {
+      const thread = 'a1';
+      const reply = account.deliver({
+        thread,
+        subject: `${name} reply`,
+        content: { text: `From ${name}` },
+      });
+      account.archive(reply);
+      return { reply, opened: account.deliver({ thread, subject: 'Plans' }) };
+    };
+    const { reply, opened } = deliver(gmail.alex, 'Alex');
+    const otherIds = deliver(gmail.other, 'Other');
+    expect(otherIds).toStrictEqual({ reply, opened });
+    await mailboxes.load();
+    const a = mailbox(mailboxes.getSnapshot(), alex).inbox;
+    const b = mailbox(mailboxes.getSnapshot(), other).inbox;
+    const subjects = (inbox: Mailbox['inbox']) =>
+      threadMessages(inbox.getSnapshot(), opened).map(
+        (message) => message.subject,
+      );
+
+    await Promise.all([a.findThread(opened), b.findThread(opened)]);
+    expect(subjects(a)).toStrictEqual(['Plans', 'Alex reply']);
+    expect(subjects(b)).toStrictEqual(['Plans', 'Other reply']);
+
+    gmail.alex.remove(reply);
+    await Promise.all([a.readMessage(reply), b.readMessage(reply)]);
+    expect(a.messageBody(reply)).toStrictEqual({
+      kind: 'unavailable',
+      reason: 'missing',
+    });
+    expect(b.messageBody(reply)).toMatchObject({
+      kind: 'ready',
+      presentation: { readable: { paragraphs: [[{ text: 'From Other' }]] } },
+    });
+
+    await expect(a.findThread(opened)).resolves.toBe('complete');
+    expect(subjects(a)).toStrictEqual(['Plans']);
+    expect(subjects(b)).toStrictEqual(['Plans', 'Other reply']);
+    expect(b.messageBody(reply)?.kind).toBe('ready');
   });
 
   it('downloads an attachment only through its own connection and deletes it when that mailbox is removed', async () => {

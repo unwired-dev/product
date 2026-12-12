@@ -2229,6 +2229,10 @@ relaunch, removed labels, the bound of eight views and the listing that refills 
   and twelve account-wide, and the device and per-mailbox policies;
 - offline reopening, failures and recovery, mismatched cached bodies, removal with
   a message or mailbox, and late results after the Inbox closes;
+- Thread history across two synthetic Gmail connections with the same Thread and
+  message IDs (#4014). When one connection loses an archived reply, its body
+  reports missing and the next complete Thread read drops it. The other
+  connection keeps its own reply and readable body;
 - received attachments (#610): listing names, sizes and availability without
   attachment requests, oversized attachments, safe names, exact-byte downloads,
   incomplete and undecodable data, transfer-abort propagation, cancellation including during the native save,
