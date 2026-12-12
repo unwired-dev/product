@@ -405,7 +405,7 @@ content.
   The Color page's separators start under the dot. Its failed-save toast, and Accounts'
   order-failure toast, sit where the I2 and P2 frames place it: 74pt from the bottom of
   the iPhone screen, clear of the home indicator, and 12pt above the window's edge on
-  iPad. While the toast shows, the Color page's list ends above it.
+  iPad, where it is P2's 502pt capsule, with Try Again at its end. While the toast shows, the Color page's list ends above it.
 - Monograms and avatars are circles. A Mail Profile monogram fills the circle
   with its Profile Color (Graphite is `brand/monogram`) and shows its Icon, an SF
   Symbol at regular weight, or its name's first letter in `brand/on-deep`. On Mac
