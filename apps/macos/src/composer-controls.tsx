@@ -621,20 +621,22 @@ export function FormatBar({
 }
 
 // The format bar's Templates pull-down: the Draft's Mail Profile's templates to insert, then saving
-// the Draft as a new one. `templates` is undefined when they could not be read: the menu then says
-// so and offers Try Again, never an empty Profile.
+// the Draft as a new one and managing them in Settings. `templates` is undefined when they could
+// not be read: the menu then says so and offers Try Again, never an empty Profile.
 export function TemplatesMenu({
   templates,
   disabled,
   onInsert,
   onTryAgain,
   onSave,
+  onManage,
 }: {
   readonly templates: readonly StoredMailTemplate[] | undefined;
   readonly disabled: boolean;
   readonly onInsert: (template: StoredMailTemplate) => void;
   readonly onTryAgain: () => void;
   readonly onSave: () => void;
+  readonly onManage: () => void;
 }) {
   const { t } = useLocalization();
   return (
@@ -685,6 +687,11 @@ export function TemplatesMenu({
               key: 'save',
               title: t('drafts.templates.newFromMessage'),
               run: onSave,
+            },
+            {
+              key: 'manage',
+              title: t('drafts.templates.manage'),
+              run: onManage,
             },
           ],
         },

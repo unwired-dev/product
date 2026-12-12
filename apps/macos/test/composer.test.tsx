@@ -522,7 +522,13 @@ const saveAndClose = async () => {
 async function composeWithTemplates(
   edit: (draft: Draft) => Draft,
   seed?: (store: ReturnType<typeof createMailTemplates>) => Promise<void>,
-  sync?: NativeSendReminderSync,
+  {
+    sync,
+    openAccount = ignore,
+  }: {
+    readonly sync?: NativeSendReminderSync;
+    readonly openAccount?: (destination?: string) => void;
+  } = {},
 ) {
   const registration = account(connected(['alex@example.invalid']));
   const storage = createSyntheticDrafts(() => 'synthetic-product-account');
@@ -548,6 +554,7 @@ async function composeWithTemplates(
         initialDraft={id}
         mailTemplates={templates.store}
         sendReminders={reminders.store}
+        openAccount={openAccount}
       />,
     );
     await screen.findByLabelText('Message body');
@@ -4469,7 +4476,12 @@ describe('composing Drafts', () => {
           },
         ],
       },
-      { items: [{ id: 'save', title: 'New Template from This Message…' }] },
+      {
+        items: [
+          { id: 'save', title: 'New Template from This Message…' },
+          { id: 'manage', title: 'Manage Templates…' },
+        ],
+      },
     ]);
     await chooseMenuItem('Lease confirmation');
     expect(shownBody()).toStrictEqual([
@@ -4520,7 +4532,12 @@ describe('composing Drafts', () => {
           { id: 'tryAgain', title: 'Try Again' },
         ],
       },
-      { items: [{ id: 'save', title: 'New Template from This Message…' }] },
+      {
+        items: [
+          { id: 'save', title: 'New Template from This Message…' },
+          { id: 'manage', title: 'Manage Templates…' },
+        ],
+      },
     ];
     const listed = [
       {
@@ -4538,7 +4555,12 @@ describe('composing Drafts', () => {
           },
         ],
       },
-      { items: [{ id: 'save', title: 'New Template from This Message…' }] },
+      {
+        items: [
+          { id: 'save', title: 'New Template from This Message…' },
+          { id: 'manage', title: 'Manage Templates…' },
+        ],
+      },
     ];
     // Reads settle before the menu opens again; it shows what it had when it opened.
     const settled = async (profile = defaultProfile) => {
@@ -4585,6 +4607,28 @@ describe('composing Drafts', () => {
     await settled();
     await press('Templates');
     expect(menuSections()).toStrictEqual(listed);
+  });
+
+  it('opens Settings › Templates from Manage Templates… and keeps the Draft open', async () => {
+    expect.hasAssertions();
+    const openAccount = jest.fn<undefined, [string?]>();
+    await composeWithTemplates(
+      (draft) => ({
+        ...draft,
+        subject: 'Rent reminder',
+        body: [{ kind: 'paragraph', spans: [{ text: 'Rent is due' }] }],
+      }),
+      undefined,
+      { openAccount },
+    );
+    await press('Templates');
+    await chooseMenuItem('Manage Templates…');
+    expect(openAccount.mock.calls).toStrictEqual([['templates']]);
+    expect(screen.getByLabelText('Subject')).toHaveProp(
+      'value',
+      'Rent reminder',
+    );
+    expect(shownBody()).toStrictEqual([[{ text: 'Rent is due' }]]);
   });
 
   it('saves a Draft as a new template and stores nothing it refuses', async () => {

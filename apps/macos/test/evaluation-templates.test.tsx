@@ -122,7 +122,12 @@ describe('the Tiptap evaluation composer’s Templates', () => {
           },
         ],
       },
-      { items: [{ id: 'save', title: 'New Template from This Message…' }] },
+      {
+        items: [
+          { id: 'save', title: 'New Template from This Message…' },
+          { id: 'manage', title: 'Manage Templates…' },
+        ],
+      },
     ]);
     await chooseMenuItem('Lease confirmation');
     const replace = commandScript({
