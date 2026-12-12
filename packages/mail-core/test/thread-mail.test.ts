@@ -837,6 +837,55 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
     });
   });
 
+  it('never opens a different message that reused a Sent reply’s UID after the folder was recreated', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Sent', ['sent']);
+    const opened = `7.${imap.deliver('INBOX', {
+      subject: 'Plans',
+      received: day(1),
+      messageId: root,
+    })}.INBOX`;
+    const reply = { subject: 'Re: Plans', received: day(2), inReplyTo: root };
+    const uid = imap.deliver('Sent', reply);
+    const old = `3.${uid}.Sent`;
+    const inbox = await downloaded(imap);
+    expect(ids(await inbox.savedThread(opened))).toStrictEqual([old, opened]);
+
+    // Reset the UID counter and change UIDVALIDITY before reusing the old number.
+    imap.addFolder('Sent', ['sent']);
+    imap.renumber('Sent');
+    const reused = imap.deliver('Sent', {
+      subject: reply.subject,
+      received: day(4),
+      messageId: '<other@example.invalid>',
+      body: 'Unrelated.',
+    });
+    expect(reused).toBe(uid);
+    const fresh = `4.${imap.deliver('Sent', {
+      ...reply,
+      received: day(3),
+      body: 'Friday works.',
+    })}.Sent`;
+
+    const close = inbox.retainMessage(old);
+    await inbox.readMessage(old);
+    expect(inbox.messageBody(old)).toStrictEqual({
+      kind: 'unavailable',
+      reason: 'imap-missing',
+    });
+    close();
+
+    await inbox.openFolder('Sent');
+    expect(ids(await inbox.savedThread(opened))).toStrictEqual([fresh, opened]);
+    inbox.retainMessage(fresh);
+    await inbox.readMessage(fresh);
+    expect(inbox.messageBody(fresh)).toMatchObject({
+      kind: 'ready',
+      presentation: { readable: { paragraphs: [[{ text: 'Friday works.' }]] } },
+    });
+  });
+
   it('lists only the folder of a message opened from Spam or Trash', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
