@@ -552,6 +552,10 @@ export function useConnectionColorDetail({
   // The last Color chosen on the page, which a failed save names and Try Again saves again.
   const [chosen, setChosen] = useState<Choice>();
   const mailbox = mailboxes.find(({ id }) => id === opened);
+  // A connection that leaves closes its page, so one recreated with its id does not reopen it.
+  if (opened !== undefined && mailbox === undefined) {
+    setOpened(undefined);
+  }
   const close = () => {
     setOpened(undefined);
   };
