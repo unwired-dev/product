@@ -622,9 +622,16 @@ and read mail current during and after the pass, list a folder again after an
 expired delta link without lowering progress, stay incomplete when the last continued
 page's check is refused, pause on throttling and keep their place
 through a refused grant, remain incomplete when a new folder's first count request
-is throttled and recover after relaunch, and download 5,000 messages in bounded pages. The macOS
-`native/private-inbox/integration/history.zsh` runner repeats them with the signed
-native store holding the mailbox document and its history segments.
+is throttled and recover after relaunch, and download 5,000 messages in bounded pages.
+
+One test pauses a 300-message download and archives a message below the newest 200.
+Synthetic Graph moves it but loses the reply. On relaunch the saved action is
+still pending. Sync settles it without a second move and resumes the download
+without repeating a page. Archive holds the message once and the Inbox holds
+the other 299 messages.
+
+The macOS runner `native/private-inbox/integration/history.zsh` repeats these tests
+with the signed native store holding the mailbox document and its history segments.
 
 Sending tests in `packages/mail-core/test/microsoft-send.test.ts` send a threaded
 reply with an inline image, an attachment and Bcc once after the Undo Send Window and
