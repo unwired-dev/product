@@ -1166,6 +1166,7 @@ describe('gmail history backfill', () => {
     inbox.forget();
 
     // Reject the saved token, then pause the replacement pass after its first page.
+    const beforeRelaunch = historyPages(gmail).length;
     gmail.failPage('300', { status: 400 });
     gmail.failPage('100', { code: 'unavailable' });
     const relaunched = createInbox(gmail.native);
@@ -1177,7 +1178,11 @@ describe('gmail history backfill', () => {
         paused: true,
       });
     });
-    expect(historyPages(gmail).slice(-3)).toStrictEqual(['300', '', '100']);
+    expect(historyPages(gmail).slice(beforeRelaunch)).toStrictEqual([
+      '300',
+      '',
+      '100',
+    ]);
     await scrolled(relaunched, 'INBOX', 300);
     expect(ids(shown(relaunched, 'INBOX'))).toStrictEqual(
       everything.slice(0, 300),
