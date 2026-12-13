@@ -325,6 +325,50 @@ describe('reading the rest of a Thread from its provider', () => {
     expect(threadOf(inbox, opened)).toStrictEqual([opened]);
   });
 
+  it('keeps a Sent reply readable when Gmail refuses access and retries the Thread after authorization', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const opened = gmail.deliver({ thread: 'a1' });
+    const sent = gmail.deliver({
+      thread: 'a1',
+      unread: false,
+      content: { text: 'At noon.' },
+    });
+    gmail.archive(sent);
+    gmail.setLabel(sent, 'SENT', true);
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await inbox.findThread(opened);
+    await inbox.readMessage(sent);
+    const refresh = async () => ({
+      result: await inbox.findThread(opened),
+      sync: ready(inbox.getSnapshot()).sync,
+      thread: threadOf(inbox, opened),
+    });
+    expect(inbox.messageBody(sent)?.kind).toBe('ready');
+
+    const latest = gmail.deliver({ thread: 'a1' });
+    gmail.archive(latest);
+    gmail.fail({ status: 401 });
+    await expect(refresh()).resolves.toStrictEqual({
+      result: undefined,
+      sync: 'authentication',
+      thread: [sent, opened],
+    });
+    expect(inbox.messageBody(sent)).toMatchObject({
+      kind: 'ready',
+      presentation: { readable: { paragraphs: [[{ text: 'At noon.' }]] } },
+    });
+
+    await inbox.load();
+    expect(threadOf(inbox, opened)).toStrictEqual([sent, opened]);
+    await expect(refresh()).resolves.toStrictEqual({
+      result: 'complete',
+      sync: 'current',
+      thread: [latest, sent, opened],
+    });
+  });
+
   it('keeps a Sent reply readable when its lookup fails after Gmail history expires', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
