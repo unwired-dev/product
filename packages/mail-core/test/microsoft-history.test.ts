@@ -2037,6 +2037,56 @@ describe('microsoft downloaded history in lists and search', () => {
     expect(stored).toStrictEqual([moved]);
   });
 
+  it('reconciles a lost Archive reply for older mail without restarting the download', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const ids = delivered(graph, 300, 'inbox');
+    const inbox = createInbox(refusingAfter(graph, 5, () => 503));
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(progress(inbox)?.paused).toBe(true);
+    });
+
+    // The first row beyond the newest 200 lives only in the unfinished history.
+    await inbox.showOlder('INBOX');
+    const older = defined(ready(inbox.getSnapshot()).messages.at(200));
+    graph.failModify({ lost: true });
+    await inbox.organize(older, gmailAction.archive);
+    expect(graph.folderOf(older.id)).toBe('archive');
+    inbox.forget();
+
+    const earlier = historyListings(graph);
+    graph.requests.length = 0;
+    const relaunched = createInbox(graph.native);
+    await relaunched.showSaved();
+    expect(ready(relaunched.getSnapshot()).pending).toBe(1);
+    await relaunched.load();
+    await backfilled(relaunched);
+
+    const resumed = historyListings(graph);
+    expect(resumed.filter((entry) => earlier.includes(entry))).toStrictEqual(
+      [],
+    );
+    const folders = await downloaded(graph);
+    expect({
+      placementChecked: graph.requests.some(
+        ({ href }) =>
+          href ===
+          `https://graph.microsoft.com/v1.0/me/messages/${older.id}?$select=id,parentFolderId,isRead,categories`,
+      ),
+      pending: ready(relaunched.getSnapshot()).pending,
+      moves: graph.modifies.length,
+      inbox: folders.get('INBOX'),
+      archive: folders.get('ARCHIVE'),
+    }).toStrictEqual({
+      placementChecked: true,
+      pending: 0,
+      moves: 1,
+      inbox: sorted(ids.filter((id) => id !== older.id)),
+      archive: [older.id],
+    });
+  });
+
   it('marks read and archives revealed mail, which stays settled after a reload', async () => {
     expect.hasAssertions();
     const graph = createGraph();
