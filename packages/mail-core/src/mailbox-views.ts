@@ -447,7 +447,7 @@ export const threadRows = <
         ids: new Set([message.id]),
         unread: message.unread,
       });
-    } else {
+    } else if (groupByThread) {
       row.ids.add(message.id);
       row.unread ||= message.unread;
     }
