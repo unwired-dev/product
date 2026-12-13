@@ -528,6 +528,56 @@ describe('reading Microsoft mail through Graph', () => {
     expect(thread()).toStrictEqual([sent, opened]);
   });
 
+  it('collapses history after an Original Message separator only in plain-text Graph replies', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const conversation = 'lunch';
+    const opened = graph.deliver({
+      conversation,
+      body: { contentType: 'text', content: 'Lunch at noon?' },
+    });
+    const sent = {
+      conversation,
+      folder: 'sentitems',
+      recipients: { to: ['rowan@example.invalid'] },
+    };
+    const history = '-----Original Message-----\nLunch at noon?';
+    const plain = graph.deliver({
+      ...sent,
+      body: { contentType: 'text', content: `Yes.\n\n${history}` },
+    });
+    const html = graph.deliver({
+      ...sent,
+      body: {
+        contentType: 'html',
+        content: `<p>See you there.</p><pre>${history}</pre>`,
+      },
+    });
+    const inbox = microsoftInbox(graph);
+    await inbox.load();
+    await expect(inbox.findThread(opened)).resolves.toBe('complete');
+    await inbox.readMessage(plain);
+    await inbox.readMessage(html);
+
+    expect(
+      threadMessages(inbox.getSnapshot(), opened).map(({ id }) => id),
+    ).toStrictEqual([html, plain, opened]);
+    expect(inbox.messageBody(plain)).toMatchObject({
+      kind: 'ready',
+      presentation: {
+        readable: { paragraphs: [[{ text: 'Yes.' }], [{ text: history }]] },
+        withoutQuotedHistory: {
+          readable: { paragraphs: [[{ text: 'Yes.' }]] },
+        },
+      },
+    });
+    const reply = inbox.messageBody(html);
+    const { document } = rich(reply);
+    expect(document).toContain('See you there.');
+    expect(document).toContain(history);
+    expect(reply).not.toHaveProperty('presentation.withoutQuotedHistory');
+  });
+
   it('reads an HTML body with its inline image, answers it, and downloads an attachment by its own size', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();
