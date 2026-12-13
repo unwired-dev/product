@@ -561,6 +561,11 @@ When the first two 50-message pages share a message, the read reaches the
 Sent reply on page three and completes with 100 distinct messages. Adding a
 101st message leaves the same 100 in the Thread and the read incomplete.
 
+If the native bridge reports `mailbox-revoked` on page two, the Inbox clears
+the open Thread and its loaded Sent reply body, then notifies registration
+once. No new reply from page one appears. This test simulates the bridge
+response and does not exercise device cleanup or live Graph.
+
 Another test reads one message per page from synthetic Graph. When a reply
 moves from Sent Items to Deleted Items, the refreshed Inbox Thread keeps the
 archived message and omits the reply. The reply’s own Thread in Deleted Items

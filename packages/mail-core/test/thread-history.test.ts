@@ -390,6 +390,38 @@ describe('reading the rest of a Thread from its provider', () => {
     await expect(reading).resolves.toBeUndefined();
   });
 
+  it('clears the open Microsoft Thread and reply body when a later page reports device revocation', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 3 });
+    const conversation = 'AAQk-v=';
+    const opened = graph.deliver({ conversation });
+    const sent = graph.deliver({ conversation, folder: 'sentitems' });
+    const removals: GmailInboxState[] = [];
+    const inbox = createInboxStore(graph.native, {
+      provider: 'microsoft-graph',
+      removed: () => removals.push(inbox.getSnapshot()),
+    });
+    await inbox.load();
+    await inbox.findThread(opened);
+    await inbox.readMessage(sent);
+    expect(threadOf(inbox, opened)).toStrictEqual([sent, opened]);
+    expect(inbox.messageBody(sent)?.kind).toBe('ready');
+
+    const firstPageReply = graph.deliver({ conversation, folder: 'archive' });
+    graph.deliver({ conversation, folder: 'archive' });
+    onNextThreadContinuation(graph, () =>
+      graph.fail({ code: 'mailbox-revoked' }),
+    );
+    const shown: string[] = [];
+    const stop = inbox.subscribe(() => shown.push(...threadOf(inbox, opened)));
+    await inbox.findThread(opened);
+    stop();
+
+    expect(shown).not.toContain(firstPageReply);
+    expect(removals).toStrictEqual([{ kind: 'loading' }]);
+    expect(inbox.messageBody(sent)).toBeUndefined();
+  });
+
   it('reads nothing of a Microsoft conversation Graph no longer has', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ pageSize: 50 });
