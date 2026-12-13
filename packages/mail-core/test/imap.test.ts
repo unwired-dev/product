@@ -263,6 +263,69 @@ describe('connecting IMAP mailboxes', () => {
     });
   });
 
+  it('resumes history at the refused page when the IMAP password is repaired', async () => {
+    expect.hasAssertions();
+    const device = createSyntheticDevice();
+    const store = createRegistration(createSyntheticVault(device).vault);
+    await store.register('apple');
+    await store.connectImap(setup(device.imap.password));
+    const [connection] = mailboxesOf(store.getSnapshot().snapshot);
+    Vitest.assert.isDefined(connection);
+    const imap = createSyntheticImap();
+    const uids = Array.from({ length: 501 }, (_, index) =>
+      imap.deliver('INBOX', { subject: `Message ${index}` }),
+    ).toReversed();
+    const read = imap.native.imapHistory;
+    const history = vi
+      .spyOn(imap.native, 'imapHistory')
+      .mockImplementationOnce(read)
+      .mockRejectedValueOnce({ code: 'imap-refused' });
+    const mailboxes = createMailboxes(
+      syntheticConnections({}, { [connection.id]: imap.native }),
+      store,
+    );
+    const inbox = imapInbox(mailboxes);
+    onTestFinished(() => inbox.forget());
+    const savedUids = async () => {
+      const end = inbox.searchHistory('INBOX');
+      await inbox.showOlder('INBOX', Infinity);
+      const saved = ready(inbox.getSnapshot()).messages.map(({ uid }) => uid);
+      end();
+      return saved;
+    };
+    await mailboxes.load();
+    await vi.waitFor(() => {
+      expect(inbox.getSnapshot()).toMatchObject({
+        status: 'authentication',
+        history: { downloaded: 500, total: 501, complete: false },
+      });
+    });
+    expect(
+      ready(inbox.getSnapshot()).messages.map(({ uid }) => uid),
+    ).toStrictEqual(uids.slice(0, 200));
+    await expect(savedUids()).resolves.toStrictEqual(uids.slice(0, 500));
+
+    imap.cache.generation = 'generation-2';
+    await store.connectImap(setup(device.imap.password));
+    await vi.waitFor(() => {
+      expect(inbox.getSnapshot()).toMatchObject({
+        status: 'current',
+        history: { downloaded: 501, total: 501, complete: true },
+      });
+    });
+    expect(
+      history.mock.calls.map(([scope, request]) => [
+        scope.generation,
+        request.below,
+      ]),
+    ).toStrictEqual([
+      ['generation-1', undefined],
+      ['generation-1', uids[499]],
+      ['generation-2', uids[499]],
+    ]);
+    await expect(savedUids()).resolves.toStrictEqual(uids);
+  });
+
   it('keeps connected mailboxes open when adding an IMAP mailbox cannot confirm sign-in offline', async () => {
     expect.hasAssertions();
     const device = createSyntheticDevice();

@@ -601,6 +601,13 @@ the open Thread and its loaded Sent reply body, then notifies registration
 once. No new reply from page one appears. This test simulates the bridge
 response and does not exercise device cleanup or live Graph.
 
+When the simulated bridge reports `locked` on page two, the Inbox hides the
+Thread without showing the new reply from page one or reporting mailbox removal.
+After unlock, the test reloads the same Inbox and retries. Both new replies
+appear once, newest first. A Sent reply moved to Deleted Items during the lock
+appears only there. This checks store recovery with synthetic Graph. It does
+not verify a physical device lock.
+
 Another test reads one message per page from synthetic Graph. When a reply
 moves from Sent Items to Deleted Items, the refreshed Inbox Thread keeps the
 archived message and omits the reply. The reply’s own Thread in Deleted Items
@@ -635,11 +642,24 @@ page's check is refused, pause on throttling and keep their place
 through a refused grant, remain incomplete when a new folder's first count request
 is throttled and recover after relaunch, and download 5,000 messages in bounded pages.
 
+After a delta link expires, synthetic Graph delivers two messages and throttles
+the replacement download after two Inbox pages. On relaunch, the Inbox still
+counts the previous download while the new one is incomplete. Sync resumes
+without repeating either page. The new history includes both arrivals and every
+other surviving message once. It omits the oldest message, deleted during the pause.
+
 One test pauses a 300-message download and archives a message below the newest 200.
 Synthetic Graph moves it but loses the reply. On relaunch the saved action is
 still pending. Sync settles it without a second move and resumes the download
 without repeating a page. Archive holds the message once and the Inbox holds
 the other 299 messages.
+
+Another test pauses after saving 50 messages from a Projects folder. While the
+store is closed, synthetic Graph replaces Projects with a folder of the same name
+and a different ID. After relaunch, the old folder is gone from saved history.
+The new folder's history and list contain exactly its 260 messages, including
+the 60 beyond the recent cache. This checks the store and Graph reader with
+controlled responses. It does not exercise a live Microsoft account.
 
 The macOS runner `native/private-inbox/integration/history.zsh` repeats these tests
 with the signed native store holding the mailbox document and its history segments.

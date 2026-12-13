@@ -1143,6 +1143,50 @@ describe('gmail history backfill', () => {
     }
   });
 
+  it('keeps older mail available when Gmail rejects the saved page token on relaunch', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 400, 0);
+    gmail.failPage('300', { code: 'unavailable' });
+    const inbox = createInbox(gmail.native);
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(ready(inbox.getSnapshot()).history).toMatchObject({
+        downloaded: 300,
+        paused: true,
+      });
+    });
+    inbox.forget();
+
+    // Reject the saved token, then pause the replacement pass after its first page.
+    const beforeRelaunch = historyPages(gmail).length;
+    gmail.failPage('300', { status: 400 });
+    gmail.failPage('100', { code: 'unavailable' });
+    const relaunched = createInbox(gmail.native);
+    await relaunched.load();
+    await vi.waitFor(() => {
+      expect(ready(relaunched.getSnapshot()).history).toMatchObject({
+        downloaded: 100,
+        complete: false,
+        paused: true,
+      });
+    });
+    expect(historyPages(gmail).slice(beforeRelaunch)).toStrictEqual([
+      '300',
+      '',
+      '100',
+    ]);
+    await scrolled(relaunched, 'INBOX', 300);
+    expect(ids(shown(relaunched, 'INBOX'))).toStrictEqual(
+      everything.slice(0, 300),
+    );
+
+    await relaunched.load();
+    await backfilled(relaunched);
+    await scrolled(relaunched, 'INBOX', 400);
+    expect(ids(shown(relaunched, 'INBOX'))).toStrictEqual(everything);
+  });
+
   it('resumes an interrupted backfill after relaunch without rewinding or duplicating mail', async () => {
     expect.hasAssertions();
     const gmail = createGmail();
@@ -1184,6 +1228,61 @@ describe('gmail history backfill', () => {
     );
     await scrolled(relaunched, allMail, 500);
     expect(ids(shown(relaunched, allMail))).toStrictEqual(everything);
+  });
+
+  it('moves older mail between saved labels when a paused backfill resumes after relaunch', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 400, 0);
+    const source = gmail.createLabel('Travel');
+    const destination = gmail.createLabel('Receipts');
+    const recent = everything.slice(0, 200);
+    const moved = at(everything, 250);
+    const oldest = at(everything, -1);
+    for (const id of [...recent, oldest]) {
+      gmail.setLabel(id, source, true);
+      gmail.setLabel(id, destination, true);
+    }
+    gmail.setLabel(moved, source, true);
+
+    const inbox = createInbox(gmail.native);
+    // Opening each label synchronizes again. Keep the fourth All Mail page unavailable.
+    for (const synchronize of [
+      inbox.load,
+      () => inbox.openView(source),
+      () => inbox.openView(destination),
+    ]) {
+      gmail.failPage('300', { code: 'unavailable' });
+      await synchronize();
+      await vi.waitFor(() => {
+        expect(ready(inbox.getSnapshot()).history).toMatchObject({
+          downloaded: 300,
+          paused: true,
+        });
+      });
+    }
+    await inbox.showOlder(source);
+    expect(ids(shown(inbox, source))).toStrictEqual([...recent, moved]);
+    inbox.forget();
+
+    gmail.setLabel(moved, source, false);
+    gmail.setLabel(moved, destination, true);
+    const pages = historyPages(gmail).length;
+    const relaunched = createInbox(gmail.native);
+    await relaunched.load();
+    await backfilled(relaunched);
+    expect(historyPages(gmail).slice(pages)).toStrictEqual(['300']);
+
+    const requests = gmail.requests.length;
+    await relaunched.showOlder(source);
+    await relaunched.showOlder(destination);
+    expect(gmail.requests).toHaveLength(requests);
+    expect(ids(shown(relaunched, source))).toStrictEqual([...recent, oldest]);
+    expect(ids(shown(relaunched, destination))).toStrictEqual([
+      ...recent,
+      moved,
+      oldest,
+    ]);
   });
 
   it('keeps Mark as Read on an older message through an offline relaunch and resumed backfill', async () => {

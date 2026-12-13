@@ -498,8 +498,9 @@ describe('reading the rest of a Thread from its provider', () => {
     await expect(reading).resolves.toBeUndefined();
   });
 
-  it('clears the open Microsoft Thread and reply body when a later page reports device revocation', async () => {
-    expect.hasAssertions();
+  const interruptMicrosoftThread = async (
+    code: 'locked' | 'mailbox-revoked',
+  ) => {
     const graph = createSyntheticGraph({ pageSize: 3 });
     const conversation = 'AAQk-v=';
     const opened = graph.deliver({ conversation });
@@ -516,18 +517,43 @@ describe('reading the rest of a Thread from its provider', () => {
     expect(inbox.messageBody(sent)?.kind).toBe('ready');
 
     const firstPageReply = graph.deliver({ conversation, folder: 'archive' });
-    graph.deliver({ conversation, folder: 'archive' });
-    onNextThreadContinuation(graph, () =>
-      graph.fail({ code: 'mailbox-revoked' }),
-    );
+    const latest = graph.deliver({ conversation, folder: 'archive' });
+    onNextThreadContinuation(graph, () => graph.fail({ code }));
     const shown: string[] = [];
     const stop = inbox.subscribe(() => shown.push(...threadOf(inbox, opened)));
-    await inbox.findThread(opened);
+    await expect(inbox.findThread(opened)).resolves.toBeUndefined();
     stop();
 
     expect(shown).not.toContain(firstPageReply);
+    return { graph, inbox, opened, sent, firstPageReply, latest, removals };
+  };
+
+  it('clears the open Microsoft Thread and reply body when a later page reports device revocation', async () => {
+    expect.hasAssertions();
+    const { inbox, sent, removals } =
+      await interruptMicrosoftThread('mailbox-revoked');
     expect(removals).toStrictEqual([{ kind: 'loading' }]);
     expect(inbox.messageBody(sent)).toBeUndefined();
+  });
+
+  it('hides a Microsoft Thread when storage locks mid-read and refreshes it after unlock', async () => {
+    expect.hasAssertions();
+    const { graph, inbox, opened, sent, firstPageReply, latest, removals } =
+      await interruptMicrosoftThread('locked');
+    expect(inbox.getSnapshot()).toStrictEqual({ kind: 'locked' });
+    expect(removals).toStrictEqual([]);
+
+    graph.move(sent, 'deleteditems');
+    await inbox.load();
+    await expect(inbox.findThread(opened)).resolves.toBe('complete');
+    expect(threadOf(inbox, opened)).toStrictEqual([
+      latest,
+      firstPageReply,
+      opened,
+    ]);
+    expect(threadMessages(inbox.getSnapshot(), sent)).toMatchObject([
+      { id: sent, labels: expect.arrayContaining(['TRASH']) },
+    ]);
   });
 
   it('reads nothing of a Microsoft conversation Graph no longer has', async () => {

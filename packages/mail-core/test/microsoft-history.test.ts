@@ -1129,41 +1129,62 @@ describe('microsoft historical metadata backfill', () => {
     expect(progress(inbox)?.complete).toBe(true);
   });
 
-  it('keeps the last pass counted while an expired delta replacement is paused', async () => {
+  it('keeps the last pass counted and resumes an expired delta replacement after relaunch', async () => {
     expect.hasAssertions();
     const graph = createGraph();
-    const ids = delivered(graph, 150, 'inbox');
+    const [oldest = '', ...kept] = delivered(graph, 250, 'inbox');
     delivered(graph, 1, 'sentitems');
     delivered(graph, 1, 'archive');
     let refusal: number | undefined = undefined;
-    const inbox = createInbox(refusingAfter(graph, 0, () => refusal));
+    const inbox = createInbox(refusingAfter(graph, 2, () => refusal));
     await inbox.load();
     await backfilled(inbox);
     graph.expireDelta();
-    const arrival = graph.deliver({ subject: 'After expiry' });
+    const arrivals = delivered(graph, 2, 'inbox');
+    graph.requests.length = 0;
     const shown = shownCounts(inbox);
     onTestFinished(shown.stop);
     refusal = 429;
     await inbox.load();
     await vi.waitFor(() => {
       expect(progress(inbox)).toStrictEqual({
-        downloaded: 152,
-        total: 152,
+        downloaded: 252,
+        total: 252,
         complete: false,
         paused: true,
       });
     });
-    refusal = undefined;
-    await inbox.load();
-    await vi.waitFor(async () => {
-      const folders = await downloaded(graph);
-      expect(folders.get('INBOX')).toStrictEqual(sorted([...ids, arrival]));
-    });
-    await backfilled(inbox);
     shown.stop();
-    // Progress never falls back to the empty new pass.
-    expect(Math.min(...shown.counts)).toBeGreaterThanOrEqual(152);
-    expect(progress(inbox)?.downloaded).toBe(153);
+    inbox.forget();
+    expect(inboxPages(graph)).toBe(2);
+    const earlier = historyListings(graph);
+    graph.purge(oldest);
+
+    const relaunched = createInbox(graph.native);
+    await relaunched.showSaved();
+    expect(progress(relaunched)).toMatchObject({
+      downloaded: 252,
+      complete: false,
+    });
+    const resumed = shownCounts(relaunched);
+    onTestFinished(resumed.stop);
+    await relaunched.load();
+    await backfilled(relaunched);
+
+    const listings = historyListings(graph).slice(earlier.length);
+    const folders = await downloaded(graph);
+    expect(Math.min(...shown.counts, ...resumed.counts)).toBeGreaterThanOrEqual(
+      252,
+    );
+    expect({
+      repeated: listings.filter((entry) => earlier.includes(entry)),
+      downloaded: progress(relaunched)?.downloaded,
+      inbox: folders.get('INBOX'),
+    }).toStrictEqual({
+      repeated: [],
+      downloaded: 253,
+      inbox: sorted([...kept, ...arrivals]),
+    });
   });
 
   it('pauses on throttling and stops for a refused grant, keeping its place', async () => {
@@ -1408,6 +1429,36 @@ describe('microsoft downloaded history in lists and search', () => {
     });
     return { projects, inboxIds, projectIds, moved };
   };
+
+  it('discards a paused download when Outlook replaces a folder with one of the same name', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const original = graph.createFolder('Projects');
+    const oldIds = delivered(graph, 100, original);
+    // Let the three empty standard folders and the first page of Projects through.
+    const interrupted = createInbox(refusingAfter(graph, 4, () => 503));
+    await interrupted.load();
+    await vi.waitFor(() => {
+      expect(progress(interrupted)?.paused).toBe(true);
+    });
+    const partial = await downloaded(graph);
+    expect(partial.get(original)).toStrictEqual(sorted(oldIds.slice(-50)));
+    interrupted.forget();
+
+    graph.deleteFolder(original);
+    const replacement = graph.createFolder('Projects');
+    const ids = delivered(graph, 260, replacement);
+    const relaunched = createInbox(graph.native);
+    await relaunched.load();
+    await backfilled(relaunched);
+    const folders = await downloaded(graph);
+    expect(folders.has(original)).toBe(false);
+    expect(folders.get(replacement)).toStrictEqual(sorted(ids));
+
+    await relaunched.openView(replacement);
+    await relaunched.showOlder(replacement, Infinity);
+    expect(shown(relaunched, replacement)).toStrictEqual(ids.toReversed());
+  });
 
   it('searches a folder through its whole downloaded history, asking Microsoft nothing', async () => {
     expect.hasAssertions();

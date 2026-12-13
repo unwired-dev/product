@@ -2220,6 +2220,12 @@ Gmail responses and reopens native storage for every operation. This proves the
 shared Inbox and native persistence together; React Native bridge, iPhone/iPad
 scrolling and live Gmail qualification remain separate checks.
 
+In the [expired page token check](https://github.com/unwired-dev/product/issues/4171),
+the download pauses after 300 of 400 messages. On relaunch, the simulated Gmail
+service rejects the saved token. The download starts over, and the Inbox still
+shows all 300 saved messages when the new pass pauses after 100. After retry,
+the Inbox lists all 400 messages once, in order.
+
 In the [interrupted download check](https://github.com/unwired-dev/product/issues/4152),
 the Inbox has downloaded 300 of 400 messages when Gmail becomes unreachable.
 After an offline relaunch, scrolling back to the 300th message shows it as read
@@ -2227,11 +2233,22 @@ with one change pending, while Gmail still has it unread. Reconnecting applies
 the change and resumes at the fourth page. The Inbox lists all 400 messages once,
 in order.
 
+In the label recovery test (#4168), Gmail moves an older message from Travel to
+Receipts while the Inbox is closed. The message falls outside both labels’ newest
+200 rows. On relaunch the download resumes at the fourth page. Scrolling both
+labels makes no further Gmail requests and shows the message once, in date order,
+only in Receipts. The test uses controlled Gmail responses and simulated storage.
+
 In the shared mailbox test (#4162), two synthetic Gmail connections have the same
 message IDs. One download pauses after 200 messages while the other finishes and
 shows its oldest message. Retrying the first resumes at the failed page without
 contacting the second. The unified Inbox then lists each older message once under
 its own connection. This test uses simulated storage and makes no live requests.
+
+The unified Trash test (#4175) uses two synthetic Gmail connections with the same
+message ID. Gmail moves one message to the Inbox but loses the reply. Reopening
+the simulated cache shows a pending change only on that connection. Synchronizing
+clears it without a second write and leaves the other message in Trash.
 
 The shared integration tests drive the real synchronization through a controlled
 Gmail API and mailbox cache (`@private-email/mail-core/testing/gmail-mailbox`).
@@ -2348,6 +2365,14 @@ four across mailboxes, using explicit download-start signals; a single image bud
 across readers from different mailboxes, with independent release on removal. Rendered journeys on both hosts add a second mailbox, add the
 first again without duplicating it, switch between **All Inboxes** and one mailbox,
 recover a refused mailbox while the other stays readable, and confirm a removal.
+
+The [unified Archive test](../packages/mail-core/test/unified-mailboxes.test.ts)
+for #4184 starts with the newest 200 messages each from Gmail and Microsoft
+and one cached IMAP message. Scrolling reveals the 201st message from each
+of Gmail and Microsoft without another provider request. All three messages
+with the same timestamp appear once in connection order. An IMAP folder named
+Archive without the special-use role stays out. The test uses controlled
+provider responses. Scrolling beyond the IMAP cache remains open in #4183.
 
 The #617 shared tests drive two controlled Gmail mailboxes through application
 lifecycles:
