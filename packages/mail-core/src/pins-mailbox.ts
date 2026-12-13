@@ -235,11 +235,12 @@ export function createPinsMailbox<
       void read(id);
     }
   };
-  const list = () => {
-    const shown = mailboxes ?? [];
-    const answers = shown.map(
-      (mailbox) => [mailbox, followed.get(mailbox.id)?.answer] as const,
-    );
+  const list = (shown = mailboxes ?? []) => {
+    const answers = shown.map((mailbox) => {
+      const each = followed.get(mailbox.id);
+      const answer = each?.inbox === mailbox.inbox ? each.answer : undefined;
+      return [mailbox, answer] as const;
+    });
     return {
       entries: newestFirst(
         shown,
@@ -262,6 +263,7 @@ export function createPinsMailbox<
         answers.some(([, answer]) => answer?.kind === 'failed'),
       // A refresh after a Pin, or a mailbox still opening, has not listed yet.
       unlisted:
+        shown !== mailboxes ||
         pinned === undefined ||
         pinsAnswered !== pinsRead ||
         shown.some(({ id }) => {
@@ -276,11 +278,13 @@ export function createPinsMailbox<
   };
 
   return {
-    // The list, which has not listed mailboxes `current` gives that it does not follow yet, as a
-    // render before its `update` does.
+    // A render before update can reuse only the answers of stores still in the window.
     listed: (current: readonly M[] | undefined = mailboxes) => {
+      if (current !== mailboxes) {
+        return list(current);
+      }
       last ??= list();
-      return current === mailboxes ? last : { ...last, unlisted: true };
+      return last;
     },
     // Follows `next`, the window's mailboxes now. A mailbox whose store changed is read again.
     update: (next: readonly M[]) => {

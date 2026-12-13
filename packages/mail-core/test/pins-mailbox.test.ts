@@ -504,6 +504,66 @@ describe('the Pins mailbox of a window', () => {
     expect(mailbox.listed(arrived).unlisted).toBe(true);
   });
 
+  it('leaves out pinned Threads as soon as a window drops or replaces their Inbox', async () => {
+    expect.hasAssertions();
+    const { pins } = pinStorage();
+    const saved = async (
+      id: string,
+      subject: string,
+      gmail = createSyntheticGmail(),
+    ) => {
+      gmail.deliver({ thread: 'trip', subject, at: day(1) });
+      const inbox = await gmailInbox(gmail.native);
+      return {
+        id,
+        provider: 'gmail' as const,
+        inbox,
+        state: inbox.getSnapshot(),
+      };
+    };
+    const gmail = createSyntheticGmail();
+    const home = await saved('home', 'Home');
+    const work = await saved('work', 'Work', gmail);
+    const replacement = await saved('work', 'New work');
+    await pins.pin('home', 'trip');
+    await pins.pin('work', 'trip');
+    const { mailbox, listed } = pinsWindow(pins, [home, work]);
+    const subjects = async () => {
+      await listed();
+      return mailbox.listed().entries.map(({ message }) => message.subject);
+    };
+    await expect(subjects()).resolves.toStrictEqual(['Home', 'Work']);
+    const next = [home, replacement];
+    for (const current of [[home], next]) {
+      expect(mailbox.listed(current)).toMatchObject({
+        entries: [{ message: { subject: 'Home' } }],
+        unlisted: true,
+      });
+    }
+
+    // The old Inbox is still fetching a second pinned Thread when the window changes.
+    const late = gmail.deliver({ thread: 'late' });
+    const release = Promise.withResolvers<undefined>();
+    const request = gmail.native.gmailRequest;
+    gmail.native.gmailRequest = async (...args) => {
+      const answer = await request(...args);
+      await release.promise;
+      return answer;
+    };
+    await pins.pin('work', 'late');
+    await vi.waitFor(() => {
+      expect(gmailThreadReads(gmail)).toContain('threads/late');
+    });
+
+    mailbox.update(next);
+    await expect(subjects()).resolves.toStrictEqual(['Home', 'New work']);
+    release.resolve(undefined);
+    await vi.waitFor(() => {
+      expect(threadMessages(work.inbox.getSnapshot(), late)).toHaveLength(1);
+    });
+    await expect(subjects()).resolves.toStrictEqual(['Home', 'New work']);
+  });
+
   it("has not listed while its Pins are read, nor another account's store by the old Pins", async () => {
     expect.hasAssertions();
     const { state, pins } = pinStorage();
