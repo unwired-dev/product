@@ -443,6 +443,10 @@ evicted leaves the record the next time that history keeps a body. A segment tha
 leaves the cached messages searched. Scrolling past a folder's cached messages still shows only
 those messages.
 
+When the last window stops searching a folder, the device finishes any segment
+read already in progress and discards its result. It skips queued reads for
+that search. A new search of the same folder reads the history afresh.
+
 ## Reading
 
 Opening a message downloads its source (up to 40 MB), subject to bounded MIME parsing,
