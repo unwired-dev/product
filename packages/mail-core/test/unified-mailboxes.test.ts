@@ -575,7 +575,27 @@ describe('unified mailboxes across connections', () => {
     // Same subject, or the same Thread ID in another connection, is not the same Thread.
     gmail.deliver({ subject: 'Plans', unread: false, at: minute(2) });
     work.deliver({ subject: 'Plans', thread, unread: false, at: minute(8) });
-    graph.deliver({ subject: 'Plans', isRead: true, at: minute(3) });
+    // Graph uses the same ID as Gmail, across Inbox, Sent Items and Deleted Items.
+    graph.deliver({ subject: 'Plans', conversation: thread, at: minute(3) });
+    graph.deliver({
+      subject: 'Outlook reply',
+      conversation: thread,
+      folder: 'sentitems',
+      isRead: true,
+      at: minute(9),
+    });
+    graph.deliver({
+      conversation: thread,
+      folder: 'deleteditems',
+      at: minute(10),
+    });
+    graph.deliver({ subject: 'Plans', conversation: '', at: minute(11) });
+    graph.deliver({
+      subject: 'Plans',
+      conversation: '',
+      isRead: true,
+      at: minute(12),
+    });
     imap.deliver('INBOX', { subject: 'Plans', received: minute(5) });
     imap.deliver('INBOX', {
       subject: 'Plans',
@@ -595,17 +615,19 @@ describe('unified mailboxes across connections', () => {
         unread,
       ]),
     ).toStrictEqual([
+      ['graph', 'Plans', 1, false],
+      ['graph', 'Plans', 1, true],
+      ['graph', 'Outlook reply', 2, true],
       ['work', 'Plans', 1, false],
       ['imap', 'Plans', 1, false],
       ['gmail', 'Re: Plans, sent', 3, true],
       ['imap', 'Plans', 1, true],
-      ['graph', 'Plans', 1, false],
       ['gmail', 'Plans', 1, false],
     ]);
     // A message listed twice, as under two labels, counts once.
     expect(
       threadRows([...list.entries, ...list.entries]).map(({ count }) => count),
-    ).toStrictEqual([1, 1, 3, 1, 1, 1]);
+    ).toStrictEqual([1, 1, 2, 1, 1, 3, 1, 1]);
     expect(threadRows([])).toStrictEqual([]);
   });
 
