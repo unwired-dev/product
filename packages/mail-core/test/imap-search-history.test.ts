@@ -662,6 +662,50 @@ describe('saved search of IMAP downloaded history', () => {
     expect(imap.bodies.has(row.id)).toBe(false);
   });
 
+  it('stops pending and queued history reads when the last search closes, even if another starts', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 501);
+    const inbox = await opened(imap);
+    const reads = imap.server.reads.length;
+    const read = imap.native.openMailboxSegment;
+    const started = Promise.withResolvers<undefined>();
+    const resume = Promise.withResolvers<undefined>();
+    const segments = vi
+      .spyOn(imap.native, 'openMailboxSegment')
+      .mockImplementationOnce(async (scope, name) => {
+        started.resolve(undefined);
+        await resume.promise;
+        return read(scope, name);
+      });
+    const end = inbox.searchHistory('INBOX');
+    const pending = inbox.showOlder('INBOX', Infinity);
+    await started.promise;
+    const queued = inbox.showOlder('INBOX', Infinity);
+    end();
+    const replacement = inbox.searchHistory('INBOX');
+    resume.resolve(undefined);
+    await Promise.all([pending, queued]);
+
+    const recent = ready(inbox.getSnapshot());
+    expect({
+      reads: segments.mock.calls.length,
+      listed: recent.messages.length,
+      searchOnly: recent.searchOnly,
+    }).toStrictEqual({ reads: 1, listed: 200, searchOnly: undefined });
+
+    const other = inbox.searchHistory('INBOX');
+    const fresh = inbox.showOlder('INBOX', Infinity);
+    replacement();
+    await fresh;
+    const state = ready(inbox.getSnapshot());
+    expect(subjects(state.messages)).toStrictEqual(range('INBOX', 500, 0));
+    expect(state.searchOnly).toHaveLength(301);
+    other();
+    expect(ready(inbox.getSnapshot()).messages).toHaveLength(200);
+    expect(imap.server.reads).toHaveLength(reads);
+  });
+
   it('searches past an unavailable segment and recovers it locally on retry', async () => {
     expect.hasAssertions();
     const imap = createImap();
