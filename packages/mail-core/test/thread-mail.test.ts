@@ -715,23 +715,50 @@ describe('the saved IMAP mail of some Threads', () => {
     ]).toStrictEqual([false, false]);
   });
 
-  it('leaves out a Sent message found gone since it was downloaded, and the mail of Drafts', async () => {
+  it('omits Drafts and keeps an expunged Sent reply out of its Thread across an offline restart', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
     imap.addFolder('Sent', ['sent']);
     imap.addFolder('Drafts', ['drafts']);
-    const uid = imap.deliver('Sent', { subject: 'Gone', received: day(1) });
-    const kept = `3.${imap.deliver('Sent', { subject: 'Kept', received: day(2) })}.Sent`;
-    const unflagged = `3.${imap.deliver('Drafts', { subject: 'Unsent', received: day(3) })}.Drafts`;
+    const messageId = '<plans@example.invalid>';
+    const opened = `7.${imap.deliver('INBOX', {
+      subject: 'Plans',
+      messageId,
+      received: day(1),
+    })}.INBOX`;
+    const reply = { subject: 'Re: Plans', inReplyTo: messageId };
+    const uid = imap.deliver('Sent', { ...reply, received: day(2) });
+    const gone = `3.${uid}.Sent`;
+    const kept = `3.${imap.deliver('Sent', { ...reply, received: day(3) })}.Sent`;
+    const unflagged = `3.${imap.deliver('Drafts', { ...reply, received: day(4) })}.Drafts`;
     const inbox = await downloaded(imap);
     await inbox.openFolder('Drafts');
     await inbox.openFolder('Sent');
+    expect(ids(await inbox.savedThread(opened))).toStrictEqual([
+      kept,
+      gone,
+      opened,
+    ]);
+
     imap.expunge('Sent', uid);
     imap.server.historyFailure = 'offline';
     await inbox.openFolder('Sent');
     expect(
-      ids(await inbox.savedThreadMail([`3.${uid}.Sent`, kept, unflagged])),
+      ids(await inbox.savedThreadMail([gone, kept, unflagged])),
     ).toStrictEqual([kept]);
+    const remaining = [kept, opened];
+    expect(ids(await inbox.savedThread(opened))).toStrictEqual(remaining);
+    inbox.forget();
+
+    imap.server.failure = 'offline';
+    const reopened = createImapInbox(imap.native);
+    onTestFinished(() => reopened.forget());
+    await reopened.load();
+    const reads = imap.server.reads.length;
+    for (const id of remaining) {
+      expect(ids(await reopened.savedThread(id))).toStrictEqual(remaining);
+    }
+    expect(imap.server.reads).toHaveLength(reads);
   });
 
   it('leaves out a downloaded message a read of its folder found gone', async () => {

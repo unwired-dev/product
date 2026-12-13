@@ -853,6 +853,10 @@ reader and the Inbox, a new UIDVALIDITY restoring nothing, and the display budge
 with Gmail readers. `test/imap-sent-recipients.test.ts` checks which mail keeps whom it was
 addressed to, and `test/imap-sent-history.test.ts` which saved Sent message to an address
 is the latest. `test/thread-mail.test.ts` lists the saved mail of pinned Threads.
+When the synthetic server expunges one of two Sent replies, refreshing Sent
+removes just that reply from the Thread even if the server refuses history reads.
+After an offline restart, opening either remaining message lists the surviving Sent
+reply and the original Inbox message once each, newest first, without a server read.
 With the original message missing, the synthetic IMAP test links an Inbox reply
 to two Sent replies by the first References ID. After an offline restart, opening
 the cached Sent reply finds the older reply on the second page of saved history.
