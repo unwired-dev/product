@@ -175,8 +175,10 @@ describe('saved search of IMAP downloaded history', () => {
     end();
 
     // The same UID can name different mail in another folder or before a folder reset.
+    const archiveId = `${row.uidValidity}.${row.uid}.Archive`;
     vi.spyOn(imap.native, 'openMailboxSegment').mockResolvedValueOnce({
       document: JSON.stringify([
+        { ...row, folder: 'Archive', id: archiveId },
         { ...row, folder: 'Archive' },
         { ...row, uidValidity: row.uidValidity - 1 },
         { ...row, id: 'inconsistent' },
