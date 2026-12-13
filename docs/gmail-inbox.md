@@ -2239,6 +2239,12 @@ relaunch, removed labels, the bound of eight views and the listing that refills 
   message IDs (#4014). When one connection loses an archived reply, its body
   reports missing and the next complete Thread read drops it. The other
   connection keeps its own reply and readable body;
+- two readers opening the same unread copy of an archived message loaded through
+  Thread history (#4085). The store sends synthetic Gmail one read change. After
+  a fresh Thread read, the archived message is read and its Inbox reply is still
+  unread. If Gmail later marks a message unread, opening it from the refreshed
+  All Mail history marks it read again even when the Thread still holds the old
+  copy. These store tests use synthetic Gmail without native windows;
 - attachment cleanup when a complete Thread refresh drops two deleted Gmail
   replies (#4045). With both readers still open, the store discards one file
   on refresh and the other when the synthetic save returns. This test exercises
