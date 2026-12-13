@@ -623,7 +623,7 @@ describe('reading the rest of a Thread from its provider', () => {
   });
 
   it.each([50, 60])(
-    'keeps a Sent reply missing from an incomplete Microsoft Thread read with pages of %i',
+    'keeps a Sent reply opened from search readable through incomplete Microsoft Thread reads with pages of %i',
     async (pageSize) => {
       expect.hasAssertions();
       const graph = createSyntheticGraph({ pageSize });
@@ -633,34 +633,58 @@ describe('reading the rest of a Thread from its provider', () => {
         graph.deliver({ folder: 'archive', conversation }),
       ).toReversed();
       const archived = graph.deliver({ folder: 'archive', conversation });
-      const latest = graph.deliver({ conversation });
+      const received = graph.deliver({ conversation });
+      const reply = graph.deliver({
+        conversation,
+        folder: 'sentitems',
+        subject: 'Re: Lunch',
+        body: { contentType: 'text', content: 'Noon works.' },
+      });
       const inbox = createInboxStore(graph.native, {
         provider: 'microsoft-graph',
       });
       await inbox.load();
+      await inbox.searchGmail('Lunch');
+      expect(threadOf(inbox, reply)).toStrictEqual([reply, received]);
+      const reader = Symbol('Sent reply');
+      const close = inbox.retainMessage(reply, reader);
+      await inbox.readMessage(reply);
+      const expectReply = () =>
+        expect(inbox.messageBody(reply, reader)).toMatchObject({
+          kind: 'ready',
+          presentation: {
+            readable: { paragraphs: [[{ text: 'Noon works.' }]] },
+          },
+        });
 
       const read = async () => ({
-        status: await inbox.findThread(latest),
-        messages: threadOf(inbox, latest),
+        status: await inbox.findThread(reply),
+        messages: threadOf(inbox, received),
       });
 
-      // The first 100 across two pages, plus the opened message already listed.
+      expectReply();
+      // Neither the listed Inbox message nor the opened search result is in the first 100.
       await expect(read()).resolves.toStrictEqual({
         status: 'incomplete',
-        messages: [latest, ...older, sent],
+        messages: [reply, received, ...older, sent],
       });
+      expectReply();
 
       graph.purge(sent);
+      graph.purge(reply);
       await expect(read()).resolves.toStrictEqual({
         status: 'incomplete',
-        messages: [latest, archived, ...older, sent],
+        messages: [reply, received, archived, ...older, sent],
       });
+      expectReply();
 
       graph.purge(archived);
       await expect(read()).resolves.toStrictEqual({
         status: 'complete',
-        messages: [latest, ...older],
+        messages: [received, ...older],
       });
+      expect(inbox.messageBody(reply, reader)).toBeUndefined();
+      close();
     },
   );
 });
