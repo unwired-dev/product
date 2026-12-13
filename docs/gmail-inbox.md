@@ -563,6 +563,14 @@ follows that mailbox, and reads the saved mail again after each answer; the list
 then. A read that failed, as offline, leaves the list as it was and is asked again once the mailbox
 has synchronized since. IMAP mailboxes are not asked.
 
+When the window's mailboxes change, `listed(current)` keeps only entries whose
+connection ID and Inbox store still match, even before `update(current)` runs.
+The list stays `unlisted` until the update and any new reads finish.
+The synthetic Gmail test in `packages/mail-core/test/pins-mailbox.test.ts`
+covers removing a mailbox, replacing its store under the same ID and a late
+Thread response from the old store ([#4119](https://github.com/unwired-dev/product/issues/4119)).
+It exercises mail-core without a native window or live Gmail account.
+
 ### Historical Metadata Backfill
 
 Once a synchronization has made the Inbox current, the device downloads the
