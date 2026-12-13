@@ -830,6 +830,14 @@ matching Thread roots and UIDs but different Sent replies. When one host recreat
 Sent and reuses the UID for unrelated mail, only its Thread loses the reply.
 The other connection still lists and opens its own reply.
 
+In `test/imap.test.ts`, the IMAP fixture rejects the second history request
+with `imap-refused` at the native bridge. The 200 most recent messages stay
+visible and local search finds all 500 saved messages. The test repairs the
+password through a synthetic vault and simulates the new cache generation.
+The same Inbox retries the refused page without a manual refresh or relaunch,
+and local search finds all 501 messages once each. Live password repair on
+devices remains part of [#855](https://github.com/unwired-dev/product/issues/855).
+
 In `test/thread-mail.test.ts`, two replies in one Thread share a UID and UIDVALIDITY
 across Archive and Sent. Opening the Sent reply offline marks only that reply as read.
 After an offline restart, the Inbox message and archived reply still show as unread.
