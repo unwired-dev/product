@@ -240,6 +240,42 @@ describe('the recipients Gmail mail keeps on the device', () => {
 });
 
 describe('browsing Gmail views other than the Inbox', () => {
+  it('keeps a reply in Sent and its Thread when archived from the Inbox', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const original = gmail.deliver({ thread: 'a1' });
+    const reply = gmail.deliver({
+      thread: 'a1',
+      from: 'Alex <alex@example.invalid>',
+      headers: { To: 'maya@example.invalid' },
+      unread: false,
+    });
+    gmail.setLabel(reply, 'SENT', true);
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await inbox.openView('SENT');
+    const checkViews = (inboxIds: readonly string[]) => {
+      const state = ready(inbox.getSnapshot());
+      expect(ids(state.messages)).toStrictEqual(inboxIds);
+      expect(view(inbox, 'SENT').messages).toMatchObject([
+        { id: reply, recipients: ['maya@example.invalid'] },
+      ]);
+      expect(ids(threadMessages(state, reply))).toStrictEqual([
+        reply,
+        original,
+      ]);
+    };
+    await expect(inbox.findThread(reply)).resolves.toBe('complete');
+    checkViews([reply, original]);
+
+    const selected = first(ready(inbox.getSnapshot()).messages);
+    await inbox.organize(selected, gmailAction.archive);
+    expect(gmail.labelsOf(reply)).toStrictEqual(['SENT']);
+    checkViews([original]);
+    await expect(inbox.findThread(reply)).resolves.toBe('complete');
+    checkViews([original]);
+  });
+
   it('lists a Thread’s Spam and Trash messages only in a Thread opened from there', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
