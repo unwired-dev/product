@@ -40,17 +40,23 @@ const historyReads = (imap: Imap) =>
 
 const decodeSegment = Schema.decodeUnknownSync(
   Schema.fromJsonString(
-    Schema.Array(Schema.Struct({ folder: Schema.String, uid: Schema.Int })),
+    Schema.Array(
+      Schema.Struct({
+        folder: Schema.String,
+        uid: Schema.Int,
+        subject: Schema.String,
+      }),
+    ),
   ),
 );
 
-// The UIDs every saved segment of the folder holds.
-const savedUids = (imap: Imap, folder: string) =>
+const savedMessages = (imap: Imap, folder: string) =>
   [...imap.segments.values()].flatMap((segment) =>
-    decodeSegment(segment)
-      .filter((message) => message.folder === folder)
-      .map(({ uid }) => uid),
+    decodeSegment(segment).filter((message) => message.folder === folder),
   );
+
+const savedUids = (imap: Imap, folder: string) =>
+  savedMessages(imap, folder).map(({ uid }) => uid);
 
 // Runs each callback just before the history read with its number, counting from 1.
 const beforeHistoryReads = (
@@ -202,6 +208,55 @@ describe('imap historical metadata backfill', () => {
       `history INBOX ${uids[100]}`,
     ]);
     expect(new Set(savedUids(imap, 'INBOX'))).toStrictEqual(new Set(uids));
+  });
+
+  it('replaces a paused Archive page when a new UIDVALIDITY reuses its UIDs on relaunch', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    imap.addFolder('Archive');
+    fill(imap, 'INBOX', 1);
+    const uids = fill(imap, 'Archive', 501);
+    beforeHistoryReads(imap, {
+      3: () => {
+        imap.server.historyFailure = 'offline';
+      },
+    });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(historyOf(inbox)).toStrictEqual({
+        downloaded: 501,
+        total: 502,
+        complete: false,
+        paused: true,
+      });
+    });
+    expect(savedUids(imap, 'Archive')).toHaveLength(500);
+    const reads = historyReads(imap).length;
+
+    // Renumber the empty replacement so it has a new UIDVALIDITY but still starts at UID 1.
+    imap.removeFolder('Archive');
+    imap.addFolder('Archive');
+    imap.renumber('Archive');
+    const replacements = uids.map((uid) => {
+      const subject = `Replacement ${uid}`;
+      imap.deliver('Archive', { subject });
+      return { folder: 'Archive', uid, subject };
+    });
+    imap.server.historyFailure = undefined;
+    const relaunched = createImapInbox(imap.native);
+    await relaunched.load();
+
+    await expect(completed(relaunched)).resolves.toStrictEqual({
+      downloaded: 502,
+      total: 502,
+      complete: true,
+    });
+    expect(
+      savedMessages(imap, 'Archive').toSorted((a, b) => a.uid - b.uid),
+    ).toStrictEqual(replacements);
+    expect(savedUids(imap, 'INBOX')).toStrictEqual([1]);
+    expect(historyReads(imap).slice(reads)).not.toContain('history INBOX next');
   });
 
   it('reconciles expunges and arrivals that happen while the backfill runs', async () => {

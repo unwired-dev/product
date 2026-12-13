@@ -514,12 +514,17 @@ subject. A Pin by message ID opens only the message without a conversation ID.
 The reader gets the other message and its Sent Items reply together only after
 the test pins their conversation ID.
 
-In the [Thread attachment test](../packages/mail-core/test/microsoft-mail.test.ts),
+In the [Thread attachment tests](../packages/mail-core/test/microsoft-mail.test.ts),
 synthetic Graph returns HTTP 503 on the second page of a Sent reply’s attachment
 list. The reply stays readable and shows no partial list. Reopening it lists
 both files once. Downloading its `notes.txt` saves the reply’s bytes and leaves
-the Inbox message’s `notes.txt` available to download. This checks the adapter
-without a live mailbox or native client.
+the Inbox message’s `notes.txt` available to download.
+
+Another test delays a successful second page until a complete Thread refresh
+confirms the reply was deleted. The late page leaves the reply, its body and
+its files out of the open reader. The original message’s `notes.txt` still
+downloads with its own bytes. Both tests exercise the adapter without a live
+mailbox or native client.
 
 Shared tests drive the Microsoft Inbox through a controlled Graph mailbox: the
 first list and delta round, later changes after relaunch, partial and repeated delta identities, an expired delta link,
@@ -552,6 +557,12 @@ marks a Sent reply as read. Graph confirms the new folder with the read state.
 Before any refresh, the Inbox Thread shows only the unread original. Refreshing
 from the moved reply finds a newer message in Deleted Items and leaves the
 original out.
+
+Another test delays a search that found two replies in Sent Items. A Thread
+refresh sees one in Deleted Items and stops at 100 messages before reaching
+the other. When the search arrives, only the second reply joins the Inbox
+Thread. After Outlook moves the first reply back to Sent Items, a fresh
+search shows both.
 
 Registration-flow tests connect Microsoft mail as a Google or Apple
 account's first mailbox without asking Google for mail, and cover cancellation, refused
@@ -622,9 +633,16 @@ and read mail current during and after the pass, list a folder again after an
 expired delta link without lowering progress, stay incomplete when the last continued
 page's check is refused, pause on throttling and keep their place
 through a refused grant, remain incomplete when a new folder's first count request
-is throttled and recover after relaunch, and download 5,000 messages in bounded pages. The macOS
-`native/private-inbox/integration/history.zsh` runner repeats them with the signed
-native store holding the mailbox document and its history segments.
+is throttled and recover after relaunch, and download 5,000 messages in bounded pages.
+
+One test pauses a 300-message download and archives a message below the newest 200.
+Synthetic Graph moves it but loses the reply. On relaunch the saved action is
+still pending. Sync settles it without a second move and resumes the download
+without repeating a page. Archive holds the message once and the Inbox holds
+the other 299 messages.
+
+The macOS runner `native/private-inbox/integration/history.zsh` repeats these tests
+with the signed native store holding the mailbox document and its history segments.
 
 Sending tests in `packages/mail-core/test/microsoft-send.test.ts` send a threaded
 reply with an inline image, an attachment and Bcc once after the Undo Send Window and

@@ -86,6 +86,23 @@ const deltaReply = (url: string, value: readonly unknown[] | undefined) =>
 const unavailableMetadata = (url: string, status: number) =>
   /\/attachments(?:\?|$)/u.test(url) ? { status, body: '{}' } : undefined;
 
+const threadWithAttachments = () => {
+  const graph = createSyntheticGraph({ pageSize: 1 });
+  const conversation = 'plans';
+  const notes = { name: 'notes.txt', contentType: 'text/plain', bytes: [65] };
+  const opened = graph.deliver({ conversation, attachments: [notes] });
+  const sent = graph.deliver({
+    conversation,
+    folder: 'sentitems',
+    body: { contentType: 'text', content: 'Updated notes attached.' },
+    attachments: [
+      { ...notes, bytes: [66] },
+      { ...notes, name: 'agenda.txt' },
+    ],
+  });
+  return { graph, opened, sent, notes };
+};
+
 const failSecondAttachmentPageOnce = (id: string) => {
   let failed = false;
   return (url: string) => {
@@ -94,6 +111,27 @@ const failSecondAttachmentPageOnce = (id: string) => {
     }
     failed = true;
     return { status: 503, body: '{}' };
+  };
+};
+
+const holdSecondAttachmentPage = (
+  graph: ReturnType<typeof createSyntheticGraph>,
+  sent: string,
+) => {
+  const request = graph.native.graphRequest;
+  const secondPage = Promise.withResolvers<number>();
+  const release = Promise.withResolvers<undefined>();
+  graph.native.graphRequest = async (url, owner) => {
+    const page = await request(url, owner);
+    if (url.endsWith(`/${sent}/attachments?$skip=1`)) {
+      secondPage.resolve(page.status);
+      await release.promise;
+    }
+    return page;
+  };
+  return {
+    status: secondPage.promise,
+    release: () => release.resolve(undefined),
   };
 };
 
@@ -747,19 +785,7 @@ describe('reading Microsoft mail through Graph', () => {
 
   it('retries a Sent reply’s attachment pages without mixing files in the Thread', async () => {
     expect.hasAssertions();
-    const graph = createSyntheticGraph({ pageSize: 1 });
-    const conversation = 'plans';
-    const notes = { name: 'notes.txt', contentType: 'text/plain', bytes: [65] };
-    const opened = graph.deliver({ conversation, attachments: [notes] });
-    const sent = graph.deliver({
-      conversation,
-      folder: 'sentitems',
-      body: { contentType: 'text', content: 'Updated notes attached.' },
-      attachments: [
-        { ...notes, bytes: [66] },
-        { ...notes, name: 'agenda.txt' },
-      ],
-    });
+    const { graph, opened, sent, notes } = threadWithAttachments();
     const inbox = createInboxStore(
       interceptGraph(graph, failSecondAttachmentPageOnce(sent)),
       { provider: 'microsoft-graph' },
@@ -795,6 +821,42 @@ describe('reading Microsoft mail through Graph', () => {
     expect(inbox.messageAttachments(sent)?.[0]?.state.kind).toBe('downloaded');
     expect(inbox.messageAttachments(opened)).toMatchObject([available]);
     release();
+    close();
+  });
+
+  it('discards a Sent reply deleted while Graph lists its attachments', async () => {
+    expect.hasAssertions();
+    const { graph, opened, sent, notes } = threadWithAttachments();
+    const inbox = microsoftInbox(graph);
+    await inbox.load();
+    const close = inbox.retainMessage(opened);
+    await inbox.readMessage(opened);
+    await inbox.findThread(opened);
+    const thread = () =>
+      threadMessages(inbox.getSnapshot(), opened).map(({ id }) => id);
+    expect(thread()).toStrictEqual([sent, opened]);
+
+    const closeReply = inbox.retainMessage(sent);
+    const page = holdSecondAttachmentPage(graph, sent);
+    const reading = inbox.readMessage(sent);
+    await expect(Promise.race([page.status, reading])).resolves.toBe(200);
+    graph.purge(sent);
+    await expect(inbox.findThread(opened)).resolves.toBe('complete');
+    expect(thread()).toStrictEqual([opened]);
+
+    page.release();
+    await reading;
+    expect(thread()).toStrictEqual([opened]);
+    expect(inbox.messageBody(sent)).toBeUndefined();
+    expect(inbox.messageAttachments(sent)).toBeUndefined();
+    await inbox.downloadAttachment(
+      opened,
+      inbox.messageAttachments(opened)![0]!.locator,
+    );
+    expect([...graph.savedFiles.values()]).toStrictEqual([
+      { name: notes.name, bytes: Uint8Array.of(65) },
+    ]);
+    closeReply();
     close();
   });
 

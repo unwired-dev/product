@@ -484,20 +484,25 @@ type Held = Readonly<{ message: GmailMessage; at: number }>;
 // A change settled, or a deletion confirmed, while a provider read was under way: the labels its
 // provider confirmed, or none once it no longer had the message.
 type Observed = Readonly<{ at: number; labels: readonly string[] | undefined }>;
+type ThreadObservation = Readonly<{
+  completeAt: number;
+  sides: Map<string, Readonly<{ at: number; side: string }>>;
+}>;
 
 // Holds a provider's read of a Thread, which began at `since`, among the found messages. A Thread
 // never spans another Thread identity, whatever the provider answers. A message held from before
 // follows a move to either side so Undo can find it. A complete read also drops a held message
-// the provider no longer has, unless observed after the read began. Returns each message's side
-// and the IDs no longer held.
+// the provider no longer has, unless observed after the read began. Returns the IDs no longer held.
 const holdThread = (
   found: Map<string, Held>,
   {
+    threads,
     threadId,
     side,
     read: { messages, complete },
     since,
   }: Readonly<{
+    threads: Map<string, ThreadObservation>;
     threadId: string;
     side: string;
     read: ThreadRead;
@@ -505,15 +510,22 @@ const holdThread = (
   }>,
   hold: (message: GmailMessage, since: number) => void,
 ) => {
-  const sides = new Map(
-    messages.map((message) => [message.id, threadSide(message)]),
-  );
+  // A partial read confirms the side of each message it saw, but says nothing about the rest.
+  const previous = complete ? undefined : threads.get(threadId);
+  const observed: ThreadObservation = previous ?? {
+    completeAt: complete ? since : 0,
+    sides: new Map(),
+  };
+  for (const message of messages) {
+    observed.sides.set(message.id, { at: since, side: threadSide(message) });
+  }
+  threads.set(threadId, observed);
   const dropped = [...found.values()]
     .filter(
       ({ message, at }) =>
         complete &&
         message.threadId === threadId &&
-        !sides.has(message.id) &&
+        !observed.sides.has(message.id) &&
         at < since,
     )
     .map(({ message }) => message.id);
@@ -525,7 +537,7 @@ const holdThread = (
       hold(message, since);
     }
   }
-  return { sides, dropped };
+  return dropped;
 };
 
 // ponytail: opened bodies held in memory; reopening an older one reads the encrypted cache again.
@@ -1577,17 +1589,15 @@ export function createInboxStore(
   // A dropped reply stays gone even for a search begun during the Thread read. For a reply
   // never held here, an older search can also predate a move to or from Spam or Trash.
   const droppedResults = new Map<string, number>();
-  const completeThreads = new Map<
-    string,
-    Readonly<{ since: number; sides: ReadonlyMap<string, string> }>
-  >();
+  const threadReads = new Map<string, ThreadObservation>();
   const superseded = (message: GmailMessage, since: number) => {
-    const thread = completeThreads.get(message.threadId);
+    const thread = threadReads.get(message.threadId);
+    const seen = thread?.sides.get(message.id);
     return (
       (droppedResults.get(message.id) ?? 0) > since ||
-      (thread !== undefined &&
-        thread.since > since &&
-        thread.sides.get(message.id) !== threadSide(message))
+      (seen === undefined
+        ? (thread?.completeAt ?? 0) > since
+        : seen.at > since && seen.side !== threadSide(message))
     );
   };
   const stamp = () => {
@@ -1647,7 +1657,7 @@ export function createInboxStore(
             settledResults.clear();
             leftResults.clear();
             droppedResults.clear();
-            completeThreads.clear();
+            threadReads.clear();
           }
         }),
       ),
@@ -2103,7 +2113,7 @@ export function createInboxStore(
       settledResults.clear();
       leftResults.clear();
       droppedResults.clear();
-      completeThreads.clear();
+      threadReads.clear();
     }
     const before = shown?.document?.pending ?? [];
     shown = {
@@ -3596,7 +3606,7 @@ export function createInboxStore(
     settledResults.clear();
     leftResults.clear();
     droppedResults.clear();
-    completeThreads.clear();
+    threadReads.clear();
     pinnedReads.clear();
     requestedViews.clear();
     failedViews.clear();
@@ -4760,14 +4770,17 @@ export function createInboxStore(
             if (Option.isSome(read)) {
               // A message the provider no longer has is not held again by a read that began before;
               // one no longer held or listed releases its body and files, as settling does.
-              const { sides, dropped } = holdThread(
+              const dropped = holdThread(
                 found,
-                { threadId: thread.threadId, side, read: read.value, since },
+                {
+                  threads: threadReads,
+                  threadId: thread.threadId,
+                  side,
+                  read: read.value,
+                  since,
+                },
                 hold,
               );
-              if (read.value.complete) {
-                completeThreads.set(thread.threadId, { since, sides });
-              }
               for (const id of dropped) {
                 droppedResults.set(id, stamp());
                 if (!listed(id)) {
