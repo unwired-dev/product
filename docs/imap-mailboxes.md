@@ -435,9 +435,11 @@ under the same body budget, so it reopens offline and saved search matches it
 ([#3992](https://github.com/unwired-dev/product/issues/3992)). The folder's history records it
 until the message leaves that history: a move or a folder read marks it gone, an expunge check
 drops it, a new UIDVALIDITY discards the history, or the folder is retired. A body the budget
-evicted leaves the record the next time that history keeps a body. A segment that cannot be read
-leaves the cached messages searched. Scrolling past a folder's cached messages still shows only
-those messages.
+evicted leaves the record the next time that history keeps a body. If the device reports a
+segment as unavailable, saved search still covers cached mail and the other readable segments.
+The next search request retries that segment locally
+([#4196](https://github.com/unwired-dev/product/issues/4196)). Scrolling past a folder's
+cached messages still shows only those messages.
 
 ## Reading
 

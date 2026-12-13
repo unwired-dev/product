@@ -662,23 +662,35 @@ describe('saved search of IMAP downloaded history', () => {
     expect(imap.bodies.has(row.id)).toBe(false);
   });
 
-  it('leaves the cached rows and every other segment searchable when one segment cannot be read', async () => {
+  it('searches past an unavailable segment and recovers it locally on retry', async () => {
     expect.hasAssertions();
     const imap = createImap();
-    fill(imap, 'INBOX', 800);
+    fill(imap, 'INBOX', 1300);
     const inbox = await opened(imap);
-    vi.spyOn(imap.native, 'openMailboxSegment').mockRejectedValueOnce(
-      new Error('Synthetic damaged segment'),
-    );
+    const reads = imap.server.reads.length;
+    // The Apple bridge reports a damaged segment as unavailable. Fail the middle of three.
+    const read = imap.native.openMailboxSegment;
+    vi.spyOn(imap.native, 'openMailboxSegment')
+      .mockImplementationOnce(read)
+      .mockRejectedValueOnce({ code: 'unavailable' });
 
-    await searched(inbox, 'INBOX');
+    const end = await searched(inbox, 'INBOX');
 
-    // The newest segment, INBOX 799 down to 300, is the one that fails.
     const state = ready(inbox.getSnapshot());
     expect(subjects(state.messages)).toStrictEqual([
-      ...range('INBOX', 799, 600),
+      ...range('INBOX', 1299, 800),
       ...range('INBOX', 299, 0),
     ]);
-    expect(state.searchOnly).toHaveLength(300);
+    expect(state.searchOnly).toHaveLength(600);
+
+    await inbox.showOlder('INBOX', Infinity);
+    expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
+      range('INBOX', 1299, 0),
+    );
+    end();
+    expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
+      range('INBOX', 1299, 1100),
+    );
+    expect(imap.server.reads).toHaveLength(reads);
   });
 });
