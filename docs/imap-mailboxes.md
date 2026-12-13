@@ -894,6 +894,10 @@ in bounded reads while the Inbox keeps 200 recent messages, pauses on an outage 
 resumes after relaunch from the committed cursor, removes a message expunged during the
 download and adds one that arrived, restarts only the folder whose UIDVALIDITY changed,
 keeps history for a folder evicted from the cache, and reports a refused password.
+With controlled IMAP responses, it also pauses after saving 500 of 501 Archive
+messages. The server recreates Archive with a new UIDVALIDITY and reuses all 501
+UIDs for different messages. On relaunch the store saves each replacement once,
+discards the old page and keeps the Inbox history without downloading it again.
 `native/private-inbox/integration/history.zsh` runs these journeys and the Gmail
 history journeys against the real encrypted store in a signed Mac process.
 `test/imap-prefetch.test.ts` saves recent single-part bodies after synchronization
