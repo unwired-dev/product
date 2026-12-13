@@ -230,6 +230,35 @@ describe('organizing Microsoft mail through Graph', () => {
     expect(graph.modifies).toHaveLength(1);
   });
 
+  it('follows an Outlook move to Deleted Items when opening an unread Sent reply', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const conversation = 'plan';
+    const original = graph.deliver({ conversation });
+    const sent = graph.deliver({ conversation, folder: 'sentitems' });
+    const inbox = await opened(graph);
+    const thread = (id: string) => threadMessages(inbox.getSnapshot(), id);
+    await inbox.findThread(original);
+    const before = thread(original);
+    expect(before).toMatchObject([
+      { id: sent, unread: true },
+      { id: original, unread: true },
+    ]);
+
+    graph.move(sent, 'deleteditems');
+    await inbox.readOpened(required(before[0], 'the Sent reply'));
+
+    expect(graph.modifies).toStrictEqual([{ message: sent, read: true }]);
+    expect(thread(original)).toMatchObject([{ id: original, unread: true }]);
+    expect(thread(sent)).toMatchObject([
+      { id: sent, unread: false, labels: ['TRASH'] },
+    ]);
+
+    const deleted = graph.deliver({ conversation, folder: 'deleteditems' });
+    await expect(inbox.findThread(sent)).resolves.toBe('complete');
+    expect(thread(sent).map(({ id }) => id)).toStrictEqual([deleted, sent]);
+  });
+
   it('recovers a lost Delete response for a Sent reply held only through Thread history', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();
