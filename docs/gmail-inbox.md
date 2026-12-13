@@ -2254,6 +2254,10 @@ relaunch, removed labels, the bound of eight views and the listing that refills 
   and twelve account-wide, and the device and per-mailbox policies;
 - offline reopening, failures and recovery, mismatched cached bodies, removal with
   a message or mailbox, and late results after the Inbox closes;
+- an offline restart after reading a Sent reply through Thread history without
+  opening Sent (#4105). Only the Inbox message's body enters the cache. It reopens
+  without a download while the Thread read fails. On retry the readable reply
+  rejoins the Thread once. This test uses synthetic Gmail and storage;
 - Thread history across two synthetic Gmail connections with the same Thread and
   message IDs (#4014). When one connection loses an archived reply, its body
   reports missing and the next complete Thread read drops it. The other
