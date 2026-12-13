@@ -1,4 +1,10 @@
-import { createBodyLoads, createInboxStore } from '../src/inbox-store.ts';
+import assert from 'node:assert/strict';
+
+import {
+  createBodyLoads,
+  createInboxStore,
+  threadMessages,
+} from '../src/inbox-store.ts';
 import {
   createRemoteContentSettings,
   remoteContentPolicy,
@@ -85,6 +91,57 @@ describe('remote message content', () => {
     expect(third.shown().remote.pending).toStrictEqual([photo]);
     expect(gmail.remoteFetches).toHaveLength(3);
     third.release();
+  });
+
+  it('keeps a quoted image out of a Gmail Thread reply’s collapsed presentation', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const photo = 'https://images.example/new.png';
+    const quoted = 'https://earlier.example/old.png';
+    gmail.serveRemote(photo, { data: png(4, 3) });
+    const quotedImage = png(3, 2);
+    gmail.serveRemote(quoted, { data: quotedImage });
+    const original = gmail.deliver({ thread: 'a1' });
+    const reply = gmail.deliver({
+      thread: 'a1',
+      unread: false,
+      content: {
+        html: `<p>New plan</p><img src="${photo}"><div class="gmail_quote">Old plan<img src="${quoted}"></div>`,
+      },
+    });
+    gmail.setLabel(reply, 'INBOX', false);
+    gmail.setLabel(reply, 'SENT', true);
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    await inbox.findThread(original);
+    expect(threadMessages(inbox.getSnapshot(), original)).toMatchObject([
+      { id: reply, labels: ['SENT'] },
+      { id: original },
+    ]);
+
+    const view = await open(inbox, reply);
+    const consent = { network: true, reader: view.reader };
+    const collapsed = () => {
+      const body = inbox.messageBody(reply, view.reader);
+      assert.equal(body?.kind, 'ready');
+      const rich = body.presentation.withoutQuotedHistory?.rich;
+      assert.ok(rich);
+      return rich;
+    };
+    try {
+      await inbox.loadRemoteImages(reply, collapsed().remote.pending, consent);
+      expect(gmail.remoteFetches).toStrictEqual([photo]);
+      expect(view.shown().remote.pending).toStrictEqual([quoted]);
+
+      await inbox.loadRemoteImages(reply, view.shown().remote.pending, consent);
+      expect(gmail.remoteFetches).toStrictEqual([photo, quoted]);
+      expect(view.shown().document).toContain(quotedImage);
+      expect(collapsed().remote.images).toStrictEqual([photo]);
+      expect(collapsed().document).not.toContain(quotedImage);
+      expect(collapsed().document).not.toContain('Old plan');
+    } finally {
+      view.release();
+    }
   });
 
   it('preserves the network budget after twenty Ask cache misses', async () => {
