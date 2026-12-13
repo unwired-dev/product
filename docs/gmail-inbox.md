@@ -2245,6 +2245,11 @@ shows its oldest message. Retrying the first resumes at the failed page without
 contacting the second. The unified Inbox then lists each older message once under
 its own connection. This test uses simulated storage and makes no live requests.
 
+The unified Trash test (#4175) uses two synthetic Gmail connections with the same
+message ID. Gmail moves one message to the Inbox but loses the reply. Reopening
+the simulated cache shows a pending change only on that connection. Synchronizing
+clears it without a second write and leaves the other message in Trash.
+
 The shared integration tests drive the real synchronization through a controlled
 Gmail API and mailbox cache (`@private-email/mail-core/testing/gmail-mailbox`).
 They cover pagination, relaunch with history only, interrupted pages and commits,
