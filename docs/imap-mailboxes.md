@@ -436,8 +436,11 @@ under the same body budget, so it reopens offline and saved search matches it
 until the message leaves that history: a move or a folder read marks it gone, an expunge check
 drops it, a new UIDVALIDITY discards the history, or the folder is retired. A body the budget
 evicted leaves the record the next time that history keeps a body. A segment that cannot be read
-leaves the cached messages searched. Scrolling past a folder's cached messages still shows only
-those messages.
+leaves the cached messages searched. If a move succeeds while its segment is unreadable,
+the open mailbox remembers the removal. When the segment becomes readable again, saved
+search still excludes the source message for the rest of that session
+([#4190](https://github.com/unwired-dev/product/issues/4190)). Scrolling past a folder's
+cached messages still shows only those messages.
 
 ## Reading
 

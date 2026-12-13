@@ -495,7 +495,7 @@ describe('saved search of IMAP downloaded history', () => {
     expect(imap.bodies.has(expunged.id)).toBe(false);
   });
 
-  it('lets a kept history body go when its message moves while its segment cannot be read', async () => {
+  it('drops the body and keeps a moved row out of search when its segment becomes readable again', async () => {
     expect.hasAssertions();
     const imap = createImap();
     fill(imap, 'INBOX', 250);
@@ -506,15 +506,23 @@ describe('saved search of IMAP downloaded history', () => {
     await inbox.readMessage(row.id);
     end();
     expect(imap.cache.document).toContain(row.id);
-    vi.spyOn(imap.native, 'openMailboxSegment').mockRejectedValue(
-      new Error('Synthetic damaged segment'),
-    );
+    const segments = vi
+      .spyOn(imap.native, 'openMailboxSegment')
+      .mockRejectedValue(new Error('Synthetic damaged segment'));
 
     await inbox.organize(row, { kind: 'archive', destination: 'Archive' });
     await vi.waitFor(() => {
       expect(ready(inbox.getSnapshot()).pending).toBe(0);
     });
     expect(imap.cache.document).not.toContain(row.id);
+
+    segments.mockRestore();
+    const reads = imap.server.reads.length;
+    await searched(inbox, 'INBOX');
+    expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
+      range('INBOX', 249, 0).filter((subject) => subject !== row.subject),
+    );
+    expect(imap.server.reads).toHaveLength(reads);
   });
 
   it('keeps a body whose download ends after its search, which marked it read', async () => {
