@@ -881,22 +881,40 @@ describe('synchronizing a Gmail Inbox', () => {
   it('holds a result sent to Trash through a read of its Thread, so Undo returns it', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
-    const id = gmail.deliver({ subject: 'Invoice archived' });
-    gmail.archive(id);
+    const original = gmail.deliver();
+    const reply = gmail.deliver({
+      subject: 'Invoice reply',
+      thread: original,
+      unread: false,
+    });
+    gmail.archive(reply);
+    gmail.setLabel(reply, 'SENT', true);
     const inbox = createInboxStore(gmail.native);
     await inbox.load();
     await inbox.searchGmail('Invoice');
+    const thread = (opened: string) =>
+      threadMessages(inbox.getSnapshot(), opened).map(({ id }) => id);
     const held = () =>
-      ready(inbox.getSnapshot()).found?.find((message) => message.id === id);
+      ready(inbox.getSnapshot()).found?.find(({ id }) => id === reply);
     const result = held();
     assert.ok(result);
+    expect(thread(original)).toStrictEqual([reply, original]);
+
     await inbox.organize(result, gmailAction.trash);
-    await inbox.findThread(id);
+    await expect(inbox.findThread(reply)).resolves.toBe('complete');
+    expect(gmail.labelsOf(reply)).toContain('TRASH');
     expect(held()?.labels).toContain('TRASH');
+    expect(thread(reply)).toStrictEqual([reply]);
+    expect(thread(original)).toStrictEqual([original]);
+    expect(gmail.labelsOf(original)).toContain('INBOX');
 
     await inbox.undo();
-    expect(gmail.labelsOf(id)).not.toContain('TRASH');
-    expect(held()?.labels).not.toContain('TRASH');
+    expect(gmail.labelsOf(reply)).toStrictEqual(['SENT']);
+    expect(held()?.labels).toStrictEqual(['SENT']);
+    expect(thread(original)).toStrictEqual([reply, original]);
+    await expect(inbox.findThread(original)).resolves.toBe('complete');
+    expect(gmail.labelsOf(original)).toContain('INBOX');
+    expect(thread(original)).toStrictEqual([reply, original]);
   });
 
   it('rolls back a change to a search result a pinned Thread listed when the change cannot be saved', async () => {
