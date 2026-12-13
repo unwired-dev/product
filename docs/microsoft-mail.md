@@ -561,6 +561,11 @@ reply in Sent Items. Before the next page arrives, a search finds that reply in
 Deleted Items. The completed read adds the archived message and keeps the reply
 in Deleted Items. A fresh read picks up its return to Sent Items.
 
+If synthetic Graph returns HTTP 404 on the second page of a pinned Thread,
+the refresh fails and Pins keeps the previous messages until a retry succeeds.
+If Graph then finds neither the conversation nor a message with that ID,
+Pins clears the list for that Thread.
+
 History tests in `packages/mail-core/test/microsoft-history.test.ts` download the
 Inbox, Sent Items, Archive and a folder of the mailbox's own while leaving out Deleted
 Items, list messages sharing one receipt across pages once each, also when messages

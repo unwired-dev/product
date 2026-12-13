@@ -637,6 +637,48 @@ describe('reading the rest of a Thread from its provider', () => {
     expect(threadOf(inbox, opened)).toStrictEqual([second, first, opened]);
   });
 
+  it('keeps a pinned Microsoft Thread when Graph cannot find the next page', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 2 });
+    const inbox = createInboxStore(graph.native, {
+      provider: 'microsoft-graph',
+    });
+    await inbox.load();
+    const conversation = 'plan';
+    const read = async () => {
+      const status = await inbox.readPinnedThread(conversation);
+      const mail = await inbox.savedThreadMail([conversation]);
+      assert.ok(mail?.kind === 'read');
+      return { status, ids: mail.messages.map(({ id }) => id) };
+    };
+    const received = graph.deliver({ conversation });
+    const sent = graph.deliver({ conversation, folder: 'sentitems' });
+    await expect(read()).resolves.toStrictEqual({
+      status: 'read',
+      ids: [sent, received],
+    });
+
+    graph.purge(sent);
+    const first = graph.deliver({ conversation });
+    const second = graph.deliver({ conversation });
+    onNextThreadContinuation(graph, () => graph.fail({ status: 404 }));
+    await expect(read()).resolves.toStrictEqual({
+      status: 'failed',
+      ids: [sent, received],
+    });
+    expect(heldMessage(inbox, first)).toBeUndefined();
+
+    await expect(read()).resolves.toStrictEqual({
+      status: 'read',
+      ids: [second, first, received],
+    });
+
+    for (const id of [received, first, second]) {
+      graph.purge(id);
+    }
+    await expect(read()).resolves.toStrictEqual({ status: 'read', ids: [] });
+  });
+
   it.each([50, 60])(
     'keeps a Sent reply missing from an incomplete Microsoft Thread read with pages of %i',
     async (pageSize) => {
