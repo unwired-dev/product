@@ -406,7 +406,9 @@ failure pauses both kinds of work until the next Inbox synchronization.
 - When a pass reaches the oldest UID, messages that arrived since the pass started
   are read in a further pass. When the downloaded count then exceeds the server's
   message count, every segment is checked against the server, at most 500 known UIDs
-  per read, and messages expunged meanwhile are removed. A completed folder is
+  per read, and messages expunged meanwhile are removed. If the count falls again
+  and there are still more saved messages than the server reports, the check
+  restarts to catch deletions from segments it already checked. A completed folder is
   checked once per launch and read again after new arrivals.
 - History does not count against the Inbox's 200 recent messages or the eight cached
   folders: evicting an opened folder's cache keeps its history. A folder the refreshed

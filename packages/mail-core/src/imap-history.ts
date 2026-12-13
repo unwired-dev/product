@@ -194,7 +194,7 @@ export function applyHistoryRead(
     ...history,
     total: read.total,
   };
-  if (base.checking !== undefined) {
+  if (history?.checking !== undefined) {
     const present = new Set(read.present);
     const { segments, next, written } = reconciled(
       base,
@@ -209,6 +209,14 @@ export function applyHistoryRead(
       segments,
       checking: next,
     };
+    // A further drop can be a deletion from a segment we already checked.
+    if (
+      history.checking > 0 &&
+      read.total < history.total &&
+      downloaded(updated) > read.total
+    ) {
+      return { history: { ...updated, checking: 0 }, written, settled: false };
+    }
     return next < segments.length
       ? { history: updated, written, settled: false }
       : { ...decided(updated, read, true), written };

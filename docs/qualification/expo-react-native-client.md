@@ -44,6 +44,17 @@ passed all 49 Microsoft tests and 120 of 121 overall. Only the Gmail saved
 arrivals check failed ([#4178](https://github.com/unwired-dev/product/issues/4178)).
 This run did not exercise live Graph or the app UI.
 
+## IMAP deletions during history reconciliation, 2026-12-13
+
+On macOS 27.2.1 with Xcode 27.2, `mise exec -- zsh native/private-inbox/integration/history.zsh`
+passed all 14 IMAP tests against signed Mac storage. In
+[#4202](https://github.com/unwired-dev/product/issues/4202), the controlled server
+removed a second message from a batch the store had already checked. Saved search
+returned exactly the 1,098 surviving messages without another server read.
+The run passed 124 of 125 tests overall. The Gmail saved arrivals check failed
+([#4178](https://github.com/unwired-dev/product/issues/4178)). This run did not
+exercise live providers or the app UI.
+
 ## iPad Command Palette query hit area, 2026-12-10
 
 [#3700](https://github.com/unwired-dev/product/issues/3700) gives the iPad palette's **Type a
