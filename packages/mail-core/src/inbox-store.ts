@@ -1648,9 +1648,7 @@ export function createInboxStore(
         }),
       ),
     );
-  // The messages each pinned Thread none of whose messages this device saved last answered when
-  // read from its provider; those still held list with the saved mail of pinned Threads until the
-  // open Inbox closes.
+  // Provider reads supply a pinned Thread's messages until this device saves its mail.
   const pinnedReads = new Map<string, readonly string[]>();
 
   // Views a reader asked to open, in request order, until the saved document lists each first;
@@ -4731,8 +4729,7 @@ export function createInboxStore(
 
   // Reads a Thread from its provider and holds its messages for the reader, as search results are
   // held: the provider's answer, none when it has no such Thread, or undefined when the mailbox
-  // closed or changed meanwhile. `answered` hears the IDs of the Thread's messages the provider
-  // answered, none when it has no such Thread, before the windows do.
+  // closed or changed meanwhile. Pins hears the answer before the windows do.
   const holdProviderThread = (
     scope: MailboxScope,
     reading: number,
@@ -4746,7 +4743,7 @@ export function createInboxStore(
       id?: string;
       threadId: string;
       side?: string;
-      answered?: (ids: readonly string[]) => void;
+      answered?: (read: ThreadRead | undefined) => void;
     }>,
   ) =>
     foreground.withPermit(
@@ -4774,12 +4771,7 @@ export function createInboxStore(
                 }
               }
             }
-            answered?.(
-              Option.match(read, {
-                onNone: () => [],
-                onSome: ({ messages }) => messages.map(({ id }) => id),
-              }),
-            );
+            answered?.(Option.getOrUndefined(read));
             publish(render());
             return read;
           }),
@@ -5419,8 +5411,15 @@ export function createInboxStore(
         holdProviderThread(scope, reading, {
           mailbox,
           threadId: thread,
-          answered: (ids) => {
-            pinnedReads.set(thread, [...new Set(ids)]);
+          answered: (read) => {
+            // Only a complete answer can confirm that an omitted reply is gone.
+            const ids = new Set(
+              read?.complete === false ? pinnedReads.get(thread) : undefined,
+            );
+            for (const { id } of read?.messages ?? []) {
+              ids.add(id);
+            }
+            pinnedReads.set(thread, [...ids]);
           },
         }).pipe(
           Effect.map(() => answered('read')),
