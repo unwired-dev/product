@@ -10,7 +10,7 @@ import * as Schema from 'effect/Schema';
 
 import type { GmailInbox, MessageBodyState } from '../src/inbox-store.ts';
 
-import { createInboxStore } from '../src/inbox-store.ts';
+import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
 import { inspectImage } from '../src/inline-images.ts';
 import {
   inspectLink,
@@ -932,6 +932,42 @@ describe('the isolated rich reader', () => {
         .map(({ text }) => text)
         .join(''),
     ).toContain('https://bank.invalid/1');
+  });
+
+  it('keeps inline images separate when a Sent reply reuses the Inbox message’s Content-ID', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const deliver = (bytes: readonly number[]) =>
+      gmail.deliver({
+        thread: 'a1',
+        content: {
+          html: '<p>Logo</p><img src="cid:logo">',
+          images: [{ contentId: 'logo', mimeType: 'image/png', bytes }],
+        },
+      });
+    const original = png(40, 30);
+    const replacement = png(80, 60);
+    const received = deliver(original);
+    const sent = deliver(replacement);
+    gmail.archive(sent);
+    gmail.setLabel(sent, 'SENT', true);
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const thread = () =>
+      threadMessages(inbox.getSnapshot(), received).map(({ id }) => id);
+    expect(thread()).toStrictEqual([received]);
+    await inbox.findThread(received);
+    expect(thread()).toStrictEqual([sent, received]);
+
+    inbox.retainMessage(received);
+    inbox.retainMessage(sent);
+    await Promise.all([inbox.readMessage(received), inbox.readMessage(sent)]);
+    const images = (id: string) =>
+      rich(inbox.messageBody(id)).document.match(/src="data:image\/[^"]+"/gu);
+    const source = (bytes: readonly number[]) =>
+      `src="data:image/png;base64,${Buffer.from(bytes).toString('base64')}"`;
+    expect(images(received)).toStrictEqual([source(original)]);
+    expect(images(sent)).toStrictEqual([source(replacement)]);
   });
 
   it('resolves visible inline images within bounds and keeps them for provider-free opens', async () => {

@@ -2240,6 +2240,9 @@ relaunch, removed labels, the bound of eight views and the listing that refills 
   unreferenced parts refused or never fetched), kept for provider-free opens and
   resolved later for bodies cached without them; explicit opens resolve all
   visible, sanitized CID references without viewport admission;
+- an Inbox message and a Sent reply fetched through Thread history reuse the
+  same Content-ID and attachment ID in synthetic Gmail (#4115). With both
+  messages open, each rich document contains only its own image bytes.
 - the image budget shared by displayed bodies and independent readers of the
   same message, stable existing documents when another reader joins, and
   owner-generation fencing of reservation mutations and reader closure;
