@@ -253,6 +253,36 @@ const unmarked = (native: Native, asks: (url: string) => boolean): Native => ({
 });
 
 describe('the saved Microsoft mail of some Threads', () => {
+  it('keeps an omitted pinned Sent reply until a complete Microsoft Thread read confirms its deletion', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const inbox = await synchronized(
+      createInbox(graph.native, 'microsoft-graph'),
+    );
+    const conversation = 'pinned';
+    const refresh = async () => {
+      await inbox.readPinnedThread(conversation);
+      return ids(await inbox.savedThreadMail([conversation]));
+    };
+    const original = graph.deliver({ conversation });
+    const sent = graph.deliver({ conversation, folder: 'sentitems' });
+    await expect(refresh()).resolves.toStrictEqual([sent, original]);
+
+    graph.purge(sent);
+    const replies = Array.from({ length: 99 }, () =>
+      graph.deliver({ conversation }),
+    ).toReversed();
+    const beyondLimit = graph.deliver({ conversation });
+    await expect(refresh()).resolves.toStrictEqual([
+      ...replies,
+      sent,
+      original,
+    ]);
+
+    graph.purge(beyondLimit);
+    await expect(refresh()).resolves.toStrictEqual([...replies, original]);
+  });
+
   it('lists a conversation across folders, without drafts or other conversations', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();

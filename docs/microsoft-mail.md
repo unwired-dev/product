@@ -501,6 +501,12 @@ share the same conversation and message IDs. Pins lists each mailbox’s own Inb
 message and Sent reply once. Only the mailbox missing the Thread asks Graph for it.
 Unpinning the saved Thread leaves both messages from the other mailbox in Pins.
 
+In `packages/mail-core/test/thread-mail.test.ts`, synthetic Graph omits a deleted
+Sent reply from an incomplete refresh of a pinned Thread
+([#4095](https://github.com/unwired-dev/product/issues/4095)). Pins keeps the reply
+alongside the 100 distinct messages returned, newest first. The next complete read
+removes the reply. This checks the store without a live mailbox or native client.
+
 In another Pins test, synthetic Graph returns three messages with the same
 subject. A Pin by message ID opens only the message without a conversation ID.
 The reader gets the other message and its Sent Items reply together only after

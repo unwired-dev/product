@@ -536,10 +536,12 @@ provider, as [`findThread`](catch-up.md#thread-view) reads the rest of a Thread,
 messages for the reader until the Inbox closes ([#3713](https://github.com/unwired-dev/product/issues/3713)).
 A Microsoft message Graph named no conversation for is pinned by its own ID, so Graph is asked for
 that message once no conversation has the ID.
-`savedThreadMail` then answers those the provider last answered for that Thread, but Drafts, Spam and Trash,
-still without asking the provider, until a message of the Thread is saved; the saved copies list
-from then on. It resolves `read` once the
-provider answered, also with no such Thread, and `failed` when it could not be read.
+`savedThreadMail` then lists the messages the provider returned, excluding Drafts, Spam
+and Trash, without asking the provider again. An incomplete Microsoft read adds new
+messages and keeps previously loaded replies it omits. A complete read replaces the
+list. Once the device saves a message of the Thread, Pins shows only saved copies.
+`readPinnedThread` resolves `read` when the provider answers, even with no such Thread,
+and `failed` when it could not be read.
 
 If Microsoft repeats a message across pages, Pins lists it once by message ID
 ([#4053](https://github.com/unwired-dev/product/issues/4053)). In the synthetic Graph
