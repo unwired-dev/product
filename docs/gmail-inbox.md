@@ -2227,6 +2227,12 @@ with one change pending, while Gmail still has it unread. Reconnecting applies
 the change and resumes at the fourth page. The Inbox lists all 400 messages once,
 in order.
 
+In the label recovery test (#4168), Gmail moves an older message from Travel to
+Receipts while the Inbox is closed. The message falls outside both labels’ newest
+200 rows. On relaunch the download resumes at the fourth page. Scrolling both
+labels makes no further Gmail requests and shows the message once, in date order,
+only in Receipts. The test uses controlled Gmail responses and simulated storage.
+
 In the shared mailbox test (#4162), two synthetic Gmail connections have the same
 message IDs. One download pauses after 200 messages while the other finishes and
 shows its oldest message. Retrying the first resumes at the failed page without
