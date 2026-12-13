@@ -1291,7 +1291,7 @@ export function createImapInbox(
   const found = new Map<string, ImapMessage>();
   // Saved searches under way in each folder, which also list its downloaded history, and the
   // segments of that history read for them, by name; a renamed segment is read again (#3977).
-  const historySearches = new Map<string, number>();
+  const historySearches = new Map<string, Set<symbol>>();
   const searchedSegments = new Map<
     string,
     ReadonlyMap<string, readonly ImapMessage[]>
@@ -1866,12 +1866,14 @@ export function createImapInbox(
     (
       document?.history?.find(({ folder }) => folder === name)?.segments ?? []
     ).map((segment) => segment.name);
-  const readSearched = (name: string) =>
+  // Capture the searches before waiting for the permit. A later search of the same folder
+  // gets a new set once the last window ends its search.
+  const readSearched = (name: string, active = historySearches.get(name)) =>
     searchReads.withPermit(
       Effect.gen(function* () {
         const scope = opened;
         const known = searchedSegments.get(name);
-        if (scope === undefined || known === undefined) {
+        if (scope === undefined || known === undefined || !active?.size) {
           return;
         }
         const read = new Map<string, readonly ImapMessage[]>();
@@ -1886,6 +1888,9 @@ export function createImapInbox(
                 Effect.logError('IMAP history search failed:', diagnostic),
             ),
           );
+          if (active.size === 0 || !owns(scope)) {
+            return;
+          }
           if (rows !== undefined) {
             read.set(segment, rows);
           }
@@ -4758,19 +4763,15 @@ export function createImapInbox(
     // folder's downloaded history, which its listing then shows as `searchOnly`. The returned
     // function ends it. Searches keep counting across the Inbox's reloads.
     searchHistory: (folder: string) => {
-      historySearches.set(folder, (historySearches.get(folder) ?? 0) + 1);
+      const active = historySearches.get(folder) ?? new Set<symbol>();
+      const token = Symbol('IMAP history search');
+      active.add(token);
+      historySearches.set(folder, active);
       if (!searchedSegments.has(folder)) {
         searchedSegments.set(folder, new Map());
       }
-      let ended = false;
       return () => {
-        if (ended) {
-          return;
-        }
-        ended = true;
-        const count = (historySearches.get(folder) ?? 1) - 1;
-        if (count > 0) {
-          historySearches.set(folder, count);
+        if (!active.delete(token) || active.size > 0) {
           return;
         }
         historySearches.delete(folder);
