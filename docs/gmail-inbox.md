@@ -2349,6 +2349,14 @@ across readers from different mailboxes, with independent release on removal. Re
 first again without duplicating it, switch between **All Inboxes** and one mailbox,
 recover a refused mailbox while the other stays readable, and confirm a removal.
 
+The [unified Archive test](../packages/mail-core/test/unified-mailboxes.test.ts)
+for #4184 starts with the newest 200 messages each from Gmail and Microsoft
+and one cached IMAP message. Scrolling reveals the 201st message from each
+of Gmail and Microsoft without another provider request. All three messages
+with the same timestamp appear once in connection order. An IMAP folder named
+Archive without the special-use role stays out. The test uses controlled
+provider responses. Scrolling beyond the IMAP cache remains open in #4183.
+
 The #617 shared tests drive two controlled Gmail mailboxes through application
 lifecycles:
 
