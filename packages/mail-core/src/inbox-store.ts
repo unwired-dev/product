@@ -488,8 +488,8 @@ type Observed = Readonly<{ at: number; labels: readonly string[] | undefined }>;
 // Holds a provider's read of a Thread, which began at `since`, among the found messages. A Thread
 // never spans another Thread identity, whatever the provider answers. A message held from before
 // follows a move to either side so Undo can find it. A complete read also drops a held message
-// the provider no longer has, unless observed after the read began. Returns the IDs read and those
-// no longer held.
+// the provider no longer has, unless observed after the read began. Returns each message's side
+// and the IDs no longer held.
 const holdThread = (
   found: Map<string, Held>,
   {
@@ -505,13 +505,15 @@ const holdThread = (
   }>,
   hold: (message: GmailMessage, since: number) => void,
 ) => {
-  const read = new Set(messages.map(({ id }) => id));
+  const sides = new Map(
+    messages.map((message) => [message.id, threadSide(message)]),
+  );
   const dropped = [...found.values()]
     .filter(
       ({ message, at }) =>
         complete &&
         message.threadId === threadId &&
-        !read.has(message.id) &&
+        !sides.has(message.id) &&
         at < since,
     )
     .map(({ message }) => message.id);
@@ -523,7 +525,7 @@ const holdThread = (
       hold(message, since);
     }
   }
-  return { ids: read, dropped };
+  return { sides, dropped };
 };
 
 // ponytail: opened bodies held in memory; reopening an older one reads the encrypted cache again.
@@ -1573,17 +1575,19 @@ export function createInboxStore(
   // however it left, as when an adopted cache no longer has it.
   const leftResults = new Map<string, number>();
   // A dropped reply stays gone even for a search begun during the Thread read. For a reply
-  // never held here, only a search older than the complete Thread read is stale.
+  // never held here, an older search can also predate a move to or from Spam or Trash.
   const droppedResults = new Map<string, number>();
   const completeThreads = new Map<
     string,
-    Readonly<{ since: number; ids: ReadonlySet<string> }>
+    Readonly<{ since: number; sides: ReadonlyMap<string, string> }>
   >();
-  const droppedSince = ({ id, threadId }: GmailMessage, since: number) => {
-    const thread = completeThreads.get(threadId);
+  const superseded = (message: GmailMessage, since: number) => {
+    const thread = completeThreads.get(message.threadId);
     return (
-      (droppedResults.get(id) ?? 0) > since ||
-      (thread !== undefined && thread.since > since && !thread.ids.has(id))
+      (droppedResults.get(message.id) ?? 0) > since ||
+      (thread !== undefined &&
+        thread.since > since &&
+        thread.sides.get(message.id) !== threadSide(message))
     );
   };
   const stamp = () => {
@@ -1614,7 +1618,7 @@ export function createInboxStore(
     const latest = settledResults.get(message.id)?.at(-1);
     if (
       (found.get(message.id)?.at ?? 0) > since ||
-      droppedSince(message, since)
+      superseded(message, since)
     ) {
       return;
     }
@@ -1648,9 +1652,7 @@ export function createInboxStore(
         }),
       ),
     );
-  // The messages each pinned Thread none of whose messages this device saved last answered when
-  // read from its provider; those still held list with the saved mail of pinned Threads until the
-  // open Inbox closes.
+  // Provider reads supply a pinned Thread's messages until this device saves its mail.
   const pinnedReads = new Map<string, readonly string[]>();
 
   // Views a reader asked to open, in request order, until the saved document lists each first;
@@ -4731,8 +4733,7 @@ export function createInboxStore(
 
   // Reads a Thread from its provider and holds its messages for the reader, as search results are
   // held: the provider's answer, none when it has no such Thread, or undefined when the mailbox
-  // closed or changed meanwhile. `answered` hears the IDs of the Thread's messages the provider
-  // answered, none when it has no such Thread, before the windows do.
+  // closed or changed meanwhile. Pins hears the answer before the windows do.
   const holdProviderThread = (
     scope: MailboxScope,
     reading: number,
@@ -4746,7 +4747,7 @@ export function createInboxStore(
       id?: string;
       threadId: string;
       side?: string;
-      answered?: (ids: readonly string[]) => void;
+      answered?: (read: ThreadRead | undefined) => void;
     }>,
   ) =>
     foreground.withPermit(
@@ -4759,13 +4760,13 @@ export function createInboxStore(
             if (Option.isSome(read)) {
               // A message the provider no longer has is not held again by a read that began before;
               // one no longer held or listed releases its body and files, as settling does.
-              const { ids, dropped } = holdThread(
+              const { sides, dropped } = holdThread(
                 found,
                 { threadId: thread.threadId, side, read: read.value, since },
                 hold,
               );
               if (read.value.complete) {
-                completeThreads.set(thread.threadId, { since, ids });
+                completeThreads.set(thread.threadId, { since, sides });
               }
               for (const id of dropped) {
                 droppedResults.set(id, stamp());
@@ -4774,12 +4775,7 @@ export function createInboxStore(
                 }
               }
             }
-            answered?.(
-              Option.match(read, {
-                onNone: () => [],
-                onSome: ({ messages }) => messages.map(({ id }) => id),
-              }),
-            );
+            answered?.(Option.getOrUndefined(read));
             publish(render());
             return read;
           }),
@@ -5137,7 +5133,12 @@ export function createInboxStore(
               ? undefined
               : cachedMessages(shown.document).find(
                   ({ id }) => id === message.id,
-                )) ?? message,
+                )) ??
+              (state.kind === 'ready'
+                ? listedMessage(state, message.id)
+                : undefined) ??
+              found.get(message.id)?.message ??
+              message,
           ),
         )
         .includes('UNREAD')
@@ -5419,8 +5420,15 @@ export function createInboxStore(
         holdProviderThread(scope, reading, {
           mailbox,
           threadId: thread,
-          answered: (ids) => {
-            pinnedReads.set(thread, [...new Set(ids)]);
+          answered: (read) => {
+            // Only a complete answer can confirm that an omitted reply is gone.
+            const ids = new Set(
+              read?.complete === false ? pinnedReads.get(thread) : undefined,
+            );
+            for (const { id } of read?.messages ?? []) {
+              ids.add(id);
+            }
+            pinnedReads.set(thread, [...ids]);
           },
         }).pipe(
           Effect.map(() => answered('read')),

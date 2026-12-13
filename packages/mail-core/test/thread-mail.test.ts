@@ -253,6 +253,36 @@ const unmarked = (native: Native, asks: (url: string) => boolean): Native => ({
 });
 
 describe('the saved Microsoft mail of some Threads', () => {
+  it('keeps an omitted pinned Sent reply until a complete Microsoft Thread read confirms its deletion', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const inbox = await synchronized(
+      createInbox(graph.native, 'microsoft-graph'),
+    );
+    const conversation = 'pinned';
+    const refresh = async () => {
+      await inbox.readPinnedThread(conversation);
+      return ids(await inbox.savedThreadMail([conversation]));
+    };
+    const original = graph.deliver({ conversation });
+    const sent = graph.deliver({ conversation, folder: 'sentitems' });
+    await expect(refresh()).resolves.toStrictEqual([sent, original]);
+
+    graph.purge(sent);
+    const replies = Array.from({ length: 99 }, () =>
+      graph.deliver({ conversation }),
+    ).toReversed();
+    const beyondLimit = graph.deliver({ conversation });
+    await expect(refresh()).resolves.toStrictEqual([
+      ...replies,
+      sent,
+      original,
+    ]);
+
+    graph.purge(beyondLimit);
+    await expect(refresh()).resolves.toStrictEqual([...replies, original]);
+  });
+
   it('lists a conversation across folders, without drafts or other conversations', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();
@@ -765,7 +795,7 @@ describe('the saved IMAP mail of some Threads', () => {
 describe("the saved IMAP mail of an opened message's Thread", () => {
   const root = '<plans@example.invalid>';
 
-  it('opens the same Thread offline from either reply when the original is missing', async () => {
+  it('opens a Thread across Sent history pages offline and keeps the newest quote collapsible on fallback', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
     imap.addFolder('Sent', ['sent']);
@@ -777,15 +807,37 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
       messageId: parent,
       inReplyTo: root,
     })}.INBOX`;
-    const sent = `3.${imap.deliver('Sent', {
-      subject,
-      received: day(2),
-      inReplyTo: parent,
-      firstReference: root,
+    const reply = { subject, inReplyTo: parent, firstReference: root };
+    const older = `3.${imap.deliver('Sent', { ...reply, received: day(2) })}.Sent`;
+    // The newest reply and 499 unrelated messages fill Sent's first history page.
+    for (let index = 0; index < 499; index += 1) {
+      imap.deliver('Sent', { subject, received: day(3) + index });
+    }
+    const newest = `3.${imap.deliver('Sent', {
+      ...reply,
+      received: day(4),
+      raw: [
+        'MIME-Version: 1.0',
+        'Content-Type: multipart/alternative; boundary="reply"',
+        '',
+        '--reply',
+        'Content-Type: text/plain',
+        '',
+        'Friday works.',
+        '',
+        '> Which day?',
+        '--reply',
+        'Content-Type: text/html',
+        '',
+        '<p>Friday works.</p><blockquote type="cite">Which day?</blockquote>',
+        '--reply--',
+      ].join('\r\n'),
     })}.Sent`;
-    imap.deliver('INBOX', { subject, received: day(3) });
+    imap.deliver('INBOX', { subject, received: day(5) });
     const inbox = await downloaded(imap);
     await inbox.openFolder('Sent');
+    inbox.retainMessage(newest);
+    await inbox.readMessage(newest);
     inbox.forget();
 
     imap.server.failure = 'offline';
@@ -793,9 +845,32 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
     onTestFinished(() => reopened.forget());
     await reopened.load();
     const reads = imap.server.reads.length;
-    const expected = [sent, received];
-    expect(ids(await reopened.savedThread(sent))).toStrictEqual(expected);
-    expect(ids(await reopened.savedThread(received))).toStrictEqual(expected);
+    expect(reopened.message(older)).toBeUndefined();
+    for (const id of [newest, received, older]) {
+      expect(ids(await reopened.savedThread(id))).toStrictEqual([
+        newest,
+        older,
+        received,
+      ]);
+    }
+    reopened.retainMessage(newest);
+    await reopened.readMessage(newest);
+    const body = reopened.messageBody(newest);
+    assert.equal(body?.kind, 'ready');
+    expect(body.presentation.rich?.document).toContain('Which day?');
+    reopened.discardRichMessage(newest, body.presentation);
+    const fallback = reopened.messageBody(newest);
+    assert.equal(fallback?.kind, 'ready');
+    const answer = [{ text: 'Friday works.' }];
+    expect(fallback.presentation).toStrictEqual({
+      readable: {
+        paragraphs: [answer, [{ text: '> Which day?' }]],
+        hidesImages: false,
+      },
+      withoutQuotedHistory: {
+        readable: { paragraphs: [answer], hidesImages: false },
+      },
+    });
     expect(imap.server.reads).toHaveLength(reads);
   });
 
@@ -869,6 +944,45 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
       kind: 'ready',
       presentation: { readable: { paragraphs: [[{ text: 'Friday works.' }]] } },
     });
+  });
+
+  it('discards a Thread read when a reply’s folder becomes Trash during the lookup', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Bin');
+    imap.addFolder('Old Bin');
+    imap.addFolder('Sent', ['sent']);
+    const opened = `7.${imap.deliver('INBOX', {
+      subject: 'Plans',
+      received: day(1),
+      messageId: root,
+    })}.INBOX`;
+    const reply = { subject: 'Re: Plans', received: day(2), inReplyTo: root };
+    const sent = `3.${imap.deliver('Sent', reply)}.Sent`;
+    const removed = `3.${imap.deliver('Bin', { ...reply, received: day(3) })}.Bin`;
+    const inbox = await downloaded(imap);
+    inbox.choose({ trash: 'Old Bin' });
+    const reads = imap.server.reads.length;
+    const { openMailboxSegment } = imap.native;
+    vi.spyOn(imap.native, 'openMailboxSegment').mockImplementationOnce(
+      async (...args) => {
+        const segment = await openMailboxSegment(...args);
+        inbox.choose({ trash: 'Bin' });
+        return segment;
+      },
+    );
+    expect([
+      await inbox.savedThread(opened),
+      inbox.message(removed),
+    ]).toStrictEqual([undefined, undefined]);
+    expect(ids(await inbox.savedThread(opened))).toStrictEqual([sent, opened]);
+    inbox.choose(undefined);
+    expect(ids(await inbox.savedThread(opened))).toStrictEqual([
+      removed,
+      sent,
+      opened,
+    ]);
+    expect(imap.server.reads).toHaveLength(reads);
   });
 
   it('discards a saved Thread read across a lock even when the same mailbox generation reopens', async () => {

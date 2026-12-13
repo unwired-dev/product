@@ -1586,6 +1586,31 @@ describe('gmail history backfill', () => {
     expect(gmail.requests).toHaveLength(requests);
   });
 
+  it('marks a message read from All Mail history after Gmail marked it unread since the Thread loaded', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const archived = gmail.deliver({ thread: 'a1', unread: false });
+    gmail.archive(archived);
+    mailbox(gmail, 200, 0);
+    const reply = gmail.deliver({ thread: 'a1' });
+    const inbox = createInbox(gmail.native);
+    await inbox.load();
+    await backfilled(inbox);
+    await inbox.findThread(reply);
+    expect(ready(inbox.getSnapshot()).found).toContainEqual(
+      expect.objectContaining({ id: archived, unread: false }),
+    );
+    await inbox.openView(allMail);
+    await scrolled(inbox, allMail, 202);
+
+    gmail.setLabel(archived, 'UNREAD', true);
+    await inbox.load();
+    const row = at(shown(inbox, allMail), -1);
+    expect(row).toMatchObject({ id: archived, unread: true });
+    await inbox.readOpened(row);
+    expect(gmail.labelsOf(archived)).not.toContain('UNREAD');
+  });
+
   it('keeps read, archive and deleted settlement on revealed mail if history refresh fails', async () => {
     expect.hasAssertions();
     const gmail = createGmail();

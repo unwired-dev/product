@@ -490,10 +490,22 @@ read it from the root `.env.local` or the `MICROSOFT_GRAPH_CLIENT_ID` repository
 
 ## Deterministic evidence
 
+In `packages/mail-core/test/unified-mailboxes.test.ts`, All Mail groups an unread
+Inbox message and a read Sent Items reply from synthetic Graph. The Thread row
+shows the newer reply, counts two messages and stays unread. Deleted Items
+stays out. A Gmail Thread with the same ID gets its own row, as does each of
+two Graph messages with the same subject and empty conversation IDs.
+
 In `packages/mail-core/test/pins-mailbox.test.ts`, two synthetic Microsoft mailboxes
 share the same conversation and message IDs. Pins lists each mailbox’s own Inbox
 message and Sent reply once. Only the mailbox missing the Thread asks Graph for it.
 Unpinning the saved Thread leaves both messages from the other mailbox in Pins.
+
+In `packages/mail-core/test/thread-mail.test.ts`, synthetic Graph omits a deleted
+Sent reply from an incomplete refresh of a pinned Thread
+([#4095](https://github.com/unwired-dev/product/issues/4095)). Pins keeps the reply
+alongside the 100 distinct messages returned, newest first. The next complete read
+removes the reply. This checks the store without a live mailbox or native client.
 
 In another Pins test, synthetic Graph returns three messages with the same
 subject. A Pin by message ID opens only the message without a conversation ID.
@@ -517,7 +529,16 @@ and move requests, nested folder listing by path and its limit, Undo, an outage 
 throttling and server errors, a concurrent Outlook move, incomplete placement
 replies, a deleted message or folder, missing folder roles, a read-only grant,
 actions Microsoft lacks, search across folders and pages, and that changes reach only
-the connection that showed the message. Registration-flow tests connect Microsoft mail as a Google or Apple
+the connection that showed the message.
+
+In `packages/mail-core/test/microsoft-organize.test.ts`, synthetic Graph moves a
+Sent Items reply loaded through Thread history to Deleted Items, but the
+response never arrives. On reopening, the store checks the reply’s location
+and clears the pending change without moving it again. The original stays in
+the Inbox. Each message then appears alone in its folder’s Thread. This checks
+the adapter without a live mailbox or native client.
+
+Registration-flow tests connect Microsoft mail as a Google or Apple
 account's first mailbox without asking Google for mail, and cover cancellation, refused
 consent, a missing mail scope, an unavailable mailbox and reauthorization. Both
 hosts' rendered tests connect Microsoft mail first and show its Inbox.
@@ -526,15 +547,21 @@ In `packages/mail-core/test/microsoft-mail.test.ts`, the Inbox loads a Sent Item
 reply through Thread history. When synthetic Graph returns HTTP 503 for the
 reply’s body, the received message stays readable and both messages stay in
 order. Retrying just the body shows the reply’s text without duplicating
-either message. This checks the adapter only, without a native client or a
-live mailbox.
+either message.
+
+Another synthetic Thread puts two Sent Items replies above the received
+message, newest first. The plain-text reply offers both the full text and a
+version that ends before the “Original Message” separator. In HTML without a
+quote container, the same separator leaves the history visible. These tests
+exercise the adapter without a native client or live mailbox.
 
 In `packages/mail-core/test/thread-history.test.ts`, a [Thread refresh](catch-up.md#thread-view)
 that reaches the 100-message limit adds an archived message missing from the first
 read. The Inbox keeps a Sent reply deleted from synthetic Graph until a complete
-read confirms it is gone. If the second page returns HTTP 503, the Inbox keeps
-the previous Thread and shows none of the new replies from the first page.
-A successful retry adds the new replies and removes the deleted one.
+read confirms it is gone. If the second page returns HTTP 503 or the first page
+links to another mailbox on the same Graph host, the Inbox keeps the previous
+Thread and shows none of the new replies. It never requests the other mailbox’s
+page. A successful retry adds the new replies and removes the deleted one.
 The test also checks the 100-page limit independently of the message count.
 When 100 empty pages each link to a new page, the read stops as incomplete
 without requesting page 101. On retry, a Sent reply on the final page after
@@ -542,6 +569,11 @@ without requesting page 101. On retry, a Sent reply on the final page after
 When the first two 50-message pages share a message, the read reaches the
 Sent reply on page three and completes with 100 distinct messages. Adding a
 101st message leaves the same 100 in the Thread and the read incomplete.
+
+If the native bridge reports `mailbox-revoked` on page two, the Inbox clears
+the open Thread and its loaded Sent reply body, then notifies registration
+once. No new reply from page one appears. This test simulates the bridge
+response and does not exercise device cleanup or live Graph.
 
 Another test reads one message per page from synthetic Graph. When a reply
 moves from Sent Items to Deleted Items, the refreshed Inbox Thread keeps the
@@ -553,6 +585,11 @@ The tests also cover a move while the Thread is loading. The first page lists a
 reply in Sent Items. Before the next page arrives, a search finds that reply in
 Deleted Items. The completed read adds the archived message and keeps the reply
 in Deleted Items. A fresh read picks up its return to Sent Items.
+
+If synthetic Graph returns HTTP 404 on the second page of a pinned Thread,
+the refresh fails and Pins keeps the previous messages until a retry succeeds.
+If Graph then finds neither the conversation nor a message with that ID,
+Pins clears the list for that Thread.
 
 History tests in `packages/mail-core/test/microsoft-history.test.ts` download the
 Inbox, Sent Items, Archive and a folder of the mailbox's own while leaving out Deleted

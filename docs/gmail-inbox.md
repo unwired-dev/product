@@ -536,16 +536,22 @@ provider, as [`findThread`](catch-up.md#thread-view) reads the rest of a Thread,
 messages for the reader until the Inbox closes ([#3713](https://github.com/unwired-dev/product/issues/3713)).
 A Microsoft message Graph named no conversation for is pinned by its own ID, so Graph is asked for
 that message once no conversation has the ID.
-`savedThreadMail` then answers those the provider last answered for that Thread, but Drafts, Spam and Trash,
-still without asking the provider, until a message of the Thread is saved; the saved copies list
-from then on. It resolves `read` once the
-provider answered, also with no such Thread, and `failed` when it could not be read.
+`savedThreadMail` then lists the messages the provider returned, excluding Drafts, Spam
+and Trash, without asking the provider again. An incomplete Microsoft read adds new
+messages and keeps previously loaded replies it omits. A complete read replaces the
+list. Once the device saves a message of the Thread, Pins shows only saved copies.
+`readPinnedThread` resolves `read` when the provider answers, even with no such Thread,
+and `failed` when it could not be read.
 
 If Microsoft repeats a message across pages, Pins lists it once by message ID
 ([#4053](https://github.com/unwired-dev/product/issues/4053)). In the synthetic Graph
 test in `packages/mail-core/test/pins-mailbox.test.ts`, a Sent reply ends one page
 and starts the next. Pins lists the newer message, the reply and the original in
-that order. This test does not exercise live Graph or the native clients.
+that order. On refresh the reply moves to Deleted Items between pages
+([#4087](https://github.com/unwired-dev/product/issues/4087)). Pins and the
+Inbox Thread keep the newer message and the original in order. The reply
+appears only in Deleted Items. This test does not exercise live Graph or the
+native clients.
 
 `createPinsMailbox` (`@private-email/mail-core/mailboxes`, [#3593](https://github.com/unwired-dev/product/issues/3593))
 puts these answers together for one window: it reads the [Pins](#pins) of the window's mailboxes,
@@ -562,6 +568,14 @@ could not be read are read again as a store changes. For a Gmail or Microsoft ma
 follows that mailbox, and reads the saved mail again after each answer; the list is `unlisted` until
 then. A read that failed, as offline, leaves the list as it was and is asked again once the mailbox
 has synchronized since. IMAP mailboxes are not asked.
+
+When the window's mailboxes change, `listed(current)` keeps only entries whose
+connection ID and Inbox store still match, even before `update(current)` runs.
+The list stays `unlisted` until the update and any new reads finish.
+The synthetic Gmail test in `packages/mail-core/test/pins-mailbox.test.ts`
+covers removing a mailbox, replacing its store under the same ID and a late
+Thread response from the old store ([#4119](https://github.com/unwired-dev/product/issues/4119)).
+It exercises mail-core without a native window or live Gmail account.
 
 ### Historical Metadata Backfill
 
@@ -2217,10 +2231,18 @@ relaunch, removed labels, the bound of eight views and the listing that refills 
   excluded;
 - plain text, Latin-1, Czech `windows-1250` and `iso-8859-2`, separately served parts, partial-body rejection, plain
   fallback and forwarded-part exclusion;
+- a Sent reply loaded through Thread history whose separate body download is
+  shorter than the message declares (#4103). With synthetic Gmail, the store
+  reports a download failure for that reply and caches no partial body. The
+  Inbox message stays readable. Retrying the reply returns both the full text
+  and the version with quoted history collapsed, all from one Thread lookup;
 - inline images within their bounds (animated, oversized, truncated, hidden and
   unreferenced parts refused or never fetched), kept for provider-free opens and
   resolved later for bodies cached without them; explicit opens resolve all
   visible, sanitized CID references without viewport admission;
+- an Inbox message and a Sent reply fetched through Thread history reuse the
+  same Content-ID and attachment ID in synthetic Gmail (#4115). With both
+  messages open, each rich document contains only its own image bytes.
 - the image budget shared by displayed bodies and independent readers of the
   same message, stable existing documents when another reader joins, and
   owner-generation fencing of reservation mutations and reader closure;
@@ -2228,6 +2250,11 @@ relaunch, removed labels, the bound of eight views and the listing that refills 
   markers, the eviction tier and protected set, two concurrent loads, and
   authentication failure;
 - link inspection signals;
+- a Sent reply loaded through synthetic Gmail Thread history (#4111). Loading
+  images from the collapsed reply fetches only the new image. Loading the full
+  reply then fetches the image in the quote. The collapsed reply still omits
+  both the quoted text and its image. This checks mail-core without a native
+  reader or live requests.
 - remote content (#763): HTTPS references and markers without tracking pixels or
   plain HTTP sources, cache-only restoration before consent, one fetch per source
   after it, invalid and refused images left as placeholders, per-message cache
@@ -2235,14 +2262,29 @@ relaunch, removed labels, the bound of eight views and the listing that refills 
   and twelve account-wide, and the device and per-mailbox policies;
 - offline reopening, failures and recovery, mismatched cached bodies, removal with
   a message or mailbox, and late results after the Inbox closes;
+- an offline restart after reading a Sent reply through Thread history without
+  opening Sent (#4105). Only the Inbox message's body enters the cache. It reopens
+  without a download while the Thread read fails. On retry the readable reply
+  rejoins the Thread once. This test uses synthetic Gmail and storage;
 - Thread history across two synthetic Gmail connections with the same Thread and
   message IDs (#4014). When one connection loses an archived reply, its body
   reports missing and the next complete Thread read drops it. The other
   connection keeps its own reply and readable body;
+- two readers opening the same unread copy of an archived message loaded through
+  Thread history (#4085). The store sends synthetic Gmail one read change. After
+  a fresh Thread read, the archived message is read and its Inbox reply is still
+  unread. If Gmail later marks a message unread, opening it from the refreshed
+  All Mail history marks it read again even when the Thread still holds the old
+  copy. These store tests use synthetic Gmail without native windows;
 - attachment cleanup when a complete Thread refresh drops two deleted Gmail
   replies (#4045). With both readers still open, the store discards one file
   on refresh and the other when the synthetic save returns. This test exercises
   mail-core with synthetic Gmail and storage, without a live account or native files;
+- two open messages in one Thread fetching the same remote image (#4107).
+  When a complete Thread refresh drops the deleted Sent reply, only its request
+  stops. The Inbox message displays the image and only that message caches it.
+  This test uses synthetic Gmail and a simulated image server. It does not
+  exercise live Gmail or native transfers;
 - received attachments (#610): listing names, sizes and availability without
   attachment requests, oversized attachments, safe names, exact-byte downloads,
   incomplete and undecodable data, transfer-abort propagation, cancellation including during the native save,
@@ -2267,6 +2309,12 @@ catalog refresh races, stale-message rejection and access-loss recovery; the Mac
 listed, same-case and refused names, Cancel and the failure sheet. Shared
 registration tests cover queued foreground verification, concurrent sign-out and
 deletion after a mailbox removal hand-off.
+
+The synthetic Gmail test for #4093 moves a Sent reply found through search to
+Trash. After a Thread refresh, the Inbox message and the trashed reply each
+open alone. One Undo returns the reply to the Thread without adding it to
+Inbox. Both messages appear exactly once after another refresh. Native and
+live Gmail checks remain with #846.
 
 The #606 shared tests drive two or three controlled Gmail mailboxes, which reuse the
 same Gmail message IDs, through the app's composition of registration and mailboxes.
@@ -2366,6 +2414,9 @@ The synthetic Gmail tests for #4028 and #4059 delay a search until a complete
 Thread read confirms a reply is gone. The older search cannot put the reply
 in the Thread or the Inbox's held results, even if it found the reply first.
 Results from other Threads and a newer search for a new reply still appear.
+In #4079 the reply still exists, but the complete Thread read finds it in
+Spam or Trash. The delayed search cannot put it back in the ordinary Thread.
+A fresh search finds it again after Gmail restores it.
 Native and live Gmail verification remain with #846.
 
 The synthetic Gmail test for #4034 keeps the reader open while a complete

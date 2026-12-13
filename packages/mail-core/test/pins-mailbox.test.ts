@@ -182,7 +182,10 @@ const graphThreadReads = (graph: ReturnType<typeof createSyntheticGraph>) =>
   ).length;
 
 // The second page starts with the last message of the first.
-const overlapThreadPages = (graph: ReturnType<typeof createSyntheticGraph>) => {
+const overlapThreadPages = (
+  graph: ReturnType<typeof createSyntheticGraph>,
+  betweenPages: () => void,
+) => {
   const request = graph.native.graphRequest;
   graph.native.graphRequest = (url, owner) => {
     const page = new URL(url);
@@ -190,6 +193,7 @@ const overlapThreadPages = (graph: ReturnType<typeof createSyntheticGraph>) => {
       page.searchParams.get('$filter')?.startsWith('conversationId') &&
       page.searchParams.get('$skip') === '2'
     ) {
+      betweenPages();
       page.searchParams.set('$skip', '1');
     }
     return request(page.href, owner);
@@ -504,6 +508,66 @@ describe('the Pins mailbox of a window', () => {
     expect(mailbox.listed(arrived).unlisted).toBe(true);
   });
 
+  it('leaves out pinned Threads as soon as a window drops or replaces their Inbox', async () => {
+    expect.hasAssertions();
+    const { pins } = pinStorage();
+    const saved = async (
+      id: string,
+      subject: string,
+      gmail = createSyntheticGmail(),
+    ) => {
+      gmail.deliver({ thread: 'trip', subject, at: day(1) });
+      const inbox = await gmailInbox(gmail.native);
+      return {
+        id,
+        provider: 'gmail' as const,
+        inbox,
+        state: inbox.getSnapshot(),
+      };
+    };
+    const gmail = createSyntheticGmail();
+    const home = await saved('home', 'Home');
+    const work = await saved('work', 'Work', gmail);
+    const replacement = await saved('work', 'New work');
+    await pins.pin('home', 'trip');
+    await pins.pin('work', 'trip');
+    const { mailbox, listed } = pinsWindow(pins, [home, work]);
+    const subjects = async () => {
+      await listed();
+      return mailbox.listed().entries.map(({ message }) => message.subject);
+    };
+    await expect(subjects()).resolves.toStrictEqual(['Home', 'Work']);
+    const next = [home, replacement];
+    for (const current of [[home], next]) {
+      expect(mailbox.listed(current)).toMatchObject({
+        entries: [{ message: { subject: 'Home' } }],
+        unlisted: true,
+      });
+    }
+
+    // The old Inbox is still fetching a second pinned Thread when the window changes.
+    const late = gmail.deliver({ thread: 'late' });
+    const release = Promise.withResolvers<undefined>();
+    const request = gmail.native.gmailRequest;
+    gmail.native.gmailRequest = async (...args) => {
+      const answer = await request(...args);
+      await release.promise;
+      return answer;
+    };
+    await pins.pin('work', 'late');
+    await vi.waitFor(() => {
+      expect(gmailThreadReads(gmail)).toContain('threads/late');
+    });
+
+    mailbox.update(next);
+    await expect(subjects()).resolves.toStrictEqual(['Home', 'New work']);
+    release.resolve(undefined);
+    await vi.waitFor(() => {
+      expect(threadMessages(work.inbox.getSnapshot(), late)).toHaveLength(1);
+    });
+    await expect(subjects()).resolves.toStrictEqual(['Home', 'New work']);
+  });
+
   it("has not listed while its Pins are read, nor another account's store by the old Pins", async () => {
     expect.hasAssertions();
     const { state, pins } = pinStorage();
@@ -666,7 +730,7 @@ describe('the Pins mailbox of a window', () => {
     });
   });
 
-  it('lists a pinned Sent reply once when Microsoft Thread pages overlap', async () => {
+  it('lists a pinned Sent reply once and follows its move between overlapping Microsoft Thread pages', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ pageSize: 2 });
     const inbox = await gmailInbox(graph.native, 'microsoft-graph');
@@ -678,7 +742,8 @@ describe('the Pins mailbox of a window', () => {
       folder: 'sentitems',
     });
     const latest = graph.deliver({ conversation, at: day(3) });
-    overlapThreadPages(graph);
+    let secondPageFolder = 'sentitems';
+    overlapThreadPages(graph, () => graph.move(reply, secondPageFolder));
     const { pins } = pinStorage();
     await pins.pin('outlook', conversation);
     const window = pinsWindow(pins, [
@@ -689,6 +754,21 @@ describe('the Pins mailbox of a window', () => {
       `outlook ${reply}`,
       `outlook ${original}`,
     ]);
+
+    secondPageFolder = 'deleteditems';
+    await expect(inbox.readPinnedThread(conversation)).resolves.toBe('read');
+    expect(
+      threadMessages(inbox.getSnapshot(), latest).map(({ id }) => id),
+    ).toStrictEqual([latest, original]);
+    expect(threadMessages(inbox.getSnapshot(), reply)).toMatchObject([
+      { id: reply, labels: expect.arrayContaining(['TRASH']) },
+    ]);
+    await vi.waitFor(() => {
+      expect(window.mailbox.listed().entries).toMatchObject([
+        { message: { id: latest } },
+        { message: { id: original } },
+      ]);
+    });
   });
 
   it('lists no message held before of a pinned Thread its provider no longer has', async () => {

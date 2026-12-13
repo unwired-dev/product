@@ -221,7 +221,9 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   still shows one message. `savedThread` lists an
   opened message's Thread from the mail saved in every folder but Drafts, without asking the
   server: outside Spam and Trash it leaves out their messages; opened from Spam or Trash it
-  lists only that folder's.
+  lists only that folder's. If the set of Spam and Trash folders changes while
+  saved history loads, the store discards the result before making any replies
+  available to the reader. The next lookup uses the new folders.
 - On iPhone and iPad, pulling down the list synchronizes the shown folder, or the
   Inbox of each shown connection, as described for the
   [Gmail Inbox](gmail-inbox.md#gmail-inbox-synchronization). With another folder
@@ -841,11 +843,17 @@ reader and the Inbox, a new UIDVALIDITY restoring nothing, and the display budge
 with Gmail readers. `test/imap-sent-recipients.test.ts` checks which mail keeps whom it was
 addressed to, and `test/imap-sent-history.test.ts` which saved Sent message to an address
 is the latest. `test/thread-mail.test.ts` lists the saved mail of pinned Threads.
-With the original message missing, the first References ID ties a Sent reply to
-an Inbox reply. After an offline restart, opening either cached reply lists both
-newest first without a server read. Unrelated mail with the same subject stays
-separate. Another test
-reopens a Thread offline, reads the saved Inbox body and downloads the missing Sent
+With the original message missing, the synthetic IMAP test links an Inbox reply
+to two Sent replies by the first References ID. After an offline restart, opening
+the cached Sent reply finds the older reply on the second page of saved history.
+Opening any of the three replies lists each once, newest first, without a server
+read. Unrelated mail with the same subject stays separate. The newest Sent
+reply opens as HTML offline. If its rich view fails, the store still provides
+the full plain text with the quote and a version with just the new text
+([#4101](https://github.com/unwired-dev/product/issues/4101)). Native controls
+and live IMAP remain outside this test's scope.
+
+Another test reopens a Thread offline, reads the saved Inbox body and downloads the missing Sent
 reply body on retry once the server is reachable. When the synthetic server recreates
 Sent with a new UIDVALIDITY and reuses the reply's UID for unrelated mail with the
 same subject, the old reply reports a missing body. After a refresh, the Thread

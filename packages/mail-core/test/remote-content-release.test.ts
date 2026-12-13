@@ -1,4 +1,4 @@
-import { createInboxStore } from '../src/inbox-store.ts';
+import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 import { open, png, waitForFetches } from './remote-content-fixture.ts';
 
@@ -98,6 +98,51 @@ describe('remote message content ownership', () => {
       other.release();
     } finally {
       window.release();
+      gmail.resumeRemote();
+      await Promise.allSettled(loads);
+    }
+  });
+
+  it('cancels only the deleted Sent reply’s image when a Gmail Thread refreshes', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const photo = 'https://images.example/shared.png';
+    gmail.serveRemote(photo, { data: png(2, 2) });
+    const message = { thread: 'a1', content: { html: html([photo]) } };
+    const received = gmail.deliver(message);
+    const sent = gmail.deliver(message);
+    gmail.archive(sent);
+    gmail.setLabel(sent, 'SENT', true);
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const thread = () =>
+      threadMessages(inbox.getSnapshot(), received).map(({ id }) => id);
+    expect(thread()).toStrictEqual([received]);
+    await inbox.findThread(received);
+    expect(thread()).toStrictEqual([sent, received]);
+
+    const original = await open(inbox, received);
+    const reply = await open(inbox, sent);
+    gmail.pauseRemote();
+    const loads = [received, sent].map((id) =>
+      inbox.loadRemoteImages(id, [photo], true),
+    );
+    try {
+      await waitForFetches(gmail.remoteInFlight, 2);
+      gmail.remove(sent);
+      await expect(inbox.findThread(received)).resolves.toBe('complete');
+      expect(thread()).toStrictEqual([received]);
+      await waitForFetches(gmail.remoteInFlight, 1);
+      gmail.resumeRemote();
+      await Promise.all(loads);
+
+      expect(inbox.messageBody(sent, reply.reader)).toBeUndefined();
+      expect(gmail.remoteCached(sent, photo)).toBe(false);
+      expect(original.shown().document).toContain('data:image/png;base64,');
+      expect(gmail.remoteCached(received, photo)).toBe(true);
+    } finally {
+      reply.release();
+      original.release();
       gmail.resumeRemote();
       await Promise.allSettled(loads);
     }
