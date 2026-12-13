@@ -4,12 +4,13 @@ import {
   createBodyLoads,
   createInboxStore,
   threadMessages,
-} from '../src/inbox-store.ts';
+} from '@private-email/mail-core/inbox-store';
 import {
   createRemoteContentSettings,
   remoteContentPolicy,
-} from '../src/remote-content.ts';
-import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
+} from '@private-email/mail-core/remote-content';
+import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
+
 import { open, png, waitForFetches } from './remote-content-fixture.ts';
 
 describe('remote message content', () => {
