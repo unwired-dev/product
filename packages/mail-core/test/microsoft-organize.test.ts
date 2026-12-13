@@ -876,6 +876,43 @@ describe('organizing Microsoft mail through Graph', () => {
     ).toContain('TRASH');
   });
 
+  it('keeps a move seen in an incomplete Thread read when an older search arrives', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const conversation = 'plan';
+    const original = graph.deliver({ conversation });
+    const reply = {
+      conversation,
+      subject: 'Quarterly review',
+      folder: 'sentitems',
+    };
+    const moved = graph.deliver(reply);
+    // The second Sent reply falls just beyond the 100 messages Graph returns.
+    for (let i = 0; i < 98; i += 1) {
+      graph.deliver({ conversation, folder: 'deleteditems' });
+    }
+    const omitted = graph.deliver(reply);
+    const held = heldSearch(graph);
+    const inbox = createInboxStore(held.native, {
+      provider: 'microsoft-graph',
+    });
+    await inbox.load();
+    const thread = () =>
+      threadMessages(inbox.getSnapshot(), original).map(({ id }) => id);
+
+    const searching = inbox.searchGmail('quarterly');
+    await vi.waitFor(() => expect(graph.searches).toHaveLength(1));
+    graph.move(moved, 'deleteditems');
+    await expect(inbox.findThread(original)).resolves.toBe('incomplete');
+    held.release();
+    await searching;
+    expect(thread()).toStrictEqual([omitted, original]);
+
+    graph.move(moved, 'sentitems');
+    await inbox.searchGmail('quarterly');
+    expect(thread()).toStrictEqual([omitted, moved, original]);
+  });
+
   it('leaves a Thread message a later Thread read no longer found out of an older search', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();

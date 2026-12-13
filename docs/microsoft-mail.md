@@ -553,6 +553,12 @@ Before any refresh, the Inbox Thread shows only the unread original. Refreshing
 from the moved reply finds a newer message in Deleted Items and leaves the
 original out.
 
+Another test delays a search that found two replies in Sent Items. A Thread
+refresh sees one in Deleted Items and stops at 100 messages before reaching
+the other. When the search arrives, only the second reply joins the Inbox
+Thread. After Outlook moves the first reply back to Sent Items, a fresh
+search shows both.
+
 Registration-flow tests connect Microsoft mail as a Google or Apple
 account's first mailbox without asking Google for mail, and cover cancellation, refused
 consent, a missing mail scope, an unavailable mailbox and reauthorization. Both
