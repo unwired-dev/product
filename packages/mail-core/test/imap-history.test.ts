@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+
 import type { ImapInboxState } from '@private-email/mail-core/imap-inbox';
 
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
@@ -171,7 +173,7 @@ describe('imap historical metadata backfill', () => {
     });
   });
 
-  it('pauses at a failed read and resumes from its saved cursor after a relaunch', async () => {
+  it('updates an open saved search as the Inbox resumes from its cursor after relaunch', async () => {
     expect.hasAssertions();
     const imap = createImap();
     const uids = fill(imap, 'INBOX', 1100);
@@ -191,10 +193,34 @@ describe('imap historical metadata backfill', () => {
       });
     });
     expect(ready(inbox.getSnapshot()).status).toBe('current');
+    inbox.forget();
 
+    const relaunched = createImapInbox(imap.native);
+    const newest = uids.toReversed();
+    const checkRows = (state: ImapInboxState, count: number) => {
+      const { messages, searchOnly } = ready(state);
+      expect(messages.map(({ uid }) => uid)).toStrictEqual(
+        newest.slice(0, count),
+      );
+      expect(new Set(searchOnly)).toStrictEqual(
+        new Set(messages.slice(200).map(({ id }) => id)),
+      );
+    };
+    const before = imap.server.reads.length;
+    await relaunched.showSaved();
+    checkRows(relaunched.getSnapshot(), 200);
+    const end = relaunched.searchHistory('INBOX');
+    await relaunched.showOlder('INBOX', Infinity);
+    checkRows(relaunched.getSnapshot(), 500);
+    expect(imap.server.reads).toHaveLength(before);
+
+    // Capture the intermediate page even if the last read finishes before the next poll.
+    const pages = new Map<number | undefined, ImapInboxState>();
+    const unsubscribe = relaunched.subscribe(() => {
+      pages.set(historyOf(relaunched)?.downloaded, relaunched.getSnapshot());
+    });
     imap.server.historyFailure = undefined;
     const reads = historyReads(imap).length;
-    const relaunched = createImapInbox(imap.native);
     await relaunched.load();
 
     await expect(completed(relaunched)).resolves.toStrictEqual({
@@ -202,6 +228,13 @@ describe('imap historical metadata backfill', () => {
       total: 1100,
       complete: true,
     });
+    unsubscribe();
+    const intermediate = pages.get(1000);
+    assert.ok(intermediate);
+    checkRows(intermediate, 1000);
+    checkRows(relaunched.getSnapshot(), 1100);
+    end();
+    checkRows(relaunched.getSnapshot(), 200);
     // The relaunch reads on below the last saved page instead of starting over.
     expect(historyReads(imap).slice(reads)).toStrictEqual([
       `history INBOX ${uids[600]}`,

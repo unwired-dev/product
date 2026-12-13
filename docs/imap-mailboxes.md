@@ -904,10 +904,13 @@ UIDVALIDITY with a download in flight, including for a folder that
 had left the cache, a body arriving after that change, isolation between folders
 whose names contain delimiters, and deletion with the last reader and the Inbox.
 `test/imap-history.test.ts` downloads a 1,100-message Inbox and a 600-message Archive
-in bounded reads while the Inbox keeps 200 recent messages, pauses on an outage and
-resumes after relaunch from the committed cursor, removes a message expunged during the
-download and adds one that arrived, restarts only the folder whose UIDVALIDITY changed,
-keeps history for a folder evicted from the cache, and reports a refused password.
+in bounded reads while the Inbox keeps 200 recent messages. After an outage and
+relaunch, a saved search finds all 500 downloaded Inbox messages without contacting
+the server. As the download resumes from its saved cursor, the same search lists
+1,000 then 1,100 messages, newest first. Closing it leaves the newest 200.
+The suite also removes a message expunged during the download and adds one that
+arrived, restarts only the folder whose UIDVALIDITY changed, keeps history for a
+folder evicted from the cache, and reports a refused password.
 With controlled IMAP responses, it also pauses after saving 500 of 501 Archive
 messages. The server recreates Archive with a new UIDVALIDITY and reuses all 501
 UIDs for different messages. On relaunch the store saves each replacement once,
