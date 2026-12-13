@@ -1009,6 +1009,64 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
     });
   });
 
+  // Pause the reader and Pins after both have read the reply's saved segment.
+  const pauseBothReads = (imap: Imap, id: string) => {
+    const { openMailboxSegment } = imap.native;
+    const paused = Promise.withResolvers<undefined>();
+    const resume = Promise.withResolvers<undefined>();
+    let reads = 0;
+    const read = vi
+      .spyOn(imap.native, 'openMailboxSegment')
+      .mockImplementation(async (scope, name) => {
+        const segment = await openMailboxSegment(scope, name);
+        if (imap.segments.get(name)?.includes(id)) {
+          reads += 1;
+          if (reads === 2) {
+            read.mockRestore();
+            paused.resolve(undefined);
+          }
+          await resume.promise;
+        }
+        return segment;
+      });
+    return { paused: paused.promise, resume: () => resume.resolve(undefined) };
+  };
+
+  it('keeps a retired Sent reply out of delayed reader and Pins lookups', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Sent', ['sent']);
+    const opened = `7.${imap.deliver('INBOX', {
+      subject: 'Plans',
+      received: day(1),
+      messageId: root,
+    })}.INBOX`;
+    const reply = { subject: 'Re: Plans', inReplyTo: root };
+    const uid = imap.deliver('Sent', { ...reply, received: day(2) });
+    const old = `3.${uid}.Sent`;
+    const inbox = await downloaded(imap);
+    const { paused, resume } = pauseBothReads(imap, old);
+    const thread = inbox.savedThread(opened);
+    const pins = inbox.savedThreadMail([old]);
+    await paused;
+
+    imap.addFolder('Sent', ['sent']);
+    imap.renumber('Sent');
+    expect(
+      imap.deliver('Sent', { subject: reply.subject, received: day(3) }),
+    ).toBe(uid);
+    const fresh = `4.${imap.deliver('Sent', { ...reply, received: day(4) })}.Sent`;
+
+    await inbox.openFolder('Sent');
+    resume();
+    expect([
+      ids(await thread),
+      ids(await pins),
+      inbox.message(old),
+    ]).toStrictEqual([[opened], [], undefined]);
+    expect(ids(await inbox.savedThread(opened))).toStrictEqual([fresh, opened]);
+  });
+
   it('lists only the folder of a message opened from Spam or Trash', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();

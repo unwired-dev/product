@@ -3322,10 +3322,20 @@ export function createImapInbox(
   // Holds saved messages the store does not hold yet for the reader, as search results are, and
   // renders only when that changes what is held. Each answers as the store has it, so a change
   // the server settled, which the saved history does not record, shows.
-  const holdSaved = (messages: readonly ImapMessage[]) => {
+  const holdSaved = (saved: readonly ImapMessage[]) => {
     if (state.kind !== 'ready') {
-      return messages;
+      return saved;
     }
+    // A folder refresh can retire a UIDVALIDITY while its saved segments are being read.
+    const messages = saved.filter(
+      ({ folder, uidValidity }) =>
+        uidValidity >=
+        Math.max(
+          cacheOf(folder)?.uidValidity ?? 0,
+          document?.history?.find((entry) => entry.folder === folder)
+            ?.uidValidity ?? 0,
+        ),
+    );
     const held = messages.filter(
       (message) => messageOf(message.id) === undefined,
     );
