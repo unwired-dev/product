@@ -825,6 +825,12 @@ matching Thread roots and UIDs but different Sent replies. When one host recreat
 Sent and reuses the UID for unrelated mail, only its Thread loses the reply.
 The other connection still lists and opens its own reply.
 
+In `test/thread-mail.test.ts`, two replies in one Thread share a UID and UIDVALIDITY
+across Archive and Sent. Opening the Sent reply offline marks only that reply as read.
+After an offline restart, the Inbox message and archived reply still show as unread.
+When the store reconnects, the synthetic server receives one read change for Sent.
+This test exercises neither a live server nor a native reader.
+
 The sending journeys (`test/imap-send.test.ts`) run the real Draft store,
 Outbox and IMAP Inbox against controlled native bridge fixtures for IMAP and SMTP: one submission from
 the sending connection only, a delivered copy without Bcc and a Sent copy with it and
