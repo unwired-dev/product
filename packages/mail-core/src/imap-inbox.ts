@@ -1861,11 +1861,11 @@ export function createImapInbox(
   // drops those its history no longer names. A missing segment lists nothing; a failed read keeps
   // the rows read before, so the listed results stay searchable.
   const searchReads = Semaphore.makeUnsafe(1);
+  const historyOf = (name: string) =>
+    document?.history?.find(({ folder }) => folder === name);
   // The segments the folder's committed history names now: a commit may rename one during a read.
   const segmentNames = (name: string) =>
-    (
-      document?.history?.find(({ folder }) => folder === name)?.segments ?? []
-    ).map((segment) => segment.name);
+    (historyOf(name)?.segments ?? []).map((segment) => segment.name);
   const readSearched = (name: string) =>
     searchReads.withPermit(
       Effect.gen(function* () {
@@ -1874,10 +1874,18 @@ export function createImapInbox(
         if (scope === undefined || known === undefined) {
           return;
         }
+        const history = historyOf(name);
+        if (history === undefined) {
+          return;
+        }
         const read = new Map<string, readonly ImapMessage[]>();
-        for (const segment of segmentNames(name).filter(
-          (each) => !known.has(each),
+        for (const { name: segment } of history.segments.filter(
+          (each) => !known.has(each.name),
         )) {
+          // A folder can be evicted or recreated while the previous segment opens.
+          if (cacheOf(name)?.uidValidity !== history.uidValidity) {
+            return;
+          }
           const rows = yield* storedSegment(scope, segment).pipe(
             Effect.map(Option.getOrElse((): readonly ImapMessage[] => [])),
             Effect.catchIf(
@@ -1922,10 +1930,12 @@ export function createImapInbox(
   // Reads the segments a commit added to or renamed in a searched folder's history.
   const refreshSearched = () => {
     for (const [name, read] of searchedSegments) {
-      const unread = document?.history
-        ?.find(({ folder }) => folder === name)
-        ?.segments.some((segment) => !read.has(segment.name));
-      if (unread === true) {
+      const history = historyOf(name);
+      if (
+        history !== undefined &&
+        history.uidValidity === cacheOf(name)?.uidValidity &&
+        history.segments.some((segment) => !read.has(segment.name))
+      ) {
         void runLogged(readSearched(name));
       }
     }

@@ -266,7 +266,7 @@ describe('saved search of IMAP downloaded history', () => {
     finish();
   });
 
-  it('lists no history of a folder whose cache keeps an older UIDVALIDITY', async () => {
+  it('waits for the Archive cache to match the new UIDVALIDITY before reading history', async () => {
     expect.hasAssertions();
     const imap = createImap();
     fill(imap, 'INBOX', 10);
@@ -285,10 +285,19 @@ describe('saved search of IMAP downloaded history', () => {
       expect(imap.server.reads.slice(reads)).toContain('history Archive next');
       expect(ready(inbox.getSnapshot()).history?.complete).toBe(true);
     });
+    const segments = vi.spyOn(imap.native, 'openMailboxSegment');
+    const before = imap.server.reads.length;
     const end = await searched(inbox, 'Archive');
     const view = readyView(inbox.folder('Archive'));
     expect(view.messages).toHaveLength(200);
     expect(view.searchOnly).toBeUndefined();
+    expect(segments).not.toHaveBeenCalled();
+    expect(imap.server.reads).toHaveLength(before);
+
+    await inbox.openFolder('Archive');
+    await vi.waitFor(() => {
+      expect(readyView(inbox.folder('Archive')).searchOnly).toHaveLength(100);
+    });
     end();
   });
 
@@ -313,10 +322,17 @@ describe('saved search of IMAP downloaded history', () => {
     }
     expect(imap.cache.document).not.toContain('"name":"Archive","cache"');
 
+    const segments = vi.spyOn(imap.native, 'openMailboxSegment');
     end = await searched(inbox, 'Archive');
     // The evicted view keeps the rows it showed, without the history.
     expect(readyView(inbox.folder('Archive')).searchOnly).toBeUndefined();
     expect(inbox.message(String(id))).toBeUndefined();
+    expect(segments).not.toHaveBeenCalled();
+
+    await inbox.openFolder('Archive');
+    await vi.waitFor(() => {
+      expect(inbox.message(String(id))?.subject).toBe('Archive 0');
+    });
     end();
   });
 

@@ -419,6 +419,10 @@ failure pauses both kinds of work until the next Inbox synchronization.
   password again, as synchronization does. A folder that is gone or refuses its
   UIDVALIDITY is skipped until the next launch.
 
+If a folder's cache was evicted or still has an older UIDVALIDITY, saved search waits
+to read its downloaded history. An open search picks up that history as soon as the
+folder is cached at the matching UIDVALIDITY.
+
 While a saved search of a cached folder is under way, the folder lists its downloaded history
 too, so search covers every message of it this device holds, also offline
 ([#3977](https://github.com/unwired-dev/product/issues/3977)). The history is read from this
