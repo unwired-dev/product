@@ -601,6 +601,13 @@ the open Thread and its loaded Sent reply body, then notifies registration
 once. No new reply from page one appears. This test simulates the bridge
 response and does not exercise device cleanup or live Graph.
 
+When the simulated bridge reports `locked` on page two, the Inbox hides the
+Thread without showing the new reply from page one or reporting mailbox removal.
+After unlock, the test reloads the same Inbox and retries. Both new replies
+appear once, newest first. A Sent reply moved to Deleted Items during the lock
+appears only there. This checks store recovery with synthetic Graph. It does
+not verify a physical device lock.
+
 Another test reads one message per page from synthetic Graph. When a reply
 moves from Sent Items to Deleted Items, the refreshed Inbox Thread keeps the
 archived message and omits the reply. The reply’s own Thread in Deleted Items
