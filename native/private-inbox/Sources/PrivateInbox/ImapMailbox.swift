@@ -76,11 +76,10 @@ struct ImapEnvelope: Sendable, Equatable {
   let subject: String
   // The addresses in its To, Cc and Bcc, with each group's members.
   let recipients: [String]
-  // Its Message-ID, In-Reply-To and the first id of its References, which mail-core reads its
-  // Thread from; each `<local@domain>`, where it names one.
+  // Keep References in order so mail-core can skip malformed IDs when choosing the Thread.
   var messageId: String? = nil
   var inReplyTo: String? = nil
-  var firstReference: String? = nil
+  var references: [String] = []
   // Its top-level Content-Type fields, from which mail-core reads whether it has an attachment.
   var contentTypes: [String] = []
   // Its List-Id fields, from which mail-core reads its mailing list; nil where the read left its
@@ -432,7 +431,7 @@ struct SwiftMailImap: ImapProvider {
       address: from?.address ?? "", subject: info.subject ?? "",
       recipients: (info.toAddresses + info.ccAddresses + info.bccAddresses).mailboxes.map(\.address),
       messageId: info.messageId?.description, inReplyTo: info.inReplyTo?.description,
-      firstReference: info.references?.first?.description,
+      references: info.references?.map(\.description) ?? [],
       contentTypes: named("Content-Type"), listIds: fields ? named("List-Id") : nil)
   }
 }
@@ -575,7 +574,7 @@ extension RegistrationStore {
     if let sent = envelope.sent { reply["sent"] = sent }
     if let messageId = envelope.messageId { reply["messageId"] = messageId }
     if let inReplyTo = envelope.inReplyTo { reply["inReplyTo"] = inReplyTo }
-    if let firstReference = envelope.firstReference { reply["firstReference"] = firstReference }
+    if !envelope.references.isEmpty { reply["references"] = envelope.references }
     if !envelope.contentTypes.isEmpty { reply["contentTypes"] = envelope.contentTypes }
     if let listIds = envelope.listIds { reply["listIds"] = listIds }
     return reply

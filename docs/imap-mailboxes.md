@@ -200,12 +200,13 @@ code owns authenticated transport. Reading is read-only and never sets `\Seen`.
   ([#3567](https://github.com/unwired-dev/product/issues/3567); see
   [Unsubscribe](unsubscribe.md#counting-the-lists-messages)). A read that drops its
   header fields leaves the list unknown.
-- Each listed message's envelope read also fetches its References field, and the
-  Message-ID, In-Reply-To and first References id name its Thread
+- Each listed message's envelope read also fetches its References field.
+  The first valid ID in References names its Thread, even when a malformed ID
+  comes first ([#4143](https://github.com/unwired-dev/product/issues/4143)).
+  If none is valid, the reader tries In-Reply-To, then the message's own Message-ID.
+  This keeps a reply filed in Sent with the Inbox message it answers
   ([#3326](https://github.com/unwired-dev/product/issues/3326), part of
-  [#846](https://github.com/unwired-dev/product/issues/846)): the first References
-  id, else the In-Reply-To, else its own Message-ID, so a reply filed in Sent joins
-  the Thread of the Inbox message it answers. References fields past the read's
+  [#846](https://github.com/unwired-dev/product/issues/846)). References fields past the read's
   header budget, 256 KiB for each message it names, or one past the 40 MiB literal
   limit end that read and its connection; the folder is examined again and the
   envelopes read without References, Content-Type or List-Id, so one message cannot stall

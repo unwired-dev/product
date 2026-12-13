@@ -323,10 +323,10 @@ const EnvelopeSchema = Schema.Struct({
   sent: Schema.optionalKey(Schema.Finite),
   // The addresses in its To, Cc and Bcc; dropped unless it is Sent mail.
   recipients: Schema.optionalKey(Schema.Array(Schema.String)),
-  // Its Message-ID, In-Reply-To and the first id of its References, where it names them.
+  // Its Message-ID, In-Reply-To and References in header order.
   messageId: Schema.optionalKey(Schema.String),
   inReplyTo: Schema.optionalKey(Schema.String),
-  firstReference: Schema.optionalKey(Schema.String),
+  references: Schema.optionalKey(Schema.Array(Schema.String)),
   // Its top-level Content-Type fields; absent where it names none or the read left them out.
   contentTypes: Schema.optionalKey(Schema.Array(Schema.String)),
   // Its List-Id fields, empty where it names none; absent where the read left them out.
@@ -467,13 +467,11 @@ const sentAt = ({ sent, received }: Envelope) =>
     sent !== undefined && sent >= 0 && sent <= lastSent ? sent : received,
   ).toISOString();
 
-// The Thread a message belongs to, named by the Message-ID of the message that began it: the first
-// id of its References, else the one it replies to, else its own. A malformed id is passed over; a
-// message naming no id has no Thread. A subject never groups messages.
-const threadOf = ({ firstReference, inReplyTo, messageId: own }: Envelope) => {
-  const thread = [firstReference, inReplyTo, own].find(
-    (id) => id !== undefined && isMessageId(id),
-  );
+// The first valid References ID names the Thread, then In-Reply-To, then the message's own ID.
+// A subject never groups messages.
+const threadOf = ({ references, inReplyTo, messageId: own }: Envelope) => {
+  const thread =
+    references?.find(isMessageId) ?? [inReplyTo, own].find(isMessageId);
   return thread === undefined ? {} : { thread };
 };
 
