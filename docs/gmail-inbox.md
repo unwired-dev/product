@@ -2380,6 +2380,9 @@ The synthetic Gmail tests for #4028 and #4059 delay a search until a complete
 Thread read confirms a reply is gone. The older search cannot put the reply
 in the Thread or the Inbox's held results, even if it found the reply first.
 Results from other Threads and a newer search for a new reply still appear.
+In #4079 the reply still exists, but the complete Thread read finds it in
+Spam or Trash. The delayed search cannot put it back in the ordinary Thread.
+A fresh search finds it again after Gmail restores it.
 Native and live Gmail verification remain with #846.
 
 The synthetic Gmail test for #4034 keeps the reader open while a complete
