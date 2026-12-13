@@ -3319,6 +3319,14 @@ export function createImapInbox(
       found.get(id);
     return shown === undefined ? undefined : projectMessage(shown);
   };
+  // A folder refresh can retire a UIDVALIDITY while its saved segments are being read.
+  const hasCurrentUidValidity = ({ folder, uidValidity }: ImapMessage) =>
+    uidValidity >=
+    Math.max(
+      cacheOf(folder)?.uidValidity ?? 0,
+      document?.history?.find((entry) => entry.folder === folder)
+        ?.uidValidity ?? 0,
+    );
   // Holds saved messages the store does not hold yet for the reader, as search results are, and
   // renders only when that changes what is held. Each answers as the store has it, so a change
   // the server settled, which the saved history does not record, shows.
@@ -3326,16 +3334,7 @@ export function createImapInbox(
     if (state.kind !== 'ready') {
       return saved;
     }
-    // A folder refresh can retire a UIDVALIDITY while its saved segments are being read.
-    const messages = saved.filter(
-      ({ folder, uidValidity }) =>
-        uidValidity >=
-        Math.max(
-          cacheOf(folder)?.uidValidity ?? 0,
-          document?.history?.find((entry) => entry.folder === folder)
-            ?.uidValidity ?? 0,
-        ),
-    );
+    const messages = saved.filter(hasCurrentUidValidity);
     const held = messages.filter(
       (message) => messageOf(message.id) === undefined,
     );
@@ -4831,9 +4830,9 @@ export function createImapInbox(
       ),
     // The saved messages of the Thread the held message `id` names, the message among them, newest
     // first, in this connection's folders on the side it was opened from (`savedImapThread`),
-    // without asking the server; undefined when the message is not held here, names no Thread or is
-    // a Draft, or the Inbox has no saved mail, or closed or changed meanwhile. Each opens, as
-    // `savedThreadMail` holds them.
+    // without asking the server. Undefined for a retired or unknown message, a Draft, a message
+    // naming no Thread, or an Inbox with no saved mail or that closed or changed meanwhile.
+    // Each opens, as `savedThreadMail` holds them.
     savedThread: (id: string): Promise<ThreadMail<ImapMessage> | undefined> => {
       const shown = messageOf(id);
       const thread = shown?.thread;
@@ -4862,14 +4861,17 @@ export function createImapInbox(
           threadMail,
           'Thread mail',
         ).pipe(
-          Effect.map((answer) =>
-            answer?.kind === 'read'
+          Effect.map((answer) => {
+            if (!hasCurrentUidValidity(shown)) {
+              return undefined;
+            }
+            return answer?.kind === 'read'
               ? {
                   ...answer,
                   messages: holdSaved(including(answer.messages, shown)),
                 }
-              : answer,
-          ),
+              : answer;
+          }),
         ),
       );
     },

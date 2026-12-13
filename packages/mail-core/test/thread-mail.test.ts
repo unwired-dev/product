@@ -1000,7 +1000,10 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
     close();
 
     await inbox.openFolder('Sent');
-    expect(ids(await inbox.savedThread(opened))).toStrictEqual([fresh, opened]);
+    expect([
+      ids(await inbox.savedThread(old)),
+      ids(await inbox.savedThread(opened)),
+    ]).toStrictEqual([undefined, [fresh, opened]]);
     inbox.retainMessage(fresh);
     await inbox.readMessage(fresh);
     expect(inbox.messageBody(fresh)).toMatchObject({
