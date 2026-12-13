@@ -545,7 +545,11 @@ If Microsoft repeats a message across pages, Pins lists it once by message ID
 ([#4053](https://github.com/unwired-dev/product/issues/4053)). In the synthetic Graph
 test in `packages/mail-core/test/pins-mailbox.test.ts`, a Sent reply ends one page
 and starts the next. Pins lists the newer message, the reply and the original in
-that order. This test does not exercise live Graph or the native clients.
+that order. On refresh the reply moves to Deleted Items between pages
+([#4087](https://github.com/unwired-dev/product/issues/4087)). Pins and the
+Inbox Thread keep the newer message and the original in order. The reply
+appears only in Deleted Items. This test does not exercise live Graph or the
+native clients.
 
 `createPinsMailbox` (`@private-email/mail-core/mailboxes`, [#3593](https://github.com/unwired-dev/product/issues/3593))
 puts these answers together for one window: it reads the [Pins](#pins) of the window's mailboxes,
