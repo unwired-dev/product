@@ -1193,6 +1193,63 @@ describe('gmail history backfill', () => {
     expect(ids(shown(relaunched, allMail))).toStrictEqual(everything);
   });
 
+  it('keeps Mark as Read on an older message through an offline relaunch and resumed backfill', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 400, 0);
+    gmail.failPage('300', { code: 'unavailable' });
+    const inbox = createInbox(gmail.native);
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(ready(inbox.getSnapshot()).history).toMatchObject({
+        downloaded: 300,
+        paused: true,
+      });
+    });
+    await scrolled(inbox, 'INBOX', 300);
+    const older = at(shown(inbox, 'INBOX'), 299);
+    expect(older.unread).toBe(true);
+    gmail.failModify({ code: 'unavailable' });
+    await inbox.organize(older, gmailAction.read);
+    inbox.forget();
+
+    let access: Readonly<{ availability?: string }> = { availability: 'retry' };
+    const relaunched = createInbox({
+      ...gmail.native,
+      openMailbox: async () => ({
+        ...(await gmail.native.openMailbox()),
+        ...access,
+      }),
+    });
+    const progress = () => ({
+      pages: historyPages(gmail),
+      pending: ready(relaunched.getSnapshot()).pending,
+      unread: shown(relaunched, 'INBOX').find(({ id }) => id === older.id)
+        ?.unread,
+      gmailUnread: gmail.labelsOf(older.id).includes('UNREAD'),
+    });
+    await relaunched.load();
+    await scrolled(relaunched, 'INBOX', 300);
+    expect(progress()).toStrictEqual({
+      pages: ['', '100', '200', '300'],
+      pending: 1,
+      unread: false,
+      gmailUnread: true,
+    });
+
+    access = {};
+    await relaunched.load();
+    await backfilled(relaunched);
+    await scrolled(relaunched, 'INBOX', 400);
+    expect(progress()).toStrictEqual({
+      pages: ['', '100', '200', '300', '300'],
+      pending: 0,
+      unread: false,
+      gmailUnread: false,
+    });
+    expect(ids(shown(relaunched, 'INBOX'))).toStrictEqual(everything);
+  });
+
   it('applies new mail, deletions and read changes to downloaded history, also after folding them in', async () => {
     expect.hasAssertions();
     const gmail = createGmail();

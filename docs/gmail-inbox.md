@@ -2216,6 +2216,13 @@ Gmail responses and reopens native storage for every operation. This proves the
 shared Inbox and native persistence together; React Native bridge, iPhone/iPad
 scrolling and live Gmail qualification remain separate checks.
 
+In the [interrupted download check](https://github.com/unwired-dev/product/issues/4152),
+the Inbox has downloaded 300 of 400 messages when Gmail becomes unreachable.
+After an offline relaunch, scrolling back to the 300th message shows it as read
+with one change pending, while Gmail still has it unread. Reconnecting applies
+the change and resumes at the fourth page. The Inbox lists all 400 messages once,
+in order.
+
 The shared integration tests drive the real synchronization through a controlled
 Gmail API and mailbox cache (`@private-email/mail-core/testing/gmail-mailbox`).
 They cover pagination, relaunch with history only, interrupted pages and commits,
