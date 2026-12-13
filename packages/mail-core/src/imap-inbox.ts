@@ -1203,6 +1203,12 @@ export function createImapInbox(
   };
   let opened: (Scope & { revision: number }) | undefined = undefined;
   let document: ImapDocument | undefined = undefined;
+  const foldersWithRole = (...roles: readonly string[]) =>
+    new Set(
+      roleFolders(document?.folders ?? [])
+        .filter((folder) => folder.roles.some((role) => roles.includes(role)))
+        .map(({ name }) => name),
+    );
   let forgotten = false;
   let lifetime = 0;
   const closedFolder = { kind: 'failed' } as const;
@@ -4827,20 +4833,15 @@ export function createImapInbox(
     savedThread: (id: string): Promise<ThreadMail<ImapMessage> | undefined> => {
       const shown = messageOf(id);
       const thread = shown?.thread;
-      const folders = roleFolders(document?.folders ?? []);
-      const named = (role: string) =>
-        folders
-          .filter(({ roles }) => roles.some((each) => each === role))
-          .map(({ name }) => name);
       if (
         shown === undefined ||
         thread === undefined ||
         shown.draft === true ||
-        named('drafts').includes(shown.folder)
+        foldersWithRole('drafts').has(shown.folder)
       ) {
         return Promise.resolve(undefined);
       }
-      const spamAndTrash = new Set([...named('junk'), ...named('trash')]);
+      const spamAndTrash = foldersWithRole('junk', 'trash');
       return runLogged(
         fromSaved(
           (stored) =>
@@ -4852,14 +4853,23 @@ export function createImapInbox(
           threadMail,
           'Thread mail',
         ).pipe(
-          Effect.map((answer) =>
-            answer?.kind === 'read'
-              ? {
-                  ...answer,
-                  messages: holdSaved(including(answer.messages, shown)),
-                }
-              : answer,
-          ),
+          Effect.map((answer) => {
+            if (answer?.kind !== 'read') {
+              return answer;
+            }
+            // A folder choice or server listing can change while saved history opens.
+            const now = foldersWithRole('junk', 'trash');
+            if (
+              now.size !== spamAndTrash.size ||
+              [...now].some((name) => !spamAndTrash.has(name))
+            ) {
+              return undefined;
+            }
+            return {
+              ...answer,
+              messages: holdSaved(including(answer.messages, shown)),
+            };
+          }),
         ),
       );
     },
