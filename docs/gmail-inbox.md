@@ -2268,6 +2268,12 @@ listed, same-case and refused names, Cancel and the failure sheet. Shared
 registration tests cover queued foreground verification, concurrent sign-out and
 deletion after a mailbox removal hand-off.
 
+The synthetic Gmail test for #4093 moves a Sent reply found through search to
+Trash. After a Thread refresh, the Inbox message and the trashed reply each
+open alone. One Undo returns the reply to the Thread without adding it to
+Inbox. Both messages appear exactly once after another refresh. Native and
+live Gmail checks remain with #846.
+
 The #606 shared tests drive two or three controlled Gmail mailboxes, which reuse the
 same Gmail message IDs, through the app's composition of registration and mailboxes.
 They cover the unified newest-first order with stable ties and one-mailbox views;
