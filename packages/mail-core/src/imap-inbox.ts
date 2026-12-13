@@ -1863,6 +1863,12 @@ export function createImapInbox(
   const searchReads = Semaphore.makeUnsafe(1);
   const historyOf = (name: string) =>
     document?.history?.find(({ folder }) => folder === name);
+  const searchableHistory = (name: string) => {
+    const history = historyOf(name);
+    return history?.uidValidity === cacheOf(name)?.uidValidity
+      ? history
+      : undefined;
+  };
   // The segments the folder's committed history names now: a commit may rename one during a read.
   const segmentNames = (name: string) =>
     (historyOf(name)?.segments ?? []).map((segment) => segment.name);
@@ -1874,7 +1880,7 @@ export function createImapInbox(
         if (scope === undefined || known === undefined) {
           return;
         }
-        const history = historyOf(name);
+        const history = searchableHistory(name);
         if (history === undefined) {
           return;
         }
@@ -1882,8 +1888,8 @@ export function createImapInbox(
         for (const { name: segment } of history.segments.filter(
           (each) => !known.has(each.name),
         )) {
-          // A folder can be evicted or recreated while the previous segment opens.
-          if (cacheOf(name)?.uidValidity !== history.uidValidity) {
+          // Either the cache or the history can change while the previous segment opens.
+          if (searchableHistory(name)?.uidValidity !== history.uidValidity) {
             return;
           }
           const rows = yield* storedSegment(scope, segment).pipe(
@@ -1930,12 +1936,10 @@ export function createImapInbox(
   // Reads the segments a commit added to or renamed in a searched folder's history.
   const refreshSearched = () => {
     for (const [name, read] of searchedSegments) {
-      const history = historyOf(name);
-      if (
-        history !== undefined &&
-        history.uidValidity === cacheOf(name)?.uidValidity &&
-        history.segments.some((segment) => !read.has(segment.name))
-      ) {
+      const unread = searchableHistory(name)?.segments.some(
+        (segment) => !read.has(segment.name),
+      );
+      if (unread === true) {
         void runLogged(readSearched(name));
       }
     }
