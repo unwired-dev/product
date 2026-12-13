@@ -11,6 +11,16 @@ The [mobile bootstrap](../expo-client.md) now uses Expo 57.0.25, React Native
 are available on the development host. The maintainer's earlier native-validation
 deferral still applies to unavailable release checks. Mac host evidence follows.
 
+## Gmail page token recovery, 2026-12-13
+
+The [expired page token check](https://github.com/unwired-dev/product/issues/4171)
+passed with the signed Mac store on macOS 27.2.1 and Xcode 27.2, both in
+`mise exec -- zsh native/private-inbox/integration/history.zsh` and in a focused
+rerun. It used controlled Gmail responses and reopened encrypted history through
+a new Inbox store. Live Gmail and the app UI were outside the check.
+The full run passed 121 of 122 tests. The saved arrivals check failed again at
+`gmail-history.test.ts:844`, as recorded below.
+
 ## Microsoft Archive recovery during backfill, 2026-12-13
 
 The [lost Archive reply](../microsoft-mail.md#deterministic-evidence) test for
