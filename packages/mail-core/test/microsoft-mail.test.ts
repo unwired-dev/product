@@ -503,10 +503,8 @@ describe('reading Microsoft mail through Graph', () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph();
     const conversation = 'plans';
-    const opened = graph.deliver({
-      conversation,
-      body: { contentType: 'text', content: 'Lunch at noon?' },
-    });
+    const body = { contentType: 'text', content: 'Lunch at noon?' } as const;
+    const opened = graph.deliver({ conversation, body });
     const sent = graph.deliver({
       conversation,
       folder: 'sentitems',
@@ -525,14 +523,19 @@ describe('reading Microsoft mail through Graph', () => {
     expect(thread()).toStrictEqual([opened]);
     await expect(inbox.findThread(opened)).resolves.toBe('complete');
 
-    graph.fail({ status: 503 });
-    await inbox.readMessage(sent);
-    expect(inbox.messageBody(sent)).toStrictEqual({
-      kind: 'unavailable',
-      reason: 'download',
-    });
-    expect(inbox.messageBody(opened)).toMatchObject(readable('Lunch at noon?'));
-    expect(thread()).toStrictEqual([sent, opened]);
+    for (const response of [
+      { status: 503 },
+      { status: 200, body: JSON.stringify({ id: opened, body }) },
+    ]) {
+      graph.fail(response);
+      await inbox.readMessage(sent);
+      expect(inbox.messageBody(sent)).toStrictEqual({
+        kind: 'unavailable',
+        reason: 'download',
+      });
+      expect(inbox.messageBody(opened)).toMatchObject(readable(body.content));
+      expect(thread()).toStrictEqual([sent, opened]);
+    }
 
     await inbox.readMessage(sent);
     expect(inbox.messageBody(sent)).toMatchObject(readable('Noon works.'));

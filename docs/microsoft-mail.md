@@ -559,10 +559,10 @@ consent, a missing mail scope, an unavailable mailbox and reauthorization. Both
 hosts' rendered tests connect Microsoft mail first and show its Inbox.
 
 In `packages/mail-core/test/microsoft-mail.test.ts`, the Inbox loads a Sent Items
-reply through Thread history. When synthetic Graph returns HTTP 503 for the
-reply’s body, the received message stays readable and both messages stay in
-order. Retrying just the body shows the reply’s text without duplicating
-either message.
+reply through Thread history. Synthetic Graph first returns HTTP 503 for the
+reply’s body, then HTTP 200 with the received message’s ID and text. Both times
+the reply stays unavailable, the received message stays readable and the two
+messages stay in order. Retrying just the reply loads its own text.
 
 Another synthetic Thread puts two Sent Items replies above the received
 message, newest first. The plain-text reply offers both the full text and a
