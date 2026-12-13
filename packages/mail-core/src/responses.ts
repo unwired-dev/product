@@ -290,10 +290,9 @@ function replied(
   });
   const [inReplyTo] = messageIds(headers.messageId);
   const parent = messageIds(headers.inReplyTo);
+  const previous = messageIds(headers.references);
   const ancestry =
-    headers.references === undefined && parent.length === 1
-      ? parent
-      : messageIds(headers.references);
+    previous.length === 0 && parent.length === 1 ? parent : previous;
   const references = [
     ...new Set([
       ...ancestry.filter((id) => id !== inReplyTo),
