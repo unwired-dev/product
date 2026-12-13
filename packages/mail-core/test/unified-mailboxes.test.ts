@@ -83,6 +83,15 @@ async function opened(
   return unifiedMailbox(snapshot(stores), role);
 }
 
+const scrollArchive = (stores: Stores) =>
+  Promise.all(
+    snapshot(stores).flatMap((mailbox) =>
+      (unifiedFolders(mailbox, 'ARCHIVE') ?? []).map((folder) =>
+        mailbox.inbox.showOlder(folder),
+      ),
+    ),
+  );
+
 const rows = (list: Awaited<ReturnType<typeof opened>>) =>
   list.entries.map(({ mailbox, message, folder }) => [
     mailbox.id,
@@ -191,6 +200,56 @@ describe('unified mailboxes across connections', () => {
       ['gmail', 'Gmail spam', 'SPAM'],
     ]);
     expect(spam.missing.map(({ id }) => id)).toStrictEqual(['bare']);
+  });
+
+  it('interleaves older Gmail and Microsoft Archive rows with cached IMAP mail without provider reads', async () => {
+    expect.hasAssertions();
+    const { gmail, graph, imap, bare, stores } = await connections();
+    const expected = Array.from({ length: 201 }, (_, index) => {
+      const at = minute(index);
+      gmail.archive(gmail.deliver({ subject: `Gmail ${index}`, at }));
+      graph.deliver({ subject: `Outlook ${index}`, folder: 'archive', at });
+      return [
+        ['gmail', `Gmail ${index}`, gmailArchive],
+        ['graph', `Outlook ${index}`, 'ARCHIVE'],
+      ];
+    })
+      .toReversed()
+      .flat();
+    // Both older rows tie with the IMAP message already in the list.
+    imap.deliver('Archive', { subject: 'Kept', received: minute(0) });
+    bare.deliver('Archive', { subject: 'Unmarked', received: minute(0) });
+    const kept = ['imap', 'Kept', 'Archive'];
+    for (const { inbox } of stores) {
+      onTestFinished(() => inbox.forget());
+      await inbox.load();
+    }
+    await vi.waitFor(
+      () => {
+        for (const { state } of snapshot(stores)) {
+          expect(state).toMatchObject({
+            kind: 'ready',
+            history: { complete: true },
+          });
+        }
+      },
+      { timeout: 30_000 },
+    );
+    const recent = await opened(stores, 'ARCHIVE');
+    expect(rows(recent)).toStrictEqual([...expected.slice(0, 400), kept]);
+
+    const reads = () => [
+      gmail.requests.length,
+      graph.requests.length,
+      imap.server.reads.length,
+      bare.server.reads.length,
+    ];
+    const before = reads();
+    await scrollArchive(stores);
+    const archive = unifiedMailbox(snapshot(stores), 'ARCHIVE');
+    expect(rows(archive)).toStrictEqual([...expected, kept]);
+    expect(archive.missing.map(({ id }) => id)).toStrictEqual(['bare']);
+    expect(reads()).toStrictEqual(before);
   });
 
   it('drops a Microsoft connection without Archive from that mailbox only, and leaves All Inboxes unselected', async () => {
