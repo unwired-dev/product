@@ -644,7 +644,7 @@ describe('unified mailboxes across connections', () => {
       inbox: createImapInbox(other.native),
     });
     const root = '<plans.1@example.invalid>';
-    // The first message, a reply naming only it, and the person's reply filed in Sent.
+    // The received reply has no In-Reply-To and names the root after a malformed ID.
     imap.deliver('INBOX', {
       subject: 'Plans',
       messageId: root,
@@ -653,7 +653,7 @@ describe('unified mailboxes across connections', () => {
     imap.deliver('INBOX', {
       subject: 'Re: Plans',
       messageId: '<plans.2@example.invalid>',
-      inReplyTo: root,
+      raw: `References: <.bad@example.invalid> ${root} <later@example.invalid>\r\n\r\n`,
       flags: [String.raw`\Seen`],
       received: minute(3),
     });
@@ -661,7 +661,7 @@ describe('unified mailboxes across connections', () => {
       subject: 'Re: Plans, sent',
       messageId: '<plans.3@example.invalid>',
       inReplyTo: '<plans.2@example.invalid>',
-      firstReference: root,
+      references: [root],
       flags: [String.raw`\Seen`],
       received: minute(5),
       recipients: ['sender@example.invalid'],
@@ -674,7 +674,7 @@ describe('unified mailboxes across connections', () => {
     });
     other.deliver('INBOX', {
       subject: 'Re: Plans',
-      firstReference: root,
+      references: [root],
       flags: [String.raw`\Seen`],
       received: minute(6),
     });
@@ -688,7 +688,7 @@ describe('unified mailboxes across connections', () => {
     });
     imap.deliver('INBOX', {
       subject: 'Re: Budget',
-      firstReference: '<.budget@example.invalid>',
+      references: ['<.budget@example.invalid>'],
       inReplyTo: '<budget.1@example.invalid>',
       flags: [String.raw`\Seen`],
       received: minute(7),

@@ -25,10 +25,10 @@ interface ServerMessage {
   sent?: number;
   // The addresses in its To, Cc and Bcc.
   recipients: readonly string[];
-  // Its Message-ID, In-Reply-To and first References id, where it names them.
+  // Its Message-ID, In-Reply-To and References in header order.
   messageId?: string;
   inReplyTo?: string;
-  firstReference?: string;
+  references?: readonly string[];
   raw: string;
 }
 interface ServerFolder {
@@ -68,16 +68,15 @@ const envelope = ({ raw, ...message }: Readonly<ServerMessage>) => {
     headers
       .filter(({ name }) => name.toLowerCase() === field)
       .map(({ value }) => value);
-  const firstId = (field: string) =>
-    fields(field)[0]?.match(/<[^<>\s]+>/u)?.[0];
-  const messageId = firstId('message-id');
-  const inReplyTo = firstId('in-reply-to');
-  const firstReference = firstId('references');
+  const ids = (field: string) => fields(field)[0]?.match(/<[^<>\s]+>/gu) ?? [];
+  const [messageId] = ids('message-id');
+  const [inReplyTo] = ids('in-reply-to');
+  const references = ids('references');
   const contentTypes = fields('content-type');
   return {
     ...(messageId === undefined ? {} : { messageId }),
     ...(inReplyTo === undefined ? {} : { inReplyTo }),
-    ...(firstReference === undefined ? {} : { firstReference }),
+    ...(references.length === 0 ? {} : { references }),
     ...message,
     size: raw.length,
     ...(contentTypes.length === 0 ? {} : { contentTypes }),
@@ -750,7 +749,7 @@ export function createSyntheticImap({
         recipients?: readonly string[];
         messageId?: string;
         inReplyTo?: string;
-        firstReference?: string;
+        references?: readonly string[];
       }>,
     ) => {
       const current = folder(name);
@@ -766,7 +765,7 @@ export function createSyntheticImap({
         address: message.address ?? 'sender@example.invalid',
         subject: message.subject,
         recipients: message.recipients ?? [],
-        ...Struct.pick(message, ['messageId', 'inReplyTo', 'firstReference']),
+        ...Struct.pick(message, ['messageId', 'inReplyTo', 'references']),
         raw: message.raw ?? syntheticRaw(message.subject, message.body ?? ''),
       });
       return uid;

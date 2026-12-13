@@ -16,7 +16,7 @@ final class ControlledImap: ImapProvider, @unchecked Sendable {
       sent: 1_759_900_000_000, size: 120,
       sender: "Synthetic Sender", address: "sender@example.invalid", subject: "Synthetic",
       recipients: ["alex@example.invalid"], messageId: "<reply@example.invalid>",
-      firstReference: "<root@example.invalid>", contentTypes: ["multipart/mixed; boundary=b"],
+      references: ["<root@example.invalid>"], contentTypes: ["multipart/mixed; boundary=b"],
       listIds: [])
   ]
 
@@ -315,7 +315,7 @@ extension PrivateInboxTests {
     #expect(envelope?["sent"] as? Double == 1_759_900_000_000)
     // Each Thread id it names, and none it does not.
     #expect(envelope?["messageId"] as? String == "<reply@example.invalid>")
-    #expect(envelope?["firstReference"] as? String == "<root@example.invalid>")
+    #expect(envelope?["references"] as? [String] == ["<root@example.invalid>"])
     #expect(envelope?.keys.contains("inReplyTo") == false)
     #expect(envelope?["contentTypes"] as? [String] == ["multipart/mixed; boundary=b"])
     #expect(envelope?["listIds"] as? [String] == [])
@@ -810,37 +810,35 @@ extension PrivateInboxTests {
           "maya@example.invalid", "ben@example.invalid", "MAYA@example.invalid",
           "secret@example.invalid",
         ])
-      // The ids mail-core reads the Thread from: References' first id, from its folded field.
-      #expect(
-        newest.map { [$0.messageId, $0.inReplyTo, $0.firstReference] } == [
-          ["<controlled@example.invalid>", "<parent@example.invalid>", "<root@example.invalid>"]
-        ])
-      #expect(try await reading.envelopes(.uids([11])).map(\.firstReference) == ["<root@example.invalid>"])
+      // Both reads preserve the order of the IDs in the folded References field.
+      #expect(newest.first?.messageId == "<controlled@example.invalid>")
+      #expect(newest.first?.inReplyTo == "<parent@example.invalid>")
+      let references = ["<root@example.invalid>", "<parent@example.invalid>"]
+      #expect(newest.first?.references == references)
+      #expect(try await reading.envelopes(.uids([11])).first?.references == references)
       // Its top-level Content-Type, unfolded, from the same read, which mail-core reads an
       // attachment from.
       #expect(
         newest.first?.contentTypes.map {
           $0.hasPrefix("Multipart/Mixed;") && $0.contains("boundary=\"mixed\"")
         } == [true])
+      let plain = try #require(try await reading.envelopes(.uids([12])).first)
+      #expect(plain.contentTypes == ["text/plain; charset=utf-8"])
       #expect(
-        try await reading.envelopes(.uids([12])).map(\.contentTypes) == [
-          ["text/plain; charset=utf-8"]
+        RegistrationStore.envelopeReply(plain)["references"] as? [String] == [
+          "<.bad@example.invalid>", "<root@example.invalid>", "<parent@example.invalid>",
         ])
       // Its List-Id fields, unfolded, from the same read, which mail-core reads its list from.
       #expect(newest.map(\.listIds) == [[]])
-      #expect(
-        try await reading.envelopes(.uids([12])).map(\.listIds) == [
-          ["Weekly news <news.example.invalid>"]
-        ])
+      #expect(plain.listIds == ["Weekly news <news.example.invalid>"])
       // A References field past the MIME header budget, or past the session's literal limit, drops
       // the read and its connection; the folder is examined again and the envelope read without
       // its fields, so the message still arrives.
       for uid: UInt32 in [15, 16] {
         let fallback = try await reading.envelopes(.uids([uid]))
-        #expect(
-          fallback.map { [$0.messageId, $0.firstReference, $0.contentTypes.first] } == [
-            ["<controlled@example.invalid>", nil, nil]
-          ])
+        #expect(fallback.map(\.messageId) == ["<controlled@example.invalid>"])
+        #expect(fallback.first?.references == [])
+        #expect(fallback.first?.contentTypes == [])
         #expect(fallback.map { $0.listIds == nil } == [true])
       }
       #expect(try await reading.flags([11]) == [11: ["\\Flagged"]])

@@ -78,12 +78,13 @@ const uidNextOf = (command) =>
   12;
 const operations = new Set();
 // The controlled message's References field, folded over two lines, its Content-Type and List-Id:
-// the controlled message is `multipart/mixed` and names no list, UID 12 is plain text from a list.
+// the controlled message is `multipart/mixed` and names no list, UID 12 is plain text from a list
+// with a malformed ID before its Thread root.
 // UID 15's fields are declared past
 // the read's MIME header budget and UID 16's past the session's literal limit; each must refuse the
 // read before its bytes.
 const listedFields = (uid) =>
-  `References: <root@example.invalid>\r\n <parent@example.invalid>\r\nContent-Type: ${uid === 12 ? 'text/plain; charset=utf-8\r\nList-Id: Weekly news\r\n <news.example.invalid>' : 'Multipart/Mixed;\r\n boundary="mixed"'}\r\n\r\n`;
+  `References: ${uid === 12 ? '<.bad@example.invalid> ' : ''}<root@example.invalid>\r\n <parent@example.invalid>\r\nContent-Type: ${uid === 12 ? 'text/plain; charset=utf-8\r\nList-Id: Weekly news\r\n <news.example.invalid>' : 'Multipart/Mixed;\r\n boundary="mixed"'}\r\n\r\n`;
 const oversizedReferences = { 15: 256 * 1024 + 1, 16: 40 * 1024 * 1024 + 1 };
 const referencesOf = (uid) => {
   const oversized = oversizedReferences[uid];

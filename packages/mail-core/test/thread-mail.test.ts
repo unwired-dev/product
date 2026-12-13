@@ -807,7 +807,7 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
       messageId: parent,
       inReplyTo: root,
     })}.INBOX`;
-    const reply = { subject, inReplyTo: parent, firstReference: root };
+    const reply = { subject, inReplyTo: parent, references: [root] };
     const older = `3.${imap.deliver('Sent', { ...reply, received: day(2) })}.Sent`;
     // The newest reply and 499 unrelated messages fill Sent's first history page.
     for (let index = 0; index < 499; index += 1) {
