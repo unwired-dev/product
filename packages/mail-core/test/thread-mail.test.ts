@@ -795,7 +795,7 @@ describe('the saved IMAP mail of some Threads', () => {
 describe("the saved IMAP mail of an opened message's Thread", () => {
   const root = '<plans@example.invalid>';
 
-  it('opens the same Thread offline across Sent history pages when the original is missing', async () => {
+  it('opens a Thread across Sent history pages offline and keeps the newest quote collapsible on fallback', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
     imap.addFolder('Sent', ['sent']);
@@ -813,10 +813,31 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
     for (let index = 0; index < 499; index += 1) {
       imap.deliver('Sent', { subject, received: day(3) + index });
     }
-    const newest = `3.${imap.deliver('Sent', { ...reply, received: day(4) })}.Sent`;
+    const newest = `3.${imap.deliver('Sent', {
+      ...reply,
+      received: day(4),
+      raw: [
+        'MIME-Version: 1.0',
+        'Content-Type: multipart/alternative; boundary="reply"',
+        '',
+        '--reply',
+        'Content-Type: text/plain',
+        '',
+        'Friday works.',
+        '',
+        '> Which day?',
+        '--reply',
+        'Content-Type: text/html',
+        '',
+        '<p>Friday works.</p><blockquote type="cite">Which day?</blockquote>',
+        '--reply--',
+      ].join('\r\n'),
+    })}.Sent`;
     imap.deliver('INBOX', { subject, received: day(5) });
     const inbox = await downloaded(imap);
     await inbox.openFolder('Sent');
+    inbox.retainMessage(newest);
+    await inbox.readMessage(newest);
     inbox.forget();
 
     imap.server.failure = 'offline';
@@ -825,10 +846,31 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
     await reopened.load();
     const reads = imap.server.reads.length;
     expect(reopened.message(older)).toBeUndefined();
-    const expected = [newest, older, received];
-    expect(ids(await reopened.savedThread(newest))).toStrictEqual(expected);
-    expect(ids(await reopened.savedThread(received))).toStrictEqual(expected);
-    expect(ids(await reopened.savedThread(older))).toStrictEqual(expected);
+    for (const id of [newest, received, older]) {
+      expect(ids(await reopened.savedThread(id))).toStrictEqual([
+        newest,
+        older,
+        received,
+      ]);
+    }
+    reopened.retainMessage(newest);
+    await reopened.readMessage(newest);
+    const body = reopened.messageBody(newest);
+    assert.equal(body?.kind, 'ready');
+    expect(body.presentation.rich?.document).toContain('Which day?');
+    reopened.discardRichMessage(newest, body.presentation);
+    const fallback = reopened.messageBody(newest);
+    assert.equal(fallback?.kind, 'ready');
+    const answer = [{ text: 'Friday works.' }];
+    expect(fallback.presentation).toStrictEqual({
+      readable: {
+        paragraphs: [answer, [{ text: '> Which day?' }]],
+        hidesImages: false,
+      },
+      withoutQuotedHistory: {
+        readable: { paragraphs: [answer], hidesImages: false },
+      },
+    });
     expect(imap.server.reads).toHaveLength(reads);
   });
 

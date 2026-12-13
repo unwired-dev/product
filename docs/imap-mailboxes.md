@@ -847,8 +847,13 @@ With the original message missing, the synthetic IMAP test links an Inbox reply
 to two Sent replies by the first References ID. After an offline restart, opening
 the cached Sent reply finds the older reply on the second page of saved history.
 Opening any of the three replies lists each once, newest first, without a server
-read. Unrelated mail with the same subject stays separate. Another test
-reopens a Thread offline, reads the saved Inbox body and downloads the missing Sent
+read. Unrelated mail with the same subject stays separate. The newest Sent
+reply opens as HTML offline. If its rich view fails, the store still provides
+the full plain text with the quote and a version with just the new text
+([#4101](https://github.com/unwired-dev/product/issues/4101)). Native controls
+and live IMAP remain outside this test's scope.
+
+Another test reopens a Thread offline, reads the saved Inbox body and downloads the missing Sent
 reply body on retry once the server is reachable. When the synthetic server recreates
 Sent with a new UIDVALIDITY and reuses the reply's UID for unrelated mail with the
 same subject, the old reply reports a missing body. After a refresh, the Thread
