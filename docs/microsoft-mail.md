@@ -499,7 +499,9 @@ two Graph messages with the same subject and empty conversation IDs.
 In `packages/mail-core/test/pins-mailbox.test.ts`, two synthetic Microsoft mailboxes
 share the same conversation and message IDs. Pins lists each mailbox’s own Inbox
 message and Sent reply once. Only the mailbox missing the Thread asks Graph for it.
-Unpinning the saved Thread leaves both messages from the other mailbox in Pins.
+Graph returns both the reply and a newer draft in Sent Items. Pins omits the
+draft, but the reader finds all three messages when it opens the reply.
+Unpinning the saved Thread leaves the other mailbox’s Inbox message and reply in Pins.
 
 In `packages/mail-core/test/thread-mail.test.ts`, synthetic Graph omits a deleted
 Sent reply from an incomplete refresh of a pinned Thread
