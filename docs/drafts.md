@@ -1103,7 +1103,10 @@ reopening, **Undo** and **Discard** work as for any Draft.
   ignored. A forward records only the message it forwards.
 - **Quoted correspondence.** The Draft keeps the answered message's text apart from
   the authored body as read-only quoted text. **Show Quoted Text** reveals it beneath the body.
-  A reply quotes the readable text after an `On … wrote:` line; a forward starts with
+  A reply quotes the readable text after an `On … wrote:` line. In the HTML alternative,
+  **Reply** and **Reply All** put that line and the quoted text in a `gmail_quote`
+  container so the [Thread reader](catch-up.md#thread-view) can collapse them together.
+  The sender’s own quotations and signature stay outside. A forward starts with
   a forwarded-message header naming From, Date, Subject, To and Cc. The text comes from
   the plain alternative or the sanitized HTML's readable text. Rich quote formatting,
   links and editing the correspondence are deferred.
