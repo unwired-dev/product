@@ -272,6 +272,7 @@ describe('browsing Gmail views other than the Inbox', () => {
     await inbox.organize(selected, gmailAction.archive);
     expect(gmail.labelsOf(reply)).toStrictEqual(['SENT']);
     checkViews([original]);
+    await inbox.load();
     await expect(inbox.findThread(reply)).resolves.toBe('complete');
     checkViews([original]);
   });
