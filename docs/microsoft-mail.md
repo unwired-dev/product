@@ -588,6 +588,13 @@ archived message and omits the reply. The reply’s own Thread in Deleted Items
 lists only that message, without Sent recipients. Moving it back and refreshing
 restores the reply once, in order, with its recipients.
 
+A Sent Items reply opened from search appears once in the Thread even when
+it falls outside the first 100 messages. After deletion in synthetic Graph,
+the reply stays readable until a complete refresh removes it and clears its
+body from the open reader. This test covers the store and adapter. Live mail
+and native scroll positioning remain to be verified under
+[#846](https://github.com/unwired-dev/product/issues/846).
+
 The tests also cover a move while the Thread is loading. The first page lists a
 reply in Sent Items. Before the next page arrives, a search finds that reply in
 Deleted Items. The completed read adds the archived message and keeps the reply
