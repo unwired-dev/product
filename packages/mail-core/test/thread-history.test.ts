@@ -34,6 +34,20 @@ const notesOf = (inbox: Inbox, id: string) => {
 const heldMessage = (inbox: Inbox, id: string) =>
   ready(inbox.getSnapshot()).found?.find((message) => message.id === id);
 
+const failNextLookup = (
+  gmail: ReturnType<typeof createSyntheticGmail>,
+  id: string,
+) => {
+  const request = gmail.native.gmailRequest;
+  gmail.native.gmailRequest = (path, query, owner) => {
+    if (path === `messages/${id}`) {
+      gmail.native.gmailRequest = request;
+      gmail.fail({ status: 503 });
+    }
+    return request(path, query, owner);
+  };
+};
+
 const microsoftThreadWithEmptyPages = async () => {
   const graph = createSyntheticGraph();
   const conversation = 'AAQk-p=';
@@ -309,6 +323,56 @@ describe('reading the rest of a Thread from its provider', () => {
     await inbox.findThread(opened);
 
     expect(threadOf(inbox, opened)).toStrictEqual([opened]);
+  });
+
+  it('keeps a Sent reply readable when its lookup fails after Gmail history expires', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const archived = gmail.deliver({ thread: 'a1' });
+    const sent = gmail.deliver({ thread: 'a1', unread: false });
+    const opened = gmail.deliver({ thread: 'a1' });
+    gmail.archive(archived);
+    gmail.archive(sent);
+    gmail.setLabel(sent, 'SENT', true);
+    const inbox = createInboxStore(gmail.native);
+    const snapshot = () => ({
+      thread: threadOf(inbox, opened),
+      archived: inbox.messageBody(archived)?.kind,
+      sent: inbox.messageBody(sent)?.kind,
+    });
+    await inbox.load();
+    await inbox.findThread(opened);
+    await inbox.readMessage(archived);
+    await inbox.readMessage(sent);
+    expect(snapshot()).toStrictEqual({
+      thread: [opened, sent, archived],
+      archived: 'ready',
+      sent: 'ready',
+    });
+
+    gmail.expireHistory();
+    gmail.remove(archived);
+    gmail.remove(sent);
+    failNextLookup(gmail, sent);
+    const before = gmail.requests.length;
+    await inbox.load();
+    expect(gmail.requests.slice(before).map(({ path }) => path)).toContain(
+      `messages/${sent}`,
+    );
+    expect(snapshot()).toStrictEqual({
+      thread: [opened, sent],
+      archived: undefined,
+      sent: 'ready',
+    });
+
+    const refresh = await inbox.findThread(opened);
+    expect({ refresh, ...snapshot() }).toStrictEqual({
+      refresh: 'complete',
+      thread: [opened],
+      archived: undefined,
+      sent: undefined,
+    });
+    expect(ready(inbox.getSnapshot()).messages).toMatchObject([{ id: opened }]);
   });
 
   it('discards attachments of deleted Gmail replies even when a save finishes after the Thread refresh', async () => {

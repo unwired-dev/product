@@ -2379,6 +2379,12 @@ Thread refresh removes a deleted archived reply. Its body arrives after the
 refresh and stays out of both the reader and the body cache. Native and live
 Gmail verification remain with #846.
 
+The synthetic Gmail test for #4121 deletes two replies while history is
+expired. The Inbox drops the archived reply and its body when Gmail confirms
+the deletion. A temporary lookup failure leaves the Sent reply readable until
+a complete Thread refresh confirms its deletion. The Inbox message remains.
+Native and live Gmail verification remain with #846.
+
 The attachment/search integration journey downloads and presents an archived
 result without caching its body, preserves the file through ordinary synchronization,
 and deletes it on remote or optimistic Inbox removal, last-reader closure and Inbox
