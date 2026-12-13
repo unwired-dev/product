@@ -628,6 +628,13 @@ describe('unified mailboxes across connections', () => {
     expect(
       threadRows([...list.entries, ...list.entries]).map(({ count }) => count),
     ).toStrictEqual([1, 1, 2, 1, 1, 3, 1, 1]);
+    expect(threadRows([...list.entries, ...list.entries], false)).toStrictEqual(
+      list.entries.map((entry) => ({
+        entry,
+        count: 1,
+        unread: entry.message.unread,
+      })),
+    );
     expect(threadRows([])).toStrictEqual([]);
   });
 

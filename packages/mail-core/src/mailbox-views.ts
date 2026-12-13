@@ -413,7 +413,7 @@ export const newestFirst = <
 // message and placed where that message is, counting its distinct listed messages and unread when
 // any is. The Thread is the provider's (`threadId`), or for IMAP mail the one its RFC ids name
 // (`thread`). A message without either is a row of its own; a subject never groups messages, and a
-// Thread never spans connections.
+// Thread never spans connections. With grouping off, each distinct message gets its own row.
 export const threadRows = <
   E extends Readonly<{
     mailbox: Readonly<{ id: string }>;
@@ -426,6 +426,7 @@ export const threadRows = <
   }>,
 >(
   entries: readonly E[],
+  groupByThread = true,
 ) => {
   const rows = new Map<
     string,
@@ -435,7 +436,7 @@ export const threadRows = <
     const { mailbox, message } = entry;
     const thread = message.threadId ?? message.thread ?? '';
     const key = JSON.stringify(
-      thread === ''
+      !groupByThread || thread === ''
         ? [mailbox.id, 'message', message.id]
         : [mailbox.id, 'thread', thread],
     );
