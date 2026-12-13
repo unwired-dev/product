@@ -998,6 +998,47 @@ describe('reading Gmail message bodies', () => {
     expect(inbox.messageBody(id)).toBeUndefined();
   });
 
+  it('reopens only the cached Inbox message offline and recovers its Sent reply on retry', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const opened = gmail.deliver({ thread: 'a1', content: { text: 'When?' } });
+    const reply = gmail.deliver({
+      thread: 'a1',
+      content: { text: 'At noon.' },
+    });
+    gmail.archive(reply);
+    gmail.setLabel(reply, 'SENT', true);
+    const inbox = createInboxStore(gmail.native);
+    await inbox.load();
+    const thread = (store: GmailInbox) =>
+      threadMessages(store.getSnapshot(), opened).map(({ id }) => id);
+
+    expect(thread(inbox)).toStrictEqual([opened]);
+    await expect(inbox.findThread(opened)).resolves.toBe('complete');
+    expect(thread(inbox)).toStrictEqual([reply, opened]);
+    const original = readyBody(await read(inbox, opened));
+    const sent = readyBody(await read(inbox, reply));
+    expect(original.paragraphs).toStrictEqual([[{ text: 'When?' }]]);
+    expect(sent.paragraphs).toStrictEqual([[{ text: 'At noon.' }]]);
+    expect(gmail.bodyCommits.map(({ id }) => id)).not.toContain(reply);
+    expect([...gmail.cachedBodies().keys()]).toStrictEqual([opened]);
+
+    const downloads = bodyRequests(gmail).length;
+    const restarted = createInboxStore(gmail.native);
+    gmail.fail({ code: 'unavailable' }, { code: 'unavailable' });
+    await restarted.load();
+    expect(restarted.getSnapshot()).toMatchObject({ sync: 'retry' });
+    expect(thread(restarted)).toStrictEqual([opened]);
+    await expect(restarted.findThread(opened)).resolves.toBeUndefined();
+    expect(thread(restarted)).toStrictEqual([opened]);
+    expect(readyBody(await read(restarted, opened))).toStrictEqual(original);
+    expect(bodyRequests(gmail)).toHaveLength(downloads);
+
+    await expect(restarted.findThread(opened)).resolves.toBe('complete');
+    expect(thread(restarted)).toStrictEqual([reply, opened]);
+    expect(readyBody(await read(restarted, reply))).toStrictEqual(sent);
+  });
+
   it('discards a late body when a Thread refresh removes the reply from an open reader', async () => {
     expect.hasAssertions();
     const gmail = createSyntheticGmail();
