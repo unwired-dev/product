@@ -1034,6 +1034,49 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
     expect(ids(await inbox.savedThread(first))).toStrictEqual([second, first]);
   });
 
+  it('marks only the opened Sent reply read across an offline restart when Archive has the same UID', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Archive', ['archive']);
+    imap.addFolder('Sent', ['sent']);
+    const original = `7.${imap.deliver('INBOX', {
+      subject: 'Plans',
+      received: day(1),
+      messageId: root,
+    })}.INBOX`;
+    const reply = { subject: 'Re: Plans', inReplyTo: root };
+    // Both folders start at UIDVALIDITY 3, UID 1.
+    imap.deliver('Archive', { ...reply, received: day(2) });
+    imap.deliver('Sent', { ...reply, received: day(3) });
+    const inbox = await downloaded(imap);
+    imap.server.failure = 'offline';
+    const expectThread = (store: ImapInbox, sentUnread: boolean) =>
+      expect(store.savedThread(original)).resolves.toMatchObject({
+        messages: [
+          { id: '3.1.Sent', unread: sentUnread },
+          { id: '3.1.Archive', unread: true },
+          { id: original, unread: true },
+        ],
+      });
+    await expectThread(inbox, true);
+    await inbox.readOpened(inbox.message('3.1.Sent')!);
+    await expectThread(inbox, false);
+    inbox.forget();
+
+    const reopened = createImapInbox(imap.native);
+    onTestFinished(() => reopened.forget());
+    await reopened.load();
+    await expectThread(reopened, false);
+    expect(imap.server.changes).toStrictEqual([]);
+
+    imap.server.failure = undefined;
+    await reopened.load();
+    expect(imap.server.changes).toStrictEqual(['read Sent 1']);
+    await reopened.load();
+    expect(imap.server.changes).toHaveLength(1);
+    await expectThread(reopened, false);
+  });
+
   it('lists a reply only in Trash until Undo restores it with a new Sent UID', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
