@@ -34,6 +34,16 @@ The final run passed all 49 Microsoft tests and 118 of 119 overall. The Gmail
 saved arrivals check failed at `gmail-history.test.ts:844` on every run. One
 earlier run also timed out waiting for a pause at `microsoft-history.test.ts:741`.
 
+## Microsoft history after delta expiry, 2026-12-13
+
+The [replacement download](../microsoft-mail.md#deterministic-evidence) in
+[#4180](https://github.com/unwired-dev/product/issues/4180) resumed across Inbox
+store instances with signed Mac storage and controlled Graph responses. On
+macOS 27.2.1 with Xcode 27.2, `mise exec -- zsh native/private-inbox/integration/history.zsh`
+passed all 49 Microsoft tests and 120 of 121 overall. Only the Gmail saved
+arrivals check failed ([#4178](https://github.com/unwired-dev/product/issues/4178)).
+This run did not exercise live Graph or the app UI.
+
 ## iPad Command Palette query hit area, 2026-12-10
 
 [#3700](https://github.com/unwired-dev/product/issues/3700) gives the iPad palette's **Type a

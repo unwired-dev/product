@@ -1129,41 +1129,62 @@ describe('microsoft historical metadata backfill', () => {
     expect(progress(inbox)?.complete).toBe(true);
   });
 
-  it('keeps the last pass counted while an expired delta replacement is paused', async () => {
+  it('keeps the last pass counted and resumes an expired delta replacement after relaunch', async () => {
     expect.hasAssertions();
     const graph = createGraph();
-    const ids = delivered(graph, 150, 'inbox');
+    const [oldest = '', ...kept] = delivered(graph, 250, 'inbox');
     delivered(graph, 1, 'sentitems');
     delivered(graph, 1, 'archive');
     let refusal: number | undefined = undefined;
-    const inbox = createInbox(refusingAfter(graph, 0, () => refusal));
+    const inbox = createInbox(refusingAfter(graph, 2, () => refusal));
     await inbox.load();
     await backfilled(inbox);
     graph.expireDelta();
-    const arrival = graph.deliver({ subject: 'After expiry' });
+    const arrivals = delivered(graph, 2, 'inbox');
+    graph.requests.length = 0;
     const shown = shownCounts(inbox);
     onTestFinished(shown.stop);
     refusal = 429;
     await inbox.load();
     await vi.waitFor(() => {
       expect(progress(inbox)).toStrictEqual({
-        downloaded: 152,
-        total: 152,
+        downloaded: 252,
+        total: 252,
         complete: false,
         paused: true,
       });
     });
-    refusal = undefined;
-    await inbox.load();
-    await vi.waitFor(async () => {
-      const folders = await downloaded(graph);
-      expect(folders.get('INBOX')).toStrictEqual(sorted([...ids, arrival]));
-    });
-    await backfilled(inbox);
     shown.stop();
-    // Progress never falls back to the empty new pass.
-    expect(Math.min(...shown.counts)).toBeGreaterThanOrEqual(152);
-    expect(progress(inbox)?.downloaded).toBe(153);
+    inbox.forget();
+    expect(inboxPages(graph)).toBe(2);
+    const earlier = historyListings(graph);
+    graph.purge(oldest);
+
+    const relaunched = createInbox(graph.native);
+    await relaunched.showSaved();
+    expect(progress(relaunched)).toMatchObject({
+      downloaded: 252,
+      complete: false,
+    });
+    const resumed = shownCounts(relaunched);
+    onTestFinished(resumed.stop);
+    await relaunched.load();
+    await backfilled(relaunched);
+
+    const listings = historyListings(graph).slice(earlier.length);
+    const folders = await downloaded(graph);
+    expect(Math.min(...shown.counts, ...resumed.counts)).toBeGreaterThanOrEqual(
+      252,
+    );
+    expect({
+      repeated: listings.filter((entry) => earlier.includes(entry)),
+      downloaded: progress(relaunched)?.downloaded,
+      inbox: folders.get('INBOX'),
+    }).toStrictEqual({
+      repeated: [],
+      downloaded: 253,
+      inbox: sorted([...kept, ...arrivals]),
+    });
   });
 
   it('pauses on throttling and stops for a refused grant, keeping its place', async () => {
