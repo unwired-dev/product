@@ -844,6 +844,12 @@ After an offline restart, the Inbox message and archived reply still show as unr
 When the store reconnects, the synthetic server receives one read change for Sent.
 This test exercises neither a live server nor a native reader.
 
+In `test/imap-search-history.test.ts`, a saved search finds an Archive message
+older than the 200 cached messages. Mark as Read stays queued across an offline
+restart. When the synthetic server recreates Archive with a new UIDVALIDITY and
+reuses the UID, the store rejects the change without a server write. The next
+search shows only the unread replacement at that UID.
+
 The sending journeys (`test/imap-send.test.ts`) run the real Draft store,
 Outbox and IMAP Inbox against controlled native bridge fixtures for IMAP and SMTP: one submission from
 the sending connection only, a delivered copy without Bcc and a Sent copy with it and
