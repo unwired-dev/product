@@ -249,11 +249,15 @@ export function searchedHistory(
   if (cache === undefined || history?.uidValidity !== cache.uidValidity) {
     return [];
   }
-  const cached = new Set(cache.messages.map(({ id }) => id));
+  const listed = new Set(cache.messages.map(({ id }) => id));
   return history.segments.flatMap(({ name }) =>
-    (read.get(name) ?? []).filter(
-      (message) => message.left !== true && !cached.has(message.id),
-    ),
+    (read.get(name) ?? []).filter(({ id, left }) => {
+      if (left === true || listed.has(id)) {
+        return false;
+      }
+      listed.add(id);
+      return true;
+    }),
   );
 }
 

@@ -439,6 +439,10 @@ evicted leaves the record the next time that history keeps a body. A segment tha
 leaves the cached messages searched. Scrolling past a folder's cached messages still shows only
 those messages.
 
+If downloaded segments repeat a message, saved search lists it once. The recent
+cache takes precedence over a downloaded copy
+([#4208](https://github.com/unwired-dev/product/issues/4208)).
+
 When the last window stops searching a folder, the device finishes any segment
 read already in progress and discards its result. It skips queued reads for
 that search. A new search of the same folder reads the history afresh.
