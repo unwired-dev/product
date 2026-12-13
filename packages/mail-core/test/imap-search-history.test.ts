@@ -402,10 +402,17 @@ describe('saved search of IMAP downloaded history', () => {
     await inbox.load();
 
     const end = await searched(inbox, 'INBOX');
-    const reopen = inbox.retainMessage(id, Symbol('history reader'));
+    const reader = Symbol('history reader');
+    const reopen = inbox.retainMessage(id, reader);
     const reads = imap.server.reads.length;
     await inbox.readMessage(id);
-    expect(imap.server.reads).toHaveLength(reads);
+    expect(inbox.messageBody(id, reader)?.kind).toBe('ready');
+    // The 200 arrivals can still be downloading in the background.
+    expect(
+      imap.server.reads
+        .slice(reads)
+        .filter((read) => !read.startsWith('history ')),
+    ).toStrictEqual([]);
     reopen();
     end();
     await inbox.load();
