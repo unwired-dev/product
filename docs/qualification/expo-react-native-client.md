@@ -13,13 +13,16 @@ deferral still applies to unavailable release checks. Mac host evidence follows.
 
 ## Microsoft Archive recovery during backfill, 2026-12-13
 
-For [#4160](https://github.com/unwired-dev/product/issues/4160), all 49 Microsoft
-history tests passed twice with the signed Mac store on macOS 27.2.1 and Xcode 27.2.
-The [lost Archive reply](../microsoft-mail.md#deterministic-evidence) case used controlled
-Graph responses. It exercised encrypted storage and recovery across store instances.
-Live Graph and the app UI were outside the check. Both runs of
-`mise exec -- zsh native/private-inbox/integration/history.zsh` passed 118 of 119
-tests and failed the Gmail saved arrivals check at `gmail-history.test.ts:844`.
+The [lost Archive reply](../microsoft-mail.md#deterministic-evidence) test for
+[#4160](https://github.com/unwired-dev/product/issues/4160) passed on all five runs of
+`mise exec -- zsh native/private-inbox/integration/history.zsh` on macOS 27.2.1
+with Xcode 27.2. It used the signed Mac store and controlled Graph responses
+to check encrypted storage and recovery across store instances. Live Graph
+and the app UI were outside the check.
+
+The final run passed all 49 Microsoft tests and 118 of 119 overall. The Gmail
+saved arrivals check failed at `gmail-history.test.ts:844` on every run. One
+earlier run also timed out waiting for a pause at `microsoft-history.test.ts:741`.
 
 ## iPad Command Palette query hit area, 2026-12-10
 

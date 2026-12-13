@@ -2056,23 +2056,30 @@ describe('microsoft downloaded history in lists and search', () => {
     inbox.forget();
 
     const earlier = historyListings(graph);
+    graph.requests.length = 0;
     const relaunched = createInbox(graph.native);
     await relaunched.showSaved();
     expect(ready(relaunched.getSnapshot()).pending).toBe(1);
     await relaunched.load();
     await backfilled(relaunched);
 
-    const resumed = historyListings(graph).slice(earlier.length);
+    const resumed = historyListings(graph);
     expect(resumed.filter((entry) => earlier.includes(entry))).toStrictEqual(
       [],
     );
     const folders = await downloaded(graph);
     expect({
+      placementChecked: graph.requests.some(
+        ({ href }) =>
+          href ===
+          `https://graph.microsoft.com/v1.0/me/messages/${older.id}?$select=id,parentFolderId,isRead,categories`,
+      ),
       pending: ready(relaunched.getSnapshot()).pending,
       moves: graph.modifies.length,
       inbox: folders.get('INBOX'),
       archive: folders.get('ARCHIVE'),
     }).toStrictEqual({
+      placementChecked: true,
       pending: 0,
       moves: 1,
       inbox: sorted(ids.filter((id) => id !== older.id)),
