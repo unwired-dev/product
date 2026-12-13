@@ -2216,6 +2216,12 @@ Gmail responses and reopens native storage for every operation. This proves the
 shared Inbox and native persistence together; React Native bridge, iPhone/iPad
 scrolling and live Gmail qualification remain separate checks.
 
+In the shared mailbox test (#4162), two synthetic Gmail connections have the same
+message IDs. One download pauses after 200 messages while the other finishes and
+shows its oldest message. Retrying the first resumes at the failed page without
+contacting the second. The unified Inbox then lists each older message once under
+its own connection. This test uses simulated storage and makes no live requests.
+
 The shared integration tests drive the real synchronization through a controlled
 Gmail API and mailbox cache (`@private-email/mail-core/testing/gmail-mailbox`).
 They cover pagination, relaunch with history only, interrupted pages and commits,

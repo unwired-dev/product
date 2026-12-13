@@ -1257,6 +1257,55 @@ describe('mailbox connections and the unified Inbox', () => {
     stop();
   });
 
+  it('resumes only the paused Gmail history when two connections share message IDs', async () => {
+    expect.hasAssertions();
+    const { gmail, mailboxes } = await twoMailboxes();
+    const shared = gmail.alex.deliver({ subject: 'Older in Alex' });
+    expect(gmail.other.deliver({ subject: 'Older in Other' })).toBe(shared);
+    for (let index = 0; index < 200; index += 1) {
+      gmail.alex.deliver();
+      gmail.other.deliver();
+    }
+    gmail.alex.failPage('200', { code: 'unavailable' });
+    await mailboxes.load();
+
+    const connection = (id: string) => mailbox(mailboxes.getSnapshot(), id);
+    const older = () =>
+      inboxMessages(mailboxes.getSnapshot(), everything)
+        .filter(({ message }) => message.id === shared)
+        .map(({ mailbox: { id }, message }) => [id, message.subject]);
+    await vi.waitFor(() => {
+      expect(ready(connection(alex).state).history).toMatchObject({
+        downloaded: 200,
+        complete: false,
+        paused: true,
+      });
+      expect(ready(connection(other).state).history?.complete).toBe(true);
+    });
+    expect(older()).toStrictEqual([]);
+    await connection(other).inbox.showOlder('INBOX');
+    expect(older()).toStrictEqual([[other, 'Older in Other']]);
+
+    const otherRequests = gmail.other.requests.length;
+    const beforeRetry = gmail.alex.requests.length;
+    await connection(alex).inbox.load();
+    await vi.waitFor(() => {
+      expect(ready(connection(alex).state).history?.complete).toBe(true);
+    });
+    await connection(alex).inbox.showOlder('INBOX');
+    expect(
+      gmail.alex.requests
+        .slice(beforeRetry)
+        .filter(({ path }) => path === 'messages')
+        .map(({ query }) => query.get('pageToken')),
+    ).toStrictEqual(['200']);
+    expect(gmail.other.requests).toHaveLength(otherRequests);
+    expect(older()).toStrictEqual([
+      [alex, 'Older in Alex'],
+      [other, 'Older in Other'],
+    ]);
+  });
+
   it('keeps one connection usable and isolated while another needs Gmail again', async () => {
     expect.hasAssertions();
     const { gmail, synthetic, registration, mailboxes } = await twoMailboxes();
