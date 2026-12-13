@@ -3,7 +3,7 @@ import * as Base64Url from 'effect/encoding/Base64Url';
 import type { GmailInboxState, GmailMessage } from '../src/inbox-store.ts';
 
 import { gmailAction, restoreAfter, resultView } from '../src/gmail-actions.ts';
-import { createInboxStore } from '../src/inbox-store.ts';
+import { createInboxStore, threadMessages } from '../src/inbox-store.ts';
 import { createGmailSearch, createMailboxes } from '../src/mailboxes.ts';
 import { createRegistration, defaultProfile } from '../src/registration.ts';
 import {
@@ -228,6 +228,48 @@ describe('organizing Microsoft mail through Graph', () => {
     expect(ids(relaunched)).toStrictEqual([other]);
     expect(graph.folderOf(target)).toBe('archive');
     expect(graph.modifies).toHaveLength(1);
+  });
+
+  it('recovers a lost Delete response for a Sent reply held only through Thread history', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph();
+    const conversation = 'plan';
+    const original = graph.deliver({ conversation });
+    const sent = graph.deliver({ conversation, folder: 'sentitems' });
+    const inbox = await opened(graph);
+    await inbox.findThread(original);
+    const thread = threadMessages(inbox.getSnapshot(), original);
+    expect(thread.map(({ id }) => id)).toStrictEqual([sent, original]);
+
+    graph.failModify({ lost: true });
+    await inbox.organize(
+      required(thread[0], 'the Sent reply'),
+      gmailAction.trash,
+    );
+    expect(ready(inbox.getSnapshot()).pending).toBe(1);
+    expect(graph.folderOf(sent)).toBe('deleteditems');
+    inbox.forget();
+
+    graph.requests.length = 0;
+    const reopened = await opened(graph);
+    expect(graph.requests.map(({ pathname }) => pathname)).toContain(
+      `/v1.0/me/messages/${sent}`,
+    );
+    expect(ready(reopened.getSnapshot()).pending).toBe(0);
+    expect(graph.modifies).toStrictEqual([
+      { message: sent, folder: 'deleteditems' },
+    ]);
+    expect(ids(reopened)).toStrictEqual([original]);
+
+    await reopened.openView('TRASH');
+    await expect(reopened.findThread(original)).resolves.toBe('complete');
+    await expect(reopened.findThread(sent)).resolves.toBe('complete');
+    expect(threadMessages(reopened.getSnapshot(), original)).toMatchObject([
+      { id: original },
+    ]);
+    expect(threadMessages(reopened.getSnapshot(), sent)).toMatchObject([
+      { id: sent },
+    ]);
   });
 
   it('shows mail as Graph has it when a change finds the message or folder gone', async () => {
