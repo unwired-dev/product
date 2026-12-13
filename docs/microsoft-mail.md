@@ -529,7 +529,16 @@ and move requests, nested folder listing by path and its limit, Undo, an outage 
 throttling and server errors, a concurrent Outlook move, incomplete placement
 replies, a deleted message or folder, missing folder roles, a read-only grant,
 actions Microsoft lacks, search across folders and pages, and that changes reach only
-the connection that showed the message. Registration-flow tests connect Microsoft mail as a Google or Apple
+the connection that showed the message.
+
+In `packages/mail-core/test/microsoft-organize.test.ts`, synthetic Graph moves a
+Sent Items reply loaded through Thread history to Deleted Items, but the
+response never arrives. On reopening, the store checks the reply’s location
+and clears the pending change without moving it again. The original stays in
+the Inbox. Each message then appears alone in its folder’s Thread. This checks
+the adapter without a live mailbox or native client.
+
+Registration-flow tests connect Microsoft mail as a Google or Apple
 account's first mailbox without asking Google for mail, and cover cancellation, refused
 consent, a missing mail scope, an unavailable mailbox and reauthorization. Both
 hosts' rendered tests connect Microsoft mail first and show its Inbox.
