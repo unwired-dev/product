@@ -24,6 +24,7 @@ import {
   recipientsOf,
 } from './drafts.ts';
 import { sanitizeHtml } from './html-sanitizer.ts';
+import { isMessageId } from './mailbox-message.ts';
 import { presentation, withoutComments } from './message-body.ts';
 import { imageCharacter } from './semantic-document.ts';
 
@@ -36,7 +37,9 @@ export type ResponseKind = 'reply' | 'replyAll' | 'forward';
 const referenceLimit = 20;
 
 const messageIds = (header: string | undefined) =>
-  withoutComments(header ?? '', ' ').match(/<[^<>@\s()]+@[^<>@\s()]+>/gu) ?? [];
+  withoutComments(header ?? '', ' ')
+    .match(/<[^<>\s]+>/gu)
+    ?.filter(isMessageId) ?? [];
 
 // Recipients in order, each address once, without `excluded` addresses.
 const distinct = (

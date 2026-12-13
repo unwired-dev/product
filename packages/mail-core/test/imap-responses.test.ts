@@ -321,30 +321,33 @@ describe('answering IMAP mail', () => {
   });
   /* oxlint-enable vitest/max-expects */
 
-  it('keeps the Sent reply in the parent Thread when References contains only a comment', async () => {
-    expect.hasAssertions();
-    const reading = await answering(true, '(unavailable)');
-    try {
-      await reading.inbox.readMessage(reading.message.id);
-      const id = present(await reading.start('reply'), 'the reply');
-      const reply = reading.draft(id);
-      await reading.drafts.update(write(reply, 'Noon works.'), reply);
-      const { parsed } = await reading.send(id);
-      expect(parsed).toMatchObject({
-        inReplyTo: '<m2@example.invalid>',
-        references: '<m1@example.invalid> <m2@example.invalid>',
-      });
-      await reading.inbox.openFolder('Sent');
-      await expect(
-        reading.inbox.savedThread(reading.message.id),
-      ).resolves.toMatchObject({
-        kind: 'read',
-        messages: [{ folder: 'Sent' }, { id: reading.message.id }],
-      });
-    } finally {
-      reading.dispose();
-    }
-  });
+  it.each(['(unavailable)', '<.budget@example.invalid>'])(
+    'keeps the Sent reply in the parent Thread when References is %s',
+    async (references) => {
+      expect.hasAssertions();
+      const reading = await answering(true, references);
+      try {
+        await reading.inbox.readMessage(reading.message.id);
+        const id = present(await reading.start('reply'), 'the reply');
+        const reply = reading.draft(id);
+        await reading.drafts.update(write(reply, 'Noon works.'), reply);
+        const { parsed } = await reading.send(id);
+        await reading.inbox.openFolder('Sent');
+        await expect(
+          reading.inbox.savedThread(reading.message.id),
+        ).resolves.toMatchObject({
+          kind: 'read',
+          messages: [{ folder: 'Sent' }, { id: reading.message.id }],
+        });
+        expect(parsed).toMatchObject({
+          inReplyTo: '<m2@example.invalid>',
+          references: '<m1@example.invalid> <m2@example.invalid>',
+        });
+      } finally {
+        reading.dispose();
+      }
+    },
+  );
 
   it('replies to all except the receiving address and keeps a long Thread’s root', async () => {
     expect.hasAssertions();

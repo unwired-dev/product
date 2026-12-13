@@ -412,7 +412,7 @@ describe('replying to and forwarding a received message', () => {
       to: `${work.address}, <broken, "unterminated`,
       cc: ';;,',
       messageId: 'no-brackets',
-      references: '<a@x> junk <b@x>',
+      references: '<a@x> junk <bad..id@x> <b@x>',
     });
     expect(malformed.to).toStrictEqual([]);
     expect(malformed.cc).toStrictEqual([]);
