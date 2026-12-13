@@ -844,8 +844,13 @@ is the latest. `test/thread-mail.test.ts` lists the saved mail of pinned Threads
 With the original message missing, the first References ID ties a Sent reply to
 an Inbox reply. After an offline restart, opening either cached reply lists both
 newest first without a server read. Unrelated mail with the same subject stays
-separate. Another test
-reopens a Thread offline, reads the saved Inbox body and downloads the missing Sent
+separate. The saved multipart Sent reply opens as HTML offline. If its rich
+view fails, the store still provides the full plain text with the quote and
+a version with just the new text ([#4101](https://github.com/unwired-dev/product/issues/4101)).
+This test uses the synthetic server. Native controls and live IMAP remain
+outside its scope.
+
+Another test reopens a Thread offline, reads the saved Inbox body and downloads the missing Sent
 reply body on retry once the server is reachable. When the synthetic server recreates
 Sent with a new UIDVALIDITY and reuses the reply's UID for unrelated mail with the
 same subject, the old reply reports a missing body. After a refresh, the Thread

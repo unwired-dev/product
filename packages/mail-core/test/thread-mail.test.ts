@@ -765,7 +765,7 @@ describe('the saved IMAP mail of some Threads', () => {
 describe("the saved IMAP mail of an opened message's Thread", () => {
   const root = '<plans@example.invalid>';
 
-  it('opens the same Thread offline from either reply when the original is missing', async () => {
+  it('opens either reply offline without the original and keeps the Sent quote collapsible on fallback', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
     imap.addFolder('Sent', ['sent']);
@@ -782,10 +782,28 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
       received: day(2),
       inReplyTo: parent,
       firstReference: root,
+      raw: [
+        'MIME-Version: 1.0',
+        'Content-Type: multipart/alternative; boundary="reply"',
+        '',
+        '--reply',
+        'Content-Type: text/plain',
+        '',
+        'Friday works.',
+        '',
+        '> Which day?',
+        '--reply',
+        'Content-Type: text/html',
+        '',
+        '<p>Friday works.</p><blockquote type="cite">Which day?</blockquote>',
+        '--reply--',
+      ].join('\r\n'),
     })}.Sent`;
     imap.deliver('INBOX', { subject, received: day(3) });
     const inbox = await downloaded(imap);
     await inbox.openFolder('Sent');
+    inbox.retainMessage(sent);
+    await inbox.readMessage(sent);
     inbox.forget();
 
     imap.server.failure = 'offline';
@@ -796,6 +814,24 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
     const expected = [sent, received];
     expect(ids(await reopened.savedThread(sent))).toStrictEqual(expected);
     expect(ids(await reopened.savedThread(received))).toStrictEqual(expected);
+    reopened.retainMessage(sent);
+    await reopened.readMessage(sent);
+    const body = reopened.messageBody(sent);
+    assert.equal(body?.kind, 'ready');
+    expect(body.presentation.rich?.document).toContain('Which day?');
+    reopened.discardRichMessage(sent, body.presentation);
+    const fallback = reopened.messageBody(sent);
+    assert.equal(fallback?.kind, 'ready');
+    const reply = [{ text: 'Friday works.' }];
+    expect(fallback.presentation).toStrictEqual({
+      readable: {
+        paragraphs: [reply, [{ text: '> Which day?' }]],
+        hidesImages: false,
+      },
+      withoutQuotedHistory: {
+        readable: { paragraphs: [reply], hidesImages: false },
+      },
+    });
     expect(imap.server.reads).toHaveLength(reads);
   });
 
