@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+
 import type {
   ImapFolderView,
   ImapInboxState,
@@ -217,6 +219,51 @@ describe('saved search of IMAP downloaded history', () => {
       range('INBOX', 249, 0).filter((subject) => subject !== 'INBOX 20'),
     );
     end();
+  });
+
+  it('refuses an offline Mark as Read when a recreated Archive reuses a history row’s UID', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    imap.deliver('Archive', { subject: 'Original' });
+    fill(imap, 'Archive', 200);
+    const first = await opened(imap);
+    await first.openFolder('Archive');
+    const end = await searched(first, 'Archive');
+    const archive = readyView(first.folder('Archive'));
+    const original = archive.messages.at(-1);
+    assert.ok(original?.subject === 'Original');
+    expect(archive.searchOnly).toStrictEqual([original.id]);
+    imap.server.failure = 'offline';
+    await first.organize(original, { kind: 'read' });
+    end();
+    first.forget();
+
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    expect(ready(inbox.getSnapshot()).pending).toBe(1);
+
+    // Change UIDVALIDITY before delivery so the replacement also gets UID 1.
+    imap.removeFolder('Archive');
+    imap.addFolder('Archive', ['archive']);
+    imap.renumber('Archive');
+    imap.deliver('Archive', { subject: 'Replacement' });
+    fill(imap, 'Archive', 200);
+    imap.server.failure = undefined;
+    await inbox.load();
+    expect(ready(inbox.getSnapshot())).toMatchObject({
+      pending: 0,
+      notice: { kind: 'rejected', action: { kind: 'read' } },
+    });
+    await inbox.openFolder('Archive');
+    const finish = await searched(inbox, 'Archive');
+    await vi.waitFor(() => {
+      const rows = readyView(inbox.folder('Archive')).messages;
+      expect(rows.filter(({ uid }) => uid === original.uid)).toMatchObject([
+        { subject: 'Replacement', unread: true },
+      ]);
+    });
+    expect(imap.server.changes).toStrictEqual([]);
+    finish();
   });
 
   it('lists no history of a folder whose cache keeps an older UIDVALIDITY', async () => {
