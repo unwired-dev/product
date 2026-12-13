@@ -266,6 +266,67 @@ describe('saved search of IMAP downloaded history', () => {
     finish();
   });
 
+  it('discards a late history reply when a recreated Archive reuses the same UID', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    const uid = imap.deliver('Archive', { subject: 'Original' });
+    fill(imap, 'Archive', 200);
+    const inbox = await opened(imap);
+    await inbox.openFolder('Archive');
+    const archive = () => readyView(inbox.folder('Archive'));
+    const [original] = archive().messages;
+    assert.ok(original);
+
+    // Capture the old bytes before the refresh removes the segment.
+    const read = imap.native.openMailboxSegment;
+    const captured = Promise.withResolvers<unknown>();
+    const resume = Promise.withResolvers<undefined>();
+    vi.spyOn(imap.native, 'openMailboxSegment').mockImplementationOnce(
+      async (scope, name) => {
+        const reply = await read(scope, name);
+        captured.resolve(reply);
+        await resume.promise;
+        return reply;
+      },
+    );
+    const pending = searched(inbox, 'Archive');
+    await expect(captured.promise).resolves.toMatchObject({
+      document: expect.stringContaining('Original'),
+    });
+
+    imap.removeFolder('Archive');
+    imap.addFolder('Archive', ['archive']);
+    imap.renumber('Archive');
+    const reused = imap.deliver('Archive', { subject: 'Replacement' });
+    assert.equal(reused, uid);
+    fill(imap, 'Archive', 200);
+    await inbox.openFolder('Archive');
+    const recent = archive().messages;
+    assert.equal(recent.length, 200);
+    assert.notEqual(recent[0]?.uidValidity, original.uidValidity);
+    await inbox.load();
+    const replacement = await vi.waitFor(() => {
+      const row = archive().messages.at(-1);
+      assert.ok(row?.subject === 'Replacement');
+      return row;
+    });
+    expect(replacement).toMatchObject({
+      uid,
+      uidValidity: recent[0]?.uidValidity,
+    });
+
+    const reads = imap.server.reads.length;
+    resume.resolve(undefined);
+    const end = await pending;
+    expect(archive()).toMatchObject({
+      messages: [...recent, replacement],
+      searchOnly: [replacement.id],
+    });
+    end();
+    expect(archive().messages).toStrictEqual(recent);
+    expect(imap.server.reads).toHaveLength(reads);
+  });
+
   it('lists no history of a folder whose cache keeps an older UIDVALIDITY', async () => {
     expect.hasAssertions();
     const imap = createImap();

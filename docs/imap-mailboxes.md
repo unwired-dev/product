@@ -854,6 +854,12 @@ restart. When the synthetic server recreates Archive with a new UIDVALIDITY and
 reuses the UID, the store rejects the change without a server write. The next
 search shows only the unread replacement at that UID.
 
+The same suite holds a local read of the old Archive until the open search
+shows the replacement beyond its 200 recent messages. When the old reply
+arrives, the search still lists the replacement once, with no further server
+read. Closing the search leaves the 200 recent messages. This check uses
+controlled IMAP and storage responses.
+
 The sending journeys (`test/imap-send.test.ts`) run the real Draft store,
 Outbox and IMAP Inbox against controlled native bridge fixtures for IMAP and SMTP: one submission from
 the sending connection only, a delivered copy without Bcc and a Sent copy with it and
