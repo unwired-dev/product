@@ -2249,6 +2249,11 @@ relaunch, removed labels, the bound of eight views and the listing that refills 
   replies (#4045). With both readers still open, the store discards one file
   on refresh and the other when the synthetic save returns. This test exercises
   mail-core with synthetic Gmail and storage, without a live account or native files;
+- two open messages in one Thread fetching the same remote image (#4107).
+  When a complete Thread refresh drops the deleted Sent reply, only its request
+  stops. The Inbox message displays the image and only that message caches it.
+  This test uses synthetic Gmail and a simulated image server. It does not
+  exercise live Gmail or native transfers;
 - received attachments (#610): listing names, sizes and availability without
   attachment requests, oversized attachments, safe names, exact-byte downloads,
   incomplete and undecodable data, transfer-abort propagation, cancellation including during the native save,
