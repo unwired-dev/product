@@ -1193,6 +1193,61 @@ describe('gmail history backfill', () => {
     expect(ids(shown(relaunched, allMail))).toStrictEqual(everything);
   });
 
+  it('moves older mail between saved labels when a paused backfill resumes after relaunch', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 400, 0);
+    const source = gmail.createLabel('Travel');
+    const destination = gmail.createLabel('Receipts');
+    const recent = everything.slice(0, 200);
+    const moved = at(everything, 250);
+    const oldest = at(everything, -1);
+    for (const id of [...recent, oldest]) {
+      gmail.setLabel(id, source, true);
+      gmail.setLabel(id, destination, true);
+    }
+    gmail.setLabel(moved, source, true);
+
+    const inbox = createInbox(gmail.native);
+    // Opening each label synchronizes again. Keep the fourth All Mail page unavailable.
+    for (const synchronize of [
+      inbox.load,
+      () => inbox.openView(source),
+      () => inbox.openView(destination),
+    ]) {
+      gmail.failPage('300', { code: 'unavailable' });
+      await synchronize();
+      await vi.waitFor(() => {
+        expect(ready(inbox.getSnapshot()).history).toMatchObject({
+          downloaded: 300,
+          paused: true,
+        });
+      });
+    }
+    await inbox.showOlder(source);
+    expect(ids(shown(inbox, source))).toStrictEqual([...recent, moved]);
+    inbox.forget();
+
+    gmail.setLabel(moved, source, false);
+    gmail.setLabel(moved, destination, true);
+    const pages = historyPages(gmail).length;
+    const relaunched = createInbox(gmail.native);
+    await relaunched.load();
+    await backfilled(relaunched);
+    expect(historyPages(gmail).slice(pages)).toStrictEqual(['300']);
+
+    const requests = gmail.requests.length;
+    await relaunched.showOlder(source);
+    await relaunched.showOlder(destination);
+    expect(gmail.requests).toHaveLength(requests);
+    expect(ids(shown(relaunched, source))).toStrictEqual([...recent, oldest]);
+    expect(ids(shown(relaunched, destination))).toStrictEqual([
+      ...recent,
+      moved,
+      oldest,
+    ]);
+  });
+
   it('keeps Mark as Read on an older message through an offline relaunch and resumed backfill', async () => {
     expect.hasAssertions();
     const gmail = createGmail();
