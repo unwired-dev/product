@@ -2276,6 +2276,10 @@ relaunch, removed labels, the bound of eight views and the listing that refills 
   unread. If Gmail later marks a message unread, opening it from the refreshed
   All Mail history marks it read again even when the Thread still holds the old
   copy. These store tests use synthetic Gmail without native windows;
+- archiving a reply that synthetic Gmail lists in both Inbox and Sent (#4135).
+  Only the original message stays in Inbox. Sent keeps the reply and its
+  recipient. Opening the Thread from the reply lists both messages once,
+  newest first, before and after refreshing the mailbox and rereading the Thread;
 - attachment cleanup when a complete Thread refresh drops two deleted Gmail
   replies (#4045). With both readers still open, the store discards one file
   on refresh and the other when the synthetic save returns. This test exercises
