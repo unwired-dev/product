@@ -86,6 +86,17 @@ const deltaReply = (url: string, value: readonly unknown[] | undefined) =>
 const unavailableMetadata = (url: string, status: number) =>
   /\/attachments(?:\?|$)/u.test(url) ? { status, body: '{}' } : undefined;
 
+const failSecondAttachmentPageOnce = (id: string) => {
+  let failed = false;
+  return (url: string) => {
+    if (failed || !url.endsWith(`/${id}/attachments?$skip=1`)) {
+      return undefined;
+    }
+    failed = true;
+    return { status: 503, body: '{}' };
+  };
+};
+
 const metadataSync = (status: number) =>
   status === 401 ? 'authentication' : 'current';
 
@@ -678,6 +689,59 @@ describe('reading Microsoft mail through Graph', () => {
     expect(rich(inbox.messageBody(id)).document).not.toContain(
       'data:image/png;base64,',
     );
+    close();
+  });
+
+  it('retries a Sent reply’s attachment pages without mixing files in the Thread', async () => {
+    expect.hasAssertions();
+    const graph = createSyntheticGraph({ pageSize: 1 });
+    const conversation = 'plans';
+    const notes = { name: 'notes.txt', contentType: 'text/plain', bytes: [65] };
+    const opened = graph.deliver({ conversation, attachments: [notes] });
+    const sent = graph.deliver({
+      conversation,
+      folder: 'sentitems',
+      body: { contentType: 'text', content: 'Updated notes attached.' },
+      attachments: [
+        { ...notes, bytes: [66] },
+        { ...notes, name: 'agenda.txt' },
+      ],
+    });
+    const inbox = createInboxStore(
+      interceptGraph(graph, failSecondAttachmentPageOnce(sent)),
+      { provider: 'microsoft-graph' },
+    );
+    await inbox.load();
+    const close = inbox.retainMessage(opened);
+    await inbox.readMessage(opened);
+    await expect(inbox.findThread(opened)).resolves.toBe('complete');
+    expect(
+      threadMessages(inbox.getSnapshot(), opened).map(({ id }) => id),
+    ).toStrictEqual([sent, opened]);
+    const closeReply = inbox.retainMessage(sent);
+    await inbox.readMessage(sent);
+    expect(inbox.messageBody(sent)).toMatchObject({
+      kind: 'ready',
+      presentation: {
+        readable: { paragraphs: [[{ text: 'Updated notes attached.' }]] },
+      },
+    });
+    expect(inbox.messageAttachments(sent)).toBeUndefined();
+    const available = { name: notes.name, state: { kind: 'available' } };
+    expect(inbox.messageAttachments(opened)).toMatchObject([available]);
+    closeReply();
+
+    const release = inbox.retainMessage(sent);
+    await inbox.readMessage(sent);
+    const files = inbox.messageAttachments(sent);
+    expect(files).toMatchObject([available, { name: 'agenda.txt' }]);
+    await inbox.downloadAttachment(sent, files![0]!.locator);
+    expect([...graph.savedFiles.values()]).toStrictEqual([
+      { name: notes.name, bytes: Uint8Array.of(66) },
+    ]);
+    expect(inbox.messageAttachments(sent)?.[0]?.state.kind).toBe('downloaded');
+    expect(inbox.messageAttachments(opened)).toMatchObject([available]);
+    release();
     close();
   });
 
