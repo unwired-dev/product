@@ -2217,6 +2217,11 @@ relaunch, removed labels, the bound of eight views and the listing that refills 
   excluded;
 - plain text, Latin-1, Czech `windows-1250` and `iso-8859-2`, separately served parts, partial-body rejection, plain
   fallback and forwarded-part exclusion;
+- a Sent reply loaded through Thread history whose separate body download is
+  shorter than the message declares (#4103). With synthetic Gmail, the store
+  reports a download failure for that reply and caches no partial body. The
+  Inbox message stays readable. Retrying the reply returns both the full text
+  and the version with quoted history collapsed, all from one Thread lookup;
 - inline images within their bounds (animated, oversized, truncated, hidden and
   unreferenced parts refused or never fetched), kept for provider-free opens and
   resolved later for bodies cached without them; explicit opens resolve all
