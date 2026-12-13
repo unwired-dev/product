@@ -182,7 +182,10 @@ const graphThreadReads = (graph: ReturnType<typeof createSyntheticGraph>) =>
   ).length;
 
 // The second page starts with the last message of the first.
-const overlapThreadPages = (graph: ReturnType<typeof createSyntheticGraph>) => {
+const overlapThreadPages = (
+  graph: ReturnType<typeof createSyntheticGraph>,
+  betweenPages: () => void,
+) => {
   const request = graph.native.graphRequest;
   graph.native.graphRequest = (url, owner) => {
     const page = new URL(url);
@@ -190,6 +193,7 @@ const overlapThreadPages = (graph: ReturnType<typeof createSyntheticGraph>) => {
       page.searchParams.get('$filter')?.startsWith('conversationId') &&
       page.searchParams.get('$skip') === '2'
     ) {
+      betweenPages();
       page.searchParams.set('$skip', '1');
     }
     return request(page.href, owner);
@@ -726,7 +730,7 @@ describe('the Pins mailbox of a window', () => {
     });
   });
 
-  it('lists a pinned Sent reply once when Microsoft Thread pages overlap', async () => {
+  it('lists a pinned Sent reply once and follows its move between overlapping Microsoft Thread pages', async () => {
     expect.hasAssertions();
     const graph = createSyntheticGraph({ pageSize: 2 });
     const inbox = await gmailInbox(graph.native, 'microsoft-graph');
@@ -738,7 +742,8 @@ describe('the Pins mailbox of a window', () => {
       folder: 'sentitems',
     });
     const latest = graph.deliver({ conversation, at: day(3) });
-    overlapThreadPages(graph);
+    let secondPageFolder = 'sentitems';
+    overlapThreadPages(graph, () => graph.move(reply, secondPageFolder));
     const { pins } = pinStorage();
     await pins.pin('outlook', conversation);
     const window = pinsWindow(pins, [
@@ -749,6 +754,21 @@ describe('the Pins mailbox of a window', () => {
       `outlook ${reply}`,
       `outlook ${original}`,
     ]);
+
+    secondPageFolder = 'deleteditems';
+    await expect(inbox.readPinnedThread(conversation)).resolves.toBe('read');
+    expect(
+      threadMessages(inbox.getSnapshot(), latest).map(({ id }) => id),
+    ).toStrictEqual([latest, original]);
+    expect(threadMessages(inbox.getSnapshot(), reply)).toMatchObject([
+      { id: reply, labels: expect.arrayContaining(['TRASH']) },
+    ]);
+    await vi.waitFor(() => {
+      expect(window.mailbox.listed().entries).toMatchObject([
+        { message: { id: latest } },
+        { message: { id: original } },
+      ]);
+    });
   });
 
   it('lists no message held before of a pinned Thread its provider no longer has', async () => {
