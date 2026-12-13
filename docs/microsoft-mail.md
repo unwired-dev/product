@@ -547,6 +547,12 @@ and clears the pending change without moving it again. The original stays in
 the Inbox. Each message then appears alone in its folder’s Thread. This checks
 the adapter without a live mailbox or native client.
 
+The same suite covers an Outlook move to Deleted Items just before the reader
+marks a Sent reply as read. Graph confirms the new folder with the read state.
+Before any refresh, the Inbox Thread shows only the unread original. Refreshing
+from the moved reply finds a newer message in Deleted Items and leaves the
+original out.
+
 Registration-flow tests connect Microsoft mail as a Google or Apple
 account's first mailbox without asking Google for mail, and cover cancellation, refused
 consent, a missing mail scope, an unavailable mailbox and reauthorization. Both
