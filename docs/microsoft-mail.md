@@ -538,8 +538,13 @@ In `packages/mail-core/test/microsoft-mail.test.ts`, the Inbox loads a Sent Item
 reply through Thread history. When synthetic Graph returns HTTP 503 for the
 reply’s body, the received message stays readable and both messages stay in
 order. Retrying just the body shows the reply’s text without duplicating
-either message. This checks the adapter only, without a native client or a
-live mailbox.
+either message.
+
+Another synthetic Thread puts two Sent Items replies above the received
+message, newest first. The plain-text reply offers both the full text and a
+version that ends before the “Original Message” separator. In HTML without a
+quote container, the same separator leaves the history visible. These tests
+exercise the adapter without a native client or live mailbox.
 
 In `packages/mail-core/test/thread-history.test.ts`, a [Thread refresh](catch-up.md#thread-view)
 that reaches the 100-message limit adds an archived message missing from the first
