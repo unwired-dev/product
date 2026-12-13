@@ -716,8 +716,7 @@ export function createInboxPreferences(
     return stored;
   };
 
-  // Reads the signed-in account's preferences for `listDensity`, `previewLines`, `favorites` and
-  // `sections`; signed out, there are none.
+  // Reads the signed-in account's preferences. Signed out, there are none.
   const load = async () => {
     const account = signedIn();
     if (account !== undefined) {
@@ -746,6 +745,12 @@ export function createInboxPreferences(
           : undefined;
       return isListDensity(value) ? value : 'comfortable';
     },
+    // Only an explicit choice of single messages turns grouping off.
+    groupByThread: (profile: string) =>
+      shown.account !== signedIn() ||
+      fieldsOf(shown.profiles, profile).groupByThread?.value !== false,
+    setGroupByThread: (profile: string, grouped: boolean) =>
+      choose([profile], 'groupByThread', grouped),
     load,
     // Removes `connections` everywhere with `remove`, and forgets the section of each one removed
     // in every Profile, here and through Private Sync, so one added again shows, with its folders

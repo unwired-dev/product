@@ -344,6 +344,29 @@ describe('synchronized Inbox preferences', () => {
     return { server, mac: storage(server), phone: storage(server) };
   };
 
+  it('keeps single messages across relaunch and sync until the Profile groups by Thread again', async () => {
+    expect.hasAssertions();
+    const { mac, phone } = devices();
+    expect(mac.store.groupByThread('work')).toBe(true);
+    await mac.store.setListDensity('work', 'compact');
+    await mac.store.setGroupByThread('work', false);
+    const relaunched = mac.relaunch();
+    await relaunched.load();
+    expect(relaunched.groupByThread('work')).toBe(false);
+    await mac.store.synchronize();
+    await phone.store.synchronize();
+    expect([
+      phone.store.groupByThread('work'),
+      phone.store.groupByThread('home'),
+    ]).toStrictEqual([false, true]);
+    expect(phone.store.listDensity('work')).toBe('compact');
+
+    await phone.store.setGroupByThread('work', true);
+    await phone.store.synchronize();
+    await relaunched.synchronize();
+    expect(relaunched.groupByThread('work')).toBe(true);
+  });
+
   it('carries a density to another device in the same Profile only', async () => {
     expect.hasAssertions();
     const { server, mac, phone } = devices();

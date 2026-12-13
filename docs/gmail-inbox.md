@@ -125,7 +125,11 @@ waiting changes and synchronization. Adding a mailbox never adds a Product Sign-
   A row shows its newest listed message, sits where that message sits, counts its
   listed messages and is unread when any of them is. A Thread never spans
   connections, the same subject never groups messages, and a message without a
-  Thread identity stays a row of its own. The lists do not use it yet.
+  Thread identity stays a row of its own. Passing the Profile's `groupByThread`
+  preference as the second argument turns grouping off when the person chose
+  single messages. Each distinct message in a connection then keeps its own
+  place and unread state ([#4147](https://github.com/unwired-dev/product/issues/4147)).
+  The host lists and Settings do not use this yet.
 - **Separate states.** Each mailbox reports its own **Checking Gmail…**, **Gmail
   could not be reached** and storage notices, waiting changes, **Undo**, and
   **Try Again** or **Discard Change**, prefixed with its address when there are
