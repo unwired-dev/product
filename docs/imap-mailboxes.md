@@ -409,8 +409,10 @@ failure pauses both kinds of work until the next Inbox synchronization.
   per read, and messages expunged meanwhile are removed. A completed folder is
   checked once per launch and read again after new arrivals.
 - History does not count against the Inbox's 200 recent messages or the eight cached
-  folders: evicting an opened folder's cache keeps its history. A folder the refreshed
-  list no longer offers leaves the history with its segments.
+  folders: evicting an opened folder's cache keeps its history. A refreshed listing
+  retires a removed folder's history and segments. If a skipped namespace LIST could
+  explain the omission, the device keeps the folder's segments and checkpoint but
+  excludes it from progress until it returns.
 - The IMAP Inbox state reports downloaded messages, the folders' total once every
   folder has begun, whether the history is complete, and whether it is paused. The
   [sync status](gmail-inbox.md#sync-status-capsule) shows this progress as it does for
@@ -934,6 +936,13 @@ per-connection limit, expiry, and closing on a new generation, sign-out and an e
 close that answers a controlled session's command in flight at once), SMTP verification before a connection is added, the SMTP password, the
 envelope and Bcc removal, refused envelopes, and filing a Sent copy that keeps Bcc. The plaintext-server test exercises the real SwiftMail transport refusing
 a connection before credentials are sent.
+
+In `test/imap-history.test.ts`, a controlled listing omits a shared folder on
+relaunch after the store has saved 500 of 501 messages. The store finishes a
+personal folder without showing the shared folder or requesting its history.
+When the shared folder returns, the store resumes at the saved cursor and
+keeps each UID once. The test simulates the native listing response and
+does not exercise a live server.
 
 The hosted iOS runner owns a TLS IMAP protocol fixture, its synthetic certificate,
 port and disposable simulator. It installs trust only on that simulator and checks

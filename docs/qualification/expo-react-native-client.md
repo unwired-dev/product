@@ -11,6 +11,19 @@ The [mobile bootstrap](../expo-client.md) now uses Expo 57.0.25, React Native
 are available on the development host. The maintainer's earlier native-validation
 deferral still applies to unavailable release checks. Mac host evidence follows.
 
+## IMAP shared folder recovery, 2026-12-14
+
+All 14 IMAP history tests passed with signed Mac storage on macOS 27.2.1
+and Xcode 27.2, both in `mise exec -- zsh native/private-inbox/integration/history.zsh`
+and in a focused rerun. [#4214](https://github.com/unwired-dev/product/issues/4214)
+uses controlled folder listings across Inbox store instances. It does not
+exercise a live IMAP server or client UI.
+
+The full run passed 123 of 125 tests. Gmail saved arrivals failed at
+`gmail-history.test.ts:844` ([#4178](https://github.com/unwired-dev/product/issues/4178)).
+Microsoft search recorded one extra request at `microsoft-history.test.ts:1479`
+and passed on a focused rerun.
+
 ## Gmail page token recovery, 2026-12-13
 
 The [expired page token check](https://github.com/unwired-dev/product/issues/4171)
