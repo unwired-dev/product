@@ -171,14 +171,17 @@ describe('imap historical metadata backfill', () => {
     imap.server.failure = undefined;
     await inbox.load();
     await completed(inbox);
+    const remaining = uids.filter((uid) => uid !== target.uid);
     expect({
       resumed: historyReads(imap)[reads],
       pending: ready(inbox.getSnapshot()).pending,
       changes: imap.server.changes,
+      saved: savedUids(imap, 'INBOX').toSorted((a, b) => a - b),
     }).toStrictEqual({
       resumed: `history INBOX ${target.uid}`,
       pending: 0,
       changes: [`move INBOX ${target.uid} Archive`],
+      saved: remaining,
     });
     await inbox.openFolder('Archive');
     inbox.forget();
@@ -189,7 +192,7 @@ describe('imap historical metadata backfill', () => {
     await reopened.showOlder('INBOX', Infinity);
     expect(
       ready(reopened.getSnapshot()).messages.map(({ uid }) => uid),
-    ).toStrictEqual(uids.filter((uid) => uid !== target.uid).toReversed());
+    ).toStrictEqual(remaining.toReversed());
     expect(reopened.folder('Archive')).toMatchObject({
       kind: 'ready',
       messages: [{ subject: target.subject }],
