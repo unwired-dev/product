@@ -21,6 +21,7 @@ import {
   messageDateSections,
   searchGmail,
   searchMessages,
+  unifiedMailbox,
 } from '../src/mailboxes.ts';
 import { createRegistrationFlow } from '../src/registration-flow.ts';
 import {
@@ -221,7 +222,7 @@ async function twoMailboxes(
     [other]: gmail.other,
   });
   const mailboxes = createMailboxes(native?.(base) ?? base, registration);
-  return { gmail, synthetic, registration, mailboxes };
+  return { gmail, synthetic, registration, mailboxes, base };
 }
 
 describe('mailbox connections and the unified Inbox', () => {
@@ -1255,6 +1256,56 @@ describe('mailbox connections and the unified Inbox', () => {
     expect(first.more()).toBeUndefined();
     stopSecond();
     stop();
+  });
+
+  it('reconciles a lost Move to Inbox reply from unified Trash only on the chosen connection', async () => {
+    expect.hasAssertions();
+    const { gmail, registration, mailboxes, base } = await twoMailboxes();
+    const shared = gmail.alex.deliver({ subject: 'Keep deleted', at: at(2) });
+    expect(gmail.other.deliver({ subject: 'Restore', at: at(1) })).toBe(shared);
+    for (const account of Object.values(gmail)) {
+      account.archive(shared);
+      account.setLabel(shared, 'TRASH', true);
+    }
+    await mailboxes.load();
+    for (const { inbox } of mailboxes.getSnapshot()) {
+      await inbox.openView('TRASH');
+    }
+    const trash = unifiedMailbox(mailboxes.getSnapshot(), 'TRASH');
+    const kept = {
+      mailbox: { id: alex },
+      message: { id: shared, subject: 'Keep deleted' },
+    };
+    const restored = {
+      mailbox: { id: other },
+      message: { id: shared, subject: 'Restore' },
+    };
+    expect(trash.entries).toMatchObject([kept, restored]);
+    const [, row] = trash.entries;
+    assert.ok(row);
+    assert.ok('threadId' in row.message);
+
+    gmail.other.failModify({ lost: true });
+    await row.mailbox.inbox.organize(
+      row.message,
+      gmailAction.restore(row.folder),
+    );
+    expect(gmail.other.labelsOf(shared)).toContain('INBOX');
+
+    const relaunched = createMailboxes(base, registration);
+    const pending = (id: string) =>
+      ready(mailbox(relaunched.getSnapshot(), id).state).pending;
+    await relaunched.showSaved();
+    expect([pending(alex), pending(other)]).toStrictEqual([0, 1]);
+    await relaunched.load();
+    expect([pending(alex), pending(other)]).toStrictEqual([0, 0]);
+    const current = relaunched.getSnapshot();
+    expect(inboxMessages(current, everything)).toMatchObject([restored]);
+    expect(unifiedMailbox(current, 'TRASH').entries).toMatchObject([kept]);
+    expect(gmail.other.modifies).toStrictEqual([
+      { id: shared, add: ['INBOX'], remove: ['TRASH'] },
+    ]);
+    expect(gmail.alex.modifies).toStrictEqual([]);
   });
 
   it('resumes only the paused Gmail history when two connections share message IDs', async () => {
