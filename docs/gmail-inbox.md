@@ -2432,6 +2432,12 @@ The synthetic Gmail test for #4121 deletes two replies while history is
 expired. The Inbox drops the archived reply and its body when Gmail confirms
 the deletion. A temporary lookup failure leaves the Sent reply readable until
 a complete Thread refresh confirms its deletion. The Inbox message remains.
+
+When synthetic Gmail returns HTTP 401 on a Thread refresh (#4145), the Inbox
+reports that it needs permission again and keeps the Sent reply readable.
+After access returns, synchronization alone leaves the Thread unchanged.
+Retrying the Thread read adds the new archived reply once, above the Sent
+reply and the original message.
 Native and live Gmail verification remain with #846.
 
 The attachment/search integration journey downloads and presents an archived
