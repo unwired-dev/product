@@ -7,6 +7,18 @@ export const SynchronizationTime = Schema.String.check(
   Schema.makeFilter((value) => Option.isSome(DateTime.make(value))),
 );
 
+// An RFC 5322 msg-id (§3.6.4): `<`, a dot-atom, `@`, a dot-atom or a domain literal, `>`, within a
+// header line's 998 characters.
+const atom = "[\\w!#$%&'*+/=?^`{|}~-]+";
+const dotAtom = `${atom}(?:\\.${atom})*`;
+export const MessageIdSchema = Schema.String.check(
+  Schema.isMaxLength(998),
+  Schema.isPattern(
+    new RegExp(`^<${dotAtom}@(?:${dotAtom}|\\[[!-Z^-~]*\\])>$`, 'u'),
+  ),
+);
+export const isMessageId = Schema.is(MessageIdSchema);
+
 // Graph's message, attachment and folder IDs also admit Gmail's alphanumeric IDs.
 export const GraphId = Schema.String.check(
   Schema.isPattern(/^[\w=-]{1,512}$/u),

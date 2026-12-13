@@ -1098,9 +1098,10 @@ reopening, **Undo** and **Discard** work as for any Draft.
   none), the message's Message-ID as In-Reply-To, and up to 20 distinct References
   ending with that Message-ID. Longer chains keep the first ID, which identifies
   the [IMAP Thread](imap-mailboxes.md#synchronization), and the 19 most recent IDs.
-  When References is missing or contains no message IDs, a single ID in
-  In-Reply-To supplies the earlier identifier. Identifiers inside comments are
-  ignored. A forward records only the message it forwards.
+  Replies skip malformed message IDs. When References is missing or has no
+  valid IDs, a single valid ID in In-Reply-To supplies the earlier identifier.
+  Identifiers inside comments are ignored. A forward records only the message it
+  forwards.
 - **Quoted correspondence.** The Draft keeps the answered message's text apart from
   the authored body as read-only quoted text. **Show Quoted Text** reveals it beneath the body.
   A reply quotes the readable text after an `On … wrote:` line. In the HTML alternative,

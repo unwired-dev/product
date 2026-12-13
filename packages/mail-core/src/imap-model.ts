@@ -5,7 +5,12 @@ import * as Struct from 'effect/Struct';
 
 import { recipientAddresses } from './drafts.ts';
 import { InvitationResponseSchema } from './invitation-record.ts';
-import { newMailSince, SynchronizationTime } from './mailbox-message.ts';
+import {
+  isMessageId,
+  MessageIdSchema,
+  newMailSince,
+  SynchronizationTime,
+} from './mailbox-message.ts';
 import { mailingListOf, mixedContent } from './message-body.ts';
 
 // ponytail: the newest messages kept per folder, as for Gmail's Inbox; older ones stay on the
@@ -37,17 +42,6 @@ const FolderSchema = Schema.Struct({
 });
 export type ImapFolder = typeof FolderSchema.Type;
 
-// An RFC 5322 msg-id (§3.6.4): `<`, a dot-atom, `@`, a dot-atom or a domain literal, `>`, within a
-// header line's 998 characters.
-const atom = "[\\w!#$%&'*+/=?^`{|}~-]+";
-const dotAtom = `${atom}(?:\\.${atom})*`;
-const MessageIdSchema = Schema.String.check(
-  Schema.isMaxLength(998),
-  Schema.isPattern(
-    new RegExp(`^<${dotAtom}@(?:${dotAtom}|\\[[!-Z^-~]*\\])>$`, 'u'),
-  ),
-);
-const isMessageId = Schema.is(MessageIdSchema);
 const ImapMessageSchema = Schema.Struct({
   // The folder, UIDVALIDITY and UID together identify a message; none is reused within them.
   id: Schema.NonEmptyString,
