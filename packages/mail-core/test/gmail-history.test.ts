@@ -1150,6 +1150,50 @@ describe('gmail history backfill', () => {
     }
   });
 
+  it('keeps older mail available when Gmail rejects the saved page token on relaunch', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 400, 0);
+    gmail.failPage('300', { code: 'unavailable' });
+    const inbox = createInbox(gmail.native);
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(ready(inbox.getSnapshot()).history).toMatchObject({
+        downloaded: 300,
+        paused: true,
+      });
+    });
+    inbox.forget();
+
+    // Reject the saved token, then pause the replacement pass after its first page.
+    const beforeRelaunch = historyPages(gmail).length;
+    gmail.failPage('300', { status: 400 });
+    gmail.failPage('100', { code: 'unavailable' });
+    const relaunched = createInbox(gmail.native);
+    await relaunched.load();
+    await vi.waitFor(() => {
+      expect(ready(relaunched.getSnapshot()).history).toMatchObject({
+        downloaded: 100,
+        complete: false,
+        paused: true,
+      });
+    });
+    expect(historyPages(gmail).slice(beforeRelaunch)).toStrictEqual([
+      '300',
+      '',
+      '100',
+    ]);
+    await scrolled(relaunched, 'INBOX', 300);
+    expect(ids(shown(relaunched, 'INBOX'))).toStrictEqual(
+      everything.slice(0, 300),
+    );
+
+    await relaunched.load();
+    await backfilled(relaunched);
+    await scrolled(relaunched, 'INBOX', 400);
+    expect(ids(shown(relaunched, 'INBOX'))).toStrictEqual(everything);
+  });
+
   it('resumes an interrupted backfill after relaunch without rewinding or duplicating mail', async () => {
     expect.hasAssertions();
     const gmail = createGmail();
