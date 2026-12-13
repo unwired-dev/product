@@ -21,6 +21,19 @@ a new Inbox store. Live Gmail and the app UI were outside the check.
 The full run passed 121 of 122 tests. The saved arrivals check failed again at
 `gmail-history.test.ts:844`, as recorded below.
 
+## Offline IMAP Archive move during backfill, 2026-12-14
+
+The [offline Archive test](https://github.com/unwired-dev/product/issues/4212)
+passed with signed Mac storage and controlled IMAP responses on macOS 27.2.1
+with Xcode 27.2. The pending move survived an offline restart and the store
+reopened both folders after the download finished. Live IMAP and the app UI
+were outside the check.
+
+`mise exec -- zsh native/private-inbox/integration/history.zsh` passed 124 of
+125 tests. Only the Gmail saved arrivals check failed at `gmail-history.test.ts:844`
+([#4178](https://github.com/unwired-dev/product/issues/4178)). A signed rerun
+limited to `imap-history.test.ts` passed all 14 tests.
+
 ## Microsoft Archive recovery during backfill, 2026-12-13
 
 The [lost Archive reply](../microsoft-mail.md#deterministic-evidence) test for

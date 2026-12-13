@@ -842,6 +842,14 @@ The same Inbox retries the refused page without a manual refresh or relaunch,
 and local search finds all 501 messages once each. Live password repair on
 devices remains part of [#855](https://github.com/unwired-dev/product/issues/855).
 
+In `test/imap-history.test.ts`, the synthetic server goes offline after the
+Inbox saves 500 of 501 messages. A saved search finds the oldest downloaded
+message. Archiving it hides it from Inbox searches across an offline restart.
+On reconnect the server moves it once, and the download resumes from that
+message's UID. Reopening the saved mail shows all 500 remaining messages once
+each in the Inbox and the moved message once in Archive. This check covers
+the store with controlled responses, leaving live IMAP and the app UI untested.
+
 In `test/thread-mail.test.ts`, two replies in one Thread share a UID and UIDVALIDITY
 across Archive and Sent. Opening the Sent reply offline marks only that reply as read.
 After an offline restart, the Inbox message and archived reply still show as unread.
