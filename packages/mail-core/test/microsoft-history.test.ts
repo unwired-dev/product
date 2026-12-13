@@ -1430,6 +1430,36 @@ describe('microsoft downloaded history in lists and search', () => {
     return { projects, inboxIds, projectIds, moved };
   };
 
+  it('discards a paused download when Outlook replaces a folder with one of the same name', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const original = graph.createFolder('Projects');
+    const oldIds = delivered(graph, 100, original);
+    // Let the three empty standard folders and the first page of Projects through.
+    const interrupted = createInbox(refusingAfter(graph, 4, () => 503));
+    await interrupted.load();
+    await vi.waitFor(() => {
+      expect(progress(interrupted)?.paused).toBe(true);
+    });
+    const partial = await downloaded(graph);
+    expect(partial.get(original)).toStrictEqual(sorted(oldIds.slice(-50)));
+    interrupted.forget();
+
+    graph.deleteFolder(original);
+    const replacement = graph.createFolder('Projects');
+    const ids = delivered(graph, 260, replacement);
+    const relaunched = createInbox(graph.native);
+    await relaunched.load();
+    await backfilled(relaunched);
+    const folders = await downloaded(graph);
+    expect(folders.has(original)).toBe(false);
+    expect(folders.get(replacement)).toStrictEqual(sorted(ids));
+
+    await relaunched.openView(replacement);
+    await relaunched.showOlder(replacement, Infinity);
+    expect(shown(relaunched, replacement)).toStrictEqual(ids.toReversed());
+  });
+
   it('searches a folder through its whole downloaded history, asking Microsoft nothing', async () => {
     expect.hasAssertions();
     const graph = createGraph();

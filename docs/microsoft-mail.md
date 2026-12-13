@@ -647,6 +647,13 @@ still pending. Sync settles it without a second move and resumes the download
 without repeating a page. Archive holds the message once and the Inbox holds
 the other 299 messages.
 
+Another test pauses after saving 50 messages from a Projects folder. While the
+store is closed, synthetic Graph replaces Projects with a folder of the same name
+and a different ID. After relaunch, the old folder is gone from saved history.
+The new folder's history and list contain exactly its 260 messages, including
+the 60 beyond the recent cache. This checks the store and Graph reader with
+controlled responses. It does not exercise a live Microsoft account.
+
 The macOS runner `native/private-inbox/integration/history.zsh` repeats these tests
 with the signed native store holding the mailbox document and its history segments.
 
