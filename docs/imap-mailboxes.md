@@ -872,6 +872,9 @@ reply body on retry once the server is reachable. When the synthetic server recr
 Sent with a new UIDVALIDITY and reuses the reply's UID for unrelated mail with the
 same subject, the old reply reports a missing body. After a refresh, the Thread
 lists the new linked reply and the original message, and the new reply opens.
+If the refresh finishes while the reader or Pins is loading saved history,
+neither lookup returns the retired reply or holds it for the reader.
+Opening a retired message yields no Thread, so the reader keeps that message alone.
 With a saved Sent history segment missing, the offline Thread lookup fails
 and exposes neither the archived reply nor the Sent reply. Restoring the segment
 and retrying in the same Inbox lists all three messages newest first without
