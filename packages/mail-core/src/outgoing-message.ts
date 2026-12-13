@@ -511,14 +511,18 @@ export function outgoingMessage(
     calendar?: string;
   }>,
 ): OutgoingMessage {
+  const { response, quoted } = draft;
+  const reply = response?.kind === 'forward' ? undefined : response;
   const parts = partsOf(draft);
+  // Mark the whole reply history, including its attribution, apart from authored blockquotes.
+  const html =
+    reply !== undefined && quoted !== undefined
+      ? `${htmlOf(draft.body)}${htmlOf(draft.signature ?? [])}<div class="gmail_quote">${htmlOf(quoted)}</div>`
+      : parts.map(htmlOf).join('');
   const images = withoutFiles ? [] : inlineImages(draft);
   const alternative = multipart('alternative', `=_${boundary}_a`, [
     textPart('text/plain', parts.map(plainOf).join(crlf)),
-    textPart(
-      'text/html',
-      `<!DOCTYPE html><html><body>${parts.map(htmlOf).join('')}</body></html>`,
-    ),
+    textPart('text/html', `<!DOCTYPE html><html><body>${html}</body></html>`),
     ...(calendar === undefined
       ? []
       : [textPart('text/calendar; method=REPLY', calendar)]),
@@ -533,17 +537,10 @@ export function outgoingMessage(
       assetPart(asset, false),
     ),
   ]);
-  const { response } = draft;
-  const inReplyTo =
-    response === undefined || response.kind === 'forward'
-      ? []
-      : messageIds(
-          response.inReplyTo === undefined ? [] : [response.inReplyTo],
-        );
-  const references =
-    response === undefined || response.kind === 'forward'
-      ? []
-      : messageIds(response.references);
+  const inReplyTo = messageIds(
+    reply?.inReplyTo === undefined ? [] : [reply.inReplyTo],
+  );
+  const references = messageIds(reply?.references ?? []);
   const threading =
     (inReplyTo.length === 0 ? '' : header('In-Reply-To', inReplyTo)) +
     (references.length === 0 ? '' : header('References', references));

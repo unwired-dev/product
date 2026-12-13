@@ -288,6 +288,22 @@ describe('answering IMAP mail', () => {
       const sent = reading.inbox.folder('Sent');
       assert.equal(sent.kind, 'ready');
       const filed = present(sent.messages[0], 'the filed reply');
+      const close = reading.inbox.retainMessage(filed.id);
+      await reading.inbox.readMessage(filed.id);
+      expect(reading.inbox.messageBody(filed.id)).toMatchObject({
+        kind: 'ready',
+        presentation: {
+          rich: {
+            document: expect.stringMatching(
+              /Maya Chen.*wrote:.*Lunch at noon\?/u,
+            ),
+          },
+          withoutQuotedHistory: {
+            readable: { paragraphs: [[{ text: 'Noon works.' }]] },
+          },
+        },
+      });
+      close();
       for (const opened of [reading.message, filed]) {
         await expect(
           reading.inbox.savedThread(opened.id),
@@ -381,6 +397,7 @@ describe('answering IMAP mail', () => {
       const [attachment] = assetsOf(forward);
       const { raw, parsed } = await reading.send(id);
       expect(parsed.inReplyTo).toBeUndefined();
+      expect(parsed.html).not.toContain('gmail_quote');
       expect(parsed.attachments).toMatchObject([{ filename: 'agenda.pdf' }]);
       // The synthetic SMTP server names each asset in place of its bytes.
       expect(raw).toContain(`[asset ${present(attachment, 'the asset').id}]`);
