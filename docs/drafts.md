@@ -1098,12 +1098,15 @@ reopening, **Undo** and **Discard** work as for any Draft.
   none), the message's Message-ID as In-Reply-To, and up to 20 distinct References
   ending with that Message-ID. Longer chains keep the first ID, which identifies
   the [IMAP Thread](imap-mailboxes.md#synchronization), and the 19 most recent IDs.
-  When References is absent, a single parent In-Reply-To supplies
-  the earlier identifier. Identifiers inside comments are ignored. A forward records
-  only the message it forwards.
+  When References is missing or contains no message IDs, a single ID in
+  In-Reply-To supplies the earlier identifier. Identifiers inside comments are
+  ignored. A forward records only the message it forwards.
 - **Quoted correspondence.** The Draft keeps the answered message's text apart from
   the authored body as read-only quoted text. **Show Quoted Text** reveals it beneath the body.
-  A reply quotes the readable text after an `On … wrote:` line; a forward starts with
+  A reply quotes the readable text after an `On … wrote:` line. In the HTML alternative,
+  **Reply** and **Reply All** put that line and the quoted text in a `gmail_quote`
+  container so the [Thread reader](catch-up.md#thread-view) can collapse them together.
+  The sender’s own quotations and signature stay outside. A forward starts with
   a forwarded-message header naming From, Date, Subject, To and Cc. The text comes from
   the plain alternative or the sanitized HTML's readable text. Rich quote formatting,
   links and editing the correspondence are deferred.

@@ -499,7 +499,9 @@ two Graph messages with the same subject and empty conversation IDs.
 In `packages/mail-core/test/pins-mailbox.test.ts`, two synthetic Microsoft mailboxes
 share the same conversation and message IDs. Pins lists each mailbox’s own Inbox
 message and Sent reply once. Only the mailbox missing the Thread asks Graph for it.
-Unpinning the saved Thread leaves both messages from the other mailbox in Pins.
+Graph returns both the reply and a newer draft in Sent Items. Pins omits the
+draft, but the reader finds all three messages when it opens the reply.
+Unpinning the saved Thread leaves the other mailbox’s Inbox message and reply in Pins.
 
 In `packages/mail-core/test/thread-mail.test.ts`, synthetic Graph omits a deleted
 Sent reply from an incomplete refresh of a pinned Thread
@@ -511,6 +513,13 @@ In another Pins test, synthetic Graph returns three messages with the same
 subject. A Pin by message ID opens only the message without a conversation ID.
 The reader gets the other message and its Sent Items reply together only after
 the test pins their conversation ID.
+
+In the [Thread attachment test](../packages/mail-core/test/microsoft-mail.test.ts),
+synthetic Graph returns HTTP 503 on the second page of a Sent reply’s attachment
+list. The reply stays readable and shows no partial list. Reopening it lists
+both files once. Downloading its `notes.txt` saves the reply’s bytes and leaves
+the Inbox message’s `notes.txt` available to download. This checks the adapter
+without a live mailbox or native client.
 
 Shared tests drive the Microsoft Inbox through a controlled Graph mailbox: the
 first list and delta round, later changes after relaunch, partial and repeated delta identities, an expired delta link,
@@ -580,6 +589,13 @@ moves from Sent Items to Deleted Items, the refreshed Inbox Thread keeps the
 archived message and omits the reply. The reply’s own Thread in Deleted Items
 lists only that message, without Sent recipients. Moving it back and refreshing
 restores the reply once, in order, with its recipients.
+
+A Sent Items reply opened from search appears once in the Thread even when
+it falls outside the first 100 messages. After deletion in synthetic Graph,
+the reply stays readable until a complete refresh removes it and clears its
+body from the open reader. This test covers the store and adapter. Live mail
+and native scroll positioning remain to be verified under
+[#846](https://github.com/unwired-dev/product/issues/846).
 
 The tests also cover a move while the Thread is loading. The first page lists a
 reply in Sent Items. Before the next page arrives, a search finds that reply in

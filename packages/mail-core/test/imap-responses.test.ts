@@ -91,7 +91,10 @@ const later = (milliseconds: number) => {
 };
 
 // A device whose work connection received Maya's message, opened in the reader.
-async function answering(smtp = true, earlier: readonly string[] = []) {
+async function answering(
+  smtp = true,
+  references = '<m0@example.invalid> <m1@example.invalid>',
+) {
   const server = createSyntheticProductSync();
   const servers = {
     work: createSyntheticImap({ address: work.address }),
@@ -99,12 +102,9 @@ async function answering(smtp = true, earlier: readonly string[] = []) {
   };
   servers.work.addFolder('Sent', ['sent']);
   servers.home.addFolder('Sent', ['sent']);
-  const firstReference = '<m0@example.invalid>';
-  const references = [firstReference, ...earlier, '<m1@example.invalid>'];
   servers.work.deliver('INBOX', {
     subject: 'Plans',
-    firstReference,
-    raw: `References: ${references.join(' ')}\r\n${received}`,
+    raw: `References: ${references}\r\n${received}`,
   });
   const phone = await device(server, account, 'phone');
   phone.change(snapshot(smtp));
@@ -288,6 +288,22 @@ describe('answering IMAP mail', () => {
       const sent = reading.inbox.folder('Sent');
       assert.equal(sent.kind, 'ready');
       const filed = present(sent.messages[0], 'the filed reply');
+      const close = reading.inbox.retainMessage(filed.id);
+      await reading.inbox.readMessage(filed.id);
+      expect(reading.inbox.messageBody(filed.id)).toMatchObject({
+        kind: 'ready',
+        presentation: {
+          rich: {
+            document: expect.stringMatching(
+              /Maya Chen.*wrote:.*Lunch at noon\?/u,
+            ),
+          },
+          withoutQuotedHistory: {
+            readable: { paragraphs: [[{ text: 'Noon works.' }]] },
+          },
+        },
+      });
+      close();
       for (const opened of [reading.message, filed]) {
         await expect(
           reading.inbox.savedThread(opened.id),
@@ -305,13 +321,41 @@ describe('answering IMAP mail', () => {
   });
   /* oxlint-enable vitest/max-expects */
 
+  it('keeps the Sent reply in the parent Thread when References contains only a comment', async () => {
+    expect.hasAssertions();
+    const reading = await answering(true, '(unavailable)');
+    try {
+      await reading.inbox.readMessage(reading.message.id);
+      const id = present(await reading.start('reply'), 'the reply');
+      const reply = reading.draft(id);
+      await reading.drafts.update(write(reply, 'Noon works.'), reply);
+      const { parsed } = await reading.send(id);
+      expect(parsed).toMatchObject({
+        inReplyTo: '<m2@example.invalid>',
+        references: '<m1@example.invalid> <m2@example.invalid>',
+      });
+      await reading.inbox.openFolder('Sent');
+      await expect(
+        reading.inbox.savedThread(reading.message.id),
+      ).resolves.toMatchObject({
+        kind: 'read',
+        messages: [{ folder: 'Sent' }, { id: reading.message.id }],
+      });
+    } finally {
+      reading.dispose();
+    }
+  });
+
   it('replies to all except the receiving address and keeps a long Thread’s root', async () => {
     expect.hasAssertions();
     const earlier = Array.from(
       { length: 18 },
       (_, i) => `<old${i}@example.invalid>`,
     );
-    const reading = await answering(true, earlier);
+    const reading = await answering(
+      true,
+      ['<m0@example.invalid>', ...earlier, '<m1@example.invalid>'].join(' '),
+    );
     try {
       await reading.inbox.readMessage(reading.message.id);
       const id = present(await reading.start('replyAll'), 'the reply');
@@ -381,6 +425,7 @@ describe('answering IMAP mail', () => {
       const [attachment] = assetsOf(forward);
       const { raw, parsed } = await reading.send(id);
       expect(parsed.inReplyTo).toBeUndefined();
+      expect(parsed.html).not.toContain('gmail_quote');
       expect(parsed.attachments).toMatchObject([{ filename: 'agenda.pdf' }]);
       // The synthetic SMTP server names each asset in place of its bytes.
       expect(raw).toContain(`[asset ${present(attachment, 'the asset').id}]`);

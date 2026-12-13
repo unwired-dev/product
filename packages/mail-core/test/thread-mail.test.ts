@@ -1294,6 +1294,47 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
     });
   });
 
+  it('lists a Sent reply moved to Archive once after an offline restart', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.addFolder('Sent', ['sent']);
+    imap.addFolder('Archive', ['archive']);
+    const opened = `7.${imap.deliver('INBOX', {
+      subject: 'Plans',
+      received: day(1),
+      messageId: root,
+    })}.INBOX`;
+    const subject = 'Re: Plans';
+    const reply = `3.${imap.deliver('Sent', {
+      subject,
+      received: day(2),
+      inReplyTo: root,
+    })}.Sent`;
+    // Archive already has an unrelated message with the reply's subject and UID.
+    imap.deliver('Archive', { subject, received: day(3) });
+    const inbox = await downloaded(imap);
+    expect(ids(await inbox.savedThread(opened))).toStrictEqual([reply, opened]);
+
+    await inbox.organize(inbox.message(reply)!, {
+      kind: 'move',
+      destination: 'Archive',
+    });
+    await inbox.openFolder('Archive');
+    const moved = '3.2.Archive';
+    const expected = [moved, opened];
+    expect(ids(await inbox.savedThread(opened))).toStrictEqual(expected);
+    inbox.forget();
+
+    imap.server.failure = 'offline';
+    const reopened = createImapInbox(imap.native);
+    onTestFinished(() => reopened.forget());
+    await reopened.load();
+    const reads = imap.server.reads.length;
+    expect(ids(await reopened.savedThread(moved))).toStrictEqual(expected);
+    expect(ids(await reopened.savedThread(opened))).toStrictEqual(expected);
+    expect(imap.server.reads).toHaveLength(reads);
+  });
+
   it('answers nothing for a Draft, which opens alone', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
