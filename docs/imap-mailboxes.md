@@ -841,10 +841,11 @@ reader and the Inbox, a new UIDVALIDITY restoring nothing, and the display budge
 with Gmail readers. `test/imap-sent-recipients.test.ts` checks which mail keeps whom it was
 addressed to, and `test/imap-sent-history.test.ts` which saved Sent message to an address
 is the latest. `test/thread-mail.test.ts` lists the saved mail of pinned Threads.
-With the original message missing, the first References ID ties a Sent reply to
-an Inbox reply. After an offline restart, opening either cached reply lists both
-newest first without a server read. Unrelated mail with the same subject stays
-separate. Another test
+With the original message missing, the synthetic IMAP test links an Inbox reply
+to two Sent replies by the first References ID. After an offline restart, opening
+the cached Sent reply finds the older reply on the second page of saved history.
+Opening any of the three replies lists each once, newest first, without a server
+read. Unrelated mail with the same subject stays separate. Another test
 reopens a Thread offline, reads the saved Inbox body and downloads the missing Sent
 reply body on retry once the server is reachable. When the synthetic server recreates
 Sent with a new UIDVALIDITY and reuses the reply's UID for unrelated mail with the

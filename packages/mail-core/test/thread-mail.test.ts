@@ -765,7 +765,7 @@ describe('the saved IMAP mail of some Threads', () => {
 describe("the saved IMAP mail of an opened message's Thread", () => {
   const root = '<plans@example.invalid>';
 
-  it('opens the same Thread offline from either reply when the original is missing', async () => {
+  it('opens the same Thread offline across Sent history pages when the original is missing', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
     imap.addFolder('Sent', ['sent']);
@@ -777,13 +777,14 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
       messageId: parent,
       inReplyTo: root,
     })}.INBOX`;
-    const sent = `3.${imap.deliver('Sent', {
-      subject,
-      received: day(2),
-      inReplyTo: parent,
-      firstReference: root,
-    })}.Sent`;
-    imap.deliver('INBOX', { subject, received: day(3) });
+    const reply = { subject, inReplyTo: parent, firstReference: root };
+    const older = `3.${imap.deliver('Sent', { ...reply, received: day(2) })}.Sent`;
+    // The newest reply and 499 unrelated messages fill Sent's first history page.
+    for (let index = 0; index < 499; index += 1) {
+      imap.deliver('Sent', { subject, received: day(3) + index });
+    }
+    const newest = `3.${imap.deliver('Sent', { ...reply, received: day(4) })}.Sent`;
+    imap.deliver('INBOX', { subject, received: day(5) });
     const inbox = await downloaded(imap);
     await inbox.openFolder('Sent');
     inbox.forget();
@@ -793,9 +794,11 @@ describe("the saved IMAP mail of an opened message's Thread", () => {
     onTestFinished(() => reopened.forget());
     await reopened.load();
     const reads = imap.server.reads.length;
-    const expected = [sent, received];
-    expect(ids(await reopened.savedThread(sent))).toStrictEqual(expected);
+    expect(reopened.message(older)).toBeUndefined();
+    const expected = [newest, older, received];
+    expect(ids(await reopened.savedThread(newest))).toStrictEqual(expected);
     expect(ids(await reopened.savedThread(received))).toStrictEqual(expected);
+    expect(ids(await reopened.savedThread(older))).toStrictEqual(expected);
     expect(imap.server.reads).toHaveLength(reads);
   });
 
