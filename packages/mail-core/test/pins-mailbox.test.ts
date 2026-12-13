@@ -281,7 +281,7 @@ describe('the Pins mailbox of a window', () => {
   it('keeps saved and fetched Microsoft Threads separate when their Graph IDs match', async () => {
     expect.hasAssertions();
     const saved = createSyntheticGraph();
-    const remote = createSyntheticGraph();
+    const remote = createSyntheticGraph({ pageSize: 3 });
     const conversation = 'plan';
     const deliver = (graph: typeof saved, subject: string, start: number) => {
       const original = graph.deliver({ conversation, subject, at: day(start) });
@@ -299,6 +299,13 @@ describe('the Pins mailbox of a window', () => {
     const home = await gmailInbox(remote.native, 'microsoft-graph');
     // This Thread reached the second mailbox after its last synchronization.
     expect(deliver(remote, 'Home', 3)).toStrictEqual({ original, reply });
+    const draft = remote.deliver({
+      conversation,
+      at: day(5),
+      folder: 'sentitems',
+      isDraft: true,
+      recipients: { to: ['maya@example.invalid'] },
+    });
     const { pins } = pinStorage();
     await pins.pin('work', conversation);
     await pins.pin('home', conversation);
@@ -327,10 +334,18 @@ describe('the Pins mailbox of a window', () => {
       ['work', original, 'INBOX', 'Work'],
     ]);
 
+    // Pins omits the draft even in Sent Items. The reader still has the full Thread.
+    expect(threadMessages(home.getSnapshot(), reply)).toMatchObject([
+      { id: draft, draft: true },
+      { id: reply },
+      { id: original },
+    ]);
+
     await pins.unpin('work', conversation);
     await expect(rows()).resolves.toStrictEqual(homeRows);
-    expect(graphThreadReads(saved)).toBe(0);
-    expect(graphThreadReads(remote)).toBe(1);
+    expect([graphThreadReads(saved), graphThreadReads(remote)]).toStrictEqual([
+      0, 1,
+    ]);
   });
 
   it('lists each pinned message in the folder whose actions it has', async () => {
