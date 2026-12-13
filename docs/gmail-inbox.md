@@ -2247,6 +2247,11 @@ relaunch, removed labels, the bound of eight views and the listing that refills 
   markers, the eviction tier and protected set, two concurrent loads, and
   authentication failure;
 - link inspection signals;
+- a Sent reply loaded through synthetic Gmail Thread history (#4111). Loading
+  images from the collapsed reply fetches only the new image. Loading the full
+  reply then fetches the image in the quote. The collapsed reply still omits
+  both the quoted text and its image. This checks mail-core without a native
+  reader or live requests.
 - remote content (#763): HTTPS references and markers without tracking pixels or
   plain HTTP sources, cache-only restoration before consent, one fetch per source
   after it, invalid and refused images left as placeholders, per-message cache
