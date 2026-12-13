@@ -53,6 +53,27 @@ const substituteFull = (
     isFull(args[1]) ? reply(...args) : request(...args);
 };
 
+// The first text part agrees with its own byte count but falls short of the message's declaration.
+const shortenNextTextPart = (
+  gmail: ReturnType<typeof createSyntheticGmail>,
+  id: string,
+) => {
+  const { gmailRequest } = gmail.native;
+  gmail.native.gmailRequest = (...args) => {
+    if (args[0] !== `messages/${id}/attachments/part-0-0`) {
+      return gmailRequest(...args);
+    }
+    gmail.native.gmailRequest = gmailRequest;
+    return Promise.resolve({
+      status: 200,
+      body: JSON.stringify({
+        size: 4,
+        data: Buffer.from('Yes.').toString('base64url'),
+      }),
+    });
+  };
+};
+
 // Capture the body before removal, but deliver it afterwards.
 const holdBodyResponse = (gmail: ReturnType<typeof createSyntheticGmail>) => {
   const captured = Promise.withResolvers<number>();
@@ -763,6 +784,48 @@ describe('reading Gmail message bodies', () => {
     expect(readyBody(await read(inbox, id)).paragraphs).toStrictEqual([
       [{ text: 'Complete café.' }],
     ]);
+  });
+
+  it('retries a short Gmail body part without losing the Sent reply or its Thread', async () => {
+    expect.hasAssertions();
+    const gmail = createSyntheticGmail();
+    const opened = gmail.deliver({ content: { text: 'Meet at noon?' } });
+    const reply = gmail.deliver({
+      thread: opened,
+      unread: false,
+      content: { separate: true, text: 'Yes.\n\n> Meet at noon?' },
+    });
+    gmail.archive(reply);
+    gmail.setLabel(reply, 'SENT', true);
+    const inbox = createInboxStore(gmail.native);
+    const thread = () =>
+      threadMessages(inbox.getSnapshot(), opened).map(({ id }) => id);
+    await inbox.load();
+    const original = readyBody(await read(inbox, opened));
+    expect(thread()).toStrictEqual([opened]);
+    await expect(inbox.findThread(opened)).resolves.toBe('complete');
+    expect(thread()).toStrictEqual([reply, opened]);
+
+    shortenNextTextPart(gmail, reply);
+    await expect(read(inbox, reply)).resolves.toStrictEqual({
+      kind: 'unavailable',
+      reason: 'download',
+    });
+    expect(gmail.cachedBodies().has(reply)).toBe(false);
+    expect(readyBody(inbox.messageBody(opened))).toStrictEqual(original);
+    expect(thread()).toStrictEqual([reply, opened]);
+
+    const retried = ready(await read(inbox, reply));
+    expect(retried.readable.paragraphs).toStrictEqual([
+      [{ text: 'Yes.' }],
+      [{ text: '> Meet at noon?' }],
+    ]);
+    expect(retried.withoutQuotedHistory?.readable.paragraphs).toStrictEqual([
+      [{ text: 'Yes.' }],
+    ]);
+    expect(
+      gmail.requests.filter(({ path }) => path.startsWith('threads/')),
+    ).toHaveLength(1);
   });
 
   it('reads only recognized multipart containers for the body', async () => {
