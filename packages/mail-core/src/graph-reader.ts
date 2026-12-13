@@ -17,11 +17,7 @@ import type {
   MailboxScope,
   PendingAction,
 } from './mailbox-document.ts';
-import type {
-  GmailInvalidPage,
-  NativeGraphMailbox,
-  ReadProgress,
-} from './mailbox-read.ts';
+import type { NativeGraphMailbox, ReadProgress } from './mailbox-read.ts';
 import type { GmailPart } from './message-body.ts';
 import type {
   CategoryChange,
@@ -66,6 +62,7 @@ import {
 import { GraphId } from './mailbox-message.ts';
 import {
   decodedProgress,
+  GmailInvalidPage,
   GmailNotFound,
   providerRead,
   providerWrite,
@@ -1134,6 +1131,10 @@ export function createGraphReader(
     while (seen.size < threadLimit && !seen.has(url)) {
       seen.add(url);
       const page = yield* graphRead(scope)(url, decodeGraphSearch).pipe(
+        // A missing continuation cannot confirm that the pinned Thread is gone.
+        Effect.catchTag('GmailNotFound', (error) =>
+          Effect.fail(seen.size > 1 ? new GmailInvalidPage() : error),
+        ),
         Effect.filterOrFail(
           ({ value }) => value.every((row) => row.conversationId === threadId),
           threadMismatch,
