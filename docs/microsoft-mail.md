@@ -635,6 +635,12 @@ page's check is refused, pause on throttling and keep their place
 through a refused grant, remain incomplete when a new folder's first count request
 is throttled and recover after relaunch, and download 5,000 messages in bounded pages.
 
+After a delta link expires, synthetic Graph delivers two messages and throttles
+the replacement download after two Inbox pages. On relaunch, the Inbox still
+counts the previous download while the new one is incomplete. Sync resumes
+without repeating either page. The new history includes both arrivals and every
+other surviving message once. It omits the oldest message, deleted during the pause.
+
 One test pauses a 300-message download and archives a message below the newest 200.
 Synthetic Graph moves it but loses the reply. On relaunch the saved action is
 still pending. Sync settles it without a second move and resumes the download
