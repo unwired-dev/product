@@ -1100,24 +1100,31 @@ describe('saved search of IMAP downloaded history', () => {
 });
 
 describe('paging through downloaded IMAP history', () => {
-  it('advances one row after another window replaces a paged segment', async () => {
+  it('keeps the page and advances past a move after another window rewrites it', async () => {
     expect.hasAssertions();
     const imap = createImap();
     fill(imap, 'INBOX', 205);
     const inbox = await opened(imap);
     await inbox.showOlder('INBOX', 3);
+    const selected = inboxRow(inbox, 'INBOX 4');
     const writer = await opened(imap);
-    await writer.organize(inboxRow(writer, 'INBOX 204'), { kind: 'read' });
+    await writer.showOlder('INBOX', 3);
+    await writer.organize(inboxRow(writer, 'INBOX 4'), { kind: 'read' });
+    await writer.organize(inboxRow(writer, 'INBOX 3'), {
+      kind: 'archive',
+      destination: 'Archive',
+    });
     await vi.waitFor(() => {
       expect(ready(writer.getSnapshot()).pending).toBe(0);
     });
 
+    imap.server.failure = 'offline';
     await inbox.load();
-    const before = ready(inbox.getSnapshot()).messages.length;
+    const page = () => subjects(ready(inbox.getSnapshot()).messages.slice(200));
+    expect(page()).toStrictEqual(['INBOX 4', 'INBOX 2']);
+    expect(inbox.message(selected.id)?.unread).toBe(false);
     await inbox.showOlder('INBOX', 1);
-    expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
-      range('INBOX', 204, 204 - before),
-    );
+    expect(page()).toStrictEqual(['INBOX 4', 'INBOX 2', 'INBOX 1']);
   });
 
   it('starts with the newest arrivals outside the cache across download passes', async () => {
