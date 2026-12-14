@@ -25,6 +25,9 @@ let package = Package(
     .target(name: "MailScenarios", dependencies: ["MailDomain"]),
     .testTarget(
       name: "MailClientTests",
-      dependencies: ["MailContent", "MailPresentation", "AppleAdapters", "MailScenarios"]),
+      dependencies: [
+        "MailDomain", "MailContent", "MailEngine", "MailPresentation", "AppleAdapters",
+        "MailScenarios",
+      ]),
   ]
 )

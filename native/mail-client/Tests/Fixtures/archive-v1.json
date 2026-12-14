@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "account": "pilot-archive-v1",
+  "messages": 50,
+  "target": "132",
+  "start": 1797242400000,
+  "cases": [
+    {
+      "connection": "offline",
+      "replies": ["offline", "ok"],
+      "steps": [
+        {
+          "command": "archive",
+          "expect": "queued"
+        },
+        {
+          "command": "restart",
+          "expect": "queued"
+        },
+        {
+          "command": "reconnect",
+          "expect": "archived"
+        },
+        {
+          "command": "restart",
+          "expect": "archived"
+        }
+      ]
+    },
+    {
+      "connection": "undo",
+      "replies": ["lost", "lost"],
+      "steps": [
+        {
+          "command": "archive",
+          "expect": "lostArchive"
+        },
+        {
+          "command": "undo",
+          "expect": "lostRestore"
+        },
+        {
+          "command": "restart",
+          "expect": "lostRestore"
+        },
+        {
+          "command": "reconnect",
+          "expect": "restored"
+        },
+        {
+          "command": "restart",
+          "expect": "restored"
+        }
+      ]
+    }
+  ],
+  "expected": {
+    "queued": {
+      "visible": false,
+      "stored": true,
+      "provider": true,
+      "pending": [
+        {
+          "action": "archive",
+          "at": 1797242400000
+        }
+      ],
+      "revision": 2,
+      "requests": 1,
+      "effects": 0
+    },
+    "archived": {
+      "visible": false,
+      "stored": false,
+      "provider": false,
+      "pending": [],
+      "revision": 4,
+      "requests": 2,
+      "effects": 1
+    },
+    "lostArchive": {
+      "visible": false,
+      "stored": true,
+      "provider": false,
+      "pending": [
+        {
+          "action": "archive",
+          "at": 1797242400000
+        }
+      ],
+      "revision": 2,
+      "requests": 1,
+      "effects": 1
+    },
+    "lostRestore": {
+      "visible": true,
+      "stored": false,
+      "provider": true,
+      "pending": [
+        {
+          "action": "restore",
+          "at": 1797242401000
+        }
+      ],
+      "revision": 5,
+      "requests": 2,
+      "effects": 2
+    },
+    "restored": {
+      "visible": true,
+      "stored": true,
+      "provider": true,
+      "pending": [],
+      "revision": 6,
+      "requests": 2,
+      "effects": 2
+    }
+  }
+}
