@@ -151,6 +151,8 @@ const FolderHistorySchema = Schema.Struct({
     Schema.Struct({
       name: Schema.NonEmptyString,
       count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+      // Upper bound on receivedAt for paging. Absent on older downloads.
+      newest: Schema.optionalKey(Schema.String),
     }),
   ),
   // The next segment whose messages are checked against the server for expunges.
