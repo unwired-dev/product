@@ -275,15 +275,20 @@ and verify zero provider submissions; type immediately before Close, Save or
 Send and verify the final edit survives or the operation stops. Terminate the
 editor before acknowledgement to prove a stale Draft cannot be sent.
 
-**Pilot decision:** preselect the reason to migrate, such as a measured latency
-problem or a specific platform interaction blocked by the current host. Record
-before/after p95, peak memory, main-thread stalls and implementation effort.
+**Pilot decision.** Measure cached mailbox navigation from selection to
+interactive content. Compare p95 on matched signed Release builds for each
+reference device. Require a repeatable improvement over the maintained client
+beyond observed run-to-run variation. Record raw samples, device and build
+details, peak memory, main-thread stalls and implementation effort. Measure
+provider latency separately.
 Use the [reference devices and workloads](../agents/native-validation.md#performance-qualification):
 warm-cache launch at most 1 second p95, cached switches and opens at most 200 ms
 p95, empty composer at most 300 ms p95, next-frame editing feedback and no
 100 ms stalls. Test only implemented interactions at each stage; missing hardware
-or workflows remain deferred, never passing. Stop or narrow the rewrite if no
-material benefit is demonstrated or the data and delivery checks fail.
+or workflows remain deferred, never passing. Bring the evidence to
+[#4274](https://github.com/unwired-dev/product/issues/4274) for owner approval
+before proceeding. Stop or narrow the rewrite if the benefit is immaterial,
+evidence is missing or the data and delivery checks fail.
 
 ## Planning estimate
 
