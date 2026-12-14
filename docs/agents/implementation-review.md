@@ -77,6 +77,8 @@ already works, identify the unmet criterion before proposing more permutations.
    button) will draw or anchor differently from its frame, and settle it
    before writing that code: the app follows the frame, or the owner approves
    a frame update or a [Known frame difference](../../DESIGN.md#known-frame-differences).
+   For a Swift port, start the [migration checklist](../architecture/swift-client-architecture.md#swift-migration-checklist)
+   with the current consumers and protected outcomes.
 3. Implement the agreed scope and its tests under the
    [testing policy](testing.md). For code, run
    `mise exec -- scripts/pre-handoff.sh`; it ends with one `pre-handoff: PASS`
@@ -115,6 +117,8 @@ needs a stated reason and the narrowest scope.
 
 - **Requested behavior**: matches the issue and the requirements in
   [docs/product](../product/); adds no unrequested scope.
+- **Swift migration**: verify the [port checklist](../architecture/swift-client-architecture.md#swift-migration-checklist)
+  against the diff, including the last consumer and coverage for every retired risk.
 - **Identity**: Product Sign-In, Trusted Device proof, mailbox authorization and
   key possession stay separate. Accounts are never merged by email. Missing keys
   on an initialized account recover through trusted-device approval or the
