@@ -439,6 +439,10 @@ evicted leaves the record the next time that history keeps a body. A segment tha
 leaves the cached messages searched. Scrolling past a folder's cached messages still shows only
 those messages.
 
+If downloaded segments repeat a message, saved search lists it once. The recent
+cache takes precedence over a downloaded copy
+([#4208](https://github.com/unwired-dev/product/issues/4208)).
+
 When the last window stops searching a folder, the device finishes any segment
 read already in progress and discards its result. It skips queued reads for
 that search. A new search of the same folder reads the history afresh.
@@ -859,6 +863,15 @@ shows the replacement beyond its 200 recent messages. When the old reply
 arrives, the search still lists the replacement once, with no further server
 read. Closing the search leaves the 200 recent messages. This check uses
 controlled IMAP and storage responses.
+
+The same suite checks a change of Trash folder during a saved search
+([#4230](https://github.com/unwired-dev/product/issues/4230)). With a controlled
+IMAP provider, the new Trash folder leaves All Mail and the former one returns
+without another server read. The store makes all 201 messages in the new Trash
+folder available to search. The ordinary list keeps the newest 200 during and
+after the search.
+This covers the shared store and unified lists. It does not exercise a native
+window or a live server.
 
 The sending journeys (`test/imap-send.test.ts`) run the real Draft store,
 Outbox and IMAP Inbox against controlled native bridge fixtures for IMAP and SMTP: one submission from
