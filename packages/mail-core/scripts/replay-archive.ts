@@ -4,10 +4,16 @@ import { mock } from 'node:test';
 
 import * as Effect from 'effect/Effect';
 
+import type { MailboxDocument } from '../src/mailbox-document.ts';
+
 import trace from '../../../native/mail-client/Tests/Fixtures/archive-v1.json' with { type: 'json' };
 import { gmailAction } from '../src/gmail-actions.ts';
 import { createInboxStore } from '../src/inbox-store.ts';
-import { decodeCache, decodeDocument } from '../src/mailbox-document.ts';
+import {
+  decodeCache,
+  decodeDocument,
+  encodeDocument,
+} from '../src/mailbox-document.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 
 assert.equal(trace.version, 1);
@@ -88,6 +94,22 @@ function mailbox(connection: string, replies: readonly string[]) {
       }
     }
   };
+  const checkOwnerRoundTrip = async (saved: MailboxDocument) => {
+    const owner = {
+      account: trace.account,
+      connection,
+      profile: 'personal',
+      epoch: '1',
+    };
+    const entries = saved.pending ?? [];
+    const pending = entries.map((item) => ({ ...item, owner }));
+    const encoded = await Effect.runPromise(
+      encodeDocument({ ...saved, pending }),
+    );
+    const restored = await Effect.runPromise(decodeDocument(encoded));
+    assert.deepEqual(restored.pending, pending);
+    return entries;
+  };
   let revision = 0;
   let queue = '[]';
   let inspected = 0;
@@ -98,6 +120,7 @@ function mailbox(connection: string, replies: readonly string[]) {
     assert.equal(cache.address, address);
     assert.equal(cache.revision, gmail.commits.length);
     const saved = await Effect.runPromise(decodeDocument(cache.document));
+    const entries = await checkOwnerRoundTrip(saved);
     // Exclude backfill, history and freshness writes from the action revision.
     for (const commit of gmail.commits.slice(inspected)) {
       const document = await Effect.runPromise(decodeDocument(commit));
@@ -108,12 +131,10 @@ function mailbox(connection: string, replies: readonly string[]) {
       queue = next;
     }
     inspected = gmail.commits.length;
-    const pending = (saved.pending ?? []).map(
-      ({ action, attempts, message }) => {
-        assert.equal(message.id, target);
-        return { action: action.kind, at: attempts?.at(-1)?.at };
-      },
-    );
+    const pending = entries.map(({ action, attempts, message }) => {
+      assert.equal(message.id, target);
+      return { action: action.kind, at: attempts?.at(-1)?.at };
+    });
     const state = ready();
     assert.equal(state.pending, pending.length);
     assert.equal(

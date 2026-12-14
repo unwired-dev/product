@@ -44,6 +44,9 @@ public struct AppleMailbox: MailboxStore, GmailTransport {
     case .archive(let message):
       guard message.scope == scope else { throw .invalidated }
       operation = .archive(message: message.id)
+    case .restore(let message):
+      guard message.scope == scope else { throw .invalidated }
+      operation = .restore(message: message.id)
     }
     do {
       let reply = try await access.request(operation)

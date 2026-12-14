@@ -19,7 +19,7 @@ tests = project.new_target(:unit_test_bundle, 'StorageProbe', platform, '27.0')
 tests.add_dependency(host)
 # Exercise the real adapter and its vault in one test bundle. Both use the same local
 # PrivateInbox package, including its pinned dependencies and internal test support.
-{ root => %w[PrivateInbox], File.expand_path('../mail-client', root) => %w[MailDomain AppleAdapters] }.each do |path, names|
+{ root => %w[PrivateInbox], File.expand_path('../mail-client', root) => %w[MailDomain AppleAdapters MailEngine] }.each do |path, names|
   package = project.new(Xcodeproj::Project::Object::XCLocalSwiftPackageReference)
   package.relative_path = Pathname.new(path).relative_path_from(Pathname.new(output)).to_s
   project.root_object.package_references << package

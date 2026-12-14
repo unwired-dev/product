@@ -7,6 +7,7 @@
   private enum Outcome: String, CaseIterable {
     case scopedCommit, lockedStore, restart, singleEffect, passiveDocument, plainFallback
     case labelRecovery, remoteConsent, sendAuthorization, noResubmission
+    case encryptedQueue, actionIsolation, pendingUndo
   }
 
   private struct Reference {
@@ -79,11 +80,22 @@
           "shows each change at once, keeps it through an outage and relaunch, and applies Gmail label semantics"
         ),
       ],
-      owner: Reference(archive, "import MailEngine"),
+      owner: Reference("\(client)/Sources/MailEngine/MailboxWorker.swift", "public actor MailboxWorker"),
       scenarios: [
         Scenario(
           test: Reference(archive, "@Test func archiveAcrossRestart("),
           covers: [.restart, .singleEffect]),
+        Scenario(
+          test: Reference(
+            "native/private-inbox/integration/MailboxAdapterTests.swift",
+            "func offlineArchiveReopensTheEncryptedQueue("),
+          covers: [.encryptedQueue]),
+        Scenario(
+          test: Reference(archive, "func recreatedTargetAndReplacementOwnersCannotConsumePendingWork("),
+          covers: [.actionIsolation]),
+        Scenario(
+          test: Reference(archive, "func pendingUndoKeepsTheRefreshedInboxRow("),
+          covers: [.pendingUndo]),
         Scenario(
           test: maintained(
             "gmail-history",

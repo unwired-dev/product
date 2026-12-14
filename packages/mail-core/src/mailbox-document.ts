@@ -68,6 +68,15 @@ export const HistoryId = Schema.String.check(Schema.isPattern(/^\d+$/u));
 // A requested change Gmail has not confirmed, with the message as it was shown, so restoring a
 // message that already left the cache can show it again.
 const PendingActionSchema = Schema.Struct({
+  // Preserve the Swift pilot's connection and Profile binding across a cache save.
+  owner: Schema.optionalKey(
+    Schema.Struct({
+      account: Schema.String,
+      connection: Schema.String,
+      profile: Schema.String,
+      epoch: Schema.optionalKey(Schema.String),
+    }),
+  ),
   id: Schema.optionalKey(Schema.NonEmptyString),
   attempts: Schema.optionalKey(
     Schema.Array(
