@@ -386,6 +386,10 @@ extension RegistrationStore {
   }
 
   func openMailbox(_ id: String) async throws -> [String: Any] {
+    try await readMailbox(id, requireOwner: false).bridgeValue
+  }
+
+  func readMailbox(_ id: String, requireOwner: Bool) async throws -> MailboxSnapshot {
     let generation = mailboxGeneration(id)
     let owner = { [self] () throws -> (address: String, subject: String) in
       let mailbox = try connectedMailbox(id).1
@@ -397,19 +401,27 @@ extension RegistrationStore {
       return (mailbox.address, mailbox.subject)
     }
     let (revision, document, mailbox) = try await mailboxWork(owner: owner) { mailCache, mailbox in
-      let cache = try mailCache.openMailbox(
-        connection: id, address: mailbox.address, subject: mailbox.subject)
-      return (cache["revision"] as? Int ?? 0, cache["document"] as? String, mailbox)
+      let cache = try mailCache.readMailboxDocument(
+        connection: id, address: mailbox.address, subject: mailbox.subject, requireOwner: requireOwner)
+      return (cache.revision, cache.document, mailbox)
     }
-    var result: [String: Any] = [
-      "revision": revision, "address": mailbox.address, "document": document ?? NSNull(),
-      "generation": generation.uuidString,
-    ]
+    return try mailboxSnapshot(
+      id, address: mailbox.address, subject: mailbox.subject, generation: generation.uuidString,
+      revision: revision, document: document)
+  }
+
+  private func mailboxSnapshot(
+    _ id: String, address: String, subject: String, generation: String,
+    revision: Int, document: String?
+  ) throws -> MailboxSnapshot {
     let product = try mailboxAccount(id)
-    result["owner"] = [product.productAccountId, product.trustedDeviceId, mailbox.subject,
-      try load()?.connection(id)?.epoch ?? "legacy"].joined(separator: "\n")
-    if !verifiedMailboxes.contains(id) { result["availability"] = "retry" }
-    return result
+    let owner = [
+      product.productAccountId, product.trustedDeviceId, subject,
+      try load()?.connection(id)?.epoch ?? "legacy",
+    ].joined(separator: "\n")
+    return MailboxSnapshot(
+      revision: revision, document: document, cacheOnly: !verifiedMailboxes.contains(id),
+      address: address, generation: generation, owner: owner)
   }
 
   // A commit read for another mailbox or connection, or after removal began, changes nothing.
@@ -419,6 +431,15 @@ extension RegistrationStore {
   ) async throws
     -> [String: Any]
   {
+    try await writeMailbox(
+      connection: id, address: address, expectedRevision: expectedRevision, document: document,
+      generation: generation, history: history, requireOwner: false).bridgeValue
+  }
+
+  func writeMailbox(
+    connection id: String, address: String, expectedRevision: Int, document: String,
+    generation: String, history: (segments: [String: String], keep: Set<String>)?, requireOwner: Bool
+  ) async throws -> MailboxSnapshot {
     let owner = { [self] () throws -> String in
       guard mailboxGeneration(id).uuidString == generation else {
         throw PrivateInboxError.mailboxInvalidated
@@ -431,18 +452,14 @@ extension RegistrationStore {
       return mailbox.subject
     }
     let (revision, subject) = try await mailboxWork(owner: owner) { mailCache, subject in
-      let stored = try mailCache.commitMailbox(
-        connection: id, address: address, subject: subject,
-        expectedRevision: expectedRevision, document: document, history: history)
-      guard let revision = stored["revision"] as? Int else { throw PrivateInboxError.invalidStore }
+      let revision = try mailCache.writeMailboxDocument(
+        connection: id, address: address, subject: subject, expectedRevision: expectedRevision,
+        document: document, history: history, requireOwner: requireOwner)
       return (revision, subject)
     }
-    let product = try mailboxAccount(id)
-    return [
-      "revision": revision, "address": address, "document": document, "generation": generation,
-      "owner": [product.productAccountId, product.trustedDeviceId, subject,
-        try load()?.connection(id)?.epoch ?? "legacy"].joined(separator: "\n"),
-    ]
+    return try mailboxSnapshot(
+      id, address: address, subject: subject, generation: generation, revision: revision,
+      document: document)
   }
 
   // A history segment of the open mailbox, read as `openMailbox` reads its document.

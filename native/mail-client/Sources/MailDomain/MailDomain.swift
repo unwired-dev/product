@@ -1,1 +1,71 @@
-// Shared values and capability contracts belong here.
+// Each capability belongs to a single registration and connection incarnation.
+public struct MailboxScope: Sendable, Equatable {
+  public struct Account: Sendable, Equatable { public let id: String }
+  public struct Connection: Sendable, Equatable {
+    public let id: String
+    public let epoch: String?
+  }
+
+  public let account: Account
+  public let connection: Connection
+  public let generation: String
+
+  public init(account: String, connection: String, epoch: String?, generation: String) {
+    self.account = Account(id: account)
+    self.connection = Connection(id: connection, epoch: epoch)
+    self.generation = generation
+  }
+}
+
+public struct MailboxDocument: Sendable {
+  public let revision: Int
+  public let document: String?
+  public let cacheOnly: Bool
+
+  public init(revision: Int, document: String?, cacheOnly: Bool) {
+    self.revision = revision
+    self.document = document
+    self.cacheOnly = cacheOnly
+  }
+}
+
+public enum MailboxFailure: Error {
+  case locked, conflict, invalidated, unavailable, cancelled
+}
+
+public protocol MailboxStore: Sendable {
+  var scope: MailboxScope { get }
+  func read() async throws(MailboxFailure) -> MailboxDocument
+  func commit(document: String, expectedRevision: Int) async throws(MailboxFailure) -> Int
+}
+
+public struct GmailMessageID: Sendable, Equatable {
+  public let scope: MailboxScope
+  public let id: String
+
+  public init(scope: MailboxScope, id: String) {
+    self.scope = scope
+    self.id = id
+  }
+}
+
+public enum GmailRequest: Sendable {
+  case inbox(pageToken: String?)
+  case metadata(GmailMessageID)
+  case archive(GmailMessageID)
+}
+
+public struct GmailReply: Sendable {
+  public let status: Int
+  public let body: String
+
+  public init(status: Int, body: String) {
+    self.status = status
+    self.body = body
+  }
+}
+
+public protocol GmailTransport: Sendable {
+  var scope: MailboxScope { get }
+  func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply
+}

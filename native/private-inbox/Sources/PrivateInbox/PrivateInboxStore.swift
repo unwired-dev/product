@@ -93,6 +93,17 @@ public final class PrivateInboxStore: @unchecked Sendable {
   // remove them, so a save racing an import cannot delete its bytes. A relaunch forgets them.
   private static let importedAssets = ImportedAssets()
 
+  // Registration clears this store's mailbox cache when the account or mailbox goes.
+  static func applicationStore() throws -> PrivateInboxStore {
+    guard let identifier = Bundle.main.bundleIdentifier else { throw PrivateInboxError.unavailable }
+    let base = try FileManager.default.url(
+      for: .applicationSupportDirectory, in: .userDomainMask,
+      appropriateFor: nil, create: true)
+    return PrivateInboxStore(
+      directory: base.appendingPathComponent(identifier).appendingPathComponent("PrivateInbox"),
+      service: identifier + ".private-inbox")
+  }
+
   public convenience init(directory: URL, service: String, attachments: URL? = nil) {
     self.init(
       directory: directory, service: service, attachments: attachments,
@@ -247,15 +258,21 @@ public final class PrivateInboxStore: @unchecked Sendable {
   public func openMailbox(connection: String, address: String, subject: String) throws
     -> [String: Any]
   {
+    let value = try readMailboxDocument(
+      connection: connection, address: address, subject: subject, requireOwner: false)
+    return ["revision": value.revision, "address": address, "document": value.document ?? NSNull()]
+  }
+
+  func readMailboxDocument(
+    connection: String, address: String, subject: String, requireOwner: Bool
+  ) throws -> (revision: Int, document: String?) {
     try transaction {
       try adoptLegacyMailbox(connection: connection, address: address, subject: subject)
       let cache = try readMailbox(
         file: try connectionPath(connection, "mailbox.enc"), authenticating: mailboxAssociatedData)
       let owned = cache.flatMap { $0.address == address && $0.subject == subject ? $0 : nil }
-      return [
-        "revision": cache?.revision ?? 0, "address": address,
-        "document": owned?.document ?? NSNull(),
-      ]
+      if requireOwner, cache != nil, owned == nil { throw PrivateInboxError.mailboxInvalidated }
+      return (cache?.revision ?? 0, owned?.document)
     }
   }
 
@@ -266,10 +283,23 @@ public final class PrivateInboxStore: @unchecked Sendable {
     connection: String, address: String, subject: String, expectedRevision: Int, document: String,
     history: (segments: [String: String], keep: Set<String>)? = nil
   ) throws -> [String: Any] {
+    let revision = try writeMailboxDocument(
+      connection: connection, address: address, subject: subject, expectedRevision: expectedRevision,
+      document: document, history: history, requireOwner: false)
+    return ["revision": revision, "address": address, "document": document]
+  }
+
+  func writeMailboxDocument(
+    connection: String, address: String, subject: String, expectedRevision: Int, document: String,
+    history: (segments: [String: String], keep: Set<String>)?, requireOwner: Bool
+  ) throws -> Int {
     try transaction {
       try adoptLegacyMailbox(connection: connection, address: address, subject: subject)
       let file = try connectionPath(connection, "mailbox.enc")
       let cache = try readMailbox(file: file, authenticating: mailboxAssociatedData)
+      if requireOwner, let cache, cache.address != address || cache.subject != subject {
+        throw PrivateInboxError.mailboxInvalidated
+      }
       guard (cache?.revision ?? 0) == expectedRevision else { throw PrivateInboxError.conflict }
       let key = try writingKey(replacing: cache != nil)
       let next = MailboxCache(
@@ -294,7 +324,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
           FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
             .filter { !keep.contains($0.deletingPathExtension().lastPathComponent) })
       }
-      return ["revision": next.revision, "address": address, "document": document]
+      return next.revision
     }
   }
 

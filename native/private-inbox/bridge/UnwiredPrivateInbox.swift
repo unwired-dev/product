@@ -12,7 +12,7 @@ final class UnwiredPrivateInbox: NSObject {
   ) {
     Task { @MainActor in
       do {
-        let storage = try Self.store()
+        let storage = try PrivateInboxStore.applicationStore()
         guard storage.isProtectedDataAvailable() else { throw PrivateInboxError.locked }
         let result: Result<String, any Error> = await withCheckedContinuation { continuation in
           PrivateInboxStore.queue.async {
@@ -25,17 +25,6 @@ final class UnwiredPrivateInbox: NSObject {
         reject("locked", "Private storage is locked.", nil)
       } catch { reject("unavailable", "Private storage could not be opened or saved.", nil) }
     }
-  }
-
-  // Registration clears this store's mailbox cache when the account or mailbox goes.
-  static func store() throws -> PrivateInboxStore {
-    guard let identifier = Bundle.main.bundleIdentifier else { throw PrivateInboxError.unavailable }
-    let base = try FileManager.default.url(
-      for: .applicationSupportDirectory, in: .userDomainMask,
-      appropriateFor: nil, create: true)
-    return PrivateInboxStore(
-      directory: base.appendingPathComponent(identifier).appendingPathComponent("PrivateInbox"),
-      service: identifier + ".private-inbox")
   }
 
   @objc(open:resolver:rejecter:)

@@ -6,7 +6,8 @@ can ask the engine to send a message; closing the window cannot cancel delivery
 or cause another window to send it again.
 
 The [pilot build](#build-the-pilot) implements the target graph and entry
-points. The runtime contracts and feature folders remain proposals. The
+points. The [mailbox adapter](#pilot-mailbox-access) implements the first vault
+operations. The remaining runtime contracts and feature folders are proposals. The
 [migration specification](native-apple-client.md) owns scope, approvals,
 dependency selection, estimates and cutover. Use the maintained clients and
 tests at the [approved pilot baseline](https://github.com/unwired-dev/product/issues/4267#issuecomment-7694298598).
@@ -101,6 +102,34 @@ native/private-inbox/                      existing package; extend in place
   Sources/PrivateInbox/                    privileged operations
   Tests/PrivateInboxTests/                 storage, protocol and custody evidence
 ```
+
+### Pilot mailbox access
+
+The [Swift adapter](../../native/mail-client/Sources/AppleAdapters/AppleAdapters.swift)
+takes a [Gmail mailbox handle](../../native/private-inbox/Sources/PrivateInbox/GmailMailboxAccess.swift)
+issued inside the vault for an admitted Product Account and an authorized
+connection. The signed storage probe supplies the registration and controlled
+provider. The pilot apps have no production sign-in or second writer.
+
+| Maintained entry point                                | Swift capability                 | Shared implementation                                                                                                                                              |
+| ----------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `UnwiredPrivateInbox` store setup                     | The registration's mail cache    | `PrivateInboxStore.applicationStore()` owns the host directory and Keychain service. The probe substitutes a disposable namespace.                                 |
+| `UnwiredRegistration.openMailbox` and `commitMailbox` | `MailboxStore.read` and `commit` | `RegistrationStore` checks revocation, generation and access. `PrivateInboxStore` checks the revision under the file lock and seals the same document.             |
+| `UnwiredRegistration.gmailRequest` and `gmailModify`  | `GmailTransport.request`         | The vault calls `gmail` for Inbox pages and message metadata and `gmailModify` to remove INBOX. The adapter exposes no URL, headers, arbitrary body or credential. |
+
+A changed registration, connection incarnation or saved Profile projection
+invalidates a handle. A cache-only connection can read but cannot commit or
+reach Gmail. The Swift pilot refuses another provider subject's or address's
+cache even at the current revision. The maintained clients keep their existing
+replacement flow, which sees an empty document and can replace it. The
+[hosted test](../../native/private-inbox/integration/MailboxAdapterTests.swift)
+compares both paths on the same encrypted files. Run it with the
+[storage probe](../private-inbox-storage.md#verification).
+
+The React entry points still serve Expo and React Native macOS. Their removal
+belongs to [#4295](https://github.com/unwired-dev/product/issues/4295) after
+rollout and retirement approval. The worker owns Profile selection, document
+decoding, retry and reconciliation.
 
 ### Allowed direct imports
 

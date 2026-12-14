@@ -17,21 +17,16 @@ SWIFT
 host.add_file_references([project.main_group.new_file('Host.swift')])
 tests = project.new_target(:unit_test_bundle, 'StorageProbe', platform, '27.0')
 tests.add_dependency(host)
-Dir.glob(File.join(root, 'Sources/PrivateInbox/*.swift')).each do |file|
-  tests.add_file_references([project.main_group.new_file(file)])
-end
-# The Swift packages the manifest pins by revision, built at the graph Package.resolved records.
-manifest = File.read(File.join(root, 'Package.swift'))
-products = manifest.scan(/\.product\(name: "([^"]+)", package: "([^"]+)"\)/)
-manifest.scan(/url: "([^"]+)",\s*revision: "([0-9a-f]{40})"/) do |url, revision|
-  package = project.new(Xcodeproj::Project::Object::XCRemoteSwiftPackageReference)
-  package.repositoryURL = url
-  package.requirement = { 'kind' => 'revision', 'revision' => revision }
+# Exercise the real adapter and its vault in one test bundle. Both use the same local
+# PrivateInbox package, including its pinned dependencies and internal test support.
+{ root => %w[PrivateInbox], File.expand_path('../mail-client', root) => %w[MailDomain AppleAdapters] }.each do |path, names|
+  package = project.new(Xcodeproj::Project::Object::XCLocalSwiftPackageReference)
+  package.relative_path = Pathname.new(path).relative_path_from(Pathname.new(output)).to_s
   project.root_object.package_references << package
-  products.select { |_, name| name == File.basename(url, '.git') }.each do |product_name, _|
+  names.each do |name|
     product = project.new(Xcodeproj::Project::Object::XCSwiftPackageProductDependency)
     product.package = package
-    product.product_name = product_name
+    product.product_name = name
     tests.package_product_dependencies << product
     tests.frameworks_build_phase.add_file_reference(nil).product_ref = product
   end
@@ -39,10 +34,9 @@ end
 FileUtils.mkdir_p('StorageProbe.xcodeproj/project.xcworkspace/xcshareddata/swiftpm')
 FileUtils.cp(File.join(root, 'Package.resolved'), 'StorageProbe.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/')
 Dir.glob(File.join(root, 'Tests/PrivateInboxTests/*.swift')).each do |file|
-  name = File.basename(file)
-  File.write(name, File.read(file).sub('@testable import PrivateInbox', ''))
-  tests.add_file_references([project.main_group.new_file(name)])
+  tests.add_file_references([project.main_group.new_file(file)])
 end
+tests.add_file_references([project.main_group.new_file(File.join(root, 'integration/MailboxAdapterTests.swift'))])
 [host, tests].each do |target|
   target.build_configurations.each do |config|
     config.build_settings.merge!({
