@@ -119,6 +119,17 @@ server or the app UI.
 tests. Only the Gmail saved arrivals check failed ([#4178](https://github.com/unwired-dev/product/issues/4178)).
 A rerun restricted to `imap-history.test.ts` passed all 14 tests.
 
+## Microsoft read retry after an Outlook move, 2026-12-14
+
+The [queued Mark as Read check](https://github.com/unwired-dev/product/issues/4254)
+passed with signed Mac storage and controlled Graph responses on macOS 27.2.1
+with Xcode 27.2. A new Inbox store recovered the pending change and applied it
+to the moved message. Live Graph and the app UI were outside this check.
+
+`mise exec -- zsh native/private-inbox/integration/history.zsh` passed all 51
+Microsoft tests and 124 of 125 overall. Only the Gmail saved arrivals check
+failed ([#4178](https://github.com/unwired-dev/product/issues/4178)).
+
 ## Microsoft move to a deleted folder, 2026-12-14
 
 The [queued move check](https://github.com/unwired-dev/product/issues/4246)

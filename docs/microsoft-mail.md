@@ -546,6 +546,13 @@ replies, a deleted message or folder, missing folder roles, a read-only grant,
 actions Microsoft lacks, search across folders and pages, and that changes reach only
 the connection that showed the message.
 
+In `packages/mail-core/test/microsoft-history.test.ts`, a paused download leaves
+an older Inbox message available below the newest 200. Mark as Read waits when
+Graph is unreachable. While the store is closed, synthetic Graph moves the
+message to Projects behind 210 newer messages. On relaunch, the store retries
+the change with the same message ID. Scrolling shows both folders in order,
+with the message read and listed once in Projects and absent from the Inbox.
+
 In `packages/mail-core/test/microsoft-organize.test.ts`, synthetic Graph moves a
 Sent Items reply loaded through Thread history to Deleted Items, but the
 response never arrives. On reopening, the store checks the reply’s location

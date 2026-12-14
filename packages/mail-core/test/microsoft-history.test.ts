@@ -2059,6 +2059,56 @@ describe('microsoft downloaded history in lists and search', () => {
     });
   });
 
+  it('retries Mark as Read after Outlook moves older mail during a paused download', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const projects = graph.createFolder('Projects');
+    const ids = delivered(graph, 301, 'inbox').toReversed();
+    const newer = delivered(graph, 210, projects).toReversed();
+    const inbox = createInbox(refusingAfter(graph, 5, () => 503));
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(progress(inbox)?.paused).toBe(true);
+    });
+
+    await inbox.showOlder('INBOX');
+    const older = defined(ready(inbox.getSnapshot()).messages.at(200));
+    expect(older.unread).toBe(true);
+    graph.failModify({ code: 'unavailable' });
+    await inbox.organize(older, gmailAction.read);
+    inbox.forget();
+
+    graph.move(older.id, projects);
+    const reopened = createInbox(graph.native);
+    await reopened.showSaved();
+    expect(ready(reopened.getSnapshot()).pending).toBe(1);
+    await reopened.load();
+    await backfilled(reopened);
+    expect({
+      pending: ready(reopened.getSnapshot()).pending,
+      attempts: graph.modifies,
+    }).toStrictEqual({
+      pending: 0,
+      attempts: [
+        { message: older.id, read: true },
+        { message: older.id, read: true },
+      ],
+    });
+
+    await reopened.openView(projects);
+    await reopened.showOlder('INBOX', Infinity);
+    await reopened.showOlder(projects, Infinity);
+    expect({
+      inbox: shown(reopened, 'INBOX'),
+      projects: shown(reopened, projects),
+      unread: listOf(reopened, projects)?.messages.at(-1)?.unread,
+    }).toStrictEqual({
+      inbox: ids.filter((id) => id !== older.id),
+      projects: [...newer, older.id],
+      unread: false,
+    });
+  });
+
   it('keeps a revealed row read when another folder caches a stale copy of it', async () => {
     expect.hasAssertions();
     const graph = createGraph();
