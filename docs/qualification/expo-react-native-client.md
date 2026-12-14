@@ -84,6 +84,17 @@ The final run passed all 49 Microsoft tests and 118 of 119 overall. The Gmail
 saved arrivals check failed at `gmail-history.test.ts:844` on every run. One
 earlier run also timed out waiting for a pause at `microsoft-history.test.ts:741`.
 
+## Microsoft folder discovery, 2026-12-14
+
+On macOS 27.2.1 with Xcode 27.2, a focused run of the signed Mac
+`native/private-inbox/integration/history.zsh` probe passed the
+[new folder progress check](https://github.com/unwired-dev/product/issues/4242)
+in `microsoft-history.test.ts` (`-t 'newly discovered folder'`). The Inbox
+kept two downloaded messages while the new folder's count request failed.
+After reopening encrypted storage and retrying, all three messages counted
+toward completion. Graph responses were controlled. This run covered neither
+live Graph nor the app UI.
+
 ## IMAP history after an interrupted update, 2026-12-13
 
 On macOS 27.2.1 with Xcode 27.2, the [later pass check](https://github.com/unwired-dev/product/issues/4200)

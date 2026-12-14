@@ -225,8 +225,9 @@ folder removed in Outlook leaves the history.
 The Inbox state reports the progress per mailbox, like Gmail's: downloaded messages,
 the total from each folder's item count, and whether every folder's download
 and final reconciliation are complete.
-Newly discovered folders remain pending, including when reading their item counts
-fails; progress names no total until every folder's count is known.
+As soon as a new folder appears in Move to, the download shows as incomplete
+and omits the total until every folder's count is known. If a count request
+fails, the folder stays pending and previously downloaded mail remains available.
 The [Sync Status Capsule](gmail-inbox.md#sync-status-capsule) includes the pass, with
 each connection's history status on Mac and in the capsule's details on iPhone and
 iPad. A failed read, including Graph throttling, pauses the pass until the next
