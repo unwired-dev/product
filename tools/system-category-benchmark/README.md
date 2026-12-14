@@ -33,7 +33,7 @@ and the verified corpus, this works offline without model weights. The two
 revision=24185c6257874f850695fcc55d164271776d2620
 # In a shallow clone, fetch the snapshot first with git fetch origin "$revision".
 archive=$(mktemp -d)
-git archive "$revision" -- . | tar -xf - -C "$archive"
+git archive "$revision" -- . ':!results/tables.md' ':!custom/tables.md' | tar -xf - -C "$archive"
 mkdir "$archive/work"
 cp work/corpus.jsonl "$archive/work/"
 mise exec -- uv run --locked python "$archive/report.py"
