@@ -6,4 +6,8 @@ public struct InboxMessage: Codable, Equatable, Sendable {
   public let recipients: [String]?
   public let attachment, draft: Bool?
   public let list: String?
+
+  package func identifies(_ other: InboxMessage) -> Bool {
+    id == other.id && threadId == other.threadId && receivedAt == other.receivedAt
+  }
 }

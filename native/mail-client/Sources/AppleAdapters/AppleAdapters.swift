@@ -53,16 +53,16 @@ public struct AppleMailbox: MailboxStore, GmailTransport {
       return GmailReply(status: reply.status, body: reply.body)
     } catch { throw failure(error) }
   }
+}
 
-  private func failure(_ error: any Error) -> MailboxFailure {
-    switch error {
-    case PrivateInboxError.locked: .locked
-    case PrivateInboxError.conflict: .conflict
-    case PrivateInboxError.mailboxInvalidated: .invalidated
-    case GmailMailboxAccess.AuthorizationFailure.grantRefused: .authorizationRequired
-    case GmailMailboxAccess.AuthorizationFailure.deviceRevoked: .deviceRevoked
-    case is CancellationError: .cancelled
-    default: .unavailable
-    }
+func failure(_ error: any Error) -> MailboxFailure {
+  switch error {
+  case PrivateInboxError.locked: .locked
+  case PrivateInboxError.conflict: .conflict
+  case PrivateInboxError.mailboxInvalidated: .invalidated
+  case GmailMailboxAccess.AuthorizationFailure.grantRefused: .authorizationRequired
+  case GmailMailboxAccess.AuthorizationFailure.deviceRevoked: .deviceRevoked
+  case is CancellationError: .cancelled
+  default: .unavailable
   }
 }

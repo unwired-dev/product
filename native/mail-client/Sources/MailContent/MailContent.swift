@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import MailDomain
 
@@ -9,11 +10,20 @@ package func readerBody(html: String?, text: String?) -> ReaderBody {
     (try? reader.render(nodes)) != nil, visible(reader.text) || !reader.images.isEmpty
   else { return ReaderBody(plainText: plain ?? "", rich: nil) }
 
+  let style = """
+    :root{color-scheme:light dark}body{margin:0;font:15px/22px -apple-system;color:#262626;overflow-wrap:anywhere}
+    @media(prefers-color-scheme:dark){body{background:#1e1e1e;color:#ddd}}
+    @supports(-webkit-touch-callout:none){body{font:-apple-system-body;line-height:1.47}}
+    p{margin:0 0 14px}
+    @media(max-device-width:600px){body{line-height:1.294}p{margin-bottom:10px}}
+    """
+  let digest = Data(SHA256.hash(data: Data(style.utf8))).base64EncodedString()
   let document = """
     <!doctype html><html><head><meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-\(digest)'">
     <meta name="referrer" content="no-referrer">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>\(style)</style>
     </head><body>\(reader.markup.joined())</body></html>
     """
   return ReaderBody(

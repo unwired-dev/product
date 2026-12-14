@@ -7,7 +7,7 @@
   private enum Outcome: String, CaseIterable {
     case scopedCommit, lockedStore, restart, singleEffect, passiveDocument, plainFallback
     case labelRecovery, remoteConsent, sendAuthorization, noResubmission
-    case encryptedQueue, actionIsolation, pendingUndo
+    case encryptedQueue, actionIsolation, pendingUndo, scopedSelection
   }
 
   private struct Reference {
@@ -101,6 +101,20 @@
             "gmail-history",
             "moves older mail between saved labels when a paused backfill resumes after relaunch"),
           covers: [.labelRecovery]),
+      ]),
+    Workflow(
+      inputs: [
+        Reference("apps/mobile/src/scene-place.ts", "function useKeptPlace("),
+        Reference("apps/macos/src/inbox.tsx", "export type Selection"),
+        Reference("apps/mobile/src/message-body.tsx", "<WebView"),
+        Reference("apps/macos/src/message-body.tsx", "<WebView"),
+      ],
+      owner: Reference(
+        "\(client)/Sources/MailPresentation/MailPresentation.swift", "final class InboxModel"),
+      scenarios: [
+        Scenario(
+          test: Reference(archive, "func windowsShareMailButNotSelection("),
+          covers: [.scopedSelection])
       ]),
     Workflow(
       inputs: [

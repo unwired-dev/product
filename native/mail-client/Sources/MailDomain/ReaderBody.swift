@@ -20,3 +20,8 @@ public struct ReaderBody: Sendable {
     self.rich = rich
   }
 }
+
+/// The encrypted v2 cache entry in packages/mail-core/src/body-document.ts.
+public protocol CachedBodyStore: MailboxStore {
+  func body(id: String) async throws -> String?
+}
