@@ -467,6 +467,9 @@ cache takes precedence over a downloaded copy
 that the message left the folder, saved search ignores all downloaded copies
 with that folder, UIDVALIDITY and UID
 ([#4224](https://github.com/unwired-dev/product/issues/4224)).
+When a refresh finds several messages gone, the store tracks each UID separately.
+Repeated copies of one message cannot make it skip a removal in a later segment
+([#4226](https://github.com/unwired-dev/product/issues/4226)).
 
 When the last window stops searching a folder, the device finishes any segment
 read already in progress and discards its result. It skips queued reads for

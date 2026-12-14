@@ -511,6 +511,36 @@ describe('saved search of IMAP downloaded history', () => {
     end();
   });
 
+  it('records both removals when the first history segment repeats one removed UID', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 202);
+    // Put the two newest messages in separate segments.
+    const history = imap.native.imapHistory;
+    vi.spyOn(imap.native, 'imapHistory').mockImplementationOnce(
+      (scope, request) => history(scope, { ...request, limit: 1 }),
+    );
+    const inbox = await opened(imap);
+    const newest = inboxRow(inbox, 'INBOX 201');
+    imap.expunge('INBOX', newest.uid);
+    imap.expunge('INBOX', inboxRow(inbox, 'INBOX 200').uid);
+    vi.spyOn(imap.native, 'openMailboxSegment').mockResolvedValueOnce({
+      document: JSON.stringify([newest, newest]),
+    });
+    await inbox.load();
+    expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
+      range('INBOX', 199, 2),
+    );
+
+    const reads = imap.server.reads.length;
+    const end = await searched(inbox, 'INBOX');
+    expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
+      range('INBOX', 199, 0),
+    );
+    expect(imap.server.reads).toHaveLength(reads);
+    end();
+  });
+
   it('keeps older search results out of ordinary lists when the searched folder becomes Trash', async () => {
     expect.hasAssertions();
     const imap = createImap();

@@ -2394,11 +2394,11 @@ export function createImapInbox(
       (saved) => saved.folder === folder && saved.uidValidity === uidValidity,
     );
     // Mail from the history's UIDNEXT on was not downloaded yet.
-    let left = [...revised.keys()].filter(
-      (uid) => uid < (history?.top ?? 0),
-    ).length;
+    const remaining = new Set(
+      [...revised.keys()].filter((uid) => uid < (history?.top ?? 0)),
+    );
     for (const { name: replaced } of history?.segments ?? []) {
-      if (left === 0) {
+      if (remaining.size === 0) {
         break;
       }
       const messages =
@@ -2409,13 +2409,12 @@ export function createImapInbox(
             () => Effect.succeed<readonly ImapMessage[]>([]),
           ),
         ));
-      const holding = messages.filter(({ uid }) => revised.has(uid)).length;
-      if (holding > 0) {
-        left -= holding;
+      if (messages.some(({ uid }) => revised.has(uid))) {
         const name = yield* segmentName;
-        const rewritten = messages.map(
-          (message) => revised.get(message.uid)?.(message) ?? message,
-        );
+        const rewritten = messages.map((message) => {
+          remaining.delete(message.uid);
+          return revised.get(message.uid)?.(message) ?? message;
+        });
         names.set(replaced, name);
         rows.set(name, rewritten);
         segments[name] = yield* encodeSegment(rewritten).pipe(
