@@ -450,6 +450,11 @@ search still excludes the source message for the rest of that session
 ([#4190](https://github.com/unwired-dev/product/issues/4190)). Scrolling past a folder's
 cached messages still shows only those messages.
 
+If a downloaded segment is missing, saved search still covers recent mail and
+the other readable segments. The next request in the same search checks the
+device for the missing segment again without contacting the mail server
+([#4216](https://github.com/unwired-dev/product/issues/4216)).
+
 If downloaded segments repeat a message, saved search lists it once. The recent
 cache takes precedence over a downloaded copy
 ([#4208](https://github.com/unwired-dev/product/issues/4208)).

@@ -1899,7 +1899,7 @@ export function createImapInbox(
             return;
           }
           const rows = yield* storedSegment(scope, segment).pipe(
-            Effect.map(Option.getOrElse((): readonly ImapMessage[] => [])),
+            Effect.map(Option.getOrUndefined),
             Effect.catchIf(
               ({ kind }) => kind === 'failed',
               ({ diagnostic }) =>
