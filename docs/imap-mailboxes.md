@@ -944,6 +944,11 @@ in bounded reads while the Inbox keeps 200 recent messages, pauses on an outage 
 resumes after relaunch from the committed cursor, removes a message expunged during the
 download and adds one that arrived, restarts only the folder whose UIDVALIDITY changed,
 keeps history for a folder evicted from the cache, and reports a refused password.
+A controlled run removes two messages from different pages of a 1,100-message
+Inbox. The connection drops after the store records the first removal. The newest
+200 messages remain available. On relaunch the store checks only the remaining
+pages. Saved search then lists all 1,098 surviving messages once each without
+contacting the server ([#4198](https://github.com/unwired-dev/product/issues/4198)).
 With controlled IMAP responses, it also pauses after saving 500 of 501 Archive
 messages. The server recreates Archive with a new UIDVALIDITY and reuses all 501
 UIDs for different messages. On relaunch the store saves each replacement once,
