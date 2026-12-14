@@ -2261,11 +2261,13 @@ Receipts while the Inbox is closed. The message falls outside both labels’ new
 labels makes no further Gmail requests and shows the message once, in date order,
 only in Receipts. The test uses controlled Gmail responses and simulated storage.
 
-In the shared mailbox test (#4162), two synthetic Gmail connections have the same
+In the shared mailbox test (#4162, #4252), two synthetic Gmail connections have the same
 message IDs. One download pauses after 200 messages while the other finishes and
 shows its oldest message. Retrying the first resumes at the failed page without
 contacting the second. The unified Inbox then lists each older message once under
-its own connection. This test uses simulated storage and makes no live requests.
+its own connection. After both messages have been opened, each reopens from
+simulated storage with its own text and no Gmail request. When Gmail reports
+one message deleted, only its row and saved body disappear.
 
 In the [reauthorization test](../packages/mail-core/test/mailboxes.test.ts)
 for #4248, Gmail refuses access after 300 of 400 messages. Verification closes
