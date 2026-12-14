@@ -2220,6 +2220,13 @@ Gmail responses and reopens native storage for every operation. This proves the
 shared Inbox and native persistence together; React Native bridge, iPhone/iPad
 scrolling and live Gmail qualification remain separate checks.
 
+In the [competing stores check](https://github.com/unwired-dev/product/issues/4244),
+one Inbox store waits to save the last 100 of 300 messages. Gmail deletes the
+oldest message, and a second store finishes the download before the first can
+save its page. Reopening the shared cache offline and scrolling shows all 299
+remaining messages once, newest first, without contacting Gmail. The test uses
+simulated storage and controlled Gmail responses.
+
 In the [expired page token check](https://github.com/unwired-dev/product/issues/4171),
 the download pauses after 300 of 400 messages. On relaunch, the simulated Gmail
 service rejects the saved token. The download starts over, and the Inbox still
@@ -2241,6 +2248,13 @@ with one change pending, while Gmail still has it unread. Reconnecting applies
 the change and resumes at the fourth page. The Inbox lists all 400 messages once,
 in order.
 
+The [interrupted save check](https://github.com/unwired-dev/product/issues/4240)
+uses simulated Gmail and storage. If saving the third page fails, the Inbox
+requests it again on relaunch. If storage saves the page but loses the reply,
+the Inbox resumes at the fourth page. In both cases the newest 200 messages
+remain available while the download is paused, and scrolling after recovery
+shows all 400 messages once, newest first.
+
 The label recovery test (#4168, #4262) pauses after downloading 300 of 400
 messages. Gmail moves an older message from Travel to Receipts, but the reply
 is lost and the move stays pending. While the app is closed, the user adds
@@ -2256,6 +2270,12 @@ message IDs. One download pauses after 200 messages while the other finishes and
 shows its oldest message. Retrying the first resumes at the failed page without
 contacting the second. The unified Inbox then lists each older message once under
 its own connection. This test uses simulated storage and makes no live requests.
+
+In the [reauthorization test](../packages/mail-core/test/mailboxes.test.ts)
+for #4248, Gmail refuses access after 300 of 400 messages. Verification closes
+that Inbox while the second mailbox receives new mail. Authorizing the same
+mailbox again resumes the download at page four. Scrolling shows all 400 messages
+once, newest first. The test simulates Gmail, authorization and local storage.
 
 The unified Trash test (#4175) uses two synthetic Gmail connections with the same
 message ID. Gmail moves one message to the Inbox but loses the reply. Reopening
