@@ -127,6 +127,19 @@ passed all 49 Microsoft tests and 120 of 121 overall. Only the Gmail saved
 arrivals check failed ([#4178](https://github.com/unwired-dev/product/issues/4178)).
 This run did not exercise live Graph or the app UI.
 
+## IMAP saved search during a resumed download, 2026-12-13
+
+On macOS 27.2.1 with Xcode 27.2, the [interrupted Inbox test](https://github.com/unwired-dev/product/issues/4204)
+reopened 500 messages from encrypted storage in a new Inbox store. The same
+search reached 1,000 then 1,100 messages as the download resumed. The test
+used the signed Mac storage process and controlled IMAP responses. It covered
+neither a live server nor the app UI.
+
+`mise exec -- zsh native/private-inbox/integration/history.zsh` passed 123 of 124
+tests. The Gmail saved arrivals check failed at `gmail-history.test.ts:844`
+([#4178](https://github.com/unwired-dev/product/issues/4178)). A signed rerun
+limited to `imap-history.test.ts` passed all 13 tests.
+
 ## IMAP deletions during history reconciliation, 2026-12-13
 
 On macOS 27.2.1 with Xcode 27.2, `mise exec -- zsh native/private-inbox/integration/history.zsh`
