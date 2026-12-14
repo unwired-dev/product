@@ -1205,6 +1205,8 @@ export function createImapInbox(
   let opened: (Scope & { revision: number }) | undefined = undefined;
   // A restore can renew the generation before the replacement pages are ready to publish.
   let cacheGeneration: string | undefined = undefined;
+  const currentGeneration = (scope: Pick<Scope, 'address' | 'generation'>) =>
+    opened?.address === scope.address && cacheGeneration === scope.generation;
   let document: ImapDocument | undefined = undefined;
   const foldersWithRole = (...roles: readonly string[]) =>
     new Set(
@@ -1605,8 +1607,7 @@ export function createImapInbox(
       const kind = failureKinds[rejectionCode(cause) ?? ''];
       return kind !== undefined &&
         closesAccess(kind) &&
-        opened?.address === mailbox.address &&
-        opened.generation === mailbox.generation
+        currentGeneration(mailbox)
         ? loadFailed({ kind, diagnostic: rejectionDiagnostic(cause) })
         : Effect.void;
     },
@@ -3523,10 +3524,7 @@ export function createImapInbox(
 
   // Still the cache generation the caller read from; commits change only its revision.
   const current = (scope: Scope) =>
-    !forgotten &&
-    scope.lifetime === lifetime &&
-    opened?.address === scope.address &&
-    cacheGeneration === scope.generation;
+    !forgotten && scope.lifetime === lifetime && currentGeneration(scope);
   function historyAccessFailed(scope: Scope, failure: Failure) {
     return current(scope) && closesAccess(failure.kind)
       ? loadFailed(failure)
