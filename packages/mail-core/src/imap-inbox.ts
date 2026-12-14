@@ -1203,10 +1203,8 @@ export function createImapInbox(
     return marked.roles;
   };
   let opened: (Scope & { revision: number }) | undefined = undefined;
-  // A restore can renew the generation before the replacement pages are ready to publish.
-  let cacheGeneration: string | undefined = undefined;
   const currentGeneration = (scope: Pick<Scope, 'address' | 'generation'>) =>
-    opened?.address === scope.address && cacheGeneration === scope.generation;
+    opened?.address === scope.address && opened.generation === scope.generation;
   let document: ImapDocument | undefined = undefined;
   const foldersWithRole = (...roles: readonly string[]) =>
     new Set(
@@ -2041,13 +2039,19 @@ export function createImapInbox(
     stored: ImapDocument,
   ) {
     const replacements = new Map<string, readonly ImapMessage[]>();
+    if (opened === undefined) {
+      return replacements;
+    }
     // Another owner's mailbox keeps none of the search results held for the last one.
-    if (opened !== undefined && !sameMailbox(opened, scope)) {
+    if (!sameMailbox(opened, scope)) {
       found.clear();
       gone.clear();
       forgetSearched();
       return replacements;
     }
+    // New reads need the renewed access immediately. Keep the revision paired with
+    // the displayed document until its replacement and pages are ready together.
+    opened = { ...opened, generation: scope.generation };
     // Scrolling can reveal more of an active search during a read. Recheck every
     // folder before publishing, attempting each segment at most once per refresh.
     const attempted = new Set<string>();
@@ -2107,7 +2111,6 @@ export function createImapInbox(
       revision: cache.revision,
       lifetime,
     };
-    cacheGeneration = scope.generation;
     const replacements = yield* reopenHistory(scope, stored);
     if (replacements === undefined) {
       return;

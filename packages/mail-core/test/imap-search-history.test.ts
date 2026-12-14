@@ -1108,6 +1108,7 @@ describe('paging through downloaded IMAP history', () => {
   it('keeps a page revealed while refreshing changes from another window', async () => {
     expect.hasAssertions();
     const imap = createImap();
+    imap.cache.owner = 'same-owner';
     fill(imap, 'INBOX', 550);
     const inbox = await opened(imap);
     const end = await searched(inbox, 'INBOX');
@@ -1122,16 +1123,22 @@ describe('paging through downloaded IMAP history', () => {
     });
 
     const { started, resume } = holdNextSegment(imap);
+    imap.cache.generation = 'generation-2';
     const refresh = inbox.load();
     await started.promise;
     await inbox.showOlder('INBOX', 50);
     end();
     const revealed = ready(inbox.getSnapshot()).messages;
+    const { id } = inboxRow(inbox, 'INBOX 0');
+    const close = inbox.retainMessage(id);
+    const reading = inbox.readMessage(id);
     resume.resolve(undefined);
-    await refresh;
+    await Promise.all([refresh, reading]);
     expect(revealed).toHaveLength(550);
     expect(ready(inbox.getSnapshot()).messages).toHaveLength(550);
     expect(inboxRow(inbox, 'INBOX 0').unread).toBe(false);
+    expect(inbox.messageBody(id)?.kind).toBe('ready');
+    close();
   });
 
   it('keeps the page and advances past a move after another window rewrites it', async () => {
