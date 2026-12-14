@@ -2,8 +2,8 @@
 
 The spike converted the four candidates that [#829](https://github.com/unwired-dev/product/issues/829)
 froze in `../system-category-benchmark/custom/bundle-v1.json` to Core ML and ran
-them in the [categorization spike](../../docs/categorization-spike.md), which is
-concluded. Findings and measurements are in [REPORT.md](REPORT.md) and
+them in the [concluded categorization spike](https://github.com/unwired-dev/product/blob/420990da93c9261fb480783835b9135941f4dffc/docs/categorization-spike.md).
+Findings and measurements are in [REPORT.md](REPORT.md) and
 [MOBILE.md](MOBILE.md); `results/` keeps their raw evidence.
 
 The export tool, its tests, the shape probes, the unattended run scripts and the

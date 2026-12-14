@@ -3,7 +3,7 @@
 [Domain index](../../GLOSSARY.md) · [testing policy](../agents/testing.md)
 
 Mock Mail Sessions and real integration evidence serve different purposes under
-[ADR 0060](../adr/0060-pair-mocked-mail-journeys-with-real-integration-evidence.md).
+[ADR 0060](../adr/testing.md#adr-0060-pair-mocked-mail-journeys-with-real-integration-evidence).
 The Swift prototype's local mail test harness vocabulary was retired with it in
 [#1371](https://github.com/unwired-dev/product/issues/1371).
 

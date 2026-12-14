@@ -3,9 +3,9 @@
 This guide covers resource ownership for the Expo client and native
 React Native macOS host. Commands and toolchain requirements live in
 [Expo setup and validation](../expo-client.md#validate); remaining release
-checks are listed [below](#required-release-checks). The implementer records dated
-results and limitations in [platform qualification](../qualification/expo-react-native-client.md)
-in the PR that produced the evidence.
+checks are listed [below](#required-release-checks). Record dated results and
+limitations in the PR and update [platform qualification](../qualification/expo-react-native-client.md#updating-evidence)
+when coverage, release status or outstanding risks change.
 The replacement targets iOS, iPadOS, and macOS 27 or newer.
 
 ## Own the resources used by the check

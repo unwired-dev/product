@@ -16,14 +16,14 @@ requirement merely by moving or repeating it.
 
 ## Put each kind of information in its place
 
-| Information                                       | Location                                                             |
-| ------------------------------------------------- | -------------------------------------------------------------------- |
-| Topic routing and reading guidance                | Root `GLOSSARY.md`                                                   |
-| Canonical terms and discouraged synonyms          | The owning file in `docs/domain/`                                    |
-| Observable behavior, limits and feature contracts | Relevant feature documentation, including `docs/product/`            |
-| Architectural choices and their rationale         | `docs/architecture/`, or `docs/adr/` when a decision warrants an ADR |
-| Open questions and implementation work            | The relevant GitHub issue or design discussion                       |
-| Superseded dialogue and historical resolutions    | `docs/archive/`, with a scope note and links to current decisions    |
+| Information                                       | Location                                                                                           |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Topic routing and reading guidance                | Root `GLOSSARY.md`                                                                                 |
+| Canonical terms and discouraged synonyms          | The owning file in `docs/domain/`                                                                  |
+| Observable behavior, limits and feature contracts | Relevant feature documentation, including `docs/product/`                                          |
+| Architectural choices and their rationale         | `docs/architecture/`, or the [owning ADR topic](../adr/README.md#numbering) for lasting trade-offs |
+| Open questions and implementation work            | The relevant GitHub issue or design discussion                                                     |
+| Superseded dialogue and historical resolutions    | Git history; link a specific revision when the context still matters                               |
 
 ## Add or change a term
 

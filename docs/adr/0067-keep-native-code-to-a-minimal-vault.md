@@ -69,7 +69,7 @@ Native code owns:
   anything is acknowledged complete that storage before they return.
 
 TypeScript packages own, as Effect programs in `packages/mail-core` following
-[ADR 0065](0065-scope-effect-adoption.md), with shapes from
+[ADR 0065](platform.md#adr-0065-scope-effect-adoption), with shapes from
 `packages/contracts`:
 
 - the registration flow: restore, sign-in, linking, reconfirmation, mailbox
@@ -83,7 +83,7 @@ TypeScript packages own, as Effect programs in `packages/mail-core` following
 - synthetic providers and the mock backend, as test layers.
 
 Shared packages keep no React Native or native-module imports, as
-[ADR 0064](0064-isolate-mobile-and-macos-native-dependencies.md) requires. Each
+[ADR 0064](platform.md#adr-0064-isolate-mobile-and-macos-native-dependencies) requires. Each
 host passes its native module to the shared program as an adapter.
 
 The native interface exposes operations named by purpose, such as "create the key
@@ -114,9 +114,9 @@ stored password and never returns it to TypeScript.
 Logic that both hosts run belongs in one language with typed contracts, and its
 tests should run in the workspace without a native build. A smaller native
 surface is easier to audit and to qualify on devices. Custody of keys and
-credentials stays exactly where [ADR 0001](0001-end-to-end-encrypted-product-sync.md),
-[ADR 0002](0002-device-held-mail-provider-tokens-with-push-relay.md) and
-[ADR 0005](0005-app-level-encryption-for-sensitive-local-cache.md) put it.
+credentials stays exactly where [ADR 0001](product-sync.md#adr-0001-end-to-end-encrypted-product-sync),
+[ADR 0002](notifications.md#adr-0002-device-held-mail-provider-tokens-with-push-relay) and
+[ADR 0005](local-mail.md#adr-0005-app-level-encryption-for-sensitive-local-cache) put it.
 
 ## Considered options
 
@@ -138,7 +138,7 @@ credentials stays exactly where [ADR 0001](0001-end-to-end-encrypted-product-syn
 
 ## Consequences
 
-- [ADR 0070](0070-seal-key-rotations-to-each-remaining-trusted-device.md#staged-native-coordination-exception)
+- [ADR 0070](revocation.md#staged-native-coordination-exception)
   records the narrow #753 exception for extending existing rotation coordination
   and its native synthetic backend through the respective #757 and #758
   migrations. Registration sequencing and recent-sign-in renewal moved to
@@ -153,7 +153,7 @@ credentials stays exactly where [ADR 0001](0001-end-to-end-encrypted-product-syn
   mailbox addresses already do.
 - The hosted Swift suite narrows to the vault, Keychain and file protection.
   Mocked TypeScript journeys still need real native integration evidence, as
-  [ADR 0060](0060-pair-mocked-mail-journeys-with-real-integration-evidence.md)
+  [ADR 0060](testing.md#adr-0060-pair-mocked-mail-journeys-with-real-integration-evidence)
   requires.
 - The migration moves one flow at a time. Architecture documents that describe
   native ownership of a flow, such as

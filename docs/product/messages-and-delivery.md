@@ -6,9 +6,9 @@ Architecture notes live in the separate [architecture companion](../architecture
 [Vocabulary](../domain/messages-and-delivery.md) · [Domain index](../../GLOSSARY.md)
 
 The replacement keeps queued delivery on its originating device under
-[ADR 0062](../adr/0062-keep-queued-delivery-on-its-originating-device.md),
+[ADR 0062](../adr/outbox.md#adr-0062-keep-queued-delivery-on-its-originating-device),
 except Scheduled Send, which follows the [owner decisions](#owner-decisions-for-scheduled-send-6-nov-2026)
-and [ADR 0076](../adr/0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider.md).
+and [ADR 0076](../adr/outbox.md#adr-0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider).
 
 These observable requirements were separated from the former monolithic glossary
 and its implementation notes.
@@ -71,7 +71,7 @@ and back out of the Outbox. Current implementation is documented in the
 ## Historical cross-device scheduling
 
 The superseded takeover rules and mechanism are in the
-[Scheduled Send archive](../archive/scheduled-send.md#historical-cross-device-scheduling).
+[Scheduled Send archive](https://github.com/unwired-dev/product/blob/420990da93c9261fb480783835b9135941f4dffc/docs/archive/scheduled-send.md#historical-cross-device-scheduling).
 The replacement keeps other queued delivery on its originating device under the
 [current Outbox contract](../outbox.md); Scheduled Send follows the [owner decisions](#owner-decisions-for-scheduled-send-6-nov-2026).
 
@@ -100,7 +100,7 @@ implemented, and another device delivers only as the [owner decisions](#owner-de
 On 6 Nov 2026 the owner approved the
 [#659 Scheduled messages frames](https://github.com/unwired-dev/product/issues/659#issuecomment-6692821318)
 and made the decisions below. They replace the originating-device rule above for
-Scheduled Send. [ADR 0076](../adr/0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider.md) records the matching architecture
+Scheduled Send. [ADR 0076](../adr/outbox.md#adr-0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider) records the matching architecture
 decision.
 
 - Scheduled messages have their own Scheduled sidebar item, placed above Drafts at the bottom. It shows only while something is scheduled, with a count. A warning badge appears only when an item needs attention.

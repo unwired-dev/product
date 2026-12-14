@@ -1,14 +1,11 @@
 # Privacy, storage and synchronization
 
-Setup, coding rules, validation and observable requirements remain in this file.
-Architecture notes live in the separate [architecture companion](../architecture/product/privacy-and-sync.md).
-
-[Domain index](../../GLOSSARY.md) · [behavior notes](../product/privacy-and-sync.md) · [opt-in telemetry requirements](../telemetry.md)
+[Domain index](../../GLOSSARY.md) · [behavior notes](../product/privacy-and-sync.md) · [opt-in telemetry requirements](../telemetry.md) · [architecture](../architecture/product/privacy-and-sync.md)
 
 Privacy and encryption boundaries remain applicable. Category-Aware Notification
 and Generic Notification Fallback retain prototype meanings; replacement
 notification behavior comes from
-[ADR 0063](../adr/0063-notify-for-new-inbox-mail-without-categorization.md).
+[ADR 0063](../adr/notifications.md#adr-0063-notify-for-new-inbox-mail-without-categorization).
 
 Each term has one canonical definition in this glossary collection. Use the
 [documentation index](../README.md) and

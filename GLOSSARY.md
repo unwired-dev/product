@@ -25,6 +25,4 @@ scope. Verify it against
 | External agents and their connections                   | [Agent access](docs/domain/agent-access.md)                   | [Agent access requirements](docs/product/agent-access.md)                                                |
 | Mock sessions, scenarios and evidence                   | [Testing](docs/domain/testing.md)                             | [Testing policy](docs/agents/testing.md), [Mock Mail Sessions](docs/mock-mail-sessions.md)               |
 
-Superseded interview examples and resolved ambiguities are in
-[historical domain discussions](docs/archive/domain-discussions.md); new
-unresolved questions belong in the relevant issue or design discussion.
+Track unresolved questions in the relevant issue or design discussion.

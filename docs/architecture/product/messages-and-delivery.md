@@ -7,23 +7,33 @@ replacement requirements or release qualification.
 ## Scope
 
 The replacement keeps queued delivery on its originating device under
-[ADR 0062](../../adr/0062-keep-queued-delivery-on-its-originating-device.md),
+[ADR 0062](../../adr/outbox.md#adr-0062-keep-queued-delivery-on-its-originating-device),
 except Scheduled Send, which the provider or any Trusted Device of the Profile
-delivers under [ADR 0076](../../adr/0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider.md).
+delivers under [ADR 0076](../../adr/outbox.md#adr-0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider).
 
 ## Decisions and scope
 
-- [Provider-hosted Draft authority and cross-client editing](../../adr/0074-use-provider-hosted-drafts-for-cross-client-editing.md)
+- [Provider-hosted Draft authority and cross-client editing](../../adr/drafts.md#adr-0074-use-provider-hosted-drafts-for-cross-client-editing)
 - [Power-user Apple launch scope](../../adr/0069-expand-the-apple-launch-to-power-user-mail.md)
-- [Original replacement scope](../../adr/0059-replace-the-client-for-a-shared-cross-platform-product.md)
-- [Keep queued delivery on its originating device](../../adr/0062-keep-queued-delivery-on-its-originating-device.md)
-- [Deliver Scheduled Sends from any trusted device or the provider](../../adr/0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider.md)
-- [Model Outbox delivery as immutable attempts](../../adr/0016-durable-outbox-delivery-attempts.md)
-- [Use semantic rich-text Drafts with encrypted assets](../../adr/0025-use-semantic-rich-text-drafts-with-encrypted-assets.md)
-- [Scope verified Sending Identities to Mail Profiles](../../adr/0054-scope-verified-sending-identities-to-mail-profiles.md)
+- [Original replacement scope](../../adr/platform.md#adr-0059-replace-the-client-for-a-shared-cross-platform-product)
+- [Keep queued delivery on its originating device](../../adr/outbox.md#adr-0062-keep-queued-delivery-on-its-originating-device)
+- [Deliver Scheduled Sends from any trusted device or the provider](../../adr/outbox.md#adr-0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider)
+- [Model Outbox delivery as immutable attempts](../../adr/outbox.md#adr-0016-model-outbox-delivery-as-immutable-attempts)
+- [Use semantic rich-text Drafts with encrypted assets](../../adr/drafts.md#adr-0025-use-semantic-rich-text-drafts-with-encrypted-assets)
+- [Scope verified Sending Identities to Mail Profiles](../../adr/outbox.md#adr-0054-scope-verified-sending-identities-to-mail-profiles)
 
 [The documentation index](../../README.md) explains ADR precedence and separates
 current replacement work from prototype maintenance and historical plans.
+
+## Stable Provider Message Identity
+
+Gmail uses its immutable message resource ID; Microsoft Graph connections require immutable IDs; IMAP uses its immutable provider-mailbox identity plus UIDVALIDITY and UID; POP3 connections require UIDL; and Exchange uses its provider item identity.
+
+Provider adapters retain a verified repair mapping for provider-issued identity changes such as moves; if repair is ambiguous or unavailable, they create a distinct product record rather than applying product state to the wrong message.
+
+## Stable Thread Identity
+
+Stable Thread Identity is derived from a reliable provider conversation identity or verified RFC reply linkage.
 
 ## Prototype composer presentation
 
@@ -32,7 +42,7 @@ current replacement work from prototype maintenance and historical plans.
 ## Provider submission and Draft lifetime
 
 The Private Sync Draft mechanisms below retain their historical and current
-implementation scope. [ADR 0074](../../adr/0074-use-provider-hosted-drafts-for-cross-client-editing.md)
+implementation scope. [ADR 0074](../../adr/drafts.md#adr-0074-use-provider-hosted-drafts-for-cross-client-editing)
 supersedes them for the maintained launch target, with requirements owned by the
 [launch contract](../../product/power-user-launch.md#confirmed-scope-additions-from-2026-10-24).
 That replacement remains unimplemented; Outbox admission and uncertain-outcome
@@ -50,10 +60,9 @@ safety remain required.
 
 ## Historical cross-device scheduling
 
-The [prototype mechanism](../../archive/scheduled-send.md#historical-cross-device-scheduling)
-is archived. Immediate queued delivery remains on its originating device under
-[ADR 0062](../../adr/0062-keep-queued-delivery-on-its-originating-device.md);
-[ADR 0076](../../adr/0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider.md) governs Scheduled Send.
+Immediate queued delivery remains on its originating device under
+[ADR 0062](../../adr/outbox.md#adr-0062-keep-queued-delivery-on-its-originating-device);
+[ADR 0076](../../adr/outbox.md#adr-0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider) governs Scheduled Send.
 The [operational delivery contract](../../product/messages-and-delivery.md#historical-cross-device-scheduling)
 owns agreed future Send Reminder requirements; archiving the old protocol does
 not remove them or authorize cross-device takeover of immediate queued delivery.

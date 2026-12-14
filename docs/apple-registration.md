@@ -23,7 +23,7 @@ qualification.
 
 [#597](https://github.com/unwired-dev/product/issues/597) adds Sign in with Apple
 as a second Product Sign-In choice on iPhone, iPad and Mac. It follows
-[ADR 0061](adr/0061-separate-product-identity-from-registration-mailbox-authorization.md):
+[ADR 0061](adr/accounts.md#adr-0061-separate-product-identity-from-registration-mailbox-authorization):
 Apple identifies the Product Account only. After device admission, setup offers
 Gmail, [Microsoft mail](microsoft-mail.md) when configured for this build, or an
 [IMAP mailbox](imap-mailboxes.md), none started until chosen. Selecting Gmail

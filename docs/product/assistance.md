@@ -36,7 +36,7 @@ implemented.
 
 The [Catch Up requirements](../catch-up.md#summaries) own the planned Background
 Message Summary behavior, including inputs, enablement, local retention,
-cancellation and preview fallback. [ADR 0068](../adr/0068-allow-device-local-background-message-summaries.md)
+cancellation and preview fallback. [ADR 0068](../adr/assistance.md#adr-0068-allow-device-local-background-message-summaries)
 records this exception to explicit invocation and ephemeral summary storage.
 
 ## Profile lock and assistance

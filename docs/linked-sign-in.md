@@ -7,7 +7,7 @@ Architecture notes live in the separate [architecture companion](architecture/li
 other Sign-In Provider to an existing Product Account. After linking, either
 [Apple](apple-registration.md) or [Google](google-registration.md) opens the same
 Product Account on iPhone, iPad and Mac. It follows
-[ADR 0061](adr/0061-separate-product-identity-from-registration-mailbox-authorization.md):
+[ADR 0061](adr/accounts.md#adr-0061-separate-product-identity-from-registration-mailbox-authorization):
 linking is explicit and verifies both identities. It never merges Product Accounts.
 
 ## Account settings and sign-in

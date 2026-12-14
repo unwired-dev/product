@@ -1,0 +1,313 @@
+# Swift client architecture
+
+**Proposed design · 14 December 2026.** One shared Swift engine owns mail on
+iPhone, iPad and Mac. Two application targets own platform behavior. A window
+can ask the engine to send a message; closing the window cannot cancel delivery
+or cause another window to send it again.
+
+This document defines the proposed build graph, source layout and runtime
+contracts. Names below are proposed, not APIs already on disk. The
+[migration specification](native-apple-client.md) owns scope, approvals,
+dependency selection, estimates and cutover. Use the maintained clients and
+tests at the [approved pilot baseline](https://github.com/unwired-dev/product/issues/4267#issuecomment-7694298598).
+This is not an ADR or a change to the [launch requirements](../product/power-user-launch.md).
+
+## System overview
+
+```text
+ iPhone and iPad                    Mac
+ SwiftUI + UIKit                    SwiftUI + AppKit
+ scenes, split view, keyboard       windows, menus, responder chain
+            │                            │
+            └─────────────┬──────────────┘
+                          ▼
+                MailPresentation
+          commands ↓             ↑ snapshots
+                   MailEngine ────────────────► MailContent
+          operations ↓           ↑ results      pure transformations
+                   AppleAdapters ─────────────► Apple system services
+                          ▼
+                    PrivateInbox
+            ┌─────────────┼────────────────┐
+            ▼             ▼                ▼
+     Keychain and     Mail providers    Convex
+     encrypted files  Gmail, Graph,     account, sealed sync,
+                      IMAP/SMTP         claims, push relay
+```
+
+This is the **runtime call path**, not the import graph. The engine calls
+capabilities declared in `MailDomain`. The app supplies their implementations.
+System events also enter the engine directly through the application lifecycle;
+they do not need a mounted view. HTML mail and the optional bundled editor run
+in separate WebKit views outside the engine. Neither can call a provider.
+
+## What to build
+
+Write **five production library targets** and **one test-support target** in
+one new local Swift package. Extend the existing `PrivateInbox` package rather
+than creating another vault. Add one Xcode project with two application targets.
+Do not make each screen, provider or service a separate package.
+
+```text
+apps/apple/                                new Xcode project
+  UnwiredMail.xcodeproj
+  Shared/                                  bootstrap sources in both app targets
+  iOS/                                     UnwiredMobile: iPhone and iPad
+  macOS/                                   UnwiredMac: Mac
+  UITests/                                 platform journeys and shared assertions
+native/mail-client/                        new local package
+  Package.swift
+  Sources/
+    MailDomain/                            identities, contracts and values
+    MailContent/                           safe message conversion
+    MailEngine/                            workflows and durable state transitions
+    AppleAdapters/                         implementations of platform capabilities
+    MailPresentation/                      shared screen models and SwiftUI views
+    MailScenarios/                         testing configurations only
+  Tests/                                   integration and contract suites
+native/private-inbox/                      existing package; extend in place
+  Sources/PrivateInbox/                    privileged operations
+  Tests/PrivateInboxTests/                 storage, protocol and custody evidence
+```
+
+### Allowed direct imports
+
+The table lists first-party imports, not transitive dependencies or system
+frameworks. Expose only the products the app targets consume. `MailContent` is
+internal to the client package. `MailScenarios` is a separate test-support
+product, not part of any production product. Test bundles can import the
+implementation under test and the scenario product.
+
+| Target                        | Direct imports                                                  | Responsibility                                                                                                |
+| ----------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `MailDomain`                  | None                                                            | Shared values and narrow interfaces. No UI, storage or SDK types.                                             |
+| `MailContent`                 | `MailDomain`                                                    | Bounded transformations. No network, file I/O, credentials or WebKit.                                         |
+| `MailEngine`                  | `MailDomain`, `MailContent`                                     | Decide what to load, persist, submit, retry and publish.                                                      |
+| `PrivateInbox`                | None                                                            | Own secrets, file protection and authenticated operations. No dependency on the new package.                  |
+| `AppleAdapters`               | `MailDomain`, `PrivateInbox`                                    | Implement engine capabilities, convert types, connect cancellation and translate errors.                      |
+| `MailPresentation`            | `MailDomain`, `MailEngine`                                      | Present scoped state and issue commands. No adapter or vault imports.                                         |
+| `UnwiredMobile`, `UnwiredMac` | `MailPresentation`, `MailEngine`, `AppleAdapters`, `MailDomain` | Construct the runtime, own platform UI and handle OS callbacks. Only test configurations add `MailScenarios`. |
+| `MailScenarios`               | `MailDomain`                                                    | Deterministic clock, external responses and controlled failures. No production entry point.                   |
+
+The critical rule is that **`MailEngine` never imports `AppleAdapters`**. For
+example, the engine specifies the storage operation it needs; the adapter
+implements it using the vault. The vault does not import the engine's models.
+Only `Shared/` constructs the production graph. A scene receives a scoped client,
+not the adapter collection. No service locator, process-wide mutable view model
+or generic bridge taking a function name and an untyped payload.
+
+## Module contracts
+
+### MailDomain
+
+Define the values crossing module boundaries, not all the app's types. Use
+distinct Swift types for Product Account, Mail Profile, Mailbox Connection,
+provider folder, Thread, message, Draft and delivery identifiers. Include the
+connection incarnation in references to provider data. Include folder identity
+and UIDVALIDITY for IMAP UIDs. An email address, row index or bare provider ID
+is never sufficient to select an owner.
+
+Keep the semantic document, safe display values and immutable, `Sendable`
+snapshots here. Keep SDK objects, credential-bearing transport envelopes, private
+keys, provider tokens and mutable reference graphs out. Define capabilities only at boundaries
+that really vary, such as a durable store, provider transport, clock or system
+notification service. Internal feature helpers need no protocol.
+
+For a scoped IMAP read, define `MIMEInput` in `MailDomain`: the message
+reference and its original, untrusted bytes. Preserve the [native read checks](../../native/private-inbox/Sources/PrivateInbox/ImapMailbox.swift)
+on UIDVALIDITY, UID, advertised size and actual byte count. `AppleAdapters`
+returns `MIMEInput` only if the bytes fit the 40 MiB limit. `MailEngine`
+rechecks the active scope and passes the input to `MailContent` for bounded
+parsing, as in the [maintained reader](../../packages/mail-core/src/imap-inbox.ts).
+Never include the raw input in UI snapshots or diagnostics.
+
+### MailContent
+
+Implement one conversion path for both hosts. A parser consumes bounded input
+and produces values or a specific refusal; it never fetches a missing resource.
+
+| Operation | Input                                                           | Output                                                                                            |
+| --------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Read      | Gmail parts, Graph body or scoped `MIMEInput`                   | Body parts, attachment descriptors, scoped inline references and invitation data                  |
+| Present   | Selected body and display policy                                | Sanitized local markup, plain-text fallback, inspectable links and unresolved resource references |
+| Import    | Draft markup                                                    | Semantic document plus unsupported-format information, never a silently degraded save             |
+| Compose   | Validated semantic document, headers and attachment descriptors | Frozen MIME segments, calculated size and verified-asset insertion points, never editor HTML      |
+
+The engine decides whether an external resource may be fetched. The vault
+supplies verified asset bytes at handoff. Keep syntax libraries behind this
+target; the [parser assessment](../research/native-message-processing.md)
+defines the selection tests. No parser candidate is approved by this design.
+
+### MailEngine
+
+Implement the following as **feature folders within one target**. Each row
+names the code to write and the behavior to carry forward. Internal services
+can call each other without exporting their storage models to UI code.
+
+| Folder         | Build                                                     | Maintained behavior to preserve                                                                                                                                                       |
+| -------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Session/`     | `SessionCoordinator`, `AccountSession`                    | [Registration](../../packages/mail-core/src/registration-flow.ts), [linking](linked-sign-in.md), mailbox consent, restore, sign-out and [pending account removal](account-removal.md) |
+| `PrivateSync/` | `TrustCoordinator`, `SyncCoordinator`, `ProfileDirectory` | [Enrollment, recovery, rotation, revocation](private-product-sync.md), sealed record merging and Profile ownership                                                                    |
+| `Providers/`   | `GmailReader`, `GraphReader`, `IMAPReader`                | Provider-specific request planning, validated page decoding, cursor recovery, mutations, capabilities and Sent evidence                                                               |
+| `Mailbox/`     | `MailboxWorker`, `ActionQueue`, `ReadScheduler`           | [Local-first Inbox](../../packages/mail-core/src/inbox-store.ts), incremental commits, history, bounded loads, optimistic actions and Undo                                            |
+| `Queries/`     | `MailboxProjection`, `SearchCoordinator`                  | Unified views, scoped Threads, saved searches, pins, offline coverage and provider search                                                                                             |
+| `Reader/`      | `MessageLoader`, `ResourcePolicy`                         | Body cache, consent, link inspection, remote images, attachment admission, invitations and unsubscribe                                                                                |
+| `Composition/` | `DraftRepository`, `DraftSession`                         | [Draft lifecycle](../drafts.md), autosave, conflict preservation, recipients, replies, signatures, templates and assets                                                               |
+| `Delivery/`    | `OutboxProcessor`, `DeliveryReconciler`                   | [Atomic admission](outbox.md), Undo deadlines, claims, submission, reconciliation and Sent filing                                                                                     |
+| `Background/`  | `RefreshCoordinator`, `NotificationPolicy`                | Coalesced wakes, [arrival rules](new-mail-notifications.md), actions, badges and reminders                                                                                            |
+| `Preferences/` | `PreferenceStore`, `ReportingPolicy`                      | Account, Profile and device preferences, blocked senders, [consent and reporting](telemetry.md)                                                                                       |
+| `Assistance/`  | `AssistanceSession`                                       | [Bounded local input](../message-summaries.md), availability, cancellation, Draft assistance and [translation](message-translation.md)                                                |
+
+Provider readers are not interchangeable transports. Gmail advances a history
+ID and backfill checkpoint; Graph follows validated delta links; IMAP maintains
+per-folder UID state. Keep those cursors private to the relevant reader. Share
+the scheduling, ownership checks and commit protocol. For example, an IMAP
+UIDVALIDITY reset invalidates that folder's old identifiers, not the entire
+Product Account. See [Gmail](gmail-inbox.md), [Graph](microsoft-mail.md) and
+[IMAP](imap-mailboxes.md) for the different recovery paths.
+
+### AppleAdapters and PrivateInbox
+
+Keep the existing [Swift package](../../native/private-inbox/Package.swift)
+independent. Replace the React-facing parts of the [bridge](../../native/private-inbox/bridge)
+with narrow Swift entry points. Do not copy all bridge code into the app or
+make the internal registration store public.
+
+| Capability the engine calls         | Adapter work                                                                                                               | Privileged implementation to keep                                                               |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Identity and device trust           | Present consent in the initiating scene; return a typed outcome                                                            | Provider proofs, credential refresh, device verification and Keychain writes                    |
+| Private Sync and account operations | Validate operation-specific request and response types; preserve revisions                                                 | Credential attachment, Convex HTTP and site routes, sealing, key agreement and durable adoption |
+| Mailbox and Draft storage           | Map scoped values to the compatible document format and expected revision                                                  | Encrypted files, locking, atomic replacement, protection and verified assets                    |
+| Provider mail                       | Route typed operations and cancellation to the correct connection                                                          | Bounded Gmail and Graph requests, SwiftMail sessions, verified TLS and SMTP submission          |
+| System integration                  | Convert permissions, pushes, execution time, notification actions, picker results and assistance responses to typed events | Reuse the relevant native platform code; no vault access for an ordinary UI operation           |
+
+For example, `MailboxStore.commit` takes a scoped document and expected
+revision. Its adapter calls the [encrypted store](../../native/private-inbox/Sources/PrivateInbox/PrivateInboxStore.swift)
+and returns the new revision or a conflict, lock, ownership or storage failure.
+It does not retry the write. Only the worker knows whether a newer checkpoint
+requires restarting the page or whether a pending local action can be rebased.
+Keep the [existing file and key contracts](private-inbox-storage.md); do not add
+an independent database, plaintext index or second credential cache.
+
+### MailPresentation and app targets
+
+Use shared main-actor observable models for Inbox, reader, composer, settings
+and account flows. Share rendering components, localized strings, tokens and
+command availability. Keep routes, selection, focus and presentation state in
+the owning scene. Wrap platform-specific presenters at the application edge.
+
+- **iPhone and iPad:** one app target with compact navigation, regular split
+  views, scene restoration, keyboard handling and adaptive composer presentation.
+  Resizing changes the presentation, not the identity of the open Draft session.
+- **Mac:** AppKit owns windows, responder commands, menu validation, settings,
+  drag and drop, print and reopen. Bind commands to the key window's scope,
+  not the most recently created Inbox. Preserve [window behavior](macos-client.md).
+- **Both:** the reader receives only sanitized output in an isolated WebKit
+  view with content JavaScript disabled. Use native body editing until the
+  [Tiptap gates](../adr/0080-edit-the-draft-body-in-the-tiptap-page.md) allow the
+  separate bundled editor. Its host enforces the [editor contract](draft-editor-evaluation.md#page-and-conversion-boundary):
+  no network, persistent website data or external navigation, and an ordered
+  final-document acknowledgement before Close, Save or Send. A selection update
+  is not an acknowledgement. On refusal restore editing; on teardown cancel the
+  pending action. Never share a reader script channel with the editor.
+
+## Public application interface
+
+Expose small, scoped interfaces rather than the entire runtime. The names
+below describe proposed operations, not a second API schema. Reads deliver a
+current snapshot followed by changes. Commands return a durable receipt or a
+typed failure when durability is part of the operation.
+
+| Caller                            | Operation                       | Contract                                                                                                                                           |
+| --------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App bootstrap                     | `restore()`                     | Resolve locked, signed-out, setup, pending removal or active state before starting account work. Never interpret missing keys as an empty account. |
+| Scene                             | `openProfile(selection)`        | Resolve a valid Profile within this session or refuse it. A handle cannot outlive its account generation.                                          |
+| Inbox                             | `observeMailbox(query)`         | Emit cached, scoped rows and sync status. End the subscription when scope is retired. A cached list remains usable during refresh.                 |
+| Reader                            | `openThread(reference)`         | Prioritize visible bodies and share matching loads. Closing releases only this reader's interest.                                                  |
+| Toolbar, keyboard or notification | `apply(action, selection)`      | Validate capability and ownership per connection. Return committed results and eligible Undo handles, not assumed provider success.                |
+| Composer                          | `saveDraft(edit, baseRevision)` | Return saved revision, a preserved conflict or an explicit failure. A stale editor cannot silently overwrite a newer Draft.                        |
+| Composer                          | `admitSend(draft, revision)`    | Validate the latest acknowledged content and assets. Return an Outbox receipt only after atomic admission. It is not a delivery confirmation.      |
+| System callback                   | `handleWake(reason, deadline)`  | Join eligible work, honor expiration and complete the host callback once. A wake is not proof of new mail.                                         |
+
+## State and concurrency
+
+```text
+Application runtime (one per process)
+  ├─ Session coordinator and delivery execution permission
+  ├─ Active account session
+  │    ├─ Trust, Private Sync and Profile directory
+  │    ├─ Shared read scheduler and refresh coordinator
+  │    ├─ Mailbox worker × active connection
+  │    └─ Draft repository and one Outbox processor
+  └─ Scene model × window → scoped account handle, not a second engine
+```
+
+Use actors where work competes for mutable state, not one actor per folder.
+The account owns a shared budget for interactive reads and backfill. Each
+connection serializes commits, not all network traffic. The Draft repository
+is the sole writer of the account's combined Draft and local Outbox document;
+the Outbox processor requests transitions through it. It must not maintain an
+independent writable copy. Private Sync never replicates the local Outbox.
+
+After any suspension, check the session generation, current ownership and
+operation identity before writing or publishing. Compare the durable revision
+under the file lock; actor isolation is not a substitute. Snapshots can skip
+obsolete revisions within the same scope. Never drop commands, Undo requests
+or delivery results just because a subscriber disappeared. Surface a locked
+store as unavailable, a conflict as a reread, and an uncertain submission as
+reconciliation work, not a generic retry.
+
+### Three operations across the boundaries
+
+**Archive while offline.** The scene submits scoped IDs. The mailbox worker
+checks capability, persists the intent and target identity with the projected
+mailbox change, then publishes the new revision to all eligible windows. Each
+window keeps its own selection. On reconnect the worker checks the target's
+incarnation before issuing the mutation. A recreated label is not the original
+target. A competing page commit forces a reread; it cannot erase the action.
+
+**Ordinary Send after a restart.** Reload the original Undo deadline and
+durable state. For cache-only access, require verified mailbox access before
+claiming, checking Sent or filing a Sent copy. Persist a confirmed claim and
+handoff before submission. A lost claim reply retries the same claim only.
+Freshly verify device trust, mailbox authorization and current execution
+permission at handoff. Expiration or revocation blocks a new submission. If a
+provider may already have accepted the message, reconcile instead of resending.
+If the answer is known but the write failed, retry recording it, not delivery.
+SMTP Sent filing is a separate step. Preserve the [ordinary delivery rules](../outbox.md#delivery-rules)
+and [execution lifetime](../outbox.md#application-execution); [Scheduled Send](../adr/outbox.md#adr-0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider)
+has separate ownership and is not an alternate executor for this queue.
+
+**Account or Profile change during a read.** Retire the affected handle first,
+clear the scene's old content and cancel its subscriptions, WebKit resource
+loads and assistance tasks. A Profile switch does not sign out the account or
+stop other windows. Account removal invalidates all its handles and follows the
+[durable removal procedure](account-removal.md). Discard late results even if
+the new account contains an identical provider message ID.
+
+## Build and verification order
+
+1. **Foundation:** declare the targets and import checks. Build `MailDomain`
+   and a narrow `PrivateInbox` facade with `AppleAdapters`. Prove that a signed
+   fixture can be opened, a stale commit refused and a locked store left intact.
+2. **First complete slice:** connect `MailScenarios`, `MailContent`, the Gmail
+   worker, Inbox and reader models and both app targets. Run the same offline
+   Archive and restart sequence on all three devices. Start no second writer.
+3. **Trust and delivery:** add enrollment, Private Sync, Drafts and Outbox.
+   Interrupt each durable transition. Prove no submission after revocation and
+   no duplicate after losing a provider reply. Exercise final-editor-input loss.
+4. **Breadth:** add Graph, IMAP/SMTP, search, settings, notifications and
+   assistance through the same contracts. Reuse scoped queries and scheduling;
+   do not force provider-specific recovery into a common cursor type.
+5. **Distribution:** check the resolved target graph and both signed archives.
+   Exclude test products, scenario data, React Native, Hermes and Metro bundles.
+   Verify any approved editor resource separately. Follow the [migration gates](native-apple-client.md#delivery-order-and-acceptance)
+   for provider evidence, performance, upgrade and rollback.
+
+`MailScenarios` substitutes external responses and time, not the state machine
+under test. Test composition can inject scenario responses behind the real
+vault while keeping synthetic credentials inside native custody. Keep the
+[signed storage and Mock Mail Session distinction](mock-mail-sessions.md).
+Compare observable state, durable revisions, provider effects and error outcomes
+against the maintained clients, not pixels alone or randomized ciphertext.
+No proposed module is qualified by this document.

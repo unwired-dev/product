@@ -34,19 +34,19 @@ implementation authorized. Dependency and shared-source bundling probes passed.
 The maintainer authorized proceeding without native version-27 validation until
 suitable tooling is available to the project. This note records the agreed direction,
 verified constraints, and remaining technical qualification. Accepted decisions are
-recorded in [ADR 0059](../adr/0059-replace-the-client-for-a-shared-cross-platform-product.md),
-[ADR 0060](../adr/0060-pair-mocked-mail-journeys-with-real-integration-evidence.md),
-[ADR 0061](../adr/0061-separate-product-identity-from-registration-mailbox-authorization.md),
-[ADR 0062](../adr/0062-keep-queued-delivery-on-its-originating-device.md),
-[ADR 0063](../adr/0063-notify-for-new-inbox-mail-without-categorization.md), and
-[ADR 0064](../adr/0064-isolate-mobile-and-macos-native-dependencies.md).
+recorded in [ADR 0059](../adr/platform.md#adr-0059-replace-the-client-for-a-shared-cross-platform-product),
+[ADR 0060](../adr/testing.md#adr-0060-pair-mocked-mail-journeys-with-real-integration-evidence),
+[ADR 0061](../adr/accounts.md#adr-0061-separate-product-identity-from-registration-mailbox-authorization),
+[ADR 0062](../adr/outbox.md#adr-0062-keep-queued-delivery-on-its-originating-device),
+[ADR 0063](../adr/notifications.md#adr-0063-notify-for-new-inbox-mail-without-categorization), and
+[ADR 0064](../adr/platform.md#adr-0064-isolate-mobile-and-macos-native-dependencies).
 At the research date, the replacement was not implemented. The approved first-release breakdown was
 published as 37 GitHub Issues, beginning with
 [the mobile mock Inbox (#592)](https://github.com/unwired-dev/product/issues/592)
 and ending with
 [separate mobile and Mac TestFlight builds (#628)](https://github.com/unwired-dev/product/issues/628).
 The approved 39 follow-ups and two public-release steps are also published.
-See [the complete ticket coverage audit](../qualification/expo-rewrite-ticket-coverage.md)
+See [the complete ticket coverage audit](https://github.com/unwired-dev/product/blob/420990da93c9261fb480783835b9135941f4dffc/docs/qualification/expo-rewrite-ticket-coverage.md)
 for all 78 issues, scope corrections, and the verified dependency graph. Native version-27
 qualification is tracked separately in
 [#623](https://github.com/unwired-dev/product/issues/623) and does not block feature
@@ -151,10 +151,10 @@ Intelligence, or a model that is not ready. Apple's
 hardware and language or region constraints. A version 27 deployment floor does
 not replace availability handling.
 
-The existing [Mail Assistance decision](../adr/0052-keep-mail-assistance-on-device-and-input-bound.md)
+The existing [Mail Assistance decision](../adr/assistance.md#adr-0052-keep-mail-assistance-on-device-and-input-bound)
 requires explicit, input-bounded on-device inference and useful mail functionality
 when assistance is unavailable. For planned Catch Up only,
-[ADR 0068](../adr/0068-allow-device-local-background-message-summaries.md)
+[ADR 0068](../adr/assistance.md#adr-0068-allow-device-local-background-message-summaries)
 supersedes that explicit-invocation restriction for device-local Background
 Message Summaries; the remaining privacy and availability requirements persist.
 Apple's iOS 27 overview also describes Private
@@ -176,13 +176,13 @@ also need review because current workflows depend on Apple authentication.
 
 ### Provider-native does not mean one universal SDK
 
-The accepted [provider-adapter decision](../adr/0011-provider-native-mail-adapters.md)
+The accepted [provider-adapter decision](../adr/providers.md#adr-0011-preserve-provider-native-mail-adapters)
 uses Gmail REST, Microsoft Graph, IMAP/SMTP, on-premises EWS, and a reduced POP3
 capability. These adapters intentionally expose different capabilities.
 
-The repository already contains [provider-library research](../archive/official-mail-provider-sdks.md).
+See the [original provider-library research](https://github.com/unwired-dev/product/blob/420990da93c9261fb480783835b9135941f4dffc/docs/archive/official-mail-provider-sdks.md).
 That research is historical input, not proof of React Native compatibility. The
-later [Gmail SDK decision](../adr/0056-keep-google-gmail-rest-client-internal-only.md)
+later [Gmail SDK decision](../adr/providers.md#adr-0056-keep-the-google-gmail-rest-client-internal-only)
 keeps Google's generated REST client internal-only after qualification. A rewrite
 must explicitly reassess that trade-off before adopting it in production.
 
@@ -190,11 +190,11 @@ must explicitly reassess that trade-off before adopting it in production.
 
 The existing [Mail Test Harness](https://github.com/unwired-dev/product/blob/5093483205fefa20e63f50c59ce97924b381d0bd/docs/mail-test-environment.md) runs synthetic mail
 through the real client, persistence, and local IMAP/SMTP servers. Its
-[test bootstrap](../adr/0033-bootstrap-mail-tests-without-external-product-authentication.md)
+[test bootstrap](../adr/testing.md#adr-0033-bootstrap-mail-tests-without-external-product-account-authentication)
 bypasses external Product Account authentication in test-only builds.
-[ADR 0037](../adr/0037-keep-mail-test-control-outside-the-app.md) keeps test control
+[ADR 0037](../adr/testing.md#adr-0037-keep-mail-test-control-outside-the-app) keeps test control
 outside the application. The accepted
-[mock-mode decision](../adr/0060-pair-mocked-mail-journeys-with-real-integration-evidence.md)
+[mock-mode decision](../adr/testing.md#adr-0060-pair-mocked-mail-journeys-with-real-integration-evidence)
 now permits simulated provider behavior in the replacement's isolated test path.
 
 [Expo documents Maestro-driven E2E workflows](https://docs.expo.dev/eas/workflows/examples/e2e-tests/)
@@ -338,7 +338,7 @@ The targets and Gmail-only fixture discussion below preserve the research-date
 baseline; current provider scope follows the launch specification.
 
 Use the applicable product targets in
-[ADR 0018](../adr/0018-local-mail-performance-budget.md) as starting requirements,
+[ADR 0018](../adr/local-mail.md#adr-0018-set-a-local-mail-performance-budget) as starting requirements,
 measured in Release with a warm encrypted cache on the iPhone 17 reference device:
 
 - App entry to sidebar and initial Thread list: p95 at most one second.

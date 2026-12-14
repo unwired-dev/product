@@ -120,13 +120,13 @@ qualification remains required across iPhone, iPad and Mac.
 
 For planned Mail Commitments only, this decision amends:
 
-- [ADR 0052](0052-keep-mail-assistance-on-device-and-input-bound.md),
-  [ADR 0053](0053-keep-mail-assistance-enablement-device-local.md) and
-  [ADR 0059](0059-replace-the-client-for-a-shared-cross-platform-product.md):
+- [ADR 0052](assistance.md#adr-0052-keep-mail-assistance-on-device-and-input-bound),
+  [ADR 0053](assistance.md#adr-0053-keep-mail-assistance-enablement-device-local) and
+  [ADR 0059](platform.md#adr-0059-replace-the-client-for-a-shared-cross-platform-product):
   explicit-only invocation, ephemeral unaccepted previews, and destruction of
   every retained preview on Profile Lock. Their other privacy, availability and
   lifecycle restrictions remain.
-- [ADR 0068](0068-allow-device-local-background-message-summaries.md): Catch Up
+- [ADR 0068](assistance.md#adr-0068-allow-device-local-background-message-summaries): Catch Up
   summaries are no longer the sole automatic-assistance exception. Their
   body-cache budget, eviction and no-sync rules remain unchanged.
 - The general mailbox-removal cleanup contract: the authored-record retention

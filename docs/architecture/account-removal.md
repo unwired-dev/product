@@ -11,8 +11,8 @@ Initial deletion retains the caller's Trusted Device or Pending Device proof. An
 Apple's single-use authorization code and client binding, regardless of its original
 provider. Revocation finishes before irreversible data deletion; Google mailbox
 authorization is never revoked by this operation. These boundaries apply
-[ADR 0021](../adr/0021-delete-product-accounts-immediately.md) and
-[ADR 0061](../adr/0061-separate-product-identity-from-registration-mailbox-authorization.md).
+[ADR 0021](../adr/accounts.md#adr-0021-delete-product-accounts-immediately) and
+[ADR 0061](../adr/accounts.md#adr-0061-separate-product-identity-from-registration-mailbox-authorization).
 
 The Google-only request starts directly in `deleting-data` and schedules its
 continuation in the same transaction. Existing requests in that phase have already
@@ -24,7 +24,7 @@ bounded cleanup removes those rows before completion. Initial requests and
 revocation-pending work still verify the device proof. Linked identities receive
 their own identity tombstones before their links are drained.
 
-[ADR 0066](../adr/0066-admit-devices-only-through-authorized-enrollment.md)'s
+[ADR 0066](../adr/devices.md#adr-0066-admit-devices-only-through-authorized-enrollment)'s
 Pending Device deletion is implemented in #750. An expired pending record may
 still prove initial deletion if it remains stored. Before an initial local attempt,
 the client checks the pending proof and reconnects only to renew a record removed
@@ -67,11 +67,11 @@ submitted removal proposal also blocks sign-out until its outcome and ring are
 durably reconciled; an absent receipt cannot prove that an in-flight request failed.
 The former held-key comparison and matching-pending-epoch exception are superseded
 for the replacement by
-[ADR 0070](../adr/0070-seal-key-rotations-to-each-remaining-trusted-device.md):
+[ADR 0070](../adr/revocation.md#adr-0070-seal-key-rotations-to-each-remaining-trusted-device):
 rotation and recovery activate together after pre-activation key confirmation.
 This preserves the other backup guards in
-[ADR 0001](../adr/0001-end-to-end-encrypted-product-sync.md) and
-[ADR 0020](../adr/0020-revoke-devices-with-sync-key-rotation.md).
+[ADR 0001](../adr/product-sync.md#adr-0001-end-to-end-encrypted-product-sync) and
+[ADR 0020](../adr/revocation.md#adr-0020-revoke-devices-with-product-sync-key-rotation).
 
 Remote deletion is learned through authenticated account rejection. A Google
 restore reconnects; Apple relaunch checks its provider grant and learns deletion

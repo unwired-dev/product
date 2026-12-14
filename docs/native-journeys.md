@@ -2326,7 +2326,7 @@ non-required **Expo visual report** job.
 The iPhone reference, the owner's physical iPhone 17 Pro Max on iOS 27, was
 nominated in [#1106](https://github.com/unwired-dev/product/issues/1106) on
 2026-10-21. Evidence from the former iPhone 17 reference does not qualify its
-replacement; [ADR 0018](adr/0018-local-mail-performance-budget.md) records that
+replacement; [ADR 0018](adr/local-mail.md#adr-0018-set-a-local-mail-performance-budget) records that
 decision. Qualification uses the available physical iPhone, iPad and Mac;
 standard non-Pro iPhone access is not required. This qualification scope does
 not change product hardware support.

@@ -16,8 +16,8 @@ available Trusted Device [unlock with the Recovery Key](#recovering-with-the-rec
 [#750](https://github.com/unwired-dev/product/issues/750) makes every device after
 an account's first a Pending Device until one of those two admits it.
 This follows
-[ADR 0001](adr/0001-end-to-end-encrypted-product-sync.md) and
-[ADR 0061](adr/0061-separate-product-identity-from-registration-mailbox-authorization.md):
+[ADR 0001](adr/product-sync.md#adr-0001-end-to-end-encrypted-product-sync) and
+[ADR 0061](adr/accounts.md#adr-0061-separate-product-identity-from-registration-mailbox-authorization):
 Product Sign-In alone never yields decryption keys, and missing local keys never
 create replacement keys.
 
@@ -347,7 +347,7 @@ Each Mail Profile's Inbox preferences, including its Thread-list density
 [messages by Thread](gmail-inbox.md#gmail-mailboxes) (on by default), synchronize as one sealed
 `profile-inbox-preferences.` record under an identifier derived from the Profile's,
 holding each preference's latest value and when it was chosen
-([ADR 0019](adr/0019-sync-mail-workflow-preferences-not-device-state.md)). Devices
+([ADR 0019](adr/product-sync.md#adr-0019-sync-mail-workflow-preferences-not-device-state)). Devices
 merge them preference by preference, the later choice winning, in the same way, except
 that a Favorites or folder change made from an order another device has since replaced
 gives way to that device's order
@@ -445,7 +445,7 @@ A device that holds the account keys and has a backend session lists the
 account's Trusted Devices, itself included. After an Apple relaunch it lists none
 until its sign-in renews. Each device reports its kind and when it was last active in a sealed
 Trusted Device Record that the other Trusted Devices open and the backend cannot
-([ADR 0079](adr/0079-report-trusted-device-kind-and-activity-in-sealed-records.md)).
+([ADR 0079](adr/devices.md#adr-0079-report-a-trusted-devices-kind-and-last-activity-in-sealed-records)).
 It writes the record when it synchronizes and its record is missing, unreadable,
 names another kind or is at least 15 minutes old. Each row shows the kind's symbol,
 the name and a second line: **This iPhone**, **This iPad** or **This Mac** with
@@ -764,7 +764,7 @@ and scenario with zero failures. Recovery evidence is retained in
 `artifacts/expo-bootstrap/native-aToLs5/`, and enrollment evidence with the changed
 fixture in `artifacts/expo-bootstrap/native-Lt94WW/`. That 2026-10-04 run left Mac recovery automation and
 hosted storage, physical devices and real Convex/Google/Apple recovery
-unavailable; the #750 evidence below records the later mocked Mac journeys. See the [qualification record](qualification/expo-react-native-client.md#recovery-key-evidence-2026-10-04).
+unavailable; the #750 evidence below records the later mocked Mac journeys. See the [qualification record](https://github.com/unwired-dev/product/blob/420990da93c9261fb480783835b9135941f4dffc/docs/qualification/expo-react-native-client.md#recovery-key-evidence-2026-10-04).
 
 Pending Device admission ([#750](https://github.com/unwired-dev/product/issues/750))
 updates the hosted storage suite's synthetic Convex boundary to admit only the

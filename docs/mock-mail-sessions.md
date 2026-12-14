@@ -381,7 +381,7 @@ separately qualifies CryptoKit and Keychain. Native mock journeys do not qualify
 real Gmail authorization or transport, assistance engines, delivery (synthetic Gmail
 accepts every send), physical-device
 lock behavior or approval between two real devices. Keep that evidence distinct under
-[ADR 0060](adr/0060-pair-mocked-mail-journeys-with-real-integration-evidence.md).
+[ADR 0060](adr/testing.md#adr-0060-pair-mocked-mail-journeys-with-real-integration-evidence).
 No legacy tests are retired by this slice. See the
 [qualification record](qualification/expo-react-native-client.md) for available
 and deferred execution.

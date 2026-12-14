@@ -18,12 +18,12 @@ does not establish replacement multi-Profile implementation or qualification.
 ## Decisions and scope
 
 - [Power-user Apple launch scope](../../adr/0069-expand-the-apple-launch-to-power-user-mail.md)
-- [Original replacement scope](../../adr/0059-replace-the-client-for-a-shared-cross-platform-product.md)
-- [Authorized device enrollment](../../adr/0066-admit-devices-only-through-authorized-enrollment.md)
-- [Separate product identity from registration mailbox authorization](../../adr/0061-separate-product-identity-from-registration-mailbox-authorization.md)
+- [Original replacement scope](../../adr/platform.md#adr-0059-replace-the-client-for-a-shared-cross-platform-product)
+- [Authorized device enrollment](../../adr/devices.md#adr-0066-admit-devices-only-through-authorized-enrollment)
+- [Separate product identity from registration mailbox authorization](../../adr/accounts.md#adr-0061-separate-product-identity-from-registration-mailbox-authorization)
 - [Linked Google and Apple sign-in](../../linked-sign-in.md) for the replacement's explicit linking behavior
-- [Separate encrypted Mail Profile ownership from legacy records](../../adr/0048-separate-encrypted-mail-profile-ownership.md)
-- [Scope each window to one Mail Profile](../../adr/0050-scope-each-window-to-one-mail-profile.md)
+- [Separate encrypted Mail Profile ownership from legacy records](../../adr/profiles.md#adr-0048-separate-encrypted-mail-profile-ownership-from-legacy-records)
+- [Scope each window to one Mail Profile](../../adr/profiles.md#adr-0050-scope-each-window-to-one-mail-profile)
 
 [The documentation index](../../README.md) explains ADR precedence and separates
 current replacement work from prototype maintenance and historical plans.

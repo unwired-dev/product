@@ -6,7 +6,7 @@ status: accepted
 
 ## Private Cloud Mail Assistance amendment — 2026-10-28
 
-[ADR 0075](0075-prefer-private-cloud-compute-for-separately-authorized-mail-assistance.md)
+[ADR 0075](assistance.md#adr-0075-prefer-private-cloud-compute-for-separately-authorized-mail-assistance)
 qualifies the built-in assistance privacy boundary below with separately opted-in
 PCC. The existing on-device mode retains its contract. External Agent consent,
 permissions and milestone remain separate and unchanged; neither opt-in
@@ -32,14 +32,14 @@ This consent qualifies the product's general on-device AI privacy promise for
 External Agent access only. Built-in
 [On-Device Mail Assistance](../domain/assistance.md) retains its no-cloud-fallback
 contract and its existing input boundaries under
-[ADR 0052](0052-keep-mail-assistance-on-device-and-input-bound.md).
+[ADR 0052](assistance.md#adr-0052-keep-mail-assistance-on-device-and-input-bound).
 Mail Assistance Enablement does not authorize an Agent Connection.
 
 The first version serves External Agents through Unwired running on the user's
 Mac. Agent access is unavailable when that Mac is unavailable. This decision
 does not authorize new backend-readable mail or provider credentials, preserving
 the backend privacy boundary in
-[ADR 0002](0002-device-held-mail-provider-tokens-with-push-relay.md).
+[ADR 0002](notifications.md#adr-0002-device-held-mail-provider-tokens-with-push-relay).
 
 Restrict each Agent Connection to one [Mail Profile](../domain/identity.md) and
 explicitly selected [Mailbox Connections](../domain/mailboxes.md). An Agent

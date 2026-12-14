@@ -93,7 +93,7 @@ Select an explicit Mock Mail Session to run the synthetic Inbox journeys.
   so typed refs use `WebView<object>`.
 
 One root `pnpm-workspace.yaml` and lockfile manage all packages under
-[ADR 0064](adr/0064-isolate-mobile-and-macos-native-dependencies.md). Shared tooling
+[ADR 0064](adr/platform.md#adr-0064-isolate-mobile-and-macos-native-dependencies). Shared tooling
 and Effect use the default catalog; mobile renderer, Expo and test packages use
 `catalog:mobile`. The app consumes `mail-core` through `workspace:*`, so source
 edits are immediately available without reinstalling. Keep React and native

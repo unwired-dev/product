@@ -9,17 +9,17 @@ replacement requirements or release qualification.
 Privacy and encryption boundaries remain applicable. Category-Aware Notification
 and Generic Notification Fallback retain prototype meanings; replacement
 notification behavior comes from
-[ADR 0063](../../adr/0063-notify-for-new-inbox-mail-without-categorization.md).
+[ADR 0063](../../adr/notifications.md#adr-0063-notify-for-new-inbox-mail-without-categorization).
 
 ## Decisions and scope
 
 - [Power-user Apple launch scope](../../adr/0069-expand-the-apple-launch-to-power-user-mail.md)
-- [Original replacement scope](../../adr/0059-replace-the-client-for-a-shared-cross-platform-product.md)
-- [Private Sync](../../adr/0001-end-to-end-encrypted-product-sync.md)
-- [Use local-first metadata and a bounded encrypted body cache](../../adr/0012-bounded-encrypted-body-cache.md)
-- [Accept best-effort background mail freshness](../../adr/0013-best-effort-device-side-mail-freshness.md)
-- [Sync mail workflow preferences, not device state](../../adr/0019-sync-mail-workflow-preferences-not-device-state.md)
-- [Notify for new Inbox mail without categorization](../../adr/0063-notify-for-new-inbox-mail-without-categorization.md)
+- [Original replacement scope](../../adr/platform.md#adr-0059-replace-the-client-for-a-shared-cross-platform-product)
+- [Private Sync](../../adr/product-sync.md#adr-0001-end-to-end-encrypted-product-sync)
+- [Use local-first metadata and a bounded encrypted body cache](../../adr/local-mail.md#adr-0012-use-local-first-metadata-and-a-bounded-encrypted-body-cache)
+- [Accept best-effort background mail freshness](../../adr/notifications.md#adr-0013-accept-best-effort-background-mail-freshness)
+- [Sync mail workflow preferences, not device state](../../adr/product-sync.md#adr-0019-sync-mail-workflow-preferences-not-device-state)
+- [Notify for new Inbox mail without categorization](../../adr/notifications.md#adr-0063-notify-for-new-inbox-mail-without-categorization)
 
 [The documentation index](../../README.md) explains ADR precedence and separates
 current replacement work from prototype maintenance and historical plans.

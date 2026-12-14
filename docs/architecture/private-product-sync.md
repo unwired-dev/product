@@ -4,7 +4,7 @@ Architecture notes for [docs/private-product-sync.md](../private-product-sync.md
 Extracted passages retain their source scope; prototype details do not establish
 replacement requirements or release qualification.
 
-[ADR 0070](../adr/0070-seal-key-rotations-to-each-remaining-trusted-device.md)
+[ADR 0070](../adr/revocation.md#adr-0070-seal-key-rotations-to-each-remaining-trusted-device)
 owns the accepted #753 protocol below, recorded before runtime implementation.
 It supersedes #602's shared-key pending transitions, acknowledgement-gated
 commitment, post-removal Recovery Key confirmation and #750's temporary
@@ -21,7 +21,7 @@ or recovering device receives only the key ring.
 
 - **Key ring.** A random 256-bit AES key per epoch, starting at epoch 1. Earlier
   epochs stay in the ring for older records, matching
-  [ADR 0070](../adr/0070-seal-key-rotations-to-each-remaining-trusted-device.md) rotation.
+  [ADR 0070](../adr/revocation.md#adr-0070-seal-key-rotations-to-each-remaining-trusted-device) rotation.
 - **Device encryption key.** An account-scoped, long-lived X25519 key pair per
   installation, separate from the one-time enrollment key. Its device-only
   private key remains native. Setup or authorized admission binds the public key
@@ -62,8 +62,8 @@ as read-only, including authentication failures at the current schema and a
 known epoch. A newer client may use bindings an older client cannot authenticate
 even at the same schema and epoch; replacing that record could discard a removal
 fence. Preserving it follows the tombstone and downgrade protections in
-[ADR 0001](../adr/0001-end-to-end-encrypted-product-sync.md) and
-[ADR 0010](../adr/0010-device-local-mailbox-authorization.md). The backend can
+[ADR 0001](../adr/product-sync.md#adr-0001-end-to-end-encrypted-product-sync) and
+[ADR 0010](../adr/accounts.md#adr-0010-keep-mailbox-authorization-device-local). The backend can
 already remove ciphertext, so overwriting an authentication failure adds no
 recovery guarantee against backend tampering. The observable write policy remains
 in [the operational guide](../private-product-sync.md#keys-and-envelopes).
@@ -133,7 +133,7 @@ which descriptors this device read back.
 ## Trusted-device enrollment
 
 [#750](https://github.com/unwired-dev/product/issues/750) implements
-[ADR 0066](../adr/0066-admit-devices-only-through-authorized-enrollment.md).
+[ADR 0066](../adr/devices.md#adr-0066-admit-devices-only-through-authorized-enrollment).
 Product Sign-In admits only the first key-creating device. Every later installation
 starts in `pendingDevices`, separate from the Trusted Device table and invisible
 to ordinary account operations, encrypted-data reads, push routing and rotation counts.
@@ -232,7 +232,7 @@ Product Sign-In. Before reading the recovery envelope for a well-formed key, Goo
 renews its Product Sign-In silently and Apple signs in interactively on every
 attempt. The existing subject and Product Account checks fence the renewed
 identity, including after relaunch. Reusing an in-process Apple token would strand
-retries after expiry and violate [ADR 0001](../adr/0001-end-to-end-encrypted-product-sync.md)'s
+retries after expiry and violate [ADR 0001](../adr/product-sync.md#adr-0001-end-to-end-encrypted-product-sync)'s
 recovery authentication requirement.
 
 Already-trusted devices may read the current reserved recovery envelope with
@@ -273,7 +273,7 @@ Trusted Device is lost. Losing it leaves deletion as the only remaining path;
 there is no reset or authorization bypass. Offline survivors do not delay
 activation or replacement recovery access.
 
-The [qualification record](../qualification/expo-react-native-client.md#recovery-key-evidence-2026-10-04)
+The [qualification record](https://github.com/unwired-dev/product/blob/420990da93c9261fb480783835b9135941f4dffc/docs/qualification/expo-react-native-client.md#recovery-key-evidence-2026-10-04)
 records the 2026-10-04 iOS storage and packaged recovery/enrollment passes after
 the initial reviewer corrections, plus a fresh iOS storage pass for the rejection
 snapshot fix. The packaged journeys were not rerun for that follow-up. Real
@@ -286,7 +286,7 @@ provider qualification remain deferred.
 
 ## Device revocation
 
-[ADR 0070](../adr/0070-seal-key-rotations-to-each-remaining-trusted-device.md)
+[ADR 0070](../adr/revocation.md#adr-0070-seal-key-rotations-to-each-remaining-trusted-device)
 replaces the shared-key transition protocol shipped by
 [#602](https://github.com/unwired-dev/product/issues/602) / PR #751. The removed
 device's secrets plus read access to every current or retained backend payload
@@ -584,7 +584,7 @@ Profile creation in #920.
 ## Synchronized Draft records and assets
 
 This section records the current Private Sync Draft implementation.
-[ADR 0074](../adr/0074-use-provider-hosted-drafts-for-cross-client-editing.md)
+[ADR 0074](../adr/drafts.md#adr-0074-use-provider-hosted-drafts-for-cross-client-editing)
 supersedes this transport for the maintained launch target. Provider authority,
 encrypted offline copies and automatic verified migration remain unimplemented;
 the [launch contract](../product/power-user-launch.md#confirmed-scope-additions-from-2026-10-24)

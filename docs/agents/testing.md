@@ -48,7 +48,7 @@ identity, mail and assistance providers for app journeys. Linux CI exercises
 both external runners with tool stubs, including ownership, cleanup, production-build
 rejection and zero-test failure. These are runner contracts, not native evidence.
 They do not replace real persistence, native-binding or provider integration
-evidence required by [ADR 0060](../adr/0060-pair-mocked-mail-journeys-with-real-integration-evidence.md).
+evidence required by [ADR 0060](../adr/testing.md#adr-0060-pair-mocked-mail-journeys-with-real-integration-evidence).
 
 ## Test admission
 

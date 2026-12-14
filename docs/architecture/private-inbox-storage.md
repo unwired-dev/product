@@ -47,7 +47,7 @@ projection as native code.
 The Default Profile retains the Product Account's existing record namespace.
 Connections, Drafts, assets, Outbox attempts, caches and encrypted records retain
 their identities and locations. The staging decision and its panel outcome are
-recorded in [ADR 0048's replacement amendment](../adr/0048-separate-encrypted-mail-profile-ownership.md#replacement-staging-amendment--2026-10-11).
+recorded in [ADR 0048's replacement amendment](../adr/profiles.md#replacement-staging-amendment--2026-10-11).
 The [caller inventory and release evidence requirements](../private-inbox-storage.md#mail-profiles)
 remain in the operational guide. #1036 supplies incompatible-client fencing, and
 #1037 exposes Profile creation, switching and window restoration within #922.
@@ -145,7 +145,7 @@ explicit reading scopes without enabling Profile creation or transfer.
 
 ### Record routing outcome (#921)
 
-[ADR 0048's connection-bound routing amendment](../adr/0048-separate-encrypted-mail-profile-ownership.md#replacement-connection-bound-routing-amendment--2026-10-17)
+[ADR 0048's connection-bound routing amendment](../adr/profiles.md#replacement-connection-bound-routing-amendment--2026-10-17)
 records the unanimous panel choice to retain immutable opaque transport addresses
 and resolve logical ownership through the connection assignment. Native
 `DraftSync` and `PushRoutes`, and Convex's Draft admission, schedule and APNs

@@ -112,7 +112,7 @@ unauthorized.
 The authorized operator supplies only the redacted record to the maintainer of
 the protected Gmail workflow. Verify that record before configuring automation;
 keep reusable credentials behind the protected workflow described in
-[ADR 0041](adr/0041-broker-provider-compatibility-through-protected-workflows.md).
+[ADR 0041](adr/testing.md#adr-0041-broker-provider-compatibility-through-protected-workflows).
 Provisioning and attestation remain operator actions. The completed production
 Google authorization in [#668](https://github.com/unwired-dev/product/issues/668)
 is unchanged by this test-account policy.

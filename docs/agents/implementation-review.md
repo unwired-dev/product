@@ -50,6 +50,21 @@ and next unfinished step. Confirm the previous writer has stopped, reconcile
 its changes and resume there. Reuse valid evidence; rerun affected checks
 when inputs change.
 
+## PR scope
+
+Default to one PR for the full requested outcome. Include the changes to shared
+logic, storage, adapters, affected clients, migrations, tests and documentation
+that it needs. Review large changes by tracing the workflow across those layers.
+File count, line count and the number of acceptance criteria are not reasons to
+split. Keep unrelated work out.
+
+Split when the request calls for it, outcomes ship independently, a real
+dependency or approval blocks part of the work, or separate rollout or rollback
+is necessary. Explain the boundary and deliver a complete, verifiable outcome
+on the unblocked side. For example, implement resumable mailbox history with
+checkpointing, restart, error recovery and their tests together. If the behavior
+already works, identify the unmet criterion before proposing more permutations.
+
 ## Implement
 
 1. Record `git status --short` and leave unrelated changes where they are. Use
@@ -62,7 +77,7 @@ when inputs change.
    button) will draw or anchor differently from its frame, and settle it
    before writing that code: the app follows the frame, or the owner approves
    a frame update or a [Known frame difference](../../DESIGN.md#known-frame-differences).
-3. Implement the smallest complete change and its tests under the
+3. Implement the agreed scope and its tests under the
    [testing policy](testing.md). For code, run
    `mise exec -- scripts/pre-handoff.sh`; it ends with one `pre-handoff: PASS`
    or `FAIL` line. Documentation changes check formatting, links and any
