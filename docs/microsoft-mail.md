@@ -645,9 +645,17 @@ listed before go during the pass or newly arrived mail shares that receipt,
 resume after an interrupted page and relaunch without listing a page twice, keep new, moved, deleted
 and read mail current during and after the pass, list a folder again after an
 expired delta link without lowering progress, stay incomplete when the last continued
-page's check is refused, pause on throttling and keep their place
-through a refused grant, remain incomplete when a new folder's first count request
+page's check is refused, remain incomplete when a new folder's first count request
 is throttled and recover after relaunch, and download 5,000 messages in bounded pages.
+
+In the [access recovery test](https://github.com/unwired-dev/product/issues/4238),
+synthetic Graph throttles the download after 246 of 260 Inbox messages and
+refuses the next attempt. A new Inbox store opens the newest 200 messages
+and reveals 46 more on scroll without contacting Graph. All 246 stay visible
+when Graph again asks for authorization. Once requests succeed, the store
+resumes without repeating a saved page and lists all 260 messages once,
+newest first. This checks local recovery with controlled responses. It does
+not exercise Microsoft sign-in or the app UI.
 
 After a delta link expires, synthetic Graph delivers two messages and throttles
 the replacement download after two Inbox pages. On relaunch, the Inbox still
@@ -661,12 +669,26 @@ still pending. Sync settles it without a second move and resumes the download
 without repeating a page. Archive holds the message once and the Inbox holds
 the other 299 messages.
 
+A restore test starts with two messages in Deleted Items and 260 newer messages
+in the Inbox. With the first 50 saved, synthetic Graph accepts **Move to Inbox**
+but loses the reply. After relaunch, sync clears the pending move without
+repeating it or downloading the first page again. Scrolling shows all 261
+messages in order, with the restored message last. The other message stays
+in Deleted Items.
+
 Another test pauses after saving 50 messages from a Projects folder. While the
 store is closed, synthetic Graph replaces Projects with a folder of the same name
 and a different ID. After relaunch, the old folder is gone from saved history.
 The new folder's history and list contain exactly its 260 messages, including
 the 60 beyond the recent cache. This checks the store and Graph reader with
 controlled responses. It does not exercise a live Microsoft account.
+
+In [#4246](https://github.com/unwired-dev/product/issues/4246), a move to Projects
+waits for Graph while the Inbox download is paused. The message is older than
+the newest 200. Synthetic Graph replaces Projects with a folder of the same name.
+On relaunch the store retries the original folder ID and reports the refusal.
+The download resumes without repeating a page. Scrolling shows all 300 Inbox
+messages once each, and the replacement folder keeps only its own message.
 
 The macOS runner `native/private-inbox/integration/history.zsh` repeats these tests
 with the signed native store holding the mailbox document and its history segments.

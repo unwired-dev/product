@@ -263,67 +263,100 @@ describe('connecting IMAP mailboxes', () => {
     });
   });
 
-  it('resumes history at the refused page when the IMAP password is repaired', async () => {
+  it('resumes only the repaired IMAP history when two hosts share an address and message IDs', async () => {
     expect.hasAssertions();
     const device = createSyntheticDevice();
     const store = createRegistration(createSyntheticVault(device).vault);
     await store.register('apple');
-    await store.connectImap(setup(device.imap.password));
-    const [connection] = mailboxesOf(store.getSnapshot().snapshot);
-    Vitest.assert.isDefined(connection);
-    const imap = createSyntheticImap();
-    const uids = Array.from({ length: 501 }, (_, index) =>
-      imap.deliver('INBOX', { subject: `Message ${index}` }),
-    ).toReversed();
-    const read = imap.native.imapHistory;
-    const history = vi
-      .spyOn(imap.native, 'imapHistory')
-      .mockImplementationOnce(read)
-      .mockRejectedValueOnce({ code: 'imap-refused' });
+    const account = setup(device.imap.password);
+    const other = { ...account, host: 'other.example.invalid' };
+    await store.connectImap(account);
+    await store.connectImap(other);
+    const [first, second] = mailboxesOf(store.getSnapshot().snapshot);
+    Vitest.assert.isDefined(first);
+    Vitest.assert.isDefined(second);
+
+    // Both Inboxes start at UID 1 with UIDVALIDITY 7, but page two starts at different cursors.
+    const server = (host: string, total: number) => {
+      const imap = createSyntheticImap();
+      const messages = Array.from({ length: total }, (_, index) => {
+        const subject = `${host} ${index}`;
+        const uid = imap.deliver('INBOX', { subject });
+        return { id: `7.${uid}.INBOX`, subject };
+      }).toReversed();
+      const read = imap.native.imapHistory;
+      const history = vi
+        .spyOn(imap.native, 'imapHistory')
+        .mockImplementationOnce(read)
+        .mockRejectedValueOnce({ code: 'imap-refused' });
+      return { imap, messages, history };
+    };
+    const primary = server(account.host, 501);
+    const secondary = server(other.host, 502);
     const mailboxes = createMailboxes(
-      syntheticConnections({}, { [connection.id]: imap.native }),
+      syntheticConnections(
+        {},
+        { [first.id]: primary.imap.native, [second.id]: secondary.imap.native },
+      ),
       store,
     );
-    const inbox = imapInbox(mailboxes);
-    onTestFinished(() => inbox.forget());
-    const savedUids = async () => {
+    const hosts = [
+      { ...primary, login: account, below: 2, inbox: imapInbox(mailboxes) },
+      { ...secondary, login: other, below: 3, inbox: imapInbox(mailboxes, 1) },
+    ];
+    const listed = (inbox: ReturnType<typeof imapInbox>) =>
+      ready(inbox.getSnapshot()).messages.map(({ id, subject }) => ({
+        id,
+        subject,
+      }));
+    const saved = async (inbox: ReturnType<typeof imapInbox>) => {
       const end = inbox.searchHistory('INBOX');
       await inbox.showOlder('INBOX', Infinity);
-      const saved = ready(inbox.getSnapshot()).messages.map(({ uid }) => uid);
+      const rows = listed(inbox);
       end();
-      return saved;
+      return rows;
     };
     await mailboxes.load();
-    await vi.waitFor(() => {
-      expect(inbox.getSnapshot()).toMatchObject({
-        status: 'authentication',
-        history: { downloaded: 500, total: 501, complete: false },
+    for (const { inbox, messages } of hosts) {
+      onTestFinished(() => inbox.forget());
+      await vi.waitFor(() => {
+        expect(inbox.getSnapshot()).toMatchObject({
+          status: 'authentication',
+          history: { downloaded: 500, total: messages.length, complete: false },
+        });
       });
-    });
-    expect(
-      ready(inbox.getSnapshot()).messages.map(({ uid }) => uid),
-    ).toStrictEqual(uids.slice(0, 200));
-    await expect(savedUids()).resolves.toStrictEqual(uids.slice(0, 500));
+      expect(listed(inbox)).toStrictEqual(messages.slice(0, 200));
+      await expect(saved(inbox)).resolves.toStrictEqual(messages.slice(0, 500));
+    }
 
-    imap.cache.generation = 'generation-2';
-    await store.connectImap(setup(device.imap.password));
-    await vi.waitFor(() => {
-      expect(inbox.getSnapshot()).toMatchObject({
-        status: 'current',
-        history: { downloaded: 501, total: 501, complete: true },
+    for (const { inbox, imap, messages, history, login, below } of hosts) {
+      expect(ready(inbox.getSnapshot()).status).toBe('authentication');
+      expect(history).toHaveBeenCalledTimes(2);
+      const generation = `repaired-${login.host}`;
+      imap.cache.generation = generation;
+      await store.connectImap(login);
+      await vi.waitFor(() => {
+        expect(inbox.getSnapshot()).toMatchObject({
+          status: 'current',
+          history: {
+            downloaded: messages.length,
+            total: messages.length,
+            complete: true,
+          },
+        });
       });
-    });
-    expect(
-      history.mock.calls.map(([scope, request]) => [
-        scope.generation,
-        request.below,
-      ]),
-    ).toStrictEqual([
-      ['generation-1', undefined],
-      ['generation-1', uids[499]],
-      ['generation-2', uids[499]],
-    ]);
-    await expect(savedUids()).resolves.toStrictEqual(uids);
+      expect(
+        history.mock.calls.map(([scope, request]) => [
+          scope.generation,
+          request.below,
+        ]),
+      ).toStrictEqual([
+        ['generation-1', undefined],
+        ['generation-1', below],
+        [generation, below],
+      ]);
+      await expect(saved(inbox)).resolves.toStrictEqual(messages);
+    }
   });
 
   it('keeps connected mailboxes open when adding an IMAP mailbox cannot confirm sign-in offline', async () => {
