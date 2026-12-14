@@ -436,6 +436,12 @@ segments without that timestamp first, then stops once the remaining segments
 cannot change the page. A failed read leaves the existing list in place for a
 retry.
 
+When another window changes a flag or moves a message, the next cache refresh
+reads the replacement segment from this device. Messages already shown stay
+on the page with their updated flags. A message that left the folder drops out.
+If the replacement is unavailable, the list omits those rows until a later
+page request can read them ([#4311](https://github.com/unwired-dev/product/issues/4311)).
+
 If a folder's cache was evicted or still has an older UIDVALIDITY, saved search waits
 to read its downloaded history. An open search picks up that history as soon as the
 folder is cached at the matching UIDVALIDITY.

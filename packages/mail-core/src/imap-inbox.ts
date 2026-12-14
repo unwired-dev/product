@@ -1203,6 +1203,8 @@ export function createImapInbox(
     return marked.roles;
   };
   let opened: (Scope & { revision: number }) | undefined = undefined;
+  const currentGeneration = (scope: Pick<Scope, 'address' | 'generation'>) =>
+    opened?.address === scope.address && opened.generation === scope.generation;
   let document: ImapDocument | undefined = undefined;
   const foldersWithRole = (...roles: readonly string[]) =>
     new Set(
@@ -1561,8 +1563,8 @@ export function createImapInbox(
       listener();
     }
   };
-  const cacheOf = (name: string) =>
-    document?.mailboxes.find((entry) => entry.name === name)?.cache;
+  const cacheOf = (name: string, source = document) =>
+    source?.mailboxes.find((entry) => entry.name === name)?.cache;
   // Working-set membership sets the tier; open readers also receive temporary eviction protection.
   const bodyProtection = referenceInstant.pipe(
     Effect.map((reference) => {
@@ -1603,8 +1605,7 @@ export function createImapInbox(
       const kind = failureKinds[rejectionCode(cause) ?? ''];
       return kind !== undefined &&
         closesAccess(kind) &&
-        opened?.address === mailbox.address &&
-        opened.generation === mailbox.generation
+        currentGeneration(mailbox)
         ? loadFailed({ kind, diagnostic: rejectionDiagnostic(cause) })
         : Effect.void;
     },
@@ -1892,11 +1893,11 @@ export function createImapInbox(
   // drops those its history no longer names. A missing segment lists nothing; a failed read keeps
   // the rows read before, so the listed results stay searchable.
   const searchReads = Semaphore.makeUnsafe(1);
-  const historyOf = (name: string) =>
-    document?.history?.find(({ folder }) => folder === name);
-  const searchableHistory = (name: string) => {
-    const history = historyOf(name);
-    return history?.uidValidity === cacheOf(name)?.uidValidity
+  const historyOf = (name: string, source = document) =>
+    source?.history?.find(({ folder }) => folder === name);
+  const searchableHistory = (name: string, source = document) => {
+    const history = historyOf(name, source);
+    return history?.uidValidity === cacheOf(name, source)?.uidValidity
       ? history
       : undefined;
   };
@@ -1972,8 +1973,7 @@ export function createImapInbox(
       const kept = keptSegments(segmentNames(folder), read, written);
       if (kept !== undefined) {
         searchedSegments.set(folder, kept);
-        // Another window can replace a segment without giving us its rows.
-        // Only skip page IDs that are still held when the cache reopens.
+        // A move, expunge or unreadable replacement can leave fewer rows on the page.
         const page = paged.get(folder);
         if (page !== undefined) {
           const ids = historyRows(folder)
@@ -2007,6 +2007,86 @@ export function createImapInbox(
     }
   };
 
+  // Rewrites keep their position or shift left after expunges. Backfill appends.
+  // Only new names up to the last replaced page segment can hold its surviving rows.
+  const replacementNames = (
+    folder: string,
+    page: ReadonlySet<string>,
+    stored: ImapDocument,
+  ) => {
+    const previous = searchableHistory(folder);
+    const next = searchableHistory(folder, stored);
+    if (previous === undefined || next?.uidValidity !== previous.uidValidity) {
+      return [];
+    }
+    const held = searchedSegments.get(folder);
+    const named = new Set(next.segments.map(({ name }) => name));
+    const known = new Set<string>();
+    let limit = 0;
+    for (const [index, { name }] of previous.segments.entries()) {
+      known.add(name);
+      if (!named.has(name) && held?.get(name)?.some(({ id }) => page.has(id))) {
+        limit = index + 1;
+      }
+    }
+    return next.segments.slice(0, limit).filter(({ name }) => !known.has(name));
+  };
+
+  // Read another window's replacements before publishing the new cache so the list
+  // never loses the surviving rows between snapshots.
+  const reopenHistory = Effect.fnUntraced(function* (
+    scope: Scope,
+    stored: ImapDocument,
+  ) {
+    const replacements = new Map<string, readonly ImapMessage[]>();
+    if (opened === undefined) {
+      return replacements;
+    }
+    // Another owner's mailbox keeps none of the search results held for the last one.
+    if (!sameMailbox(opened, scope)) {
+      found.clear();
+      gone.clear();
+      forgetSearched();
+      return replacements;
+    }
+    // New reads need the renewed access immediately. Keep the revision paired with
+    // the displayed document until its replacement and pages are ready together.
+    opened = { ...opened, generation: scope.generation };
+    // Scrolling can reveal more of an active search during a read. Recheck every
+    // folder before publishing, attempting each segment at most once per refresh.
+    const attempted = new Set<string>();
+    const pending = () =>
+      [...paged].flatMap(([folder, page]) =>
+        replacementNames(folder, page, stored).filter(
+          ({ name }) => !attempted.has(name),
+        ),
+      );
+    for (let batch = pending(); batch.length > 0; batch = pending()) {
+      for (const { name } of batch) {
+        attempted.add(name);
+        const rows = yield* storedSegment(scope, name).pipe(
+          Effect.map(Option.getOrUndefined),
+          Effect.catchIf(
+            ({ kind }) => kind === 'retry',
+            () => Effect.void,
+          ),
+          Effect.catchIf(
+            ({ kind }) => kind === 'failed',
+            ({ diagnostic }) =>
+              Effect.logError('IMAP history page failed:', diagnostic),
+          ),
+        );
+        if (forgotten || lifetime !== scope.lifetime) {
+          return;
+        }
+        if (rows !== undefined) {
+          replacements.set(name, rows);
+        }
+      }
+    }
+    return replacements;
+  });
+
   // Opens the cache through `read`: the connection's own open, or one several connections share.
   const openCacheWith = Effect.fnUntraced(function* (
     read: () => Promise<unknown>,
@@ -2024,23 +2104,22 @@ export function createImapInbox(
         : yield* decodeDocument(cache.document).pipe(
             Effect.mapError(malformed),
           );
-    // Another owner's mailbox keeps none of the search results held for the last one.
-    if (opened !== undefined && !sameMailbox(opened, cache)) {
-      found.clear();
-      gone.clear();
-      forgetSearched();
-    }
-    opened = {
+    const scope = {
       address: cache.address,
       generation: cache.generation,
       ...(cache.owner === undefined ? {} : { owner: cache.owner }),
       revision: cache.revision,
       lifetime,
     };
+    const replacements = yield* reopenHistory(scope, stored);
+    if (replacements === undefined) {
+      return;
+    }
+    opened = scope;
     interrupted = false;
     document = stored;
     retireSuperseded();
-    adoptWritten(new Map());
+    adoptWritten(replacements);
     refreshSearched();
     // Reopening refreshes no other folder, so one whose last read failed keeps saying so.
     const previous = new Map(folderViews);
@@ -3448,10 +3527,7 @@ export function createImapInbox(
 
   // Still the cache generation the caller read from; commits change only its revision.
   const current = (scope: Scope) =>
-    !forgotten &&
-    scope.lifetime === lifetime &&
-    opened?.address === scope.address &&
-    opened.generation === scope.generation;
+    !forgotten && scope.lifetime === lifetime && currentGeneration(scope);
   function historyAccessFailed(scope: Scope, failure: Failure) {
     return current(scope) && closesAccess(failure.kind)
       ? loadFailed(failure)
