@@ -421,9 +421,11 @@ failure pauses both kinds of work until the next Inbox synchronization.
 
 The IMAP store can reveal older messages from a cached folder, including Inbox,
 in explicit pages ([#4234](https://github.com/unwired-dev/product/issues/4234)).
-`showOlder(folder, count)` with a positive integer count reads local segments in
-download order until it fills the page or runs out of history. It lists the
-messages newest first. A failed read leaves the existing list in place for a
+`showOlder(folder, count)` with a positive integer count lists the newest
+remaining messages, skipping pending moves. Each new segment records its
+latest receipt time in the encrypted checkpoint. The store reads older
+segments without that timestamp first, then stops once the remaining segments
+cannot change the page. A failed read leaves the existing list in place for a
 retry. The clients still omit the count when scrolling, so scrolling alone
 stops at the recent cache ([#4183](https://github.com/unwired-dev/product/issues/4183)).
 

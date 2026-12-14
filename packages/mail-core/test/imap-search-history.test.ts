@@ -765,6 +765,45 @@ describe('saved search of IMAP downloaded history', () => {
 });
 
 describe('paging through downloaded IMAP history', () => {
+  it('starts with the newest arrivals outside the cache across download passes', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 250);
+    const inbox = await opened(imap);
+    fill(imap, 'INBOX', 220);
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(ready(inbox.getSnapshot()).history?.downloaded).toBe(470);
+    });
+
+    const segments = vi.spyOn(imap.native, 'openMailboxSegment');
+    await inbox.showOlder('INBOX', 3);
+    expect({
+      segments: segments.mock.calls.length,
+      uids: ready(inbox.getSnapshot())
+        .messages.slice(200)
+        .map(({ uid }) => uid),
+    }).toStrictEqual({ segments: 1, uids: [270, 269, 268] });
+  });
+
+  it('fills a page past a message waiting to move offline', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 205);
+    const inbox = await opened(imap);
+    const end = await searched(inbox, 'INBOX');
+    imap.server.failure = 'offline';
+    await inbox.organize(inboxRow(inbox, 'INBOX 4'), {
+      kind: 'archive',
+      destination: 'Archive',
+    });
+    end();
+    await inbox.showOlder('INBOX', 1);
+    expect(
+      subjects(ready(inbox.getSnapshot()).messages.slice(200)),
+    ).toStrictEqual(['INBOX 3']);
+  });
+
   it('reveals only the requested pages and keeps them when a saved search ends', async () => {
     expect.hasAssertions();
     const imap = createImap();
@@ -810,12 +849,14 @@ describe('paging through downloaded IMAP history', () => {
     fill(imap, 'INBOX', 205);
     const inbox = await opened(imap);
     const recent = ready(inbox.getSnapshot()).messages;
-    vi.spyOn(imap.native, 'openMailboxSegment').mockResolvedValueOnce({
-      document: null,
-    });
+    vi.spyOn(imap.native, 'openMailboxSegment')
+      .mockResolvedValueOnce({ document: null })
+      .mockResolvedValueOnce({ document: null });
     await inbox.showOlder('INBOX', 3);
     expect(ready(inbox.getSnapshot()).messages).toStrictEqual(recent);
+    const end = await searched(inbox, 'INBOX');
     await inbox.showOlder('INBOX', 3);
+    end();
     expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
       range('INBOX', 204, 2),
     );

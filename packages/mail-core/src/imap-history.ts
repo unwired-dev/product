@@ -1,3 +1,4 @@
+import * as Arr from 'effect/Array';
 import * as Struct from 'effect/Struct';
 
 import type {
@@ -16,6 +17,30 @@ const historyPage = 500;
 
 const downloaded = (history: ImapFolderHistory) =>
   history.segments.reduce((sum, { count }) => sum + count, 0);
+
+type Segment = ImapFolderHistory['segments'][number];
+
+const segmentOf = (name: string, rows: readonly ImapMessage[]) => ({
+  name,
+  count: rows.length,
+  newest: rows.reduce(
+    (latest, { receivedAt }) => (receivedAt > latest ? receivedAt : latest),
+    '',
+  ),
+});
+
+// Each later pass appends new arrivals. Read unindexed segments first, then the
+// newest possible contributor to the page, without changing the expunge cursor.
+export const pageSegments = (history: ImapFolderHistory) =>
+  Arr.sort(
+    history.segments,
+    ({ newest: a }: Segment, { newest: b }: Segment) => {
+      if (a === b) {
+        return 0;
+      }
+      return a === undefined || (b !== undefined && a > b) ? -1 : 1;
+    },
+  );
 
 // The folders Historical Metadata Backfill downloads, the Inbox first.
 const historyFolders = (document: ImapDocument) => [
@@ -124,7 +149,7 @@ function reconciled(
     return { segments: [...before, ...after], next: at, written: new Map() };
   }
   return {
-    segments: [...before, { name, count: kept.length }, ...after],
+    segments: [...before, segmentOf(name, kept), ...after],
     next: at + 1,
     written: new Map([[name, kept]]),
   };
@@ -225,7 +250,7 @@ export function applyHistoryRead(
     segments:
       messages.length === 0
         ? base.segments
-        : [...base.segments, { name, count: messages.length }],
+        : [...base.segments, segmentOf(name, messages)],
     ...(messages.some(({ recipients }) => recipients !== undefined)
       ? { addressed: true as const }
       : {}),

@@ -74,6 +74,7 @@ import {
   historyRequest,
   nextHistoryFolder,
   historySegmentNames,
+  pageSegments,
   searchedHistory,
   withBodies,
   withoutLeftBodies,
@@ -2396,7 +2397,7 @@ export function createImapInbox(
         }),
       ),
     );
-  // Stop at the first segment that fills the page. A changed folder or checkpoint
+  // Stop once no unread segment can change the page. A changed folder or checkpoint
   // invalidates the pending read, including while it waits behind a search.
   const readPage = (name: string, count: number) => {
     const scope = opened;
@@ -2412,9 +2413,7 @@ export function createImapInbox(
         if (!current()) {
           return;
         }
-        const page = new Set(paged.get(name));
-        const start = page.size;
-        const target = start + count;
+        const page = paged.get(name);
         const listed = new Set(cache.messages.map(({ id }) => id));
         const read = new Map(searchedSegments.get(name));
         const eligible = (row: ImapMessage) =>
@@ -2424,26 +2423,30 @@ export function createImapInbox(
           !row.left &&
           !gone.has(row.id) &&
           !listed.has(row.id) &&
-          !page.has(row.id);
-        for (const { name: segment } of history.segments) {
-          const rows =
-            read.get(segment) ?? (yield* readSegment(scope, segment));
+          !page?.has(row.id);
+        let next: readonly ImapMessage[] = [];
+        for (const { name: segment, newest } of pageSegments(history)) {
+          const cutoff = next[count - 1];
+          if (cutoff && newest !== undefined && newest < cutoff.receivedAt) {
+            break;
+          }
+          const held = read.get(segment);
+          const rows = held?.length ? held : yield* readSegment(scope, segment);
           if (!current()) {
             return;
           }
           read.set(segment, rows);
-          for (const { id } of newestFirst(rows.filter(eligible))) {
-            page.add(id);
-            if (page.size === target) {
-              break;
-            }
+          const candidates = new Map(next.map((row) => [row.id, row]));
+          for (const row of projected(rows.filter(eligible), changes())) {
+            candidates.set(row.id, row);
           }
-          if (page.size === target) {
-            break;
-          }
+          next = newestFirst([...candidates.values()]).slice(0, count);
         }
-        if (page.size > start) {
-          paged.set(name, page);
+        if (next.length > 0) {
+          paged.set(
+            name,
+            new Set([...(page ?? []), ...next.map(({ id }) => id)]),
+          );
           searchedSegments.set(name, read);
           keepPage(name);
           render();
