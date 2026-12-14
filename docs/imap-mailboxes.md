@@ -457,7 +457,10 @@ device for the missing segment again without contacting the mail server
 
 If downloaded segments repeat a message, saved search lists it once. The recent
 cache takes precedence over a downloaded copy
-([#4208](https://github.com/unwired-dev/product/issues/4208)).
+([#4208](https://github.com/unwired-dev/product/issues/4208)). If any copy records
+that the message left the folder, saved search ignores all downloaded copies
+with that folder, UIDVALIDITY and UID
+([#4224](https://github.com/unwired-dev/product/issues/4224)).
 
 When the last window stops searching a folder, the device finishes any segment
 read already in progress and discards its result. It skips queued reads for
@@ -867,13 +870,15 @@ matching Thread roots and UIDs but different Sent replies. When one host recreat
 Sent and reuses the UID for unrelated mail, only its Thread loses the reply.
 The other connection still lists and opens its own reply.
 
-In `test/imap.test.ts`, the IMAP fixture rejects the second history request
-with `imap-refused` at the native bridge. The 200 most recent messages stay
-visible and local search finds all 500 saved messages. The test repairs the
-password through a synthetic vault and simulates the new cache generation.
-The same Inbox retries the refused page without a manual refresh or relaunch,
-and local search finds all 501 messages once each. Live password repair on
-devices remains part of [#855](https://github.com/unwired-dev/product/issues/855).
+In `test/imap.test.ts`, two IMAP hosts serve the same address with overlapping
+message IDs and different mail. Each rejects its second history request with
+`imap-refused`. Each Inbox still shows its 200 most recent messages and local
+search finds its 500 saved messages. Repairing one password through the synthetic
+vault and simulating a new cache generation resumes only that Inbox at its own
+cursor. The other waits for its own repair. Without a manual refresh or relaunch,
+local search then finds all 501 messages on one host and 502 on the other, once
+each. Live password repair on devices remains part of
+[#855](https://github.com/unwired-dev/product/issues/855).
 
 In `test/imap-history.test.ts`, the synthetic server goes offline after the
 Inbox saves 500 of 501 messages. A saved search finds the oldest downloaded

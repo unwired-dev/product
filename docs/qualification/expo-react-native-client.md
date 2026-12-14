@@ -40,10 +40,11 @@ with Xcode 27.2. The pending move survived an offline restart and the store
 reopened both folders after the download finished. Live IMAP and the app UI
 were outside the check.
 
-`mise exec -- zsh native/private-inbox/integration/history.zsh` passed 124 of
-125 tests. Only the Gmail saved arrivals check failed at `gmail-history.test.ts:844`
-([#4178](https://github.com/unwired-dev/product/issues/4178)). A signed rerun
-limited to `imap-history.test.ts` passed all 14 tests.
+`mise exec -- zsh native/private-inbox/integration/history.zsh` initially passed
+124 of 125 tests. After the [Gmail saved arrivals fix](https://github.com/unwired-dev/product/issues/4178),
+both IMAP suites passed in the expanded run. Two Gmail and eight Microsoft
+tests failed, leaving 141 of 151 passing. A signed rerun limited to
+`imap-history.test.ts` passed all 16 tests.
 
 ## Microsoft restore during backfill, 2026-12-14
 
