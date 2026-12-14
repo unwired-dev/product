@@ -169,6 +169,42 @@ serve the maintained hosts. Their preview seeds, registration relay, native
 storage and provider checks cover different boundaries. Keep those fixtures
 through [host retirement](https://github.com/unwired-dev/product/issues/4295).
 
+### Swift migration checklist
+
+For each port, extend the [baseline ledger](https://github.com/unwired-dev/product/issues/4267#issuecomment-7694298598)
+on [#4266](https://github.com/unwired-dev/product/issues/4266). Link the entry in the PR.
+Keep the comparison revision at `420990da9` and record subsequent safety fixes on both paths.
+
+- Name the scope, platforms, providers and observable behavior, including privacy,
+  failure and recovery. Record known differences and deferred evidence.
+- Map each entry point and bridge operation to one shared owner. Identify the
+  host-specific work and justify each new dependency or architecture exception.
+- Update the [executable references](../../native/mail-client/Tests/MailClientTests/RetirementTests.swift).
+  Keep each protected outcome until its risk is gone. One scenario can cover
+  several outcomes. When consolidating tests, identify the surviving assertions
+  and drop references to redundant cases in the same change.
+- Run the [package tests](#build-the-pilot), the affected maintained suites and
+  any required signed or provider checks. Attach the revision, commands,
+  results and gaps. Inspect assertions and callers in review. The package checks
+  source references and declared coverage, so a renamed test needs an update
+  and a passing reference check alone cannot prove equivalent behavior.
+- Trace remaining consumers of code, tests, fixtures, build tasks and dependencies.
+  Remove each item after its last use and unique risk are gone, or name the
+  owner, rollback need and earliest removal gate. Check the recovery path too.
+
+The pilot covers synthetic Gmail on iPhone, iPad and Mac. Both maintained hosts
+still need these paths for comparison and rollback. [#4295](https://github.com/unwired-dev/product/issues/4295)
+owns their retirement after the last consumer moves, [#4294](https://github.com/unwired-dev/product/issues/4294)
+accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) separates the remaining builds and checks.
+
+| Ledger entry             | Last consumers to check                                                                                            | Shared owner and evidence to keep                                                                                                                                                                                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Encrypted Inbox          | Both maintained Inbox stores and registration bridges                                                              | [AppleMailbox](#pilot-mailbox-access) shares the vault. The signed mailbox probe compares scope, revisions and locked storage. Keep the underlying vault.                                                                                                           |
+| Offline Archive and Undo | Both Inbox stores and the maintained replay adapter using synthetic Gmail                                          | [MailEngine](#compare-archive-across-restarts) replays the same trace across restart and checks effective changes. Keep the trace for Swift and the separate Gmail backfill regression for lost label replies.                                                      |
+| Cached reader            | Both message views use the sanitizer and remote consent policy. Both composers also import `react-native-webview`. | `MailContent.readerBody` and `ReaderTests` cover passive output and plain fallback. Keep consent tests and each host's WebView dependency through its last importer. Signed WebKit evidence belongs to [#4273](https://github.com/unwired-dev/product/issues/4273). |
+| Lost Send reply          | Both maintained Outboxes                                                                                           | Retain mail-core authorization and recovery tests through Swift fault injection and delivery qualification. The pilot has no live Send authority.                                                                                                                   |
+| Comparison builds        | Expo and React Native macOS release and journey runners                                                            | Retain each host's `native:build` and the `open-read-relaunch` build and journey fixture. Keep synthetic selection outside distribution builds.                                                                                                                     |
+
 ### Allowed direct imports
 
 The table lists first-party imports, not transitive dependencies or system
