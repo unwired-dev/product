@@ -140,7 +140,7 @@ private struct MailWindow: View {
               .font(.system(size: scale == 1 ? 22 : 28))
             Text("Personal").fontWeight(.semibold)
           }
-          .padding(.leading, scale == 1 ? 8 : 10)
+          .padding(.leading, scale == 1 ? 4 : 10)
           .frame(minHeight: 32 * scale)
           Text("Gmail").font(scale == 1 ? .subheadline : .footnote)
             .fontWeight(.semibold).foregroundStyle(colors.secondary)
@@ -269,8 +269,10 @@ private struct MailWindow: View {
       .toolbar {
         #if os(macOS)
           ToolbarItem(placement: .navigation) {
-            Text("Inbox").font(.title3.weight(.semibold)).padding(.top, 10)
+            Text("Inbox").font(.title3.weight(.semibold))
+              .padding(.leading, 6).padding(.top, 10)
           }
+          .sharedBackgroundVisibility(.hidden)
         #endif
         ToolbarItem {
           Button("Refresh", systemImage: "arrow.clockwise") {
