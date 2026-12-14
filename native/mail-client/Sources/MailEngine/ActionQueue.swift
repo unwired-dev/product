@@ -97,8 +97,11 @@ struct InboxState: Codable, Sendable {
   var projected: [InboxMessage] {
     var rows = messages
     for item in pending ?? [] {
-      rows.removeAll { $0.id == item.message.id }
-      if item.action.kind == .restore { rows.append(item.message) }
+      if item.action.kind == .archive {
+        rows.removeAll { $0.id == item.message.id }
+      } else if !rows.contains(where: { $0.id == item.message.id }) {
+        rows.append(item.message)
+      }
     }
     return rows.sorted { ($0.receivedAt, $0.id) > ($1.receivedAt, $1.id) }
   }

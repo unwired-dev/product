@@ -7,7 +7,11 @@ import * as Effect from 'effect/Effect';
 import trace from '../../../native/mail-client/Tests/Fixtures/archive-v1.json' with { type: 'json' };
 import { gmailAction } from '../src/gmail-actions.ts';
 import { createInboxStore } from '../src/inbox-store.ts';
-import { decodeCache, decodeDocument } from '../src/mailbox-document.ts';
+import {
+  decodeCache,
+  decodeDocument,
+  encodeDocument,
+} from '../src/mailbox-document.ts';
 import { createSyntheticGmail } from '../src/testing/gmail-mailbox.ts';
 
 assert.equal(trace.version, 1);
@@ -98,6 +102,20 @@ function mailbox(connection: string, replies: readonly string[]) {
     assert.equal(cache.address, address);
     assert.equal(cache.revision, gmail.commits.length);
     const saved = await Effect.runPromise(decodeDocument(cache.document));
+    if (saved.pending?.length) {
+      const owner = {
+        account: trace.account,
+        connection,
+        profile: 'personal',
+        epoch: '1',
+      };
+      const pending = saved.pending.map((item) => ({ ...item, owner }));
+      const encoded = await Effect.runPromise(
+        encodeDocument({ ...saved, pending }),
+      );
+      const restored = await Effect.runPromise(decodeDocument(encoded));
+      assert.deepEqual(restored.pending, pending);
+    }
     // Exclude backfill, history and freshness writes from the action revision.
     for (const commit of gmail.commits.slice(inspected)) {
       const document = await Effect.runPromise(decodeDocument(commit));

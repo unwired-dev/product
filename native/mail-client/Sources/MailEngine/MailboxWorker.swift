@@ -31,7 +31,7 @@ public actor MailboxWorker {
   private let now: @Sendable () -> Int64
   private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
   private var undoable: [UUID: UUID] = [:]
-  private var latest = -1
+  private var latest = (revision: -1, cacheOnly: false, publication: 0)
   private let reads = ReadScheduler()
 
   public init(
@@ -64,8 +64,8 @@ public actor MailboxWorker {
   }
 
   private func publish(_ state: InboxState, revision: MailboxRevision, cacheOnly: Bool) {
-    guard revision.number >= latest else { return }
-    latest = revision.number
+    guard revision.number >= latest.revision else { return }
+    latest = (revision.number, cacheOnly, latest.publication + 1)
     let messages = state.projected
     for (id, window) in windows {
       window.yield(Snapshot(
@@ -75,10 +75,17 @@ public actor MailboxWorker {
   }
 
   private func read() async throws -> (MailboxDocument, InboxState) {
-    let document = try await mailbox.read()
-    guard document.revision.scope == scope else { throw MailboxFailure.invalidated }
-    guard document.revision.number >= latest else { throw MailboxFailure.conflict }
-    return (document, try InboxState.decode(document.document, owner: owner))
+    for _ in 0...2 {
+      let start = latest.publication
+      let document = try await mailbox.read()
+      guard document.revision.scope == scope else { throw MailboxFailure.invalidated }
+      guard document.revision.number >= latest.revision else { throw MailboxFailure.conflict }
+      // Availability can change without a commit. Recheck a read overtaken by reconnect.
+      if start != latest.publication, document.revision.number == latest.revision,
+        document.cacheOnly != latest.cacheOnly { continue }
+      return (document, try InboxState.decode(document.document, owner: owner))
+    }
+    throw MailboxFailure.conflict
   }
 
   private func commit(_ state: InboxState, over base: MailboxDocument) async throws {
@@ -150,6 +157,7 @@ public actor MailboxWorker {
       guard !base.cacheOnly, var head = state.pending?.first else { return }
       let target = GmailMessageID(scope: scope, id: head.message.id, threadId: head.message.threadId)
       let restore = head.action.kind == .restore
+      var observed = state
       var labels = try await membership(.metadata(target), for: head.message)
       if labels.contains("INBOX") != restore {
         guard head.attempts.count < 5 else { throw MailboxFailure.unavailable }
@@ -163,15 +171,22 @@ public actor MailboxWorker {
         guard !saved.cacheOnly, prepared.pending?.first == head else {
           throw MailboxFailure.invalidated
         }
+        observed = prepared
         labels = try await membership(restore ? .restore(target) : .archive(target), for: head.message)
         guard labels.contains("INBOX") == restore else { throw MailboxFailure.unavailable }
       }
       try await update { current in
         guard current.pending?.first == head else { throw MailboxFailure.invalidated }
         current.pending?.removeFirst()
-        var row = current.messages.first { $0.id == target.id } ?? head.message
+        // A winning page may already contain the restored message with newer labels.
+        let cached = current.messages.first { $0.id == target.id }
+        if restore, let cached,
+          current.checkpoint.historyId != observed.checkpoint.historyId
+            || cached != observed.messages.first(where: { $0.id == target.id })
+        { return }
         current.messages.removeAll { $0.id == target.id }
         if restore {
+          var row = cached ?? head.message
           row.labels = labels
           row.unread = labels.contains("UNREAD")
           current.messages.append(row)

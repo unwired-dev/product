@@ -1,4 +1,5 @@
 ---
+'@private-email/mail-core': patch
 '@private-email/mobile': patch
 '@private-email/macos': patch
 ---

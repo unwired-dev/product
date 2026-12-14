@@ -162,7 +162,11 @@ message and Thread IDs, reconciles membership and persists the attempt.
 are immutable. The controlled provider can reuse one to simulate a replacement,
 so it checks the expected Thread again at the point of mutation.
 An uncertain reply leaves the head pending. After five attempts it can still
-reconcile but makes no further automatic mutation.
+reconcile but makes no further automatic mutation. A mismatched Thread returns
+`invalidated` and leaves the head pending. Under the [provider ordering rule](../adr/providers.md),
+later actions on that connection wait for reconciliation or discard. Other
+connections continue independently. The pilot has no manual recovery controls.
+[#4277](https://github.com/unwired-dev/product/issues/4277) must add them before rollout.
 
 Concurrent callers share one refresh through commit. The pilot provider
 returns a complete Inbox page of up to 50 rows. A stale page is fetched again. An action conflict instead

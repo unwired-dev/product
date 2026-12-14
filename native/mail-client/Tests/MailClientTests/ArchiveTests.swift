@@ -79,6 +79,8 @@
     var valid = true
     private var competingPageAt: Int?
     private var replaceAtDispatch = false
+    private var reconnectDuringRead: MailboxWorker?
+    private var restoreUnread = false
 
     init(scope: MailboxScope, provider: ArchiveTranscript, url: URL) {
       self.scope = scope
@@ -91,7 +93,21 @@
     func racePage(at revision: Int) { competingPageAt = revision }
     func replaceBeforeWrite() { replaceAtDispatch = true }
 
-    func read() throws(MailboxFailure) -> MailboxDocument {
+    func reconnectBeforeReturningCache(_ worker: MailboxWorker) { reconnectDuringRead = worker }
+    func markUnreadAndStarred() { restoreUnread = true }
+
+    func read() async throws(MailboxFailure) -> MailboxDocument {
+      let snapshot = try stored()
+      if let worker = reconnectDuringRead {
+        reconnectDuringRead = nil
+        cacheOnly = false
+        do { try await worker.reconnect() }
+        catch { throw .unavailable }
+      }
+      return snapshot
+    }
+
+    private func stored() throws(MailboxFailure) -> MailboxDocument {
       guard valid else { throw .invalidated }
       guard let file = try? JSONDecoder().decode(File.self, from: Data(contentsOf: url)) else {
         throw .unavailable
@@ -102,14 +118,19 @@
     }
 
     func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure) -> MailboxRevision {
-      let current = try read()
+      let current = try stored()
       guard !cacheOnly, current.revision.scope == expectedRevision.scope else { throw .invalidated }
       guard current.revision == expectedRevision else { throw .conflict }
       if competingPageAt == expectedRevision.number, let latest = current.document {
         competingPageAt = nil
-        let page = expectedRevision.number == 0
-          ? unread(latest)
-          : latest.replacingOccurrences(of: #""historyId":"2""#, with: #""historyId":"3""#)
+        let page: String
+        if expectedRevision.number == 0 {
+          page = unread(latest)
+        } else if latest.contains(#""messages":[]"#) {
+          page = latest.replacingOccurrences(of: #""messages":[]"#, with: #""messages":[\#(unread(message("132")))]"#)
+        } else {
+          page = latest.replacingOccurrences(of: #""historyId":"2""#, with: #""historyId":"3""#)
+        }
         _ = try commit(document: page, expectedRevision: expectedRevision)
         throw .conflict
       }
@@ -122,7 +143,10 @@
     func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
       guard valid, !cacheOnly else { throw .invalidated }
       if replaceAtDispatch, case .archive = request { await provider.recreate() }
-      return try await provider.request(request)
+      let reply = try await provider.request(request)
+      guard restoreUnread, case .restore = request else { return reply }
+      return GmailReply(status: reply.status, body: reply.body.replacingOccurrences(
+        of: #"["INBOX"]"#, with: #"["INBOX","UNREAD","STARRED"]"#))
     }
   }
 
@@ -131,10 +155,14 @@
       .replacingOccurrences(of: #"["INBOX"]"#, with: #"["INBOX","UNREAD"]"#)
   }
 
+  private func message(_ id: String) -> String {
+    #"{"id":"\#(id)","threadId":"original","sender":"","address":"","subject":"","preview":"","receivedAt":"2026-12-14T10:00:00.000Z","unread":false,"labels":["INBOX"]}"#
+  }
+
   private func seed(_ url: URL, target: String, count: Int = 1, initiallyUnread: Bool = false) throws {
     let messages = (0..<count).map { index in
       let id = index == 0 ? target : "m\(index)"
-      return #"{"id":"\#(id)","threadId":"original","sender":"","address":"","subject":"","preview":"","receivedAt":"2026-12-14T10:00:00.000Z","unread":false,"labels":["INBOX"]}"#
+      return message(id)
     }
     let document = #"{"version":1,"messages":[\#(messages.joined(separator: ","))],"checkpoint":{"kind":"current","historyId":"1"}}"#
     let file = Mailbox.File(revision: 0, document: initiallyUnread ? unread(document) : document)
@@ -307,27 +335,59 @@
     #expect(await available.effects == 1)
   }
 
-  @Test(arguments: [false, true])
-  func undoUsesConfirmedReadStateAfterArchive(race: Bool) async throws {
+  @Test func lateCacheReadCannotReverseReconnect() async throws {
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: url) }
-    try seed(url, target: "132", initiallyUnread: !race)
+    try seed(url, target: "132")
+    let owner = scope("late")
+    let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
+    let mailbox = Mailbox(scope: owner, provider: provider, url: url)
+    let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
+    await mailbox.offline(true)
+    let first = try await worker.open(profile: "personal")
+    #expect(try await snapshot(first).cacheOnly)
+    await mailbox.reconnectBeforeReturningCache(worker)
+    let second = try await worker.open(profile: "personal")
+    #expect(try await !snapshot(first).cacheOnly)
+    #expect(try await !snapshot(second).cacheOnly)
+    await mailbox.offline(true)
+    try await worker.reconnect()
+    #expect(try await snapshot(first).cacheOnly)
+  }
+
+  enum Labels: CaseIterable { case intake, reply, settlement }
+
+  @Test(arguments: Labels.allCases)
+  func undoUsesLatestReadStateAfterArchive(source: Labels) async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    try seed(url, target: "132", initiallyUnread: source == .settlement)
     let owner = scope("labels")
     let provider = ArchiveTranscript(scope: owner, target: "132", replies: [.ok, .ok])
     let mailbox = Mailbox(scope: owner, provider: provider, url: url)
     let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
     let row = try #require(try await snapshot(inbox).rows.first)
-    if race { await mailbox.racePage(at: 0) }
+    if source == .intake { await mailbox.racePage(at: 0) }
     let receipt = try await worker.archive(row, in: inbox)
     let pending = try #require(try await mailbox.read().document)
     let saved = try JSONDecoder().decode(Saved.self, from: Data(pending.utf8))
-    #expect(saved.pending?.first?.message.unread == true)
+    #expect(saved.pending?.first?.message.unread == (source != .reply))
     try await worker.reconnect()
     try await worker.undo(receipt, in: inbox)
+    if source == .reply { await mailbox.markUnreadAndStarred() }
+    if source == .settlement { await mailbox.racePage(at: 5) }
     try await worker.reconnect()
-    let restored = try #require(try await snapshot(inbox).rows.first)
-    #expect(restored.message.labels == ["INBOX"])
-    #expect(!restored.message.unread)
+    let result = try await snapshot(inbox)
+    let restored = try #require(result.rows.first)
+    let labels = switch source {
+    case .intake: ["INBOX"]
+    case .reply: ["INBOX", "UNREAD", "STARRED"]
+    case .settlement: ["INBOX", "UNREAD"]
+    }
+    #expect(result.pending == 0)
+    #expect(restored.message.labels == labels)
+    #expect(restored.message.unread == (source != .intake))
+    #expect(await provider.effects == 2)
   }
 #endif
