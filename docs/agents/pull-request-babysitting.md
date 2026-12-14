@@ -29,7 +29,7 @@ repository adds:
   frame export beside the capture, with the [design judge](design-judge.md)'s
   verdict and rounds; links and screenshots without the pairs prove no match.
   A UI PR stays a draft until the judge passes its head.
-  Delegate capture to an [implementation model](implementation-review.md#model-routing)
+  Delegate capture to the [mechanical work model](implementation-review.md#model-routing)
   with the required device access, separate from the Astra judge. In each
   capture brief, including retries, tell the delegate to use the
   native runner's cleanup for resources it owns. Have the delegate return any
