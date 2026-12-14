@@ -5,8 +5,8 @@ iPhone, iPad and Mac. Two application targets own platform behavior. A window
 can ask the engine to send a message; closing the window cannot cancel delivery
 or cause another window to send it again.
 
-This document defines the proposed build graph, source layout and runtime
-contracts. Names below are proposed, not APIs already on disk. The
+The [pilot build](#build-the-pilot) implements the target graph and entry
+points. The runtime contracts and feature folders remain proposals. The
 [migration specification](native-apple-client.md) owns scope, approvals,
 dependency selection, estimates and cutover. Use the maintained clients and
 tests at the [approved pilot baseline](https://github.com/unwired-dev/product/issues/4267#issuecomment-7694298598).
@@ -41,21 +41,53 @@ System events also enter the engine directly through the application lifecycle;
 they do not need a mounted view. HTML mail and the optional bundled editor run
 in separate WebKit views outside the engine. Neither can call a provider.
 
-## What to build
+## Build the pilot
 
-Write **five production library targets** and **one test-support target** in
-one new local Swift package. Extend the existing `PrivateInbox` package rather
-than creating another vault. Add one Xcode project with two application targets.
-Do not make each screen, provider or service a separate package.
+The [client package](../../native/mail-client/Package.swift) has five production
+library targets and one test-support target. Only `AppleAdapters` depends on the
+existing [PrivateInbox package](../../native/private-inbox/Package.swift).
+Both app entry points host an empty scene. They have separate pilot identifiers
+(`dev.unwired.pilot.mobile` and `dev.unwired.pilot.mac`), no production service
+configuration and no credentials, push or shared Keychain entitlements.
+The maintained clients still own all mail workflows and release builds.
+
+Use Xcode 27 and the repository Ruby with the same `xcodeproj` gem (1.28.1)
+as the maintained hosts. Run from the repository root. Regenerate after
+adding app sources or updating the vault's dependency pins. The generator
+copies the vault's lockfile into both build roots. No Pods, pnpm installation
+or Metro process is needed for these targets.
+
+```sh
+mise exec -- ruby apps/apple/create-project.rb
+mise exec -- ruby apps/apple/check-graph.rb
+zsh scripts/with-native-build-lock.zsh swift test --package-path native/mail-client --force-resolved-versions
+
+for scheme in UnwiredMobile UnwiredMac; do
+  destination='generic/platform=iOS Simulator'
+  if [ "$scheme" = UnwiredMac ]; then destination='platform=macOS'; fi
+  zsh scripts/with-native-build-lock.zsh xcodebuild \
+    -project apps/apple/UnwiredMail.xcodeproj -scheme "$scheme" \
+    -configuration Release -destination "$destination" \
+    -derivedDataPath "$PWD/apps/apple/DerivedData" \
+    -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO build || exit 1
+done
+```
+
+The [graph check](../../apps/apple/check-graph.rb) compares the SwiftPM
+manifests, generated app memberships and link phases with the
+[allowed imports](../../apps/apple/imports.json). The macOS package test
+asks the Swift compiler for direct imports in Debug and Release for macOS,
+iOS devices and the iOS Simulator, defining `SWIFT_PACKAGE` for library sources.
+Both checks run in the Mobile workflow. These unsigned builds leave signed
+storage tests, device measurements and archive qualification to later steps.
 
 ```text
-apps/apple/                                new Xcode project
-  UnwiredMail.xcodeproj
+apps/apple/
+  UnwiredMail.xcodeproj                    generated, ignored
   Shared/                                  bootstrap sources in both app targets
   iOS/                                     UnwiredMobile: iPhone and iPad
   macOS/                                   UnwiredMac: Mac
-  UITests/                                 platform journeys and shared assertions
-native/mail-client/                        new local package
+native/mail-client/
   Package.swift
   Sources/
     MailDomain/                            identities, contracts and values

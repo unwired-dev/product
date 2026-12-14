@@ -1,0 +1,21 @@
+{
+  "MailDomain": [],
+  "MailContent": ["MailDomain"],
+  "MailEngine": ["MailDomain", "MailContent"],
+  "AppleAdapters": ["MailDomain", "PrivateInbox"],
+  "MailPresentation": ["MailDomain", "MailEngine"],
+  "MailScenarios": ["MailDomain"],
+  "PrivateInbox": [],
+  "UnwiredMobile": [
+    "MailDomain",
+    "MailEngine",
+    "AppleAdapters",
+    "MailPresentation"
+  ],
+  "UnwiredMac": [
+    "MailDomain",
+    "MailEngine",
+    "AppleAdapters",
+    "MailPresentation"
+  ]
+}
