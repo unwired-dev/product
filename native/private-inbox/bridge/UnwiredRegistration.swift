@@ -279,7 +279,7 @@ final class UnwiredRegistration: RCTEventEmitter {
   // The mailbox cache for this process. Downloaded Attachments from an earlier process have no
   // reader left, so they are removed before any Inbox opens.
   @MainActor private static func launchMailCache() async throws -> PrivateInboxStore? {
-    let cache = try? UnwiredPrivateInbox.store()
+    let cache = try? PrivateInboxStore.applicationStore()
     if let cache {
       try await cache.perform { try $0.removeAttachments() }
     }
