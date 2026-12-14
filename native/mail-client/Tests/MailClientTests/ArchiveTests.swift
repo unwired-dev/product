@@ -355,7 +355,8 @@
     #expect(try await snapshot(first).cacheOnly)
   }
 
-  @Test func pendingUndoKeepsTheRefreshedInboxRow() async throws {
+  @Test(arguments: [1, 2])
+  func pendingUndoKeepsTheRefreshedInboxRow(pairs: Int) async throws {
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: url) }
     try seed(url, target: "132")
@@ -364,20 +365,24 @@
     let mailbox = Mailbox(scope: owner, provider: provider, url: url)
     let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
-    let row = try #require(try await snapshot(inbox).rows.first)
     let page = try #require(try await mailbox.read().document)
-    let receipt = try await worker.archive(row, in: inbox)
-    try await worker.refresh { revision in
-      MailboxDocument(revision: revision, document: unread(page), cacheOnly: false)
+    for pair in 1...pairs {
+      let row = try #require(try await snapshot(inbox).rows.first)
+      let receipt = try await worker.archive(row, in: inbox)
+      if pair == pairs {
+        try await worker.refresh { revision in
+          MailboxDocument(revision: revision, document: unread(page), cacheOnly: false)
+        }
+      }
+      try await worker.undo(receipt, in: inbox)
     }
-    try await worker.undo(receipt, in: inbox)
     let queued = try await snapshot(inbox)
-    #expect(queued.pending == 2)
+    #expect(queued.pending == pairs * 2)
     #expect(queued.rows.first?.message.unread == true)
 
     await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
     let retry = try await snapshot(inbox)
-    #expect(retry.pending == 1)
+    #expect(retry.pending == queued.pending - 1)
     #expect(retry.rows.first?.message.labels == ["INBOX", "UNREAD"])
   }
 
