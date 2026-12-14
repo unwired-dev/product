@@ -419,13 +419,22 @@ failure pauses both kinds of work until the next Inbox synchronization.
   password again, as synchronization does. A folder that is gone or refuses its
   UIDVALIDITY is skipped until the next launch.
 
+The IMAP store can reveal older messages from a cached folder, including Inbox,
+in explicit pages ([#4234](https://github.com/unwired-dev/product/issues/4234)).
+`showOlder(folder, count)` with a positive integer count reads local segments in
+download order until it fills the page or runs out of history. It lists the
+messages newest first. A failed read leaves the existing list in place for a
+retry. The clients still omit the count when scrolling, so scrolling alone
+stops at the recent cache ([#4183](https://github.com/unwired-dev/product/issues/4183)).
+
 While a saved search of a cached folder is under way, the folder lists its downloaded history
 too, so search covers every message of it this device holds, also offline
 ([#3977](https://github.com/unwired-dev/product/issues/3977)). The history is read from this
 device's encrypted segments only, the segments a commit adds or renames as they change;
 nothing is asked of the server and nothing new is stored. Each folder lists only its own history at its cached UIDVALIDITY, without the rows a
-read or move marked gone. Only the search results show these rows: other windows' lists and the
-unread counts leave them out, as for [Gmail](gmail-inbox.md#searching-saved-mail). A
+read or move marked gone. Other windows' lists and the unread counts leave out
+rows shown only for search, as for [Gmail](gmail-inbox.md#searching-saved-mail).
+Pages requested before or during a search remain listed when it ends. A
 history row shows read state and the star as downloaded, or as changed here since: a change
 the server confirms is saved in the message's downloaded row too, so it still shows once the
 cache no longer lists the message. A change another client makes is not seen in a downloaded
@@ -436,8 +445,7 @@ under the same body budget, so it reopens offline and saved search matches it
 until the message leaves that history: a move or a folder read marks it gone, an expunge check
 drops it, a new UIDVALIDITY discards the history, or the folder is retired. A body the budget
 evicted leaves the record the next time that history keeps a body. A segment that cannot be read
-leaves the cached messages searched. Scrolling past a folder's cached messages still shows only
-those messages.
+leaves the cached messages searched.
 
 If downloaded segments repeat a message, saved search lists it once. The recent
 cache takes precedence over a downloaded copy
@@ -445,7 +453,8 @@ cache takes precedence over a downloaded copy
 
 When the last window stops searching a folder, the device finishes any segment
 read already in progress and discards its result. It skips queued reads for
-that search. A new search of the same folder reads the history afresh.
+that search. A new search of the same folder reads the history afresh apart
+from segments still held for the ordinary list.
 
 ## Reading
 
