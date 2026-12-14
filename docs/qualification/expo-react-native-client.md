@@ -34,6 +34,18 @@ The final run passed all 49 Microsoft tests and 118 of 119 overall. The Gmail
 saved arrivals check failed at `gmail-history.test.ts:844` on every run. One
 earlier run also timed out waiting for a pause at `microsoft-history.test.ts:741`.
 
+## Microsoft history after a page shifts, 2026-12-14
+
+The [final page check](https://github.com/unwired-dev/product/issues/4250)
+passed with signed Mac storage on macOS 27.2.1 and Xcode 27.2. A new Inbox
+store reopened the incomplete download offline and recovered the skipped
+message on sync. The test used controlled Graph responses and did not exercise
+live Graph or the app UI.
+
+`mise exec -- zsh native/private-inbox/integration/history.zsh` passed all 50
+Microsoft tests and 123 of 124 overall. The Gmail saved arrivals check failed
+at `gmail-history.test.ts:844` ([#4178](https://github.com/unwired-dev/product/issues/4178)).
+
 ## Microsoft history after delta expiry, 2026-12-13
 
 The [replacement download](../microsoft-mail.md#deterministic-evidence) in
