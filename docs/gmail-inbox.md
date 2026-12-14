@@ -2245,6 +2245,12 @@ shows its oldest message. Retrying the first resumes at the failed page without
 contacting the second. The unified Inbox then lists each older message once under
 its own connection. This test uses simulated storage and makes no live requests.
 
+In the [reauthorization test](../packages/mail-core/test/mailboxes.test.ts)
+for #4248, Gmail refuses access after 300 of 400 messages. Verification closes
+that Inbox while the second mailbox receives new mail. Authorizing the same
+mailbox again resumes the download at page four. Scrolling shows all 400 messages
+once, newest first. The test simulates Gmail, authorization and local storage.
+
 The unified Trash test (#4175) uses two synthetic Gmail connections with the same
 message ID. Gmail moves one message to the Inbox but loses the reply. Reopening
 the simulated cache shows a pending change only on that connection. Synchronizing
