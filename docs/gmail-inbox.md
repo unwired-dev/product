@@ -2284,6 +2284,14 @@ message ID. Gmail moves one message to the Inbox but loses the reply. Reopening
 the simulated cache shows a pending change only on that connection. Synchronizing
 clears it without a second write and leaves the other message in Trash.
 
+In the queued move test (#4256), the download pauses after 300 of 400 messages.
+Moving the 300th message to Travel hides it from the Inbox while the move waits.
+Gmail deletes Travel, creates another label with the same name and marks the
+message as read. On relaunch the Inbox reports the rejected move and resumes
+at the fourth page. The new label receives no move. Scrolling lists all 400
+messages once, including the read message, without another Gmail request.
+The test uses simulated storage and controlled Gmail responses.
+
 The shared integration tests drive the real synchronization through a controlled
 Gmail API and mailbox cache (`@private-email/mail-core/testing/gmail-mailbox`).
 They cover pagination, relaunch with history only, interrupted pages and commits,
