@@ -858,6 +858,15 @@ restart. When the synthetic server recreates Archive with a new UIDVALIDITY and
 reuses the UID, the store rejects the change without a server write. The next
 search shows only the unread replacement at that UID.
 
+The same suite checks a change of Trash folder during a saved search
+([#4230](https://github.com/unwired-dev/product/issues/4230)). With a controlled
+IMAP provider, the new Trash folder leaves All Mail and the former one returns
+without another server read. The store makes all 201 messages in the new Trash
+folder available to search. The ordinary list keeps the newest 200 during and
+after the search.
+This covers the shared store and unified lists. It does not exercise a native
+window or a live server.
+
 The sending journeys (`test/imap-send.test.ts`) run the real Draft store,
 Outbox and IMAP Inbox against controlled native bridge fixtures for IMAP and SMTP: one submission from
 the sending connection only, a delivered copy without Bcc and a Sent copy with it and
