@@ -1113,7 +1113,9 @@ describe('paging through downloaded IMAP history', () => {
     const inbox = await opened(imap);
     const end = await searched(inbox, 'INBOX');
     await inbox.showOlder('INBOX', 300);
-    const writer = await opened(imap);
+    // Load the saved page without starting a backfill that could invalidate its read.
+    const writer = createImapInbox(imap.native);
+    await writer.showSaved();
     await writer.showOlder('INBOX', 350);
     for (const subject of ['INBOX 50', 'INBOX 0']) {
       await writer.organize(inboxRow(writer, subject), { kind: 'read' });
@@ -1148,7 +1150,8 @@ describe('paging through downloaded IMAP history', () => {
     const inbox = await opened(imap);
     await inbox.showOlder('INBOX', 3);
     const selected = inboxRow(inbox, 'INBOX 4');
-    const writer = await opened(imap);
+    const writer = createImapInbox(imap.native);
+    await writer.showSaved();
     await writer.showOlder('INBOX', 3);
     await writer.organize(inboxRow(writer, 'INBOX 4'), { kind: 'read' });
     await writer.organize(inboxRow(writer, 'INBOX 3'), {
