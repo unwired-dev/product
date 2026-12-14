@@ -97,9 +97,9 @@ it with `summarize.py`. The matrix covers the same candidates, precisions, 3 rou
 of 12 golden samples, 5, 20 and 50 Custom Categories, compute plans and System
 XSmall compute units as the Mac. Raw evidence:
 [`results/iphone-matrix-2026-10-26.jsonl`](results/iphone-matrix-2026-10-26.jsonl)
-and [`results/iphone-states-2026-10-26.jsonl`](results/iphone-states-2026-10-26.jsonl);
-tables regenerate with `uv run python summarize.py results/iphone-matrix-2026-10-26.jsonl`
-([`results/iphone-tables.md`](results/iphone-tables.md)).
+and [`results/iphone-states-2026-10-26.jsonl`](results/iphone-states-2026-10-26.jsonl).
+See the [archived tables](https://github.com/unwired-dev/product/blob/005ce243025d04fa69ddf86969be89327555e1a2/tools/deberta-mac-spike/results/iphone-tables.md)
+or [regenerate them from the recorded measurements](README.md#reproduce-the-tables).
 
 Load, pass, peak memory, energy and main-thread delay have the Mac report's
 definitions. Peak memory is the whole app process. The phone stayed connected over

@@ -8,12 +8,39 @@ the apps: no production assignments, historical classification or cloud
 fallback. Delivery stays in #649 and #650.
 
 Findings, the recommended candidates and limitations are in [REPORT.md](REPORT.md).
-The generated tables are in [results/tables.md](results/tables.md). The Custom
+See the [published tables](https://github.com/unwired-dev/product/blob/24185c6257874f850695fcc55d164271776d2620/tools/system-category-benchmark/results/tables.md). The Custom
 Category comparison (spike #829) reuses this corpus and runner and is described in
 [CUSTOM.md](CUSTOM.md).
 
 Corpus v2 replaces v1, which review withdrew because duplicate bodies, one Thread
 and synthetic sender addresses crossed splits. Every result was rerun on v2.
+
+## Reproduce the published tables
+
+The [benchmark archive](https://github.com/unwired-dev/product/tree/24185c6257874f850695fcc55d164271776d2620/tools/system-category-benchmark)
+pairs the 28 System and 20 Custom JSON files with the source that matches
+their digests. Later edits to the rule documentation and hashing helpers
+changed those digests. Keep the archived runs separate from new results.
+The corpus manifest, labels, candidate bundle and golden fixtures stay here
+so comparisons can use the same inputs and reference outputs offline.
+
+Follow [Run it](#run-it) through `corpus.py build`, then run these commands
+from `tools/system-category-benchmark`. With a full clone, installed dependencies
+and the verified corpus, this works offline without model weights. The two
+`cmp` commands produce no output when the tables match.
+
+```sh
+revision=24185c6257874f850695fcc55d164271776d2620
+# In a shallow clone, fetch the snapshot first with git fetch origin "$revision".
+archive=$(mktemp -d)
+git archive "$revision" -- . | tar -xf - -C "$archive"
+mkdir "$archive/work"
+cp work/corpus.jsonl "$archive/work/"
+mise exec -- uv run --locked python "$archive/report.py"
+mise exec -- uv run --locked python "$archive/custom.py" tables
+git show "$revision:./results/tables.md" | cmp - "$archive/results/tables.md"
+git show "$revision:./custom/tables.md" | cmp - "$archive/custom/tables.md"
+```
 
 ## Run it
 
@@ -22,7 +49,8 @@ pnpm workspace. A scoped `.mise.toml` pins uv, and uv installs Python 3.12 and t
 locked dependencies from `uv.lock`. A clone needs no private data and no bundled
 weights: `fetch` downloads the pinned public sources and Hugging Face downloads
 the pinned checkpoints on first use. Everything downloaded or trained goes to the
-ignored `work/` directory.
+ignored `work/` directory. New measurements and tables go to the ignored
+`results/`, `custom/results/` and `custom/tables.md` paths.
 
 ```sh
 cd tools/system-category-benchmark
@@ -71,7 +99,7 @@ same audit. Scores, thresholds and errors are unchanged; only TF-IDF wall times
 changed.
 The twelve primary DeBERTa runs took about 2.5 hours (2.4 hours of training) on an
 Apple M4 Mac mini with 16 GB of memory (see the report). PyTorch's MPS backend
-is not bitwise deterministic, so a rerun can differ slightly from the committed
+is not bitwise deterministic, so a rerun can differ slightly from the archived
 results even with the fixed seed (828).
 
 Each DeBERTa run leaves a candidate artifact in `work/runs/<run>/`: the

@@ -153,11 +153,6 @@ DerivedData/
 *.xcuserdata/
 .xcode-cache
 
-# SwiftMail provider qualification
-tools/swiftmail-provider-qualification/.build/
-tools/swiftmail-provider-qualification/.swiftpm/
-artifacts/provider-qualification/
-
 # Mac
 .DS_Store
 

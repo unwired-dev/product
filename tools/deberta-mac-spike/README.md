@@ -8,9 +8,24 @@ Findings and measurements are in [REPORT.md](REPORT.md) and
 
 The export tool, its tests, the shape probes, the unattended run scripts and the
 summarizer were removed in [#2516](https://github.com/unwired-dev/product/issues/2516).
-Their last revision is `005ce243025d04fa69ddf86969be89327555e1a2`; restore them with
-`git checkout 005ce243025d04fa69ddf86969be89327555e1a2 -- tools/deberta-mac-spike`.
-The notes below record what the conversion needed.
+The [last complete spike](https://github.com/unwired-dev/product/tree/005ce243025d04fa69ddf86969be89327555e1a2/tools/deberta-mac-spike)
+includes the export and device instructions. The raw matrices, lifecycle records,
+conversion measurements and shape probe stay with the reports because the
+original device timings and failures cannot be recreated exactly.
+
+## Reproduce the tables
+
+From the repository root, use Python 3.12 and the archived summarizer to check
+the recorded actions and print both tables. This needs no model or device.
+
+```sh
+revision=005ce243025d04fa69ddf86969be89327555e1a2
+spike=tools/deberta-mac-spike
+for matrix in "$spike"/results/*-matrix-*.jsonl; do
+  git show "$revision:$spike/summarize.py" | python3 - --check-matrix "$matrix"
+done
+git show "$revision:$spike/summarize.py" | python3 - --check-states "$spike/results/iphone-states-2026-10-26.jsonl"
+```
 
 ## Conversion
 

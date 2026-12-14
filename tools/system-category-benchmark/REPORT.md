@@ -2,7 +2,7 @@
 
 Corpus v2, 3,561 messages (2,280 train, 616 validation, 665 frozen test). Method,
 data provenance and commands are in the [README](README.md); every number below
-comes from [results/tables.md](results/tables.md), generated from `results/*.json`.
+comes from the [System tables][tables], generated from `results/*.json`.
 
 Corpus v1 was withdrawn after review found an identical newsletter body, one
 SpamAssassin Thread and 107 synthetic sender addresses crossing splits. Corpus v2
@@ -87,8 +87,8 @@ latency budget.
 Seed 828 is the best of three seeds for mDeBERTa with a 512-token body; its
 three-seed mean is 0.88 overall and 0.87 on enriched real mail. All sixteen
 primary runs, twelve additional seed runs, per-category precision and recall,
-coverage, overlap errors and People false positives per slice are in
-[results/tables.md](results/tables.md).
+coverage, overlap errors and People false positives per slice are in the
+[System tables][tables].
 
 ### Coverage and abstention
 
@@ -102,8 +102,8 @@ body-checked mail without automated markers. The synthetic test slices hold only
 
 ### Overlaps and failure patterns
 
-The most frequent errors per minimized-input run are in
-[results/tables.md](results/tables.md).
+The most frequent errors per minimized-input run are in the
+[System tables][tables].
 
 - **Real Uncategorized mail becomes People.** Automated approvals, forwards and
   system notifications written in plain prose are the largest real-random error
@@ -205,3 +205,5 @@ Not implemented here, and those issues are unchanged:
 - Settle the rubric gaps recorded in [corpus/rubric.md](corpus/rubric.md)
   (discussion lists, trading confirmations, corporate transactions, airfare
   marketing) before collecting human labels.
+
+[tables]: https://github.com/unwired-dev/product/blob/24185c6257874f850695fcc55d164271776d2620/tools/system-category-benchmark/results/tables.md
