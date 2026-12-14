@@ -24,6 +24,17 @@ The full run passed 123 of 125 tests. Gmail saved arrivals failed at
 Microsoft search recorded one extra request at `microsoft-history.test.ts:1479`
 and passed on a focused rerun.
 
+## Microsoft history after a late page, 2026-12-14
+
+The [two-store check](https://github.com/unwired-dev/product/issues/4258) passed
+on macOS 27.2.1 with Xcode 27.2. A new Inbox store reopened all 260 messages
+offline after a late page reached the signed Mac store. The check used
+controlled Graph responses and did not exercise live Graph or the app UI.
+
+`mise exec -- zsh native/private-inbox/integration/history.zsh` passed all 51
+Microsoft tests and 124 of 125 overall. The Gmail saved arrivals check failed
+at `gmail-history.test.ts:844` ([#4178](https://github.com/unwired-dev/product/issues/4178)).
+
 ## IMAP saved search and reader recovery, 2026-12-13
 
 On macOS 27.2.1 with Xcode 27.2, `mise exec -- zsh native/private-inbox/integration/history.zsh`
