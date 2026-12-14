@@ -423,8 +423,12 @@ While a saved search of a cached folder is under way, the folder lists its downl
 too, so search covers every message of it this device holds, also offline
 ([#3977](https://github.com/unwired-dev/product/issues/3977)). The history is read from this
 device's encrypted segments only, the segments a commit adds or renames as they change;
-nothing is asked of the server and nothing new is stored. Each folder lists only its own history at its cached UIDVALIDITY, without the rows a
-read or move marked gone. Only the search results show these rows: other windows' lists and the
+nothing is asked of the server and nothing new is stored. Each folder lists only its own history
+at its cached UIDVALIDITY, without the rows a read or move marked gone. Search skips a row
+if its folder or UIDVALIDITY differs from the cache or its ID disagrees with its folder,
+UIDVALIDITY and UID. Other rows in the same segment remain searchable
+([#4188](https://github.com/unwired-dev/product/issues/4188)).
+Only the search results show these rows: other windows' lists and the
 unread counts leave them out, as for [Gmail](gmail-inbox.md#searching-saved-mail). A
 history row shows read state and the star as downloaded, or as changed here since: a change
 the server confirms is saved in the message's downloaded row too, so it still shows once the

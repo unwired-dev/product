@@ -169,6 +169,36 @@ describe('saved search of IMAP downloaded history', () => {
     });
   });
 
+  it('skips downloaded rows with a mismatched folder, UIDVALIDITY or message ID', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 201);
+    const inbox = await opened(imap);
+    const reads = imap.server.reads.length;
+    const end = await searched(inbox, 'INBOX');
+    const expected = ready(inbox.getSnapshot()).messages;
+    const row = inboxRow(inbox, 'INBOX 0');
+    end();
+
+    // The same UID can name different mail in another folder or before a folder reset.
+    const archiveId = `${row.uidValidity}.${row.uid}.Archive`;
+    vi.spyOn(imap.native, 'openMailboxSegment').mockResolvedValueOnce({
+      document: JSON.stringify([
+        { ...row, folder: 'Archive', id: archiveId },
+        { ...row, folder: 'Archive' },
+        { ...row, uidValidity: row.uidValidity - 1 },
+        { ...row, id: 'inconsistent' },
+        row,
+      ]),
+    });
+    const finish = await searched(inbox, 'INBOX');
+    const state = ready(inbox.getSnapshot());
+    expect(state.searchOnly).toStrictEqual([row.id]);
+    expect(state.messages).toStrictEqual(expected);
+    expect(imap.server.reads).toHaveLength(reads);
+    finish();
+  });
+
   it('lists a searched folder’s history without the rows a read found gone', async () => {
     expect.hasAssertions();
     const imap = createImap();

@@ -8,7 +8,7 @@ import type {
 } from './imap-model.ts';
 import type { HistoryProgress } from './inbox-store.ts';
 
-import { inboxFolder, listedMessage } from './imap-model.ts';
+import { inboxFolder, listedMessage, messageId } from './imap-model.ts';
 
 // ponytail: messages per history read and per saved segment, without Gmail's folding; a million
 // messages name 2,000 segments in the document. Fold segments if that ever slows its commits.
@@ -251,11 +251,17 @@ export function searchedHistory(
   }
   const listed = new Set(cache.messages.map(({ id }) => id));
   return history.segments.flatMap(({ name }) =>
-    (read.get(name) ?? []).filter(({ id, left }) => {
-      if (left === true || listed.has(id)) {
+    (read.get(name) ?? []).filter((message) => {
+      if (
+        message.left === true ||
+        listed.has(message.id) ||
+        message.folder !== folder ||
+        message.uidValidity !== cache.uidValidity ||
+        message.id !== messageId(folder, cache.uidValidity, message.uid)
+      ) {
         return false;
       }
-      listed.add(id);
+      listed.add(message.id);
       return true;
     }),
   );
