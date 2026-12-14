@@ -12,9 +12,9 @@ relevant entries of the [domain index](GLOSSARY.md) and the nearest nested
 `AGENTS.md`. When the change touches an area with architecture notes or ADRs,
 read those too: they explain why the code is shaped the way it is.
 
-Follow the [implementation and review workflow](docs/agents/implementation-review.md):
-implement, review in a `sol-loop`, then deliver with the global `full-stop`
-skill.
+Use the latest GPT Astra as lead. Follow [model routing](docs/agents/implementation-review.md#model-routing)
+for implementation, Neon optimization and independent Astra review, then
+deliver with the global `full-stop` skill.
 
 ## Coding principles
 

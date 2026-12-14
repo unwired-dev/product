@@ -1,9 +1,29 @@
 # Implementation and review
 
-One agent implements a change and owns it through delivery with the global
-`full-stop` skill. Sol reviews it in a `sol-loop` before the PR opens. CI and
-the automated PR reviewers (CodeRabbit, Codex) follow under
-[PR delivery](pull-request-babysitting.md).
+## Model routing
+
+Start development threads with the latest GPT Astra as lead. It owns scope,
+claims, integration, verification and delivery with `full-stop`. These role
+assignments override the global skills' model defaults in this repository.
+
+- **Implementation:** Astra can work directly or delegate to the latest GPT
+  Astra, Claude Opus or Gemini Neon, whichever best fits the task. Do not
+  require all three for every change. Give each delegate a clear boundary,
+  acceptance criteria and checks. Keep concurrent edits disjoint.
+- **Optimization:** delegate optimization work to the latest Gemini Neon.
+  Give it a reproducible workload and a metric. Compare before and after
+  under the same conditions and check for behavioral regressions. Report
+  unmeasured results as deferred, not improvements.
+- **Review:** use a fresh, read-only GPT Astra delegate for each code, document
+  or design review round, including rechecks. Neither the lead nor an
+  implementation delegate reviews its own work.
+
+In T3, resolve the latest available models with `orchestrator_capabilities`
+before the first delegation in the thread. Use `delegate_task` with the selected
+provider and model, not an inherited default. If a required model or delegation
+is unavailable, report the blocked step rather than silently substituting
+another model. The lead verifies the integrated result before independent
+review. CI and automated PR reviews still follow [PR delivery](pull-request-babysitting.md).
 
 ## Implement
 
@@ -26,16 +46,17 @@ the automated PR reviewers (CodeRabbit, Codex) follow under
 
 ## Review
 
-Run the `sol-loop` skill on the committed snapshot. Add to its round 1 brief
-the request or issue, the acceptance criteria, anything deferred, the
-architecture notes and ADRs for the area, and the [checklist](#review-checklist)
-with the instruction to apply it. Sol reads the code, not your conclusions
-about it. When T3 delegation or Sol is unavailable, the review is incomplete:
-report the blocker.
+Use the global `sol-loop` procedure on the committed snapshot, but replace its
+reviewer with [Astra](#model-routing) in every round, including when invoked by
+`full-stop`. Keep the round limits, findings ledger and approval criteria. Start
+a new `delegate_task` with role `review`, mode `async` and high reasoning effort.
+Give it the base and head, the request, acceptance criteria, deferred checks,
+relevant architecture notes and ADRs, and the [checklist](#review-checklist).
+The reviewer inspects the diff independently and starts no subagents.
 
-Save Sol's final report and the ledger with the evidence; each finding's
-disposition goes in the PR. A confirmed finding is fixed in every other
-instance of the same defect too.
+Save the final report with the evidence. In the PR, name the actual reviewer
+and verdict and record each finding's disposition. Fix every instance of a
+confirmed defect in scope.
 
 User-visible changes also pass the [design review](#design-review).
 
@@ -127,8 +148,8 @@ in Figma. Implementing existing frames needs no new approval.
    approval settles (an order, a rule, a removed control) into DESIGN.md or the
    owning product document in the same session.
 
-Figma steps need the Figma MCP server. When the current agent lacks it, run the
-step in an agent that has it, such as a Claude subagent. Missing Figma access
+Figma steps need the Figma MCP server. If the lead lacks access, delegate to
+an [implementation model](#model-routing) with access. Missing Figma access
 blocks design-dependent work.
 
 ## Design review
@@ -142,8 +163,8 @@ components, styles, copy, icons, motion, notifications and accessibility labels.
 2. Capture the result on the Mac host and on iPhone and iPad Simulators, in
    Light and Dark and in each size class the design shows, using mock mail
    sessions under [native validation](native-validation.md).
-3. Run the [design judge](design-judge.md) on those captures: the latest GPT
-   Sol measures each one against its frame export until it passes. Differences
+3. Run the [design judge](design-judge.md) on those captures: an independent
+   Astra delegate measures each against its frame export. Differences
    the frames show deliberately between platforms are intended.
 4. Check what the frames cannot show: resize to window sizes the frame doesn't
    show (layouts hold, touch targets stay at least 44pt, content clears
@@ -160,9 +181,10 @@ The implementer chooses reversible details within the acceptance criteria and
 records material assumptions. A question that remains, including how to prove
 a change, goes to the global `council` skill
 (`~/.agents/skills/council/SKILL.md`; this rule invokes it), not to the user:
-give the delegates the question, the options, your recommendation and the code,
-ADRs and requirements it touches, keep them read-only, and act on the answer.
-Record the answer and any disagreement in the PR.
+use the three [implementation models](#model-routing) as read-only advisers
+instead of the default panel. Give them the question, options, recommendation,
+code, ADRs and requirements. Record the decision and any disagreement in the
+PR. Advice does not replace independent Astra review.
 
 Changes to product scope, user-visible behavior beyond the request, privacy
 guarantees or an accepted ADR still need the owner's decision: present the

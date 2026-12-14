@@ -3,8 +3,9 @@
 The design judge decides whether the running app matches its approved Figma
 frames. It is the last step of the [design review](implementation-review.md#design-review)
 and answers any request to align a screen with Figma. The implementer prepares
-**pairs** (a frame export and an app capture of the same state); the latest GPT
-Sol model judges them by measurement. The implementer never grades their own
+**pairs** (a frame export and an app capture of the same state); an independent
+[Astra reviewer](implementation-review.md#model-routing) judges them by
+measurement. The implementer never grades their own
 match: frame links, captions and code reading are not a verdict.
 
 ## 1. Plan the pairs
@@ -16,7 +17,7 @@ and sheets: their anchoring is where native controls drift from the frames.
 
 ## 2. Export the frames
 
-Sol cannot open Figma, so give it files and numbers:
+Give the judge files and measurements so it can review without Figma access:
 
 - **Image:** `get_screenshot` of the frame node, or an in-plugin
   `screenshot({ scale })` through `use_figma` for 2× and 3×. Take both images
@@ -55,9 +56,8 @@ iPad Settings frames), the approved native differences, and owner decisions.
 
 ## 4. Run the judge
 
-Call `orchestrator_capabilities` and pick the newest GPT Sol model
-(`gpt-6.2-sol` on 2026-11-25); read the id each time rather than copying it.
-Start it with `delegate_task`: `role: "review"`, `mode: "async"`, reasoning
+Follow [model routing](implementation-review.md#model-routing). Start a fresh
+Astra judge with `delegate_task`: `role: "review"`, `mode: "async"`, reasoning
 effort `high`, a new `clientRequestId` each round. Brief:
 
 ```

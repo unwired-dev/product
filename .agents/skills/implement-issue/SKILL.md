@@ -8,8 +8,8 @@ description: Implement a GitHub issue in this repository when asked to implement
 Use the current checkout, its GitHub remote, authenticated `gh` and the project
 toolchain. This skill selects and claims the issue; the global `full-stop` skill
 (`~/.agents/skills/full-stop/SKILL.md`) delivers it, and an implementation
-request authorizes it. The [implementation workflow](../../../docs/agents/implementation-review.md)
-owns review and [decision authority](../../../docs/agents/implementation-review.md#decisions);
+request authorizes it. Follow the repository's [model routing](../../../docs/agents/implementation-review.md#model-routing)
+and [decision authority](../../../docs/agents/implementation-review.md#decisions);
 report unavailable prerequisites as blockers.
 
 ## Establish the issue and scope
@@ -128,9 +128,8 @@ taking precedence.
   the [native validation guide](../../../docs/agents/native-validation.md#report-what-the-evidence-proves);
   for user-visible changes, add the
   [design review](../../../docs/agents/implementation-review.md#design-review).
-- **Feedback**: full-stop's `sol-loop` step is the
-  [review](../../../docs/agents/implementation-review.md#review), with its
-  checklist in the brief.
+- **Feedback**: use the [independent Astra review](../../../docs/agents/implementation-review.md#review)
+  for full-stop's feedback step, with the repository checklist in the brief.
 - **PR**: follow the [issue policy](../../../docs/agents/issue-tracker.md). Use a
   closing reference only when the PR fully resolves the issue; a slice's PR
   closes its sub-issue and refers to the parent with `Refs #<parent>`.
