@@ -1308,11 +1308,15 @@ describe('mailbox connections and the unified Inbox', () => {
     expect(gmail.alex.modifies).toStrictEqual([]);
   });
 
-  it('resumes only the paused Gmail history when two connections share message IDs', async () => {
+  it('isolates Gmail history retries and saved bodies when two connections share message IDs', async () => {
     expect.hasAssertions();
-    const { gmail, mailboxes } = await twoMailboxes();
-    const shared = gmail.alex.deliver({ subject: 'Older in Alex' });
-    expect(gmail.other.deliver({ subject: 'Older in Other' })).toBe(shared);
+    const { gmail, mailboxes, base, registration } = await twoMailboxes();
+    const oldest = (name: string) => ({
+      subject: `Older in ${name}`,
+      content: { text: `For ${name}` },
+    });
+    const shared = gmail.alex.deliver(oldest('Alex'));
+    expect(gmail.other.deliver(oldest('Other'))).toBe(shared);
     for (let index = 0; index < 200; index += 1) {
       gmail.alex.deliver();
       gmail.other.deliver();
@@ -1321,8 +1325,8 @@ describe('mailbox connections and the unified Inbox', () => {
     await mailboxes.load();
 
     const connection = (id: string) => mailbox(mailboxes.getSnapshot(), id);
-    const older = () =>
-      inboxMessages(mailboxes.getSnapshot(), everything)
+    const older = (stores = mailboxes) =>
+      inboxMessages(stores.getSnapshot(), everything)
         .filter(({ message }) => message.id === shared)
         .map(({ mailbox: { id }, message }) => [id, message.subject]);
     await vi.waitFor(() => {
@@ -1351,10 +1355,91 @@ describe('mailbox connections and the unified Inbox', () => {
         .map(({ query }) => query.get('pageToken')),
     ).toStrictEqual(['200']);
     expect(gmail.other.requests).toHaveLength(otherRequests);
-    expect(older()).toStrictEqual([
+    const both = [
       [alex, 'Older in Alex'],
       [other, 'Older in Other'],
-    ]);
+    ];
+    expect(older()).toStrictEqual(both);
+    for (const { inbox } of mailboxes.getSnapshot()) {
+      await inbox.readMessage(shared);
+    }
+
+    const requests = () =>
+      gmail.alex.requests.length + gmail.other.requests.length;
+    const beforeReopen = requests();
+    const reopened = createMailboxes(base, registration);
+    await reopened.showSaved();
+    for (const [id, text] of [
+      [alex, 'For Alex'],
+      [other, 'For Other'],
+    ] as const) {
+      const { inbox } = mailbox(reopened.getSnapshot(), id);
+      await inbox.showOlder('INBOX');
+      await inbox.readMessage(shared);
+      expect(inbox.messageBody(shared)).toMatchObject({
+        kind: 'ready',
+        presentation: { readable: { paragraphs: [[{ text }]] } },
+      });
+    }
+    expect(older(reopened)).toStrictEqual(both);
+    expect(requests()).toBe(beforeReopen);
+
+    gmail.alex.remove(shared);
+    await reopened.load();
+    expect(older(reopened)).toStrictEqual([[other, 'Older in Other']]);
+    expect(gmail.alex.cachedBodies().has(shared)).toBe(false);
+    expect(gmail.other.cachedBodies().has(shared)).toBe(true);
+  });
+
+  it('resumes Gmail history at the refused page after authorizing the same mailbox again', async () => {
+    expect.hasAssertions();
+    const { gmail, synthetic, registration, mailboxes } = await twoMailboxes();
+    const delivered = Array.from({ length: 400 }, () => gmail.alex.deliver());
+    const saved = gmail.other.deliver();
+    gmail.alex.failPage('300', { status: 401 });
+    await mailboxes.load();
+
+    const connection = (id: string) => mailbox(mailboxes.getSnapshot(), id);
+    await vi.waitFor(() => {
+      expect(connection(alex).state).toMatchObject({
+        sync: 'authentication',
+        history: { downloaded: 300, complete: false, paused: true },
+      });
+      expect(connection(other).state).toMatchObject({
+        sync: 'current',
+        history: { complete: true },
+      });
+    });
+
+    synthetic.expire('alex@example.invalid');
+    await registration.restore();
+    expect(mailboxes.getSnapshot().map(({ id }) => id)).toStrictEqual([other]);
+    const arrival = gmail.other.deliver();
+    await connection(other).inbox.load();
+    expect(
+      ready(connection(other).state).messages.map(({ id }) => id),
+    ).toStrictEqual([arrival, saved]);
+
+    const beforeAuthorization = gmail.alex.requests.length;
+    await expect(registration.authorizeMailbox(alex)).resolves.toBe(true);
+    await vi.waitFor(() => {
+      expect(connection(alex).state).toMatchObject({
+        sync: 'current',
+        history: { downloaded: 400, complete: true },
+      });
+    });
+    expect(
+      gmail.alex.requests
+        .slice(beforeAuthorization)
+        .filter(({ path }) => path === 'messages')
+        .filter(({ query }) => !query.has('labelIds'))
+        .map(({ query }) => query.get('pageToken')),
+    ).toStrictEqual(['300']);
+    expect(ready(connection(alex).state).messages).toHaveLength(200);
+    await connection(alex).inbox.showOlder('INBOX', 200);
+    expect(
+      ready(connection(alex).state).messages.map(({ id }) => id),
+    ).toStrictEqual(delivered.toReversed());
   });
 
   it('keeps one connection usable and isolated while another needs Gmail again', async () => {

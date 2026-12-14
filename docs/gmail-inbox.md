@@ -2220,6 +2220,13 @@ Gmail responses and reopens native storage for every operation. This proves the
 shared Inbox and native persistence together; React Native bridge, iPhone/iPad
 scrolling and live Gmail qualification remain separate checks.
 
+In the [competing stores check](https://github.com/unwired-dev/product/issues/4244),
+one Inbox store waits to save the last 100 of 300 messages. Gmail deletes the
+oldest message, and a second store finishes the download before the first can
+save its page. Reopening the shared cache offline and scrolling shows all 299
+remaining messages once, newest first, without contacting Gmail. The test uses
+simulated storage and controlled Gmail responses.
+
 In the [expired page token check](https://github.com/unwired-dev/product/issues/4171),
 the download pauses after 300 of 400 messages. On relaunch, the simulated Gmail
 service rejects the saved token. The download starts over, and the Inbox still
@@ -2241,22 +2248,45 @@ with one change pending, while Gmail still has it unread. Reconnecting applies
 the change and resumes at the fourth page. The Inbox lists all 400 messages once,
 in order.
 
+The [interrupted save check](https://github.com/unwired-dev/product/issues/4240)
+uses simulated Gmail and storage. If saving the third page fails, the Inbox
+requests it again on relaunch. If storage saves the page but loses the reply,
+the Inbox resumes at the fourth page. In both cases the newest 200 messages
+remain available while the download is paused, and scrolling after recovery
+shows all 400 messages once, newest first.
+
 In the label recovery test (#4168), Gmail moves an older message from Travel to
 Receipts while the Inbox is closed. The message falls outside both labels’ newest
 200 rows. On relaunch the download resumes at the fourth page. Scrolling both
 labels makes no further Gmail requests and shows the message once, in date order,
 only in Receipts. The test uses controlled Gmail responses and simulated storage.
 
-In the shared mailbox test (#4162), two synthetic Gmail connections have the same
+In the shared mailbox test (#4162, #4252), two synthetic Gmail connections have the same
 message IDs. One download pauses after 200 messages while the other finishes and
 shows its oldest message. Retrying the first resumes at the failed page without
 contacting the second. The unified Inbox then lists each older message once under
-its own connection. This test uses simulated storage and makes no live requests.
+its own connection. After both messages have been opened, each reopens from
+simulated storage with its own text and no Gmail request. When Gmail reports
+one message deleted, only its row and saved body disappear.
+
+In the [reauthorization test](../packages/mail-core/test/mailboxes.test.ts)
+for #4248, Gmail refuses access after 300 of 400 messages. Verification closes
+that Inbox while the second mailbox receives new mail. Authorizing the same
+mailbox again resumes the download at page four. Scrolling shows all 400 messages
+once, newest first. The test simulates Gmail, authorization and local storage.
 
 The unified Trash test (#4175) uses two synthetic Gmail connections with the same
 message ID. Gmail moves one message to the Inbox but loses the reply. Reopening
 the simulated cache shows a pending change only on that connection. Synchronizing
 clears it without a second write and leaves the other message in Trash.
+
+In the queued move test (#4256), the download pauses after 300 of 400 messages.
+Moving the 300th message to Travel hides it from the Inbox while the move waits.
+Gmail deletes Travel, creates another label with the same name and marks the
+message as read. On relaunch the Inbox reports the rejected move and resumes
+at the fourth page. The new label receives no move. Scrolling lists all 400
+messages once, including the read message, without another Gmail request.
+The test uses simulated storage and controlled Gmail responses.
 
 The shared integration tests drive the real synchronization through a controlled
 Gmail API and mailbox cache (`@private-email/mail-core/testing/gmail-mailbox`).
