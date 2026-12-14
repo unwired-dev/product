@@ -17,12 +17,23 @@ public struct MailboxScope: Sendable, Equatable {
   }
 }
 
+// Revision numbers repeat across mailboxes and after recreation.
+public struct MailboxRevision: Sendable, Equatable {
+  public let scope: MailboxScope
+  public let number: Int
+
+  public init(scope: MailboxScope, number: Int) {
+    self.scope = scope
+    self.number = number
+  }
+}
+
 public struct MailboxDocument: Sendable {
-  public let revision: Int
+  public let revision: MailboxRevision
   public let document: String?
   public let cacheOnly: Bool
 
-  public init(revision: Int, document: String?, cacheOnly: Bool) {
+  public init(revision: MailboxRevision, document: String?, cacheOnly: Bool) {
     self.revision = revision
     self.document = document
     self.cacheOnly = cacheOnly
@@ -30,13 +41,14 @@ public struct MailboxDocument: Sendable {
 }
 
 public enum MailboxFailure: Error {
-  case locked, conflict, invalidated, unavailable, cancelled
+  case locked, conflict, invalidated, unavailable, cancelled, authorizationRequired, deviceRevoked
 }
 
 public protocol MailboxStore: Sendable {
   var scope: MailboxScope { get }
   func read() async throws(MailboxFailure) -> MailboxDocument
-  func commit(document: String, expectedRevision: Int) async throws(MailboxFailure) -> Int
+  func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure)
+    -> MailboxRevision
 }
 
 public struct GmailMessageID: Sendable, Equatable {

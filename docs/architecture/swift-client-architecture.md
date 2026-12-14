@@ -117,6 +117,11 @@ provider. The pilot apps have no production sign-in or second writer.
 | `UnwiredRegistration.openMailbox` and `commitMailbox` | `MailboxStore.read` and `commit` | `RegistrationStore` checks revocation, generation and access. `PrivateInboxStore` checks the revision under the file lock and seals the same document.             |
 | `UnwiredRegistration.gmailRequest` and `gmailModify`  | `GmailTransport.request`         | The vault calls `gmail` for Inbox pages and message metadata and `gmailModify` to remove INBOX. The adapter exposes no URL, headers, arbitrary body or credential. |
 
+Each revision carries the account, connection, epoch and generation it was
+read from. A commit to a different scope fails before file access. A refused
+Gmail grant requires mailbox authorization. A revoked device instead triggers
+the vault’s account cleanup and a distinct device-revoked result.
+
 A changed registration, connection incarnation or saved Profile projection
 invalidates a handle. A cache-only connection can read but cannot commit or
 reach Gmail. The Swift pilot refuses another provider subject's or address's

@@ -16,13 +16,20 @@ public struct AppleMailbox: MailboxStore, GmailTransport {
     do {
       let value = try await access.read()
       return MailboxDocument(
-        revision: value.revision, document: value.document, cacheOnly: value.cacheOnly)
+        revision: MailboxRevision(scope: scope, number: value.revision),
+        document: value.document, cacheOnly: value.cacheOnly)
     } catch { throw failure(error) }
   }
 
-  public func commit(document: String, expectedRevision: Int) async throws(MailboxFailure) -> Int {
+  public func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure)
+    -> MailboxRevision
+  {
+    guard expectedRevision.scope == scope else { throw .invalidated }
     do {
-      return try await access.commit(document: document, expectedRevision: expectedRevision)
+      let number = try await access.commit(
+        document: document, expectedRevision: expectedRevision.number,
+        generation: expectedRevision.scope.generation)
+      return MailboxRevision(scope: scope, number: number)
     } catch { throw failure(error) }
   }
 
@@ -49,6 +56,8 @@ public struct AppleMailbox: MailboxStore, GmailTransport {
     case PrivateInboxError.locked: .locked
     case PrivateInboxError.conflict: .conflict
     case PrivateInboxError.mailboxInvalidated: .invalidated
+    case GmailMailboxAccess.AuthorizationFailure.grantRefused: .authorizationRequired
+    case GmailMailboxAccess.AuthorizationFailure.deviceRevoked: .deviceRevoked
     case is CancellationError: .cancelled
     default: .unavailable
     }

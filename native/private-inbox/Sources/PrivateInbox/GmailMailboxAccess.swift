@@ -21,6 +21,10 @@ public struct MailboxSnapshot: Sendable {
 // Issued inside the vault for one registered connection. A caller cannot supply a credential,
 // change the owner of the handle, or turn a cached authorization into provider access.
 @MainActor public final class GmailMailboxAccess {
+  public enum AuthorizationFailure: Error {
+    case grantRefused, deviceRevoked
+  }
+
   private let store: RegistrationStore
   private let gate: RegistrationOperationGate
   public let connection: String
@@ -42,9 +46,10 @@ public struct MailboxSnapshot: Sendable {
     @MainActor init(_ store: RegistrationStore, connection: String) throws {
       guard let saved = try store.load(), let product = saved.product,
         product.pending != true, saved.accountRemoval == nil,
-        let mailbox = saved.connection(connection), mailbox.receipt.mailProvider == .gmail,
-        mailbox.authorizationNeeded != true,
-        store.verifiedMailboxes.contains(connection) || store.cacheOnlyMailboxes.contains(connection)
+        let mailbox = saved.connection(connection), mailbox.receipt.mailProvider == .gmail
+      else { throw PrivateInboxError.mailboxInvalidated }
+      guard mailbox.authorizationNeeded != true else { throw AuthorizationFailure.grantRefused }
+      guard store.verifiedMailboxes.contains(connection) || store.cacheOnlyMailboxes.contains(connection)
       else { throw PrivateInboxError.mailboxInvalidated }
       account = product.productAccountId
       device = product.trustedDeviceId
@@ -87,8 +92,10 @@ public struct MailboxSnapshot: Sendable {
         try validate()
         return value
       }
-    } catch RegistrationError.revoked {
-      throw PrivateInboxError.mailboxInvalidated
+    } catch RegistrationError.revoked, RegistrationError.deleted {
+      throw AuthorizationFailure.deviceRevoked
+    } catch RegistrationError.gmailUnavailable {
+      throw AuthorizationFailure.grantRefused
     }
   }
 
@@ -98,8 +105,9 @@ public struct MailboxSnapshot: Sendable {
     }
   }
 
-  public func commit(document: String, expectedRevision: Int) async throws -> Int {
-    try await perform(preflight: true) {
+  public func commit(document: String, expectedRevision: Int, generation: String) async throws -> Int {
+    guard generation == self.generation else { throw PrivateInboxError.mailboxInvalidated }
+    return try await perform(preflight: true) {
       try await store.writeMailbox(
         connection: connection, address: owner.address, expectedRevision: expectedRevision,
         document: document, generation: generation, history: nil, requireOwner: true).revision

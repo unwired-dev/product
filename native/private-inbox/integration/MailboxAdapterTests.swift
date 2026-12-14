@@ -22,7 +22,8 @@ extension PrivateInboxTests {
       directory: directory, service: service, protectedDataAvailable: { available.withLock { $0 } })
     let google = SyntheticGoogleRegistrationProvider()
     google.scopes = [RegistrationStore.gmailScope]
-    let store = google.store(keys: keys, mailCache: cache, deviceRevoked: { _ in false })
+    var revoked = false
+    let store = google.store(keys: keys, mailCache: cache, deviceRevoked: { _ in revoked })
     _ = try await store.signIn()
     _ = try await store.authorizeGmail()
     let id = MailboxConnection.id(subject: google.subject)
@@ -40,15 +41,32 @@ extension PrivateInboxTests {
     #expect(try Data(contentsOf: file).range(of: Data("Private pilot fixture".utf8)) == nil)
     let opened = try await adapter.read()
     #expect(opened.document == document)
-    #expect(opened.revision == 1)
-    #expect(try await adapter.commit(document: "{}", expectedRevision: opened.revision) == 2)
+    #expect(opened.revision.number == 1)
+    google.subject = "second-mailbox"
+    _ = try await store.authorizeGmail(chooseAccount: true)
+    let otherID = MailboxConnection.id(subject: google.subject)
+    let other = AppleMailbox(try GmailMailboxAccess(
+      store: store, gate: gate, account: account, connection: otherID))
+    let empty = try await other.read()
+    let otherRevision = try await other.commit(document: "{}", expectedRevision: empty.revision)
+    #expect(otherRevision.number == opened.revision.number)
+    let otherFile = directory.appendingPathComponent("mailboxes/\(otherID)/mailbox.enc")
+    let before = try Data(contentsOf: file)
+    let otherBefore = try Data(contentsOf: otherFile)
+    await #expect(throws: MailboxFailure.invalidated) {
+      try await other.commit(document: document, expectedRevision: opened.revision)
+    }
+    #expect(try Data(contentsOf: file) == before)
+    #expect(try Data(contentsOf: otherFile) == otherBefore)
+    let committed = try await adapter.commit(document: "{}", expectedRevision: opened.revision)
+    #expect(committed.number == 2)
     let legacy = try await store.openMailbox(id)
     #expect(legacy["document"] as? String == "{}")
     #expect(legacy["revision"] as? Int == 2)
 
     let ciphertext = try Data(contentsOf: file)
     await #expect(throws: MailboxFailure.conflict) {
-      try await adapter.commit(document: document, expectedRevision: 1)
+      try await adapter.commit(document: document, expectedRevision: opened.revision)
     }
     await #expect(throws: PrivateInboxError.conflict) {
       _ = try await store.commitMailbox(
@@ -61,7 +79,7 @@ extension PrivateInboxTests {
     available.withLock { $0 = false }
     await #expect(throws: MailboxFailure.locked) { try await adapter.read() }
     await #expect(throws: MailboxFailure.locked) {
-      try await adapter.commit(document: document, expectedRevision: 2)
+      try await adapter.commit(document: document, expectedRevision: committed)
     }
     await #expect(throws: PrivateInboxError.locked) { _ = try await store.openMailbox(id) }
     await #expect(throws: PrivateInboxError.locked) {
@@ -77,7 +95,7 @@ extension PrivateInboxTests {
     store.cacheOnlyMailboxes.insert(id)
     #expect(try await adapter.read().cacheOnly)
     await #expect(throws: MailboxFailure.unavailable) {
-      try await adapter.commit(document: document, expectedRevision: 2)
+      try await adapter.commit(document: document, expectedRevision: committed)
     }
     await #expect(throws: MailboxFailure.unavailable) { try await adapter.request(.archive(message)) }
     store.cacheOnlyMailboxes.remove(id)
@@ -103,23 +121,33 @@ extension PrivateInboxTests {
       connection: id, address: google.address, subject: "another-subject", expectedRevision: 2,
       document: document)
     let foreign = try Data(contentsOf: file)
-    #expect(try await store.openMailbox(id)["document"] is NSNull)
+    let replaced = try await store.openMailbox(id)
+    #expect(replaced["document"] is NSNull)
+    let current = MailboxRevision(scope: adapter.scope, number: try #require(replaced["revision"] as? Int))
     await #expect(throws: MailboxFailure.invalidated) { try await adapter.read() }
     await #expect(throws: MailboxFailure.invalidated) {
-      try await adapter.commit(document: "{}", expectedRevision: 3)
+      try await adapter.commit(document: "{}", expectedRevision: current)
     }
     #expect(try Data(contentsOf: file) == foreign)
 
     try database.remove("encryption-key")
     await #expect(throws: MailboxFailure.unavailable) { try await adapter.read() }
     await #expect(throws: MailboxFailure.unavailable) {
-      try await adapter.commit(document: document, expectedRevision: 3)
+      try await adapter.commit(document: document, expectedRevision: current)
     }
     await #expect(throws: PrivateInboxError.unavailable) { _ = try await store.openMailbox(id) }
     #expect(try database.read("encryption-key") == nil)
     #expect(try Data(contentsOf: file) == foreign)
     store.mailboxGenerations[id] = UUID()
     await #expect(throws: MailboxFailure.invalidated) { try await adapter.request(.archive(message)) }
+    google.refreshFailure = RegistrationError.gmailUnavailable
+    await #expect(throws: MailboxFailure.authorizationRequired) {
+      try await other.request(.inbox(pageToken: nil))
+    }
+    google.refreshFailure = nil
+    revoked = true
+    await #expect(throws: MailboxFailure.deviceRevoked) { try await other.read() }
+    #expect(try store.load() == nil)
     #expect(google.gmailRequests.count == 3)
   }
 }
