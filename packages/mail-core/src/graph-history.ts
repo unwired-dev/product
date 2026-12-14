@@ -85,6 +85,24 @@ export const newFolder = (folder: string, total?: number) => ({
   },
 });
 
+// Publish newly listed folders as pending with the listing, before background work can run.
+export const withPendingFolders = (
+  document: MailboxDocument,
+): MailboxDocument => {
+  const history = document.graphHistory;
+  if (history === undefined) {
+    return document;
+  }
+  const saved = new Set(history.folders.map(({ folder }) => folder));
+  const pending = (document.labels ?? []).flatMap(({ id }) =>
+    saved.has(id) ? [] : [newFolder(id)],
+  );
+  return {
+    ...document,
+    graphHistory: withFolders(history, [...history.folders, ...pending]),
+  };
+};
+
 // After Graph expired the folder's delta link, a new round and pass list it again; the last pass
 // stays shown until the new one completes.
 export const restartedFolder = (

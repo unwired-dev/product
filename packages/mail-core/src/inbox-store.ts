@@ -101,7 +101,7 @@ import {
   storedBodies,
 } from './gmail-history.ts';
 import { createGmailReader } from './gmail-reader.ts';
-import { graphProgress } from './graph-history.ts';
+import { graphProgress, withPendingFolders } from './graph-history.ts';
 import { createGraphReader } from './graph-reader.ts';
 import { sanitizeHtml } from './html-sanitizer.ts';
 import { decodedSize, inlineImageLimits } from './inline-images.ts';
@@ -4041,8 +4041,7 @@ export function createInboxStore(
     if (sameListing(document, next)) {
       return { cache, document };
     }
-    const saved = yield* commitOver(cache, document, next);
-    return saved;
+    return yield* commitOver(cache, document, withPendingFolders(next));
   });
 
   // Bodies Gmail could not provide before are read again now that it answers.

@@ -1,3 +1,4 @@
+import * as Arr from 'effect/Array';
 import * as Struct from 'effect/Struct';
 
 import type {
@@ -16,6 +17,30 @@ const historyPage = 500;
 
 const downloaded = (history: ImapFolderHistory) =>
   history.segments.reduce((sum, { count }) => sum + count, 0);
+
+type Segment = ImapFolderHistory['segments'][number];
+
+const segmentOf = (name: string, rows: readonly ImapMessage[]) => ({
+  name,
+  count: rows.length,
+  newest: rows.reduce(
+    (latest, { receivedAt }) => (receivedAt > latest ? receivedAt : latest),
+    '',
+  ),
+});
+
+// Each later pass appends new arrivals. Read unindexed segments first, then the
+// newest possible contributor to the page, without changing the expunge cursor.
+export const pageSegments = (history: ImapFolderHistory) =>
+  Arr.sort(
+    history.segments,
+    ({ newest: a }: Segment, { newest: b }: Segment) => {
+      if (a === b) {
+        return 0;
+      }
+      return a === undefined || (b !== undefined && a > b) ? -1 : 1;
+    },
+  );
 
 // The folders Historical Metadata Backfill downloads, the Inbox first.
 const historyFolders = (document: ImapDocument) => [
@@ -124,7 +149,7 @@ function reconciled(
     return { segments: [...before, ...after], next: at, written: new Map() };
   }
   return {
-    segments: [...before, { name, count: kept.length }, ...after],
+    segments: [...before, segmentOf(name, kept), ...after],
     next: at + 1,
     written: new Map([[name, kept]]),
   };
@@ -194,7 +219,7 @@ export function applyHistoryRead(
     ...history,
     total: read.total,
   };
-  if (base.checking !== undefined) {
+  if (history?.checking !== undefined) {
     const present = new Set(read.present);
     const { segments, next, written } = reconciled(
       base,
@@ -209,6 +234,14 @@ export function applyHistoryRead(
       segments,
       checking: next,
     };
+    // A further drop can be a deletion from a segment we already checked.
+    if (
+      history.checking > 0 &&
+      read.total < history.total &&
+      downloaded(updated) > read.total
+    ) {
+      return { history: { ...updated, checking: 0 }, written, settled: false };
+    }
     return next < segments.length
       ? { history: updated, written, settled: false }
       : { ...decided(updated, read, true), written };
@@ -225,7 +258,7 @@ export function applyHistoryRead(
     segments:
       messages.length === 0
         ? base.segments
-        : [...base.segments, { name, count: messages.length }],
+        : [...base.segments, segmentOf(name, messages)],
     ...(messages.some(({ recipients }) => recipients !== undefined)
       ? { addressed: true as const }
       : {}),
@@ -242,7 +275,13 @@ export function applyHistoryRead(
 export function searchedHistory(
   document: ImapDocument | undefined,
   folder: string,
-  read: ReadonlyMap<string, readonly ImapMessage[]>,
+  {
+    read,
+    gone,
+  }: Readonly<{
+    read: ReadonlyMap<string, readonly ImapMessage[]>;
+    gone: Set<string>;
+  }>,
 ) {
   const cache = document?.mailboxes.find(({ name }) => name === folder)?.cache;
   const history = document?.history?.find((saved) => saved.folder === folder);
@@ -250,7 +289,8 @@ export function searchedHistory(
     return [];
   }
   const listed = new Set(cache.messages.map(({ id }) => id));
-  // A move may mark just one copy. Exclude that identity even if a stale copy comes first.
+  // A move may mark just one copy. Remember it even if the search releases
+  // that segment while a page still holds a stale copy in another.
   for (const { name } of history.segments) {
     for (const row of read.get(name) ?? []) {
       if (
@@ -259,7 +299,7 @@ export function searchedHistory(
         row.uidValidity === cache.uidValidity &&
         row.id === messageId(folder, cache.uidValidity, row.uid)
       ) {
-        listed.add(row.id);
+        gone.add(row.id);
       }
     }
   }
@@ -267,6 +307,7 @@ export function searchedHistory(
     (read.get(name) ?? []).filter((message) => {
       if (
         message.left === true ||
+        gone.has(message.id) ||
         listed.has(message.id) ||
         message.folder !== folder ||
         message.uidValidity !== cache.uidValidity ||
