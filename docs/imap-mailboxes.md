@@ -846,6 +846,14 @@ The same Inbox retries the refused page without a manual refresh or relaunch,
 and local search finds all 501 messages once each. Live password repair on
 devices remains part of [#855](https://github.com/unwired-dev/product/issues/855).
 
+The [unified Archive test](../packages/mail-core/test/unified-mailboxes.test.ts)
+uses two controlled IMAP connections with the same folder name, UIDVALIDITY and
+UID. During saved search, the list includes the first connection’s older message and the
+second connection’s cached message. The ordinary list keeps the cached message
+and excludes the search result throughout, without another server read. This
+checks the shared stores and list filter. Scrolling past the cache on the
+maintained clients remains open in [#4183](https://github.com/unwired-dev/product/issues/4183).
+
 In `test/thread-mail.test.ts`, two replies in one Thread share a UID and UIDVALIDITY
 across Archive and Sent. Opening the Sent reply offline marks only that reply as read.
 After an offline restart, the Inbox message and archived reply still show as unread.
