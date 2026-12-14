@@ -86,6 +86,11 @@
       "dup:f638dc71:2",
       // The apps' sync status, counting unread mail in the list without search-only rows (#3791).
       "dup:cfc1b825:2",
+      // Making helpers private extended existing Mac and mobile matches for remote images,
+      // composer text tools and sync status (#4297). Limit each to two copies pending #3411.
+      "dup:e0dba94f:2",
+      "dup:d97bc348:2",
+      "dup:f384ecc9:2",
     ],
   },
   "ignoreUnresolvedImports": ["**/_generated/**", "./_generated/dataModel.js"],
