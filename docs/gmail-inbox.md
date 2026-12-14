@@ -2233,11 +2233,15 @@ with one change pending, while Gmail still has it unread. Reconnecting applies
 the change and resumes at the fourth page. The Inbox lists all 400 messages once,
 in order.
 
-In the label recovery test (#4168), Gmail moves an older message from Travel to
-Receipts while the Inbox is closed. The message falls outside both labels’ newest
-200 rows. On relaunch the download resumes at the fourth page. Scrolling both
-labels makes no further Gmail requests and shows the message once, in date order,
-only in Receipts. The test uses controlled Gmail responses and simulated storage.
+The label recovery test (#4168, #4262) pauses after downloading 300 of 400
+messages. Gmail moves an older message from Travel to Receipts, but the reply
+is lost and the move stays pending. While the app is closed, the user adds
+Work to that message in Gmail and moves a second older message from Travel
+to Receipts. On relaunch the store clears the pending move without a second
+write and resumes at the fourth page. Scrolling both labels makes no Gmail
+requests. Both messages appear once, in order, in Receipts and neither appears
+in Travel. The first keeps Inbox and Work. The test uses controlled Gmail
+responses and simulated storage.
 
 In the shared mailbox test (#4162), two synthetic Gmail connections have the same
 message IDs. One download pauses after 200 messages while the other finishes and
