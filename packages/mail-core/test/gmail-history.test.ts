@@ -1347,13 +1347,16 @@ describe('gmail history backfill', () => {
     const everything = mailbox(gmail, 400, 0);
     const source = gmail.createLabel('Travel');
     const destination = gmail.createLabel('Receipts');
+    const work = gmail.createLabel('Work');
     const recent = everything.slice(0, 200);
+    const filed = at(everything, 240);
     const moved = at(everything, 250);
     const oldest = at(everything, -1);
     for (const id of [...recent, oldest]) {
       gmail.setLabel(id, source, true);
       gmail.setLabel(id, destination, true);
     }
+    gmail.setLabel(filed, source, true);
     gmail.setLabel(moved, source, true);
 
     const inbox = createInbox(gmail.native);
@@ -1373,27 +1376,52 @@ describe('gmail history backfill', () => {
       });
     }
     await inbox.showOlder(source);
-    expect(ids(shown(inbox, source))).toStrictEqual([...recent, moved]);
+    const trips = shown(inbox, source);
+    expect(ids(trips)).toStrictEqual([...recent, filed, moved]);
+    gmail.failModify({ lost: true });
+    await inbox.organize(
+      at(trips, recent.length),
+      gmailAction.move(destination, source),
+    );
+    expect({
+      pending: ready(inbox.getSnapshot()).pending,
+      labels: new Set(gmail.labelsOf(filed)),
+    }).toStrictEqual({ pending: 1, labels: new Set(['INBOX', destination]) });
     inbox.forget();
 
+    // In Gmail, label the first message and move a second one while the app is closed.
+    gmail.setLabel(filed, work, true);
     gmail.setLabel(moved, source, false);
     gmail.setLabel(moved, destination, true);
     const pages = historyPages(gmail).length;
     const relaunched = createInbox(gmail.native);
     await relaunched.load();
     await backfilled(relaunched);
-    expect(historyPages(gmail).slice(pages)).toStrictEqual(['300']);
+    expect({
+      pages: historyPages(gmail).slice(pages),
+      pending: ready(relaunched.getSnapshot()).pending,
+      writes: gmail.modifies,
+    }).toStrictEqual({
+      pages: ['300'],
+      pending: 0,
+      writes: [{ id: filed, add: [destination], remove: [source] }],
+    });
 
     const requests = gmail.requests.length;
     await relaunched.showOlder(source);
     await relaunched.showOlder(destination);
-    expect(gmail.requests).toHaveLength(requests);
-    expect(ids(shown(relaunched, source))).toStrictEqual([...recent, oldest]);
-    expect(ids(shown(relaunched, destination))).toStrictEqual([
-      ...recent,
-      moved,
-      oldest,
-    ]);
+    const receipts = shown(relaunched, destination);
+    expect({
+      requests: gmail.requests.length,
+      travel: ids(shown(relaunched, source)),
+      receipts: ids(receipts),
+      labels: new Set(at(receipts, recent.length).labels),
+    }).toStrictEqual({
+      requests,
+      travel: [...recent, oldest],
+      receipts: [...recent, filed, moved, oldest],
+      labels: new Set(['INBOX', destination, work]),
+    });
   });
 
   it('rejects a queued move of older mail when Gmail recreates the label under the same name', async () => {
