@@ -806,7 +806,7 @@ controlled `ImapSession`.
 From the workspace root:
 
 ```sh
-mise exec -- pnpm --filter @private-email/mail-core exec vitest run test/imap.test.ts test/imap-organize.test.ts test/imap-send.test.ts test/imap-registration.test.ts test/imap-remote-content.test.ts test/imap-attachments.test.ts test/imap-prefetch.test.ts test/imap-history.test.ts
+mise exec -- pnpm --filter @private-email/mail-core exec vitest run test/imap.test.ts test/imap-organize.test.ts test/imap-send.test.ts test/imap-registration.test.ts test/imap-remote-content.test.ts test/imap-attachments.test.ts test/imap-prefetch.test.ts test/imap-history.test.ts test/imap-search-history.test.ts
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer mise exec -- zsh native/private-inbox/integration/test.zsh ios
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer mise exec -- zsh native/private-inbox/integration/history.zsh
 ```
@@ -929,8 +929,11 @@ With controlled IMAP responses, it also pauses after saving 500 of 501 Archive
 messages. The server recreates Archive with a new UIDVALIDITY and reuses all 501
 UIDs for different messages. On relaunch the store saves each replacement once,
 discards the old page and keeps the Inbox history without downloading it again.
-`native/private-inbox/integration/history.zsh` runs these journeys and the Gmail
-history journeys against the real encrypted store in a signed Mac process.
+`test/imap-search-history.test.ts` searches downloaded mail beyond the newest
+200 messages, keeps a selected message open after search ends and reopens its
+saved body offline after relaunch. `native/private-inbox/integration/history.zsh`
+runs both IMAP suites alongside Gmail and Microsoft history against the encrypted
+store in a signed Mac process with controlled provider responses.
 `test/imap-prefetch.test.ts` saves recent single-part bodies after synchronization
 without reading the source of a message with an attachment, opens them offline, reads
 nothing again at the next synchronization, pauses while the server cannot be reached or

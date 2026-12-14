@@ -11,6 +11,17 @@ The [mobile bootstrap](../expo-client.md) now uses Expo 57.0.25, React Native
 are available on the development host. The maintainer's earlier native-validation
 deferral still applies to unavailable release checks. Mac host evidence follows.
 
+## IMAP saved search and reader recovery, 2026-12-13
+
+On macOS 27.2.1 with Xcode 27.2, `mise exec -- zsh native/private-inbox/integration/history.zsh`
+passed all 143 tests in four suites, including the 19 [IMAP saved search
+tests](../imap-mailboxes.md#validate) added to the signed run for
+[#4177](https://github.com/unwired-dev/product/issues/4177). A reader reopened a
+saved body offline after relaunch. The Gmail saved arrivals check below also
+passed after it waited for synchronization ([#4178](https://github.com/unwired-dev/product/issues/4178)).
+The run used the encrypted Mac store and controlled provider responses. It
+did not exercise live mail servers or the client UI.
+
 ## Gmail page token recovery, 2026-12-13
 
 The [expired page token check](https://github.com/unwired-dev/product/issues/4171)
