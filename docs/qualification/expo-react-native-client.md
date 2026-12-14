@@ -46,6 +46,16 @@ live Graph or the app UI.
 Microsoft tests and 123 of 124 overall. The Gmail saved arrivals check failed
 at `gmail-history.test.ts:844` ([#4178](https://github.com/unwired-dev/product/issues/4178)).
 
+## Microsoft move to a deleted folder, 2026-12-14
+
+The [queued move check](https://github.com/unwired-dev/product/issues/4246)
+passed with signed Mac storage on macOS 27.2.1 (26B131) and Xcode 27.2 (27B52).
+It reopened encrypted mail in a new Inbox store with controlled Graph responses.
+It did not exercise live Graph or the app UI.
+`mise exec -- zsh native/private-inbox/integration/history.zsh` passed 124 of
+125 tests. Only the Gmail saved arrivals check failed at `gmail-history.test.ts:844`
+([#4178](https://github.com/unwired-dev/product/issues/4178)).
+
 ## Microsoft history after delta expiry, 2026-12-13
 
 The [replacement download](../microsoft-mail.md#deterministic-evidence) in

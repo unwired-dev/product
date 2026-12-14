@@ -668,6 +668,13 @@ The new folder's history and list contain exactly its 260 messages, including
 the 60 beyond the recent cache. This checks the store and Graph reader with
 controlled responses. It does not exercise a live Microsoft account.
 
+In [#4246](https://github.com/unwired-dev/product/issues/4246), a move to Projects
+waits for Graph while the Inbox download is paused. The message is older than
+the newest 200. Synthetic Graph replaces Projects with a folder of the same name.
+On relaunch the store retries the original folder ID and reports the refusal.
+The download resumes without repeating a page. Scrolling shows all 300 Inbox
+messages once each, and the replacement folder keeps only its own message.
+
 The macOS runner `native/private-inbox/integration/history.zsh` repeats these tests
 with the signed native store holding the mailbox document and its history segments.
 
