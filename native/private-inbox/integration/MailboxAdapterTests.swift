@@ -26,7 +26,8 @@ extension PrivateInboxTests {
     let store = google.store(keys: keys, mailCache: cache, deviceRevoked: { _ in revoked })
     _ = try await store.signIn()
     _ = try await store.authorizeGmail()
-    let id = MailboxConnection.id(subject: google.subject)
+    let subject = google.subject
+    let id = MailboxConnection.id(subject: subject)
     let gate = RegistrationOperationGate()
     let account = try store.mailboxAccount(id).productAccountId
     let access = try GmailMailboxAccess(store: store, gate: gate, account: account, connection: id)
@@ -138,8 +139,13 @@ extension PrivateInboxTests {
     await #expect(throws: PrivateInboxError.unavailable) { _ = try await store.openMailbox(id) }
     #expect(try database.read("encryption-key") == nil)
     #expect(try Data(contentsOf: file) == foreign)
-    store.mailboxGenerations[id] = UUID()
+    google.subject = subject
+    _ = try await store.authorizeGmail(connection: id)
+    let replacement = AppleMailbox(try GmailMailboxAccess(
+      store: store, gate: gate, account: account, connection: id))
+    try store.markMailbox(id, access: "authorization")
     await #expect(throws: MailboxFailure.invalidated) { try await adapter.request(.archive(message)) }
+    await #expect(throws: MailboxFailure.authorizationRequired) { try await replacement.read() }
     google.refreshFailure = RegistrationError.gmailUnavailable
     await #expect(throws: MailboxFailure.authorizationRequired) {
       try await other.request(.inbox(pageToken: nil))

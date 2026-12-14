@@ -43,20 +43,24 @@ public struct MailboxSnapshot: Sendable {
     let generation: String
     let profiles: Data?
 
-    @MainActor init(_ store: RegistrationStore, connection: String) throws {
+    @MainActor init(
+      _ store: RegistrationStore, account: String, connection: String, matching expected: Owner? = nil
+    ) throws {
       guard let saved = try store.load(), let product = saved.product,
-        product.pending != true, saved.accountRemoval == nil,
+        product.productAccountId == account, product.pending != true, saved.accountRemoval == nil,
         let mailbox = saved.connection(connection), mailbox.receipt.mailProvider == .gmail
       else { throw PrivateInboxError.mailboxInvalidated }
-      guard mailbox.authorizationNeeded != true else { throw AuthorizationFailure.grantRefused }
-      guard store.verifiedMailboxes.contains(connection) || store.cacheOnlyMailboxes.contains(connection)
-      else { throw PrivateInboxError.mailboxInvalidated }
-      account = product.productAccountId
+      self.account = account
       device = product.trustedDeviceId
       address = mailbox.receipt.address
       epoch = mailbox.epoch
       generation = store.mailboxGeneration(connection).uuidString
       profiles = saved.profiles
+      // Stale work must not start authorization recovery for a replacement connection.
+      if let expected, self != expected { throw PrivateInboxError.mailboxInvalidated }
+      guard mailbox.authorizationNeeded != true else { throw AuthorizationFailure.grantRefused }
+      guard store.verifiedMailboxes.contains(connection) || store.cacheOnlyMailboxes.contains(connection)
+      else { throw PrivateInboxError.mailboxInvalidated }
     }
   }
 
@@ -66,14 +70,11 @@ public struct MailboxSnapshot: Sendable {
     self.store = store
     self.gate = gate
     self.connection = connection
-    owner = try Owner(store, connection: connection)
-    guard owner.account == account else { throw PrivateInboxError.mailboxInvalidated }
+    owner = try Owner(store, account: account, connection: connection)
   }
 
   private func validate() throws {
-    guard try Owner(store, connection: connection) == owner else {
-      throw PrivateInboxError.mailboxInvalidated
-    }
+    _ = try Owner(store, account: account, connection: connection, matching: owner)
   }
 
   private func perform<Value>(
@@ -95,6 +96,7 @@ public struct MailboxSnapshot: Sendable {
     } catch RegistrationError.revoked, RegistrationError.deleted {
       throw AuthorizationFailure.deviceRevoked
     } catch RegistrationError.gmailUnavailable {
+      try validate()
       throw AuthorizationFailure.grantRefused
     }
   }
