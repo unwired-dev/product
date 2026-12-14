@@ -1357,6 +1357,57 @@ describe('mailbox connections and the unified Inbox', () => {
     ]);
   });
 
+  it('resumes Gmail history at the refused page after authorizing the same mailbox again', async () => {
+    expect.hasAssertions();
+    const { gmail, synthetic, registration, mailboxes } = await twoMailboxes();
+    const delivered = Array.from({ length: 400 }, () => gmail.alex.deliver());
+    const saved = gmail.other.deliver();
+    gmail.alex.failPage('300', { status: 401 });
+    await mailboxes.load();
+
+    const connection = (id: string) => mailbox(mailboxes.getSnapshot(), id);
+    await vi.waitFor(() => {
+      expect(connection(alex).state).toMatchObject({
+        sync: 'authentication',
+        history: { downloaded: 300, complete: false, paused: true },
+      });
+      expect(connection(other).state).toMatchObject({
+        sync: 'current',
+        history: { complete: true },
+      });
+    });
+
+    synthetic.expire('alex@example.invalid');
+    await registration.restore();
+    expect(mailboxes.getSnapshot().map(({ id }) => id)).toStrictEqual([other]);
+    const arrival = gmail.other.deliver();
+    await connection(other).inbox.load();
+    expect(
+      ready(connection(other).state).messages.map(({ id }) => id),
+    ).toStrictEqual([arrival, saved]);
+
+    const beforeAuthorization = gmail.alex.requests.length;
+    await expect(registration.authorizeMailbox(alex)).resolves.toBe(true);
+    await vi.waitFor(() => {
+      expect(connection(alex).state).toMatchObject({
+        sync: 'current',
+        history: { downloaded: 400, complete: true },
+      });
+    });
+    expect(
+      gmail.alex.requests
+        .slice(beforeAuthorization)
+        .filter(({ path }) => path === 'messages')
+        .filter(({ query }) => !query.has('labelIds'))
+        .map(({ query }) => query.get('pageToken')),
+    ).toStrictEqual(['300']);
+    expect(ready(connection(alex).state).messages).toHaveLength(200);
+    await connection(alex).inbox.showOlder('INBOX', 200);
+    expect(
+      ready(connection(alex).state).messages.map(({ id }) => id),
+    ).toStrictEqual(delivered.toReversed());
+  });
+
   it('keeps one connection usable and isolated while another needs Gmail again', async () => {
     expect.hasAssertions();
     const { gmail, synthetic, registration, mailboxes } = await twoMailboxes();
