@@ -56,7 +56,7 @@ drag-and-drop, printing and individual message export. Native entry points
 preserve Profile and sending context, authentication, Draft-save protection and
 cancellation, and never authorize automatic sending.
 
-[ADR 0059](../adr/0059-replace-the-client-for-a-shared-cross-platform-product.md)
+[ADR 0059](../adr/platform.md#adr-0059-replace-the-client-for-a-shared-cross-platform-product)
 sets App Store distribution for iPhone and iPad and Mac App Store distribution
 for Mac. Direct Mac distribution remains separate follow-up work.
 
@@ -125,7 +125,7 @@ not evidence of a newly outstanding approval.
 
 ### Native integration
 
-- Following [ADR 0059](../adr/0059-replace-the-client-for-a-shared-cross-platform-product.md),
+- Following [ADR 0059](../adr/platform.md#adr-0059-replace-the-client-for-a-shared-cross-platform-product),
   native host modules own URL registration, OS callbacks, default-app selection
   and URL handoff. Shared TypeScript application code validates the request,
   resolves sending context and applies the existing Product Account, Profile,

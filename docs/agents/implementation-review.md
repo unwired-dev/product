@@ -1,9 +1,69 @@
 # Implementation and review
 
-One agent implements a change and owns it through delivery with the global
-`full-stop` skill. Sol reviews it in a `sol-loop` before the PR opens. CI and
-the automated PR reviewers (CodeRabbit, Codex) follow under
-[PR delivery](pull-request-babysitting.md).
+## Model routing
+
+Start development threads with the latest GPT Astra as lead. It owns scope,
+claims, integration, verification and delivery with `full-stop`. These role
+assignments override the global skills' model defaults in this repository.
+
+- **Implementation:** Astra can work directly or delegate to the latest GPT
+  Astra, Claude Opus or Gemini Neon, whichever best fits the task. Do not
+  require all three for every change. Give each delegate a clear boundary,
+  acceptance criteria and checks. Keep concurrent edits disjoint.
+- **Optimization:** delegate optimization work to the latest Gemini Neon.
+  Give it a reproducible workload and a metric. Compare before and after
+  under the same conditions and check for behavioral regressions. Report
+  unmeasured results as deferred, not improvements.
+- **Review:** use a fresh, read-only GPT Astra delegate for each code, document
+  or design review round, including rechecks. Neither the lead nor an
+  implementation delegate reviews its own work.
+
+In T3, resolve the latest available models with `orchestrator_capabilities`
+before the first delegation in the thread. Use `delegate_task` with the selected
+provider and model, not an inherited default. If a required model or delegation
+is unavailable, report the blocked step rather than silently substituting
+another model. The lead verifies the integrated result before independent
+review. CI and automated PR reviews still follow [PR delivery](pull-request-babysitting.md).
+
+### Capacity and handoff
+
+Before delegating or retrying, check provider and harness signals for usage,
+rate limits, context space and concurrency. Stay within reported limits,
+including shared budgets across models. A catalog listing is not a quota.
+When capacity is unknown, keep routine work with the lead and run at most
+one delegate at a time. Never invent a quota or reset time.
+
+| Capacity signal       | Action                                                                                                                |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Astra low             | Reserve capacity for coordination and independent review. Prefer Opus or available Neon for implementation.           |
+| Opus low or exhausted | Prefer Astra or Neon for implementation without spending their reserved capacity.                                     |
+| Neon low              | Reserve it for optimization. Route ordinary implementation to Astra or Opus.                                          |
+| Astra exhausted       | Pause work requiring Astra, including review and rechecks. Do not substitute another reviewer or ship without review. |
+| Neon exhausted        | Continue independent work. Record optimization as deferred and keep any acceptance criterion that requires it open.   |
+
+Use an alternative only for flexible implementation work and only within the
+user's model choices. If no eligible model has capacity, pause that work.
+Respect retry-after or reset signals; do not busy-retry or bypass a shared
+limit. Keep briefs scoped to the relevant files and evidence. Before context
+runs out or work changes hands, record the revision, edits, decisions, checks
+and next unfinished step. Confirm the previous writer has stopped, reconcile
+its changes and resume there. Reuse valid evidence; rerun affected checks
+when inputs change.
+
+## PR scope
+
+Default to one PR for the full requested outcome. Include the changes to shared
+logic, storage, adapters, affected clients, migrations, tests and documentation
+that it needs. Review large changes by tracing the workflow across those layers.
+File count, line count and the number of acceptance criteria are not reasons to
+split. Keep unrelated work out.
+
+Split when the request calls for it, outcomes ship independently, a real
+dependency or approval blocks part of the work, or separate rollout or rollback
+is necessary. Explain the boundary and deliver a complete, verifiable outcome
+on the unblocked side. For example, implement resumable mailbox history with
+checkpointing, restart, error recovery and their tests together. If the behavior
+already works, identify the unmet criterion before proposing more permutations.
 
 ## Implement
 
@@ -17,7 +77,7 @@ the automated PR reviewers (CodeRabbit, Codex) follow under
    button) will draw or anchor differently from its frame, and settle it
    before writing that code: the app follows the frame, or the owner approves
    a frame update or a [Known frame difference](../../DESIGN.md#known-frame-differences).
-3. Implement the smallest complete change and its tests under the
+3. Implement the agreed scope and its tests under the
    [testing policy](testing.md). For code, run
    `mise exec -- scripts/pre-handoff.sh`; it ends with one `pre-handoff: PASS`
    or `FAIL` line. Documentation changes check formatting, links and any
@@ -26,16 +86,17 @@ the automated PR reviewers (CodeRabbit, Codex) follow under
 
 ## Review
 
-Run the `sol-loop` skill on the committed snapshot. Add to its round 1 brief
-the request or issue, the acceptance criteria, anything deferred, the
-architecture notes and ADRs for the area, and the [checklist](#review-checklist)
-with the instruction to apply it. Sol reads the code, not your conclusions
-about it. When T3 delegation or Sol is unavailable, the review is incomplete:
-report the blocker.
+Use the global `sol-loop` procedure on the committed snapshot, but replace its
+reviewer with [Astra](#model-routing) in every round, including when invoked by
+`full-stop`. Keep the round limits, findings ledger and approval criteria. Start
+a new `delegate_task` with role `review`, mode `async` and high reasoning effort.
+Give it the base and head, the request, acceptance criteria, deferred checks,
+relevant architecture notes and ADRs, and the [checklist](#review-checklist).
+The reviewer inspects the diff independently and starts no subagents.
 
-Save Sol's final report and the ledger with the evidence; each finding's
-disposition goes in the PR. A confirmed finding is fixed in every other
-instance of the same defect too.
+Save the final report with the evidence. In the PR, name the actual reviewer
+and verdict and record each finding's disposition. Fix every instance of a
+confirmed defect in scope.
 
 User-visible changes also pass the [design review](#design-review).
 
@@ -127,8 +188,8 @@ in Figma. Implementing existing frames needs no new approval.
    approval settles (an order, a rule, a removed control) into DESIGN.md or the
    owning product document in the same session.
 
-Figma steps need the Figma MCP server. When the current agent lacks it, run the
-step in an agent that has it, such as a Claude subagent. Missing Figma access
+Figma steps need the Figma MCP server. If the lead lacks access, delegate to
+an [implementation model](#model-routing) with access. Missing Figma access
 blocks design-dependent work.
 
 ## Design review
@@ -142,8 +203,8 @@ components, styles, copy, icons, motion, notifications and accessibility labels.
 2. Capture the result on the Mac host and on iPhone and iPad Simulators, in
    Light and Dark and in each size class the design shows, using mock mail
    sessions under [native validation](native-validation.md).
-3. Run the [design judge](design-judge.md) on those captures: the latest GPT
-   Sol measures each one against its frame export until it passes. Differences
+3. Run the [design judge](design-judge.md) on those captures: an independent
+   Astra delegate measures each against its frame export. Differences
    the frames show deliberately between platforms are intended.
 4. Check what the frames cannot show: resize to window sizes the frame doesn't
    show (layouts hold, touch targets stay at least 44pt, content clears
@@ -156,13 +217,16 @@ components, styles, copy, icons, motion, notifications and accessibility labels.
 
 ## Decisions
 
-The implementer chooses reversible details within the acceptance criteria and
-records material assumptions. A question that remains, including how to prove
-a change, goes to the global `council` skill
+The lead decides routine, reversible details within the acceptance criteria
+without convening a panel and records material assumptions. A question that
+remains, including how to prove a change, goes to the global `council` skill
 (`~/.agents/skills/council/SKILL.md`; this rule invokes it), not to the user:
-give the delegates the question, the options, your recommendation and the code,
-ADRs and requirements it touches, keep them read-only, and act on the answer.
-Record the answer and any disagreement in the PR.
+use the three [implementation models](#model-routing) as read-only advisers
+instead of the default panel. Apply [capacity limits](#capacity-and-handoff)
+to the panel too. If needed, collect the three opinions sequentially, not by
+substituting or skipping a member. Give them the question, options, recommendation,
+code, ADRs and requirements. Record the decision and any disagreement in the
+PR. Advice does not replace independent Astra review.
 
 Changes to product scope, user-visible behavior beyond the request, privacy
 guarantees or an accepted ADR still need the owner's decision: present the

@@ -30,4 +30,4 @@ and scheduled recovery cannot select a different client's credentials. Legacy
 token records without a client ID use `APPLE_BUNDLE_ID`. Revocation revalidates
 the recorded client against the current configuration and fails closed if it was
 removed. Successful revocation clears all revocation-token material before data deletion,
-as required by [ADR 0021](../adr/0021-delete-product-accounts-immediately.md).
+as required by [ADR 0021](../adr/accounts.md#adr-0021-delete-product-accounts-immediately).

@@ -2,7 +2,7 @@
 
 Use the typed Private Sync record boundary for product-owned state synchronized through
 [Private Sync](../GLOSSARY.md#language). The privacy and recovery decision
-remains [ADR 0001](../docs/adr/0001-end-to-end-encrypted-product-sync.md); use the established
+remains [ADR 0001](../docs/adr/product-sync.md#adr-0001-end-to-end-encrypted-product-sync); use the established
 domain vocabulary in [`GLOSSARY.md`](../GLOSSARY.md) instead of defining record-specific synonyms.
 
 ## Choose the record shape

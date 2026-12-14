@@ -13,7 +13,7 @@ dependency boundary remain in force.
 
 The `macos` catalog pins React Native macOS 0.83.1, React Native 0.83.10 and React
 19.2.0 in the root workspace and lockfile. This follows the amended
-[ADR 0064](../adr/0064-isolate-mobile-and-macos-native-dependencies.md), which
+[ADR 0064](../adr/platform.md#adr-0064-isolate-mobile-and-macos-native-dependencies), which
 supersedes the issue's original separate-lockfile requirement. Mac views and
 native adapters live in `apps/macos`; `mail-core` imports no UI framework.
 

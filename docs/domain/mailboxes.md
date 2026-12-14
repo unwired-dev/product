@@ -1,9 +1,6 @@
 # Providers and mailboxes
 
-Setup, coding rules, validation and observable requirements remain in this file.
-Architecture notes live in the separate [architecture companion](../architecture/domain/mailboxes.md).
-
-[Domain index](../../GLOSSARY.md) · [behavior notes](../product/mailboxes.md)
+[Domain index](../../GLOSSARY.md) · [behavior notes](../product/mailboxes.md) · [architecture](../architecture/product/mailboxes.md)
 
 The [power-user launch scope](../product/power-user-launch.md) requires Gmail,
 IMAP/SMTP and Microsoft mail. Provider and engine terms also describe the Swift

@@ -14,7 +14,7 @@ store; native credentials never cross the bridge.
 
 The `contracts/errorReportingSchema` entry point contains only declarative Effect
 wire schemas shared by the receiver and client. A separate type-only entry point
-derives its public reporting types from those schemas without runtime imports. The [ADR 0065 amendment](../adr/0065-scope-effect-adoption.md#declarative-wire-schemas-in-contracts)
+derives its public reporting types from those schemas without runtime imports. The [ADR 0065 amendment](../adr/platform.md#declarative-wire-schemas-in-contracts)
 permits this dependency without introducing application logic into contracts.
 
 `host.ts` observes native failures without replacing their result. It decodes only

@@ -17,68 +17,18 @@ comparison baseline. The [evaluation guide](../draft-editor-evaluation.md) and i
 built and proved; the [table-editing plan](../architecture/draft-table-editing.md)
 records the probes of three ways to edit tables.
 
-[#823](https://github.com/unwired-dev/product/issues/823) asks for an adopt, defer
-or reject recommendation. The owner adopted the page on 24 November 2026
-([#2856](https://github.com/unwired-dev/product/issues/2856)). This record is that
-recommendation and the decision it supports. Facts link to their evidence;
-**Judgment** marks the conclusions drawn from them.
+The owner adopted the page conditionally on 24 November 2026
+([#2856](https://github.com/unwired-dev/product/issues/2856)). The
+[evaluation evidence](../draft-editor-evaluation.md#evidence) covers mobile
+simulators and Mac Testing, not physical devices, Apple's models, Release
+performance or battery life. The [semantic differences](../draft-editor-evaluation.md#semantic-mismatches)
+and [host probes](../architecture/draft-table-editing.md#probes) explain the
+rollout gates below.
 
-## Evidence
-
-- **Versions.** Tiptap 3.34.0 (`@tiptap/core`, `@tiptap/pm` and the extensions in
-  the [evaluated packages](../draft-editor-evaluation.md#evaluated-packages)),
-  built by esbuild 0.28.2 into one page, in the patched `react-native-webview`
-  14.0.1 on both hosts. The table probes added `prosemirror-tables` 1.8.5 from
-  `@tiptap/pm`. Tiptap and ProseMirror needed no patch; the existing
-  [WebView patch](../../patches/react-native-webview@14.0.1.patch) is unchanged,
-  and no other native code was added.
-- **Native runs.** iPhone 18 Pro and iPad Pro 11-inch (M5) Simulator journeys and
-  the signed Mac `Testing` journey open, type, format, step Undo and Redo, run
-  rewrites, translation and reply suggestions, edit links, save, relaunch and
-  reopen a Draft through the encrypted Draft store
-  ([Evidence](../draft-editor-evaluation.md#evidence); Mac on 25 November 2026,
-  [#2876](https://github.com/unwired-dev/product/issues/2876)). iPhone and iPad
-  also place, convert and reopen an Inline Image. Assistance results came from
-  the build's synthetic model and Translation, so they prove the bridge and the
-  edit, not Apple's models. No physical device ran.
-- **Host failures.** None stopped the page on a host. Found and fixed during the
-  runs: the review panel under the iPhone keyboard, a result dropped before the
-  page loaded, rotation squeezing the body, the iPhone pill behind the keyboard and
-  the iPad format bar clipping its menu. Still open: the page cannot read file
-  drops on iPhone and iPad without native web-view interception (Mac image paste
-  reads the pasteboard natively since
-  [#2929](https://github.com/unwired-dev/product/issues/2929), and Mac file drops
-  read the drag pasteboard since
-  [#2950](https://github.com/unwired-dev/product/issues/2950)), the
-  first tap on iPhone only focuses the page, and WebKit adds its own iPhone form
-  accessory bar and iPad shortcut group ([probes](../architecture/draft-table-editing.md#probes)).
-- **Semantic differences** from the current composer
-  ([Semantic mismatches](../draft-editor-evaluation.md#semantic-mismatches)): the
-  page drops alignment, color, background and fonts
-  ([#2884](https://github.com/unwired-dev/product/issues/2884) restores them), had
-  no Slash Command Menu (iPhone and iPad have it since
-  [#2952](https://github.com/unwired-dev/product/issues/2952), Mac since
-  [#3010](https://github.com/unwired-dev/product/issues/3010)), showed Inline Images at thumbnail size
-  (at their display width since [#3469](https://github.com/unwired-dev/product/issues/3469);
-  [#2786](https://github.com/unwired-dev/product/issues/2786) adds the caption and handles), and adds Tiptap's
-  extra keyboard shortcuts and **Attach Instead** and **Show Inline**.
-- **Licensing.** Tiptap, ProseMirror and esbuild are MIT and need no paid service
-  or licence key; MIT requires their copyright and licence notices in distributed
-  copies. The page is minified into a string module, which the host bundle's
-  source map lists alone; since
-  [#2916](https://github.com/unwired-dev/product/issues/2916) the page build lists
-  the files it bundles beside that module, so `scripts/licence-inventory.mjs` and
-  the archive's `ThirdPartyNotices.txt` include the page's packages.
-- **Measurements.** The packaged page is about 351 KB. No battery
-  comparison with the current composer was measured:
-  [#822](https://github.com/unwired-dev/product/issues/822) closed without a native
-  result. The only latency comparisons, for gate 5, are in Mac `Testing` builds:
-  typing and formatting feedback
-  ([#2962](https://github.com/unwired-dev/product/issues/2962)), composer opening
-  ([#2955](https://github.com/unwired-dev/product/issues/2955)) and selection
-  changes ([#2951](https://github.com/unwired-dev/product/issues/2951)). Memory on
-  the Mac is recorded by [#2957](https://github.com/unwired-dev/product/issues/2957).
-  The table probes compare behaviour, not speed.
+Tiptap, ProseMirror and esbuild are MIT-licensed. Include their copyright and
+licence notices in distributed copies. Inventory the page build's input files
+as well as its generated string module so the archive's ThirdPartyNotices.txt
+includes those packages ([#2916](https://github.com/unwired-dev/product/issues/2916)).
 
 ## Assessment
 

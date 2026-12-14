@@ -54,7 +54,7 @@ An explicitly requested, device-local, ephemeral, source-linked summary of alrea
 _Avoid_: authoritative summary, background Thread analysis, full-Thread claim
 
 **Background Message Summary**:
-A planned, device-local summary of one message's new content, created without a per-message request while **Mail Assistance Enablement** is on and shown in **Catch Up**. See the [Catch Up requirements](../catch-up.md#summaries) and [ADR 0068](../adr/0068-allow-device-local-background-message-summaries.md).
+A planned, device-local summary of one message's new content, created without a per-message request while **Mail Assistance Enablement** is on and shown in **Catch Up**. See the [Catch Up requirements](../catch-up.md#summaries) and [ADR 0068](../adr/assistance.md#adr-0068-allow-device-local-background-message-summaries).
 _Avoid_: Thread summary, cloud summary, synced summary
 
 **Translation Assistance**:

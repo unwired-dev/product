@@ -13,13 +13,13 @@ their presence does not establish implementation or certification in the new cli
 ## Decisions and scope
 
 - [Power-user Apple launch scope](../../adr/0069-expand-the-apple-launch-to-power-user-mail.md)
-- [Original replacement scope](../../adr/0059-replace-the-client-for-a-shared-cross-platform-product.md)
-- [Keep mailbox authorization device-local](../../adr/0010-device-local-mailbox-authorization.md)
-- [Preserve provider-native mail adapters](../../adr/0011-provider-native-mail-adapters.md)
-- [Require trustworthy mailbox role mapping](../../adr/0014-explicit-mailbox-role-mapping.md)
-- [Queue provider mail actions optimistically](../../adr/0015-optimistic-durable-provider-actions.md)
-- [Require secure mail transport](../../adr/0017-require-secure-mail-transport.md)
-- [Use a qualified third-party mail protocol engine](../../adr/0027-qualified-third-party-mail-protocol-engine.md)
+- [Original replacement scope](../../adr/platform.md#adr-0059-replace-the-client-for-a-shared-cross-platform-product)
+- [Keep mailbox authorization device-local](../../adr/accounts.md#adr-0010-keep-mailbox-authorization-device-local)
+- [Preserve provider-native mail adapters](../../adr/providers.md#adr-0011-preserve-provider-native-mail-adapters)
+- [Require trustworthy mailbox role mapping](../../adr/providers.md#adr-0014-require-trustworthy-mailbox-role-mapping)
+- [Queue provider mail actions optimistically](../../adr/providers.md#adr-0015-queue-provider-mail-actions-optimistically)
+- [Require secure mail transport](../../adr/transport.md#adr-0017-require-secure-mail-transport)
+- [Use a qualified third-party mail protocol engine](../../adr/transport.md#adr-0027-use-a-qualified-third-party-mail-protocol-engine)
 
 [The documentation index](../../README.md) explains ADR precedence and separates
 current replacement work from prototype maintenance and historical plans.
@@ -31,6 +31,10 @@ for accepted Mail Commitments only. The [owning contract](../../product/mail-com
 retains reviewed records with unavailable source links while purging source
 content and proposals. Profile/account deletion still purges both records and
 review decisions.
+
+## Stable Provider Connection Key
+
+The Stable Provider Connection Key is derived from the provider type and **Stable Provider Mailbox Identity** (and verified endpoint when needed).
 
 ## Connection identity and authorization
 

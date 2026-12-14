@@ -8,8 +8,8 @@ description: Implement a GitHub issue in this repository when asked to implement
 Use the current checkout, its GitHub remote, authenticated `gh` and the project
 toolchain. This skill selects and claims the issue; the global `full-stop` skill
 (`~/.agents/skills/full-stop/SKILL.md`) delivers it, and an implementation
-request authorizes it. The [implementation workflow](../../../docs/agents/implementation-review.md)
-owns review and [decision authority](../../../docs/agents/implementation-review.md#decisions);
+request authorizes it. Follow the repository's [model routing](../../../docs/agents/implementation-review.md#model-routing)
+and [decision authority](../../../docs/agents/implementation-review.md#decisions);
 report unavailable prerequisites as blockers.
 
 ## Establish the issue and scope
@@ -29,14 +29,18 @@ report unavailable prerequisites as blockers.
    it, or on an issue the scope grows to include, stops the work unless this
    conversation shows it is your claim or the user asked for a takeover or
    parallel implementation.
-3. Implement a substantial issue (several deliverables or more than one
-   reviewable PR), even an explicitly named one, through sub-issues: take an
-   eligible open sub-issue without `in progress`, or file the smallest
-   reviewable slice as a native sub-issue with its dependencies. The slice
-   restarts this section as the issue you claim, branch for and deliver; the
-   parent stays open without the label. If no slice is actionable, comment once
-   naming the remaining work, then move to the next candidate or report the
-   blocker.
+3. Map the remaining criteria to implementation gaps, missing proof and
+   existing sub-issues. Deliver the selected issue in full by default, using
+   [PR scope](../../../docs/agents/implementation-review.md#pr-scope). When
+   several existing children together deliver that outcome, check eligibility
+   and ownership for each and include them in the same PR. Respect explicit
+   user limits, dependencies and approval gates.
+   Identify all overlapping work using the
+   [ownership rules](../../../docs/agents/issue-tracker.md#ownership-and-closure).
+   Reuse existing tickets before filing a native sub-issue with dependencies
+   for a distinct deliverable. Run the same checks for new tickets. If the
+   remaining work is already claimed, in review or blocked, report that once
+   and skip the candidate or report the blocker.
 4. Set up the branch as in the workflow's
    [Implement](../../../docs/agents/implementation-review.md#implement) step 1
    and record the starting commit. A requested parallel implementation gets its
@@ -45,19 +49,22 @@ report unavailable prerequisites as blockers.
    which. Place changes to avoid conflicts with open PRs touching the same
    modules (`gh pr diff <number> --name-only`), and settle any dependency on
    their unmerged code under decision authority.
-5. Before editing, run `scripts/issue-claim claim <number>` from the task
-   branch, adding `--takeover` or `--parallel` only on the user's request. A
-   refused or failed claim blocks implementation; rerun after a partial
-   failure. Skip it only when a user limit excludes GitHub writes, and say so.
-   Recheck the issue state, claim comments and open PRs before each long phase:
-   a native build, the review and each push.
+5. Before editing, run `scripts/issue-claim claim <number>` on the task branch
+   for every issue you implement. A parent claim never covers its children.
+   Add `--takeover` or `--parallel` only on the user's request. Recheck the
+   issues and their ancestors for overlapping claims and open PRs after
+   claiming, on scope changes, before native builds, review and each push.
+   Stop on a conflict or failed claim. Resolve a partial failure or release
+   acquired claims before moving on. Skip claiming only when a user limit
+   excludes GitHub writes, and say so.
 6. For an absolute criterion (never, always, only) resting on provider or
    protocol behavior, confirm the signal exists, or settle the best-effort rule
    and its residual under decision authority first.
 
 ## Next unblocked issue
 
-Select exactly one issue; this mode does not drain the backlog.
+Select one primary issue, not unrelated backlog items. Its acceptance criteria
+define the outcome, even when several modules or sub-issues are involved.
 
 1. Run `scripts/next-issue` (`--limit <n>` for more than five candidates). Its
    header states what it applies: readiness labels, open closing PRs, native
@@ -90,8 +97,9 @@ Select exactly one issue; this mode does not drain the backlog.
      service).
 3. Read earlier skip notes and recheck their evidence before repeating an
    investigation. Skip with one short comment giving the reason and evidence.
-4. Recheck the winner's live state, labels, blockers and open PRs, then claim
-   it. Report its URL, priority and source, the control result, and why
+4. Recheck the winner's live state, labels, blockers and open PRs, then return
+   to step 2 of [Establish the issue and scope](#establish-the-issue-and-scope).
+   Report its URL, priority and source, the control result, and why
    higher-ranked candidates were skipped. With none eligible, report the
    blockers; never relabel or reprioritize to qualify one.
 5. A replacement selection restarts
@@ -128,12 +136,10 @@ taking precedence.
   the [native validation guide](../../../docs/agents/native-validation.md#report-what-the-evidence-proves);
   for user-visible changes, add the
   [design review](../../../docs/agents/implementation-review.md#design-review).
-- **Feedback**: full-stop's `sol-loop` step is the
-  [review](../../../docs/agents/implementation-review.md#review), with its
-  checklist in the brief.
-- **PR**: follow the [issue policy](../../../docs/agents/issue-tracker.md). Use a
-  closing reference only when the PR fully resolves the issue; a slice's PR
-  closes its sub-issue and refers to the parent with `Refs #<parent>`.
+- **Feedback**: use the [independent Astra review](../../../docs/agents/implementation-review.md#review)
+  for full-stop's feedback step, with the repository checklist in the brief.
+- **PR**: apply the [closing rules](../../../docs/agents/issue-tracker.md#ownership-and-closure)
+  to every resolved issue, including the parent on the final PR.
 
 An investigation without a diff ends in an issue comment with its cases,
 evidence, remaining checks and recommendation, and a report that no PR opened.
@@ -143,13 +149,13 @@ decision, otherwise leave it open with its readiness label.
 ## Hand off
 
 At full-stop's handoff, recheck the criteria against the final diff and
-evidence and confirm the remote PR head holds the reviewed changes. Then end
-ownership with `scripts/issue-claim release <number> --outcome <outcome>` from
+evidence and confirm the remote PR head holds the reviewed changes. End each
+claim with `scripts/issue-claim release <number> --outcome <outcome>` from
 the task branch: `handed-back` when the PR is ready or waits only on human
 approval and closes the issue (its open closing PR keeps `scripts/next-issue`
 off the issue; a `Refs` PR keeps the claim instead), otherwise
 `blocked`, `abandoned` or `closed`. Add `--remaining "<text>"` for a sub-issue.
-Apply the readiness policy to any human-only remainder. Close a parent only
-when no criterion or open sub-issue remains.
+Apply the readiness policy to any human-only remainder. For manual closure,
+wait until every child is closed and all criteria and sign-offs are met.
 
 Add to full-stop's report the issue URL and the claim release.

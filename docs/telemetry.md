@@ -8,7 +8,7 @@ The approved error-reporting implementation slice is tracked in
 [issue #1049](https://github.com/unwired-dev/product/issues/1049), following the
 2026-10-18 interview below. Product analytics remains separate future work.
 The provider decision is recorded in
-[ADR 0071](adr/0071-use-opt-in-posthog-eu-telemetry-on-the-free-plan.md).
+[ADR 0071](adr/diagnostics.md#adr-0071-use-opt-in-posthog-eu-telemetry-on-the-free-plan).
 
 [Vocabulary](domain/privacy-and-sync.md) · [Privacy requirements](product/privacy-and-sync.md)
 

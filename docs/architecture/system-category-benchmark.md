@@ -14,15 +14,15 @@ It imports no application code and writes no Inbox assignments. Public sources
 and generated examples live under ignored `work/`; committed real-mail evidence
 contains source IDs, labels and metrics rather than subjects or bodies.
 
-The comparison follows the [DeBERTa research assessment](../research/deberta-v3-email-classification.md)
+The comparison follows the [DeBERTa research assessment](https://github.com/unwired-dev/product/blob/420990da93c9261fb480783835b9135941f4dffc/docs/research/deberta-v3-email-classification.md)
 for checkpoint totals, task fine-tuning, token budgets including special tokens,
 independent category decisions and separate Czech evaluation. The issue takes
 precedence over the assessment's proposed base-model comparison and native-export
 steps, which are not #828 deliverables. PyTorch fp32 files and sampled training
 allocations are not deployment sizes or native inference evidence.
 
-[ADR 0007](../adr/0007-classification-engine-interface.md) and
-[ADR 0024](../adr/0024-allow-multiple-categories-per-message.md) retain the local,
+[ADR 0007](../adr/categories.md#adr-0007-classification-engine-interface) and
+[ADR 0024](../adr/categories.md#adr-0024-allow-multiple-categories-per-message) retain the local,
 minimized-first boundary, purpose-category overlap, People fallback, Uncategorized
 State and future-only User Override semantics. This tool measures batch input
 variants; it implements no conditional production body access. The Custom slice

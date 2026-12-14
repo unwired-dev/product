@@ -9,20 +9,22 @@ then follow [Expo setup](docs/expo-client.md) and [Mac setup](docs/macos-client.
 
 Before editing, read the issue, the [documentation index](docs/README.md), the
 relevant entries of the [domain index](GLOSSARY.md) and the nearest nested
-`AGENTS.md`. When the change touches an area with architecture notes or ADRs,
-read those too: they explain why the code is shaped the way it is.
+`AGENTS.md`. Read the area's architecture notes and the relevant decisions
+and amendments in the [ADR index](docs/adr/README.md).
 
-Follow the [implementation and review workflow](docs/agents/implementation-review.md):
-implement, review in a `sol-loop`, then deliver with the global `full-stop`
-skill.
+Use the latest GPT Astra as lead. Follow [model routing](docs/agents/implementation-review.md#model-routing)
+for implementation, Neon optimization and independent Astra review. Check
+[capacity](docs/agents/implementation-review.md#capacity-and-handoff) before
+delegating. Deliver with the global `full-stop` skill.
 
 ## Coding principles
 
 - State the acceptance criteria and the checks that prove them before you start.
-- Answer your own questions with the global `council` skill instead of asking the
-  user; see [Decisions](docs/agents/implementation-review.md#decisions).
-- Make the smallest complete change. Match existing style, preserve unrelated
-  working-tree changes and remove only code made unused by this task.
+- Decide routine details directly. Use the global `council` skill for unresolved
+  questions; see [Decisions](docs/agents/implementation-review.md#decisions).
+- Deliver the requested outcome end to end, across packages and clients when
+  needed. Use the [PR scope rule](docs/agents/implementation-review.md#pr-scope).
+  Match existing style and preserve unrelated working-tree changes.
 - Packages are deep modules: read [packages/README.md](packages/README.md) before
   adding a package, an entry point or a cross-package import.
 - Before implementing or reviewing React, React Native or Expo code, load
@@ -85,7 +87,8 @@ as deferred.
 
 ## Deliver
 
-- Update the documentation the change affects.
+- Update the owning guide when behavior, limits or procedures change. Put
+  routine test results in the PR, not a running log in the guide.
 - Add a changeset for runtime behavior or exported API/type changes.
 - Track work in [GitHub Issues](docs/agents/issue-tracker.md) with the
   [triage labels](docs/agents/issue-tracker.md#triage-labels).

@@ -608,7 +608,7 @@ opens.
 Its **Message list** group ([#2222](https://github.com/unwired-dev/product/issues/2222))
 has a **Preview lines** pop-up: None, 1 line (the default), 2 lines or 3 lines.
 Preview length is a synchronized Mail Workflow Preference
-([ADR 0019](adr/0019-sync-mail-workflow-preferences-not-device-state.md)) kept in each Mail Profile's
+([ADR 0019](adr/product-sync.md#adr-0019-sync-mail-workflow-preferences-not-device-state)) kept in each Mail Profile's
 Inbox preferences record beside iPhone and iPad's List density. The Settings
 window has no Mail Profile, so a choice applies to every Profile, and a Profile
 without a choice of its own follows the default Profile's. Inbox rows also

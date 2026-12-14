@@ -29,8 +29,8 @@ repository adds:
   frame export beside the capture, with the [design judge](design-judge.md)'s
   verdict and rounds; links and screenshots without the pairs prove no match.
   A UI PR stays a draft until the judge passes its head.
-  Delegate the capture to the latest available GPT Sol model with high
-  reasoning through `delegate_task`. In each
+  Delegate capture to an [implementation model](implementation-review.md#model-routing)
+  with the required device access, separate from the Astra judge. In each
   capture brief, including retries, tell the delegate to use the
   native runner's cleanup for resources it owns. Have the delegate return any
   verified media and remaining task-owned temporary paths, even if the capture
@@ -73,7 +73,7 @@ Each babysitting pass:
   `main` itself is red, it also files or updates the issue that owns the failure.
 - Treats a failing check that exercises files the PR changed as blocking, even
   when it is not required.
-- Runs a fresh `sol-loop` [review](implementation-review.md#review) on any
+- Runs a fresh [Astra review](implementation-review.md#review) on any
   behavior change made while babysitting before pushing it.
 - Never comments to trigger CodeRabbit or Codex: Codex reviews each push on its
   own, and a comment restarts the merger's 2-hour quiet period.

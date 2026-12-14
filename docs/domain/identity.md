@@ -1,9 +1,6 @@
 # Identity and devices
 
-Setup, coding rules, validation and observable requirements remain in this file.
-Architecture notes live in the separate [architecture companion](../architecture/product/identity.md).
-
-[Domain index](../../GLOSSARY.md) · [behavior notes](../product/identity.md)
+[Domain index](../../GLOSSARY.md) · [behavior notes](../product/identity.md) · [architecture](../architecture/product/identity.md)
 
 Product Account identity and device trust apply to the replacement. Optional
 Mail Profiles are required by the [power-user launch scope](../product/power-user-launch.md).
@@ -76,7 +73,7 @@ A one-time code shown on a device waiting for **Private Sync** keys. A person en
 _Avoid_: pairing code, verification code, PIN
 
 **Trusted Device Record**:
-A sealed **Private Sync** record in which one **Trusted Device** reports its kind and when it was last active, for the account's other Trusted Devices to show ([ADR 0079](../adr/0079-report-trusted-device-kind-and-activity-in-sealed-records.md)).
+A sealed **Private Sync** record in which one **Trusted Device** reports its kind and when it was last active, for the account's other Trusted Devices to show ([ADR 0079](../adr/devices.md#adr-0079-report-a-trusted-devices-kind-and-last-activity-in-sealed-records)).
 _Avoid_: device heartbeat, last seen
 
 **Trusted Device Credential**:

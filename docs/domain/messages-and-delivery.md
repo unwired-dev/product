@@ -1,14 +1,11 @@
 # Messages and delivery
 
-Setup, coding rules, validation and observable requirements remain in this file.
-Architecture notes live in the separate [architecture companion](../architecture/domain/messages-and-delivery.md).
-
-[Domain index](../../GLOSSARY.md) · [behavior notes](../product/messages-and-delivery.md)
+[Domain index](../../GLOSSARY.md) · [behavior notes](../product/messages-and-delivery.md) · [architecture](../architecture/product/messages-and-delivery.md)
 
 The replacement keeps queued delivery on its originating device under
-[ADR 0062](../adr/0062-keep-queued-delivery-on-its-originating-device.md),
+[ADR 0062](../adr/outbox.md#adr-0062-keep-queued-delivery-on-its-originating-device),
 except Scheduled Send, which the provider or any Trusted Device of the Profile
-delivers under [ADR 0076](../adr/0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider.md).
+delivers under [ADR 0076](../adr/outbox.md#adr-0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider).
 
 Each term has one canonical definition in this glossary collection. Use the
 [documentation index](../README.md) and

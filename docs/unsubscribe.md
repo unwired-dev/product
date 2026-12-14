@@ -15,7 +15,7 @@ reader's one-click states and [#3060](https://github.com/unwired-dev/product/iss
 their `mailto:` states, and [#3555](https://github.com/unwired-dev/product/issues/3555),
 a slice of [#2978](https://github.com/unwired-dev/product/issues/2978), counts a
 Gmail list's messages in the banner, under
-[ADR 0044](adr/0044-isolate-standards-based-unsubscribe-actions.md).
+[ADR 0044](adr/inbox.md#adr-0044-isolate-standards-based-unsubscribe-actions).
 
 ## Finding the offer
 
@@ -58,7 +58,7 @@ it, so an offer without a valid `List-Id` has none.
 The check is syntactic. It does not verify that a DKIM signature covers the
 list headers, so the confirmation names the list and the receiving address, and
 the later request boundary will reject non-public destinations
-([ADR 0044](adr/0044-isolate-standards-based-unsubscribe-actions.md)). Header
+([ADR 0044](adr/inbox.md#adr-0044-isolate-standards-based-unsubscribe-actions)). Header
 values stay on the device: they are never logged, sent to Convex or included in
 Product Sync.
 
@@ -235,7 +235,7 @@ offer's Mailing List Identity while a message the list sent at `receivedAt` is
 at most 14 days (`unsubscribeOfferReturnsAfter`) newer than the request, so the
 reader can show it as sent on that date. After that, for another Profile or for
 an offer without a Mailing List Identity, it returns nothing and the message offers Unsubscribe again, as
-[ADR 0044](adr/0044-isolate-standards-based-unsubscribe-actions.md) allows.
+[ADR 0044](adr/inbox.md#adr-0044-isolate-standards-based-unsubscribe-actions) allows.
 
 `record(account, request)` records a confirmed `mailto:` request the same way,
 for `account`, the Product Account that admitted it, and only while that account

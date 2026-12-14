@@ -168,7 +168,7 @@ sizes enter the existing protected attachment store. Encryption, remote-content
 consent, isolated WebKit rendering and cleanup follow
 [the shared reader](gmail-inbox.md#message-reading),
 [ADR 0029](../adr/0029-sanitize-html-before-webkit-rendering.md) and
-[ADR 0030](../adr/0030-gate-incoming-attachment-downloads.md).
+[ADR 0030](../adr/attachments.md#adr-0030-gate-incoming-attachment-downloads-in-message-presentation).
 
 ## Organization and search
 

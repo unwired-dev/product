@@ -204,7 +204,7 @@ cache commits remain closed until verification succeeds. The shared Gmail store
 opens the encrypted cache with a retry notice; retry restores registration first.
 OAuth grant refusal, identity/TLS failure, unknown errors, removal and locked
 storage do not gain this exception. Product Sign-In and mailbox authorization
-remain distinct under [ADR 0061](../adr/0061-separate-product-identity-from-registration-mailbox-authorization.md).
+remain distinct under [ADR 0061](../adr/accounts.md#adr-0061-separate-product-identity-from-registration-mailbox-authorization).
 
 ## Message reading
 
@@ -327,8 +327,8 @@ uses retained-text fallback. This supersedes the earlier native-only observation
 method; it does not enable sender scripts or an application bridge for message
 content. These accepted choices resolve the round-2 B1/B2 requirement conflicts.
 
-The amendments to [ADR 0012](../adr/0012-bounded-encrypted-body-cache.md#amendment--2026-10-06)
-and [ADR 0018](../adr/0018-local-mail-performance-budget.md#amendment--2026-10-06)
+The amendments to [ADR 0012](../adr/local-mail.md#amendment--2026-10-06)
+and [ADR 0018](../adr/local-mail.md#amendment--2026-10-06-1)
 preserve remote-image viewport loading and all other coordinator, cache and
 performance constraints. Remote Message Content remains owned by #763; its
 consent, policy, viewport-plus-margin, isolated transport and separate encrypted
@@ -403,12 +403,12 @@ packaged Mock Mail Sessions prove their respective deterministic contracts.
 Real Keychain/CryptoKit/file checks qualify the native storage boundaries they
 exercise. They do not certify live Gmail authentication or compatibility.
 Protected Gmail, physical-device and distribution qualification remains required
-under [ADR 0060](../adr/0060-pair-mocked-mail-journeys-with-real-integration-evidence.md).
+under [ADR 0060](../adr/testing.md#adr-0060-pair-mocked-mail-journeys-with-real-integration-evidence).
 
 ## Provider organization
 
 Issue #607 adds ordered Gmail-only label actions under
-[ADR 0015](../adr/0015-optimistic-durable-provider-actions.md).
+[ADR 0015](../adr/providers.md#adr-0015-queue-provider-mail-actions-optimistically).
 TypeScript constructs add/remove label intent; native validates the alphanumeric
 message ID, label IDs and the bounded count, builds the JSON body, and performs
 one credentialed POST to `messages/<id>/modify`. Native credential custody,
@@ -498,7 +498,7 @@ until authoritative reconciliation or current explicit consent binds them.
 ## Received attachment ownership
 
 Issue [#610](https://github.com/unwired-dev/product/issues/610) implements the on-demand
-Gmail slice of [ADR 0030](../adr/0030-gate-incoming-attachment-downloads.md).
+Gmail slice of [ADR 0030](../adr/attachments.md#adr-0030-gate-incoming-attachment-downloads-in-message-presentation).
 `message-body.ts` derives descriptors from the MIME tree without an attachment
 request, excluding readable parts, resolved inline images and all attached-message
 subtrees. Any Gmail MIME type or Content-Type header token declaring

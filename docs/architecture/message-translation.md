@@ -49,9 +49,9 @@ controls for a superseded target from restarting or cancelling its replacement.
 
 ## Decisions and evidence
 
-[ADR 0052](../adr/0052-keep-mail-assistance-on-device-and-input-bound.md),
-[ADR 0059](../adr/0059-replace-the-client-for-a-shared-cross-platform-product.md)
-and [ADR 0060](../adr/0060-pair-mocked-mail-journeys-with-real-integration-evidence.md)
+[ADR 0052](../adr/assistance.md#adr-0052-keep-mail-assistance-on-device-and-input-bound),
+[ADR 0059](../adr/platform.md#adr-0059-replace-the-client-for-a-shared-cross-platform-product)
+and [ADR 0060](../adr/testing.md#adr-0060-pair-mocked-mail-journeys-with-real-integration-evidence)
 own the privacy, replacement and qualification boundaries. This slice exposes
 explicit target-language selection and installed-only translation. It provides no
 source-language override or in-app language-download presentation;

@@ -357,11 +357,9 @@ remain release prerequisites, with unavailable checks recorded as deferred.
 - Google's [delegate management API](https://developers.google.com/workspace/gmail/api/guides/delegate_settings)
   requires service-account/domain-wide authority. It does not establish that an
   ordinary user's OAuth token can read or send from a mailbox delegated to them
-  in Gmail's interface. No supported path for that use of the existing native
-  public-client grant was established by this research, and the
-  [Gmail delegation spike](../gmail-delegation-spike.md) found none in Google's
-  current documentation. Do not treat separately authorizing another person's
-  mailbox as verified delegation support.
+  in Gmail's interface. The [delegation study](https://github.com/unwired-dev/product/blob/420990da93c9261fb480783835b9135941f4dffc/docs/gmail-delegation-spike.md)
+  found no supported path for the native public-client grant. Authorizing
+  another person's mailbox separately does not establish delegation support.
 - IMAP [namespaces](https://www.rfc-editor.org/rfc/rfc2342.html) and
   [ACL rights](https://www.rfc-editor.org/rfc/rfc4314.html) depend on server
   capabilities and granted rights. Discovering a shared folder does not establish
@@ -457,9 +455,6 @@ The approved first archive formats are EML and MBOX.
 | Delegation                    | [#1331](https://github.com/unwired-dev/product/issues/1331), [#1332](https://github.com/unwired-dev/product/issues/1332), [#1333](https://github.com/unwired-dev/product/issues/1333), [#1334](https://github.com/unwired-dev/product/issues/1334), [#1335](https://github.com/unwired-dev/product/issues/1335)                                                                                                                                                                                                                                                                                                                  |
 | Portability and system search | [#1336](https://github.com/unwired-dev/product/issues/1336), [#1337](https://github.com/unwired-dev/product/issues/1337), [#1338](https://github.com/unwired-dev/product/issues/1338), [#1339](https://github.com/unwired-dev/product/issues/1339), [#1340](https://github.com/unwired-dev/product/issues/1340)                                                                                                                                                                                                                                                                                                                  |
 
-The independent evidence tasks are Gmail delegation [#1335](https://github.com/unwired-dev/product/issues/1335) and
-Microsoft mailbox import fidelity [#1340](https://github.com/unwired-dev/product/issues/1340). Each must return a supported
-path with reproducible evidence or a concrete blocker, without changing runtime
-scope or the credential model. The
-[Microsoft import fidelity spike](../microsoft-import-fidelity-spike.md) found
-that Graph creates only Drafts from MIME; IMAP `APPEND` awaits live proof.
+The [Microsoft import study](https://github.com/unwired-dev/product/blob/420990da93c9261fb480783835b9135941f4dffc/docs/microsoft-import-fidelity-spike.md)
+found that Graph creates only Drafts from MIME. IMAP `APPEND` still needs live
+proof before it can be treated as a supported import path.

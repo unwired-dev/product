@@ -8,7 +8,7 @@ Architecture notes live in the separate [architecture companion](../architecture
 Privacy and encryption boundaries remain applicable. Category-Aware Notification
 and Generic Notification Fallback retain prototype meanings; replacement
 notification behavior comes from
-[ADR 0063](../adr/0063-notify-for-new-inbox-mail-without-categorization.md).
+[ADR 0063](../adr/notifications.md#adr-0063-notify-for-new-inbox-mail-without-categorization).
 
 These observable requirements were separated from the former monolithic glossary
 and its implementation notes.
@@ -82,7 +82,7 @@ readable Draft content or provider credentials.
 
 ## Historical category-based notification defaults
 
-[ADR 0063](../adr/0063-notify-for-new-inbox-mail-without-categorization.md)
+[ADR 0063](../adr/notifications.md#adr-0063-notify-for-new-inbox-mail-without-categorization)
 replaces these defaults for the focused release.
 
 - A **Category-Aware Notification** depends on local **System Categorization**

@@ -122,7 +122,7 @@ certificate and counts as **Secure Mail Transport**. A different certificate
 fails closed before authentication and offers to replace the pinned certificate,
 showing both fingerprints. Each endpoint's fingerprint joins the reviewed
 non-secret connection definition of
-[ADR 0010](0010-device-local-mailbox-authorization.md) and synchronizes through
+[ADR 0010](accounts.md#adr-0010-keep-mailbox-authorization-device-local) and synchronizes through
 Private Sync, so the person's other Trusted Devices require the same certificate
 without an unauthenticated first contact of their own. Catalogued or
 DNS-discovered endpoints, Gmail and Microsoft never offer a pinned certificate.
@@ -133,26 +133,26 @@ This follows launch.
 
 This ADR supersedes only the clauses named here.
 
-- [ADR 0066](0066-admit-devices-only-through-authorized-enrollment.md): "no
+- [ADR 0066](devices.md#adr-0066-admit-devices-only-through-authorized-enrollment): "no
   push is sent" for enrollment requests. Everything a Pending Device may and may
   not do, admission, recovery proof, limits and tombstone protections stand.
 - [ADR 0057](0057-present-composing-inside-the-mail-shell.md): the Mac saving
   amendment's acceptance that edits are lost if the app ends, and the same
   consequence of the iPhone and iPad amendment. The explicit Save and Close
   contract stands.
-- [ADR 0001](0001-end-to-end-encrypted-product-sync.md) and
-  [ADR 0061](0061-separate-product-identity-from-registration-mailbox-authorization.md):
+- [ADR 0001](product-sync.md#adr-0001-end-to-end-encrypted-product-sync) and
+  [ADR 0061](accounts.md#adr-0061-separate-product-identity-from-registration-mailbox-authorization):
   the user-held Recovery Key as the only fallback when no Trusted Device remains.
   The optional iCloud Keychain copy is a second one. Key custody stays outside
   the backend, and the revocation guarantees of
-  [ADR 0020](0020-revoke-devices-with-sync-key-rotation.md) and
-  [ADR 0070](0070-seal-key-rotations-to-each-remaining-trusted-device.md) stand:
+  [ADR 0020](revocation.md#adr-0020-revoke-devices-with-product-sync-key-rotation) and
+  [ADR 0070](revocation.md#adr-0070-seal-key-rotations-to-each-remaining-trusted-device) stand:
   a Device Revocation never writes the replacement key to iCloud Keychain, and
   turning the copy on again is the person's explicit, warned choice.
-- [ADR 0063](0063-notify-for-new-inbox-mail-without-categorization.md): generic
+- [ADR 0063](notifications.md#adr-0063-notify-for-new-inbox-mail-without-categorization): generic
   content as the default and previews as opt-in. Device evaluation and the
   per-connection switches stand.
-- [ADR 0006](0006-local-metadata-search-provider-full-text-search.md) and
+- [ADR 0006](local-mail.md#adr-0006-local-metadata-search-and-provider-full-text-search) and
   [ADR 0069](0069-expand-the-apple-launch-to-power-user-mail.md): provider search
   only on an explicit request, and in ADR 0069 the generic-by-default and
   optional-preview notification controls. Offline body search, coverage and the
@@ -162,17 +162,17 @@ This ADR supersedes only the clauses named here.
   remote-content choice for one sender beside one-message consent, the device
   policy and the per-connection override. Image admission, Ask as the default,
   link inspection and WebKit isolation stand.
-- [ADR 0030](0030-gate-incoming-attachment-downloads.md): the 25 MB limit on one
+- [ADR 0030](attachments.md#adr-0030-gate-incoming-attachment-downloads-in-message-presentation): the 25 MB limit on one
   attachment download. Explicit download, integrity checks, file protection, the
   evicting store and the 40 MB bounds on buffered reads stand.
-- [ADR 0017](0017-require-secure-mail-transport.md) and
-  [ADR 0028](0028-restore-tls-1-2-minimum.md): "valid server identity", "rejects
+- [ADR 0017](transport.md#adr-0017-require-secure-mail-transport) and
+  [ADR 0028](transport.md#adr-0028-restore-the-tls-12-minimum): "valid server identity", "rejects
   certificate failures" and "no invalid-certificate override", for a pinned
   certificate on an IMAP or SMTP endpoint the person entered by hand. The TLS 1.2
   minimum, TLS before authentication, the STARTTLS rules and system validation
   of every other connection stand. The **Secure Mail Transport** definition now
   includes a connection to a pinned certificate, so the password rule of
-  [ADR 0010](0010-device-local-mailbox-authorization.md) applies to it unchanged.
+  [ADR 0010](accounts.md#adr-0010-keep-mailbox-authorization-device-local) applies to it unchanged.
 
 Decisions 5, 6 and 10 replace behavior that the feature guides describe and
 no ADR decided. So do the account page opening before the Inbox while a Recovery
@@ -183,9 +183,9 @@ downloaded attachments when the reader closes or the app relaunches (decision 12
 Letting a Pending Device read its own mail before admission was proposed with
 decision 1 and is not decided. Trusted Device status gates provider access, the
 action queue and the send claim in
-[ADR 0010](0010-device-local-mailbox-authorization.md),
-[ADR 0015](0015-optimistic-durable-provider-actions.md) and
-[ADR 0062](0062-keep-queued-delivery-on-its-originating-device.md), so it needs a
+[ADR 0010](accounts.md#adr-0010-keep-mailbox-authorization-device-local),
+[ADR 0015](providers.md#adr-0015-queue-provider-mail-actions-optimistically) and
+[ADR 0062](outbox.md#adr-0062-keep-queued-delivery-on-its-originating-device), so it needs a
 design of its own
 ([#2010](https://github.com/unwired-dev/product/issues/2010)).
 

@@ -35,7 +35,7 @@ The [operational inventory and release actions](../google-registration.md#produc
 own the current scopes, disclosures and Google verification requirements.
 The relay persists Gmail history IDs in `gmailPushVerificationSignals`, connection
 proof fields and scheduled wake arguments. This conflicts with
-[ADR 0002](../adr/0002-device-held-mail-provider-tokens-with-push-relay.md)'s
+[ADR 0002](../adr/notifications.md#adr-0002-device-held-mail-provider-tokens-with-push-relay)'s
 transient push-payload requirement. The inventory records the actual data flow;
 it does not amend that decision. Resolve the retention conflict before production
 qualification and reassess Google's requirements against the resulting flow.

@@ -70,7 +70,7 @@ lists the launch requirements it adds and the follow-ups after launch.
 
 ## Private Cloud Mail Assistance amendment — 2026-10-28
 
-[ADR 0075](0075-prefer-private-cloud-compute-for-separately-authorized-mail-assistance.md)
+[ADR 0075](assistance.md#adr-0075-prefer-private-cloud-compute-for-separately-authorized-mail-assistance)
 qualifies the retained on-device-only assistance requirement with a separately
 opted-in PCC mode. It adds no core-mail or on-device release gate and leaves the
 other launch requirements unchanged. Background PCC remains deferred.
@@ -80,9 +80,9 @@ other launch requirements unchanged. Background PCC remains deferred.
 The owner confirmed the [additional launch requirements](../product/power-user-launch.md#confirmed-scope-additions-from-2026-10-24),
 including larger Microsoft sends, invitation responses with separate optional
 calendar addition, automatic valid organizer updates for opted-in events and
-lossless provider-hosted Draft editing. [ADR 0074](0074-use-provider-hosted-drafts-for-cross-client-editing.md)
+lossless provider-hosted Draft editing. [ADR 0074](drafts.md#adr-0074-use-provider-hosted-drafts-for-cross-client-editing)
 records the changed Draft authority and privacy tradeoff.
-[ADR 0045](0045-keep-contact-and-event-content-out-of-product-sync.md#invitation-launch-amendment-2026-10-24)
+[ADR 0045](attachments.md#adr-0045-invitation-launch-amendment-2026-10-24)
 records the narrow supersession of repeated Calendar review. Other privacy,
 delivery and platform requirements remain in force. Runtime work remains pending;
 the specification owns qualification coverage.
@@ -161,27 +161,27 @@ provider and Profile work.
 
 This decision supersedes only the affected launch-scope clauses:
 
-- [ADR 0059](0059-replace-the-client-for-a-shared-cross-platform-product.md):
+- [ADR 0059](platform.md#adr-0059-replace-the-client-for-a-shared-cross-platform-product):
   Gmail-only launch, deferral of optional Profiles and deterministic Mail Rules,
   fixed 500 MB ordinary body-cache launch policy, and provider-only body search.
-- [ADR 0060](0060-pair-mocked-mail-journeys-with-real-integration-evidence.md):
+- [ADR 0060](testing.md#adr-0060-pair-mocked-mail-journeys-with-real-integration-evidence):
   Gmail-only first-release integration scope. Real IMAP/SMTP and Microsoft
   evidence is now required too.
-- [ADR 0061](0061-separate-product-identity-from-registration-mailbox-authorization.md):
+- [ADR 0061](accounts.md#adr-0061-separate-product-identity-from-registration-mailbox-authorization):
   Gmail-only mailbox setup scope. Product identity, device trust and each
   provider's verified mailbox consent remain separate.
-- [ADR 0006](0006-local-metadata-search-provider-full-text-search.md):
+- [ADR 0006](local-mail.md#adr-0006-local-metadata-search-and-provider-full-text-search):
   provider-only full-text search for launch. Downloaded bodies are searchable
   offline without adding a backend-readable index.
-- [ADR 0012](0012-bounded-encrypted-body-cache.md) and
-  [ADR 0030](0030-gate-incoming-attachment-downloads.md): fixed ordinary-cache
+- [ADR 0012](local-mail.md#adr-0012-use-local-first-metadata-and-a-bounded-encrypted-body-cache) and
+  [ADR 0030](attachments.md#adr-0030-gate-incoming-attachment-downloads-in-message-presentation): fixed ordinary-cache
   launch quota and eviction of explicitly retained offline content. Existing
   encryption, resource admission, remote-content consent and cleanup remain.
 
 The privacy, enrollment, recovery, deletion and transport decisions remain in
 force. The originating-device Outbox, default 10-second Undo Send, required
 content-free atomic Convex send admission and uncertain-outcome protections in
-[ADR 0062](0062-keep-queued-delivery-on-its-originating-device.md) apply to every
+[ADR 0062](outbox.md#adr-0062-keep-queued-delivery-on-its-originating-device) apply to every
 launch provider. Provider expansion creates no automatic cross-device delivery
 takeover, backend-held provider credentials or alternate uncoordinated send path.
 

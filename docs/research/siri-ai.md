@@ -348,7 +348,7 @@ PCC consent, and an Agent Connection authorize different scoped behaviors.
 Neither Apple's general Siri setup consent nor the use of PCC settles Unwired's
 mail-specific disclosure, permission or retention contract.
 [ADR 0073](../adr/0073-separate-external-agent-access-from-on-device-assistance.md),
-[ADR 0075](../adr/0075-prefer-private-cloud-compute-for-separately-authorized-mail-assistance.md),
+[ADR 0075](../adr/assistance.md#adr-0075-prefer-private-cloud-compute-for-separately-authorized-mail-assistance),
 [assistance requirements](../product/assistance.md),
 [Agent access requirements](../product/agent-access.md).
 
