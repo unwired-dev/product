@@ -78,6 +78,7 @@
     var cacheOnly = false
     var valid = true
     private var competingPageAt: Int?
+    private var replaceAtDispatch = false
 
     init(scope: MailboxScope, provider: ArchiveTranscript, url: URL) {
       self.scope = scope
@@ -88,6 +89,7 @@
     func offline(_ value: Bool) { cacheOnly = value }
     func invalidate() { valid = false }
     func racePage(at revision: Int) { competingPageAt = revision }
+    func replaceBeforeWrite() { replaceAtDispatch = true }
 
     func read() throws(MailboxFailure) -> MailboxDocument {
       guard valid else { throw .invalidated }
@@ -105,9 +107,10 @@
       guard current.revision == expectedRevision else { throw .conflict }
       if competingPageAt == expectedRevision.number, let latest = current.document {
         competingPageAt = nil
-        _ = try commit(
-          document: latest.replacingOccurrences(of: #""historyId":"2""#, with: #""historyId":"3""#),
-          expectedRevision: expectedRevision)
+        let page = expectedRevision.number == 0
+          ? unread(latest)
+          : latest.replacingOccurrences(of: #""historyId":"2""#, with: #""historyId":"3""#)
+        _ = try commit(document: page, expectedRevision: expectedRevision)
         throw .conflict
       }
       let file = File(revision: expectedRevision.number + 1, document: document)
@@ -118,17 +121,24 @@
 
     func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
       guard valid, !cacheOnly else { throw .invalidated }
+      if replaceAtDispatch, case .archive = request { await provider.recreate() }
       return try await provider.request(request)
     }
   }
 
-  private func seed(_ url: URL, target: String, count: Int = 1) throws {
+  private func unread(_ document: String) -> String {
+    document.replacingOccurrences(of: #""unread":false"#, with: #""unread":true"#)
+      .replacingOccurrences(of: #"["INBOX"]"#, with: #"["INBOX","UNREAD"]"#)
+  }
+
+  private func seed(_ url: URL, target: String, count: Int = 1, initiallyUnread: Bool = false) throws {
     let messages = (0..<count).map { index in
       let id = index == 0 ? target : "m\(index)"
       return #"{"id":"\#(id)","threadId":"original","sender":"","address":"","subject":"","preview":"","receivedAt":"2026-12-14T10:00:00.000Z","unread":false,"labels":["INBOX"]}"#
     }
     let document = #"{"version":1,"messages":[\#(messages.joined(separator: ","))],"checkpoint":{"kind":"current","historyId":"1"}}"#
-    try JSONEncoder().encode(Mailbox.File(revision: 0, document: document)).write(to: url)
+    let file = Mailbox.File(revision: 0, document: initiallyUnread ? unread(document) : document)
+    try JSONEncoder().encode(file).write(to: url)
   }
 
   private func scope(_ connection: String, account: String = "test", epoch: String = "1") -> MailboxScope {
@@ -281,11 +291,43 @@
     #expect(await gmail.requests == 0)
     #expect(try Data(contentsOf: url) == queued)
 
+    let racing = ArchiveTranscript(scope: fresh, target: "132", replies: [.ok])
+    let pending = Mailbox(scope: fresh, provider: racing, url: url)
+    await pending.replaceBeforeWrite()
+    await #expect(throws: MailboxFailure.invalidated) {
+      try await MailboxWorker(mailbox: pending, profile: "personal").reconnect()
+    }
+    #expect(await racing.effects == 0)
+
     // A restart renews the vault generation without changing the persistent epoch.
     let renewed = scope("original")
     let available = ArchiveTranscript(scope: renewed, target: "132", replies: [.ok])
     let valid = Mailbox(scope: renewed, provider: available, url: url)
     try await MailboxWorker(mailbox: valid, profile: "personal").reconnect()
     #expect(await available.effects == 1)
+  }
+
+  @Test(arguments: [false, true])
+  func undoUsesConfirmedReadStateAfterArchive(race: Bool) async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    try seed(url, target: "132", initiallyUnread: !race)
+    let owner = scope("labels")
+    let provider = ArchiveTranscript(scope: owner, target: "132", replies: [.ok, .ok])
+    let mailbox = Mailbox(scope: owner, provider: provider, url: url)
+    let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    let row = try #require(try await snapshot(inbox).rows.first)
+    if race { await mailbox.racePage(at: 0) }
+    let receipt = try await worker.archive(row, in: inbox)
+    let pending = try #require(try await mailbox.read().document)
+    let saved = try JSONDecoder().decode(Saved.self, from: Data(pending.utf8))
+    #expect(saved.pending?.first?.message.unread == true)
+    try await worker.reconnect()
+    try await worker.undo(receipt, in: inbox)
+    try await worker.reconnect()
+    let restored = try #require(try await snapshot(inbox).rows.first)
+    #expect(restored.message.labels == ["INBOX"])
+    #expect(!restored.message.unread)
   }
 #endif

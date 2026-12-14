@@ -92,7 +92,7 @@ extension PrivateInboxTests {
     available.withLock { $0 = true }
     #expect(try Data(contentsOf: file) == ciphertext)
 
-    let message = GmailMessageID(scope: adapter.scope, id: "101")
+    let message = GmailMessageID(scope: adapter.scope, id: "101", threadId: "2")
     store.verifiedMailboxes.remove(id)
     store.cacheOnlyMailboxes.insert(id)
     #expect(try await adapter.read().cacheOnly)
@@ -115,7 +115,7 @@ extension PrivateInboxTests {
       "addLabelIds": [], "removeLabelIds": ["INBOX"],
     ])
     await #expect(throws: MailboxFailure.unavailable) {
-      try await adapter.request(.metadata(GmailMessageID(scope: adapter.scope, id: "101/attachments/a")))
+      try await adapter.request(.metadata(GmailMessageID(scope: adapter.scope, id: "101/attachments/a", threadId: "2")))
     }
     _ = try await adapter.request(.restore(message))
     let undoBody = try #require(google.gmailBodies.last ?? nil)

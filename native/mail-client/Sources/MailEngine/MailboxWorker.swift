@@ -90,29 +90,32 @@ public actor MailboxWorker {
   }
 
   // Reapply just this transition to the winning document. Never replay a provider call.
-  private func update(_ change: (inout InboxState) throws -> Void) async throws {
-    for attempt in 0...2 {
+  private func update<Value>(_ change: (inout InboxState) throws -> Value) async throws -> Value {
+    var conflicts = 0
+    while true {
       do {
         var (base, state) = try await read()
-        try change(&state)
+        let result = try change(&state)
         try await commit(state, over: base)
-        return
-      } catch MailboxFailure.conflict where attempt < 2 { continue }
+        return result
+      } catch MailboxFailure.conflict where conflicts < 2 { conflicts += 1 }
     }
   }
 
   public func archive(_ row: Row, in inbox: Inbox) async throws -> Undo {
     guard row.window == inbox.id, windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
-    let message = row.message
-    let undo = Undo(id: UUID(), message: message)
-    try await update { state in
-      guard state.projected.contains(message) else {
+    let id = UUID()
+    let undo = try await update { state in
+      guard let message = state.projected.first(where: { $0.id == row.message.id }),
+        message.threadId == row.message.threadId, message.receivedAt == row.message.receivedAt
+      else {
         throw MailboxFailure.invalidated
       }
       try state.validate(message)
       state.pending = (state.pending ?? []) + [
-        Pending(id: undo.id, owner: owner, message: message, action: .init(.archive))
+        Pending(id: id, owner: owner, message: message, action: .init(.archive))
       ]
+      return Undo(id: id, message: message)
     }
     if windows[inbox.id] != nil { undoable[inbox.id] = undo.id }
     return undo
@@ -145,7 +148,7 @@ public actor MailboxWorker {
       let (base, state) = try await read()
       publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
       guard !base.cacheOnly, var head = state.pending?.first else { return }
-      let target = GmailMessageID(scope: scope, id: head.message.id)
+      let target = GmailMessageID(scope: scope, id: head.message.id, threadId: head.message.threadId)
       let restore = head.action.kind == .restore
       var labels = try await membership(.metadata(target), for: head.message)
       if labels.contains("INBOX") != restore {
@@ -170,6 +173,7 @@ public actor MailboxWorker {
         current.messages.removeAll { $0.id == target.id }
         if restore {
           row.labels = labels
+          row.unread = labels.contains("UNREAD")
           current.messages.append(row)
         }
       }
@@ -196,11 +200,17 @@ public actor MailboxWorker {
   public func refresh(
     load: @escaping @Sendable (MailboxRevision) async throws -> MailboxDocument
   ) async throws {
+    try await reads.refresh { try await self.refreshPage(load: load) }
+  }
+
+  private func refreshPage(
+    load: @Sendable (MailboxRevision) async throws -> MailboxDocument
+  ) async throws {
     for attempt in 0...2 {
       do {
         var (base, state) = try await read()
         guard !base.cacheOnly else { throw MailboxFailure.unavailable }
-        let page = try await reads.page(at: base.revision, load: load)
+        let page = try await load(base.revision)
         guard page.revision == base.revision else { throw MailboxFailure.invalidated }
         let fetched = try InboxState.decode(page.document, owner: owner)
         guard state.messages.count <= 50, fetched.messages.count <= 50,
@@ -219,15 +229,13 @@ public actor MailboxWorker {
 }
 
 private actor ReadScheduler {
-  private var current: (MailboxRevision, Task<MailboxDocument, Error>)?
+  private var current: Task<Void, Error>?
 
-  func page(
-    at revision: MailboxRevision, load: @escaping @Sendable (MailboxRevision) async throws -> MailboxDocument
-  ) async throws -> MailboxDocument {
-    if let (point, task) = current, point == revision { return try await task.value }
-    let task = Task { try await load(revision) }
-    current = (revision, task)
-    defer { if current?.0 == revision { current = nil } }
-    return try await task.value
+  func refresh(_ operation: @escaping @Sendable () async throws -> Void) async throws {
+    if let current { return try await current.value }
+    let task = Task { try await operation() }
+    current = task
+    defer { current = nil }
+    try await task.value
   }
 }

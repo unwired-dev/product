@@ -1,7 +1,7 @@
 /// The cached Gmail row shared with the maintained v1 mailbox document.
 public struct InboxMessage: Codable, Equatable, Sendable {
   public let id, threadId, sender, address, subject, preview, receivedAt: String
-  public let unread: Bool
+  public var unread: Bool
   public var labels: [String]
   public let recipients: [String]?
   public let attachment, draft: Bool?

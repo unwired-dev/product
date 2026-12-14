@@ -29,9 +29,9 @@ package actor ArchiveTranscript: GmailTransport {
     case .restore(let id): (message, desired) = (id, true)
     case .inbox: throw .invalidated
     }
-    guard message == GmailMessageID(scope: scope, id: target) else { throw .invalidated }
+    guard message.scope == scope, message.id == target else { throw .invalidated }
     if let desired {
-      guard replies.indices.contains(requests) else { throw .invalidated }
+      guard message.threadId == thread, replies.indices.contains(requests) else { throw .invalidated }
       let reply = replies[requests]
       requests += 1
       if reply == .offline { throw .unavailable }

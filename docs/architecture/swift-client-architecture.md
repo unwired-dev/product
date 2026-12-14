@@ -158,11 +158,14 @@ serializes dispatch per account and connection in this process. A new process
 gets a fresh vault generation. Pending work must still match the account,
 connection, epoch and Profile. Before modifying Gmail the worker checks the
 message and Thread IDs, reconciles membership and persists the attempt.
+[Gmail message IDs](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages)
+are immutable. The controlled provider can reuse one to simulate a replacement,
+so it checks the expected Thread again at the point of mutation.
 An uncertain reply leaves the head pending. After five attempts it can still
 reconcile but makes no further automatic mutation.
 
-The read scheduler shares a controlled complete Inbox page of up to 50 rows
-at a given revision. A stale page is fetched again. An action conflict instead
+Concurrent callers share one refresh through commit. The pilot provider
+returns a complete Inbox page of up to 50 rows. A stale page is fetched again. An action conflict instead
 reapplies only the local change to the latest document, without repeating a
 provider call. Both paths retry a conflict at most twice. The maintained hosts
 keep [their store](../../packages/mail-core/src/inbox-store.ts) through

@@ -54,10 +54,12 @@ public protocol MailboxStore: Sendable {
 public struct GmailMessageID: Sendable, Equatable {
   public let scope: MailboxScope
   public let id: String
+  public let threadId: String
 
-  public init(scope: MailboxScope, id: String) {
+  public init(scope: MailboxScope, id: String, threadId: String) {
     self.scope = scope
     self.id = id
+    self.threadId = threadId
   }
 }
 
