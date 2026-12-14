@@ -872,13 +872,15 @@ matching Thread roots and UIDs but different Sent replies. When one host recreat
 Sent and reuses the UID for unrelated mail, only its Thread loses the reply.
 The other connection still lists and opens its own reply.
 
-In `test/imap.test.ts`, the IMAP fixture rejects the second history request
-with `imap-refused` at the native bridge. The 200 most recent messages stay
-visible and local search finds all 500 saved messages. The test repairs the
-password through a synthetic vault and simulates the new cache generation.
-The same Inbox retries the refused page without a manual refresh or relaunch,
-and local search finds all 501 messages once each. Live password repair on
-devices remains part of [#855](https://github.com/unwired-dev/product/issues/855).
+In `test/imap.test.ts`, two IMAP hosts serve the same address with overlapping
+message IDs and different mail. Each rejects its second history request with
+`imap-refused`. Each Inbox still shows its 200 most recent messages and local
+search finds its 500 saved messages. Repairing one password through the synthetic
+vault and simulating a new cache generation resumes only that Inbox at its own
+cursor. The other waits for its own repair. Without a manual refresh or relaunch,
+local search then finds all 501 messages on one host and 502 on the other, once
+each. Live password repair on devices remains part of
+[#855](https://github.com/unwired-dev/product/issues/855).
 
 The [unified Archive test](../packages/mail-core/test/unified-mailboxes.test.ts)
 uses two controlled IMAP connections with the same folder name, UIDVALIDITY and
