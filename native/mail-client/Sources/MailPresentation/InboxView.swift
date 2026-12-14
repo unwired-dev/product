@@ -16,18 +16,22 @@ extension InboxMessage {
 // Shared mail-core content and graphite tokens, in sRGB.
 struct MailColors {
   let scheme: ColorScheme
-  var content: Color { scheme == .light ? .white : Color(white: 30 / 255) }
+  private func token(_ light: Int, _ dark: Int) -> Color {
+    let rgb = scheme == .light ? light : dark
+    return Color(
+      red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255,
+      blue: Double(rgb & 255) / 255)
+  }
+
+  var content: Color { token(0xFFFFFF, 0x1E1E1E) }
   var primary: Color { (scheme == .light ? Color.black : .white).opacity(0.85) }
-  var secondary: Color {
-    scheme == .light
-      ? Color(red: 79 / 255, green: 79 / 255, blue: 84 / 255)
-      : Color(red: 176 / 255, green: 176 / 255, blue: 181 / 255)
-  }
-  var accent: Color {
-    scheme == .light
-      ? Color(red: 58 / 255, green: 61 / 255, blue: 68 / 255)
-      : Color(red: 106 / 255, green: 110 / 255, blue: 120 / 255)
-  }
+  var secondary: Color { token(0x4F4F54, 0xB0B0B5) }
+  var accent: Color { token(0x3A3D44, 0x6A6E78) }
+  var ink: Color { token(0x3A3D44, 0xC8CBD2) }
+  var unread: Color { token(0x3A3D44, 0x7A7E88) }
+  var rule: Color { token(0xE5E5E5, 0x353535) }
+  var avatar: Color { token(0xF1F1F4, 0x2C2C2E) }
+  var avatarEdge: Color { token(0xD8D8DB, 0x424243) }
 }
 
 public struct InboxView: View {
@@ -82,11 +86,19 @@ private struct MailWindow: View {
         NavigationStack {
           list
             .navigationTitle("Inbox")
-            .navigationSubtitle(subtitle)
             #if os(iOS)
               .navigationBarTitleDisplayMode(.inline)
             #endif
-            .toolbar { ToolbarItem(placement: .navigation) { accounts } }
+            .toolbar {
+              ToolbarItem(placement: .navigation) { accounts }
+              ToolbarItem(placement: .principal) {
+                VStack(spacing: 0) {
+                  Text("Inbox").font(.headline).foregroundStyle(colors.primary)
+                  Text(subtitle).font(.caption).foregroundStyle(colors.secondary)
+                }
+                .lineLimit(1)
+              }
+            }
             .navigationDestination(
               isPresented: Binding(
                 get: { model.selected != nil }, set: { if !$0 { model.select(nil) } }
@@ -121,20 +133,41 @@ private struct MailWindow: View {
 
   private var columns: some View {
     NavigationSplitView {
-      List {
-        Label("Personal", systemImage: "person.crop.circle.fill").fontWeight(.semibold)
-        Section("Gmail") {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+          HStack(spacing: 8) {
+            Image(systemName: "person.crop.circle.fill")
+              .font(.system(size: scale == 1 ? 22 : 28))
+            Text("Personal").fontWeight(.semibold)
+          }
+          .padding(.leading, scale == 1 ? 8 : 10)
+          .frame(minHeight: 32 * scale)
+          Text("Gmail").font(scale == 1 ? .subheadline : .footnote)
+            .fontWeight(.semibold).foregroundStyle(colors.secondary)
+            .padding(.leading, 8).padding(.top, 14).padding(.bottom, 4)
           ForEach(connections.indices, id: \.self) { index in
+            let active = index == connection
             Button {
               connection = index
             } label: {
-              Label(connections[index].address, systemImage: "tray")
+              HStack {
+                Image(systemName: "tray").foregroundStyle(colors.ink)
+                Text(connections[index].address).fontWeight(active ? .semibold : .regular)
+              }
+              .padding(.horizontal, 8)
+              .frame(maxWidth: .infinity, minHeight: scale == 1 ? 28 : 44, alignment: .leading)
+              .background(
+                active ? colors.ink.opacity(scheme == .light ? 0.12 : 0.16) : .clear,
+                in: RoundedRectangle(cornerRadius: 6 * scale))
+              .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .frame(minHeight: scale == 1 ? 28 : 44)
-            .accessibilityAddTraits(index == connection ? .isSelected : [])
+            .accessibilityAddTraits(active ? .isSelected : [])
           }
         }
+        .font(scale == 1 ? .body : .subheadline)
+        .foregroundStyle(colors.primary)
+        .padding(.horizontal, 16 * scale)
       }
       .navigationSplitViewColumnWidth(236 * scale + 16)
       .navigationTitle("")
@@ -173,16 +206,17 @@ private struct MailWindow: View {
   }
 
   private var subtitle: String {
-    let count = model.snapshot?.rows.filter { $0.message.unread }.count ?? 0
-    return "\(connections[connection].address) · \(count) unread"
+    "\(connections[connection].address) · \(model.unread) unread"
   }
 
   @ViewBuilder private var list: some View {
     if let snapshot = model.snapshot {
       VStack(alignment: .leading, spacing: 0) {
-        VStack(alignment: compact ? .center : .leading, spacing: 5) {
+        VStack(alignment: compact ? .center : .leading, spacing: 1) {
           if !compact {
-            Text("Inbox").font(scale == 1 ? .title3 : .headline).fontWeight(.semibold)
+            #if os(iOS)
+              Text("Inbox").font(.headline).frame(minHeight: 23)
+            #endif
             Text(subtitle).font(scale == 1 ? .subheadline : .footnote).foregroundStyle(colors.secondary)
           }
           if snapshot.cacheOnly {
@@ -196,7 +230,8 @@ private struct MailWindow: View {
           }
         }
         .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
-        .padding(.vertical, 10).padding(.horizontal, 14)
+        .padding(.top, scale == 1 && !compact ? 0 : 11)
+        .padding(.bottom, 10).padding(.horizontal, 14 * scale)
         ScrollView {
           LazyVStack(spacing: 0) {
             ForEach(snapshot.rows.enumerated(), id: \.element.message.id) { index, row in
@@ -212,7 +247,8 @@ private struct MailWindow: View {
                 .frame(minHeight: compact ? 38 : 32 * scale)
                 .padding(.horizontal, compact ? 4 : 12 * scale)
               }
-              messageRow(row.message)
+              let next = snapshot.rows.indices.contains(index + 1) ? snapshot.rows[index + 1].message : nil
+              messageRow(row.message, separator: next?.day == day)
             }
           }.padding(.horizontal, compact ? 16 : 6 * scale)
         }
@@ -231,6 +267,11 @@ private struct MailWindow: View {
       .foregroundStyle(colors.primary)
       .background(colors.content.ignoresSafeArea())
       .toolbar {
+        #if os(macOS)
+          ToolbarItem(placement: .navigation) {
+            Text("Inbox").font(.title3.weight(.semibold)).padding(.top, 10)
+          }
+        #endif
         ToolbarItem {
           Button("Refresh", systemImage: "arrow.clockwise") {
             Task { await refresh() }
@@ -244,14 +285,15 @@ private struct MailWindow: View {
     }
   }
 
-  private func messageRow(_ message: InboxMessage) -> some View {
+  private func messageRow(_ message: InboxMessage, separator: Bool) -> some View {
     let selected = !compact && model.selection == message.id
+    let dot: CGFloat = compact ? 9 : 8 * scale
     return Button {
       model.select(message.id)
     } label: {
-      HStack(alignment: .top, spacing: 6) {
-        Circle().fill(selected ? .white : colors.accent)
-          .frame(width: 8 * scale, height: 8 * scale)
+      HStack(alignment: .top, spacing: compact ? 7 : 6) {
+        Circle().fill(selected ? .white : colors.unread)
+          .frame(width: dot, height: dot)
           .padding(.top, 4 * scale).opacity(message.unread ? 1 : 0)
         VStack(alignment: .leading, spacing: compact ? 2 : 1) {
           HStack {
@@ -262,19 +304,24 @@ private struct MailWindow: View {
             Text(message.time).font(compact || scale == 1 ? .subheadline : .footnote)
               .foregroundStyle(selected ? .white : colors.secondary)
           }
-          Text(message.subject)
+          .frame(minHeight: compact ? 22 : nil)
+          Text(message.subject).frame(minHeight: compact ? 20 : nil)
           Text(message.preview).foregroundStyle(selected ? .white : colors.secondary)
+            .frame(minHeight: compact ? 20 : nil)
         }
         .font(compact || scale != 1 ? .subheadline : .body)
         .lineLimit(type.isAccessibilitySize ? nil : 1)
       }
       .foregroundStyle(selected ? Color.white : colors.primary)
       .fontWeight(.regular)
-      .padding(.horizontal, compact ? 2 : 8 * scale)
+      .padding(.leading, compact ? 2 : 8 * scale)
+      .padding(.trailing, compact ? 0 : 12 * scale)
       .padding(.vertical, compact ? 12 : 7 * scale)
       .frame(minHeight: compact ? 97 : 68 * scale)
       .background(selected ? colors.accent : .clear, in: RoundedRectangle(cornerRadius: 7 * scale))
-      .overlay(alignment: .bottom) { if !selected { Divider() } }
+      .overlay(alignment: .bottom) {
+        if separator && !selected { colors.rule.frame(height: 1) }
+      }
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)

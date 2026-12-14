@@ -21,6 +21,7 @@ import Observation
   var selected: MailboxWorker.Row? {
     snapshot?.rows.first { $0.message.id == selection }
   }
+  var unread: Int { snapshot?.rows.filter { $0.message.unread }.count ?? 0 }
   var canArchive: Bool { selected != nil && canChange }
   var canUndo: Bool { undo != nil && canChange }
   private var canChange: Bool { !saving && snapshot?.cacheOnly == false }

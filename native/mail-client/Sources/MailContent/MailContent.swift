@@ -13,8 +13,8 @@ package func readerBody(html: String?, text: String?) -> ReaderBody {
   let style = """
     :root{color-scheme:light dark}body{margin:0;font:15px/22px -apple-system;color:#262626;overflow-wrap:anywhere}
     @media(prefers-color-scheme:dark){body{background:#1e1e1e;color:#ddd}}
-    @supports(-webkit-touch-callout:none){body{font:-apple-system-body;line-height:1.47}}
     p{margin:0 0 14px}
+    @supports(-webkit-touch-callout:none){body{font:-apple-system-body;line-height:1.47}p{margin-bottom:16px}}
     @media(max-device-width:600px){body{line-height:1.294}p{margin-bottom:10px}}
     """
   let digest = Data(SHA256.hash(data: Data(style.utf8))).base64EncodedString()
