@@ -406,11 +406,15 @@ failure pauses both kinds of work until the next Inbox synchronization.
 - When a pass reaches the oldest UID, messages that arrived since the pass started
   are read in a further pass. When the downloaded count then exceeds the server's
   message count, every segment is checked against the server, at most 500 known UIDs
-  per read, and messages expunged meanwhile are removed. A completed folder is
+  per read, and messages expunged meanwhile are removed. If the count falls again
+  and there are still more saved messages than the server reports, the check
+  restarts to catch deletions from segments it already checked. A completed folder is
   checked once per launch and read again after new arrivals.
 - History does not count against the Inbox's 200 recent messages or the eight cached
-  folders: evicting an opened folder's cache keeps its history. A folder the refreshed
-  list no longer offers leaves the history with its segments.
+  folders: evicting an opened folder's cache keeps its history. A refreshed listing
+  retires a removed folder's history and segments. If a skipped namespace LIST could
+  explain the omission, the device keeps the folder's segments and checkpoint but
+  excludes it from progress until it returns.
 - The IMAP Inbox state reports downloaded messages, the folders' total once every
   folder has begun, whether the history is complete, and whether it is paused. The
   [sync status](gmail-inbox.md#sync-status-capsule) shows this progress as it does for
@@ -418,6 +422,16 @@ failure pauses both kinds of work until the next Inbox synchronization.
   keeps its checkpoints. A refused password marks the connection as needing its
   password again, as synchronization does. A folder that is gone or refuses its
   UIDVALIDITY is skipped until the next launch.
+
+The IMAP store can reveal older messages from a cached folder, including Inbox,
+in explicit pages ([#4234](https://github.com/unwired-dev/product/issues/4234)).
+`showOlder(folder, count)` with a positive integer count lists the newest
+remaining messages, skipping pending moves. Each new segment records its
+latest receipt time in the encrypted checkpoint. The store reads older
+segments without that timestamp first, then stops once the remaining segments
+cannot change the page. A failed read leaves the existing list in place for a
+retry. The clients still omit the count when scrolling, so scrolling alone
+stops at the recent cache ([#4183](https://github.com/unwired-dev/product/issues/4183)).
 
 If a folder's cache was evicted or still has an older UIDVALIDITY, saved search waits
 to read its downloaded history. An open search picks up that history as soon as the
@@ -432,8 +446,9 @@ at its cached UIDVALIDITY, without the rows a read or move marked gone. Search s
 if its folder or UIDVALIDITY differs from the cache or its ID disagrees with its folder,
 UIDVALIDITY and UID. Other rows in the same segment remain searchable
 ([#4188](https://github.com/unwired-dev/product/issues/4188)).
-Only the search results show these rows: other windows' lists and the
-unread counts leave them out, as for [Gmail](gmail-inbox.md#searching-saved-mail). A
+Other windows' lists and the unread counts leave out rows shown only for search,
+as for [Gmail](gmail-inbox.md#searching-saved-mail). Pages requested before or
+during a search remain listed when it ends. A
 history row shows read state and the star as downloaded, or as changed here since: a change
 the server confirms is saved in the message's downloaded row too, so it still shows once the
 cache no longer lists the message. A change another client makes is not seen in a downloaded
@@ -443,17 +458,18 @@ under the same body budget, so it reopens offline and saved search matches it
 ([#3992](https://github.com/unwired-dev/product/issues/3992)). The folder's history records it
 until the message leaves that history: a move or a folder read marks it gone, an expunge check
 drops it, a new UIDVALIDITY discards the history, or the folder is retired. A body the budget
-evicted leaves the record the next time that history keeps a body. A segment that cannot be read
-leaves the cached messages searched. If a move succeeds while its segment is unreadable,
+evicted leaves the record the next time that history keeps a body.
+
+If a move succeeds while its segment is unreadable,
 the open mailbox remembers the removal. When the segment becomes readable again, saved
 search still excludes the source message for the rest of that session
-([#4190](https://github.com/unwired-dev/product/issues/4190)). Scrolling past a folder's
-cached messages still shows only those messages.
+([#4190](https://github.com/unwired-dev/product/issues/4190)).
 
-If a downloaded segment is missing, saved search still covers recent mail and
-the other readable segments. The next request in the same search checks the
-device for the missing segment again without contacting the mail server
-([#4216](https://github.com/unwired-dev/product/issues/4216)).
+If a downloaded segment is missing or the device reports it as unavailable,
+saved search still covers recent mail and the other readable segments. The next
+request in the same search retries that segment without contacting the mail server
+([#4216](https://github.com/unwired-dev/product/issues/4216),
+[#4196](https://github.com/unwired-dev/product/issues/4196)).
 
 If downloaded segments repeat a message, saved search lists it once. The recent
 cache takes precedence over a downloaded copy
@@ -461,10 +477,14 @@ cache takes precedence over a downloaded copy
 that the message left the folder, saved search ignores all downloaded copies
 with that folder, UIDVALIDITY and UID
 ([#4224](https://github.com/unwired-dev/product/issues/4224)).
+When a refresh finds several messages gone, the store tracks each UID separately.
+Repeated copies of one message cannot make it skip a removal in a later segment
+([#4226](https://github.com/unwired-dev/product/issues/4226)).
 
 When the last window stops searching a folder, the device finishes any segment
 read already in progress and discards its result. It skips queued reads for
-that search. A new search of the same folder reads the history afresh.
+that search. A new search of the same folder reads the history afresh apart
+from segments still held for the ordinary list.
 
 If a history read reports locked storage or revoked access, the Inbox hides
 cached mail. Only revocation reports device removal. If a restore invalidates
@@ -880,6 +900,14 @@ local search then finds all 501 messages on one host and 502 on the other, once
 each. Live password repair on devices remains part of
 [#855](https://github.com/unwired-dev/product/issues/855).
 
+In `test/imap-history.test.ts`, the synthetic server goes offline after the
+Inbox saves 500 of 501 messages. A saved search finds the oldest downloaded
+message. Archiving it hides it from Inbox searches across an offline restart.
+On reconnect the server moves it once, and the download resumes from that
+message's UID. Reopening the saved mail shows all 500 remaining messages once
+each in the Inbox and the moved message once in Archive. This check covers
+the store with controlled responses, leaving live IMAP and the app UI untested.
+
 The [unified Archive test](../packages/mail-core/test/unified-mailboxes.test.ts)
 uses two controlled IMAP connections with the same folder name, UIDVALIDITY and
 UID. During saved search, the list includes the first connection’s older message and the
@@ -899,6 +927,12 @@ older than the 200 cached messages. Mark as Read stays queued across an offline
 restart. When the synthetic server recreates Archive with a new UIDVALIDITY and
 reuses the UID, the store rejects the change without a server write. The next
 search shows only the unread replacement at that UID.
+
+The same suite holds a local read of the old Archive until the open search
+shows the replacement beyond its 200 recent messages. When the old reply
+arrives, the search still lists the replacement once, with no further server
+read. Closing the search leaves the 200 recent messages. This check uses
+controlled IMAP and storage responses.
 
 The same suite checks a change of Trash folder during a saved search
 ([#4230](https://github.com/unwired-dev/product/issues/4230)). With a controlled
@@ -1005,6 +1039,13 @@ per-connection limit, expiry, and closing on a new generation, sign-out and an e
 close that answers a controlled session's command in flight at once), SMTP verification before a connection is added, the SMTP password, the
 envelope and Bcc removal, refused envelopes, and filing a Sent copy that keeps Bcc. The plaintext-server test exercises the real SwiftMail transport refusing
 a connection before credentials are sent.
+
+In `test/imap-history.test.ts`, a controlled listing omits a shared folder on
+relaunch after the store has saved 500 of 501 messages. The store finishes a
+personal folder without showing the shared folder or requesting its history.
+When the shared folder returns, the store resumes at the saved cursor and
+keeps each UID once. The test simulates the native listing response and
+does not exercise a live server.
 
 The hosted iOS runner owns a TLS IMAP protocol fixture, its synthetic certificate,
 port and disposable simulator. It installs trust only on that simulator and checks

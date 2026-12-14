@@ -225,8 +225,9 @@ folder removed in Outlook leaves the history.
 The Inbox state reports the progress per mailbox, like Gmail's: downloaded messages,
 the total from each folder's item count, and whether every folder's download
 and final reconciliation are complete.
-Newly discovered folders remain pending, including when reading their item counts
-fails; progress names no total until every folder's count is known.
+As soon as a new folder appears in Move to, the download shows as incomplete
+and omits the total until every folder's count is known. If a count request
+fails, the folder stays pending and previously downloaded mail remains available.
 The [Sync Status Capsule](gmail-inbox.md#sync-status-capsule) includes the pass, with
 each connection's history status on Mac and in the capsule's details on iPhone and
 iPad. A failed read, including Graph throttling, pauses the pass until the next
@@ -637,6 +638,14 @@ If synthetic Graph returns HTTP 404 on the second page of a pinned Thread,
 the refresh fails and Pins keeps the previous messages until a retry succeeds.
 If Graph then finds neither the conversation nor a message with that ID,
 Pins clears the list for that Thread.
+
+In `packages/mail-core/test/unified-mailboxes.test.ts`, two Microsoft connections
+each have 201 Archive messages with matching Graph IDs and receipt times but
+different subjects. While one download is paused after 50 messages, scrolling
+adds only the other connection’s oldest message to the 400 recent rows, without
+a Graph request. Retrying the paused connection brings the list to 402 messages,
+each shown once under its own connection, without querying the other mailbox.
+This test uses simulated Graph responses and storage.
 
 History tests in `packages/mail-core/test/microsoft-history.test.ts` download the
 Inbox, Sent Items, Archive and a folder of the mailbox's own while leaving out Deleted

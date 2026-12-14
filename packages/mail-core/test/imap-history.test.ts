@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+
 import type { ImapInboxState } from '@private-email/mail-core/imap-inbox';
 
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
@@ -120,6 +122,82 @@ describe('imap historical metadata backfill', () => {
     expect(new Set(savedUids(imap, 'Archive'))).toStrictEqual(
       new Set(archived),
     );
+  });
+
+  it('moves an older message to Archive once after an offline restart during backfill', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    imap.addFolder('Archive', ['archive']);
+    const uids = fill(imap, 'INBOX', 501);
+    beforeHistoryReads(imap, {
+      2: () => {
+        imap.server.failure = 'offline';
+      },
+    });
+    const first = createImapInbox(imap.native);
+    await first.load();
+    await vi.waitFor(() => {
+      expect(historyOf(first)).toMatchObject({ downloaded: 500, paused: true });
+    });
+    const end = first.searchHistory('INBOX');
+    await first.showOlder('INBOX', Infinity);
+    // The oldest downloaded row also marks where the next page starts.
+    const page = ready(first.getSnapshot());
+    const target = page.messages.at(-1);
+    assert.ok(target);
+    assert.equal(target.uid, uids[1]);
+    expect(page.searchOnly).toContain(target.id);
+    await first.organize(target, { kind: 'archive', destination: 'Archive' });
+    end();
+    first.forget();
+
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const stop = inbox.searchHistory('INBOX');
+    await inbox.showOlder('INBOX', Infinity);
+    const offline = ready(inbox.getSnapshot());
+    expect({
+      pending: offline.pending,
+      changes: imap.server.changes,
+      inbox: offline.messages.map(({ uid }) => uid),
+    }).toStrictEqual({
+      pending: 1,
+      changes: [],
+      inbox: uids.slice(2).toReversed(),
+    });
+    stop();
+
+    const reads = historyReads(imap).length;
+    imap.server.failure = undefined;
+    await inbox.load();
+    await completed(inbox);
+    const remaining = uids.filter((uid) => uid !== target.uid);
+    expect({
+      resumed: historyReads(imap)[reads],
+      pending: ready(inbox.getSnapshot()).pending,
+      changes: imap.server.changes,
+      saved: savedUids(imap, 'INBOX').toSorted((a, b) => a - b),
+    }).toStrictEqual({
+      resumed: `history INBOX ${target.uid}`,
+      pending: 0,
+      changes: [`move INBOX ${target.uid} Archive`],
+      saved: remaining,
+    });
+    await inbox.openFolder('Archive');
+    inbox.forget();
+
+    const reopened = createImapInbox(imap.native);
+    await reopened.showSaved();
+    const finish = reopened.searchHistory('INBOX');
+    await reopened.showOlder('INBOX', Infinity);
+    expect(
+      ready(reopened.getSnapshot()).messages.map(({ uid }) => uid),
+    ).toStrictEqual(remaining.toReversed());
+    expect(reopened.folder('Archive')).toMatchObject({
+      kind: 'ready',
+      messages: [{ subject: target.subject }],
+    });
+    finish();
   });
 
   it('lets a synchronization queued behind the next history read go first', async () => {
@@ -345,6 +423,36 @@ describe('imap historical metadata backfill', () => {
     expect(saved).not.toContain(expunged[1]);
   });
 
+  it('removes mail expunged from a segment already checked during backfill', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    const uids = fill(imap, 'INBOX', 1100);
+    // Both messages are in the first segment, outside the recent 200. Read 4 checks it.
+    const first = Number(uids[600]);
+    const second = Number(uids[601]);
+    beforeHistoryReads(imap, {
+      3: () => imap.expunge('INBOX', first),
+      5: () => imap.expunge('INBOX', second),
+    });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    await completed(inbox);
+
+    const kept = uids.toSpliced(600, 2);
+    expect(savedUids(imap, 'INBOX').toSorted((a, b) => a - b)).toStrictEqual(
+      kept,
+    );
+    const reads = imap.server.reads.length;
+    const end = inbox.searchHistory('INBOX');
+    await inbox.showOlder('INBOX', Infinity);
+    expect(
+      ready(inbox.getSnapshot()).messages.map(({ uid }) => uid),
+    ).toStrictEqual(kept.toReversed());
+    end();
+    expect(ready(inbox.getSnapshot()).messages).toHaveLength(200);
+    expect(imap.server.reads).toHaveLength(reads);
+  });
+
   it('resumes at the first unchecked segment after a relaunch during expunge checks', async () => {
     expect.hasAssertions();
     const imap = createImap();
@@ -565,6 +673,65 @@ describe('imap historical metadata backfill', () => {
       'history Later 1',
       'history Later 3',
     ]);
+  });
+
+  it('resumes a paused shared folder after a skippable LIST omits it on relaunch', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    const folder = 'Shared/Team';
+    imap.addFolder(folder);
+    const uids = fill(imap, folder, 501);
+    beforeHistoryReads(imap, {
+      3: () => {
+        imap.server.historyFailure = 'offline';
+      },
+    });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(historyOf(inbox)?.paused).toBe(true);
+    });
+    inbox.forget();
+
+    // Let another folder finish while Shared/Team is missing from this listing.
+    imap.server.historyFailure = undefined;
+    imap.addFolder('Personal');
+    fill(imap, 'Personal', 1);
+    vi.spyOn(imap.native, 'imapListFolders').mockResolvedValueOnce({
+      folders: ['INBOX', 'Personal'].map((name) => ({
+        name,
+        attributes: [],
+        delimiter: '/',
+      })),
+      skippable: ['Shared/*'],
+    });
+    const relaunched = createImapInbox(imap.native);
+    const reads = historyReads(imap).length;
+    await relaunched.load();
+    const sharedReads = () =>
+      historyReads(imap)
+        .slice(reads)
+        .filter((read) => read.startsWith(`history ${folder} `));
+    await completed(relaunched);
+    const state = ready(relaunched.getSnapshot());
+    expect({
+      folders: state.folders.map(({ name }) => name),
+      history: state.history,
+      saved: savedUids(imap, folder).length,
+      reads: sharedReads(),
+    }).toStrictEqual({
+      folders: ['INBOX', 'Personal'],
+      history: { downloaded: 1, total: 1, complete: true },
+      saved: 500,
+      reads: [],
+    });
+
+    await relaunched.load();
+    await completed(relaunched);
+    expect(sharedReads()).toStrictEqual([`history ${folder} ${uids[1]}`]);
+    expect(savedUids(imap, folder).toSorted((a, b) => a - b)).toStrictEqual(
+      uids,
+    );
   });
 
   it('keeps a folder history while it is listed, after its opened view leaves the bounded cache', async () => {
