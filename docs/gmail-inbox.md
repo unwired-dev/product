@@ -2241,6 +2241,13 @@ with one change pending, while Gmail still has it unread. Reconnecting applies
 the change and resumes at the fourth page. The Inbox lists all 400 messages once,
 in order.
 
+The [interrupted save check](https://github.com/unwired-dev/product/issues/4240)
+uses simulated Gmail and storage. If saving the third page fails, the Inbox
+requests it again on relaunch. If storage saves the page but loses the reply,
+the Inbox resumes at the fourth page. In both cases the newest 200 messages
+remain available while the download is paused, and scrolling after recovery
+shows all 400 messages once, newest first.
+
 In the label recovery test (#4168), Gmail moves an older message from Travel to
 Receipts while the Inbox is closed. The message falls outside both labels’ newest
 200 rows. On relaunch the download resumes at the fourth page. Scrolling both
