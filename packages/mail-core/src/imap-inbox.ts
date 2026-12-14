@@ -74,6 +74,7 @@ import {
   historyRequest,
   nextHistoryFolder,
   historySegmentNames,
+  pageSegments,
   searchedHistory,
   withBodies,
   withoutLeftBodies,
@@ -1293,9 +1294,11 @@ export function createImapInbox(
   // UIDVALIDITY, so a search answer that still lists one was read before the change.
   // ponytail: grows with the moves confirmed while the Inbox is open.
   const gone = new Set<string>();
-  // Saved searches under way in each folder, which also list its downloaded history, and the
-  // segments of that history read for them, by name; a renamed segment is read again (#3977).
+  // Saved searches and explicit pages share a folder's downloaded segments by name.
+  // A renamed segment is read again (#3977).
   const historySearches = new Map<string, Set<symbol>>();
+  // Only these downloaded messages belong to the ordinary list after the last search ends.
+  const paged = new Map<string, ReadonlySet<string>>();
   const searchedSegments = new Map<
     string,
     ReadonlyMap<string, readonly ImapMessage[]>
@@ -1322,10 +1325,10 @@ export function createImapInbox(
     ) {
       return memo.rows;
     }
-    const saved = searchedHistory(document, name, read);
-    // A move can succeed even when we cannot read the segment to mark the row gone.
-    const rows =
-      gone.size === 0 ? saved : saved.filter(({ id }) => !gone.has(id));
+    const downloaded = searchedHistory(document, name, { read, gone });
+    const rows = historySearches.has(name)
+      ? downloaded
+      : downloaded.filter(({ id }) => paged.get(name)?.has(id));
     shownHistory.set(name, { document, read, rows });
     return rows;
   };
@@ -1396,19 +1399,43 @@ export function createImapInbox(
   const forgetSearched = () => {
     readerRows.clear();
     readerSegments.clear();
-    for (const name of searchedSegments.keys()) {
+    paged.clear();
+    shownHistory.clear();
+    searchedSegments.clear();
+    for (const name of historySearches.keys()) {
       searchedSegments.set(name, new Map());
     }
   };
-  // A folder's messages with the history rows its saved search lists, newest first.
+  // Release segments held only for a search, keeping complete segments for later flag changes.
+  const keepPage = (name: string) => {
+    if (historySearches.has(name)) {
+      return;
+    }
+    const page = paged.get(name);
+    shownHistory.delete(name);
+    if (page === undefined) {
+      searchedSegments.delete(name);
+      return;
+    }
+    const held = [...(searchedSegments.get(name) ?? [])];
+    searchedSegments.set(
+      name,
+      new Map(held.filter(([, rows]) => rows.some(({ id }) => page.has(id)))),
+    );
+  };
+  // A folder's messages with its pages and any extra rows listed for search, newest first.
   const withHistory = (name: string, messages: readonly ImapMessage[]) => {
     const listed = new Set(messages.map(({ id }) => id));
     const rows = historyRows(name).filter(({ id }) => !listed.has(id));
+    const page = paged.get(name);
+    const searchOnly = rows
+      .filter(({ id }) => !page?.has(id))
+      .map(({ id }) => id);
     return rows.length === 0
       ? { messages }
       : {
           messages: newestFirst([...messages, ...rows]),
-          searchOnly: rows.map(({ id }) => id),
+          ...(searchOnly.length === 0 ? {} : { searchOnly }),
         };
   };
   const searchedViews = new WeakMap<
@@ -1945,16 +1972,36 @@ export function createImapInbox(
       const kept = keptSegments(segmentNames(folder), read, written);
       if (kept !== undefined) {
         searchedSegments.set(folder, kept);
+        // Another window can replace a segment without giving us its rows.
+        // Only skip page IDs that are still held when the cache reopens.
+        const page = paged.get(folder);
+        if (page !== undefined) {
+          const ids = historyRows(folder)
+            .map(({ id }) => id)
+            .filter((id) => page.has(id));
+          if (ids.length > 0) {
+            paged.set(folder, new Set(ids));
+          } else {
+            paged.delete(folder);
+          }
+        }
+        keepPage(folder);
       }
     }
   };
   // Reads the segments a commit added to or renamed in a searched folder's history.
   const refreshSearched = () => {
+    for (const name of paged.keys()) {
+      if (!searchableHistory(name)) {
+        paged.delete(name);
+        keepPage(name);
+      }
+    }
     for (const [name, read] of searchedSegments) {
       const unread = searchableHistory(name)?.segments.some(
         (segment) => !read.has(segment.name),
       );
-      if (unread === true) {
+      if (unread === true && historySearches.has(name)) {
         void runLogged(readSearched(name));
       }
     }
@@ -1993,6 +2040,7 @@ export function createImapInbox(
     interrupted = false;
     document = stored;
     retireSuperseded();
+    adoptWritten(new Map());
     refreshSearched();
     // Reopening refreshes no other folder, so one whose last read failed keeps saying so.
     const previous = new Map(folderViews);
@@ -2378,6 +2426,76 @@ export function createImapInbox(
         }),
       ),
     );
+  // Stop once no unread segment can change the page. A changed folder or checkpoint
+  // invalidates the pending read, including while it waits behind a search.
+  const readPage = (name: string, count: number) => {
+    const scope = opened;
+    const cache = cacheOf(name);
+    const history = searchableHistory(name);
+    if (scope === undefined || history === undefined || cache === undefined) {
+      return Effect.void;
+    }
+    const current = () =>
+      owns(scope) &&
+      cacheOf(name) === cache &&
+      searchableHistory(name) === history;
+    return searchReads.withPermit(
+      Effect.gen(function* () {
+        if (!current()) {
+          return;
+        }
+        const page = paged.get(name);
+        const read = new Map(searchedSegments.get(name));
+        const select = () => {
+          const saved = searchedHistory(document, name, { read, gone }).filter(
+            ({ id }) => !page?.has(id),
+          );
+          return newestFirst(projected(saved, changes())).slice(0, count);
+        };
+        // Include held segments even when the search has already read past the page.
+        // Another copy of a candidate can record that it left the folder.
+        const unread = pageSegments(history).filter(
+          (segment) => !read.has(segment.name),
+        );
+        let next: readonly ImapMessage[] | undefined = undefined;
+        for (const { name: segment, newest } of unread) {
+          // Unindexed segments all need reading before we can choose a cutoff.
+          if (newest !== undefined) {
+            const candidates = select();
+            const cutoff = candidates[count - 1];
+            if (cutoff && newest < cutoff.receivedAt) {
+              next = candidates;
+              break;
+            }
+          }
+          const rows = yield* readSegment(scope, segment);
+          if (!current()) {
+            return;
+          }
+          read.set(segment, rows);
+        }
+        next ??= select();
+        if (next.length > 0) {
+          paged.set(
+            name,
+            new Set([...(page ?? []), ...next.map(({ id }) => id)]),
+          );
+          searchedSegments.set(name, read);
+          keepPage(name);
+          render();
+        }
+      }).pipe(
+        Effect.catchTag('ImapFailure', (failure) => {
+          if (!owns(scope) || expected(failure.kind)) {
+            return Effect.void;
+          }
+          return closesAccess(failure.kind)
+            ? historyAccessFailed(scope, failure)
+            : Effect.logError('IMAP history page failed:', failure.diagnostic);
+        }),
+      ),
+    );
+  };
   // The folder's downloaded rows as `revised`: each segment that holds one, saved under a new name.
   // A segment a saved search holds is not read again. A missing or damaged segment must not hold up
   // the commit; a locked store does.
@@ -4797,6 +4915,9 @@ export function createImapInbox(
       historySearches.set(folder, active);
       if (!searchedSegments.has(folder)) {
         searchedSegments.set(folder, new Map());
+      } else if (active.size === 1) {
+        shownHistory.delete(folder);
+        render();
       }
       return () => {
         if (!active.delete(token) || active.size > 0) {
@@ -4808,17 +4929,19 @@ export function createImapInbox(
             keepReaderRow(id);
           }
         }
-        searchedSegments.delete(folder);
-        shownHistory.delete(folder);
+        keepPage(folder);
         render();
       };
     },
-    // Settles once a searched folder shows its whole downloaded history. Scrolling past an IMAP
-    // folder's cached messages reveals none yet, so other requests settle at once.
-    showOlder: (folder: string, count?: number) =>
-      count === Infinity && searchedSegments.has(folder)
-        ? runLogged(readSearched(folder))
-        : Promise.resolve(),
+    // A finite page joins the ordinary list. Only a saved search asks for all history.
+    showOlder: (folder: string, count?: number) => {
+      if (count === Infinity && historySearches.has(folder)) {
+        return runLogged(readSearched(folder));
+      }
+      return count !== undefined && Number.isSafeInteger(count) && count > 0
+        ? runLogged(readPage(folder, count))
+        : Promise.resolve();
+    },
     send: submit,
     fileSent,
     findSent,

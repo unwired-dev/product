@@ -222,11 +222,15 @@ describe('saved search of IMAP downloaded history', () => {
     imap.expunge('Archive', Number(archived.at(-1)));
     await inbox.openFolder('Archive');
 
+    await inbox.showOlder('Archive', 1);
+    expect(subjects(readyView(inbox.folder('Archive')).messages)).toStrictEqual(
+      range('Archive', 248, 49),
+    );
     await searched(inbox, 'Archive');
 
     const view = readyView(inbox.folder('Archive'));
     expect(subjects(view.messages)).toStrictEqual(range('Archive', 248, 0));
-    expect(view.searchOnly).toHaveLength(50);
+    expect(view.searchOnly).toHaveLength(49);
     expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
       range('INBOX', 9, 0),
     );
@@ -237,7 +241,6 @@ describe('saved search of IMAP downloaded history', () => {
     const imap = createImap();
     fill(imap, 'INBOX', 502);
     const inbox = await opened(imap);
-    const recent = ready(inbox.getSnapshot()).messages;
     const reads = imap.server.reads.length;
     const end = await searched(inbox, 'INBOX');
     const expected = ready(inbox.getSnapshot());
@@ -262,7 +265,7 @@ describe('saved search of IMAP downloaded history', () => {
           { ...repeated, left: true, uid: repeated.uid + 1 },
         ]),
       })
-      .mockResolvedValueOnce({
+      .mockResolvedValue({
         document: JSON.stringify([
           ...expected.messages.slice(-2),
           { ...removedLast, left: true },
@@ -277,8 +280,24 @@ describe('saved search of IMAP downloaded history', () => {
     expect(state.searchOnly).toStrictEqual(
       expected.searchOnly?.filter((id) => !removed.has(id)),
     );
+    // A removed copy must not consume a page slot or reappear after search.
+    await inbox.showOlder('INBOX', 299);
     finish();
-    expect(ready(inbox.getSnapshot()).messages).toStrictEqual(recent);
+    expect(ready(inbox.getSnapshot()).messages).toStrictEqual(
+      state.messages.slice(0, 499),
+    );
+    const published = new Set<string>();
+    const unsubscribe = inbox.subscribe(() => {
+      for (const { id } of ready(inbox.getSnapshot()).messages) {
+        published.add(id);
+      }
+    });
+    const restart = await searched(inbox, 'INBOX');
+    unsubscribe();
+    restart();
+    expect(published).toStrictEqual(
+      new Set(state.messages.map(({ id }) => id)),
+    );
     expect(imap.server.reads).toHaveLength(reads);
   });
 
@@ -462,6 +481,7 @@ describe('saved search of IMAP downloaded history', () => {
     resume.resolve(undefined);
     const end = await searching;
     const before = imap.server.reads.length;
+    await inbox.showOlder('Archive', 10);
     await inbox.showOlder('Archive', Infinity);
     const view = readyView(inbox.folder('Archive'));
     expect(view.messages).toHaveLength(200);
@@ -972,29 +992,35 @@ describe('saved search of IMAP downloaded history', () => {
     },
   );
 
-  it('ignores a late revocation from a history read after the mailbox reopens', async () => {
-    expect.hasAssertions();
-    const imap = createImap();
-    imap.cache.owner = 'same-owner';
-    fill(imap, 'INBOX', 201);
-    const removed = vi.fn<() => void>();
-    const inbox = await opened(imap, removed);
-    const started = Promise.withResolvers<undefined>();
-    const answer = Promise.withResolvers<unknown>();
-    vi.spyOn(imap.native, 'openMailboxSegment').mockImplementationOnce(() => {
-      started.resolve(undefined);
-      return answer.promise;
-    });
-    const pending = searched(inbox, 'INBOX');
-    await started.promise;
-    imap.cache.generation = 'generation-2';
-    await inbox.load();
-    answer.reject({ code: 'mailbox-revoked' });
-    await pending;
+  it.each([
+    { kind: 'search', request: (inbox: Inbox) => searched(inbox, 'INBOX') },
+    { kind: 'page', request: (inbox: Inbox) => inbox.showOlder('INBOX', 1) },
+  ])(
+    'ignores a late revocation from a history $kind after the mailbox reopens',
+    async ({ request }) => {
+      expect.hasAssertions();
+      const imap = createImap();
+      imap.cache.owner = 'same-owner';
+      fill(imap, 'INBOX', 201);
+      const removed = vi.fn<() => void>();
+      const inbox = await opened(imap, removed);
+      const started = Promise.withResolvers<undefined>();
+      const answer = Promise.withResolvers<unknown>();
+      vi.spyOn(imap.native, 'openMailboxSegment').mockImplementationOnce(() => {
+        started.resolve(undefined);
+        return answer.promise;
+      });
+      const pending = request(inbox);
+      await started.promise;
+      imap.cache.generation = 'generation-2';
+      await inbox.load();
+      answer.reject({ code: 'mailbox-revoked' });
+      await pending;
 
-    expect(ready(inbox.getSnapshot()).status).toBe('current');
-    expect(removed).not.toHaveBeenCalled();
-  });
+      expect(ready(inbox.getSnapshot()).status).toBe('current');
+      expect(removed).not.toHaveBeenCalled();
+    },
+  );
 
   it('stops pending and queued history reads when the last search closes, even if another starts', async () => {
     expect.hasAssertions();
@@ -1070,5 +1096,124 @@ describe('saved search of IMAP downloaded history', () => {
       range('INBOX', 1299, 1100),
     );
     expect(imap.server.reads).toHaveLength(reads);
+  });
+});
+
+describe('paging through downloaded IMAP history', () => {
+  it('advances one row after another window replaces a paged segment', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 205);
+    const inbox = await opened(imap);
+    await inbox.showOlder('INBOX', 3);
+    const writer = await opened(imap);
+    await writer.organize(inboxRow(writer, 'INBOX 204'), { kind: 'read' });
+    await vi.waitFor(() => {
+      expect(ready(writer.getSnapshot()).pending).toBe(0);
+    });
+
+    await inbox.load();
+    const before = ready(inbox.getSnapshot()).messages.length;
+    await inbox.showOlder('INBOX', 1);
+    expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
+      range('INBOX', 204, 204 - before),
+    );
+  });
+
+  it('starts with the newest arrivals outside the cache across download passes', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 250);
+    const inbox = await opened(imap);
+    fill(imap, 'INBOX', 220);
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(ready(inbox.getSnapshot()).history?.downloaded).toBe(470);
+    });
+
+    const segments = vi.spyOn(imap.native, 'openMailboxSegment');
+    await inbox.showOlder('INBOX', 3);
+    expect({
+      segments: segments.mock.calls.length,
+      uids: ready(inbox.getSnapshot())
+        .messages.slice(200)
+        .map(({ uid }) => uid),
+    }).toStrictEqual({ segments: 1, uids: [270, 269, 268] });
+  });
+
+  it('fills a page past a message waiting to move offline', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 205);
+    const inbox = await opened(imap);
+    const end = await searched(inbox, 'INBOX');
+    imap.server.failure = 'offline';
+    await inbox.organize(inboxRow(inbox, 'INBOX 4'), {
+      kind: 'archive',
+      destination: 'Archive',
+    });
+    end();
+    await inbox.showOlder('INBOX', 1);
+    expect(
+      subjects(ready(inbox.getSnapshot()).messages.slice(200)),
+    ).toStrictEqual(['INBOX 3']);
+  });
+
+  it('reveals only the requested pages and keeps them when a saved search ends', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'Archive', 503);
+    const inbox = await opened(imap);
+    await inbox.openFolder('Archive');
+    const archive = () => readyView(inbox.folder('Archive'));
+    const reads = imap.server.reads.length;
+    const segments = vi.spyOn(imap.native, 'openMailboxSegment');
+
+    await inbox.showOlder('Archive', 25);
+    expect({
+      segments: segments.mock.calls.length,
+      subjects: subjects(archive().messages),
+    }).toStrictEqual({ segments: 1, subjects: range('Archive', 502, 278) });
+    const end = await searched(inbox, 'Archive');
+    await inbox.showOlder('Archive', 275);
+    const during = archive();
+    expect(
+      subjects(
+        during.messages.filter(({ id }) => during.searchOnly?.includes(id)),
+      ),
+    ).toStrictEqual(range('Archive', 2, 0));
+    end();
+    expect(subjects(archive().messages)).toStrictEqual(
+      range('Archive', 502, 3),
+    );
+    await inbox.showOlder('Archive', 25);
+    expect({
+      subjects: subjects(archive().messages),
+      searchOnly: archive().searchOnly,
+      reads: imap.server.reads.length,
+    }).toStrictEqual({
+      subjects: range('Archive', 502, 0),
+      searchOnly: undefined,
+      reads,
+    });
+  });
+
+  it('retries a failed Inbox page without losing recent messages', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 205);
+    const inbox = await opened(imap);
+    const recent = ready(inbox.getSnapshot()).messages;
+    vi.spyOn(imap.native, 'openMailboxSegment')
+      .mockResolvedValueOnce({ document: null })
+      .mockResolvedValueOnce({ document: null });
+    await inbox.showOlder('INBOX', 3);
+    expect(ready(inbox.getSnapshot()).messages).toStrictEqual(recent);
+    const end = await searched(inbox, 'INBOX');
+    await inbox.showOlder('INBOX', 3);
+    end();
+    expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
+      range('INBOX', 204, 2),
+    );
   });
 });

@@ -423,6 +423,16 @@ failure pauses both kinds of work until the next Inbox synchronization.
   password again, as synchronization does. A folder that is gone or refuses its
   UIDVALIDITY is skipped until the next launch.
 
+The IMAP store can reveal older messages from a cached folder, including Inbox,
+in explicit pages ([#4234](https://github.com/unwired-dev/product/issues/4234)).
+`showOlder(folder, count)` with a positive integer count lists the newest
+remaining messages, skipping pending moves. Each new segment records its
+latest receipt time in the encrypted checkpoint. The store reads older
+segments without that timestamp first, then stops once the remaining segments
+cannot change the page. A failed read leaves the existing list in place for a
+retry. The clients still omit the count when scrolling, so scrolling alone
+stops at the recent cache ([#4183](https://github.com/unwired-dev/product/issues/4183)).
+
 If a folder's cache was evicted or still has an older UIDVALIDITY, saved search waits
 to read its downloaded history. An open search picks up that history as soon as the
 folder is cached at the matching UIDVALIDITY.
@@ -436,8 +446,9 @@ at its cached UIDVALIDITY, without the rows a read or move marked gone. Search s
 if its folder or UIDVALIDITY differs from the cache or its ID disagrees with its folder,
 UIDVALIDITY and UID. Other rows in the same segment remain searchable
 ([#4188](https://github.com/unwired-dev/product/issues/4188)).
-Only the search results show these rows: other windows' lists and the
-unread counts leave them out, as for [Gmail](gmail-inbox.md#searching-saved-mail). A
+Other windows' lists and the unread counts leave out rows shown only for search,
+as for [Gmail](gmail-inbox.md#searching-saved-mail). Pages requested before or
+during a search remain listed when it ends. A
 history row shows read state and the star as downloaded, or as changed here since: a change
 the server confirms is saved in the message's downloaded row too, so it still shows once the
 cache no longer lists the message. A change another client makes is not seen in a downloaded
@@ -452,8 +463,7 @@ evicted leaves the record the next time that history keeps a body.
 If a move succeeds while its segment is unreadable,
 the open mailbox remembers the removal. When the segment becomes readable again, saved
 search still excludes the source message for the rest of that session
-([#4190](https://github.com/unwired-dev/product/issues/4190)). Scrolling past a folder's
-cached messages still shows only those messages.
+([#4190](https://github.com/unwired-dev/product/issues/4190)).
 
 If a downloaded segment is missing or the device reports it as unavailable,
 saved search still covers recent mail and the other readable segments. The next
@@ -473,7 +483,8 @@ Repeated copies of one message cannot make it skip a removal in a later segment
 
 When the last window stops searching a folder, the device finishes any segment
 read already in progress and discards its result. It skips queued reads for
-that search. A new search of the same folder reads the history afresh.
+that search. A new search of the same folder reads the history afresh apart
+from segments still held for the ordinary list.
 
 If a history read reports locked storage or revoked access, the Inbox hides
 cached mail. Only revocation reports device removal. If a restore invalidates
