@@ -102,6 +102,20 @@ const holdChecks = (imap: Imap) => {
   };
 };
 
+const holdNextSegment = (imap: Imap) => {
+  const read = imap.native.openMailboxSegment;
+  const started = Promise.withResolvers<undefined>();
+  const resume = Promise.withResolvers<undefined>();
+  const segments = vi
+    .spyOn(imap.native, 'openMailboxSegment')
+    .mockImplementationOnce(async (scope, name) => {
+      started.resolve(undefined);
+      await resume.promise;
+      return read(scope, name);
+    });
+  return { segments, started, resume };
+};
+
 // Holds reads of segments saved from now on until released.
 const holdNewSegments = (imap: Imap) => {
   const saved = new Set(imap.segments.keys());
@@ -1028,16 +1042,7 @@ describe('saved search of IMAP downloaded history', () => {
     fill(imap, 'INBOX', 501);
     const inbox = await opened(imap);
     const reads = imap.server.reads.length;
-    const read = imap.native.openMailboxSegment;
-    const started = Promise.withResolvers<undefined>();
-    const resume = Promise.withResolvers<undefined>();
-    const segments = vi
-      .spyOn(imap.native, 'openMailboxSegment')
-      .mockImplementationOnce(async (scope, name) => {
-        started.resolve(undefined);
-        await resume.promise;
-        return read(scope, name);
-      });
+    const { segments, started, resume } = holdNextSegment(imap);
     const end = inbox.searchHistory('INBOX');
     const pending = inbox.showOlder('INBOX', Infinity);
     await started.promise;
@@ -1100,6 +1105,35 @@ describe('saved search of IMAP downloaded history', () => {
 });
 
 describe('paging through downloaded IMAP history', () => {
+  it('keeps a page revealed while refreshing changes from another window', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 550);
+    const inbox = await opened(imap);
+    const end = await searched(inbox, 'INBOX');
+    await inbox.showOlder('INBOX', 300);
+    const writer = await opened(imap);
+    await writer.showOlder('INBOX', 350);
+    for (const subject of ['INBOX 50', 'INBOX 0']) {
+      await writer.organize(inboxRow(writer, subject), { kind: 'read' });
+    }
+    await vi.waitFor(() => {
+      expect(ready(writer.getSnapshot()).pending).toBe(0);
+    });
+
+    const { started, resume } = holdNextSegment(imap);
+    const refresh = inbox.load();
+    await started.promise;
+    await inbox.showOlder('INBOX', 50);
+    end();
+    const revealed = ready(inbox.getSnapshot()).messages;
+    resume.resolve(undefined);
+    await refresh;
+    expect(revealed).toHaveLength(550);
+    expect(ready(inbox.getSnapshot()).messages).toHaveLength(550);
+    expect(inboxRow(inbox, 'INBOX 0').unread).toBe(false);
+  });
+
   it('keeps the page and advances past a move after another window rewrites it', async () => {
     expect.hasAssertions();
     const imap = createImap();

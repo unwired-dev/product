@@ -1203,6 +1203,8 @@ export function createImapInbox(
     return marked.roles;
   };
   let opened: (Scope & { revision: number }) | undefined = undefined;
+  // A restore can renew the generation before the replacement pages are ready to publish.
+  let cacheGeneration: string | undefined = undefined;
   let document: ImapDocument | undefined = undefined;
   const foldersWithRole = (...roles: readonly string[]) =>
     new Set(
@@ -2045,8 +2047,18 @@ export function createImapInbox(
       forgetSearched();
       return replacements;
     }
-    for (const [folder, page] of paged) {
-      for (const { name } of replacementNames(folder, page, stored)) {
+    // Scrolling can reveal more of an active search during a read. Recheck every
+    // folder before publishing, attempting each segment at most once per refresh.
+    const attempted = new Set<string>();
+    const pending = () =>
+      [...paged].flatMap(([folder, page]) =>
+        replacementNames(folder, page, stored).filter(
+          ({ name }) => !attempted.has(name),
+        ),
+      );
+    for (let batch = pending(); batch.length > 0; batch = pending()) {
+      for (const { name } of batch) {
+        attempted.add(name);
         const rows = yield* storedSegment(scope, name).pipe(
           Effect.map(Option.getOrUndefined),
           Effect.catchIf(
@@ -2094,6 +2106,7 @@ export function createImapInbox(
       revision: cache.revision,
       lifetime,
     };
+    cacheGeneration = scope.generation;
     const replacements = yield* reopenHistory(scope, stored);
     if (replacements === undefined) {
       return;
@@ -3513,7 +3526,7 @@ export function createImapInbox(
     !forgotten &&
     scope.lifetime === lifetime &&
     opened?.address === scope.address &&
-    opened.generation === scope.generation;
+    cacheGeneration === scope.generation;
   function historyAccessFailed(scope: Scope, failure: Failure) {
     return current(scope) && closesAccess(failure.kind)
       ? loadFailed(failure)
