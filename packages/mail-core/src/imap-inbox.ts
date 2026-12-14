@@ -2040,14 +2040,14 @@ export function createImapInbox(
   ) {
     const replacements = new Map<string, readonly ImapMessage[]>();
     if (opened === undefined) {
-      return replacements;
+      return { replacements, missing: false };
     }
     // Another owner's mailbox keeps none of the search results held for the last one.
     if (!sameMailbox(opened, scope)) {
       found.clear();
       gone.clear();
       forgetSearched();
-      return replacements;
+      return { replacements, missing: false };
     }
     // New reads need the renewed access immediately. Keep the revision paired with
     // the displayed document until its replacement and pages are ready together.
@@ -2084,17 +2084,14 @@ export function createImapInbox(
         }
       }
     }
-    return replacements;
+    return { replacements, missing: attempted.size !== replacements.size };
   });
 
   // Opens the cache through `read`: the connection's own open, or one several connections share.
-  const openCacheWith = Effect.fnUntraced(function* (
-    read: () => Promise<unknown>,
-  ) {
-    const cache = yield* decodeCache(yield* call(read)).pipe(
-      Effect.mapError(malformed),
-    );
-    if (forgotten) {
+  const readCache = Effect.fnUntraced(function* (read: () => Promise<unknown>) {
+    const started = lifetime;
+    const cache = yield* decoded(read, decodeCache);
+    if (forgotten || started !== lifetime) {
       return;
     }
     // Only an absent cache starts a listing; preserve an unreadable document for later recovery.
@@ -2111,15 +2108,41 @@ export function createImapInbox(
       revision: cache.revision,
       lifetime,
     };
-    const replacements = yield* reopenHistory(scope, stored);
-    if (replacements === undefined) {
+    return { scope, stored, verified: cache.availability === undefined };
+  });
+  const openCacheWith = Effect.fnUntraced(function* (
+    read: () => Promise<unknown>,
+  ) {
+    let cache = yield* readCache(read);
+    if (cache === undefined) {
       return;
     }
+    let history = yield* reopenHistory(cache.scope, cache.stored);
+    // A second commit can remove the replacement during the read. Check once
+    // before pruning page IDs, without rereading a genuinely missing segment.
+    if (history?.missing) {
+      const latest = yield* readCache(read);
+      if (latest === undefined) {
+        return;
+      }
+      if (
+        latest.scope.revision !== cache.scope.revision ||
+        !currentGeneration(latest.scope) ||
+        !sameMailbox(cache.scope, latest.scope)
+      ) {
+        history = yield* reopenHistory(latest.scope, latest.stored);
+      }
+      cache = latest;
+    }
+    if (history === undefined) {
+      return;
+    }
+    const { scope, stored } = cache;
     opened = scope;
     interrupted = false;
     document = stored;
     retireSuperseded();
-    adoptWritten(replacements);
+    adoptWritten(history.replacements);
     refreshSearched();
     // Reopening refreshes no other folder, so one whose last read failed keeps saying so.
     const previous = new Map(folderViews);
@@ -2140,7 +2163,7 @@ export function createImapInbox(
       }
     }
     yield* restoreRelocations(stored);
-    return cache.availability === undefined;
+    return cache.verified;
   });
   // Tells the attachment downloads whether opening failed for a reason other than a restore still
   // verifying the mailbox.

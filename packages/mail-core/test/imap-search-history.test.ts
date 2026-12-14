@@ -1143,7 +1143,7 @@ describe('paging through downloaded IMAP history', () => {
     close();
   });
 
-  it('keeps the page and advances past a move after another window rewrites it', async () => {
+  it('keeps the page when another window replaces the segment again during refresh', async () => {
     expect.hasAssertions();
     const imap = createImap();
     fill(imap, 'INBOX', 205);
@@ -1154,6 +1154,9 @@ describe('paging through downloaded IMAP history', () => {
     await writer.showSaved();
     await writer.showOlder('INBOX', 3);
     await writer.organize(inboxRow(writer, 'INBOX 4'), { kind: 'read' });
+    const { started, resume } = holdNextSegment(imap);
+    const refresh = inbox.load();
+    await started.promise;
     await writer.organize(inboxRow(writer, 'INBOX 3'), {
       kind: 'archive',
       destination: 'Archive',
@@ -1163,7 +1166,8 @@ describe('paging through downloaded IMAP history', () => {
     });
 
     imap.server.failure = 'offline';
-    await inbox.load();
+    resume.resolve(undefined);
+    await refresh;
     const page = () => subjects(ready(inbox.getSnapshot()).messages.slice(200));
     expect(page()).toStrictEqual(['INBOX 4', 'INBOX 2']);
     expect(inbox.message(selected.id)?.unread).toBe(false);
