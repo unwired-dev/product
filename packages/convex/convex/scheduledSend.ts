@@ -93,7 +93,6 @@ const wakeupPageArgs = {
   remainingDeviceCount: v.number(),
 };
 
-// fallow-ignore-next-line code-duplication -- Scheduled Delivery Authorization keeps its private digest encoding local to this capability boundary.
 function bytesToHex(bytes: Readonly<Uint8Array>): string {
   return [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }

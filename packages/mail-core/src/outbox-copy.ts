@@ -159,9 +159,7 @@ export function outboxCopy(
 }
 
 // The sends each Outbox notice tells of: refused ones, and ones whose delivery is unknown.
-export type OutboxNotices = Readonly<
-  Record<'failed' | 'unknown', readonly string[]>
->;
+type OutboxNotices = Readonly<Record<'failed' | 'unknown', readonly string[]>>;
 export const noOutboxNotices: OutboxNotices = { failed: [], unknown: [] };
 
 // One send of an Outbox message: a message sent again is another send.

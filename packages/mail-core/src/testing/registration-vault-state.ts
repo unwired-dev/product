@@ -37,7 +37,7 @@ export interface Connection {
   observedEpoch?: string;
 }
 // A removed connection whose descriptor is still to be marked removed.
-export interface Removal {
+interface Removal {
   provider: MailProvider;
   subject: string;
   address: string;

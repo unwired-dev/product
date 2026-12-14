@@ -196,7 +196,7 @@ const backfill = (state: InboxMailbox['state']) =>
 
 // A mailbox that needs attention: authorization was refused, its server could not be reached,
 // or a failed read paused its backfill until the next synchronization.
-export const failed = (state: InboxMailbox['state']) =>
+const failed = (state: InboxMailbox['state']) =>
   offline(state) ||
   limited(state) ||
   backfill(state)?.paused === true ||
@@ -224,7 +224,7 @@ const percentOf = (states: ReadonlyArray<InboxMailbox['state']>) => {
 
 // One status for the shown mailboxes, undefined when idle. A failure replaces progress, and
 // progress is measurable while some backfill knows its total.
-export const syncStatusOf = (
+const syncStatusOf = (
   shown: readonly InboxMailbox[],
 ): SyncStatus | undefined => {
   const attention = shown.filter(({ state }) => failed(state));

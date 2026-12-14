@@ -1853,7 +1853,6 @@ function EvaluationEditor({
               <SendingMailbox
                 draft={draft}
                 editable={editable}
-                // fallow-ignore-next-line code-duplication -- The current composer changes From the same way.
                 onChange={(mailbox) => {
                   // One edit changes From and the signature that follows it.
                   const before = authored.current;

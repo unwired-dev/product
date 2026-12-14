@@ -265,7 +265,7 @@ export function useOutboxActions(onOpen: (id: string) => Promise<void>) {
   return { toast, actions: { returnToDrafts, undoResponse, check, dismiss } };
 }
 
-export type OutboxActions = ReturnType<typeof useOutboxActions>['actions'];
+type OutboxActions = ReturnType<typeof useOutboxActions>['actions'];
 
 function RowActions({ children }: { readonly children: ReactNode }) {
   return <View style={styles.actions}>{children}</View>;

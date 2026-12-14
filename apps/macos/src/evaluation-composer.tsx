@@ -511,12 +511,10 @@ function EvaluationEditor({
   const [check, setCheck] = useSendCheck();
   // Save, Don't Save and Send each finish before another starts.
   const busy = useRef(false);
-  // fallow-ignore-start code-duplication -- Each host keeps its own page composer; iPhone and iPad repeat this freeze.
   // Answers the running freeze with the request a frozen report names, or false.
   const paused = useRef<((reply: number | false) => void) | undefined>(
     undefined,
   );
-  // fallow-ignore-end code-duplication
   const leaving = useRef<((allowed: boolean) => void) | undefined>(undefined);
   // Whether the current finishing operation opened its question rather than failing.
   const asked = useRef(false);

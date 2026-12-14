@@ -36,7 +36,6 @@
     "@babel/plugin-transform-export-namespace-from": "catalog:macos",
     "@effect/tsgo": "catalog:",
     "@rajzik/oxfmt-config": "catalog:",
-    "@rajzik/oxlint-config": "catalog:",
     "@react-native-community/cli": "catalog:macos",
     "@react-native-community/cli-platform-ios": "catalog:macos",
     "@react-native/babel-preset": "catalog:macos",

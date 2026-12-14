@@ -416,9 +416,6 @@ importers:
       '@rajzik/oxfmt-config':
         specifier: 'catalog:'
         version: 4.0.4
-      '@rajzik/oxlint-config':
-        specifier: 'catalog:'
-        version: 4.0.4(eslint@10.8.0)(oxlint@1.97.0)(turbo@2.11.14)
       '@react-native-community/cli':
         specifier: catalog:macos
         version: 20.2.0(typescript@7.0.2)
@@ -564,9 +561,6 @@ importers:
       '@rajzik/oxfmt-config':
         specifier: 'catalog:'
         version: 4.0.4
-      '@rajzik/oxlint-config':
-        specifier: 'catalog:'
-        version: 4.0.4(eslint@10.8.0)(oxlint@1.97.0)(turbo@2.11.14)
       '@react-native/jest-preset':
         specifier: catalog:mobile
         version: 0.88.2(@babel/core@7.29.7)(react@19.3.0)

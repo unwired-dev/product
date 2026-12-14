@@ -2375,12 +2375,12 @@ export function QuotedText({
   );
 }
 
-export const textToolLabel = (tool: TextTool, at: Selection) =>
+const textToolLabel = (tool: TextTool, at: Selection) =>
   at.start === at.end
     ? (`assistance.${tool}DraftLabel` as const)
     : (`assistance.${tool}SelectionLabel` as const);
 
-export const textToolSymbols: Readonly<Record<TextTool, string>> = {
+const textToolSymbols: Readonly<Record<TextTool, string>> = {
   rewrite: 'pencil',
   proofread: 'text.badge.checkmark',
   paragraphs: 'text.alignleft',

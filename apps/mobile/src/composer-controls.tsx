@@ -318,7 +318,7 @@ export const markStyle = (
 
 type MarkName = `drafts.marks.${Mark}`;
 type BlockName = `drafts.blocks.${Exclude<BlockKind, 'paragraph'>}`;
-export const markControls: ReadonlyArray<
+const markControls: ReadonlyArray<
   readonly [Mark, string, MarkName, StyleProp<TextStyle>]
 > = [
   ['bold', 'B', 'drafts.marks.bold', { fontWeight: '700' }],
@@ -338,9 +338,7 @@ export const markControls: ReadonlyArray<
   ['code', '</>', 'drafts.marks.code', { fontFamily: 'Menlo' }],
 ];
 
-export const blockControls: ReadonlyArray<
-  readonly [BlockKind, string, BlockName]
-> = [
+const blockControls: ReadonlyArray<readonly [BlockKind, string, BlockName]> = [
   ['heading1', 'H1', 'drafts.blocks.heading1'],
   ['heading2', 'H2', 'drafts.blocks.heading2'],
   ['heading3', 'H3', 'drafts.blocks.heading3'],
@@ -421,7 +419,7 @@ const blockGroups = {
 };
 // Outdent and Indent, after the list buttons.
 export type IndentDirection = 'outdent' | 'indent';
-export const indentControls = [
+const indentControls = [
   ['outdent', 'decrease.indent', 'drafts.outdent'],
   ['indent', 'increase.indent', 'drafts.indent'],
 ] as const;

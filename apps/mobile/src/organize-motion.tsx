@@ -34,7 +34,7 @@ const timing = {
 };
 const reducedFade = { ...timing, duration: 150 };
 
-export type RowMotion = Readonly<{
+type RowMotion = Readonly<{
   kind: 'leaving' | 'returning';
   // The native list column has not finished appearing.
   wait: boolean;

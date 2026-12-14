@@ -72,13 +72,10 @@ export interface NativeAttachments {
   ) => Promise<unknown>;
 }
 
-export type AttachmentAction = 'open' | 'share' | 'save' | DownloadsSave;
+type AttachmentAction = 'open' | 'share' | 'save' | DownloadsSave;
 // On the Mac, a copy straight to Downloads: refusing a name already there, keeping both under a
 // free name, or replacing the file.
-export type DownloadsSave =
-  | 'downloads'
-  | 'downloadsKeepBoth'
-  | 'downloadsReplace';
+type DownloadsSave = 'downloads' | 'downloadsKeepBoth' | 'downloadsReplace';
 
 // A copy the person saved: its actual name, its folder as Files or Finder names it, and the link
 // that shows it in Files, or on the Mac its file URL, which Finder reveals, and whether it is in
