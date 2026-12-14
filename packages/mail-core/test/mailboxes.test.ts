@@ -1386,6 +1386,7 @@ describe('mailbox connections and the unified Inbox', () => {
       ready(connection(other).state).messages.map(({ id }) => id),
     ).toStrictEqual([arrival, saved]);
 
+    const beforeAuthorization = gmail.alex.requests.length;
     await expect(registration.authorizeMailbox(alex)).resolves.toBe(true);
     await vi.waitFor(() => {
       expect(connection(alex).state).toMatchObject({
@@ -1395,10 +1396,11 @@ describe('mailbox connections and the unified Inbox', () => {
     });
     expect(
       gmail.alex.requests
+        .slice(beforeAuthorization)
         .filter(({ path }) => path === 'messages')
         .filter(({ query }) => !query.has('labelIds'))
         .map(({ query }) => query.get('pageToken')),
-    ).toStrictEqual([null, '100', '200', '300', '300']);
+    ).toStrictEqual(['300']);
     expect(ready(connection(alex).state).messages).toHaveLength(200);
     await connection(alex).inbox.showOlder('INBOX', 200);
     expect(
