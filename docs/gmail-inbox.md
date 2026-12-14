@@ -2220,6 +2220,13 @@ Gmail responses and reopens native storage for every operation. This proves the
 shared Inbox and native persistence together; React Native bridge, iPhone/iPad
 scrolling and live Gmail qualification remain separate checks.
 
+In the [competing stores check](https://github.com/unwired-dev/product/issues/4244),
+one Inbox store waits to save the last 100 of 300 messages. Gmail deletes the
+oldest message, and a second store finishes the download before the first can
+save its page. Reopening the shared cache offline and scrolling shows all 299
+remaining messages once, newest first, without contacting Gmail. The test uses
+simulated storage and controlled Gmail responses.
+
 In the [expired page token check](https://github.com/unwired-dev/product/issues/4171),
 the download pauses after 300 of 400 messages. On relaunch, the simulated Gmail
 service rejects the saved token. The download starts over, and the Inbox still
