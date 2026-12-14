@@ -28,6 +28,82 @@ of app-generated HTML, a restricted responsive cascade, visible link labels for
 inspection and remote images blocked by default. Never load sender HTML into
 WebKit to discover what to remove.
 
+### Cached Gmail pilot decision (#4271)
+
+Keep Lexbor out of the pilot package. The [v3.0.0 source][lexbor]
+(`2ae88a1c6b52`) carries an [Apache 2.0 licence with BSD-2-Clause terms for
+numeric conversions][licence] and a [NOTICE][notice]. Retain both for any
+distribution review. The trial used `perl single.pl --port=posix html css`
+in a disposable build. Xcode 27.2 linked the C harness for arm64 macOS,
+iOS Simulator and iOS device targets with minimum OS 27. Only the Mac ran it.
+
+Under Address Sanitizer the HTML parser processed 270 reader inputs and the
+CSS tokenizer covered all 584 [oracle][css] styles in contiguous source spans
+with comments enabled (57 comment tokens). Another 1,500 malformed HTML and
+1,500 nested CSS mutations completed without a sanitizer report. Token coverage
+does not establish the cascade, link visibility or resource policy. Keep
+adoption pending a bounded integration, full parity, memory and device
+qualification and approval. No trial code or binary ships.
+
+For now [MailContent][content] uses the Apple SDK's HTML parser through a
+[bounded adapter][adapter]. The caller supplies the selected decoded HTML and
+text from the [cached body][cache]. Each alternative is limited to 256 KiB of
+UTF-8. Before projecting Swift values the adapter disables network access and
+ignores encoding hints. It caps the copied tree at 10,000 nodes and depth 64.
+The pilot replaces the reader portion of [HTML sanitization][reader] and
+[presentation][presentation] with one passive tag allowlist. It emits escaped
+text and app markers, with up to 200 inspectable links and blocked HTTPS image
+occurrences stored separately. It supplies no image bytes or navigation URLs to
+WebKit. Consent, fetching, link opening and the isolated view stay outside this
+module. [Body display][display] styles authored semantic documents and remains
+with composition. Its styles and the reader's CSS helpers never run on the
+pilot host.
+
+An unsupported tree, CSS or limit failure discards the entire rich result,
+including its references. The retained readable text wins even after a later
+rendering failure. Without it, accepted HTML supplies derived text and refused
+HTML leaves an empty fallback. This restricts the pilot to simple cached mail.
+It cannot replace the maintained reader.
+
+**Comparison with maintained main at `679c5cc53`.** Deduplicate the HTML
+arguments to `sanitizeHtml` from [reader][first], [reader regressions][rich]
+and [remote content][remote]. Replay each through `presentation` and
+`readerBody` without image bytes, then with a plain alternative. For the CSS
+probe put each oracle style on a paragraph containing text, a link and an HTTPS
+image. Compare rich availability, ordered link labels and destinations, blocked
+image occurrences and fallback text. Swift ran under Address Sanitizer.
+
+| Input            | Both rich | Maintained rich only | Neither rich | Different link lists | Different image lists |
+| ---------------- | --------: | -------------------: | -----------: | -------------------: | --------------------: |
+| 270 reader cases |        59 |                  186 |           25 |                  111 |                    10 |
+| 584 style probes |         0 |                  400 |          184 |                  371 |                   400 |
+
+Swift never offered rich output alone. The 186 reader differences included
+174 styled inputs, six deep trees, five complex anchors and one CID-only
+message. On the 59 shared rich cases every link matched. One image list
+differed because Swift rejected a repeated `:443:443` port. Without plain text,
+191 reader and 371 CSS fallbacks differed when joining maintained spans with
+spaces, including 30 shared rich cases with text or whitespace differences.
+Swift preserved the supplied plain alternative throughout. No Swift document
+had a source or destination attribute. [Regression tests][tests] cover this
+boundary. Live WebKit isolation and signed device checks belong to #4273.
+Full responsive CSS, CID and remote policy parity remain prerequisites for
+replacement under #4274 and #4278. Keep the existing Expo and Mac consumers,
+parsers, CSS helpers and fixtures through comparison and rollback. #4295
+owns removal after #4294 and #4300 and the last consumer moves.
+
+[licence]: https://github.com/lexbor/lexbor/blob/v3.0.0/LICENSE
+[notice]: https://github.com/lexbor/lexbor/blob/v3.0.0/NOTICE
+[content]: ../../native/mail-client/Sources/MailContent/MailContent.swift
+[adapter]: ../../native/mail-client/Sources/MailContent/HTML.swift
+[cache]: ../../packages/mail-core/src/body-document.ts
+[presentation]: ../../packages/mail-core/src/message-presentation.ts
+[display]: ../../packages/mail-core/src/body-display.ts
+[first]: ../../packages/mail-core/test/rich-reader.test.ts
+[remote]: ../../packages/mail-core/test/remote-content.test.ts
+[css]: ../../packages/mail-core/test/webkit-css.json
+[tests]: ../../native/mail-client/Tests/MailClientTests/ReaderTests.swift
+
 ## MIME and delivery
 
 [Gmail parts][body] and [Graph's decoded body and metadata][graph] already give
