@@ -713,7 +713,7 @@ describe('microsoft historical metadata backfill', () => {
     expect(progress(inbox)?.downloaded).toBe(499);
   });
 
-  it('stays incomplete and paused until the last continued page is reconciled', async () => {
+  it('reconciles a shifted last page after relaunch before reporting complete history', async () => {
     expect.hasAssertions();
     const graph = createGraph();
     let refusal: number | undefined = undefined;
@@ -740,9 +740,23 @@ describe('microsoft historical metadata backfill', () => {
     await vi.waitFor(() => {
       expect(progress(inbox)).toMatchObject({ complete: false, paused: true });
     });
-    refusal = undefined;
-    await inbox.load();
-    await backfilled(inbox);
+    inbox.forget();
+
+    // The deletion moved message 300 to offset 299, just before the last page.
+    const partial = await downloaded(graph);
+    expect(partial.get(projects)).toStrictEqual(sorted(ids.toSpliced(300, 1)));
+
+    const requests = graph.requests.length;
+    const relaunched = createInbox(graph.native);
+    await relaunched.showSaved();
+    expect(graph.requests).toHaveLength(requests);
+    expect(progress(relaunched)).toMatchObject({
+      downloaded: kept.length,
+      complete: false,
+    });
+
+    await relaunched.load();
+    await backfilled(relaunched);
     const folders = await downloaded(graph);
     expect(folders.get(projects)).toStrictEqual(sorted(kept));
   });
