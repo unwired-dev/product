@@ -11,6 +11,19 @@ The [mobile bootstrap](../expo-client.md) now uses Expo 57.0.25, React Native
 are available on the development host. The maintainer's earlier native-validation
 deferral still applies to unavailable release checks. Mac host evidence follows.
 
+## IMAP shared folder recovery, 2026-12-14
+
+All 14 IMAP history tests passed with signed Mac storage on macOS 27.2.1
+and Xcode 27.2, both in `mise exec -- zsh native/private-inbox/integration/history.zsh`
+and in a focused rerun. [#4214](https://github.com/unwired-dev/product/issues/4214)
+uses controlled folder listings across Inbox store instances. It does not
+exercise a live IMAP server or client UI.
+
+The full run passed 123 of 125 tests. Gmail saved arrivals failed at
+`gmail-history.test.ts:844` ([#4178](https://github.com/unwired-dev/product/issues/4178)).
+Microsoft search recorded one extra request at `microsoft-history.test.ts:1479`
+and passed on a focused rerun.
+
 ## IMAP saved search and reader recovery, 2026-12-13
 
 On macOS 27.2.1 with Xcode 27.2, `mise exec -- zsh native/private-inbox/integration/history.zsh`
@@ -31,6 +44,20 @@ rerun. It used controlled Gmail responses and reopened encrypted history through
 a new Inbox store. Live Gmail and the app UI were outside the check.
 The full run passed 121 of 122 tests. The saved arrivals check failed again at
 `gmail-history.test.ts:844`, as recorded below.
+
+## Offline IMAP Archive move during backfill, 2026-12-14
+
+The [offline Archive test](https://github.com/unwired-dev/product/issues/4212)
+passed with signed Mac storage and controlled IMAP responses on macOS 27.2.1
+with Xcode 27.2. The pending move survived an offline restart and the store
+reopened both folders after the download finished. Live IMAP and the app UI
+were outside the check.
+
+`mise exec -- zsh native/private-inbox/integration/history.zsh` initially passed
+124 of 125 tests. After the [Gmail saved arrivals fix](https://github.com/unwired-dev/product/issues/4178),
+both IMAP suites passed in the expanded run. Two Gmail and eight Microsoft
+tests failed, leaving 141 of 151 passing. A signed rerun limited to
+`imap-history.test.ts` passed all 16 tests.
 
 ## Microsoft restore during backfill, 2026-12-14
 
@@ -69,6 +96,17 @@ live Graph or the app UI.
 Microsoft tests and 123 of 124 overall. The Gmail saved arrivals check failed
 at `gmail-history.test.ts:844` ([#4178](https://github.com/unwired-dev/product/issues/4178)).
 
+## Microsoft folder discovery, 2026-12-14
+
+On macOS 27.2.1 with Xcode 27.2, a focused run of the signed Mac
+`native/private-inbox/integration/history.zsh` probe passed the
+[new folder progress check](https://github.com/unwired-dev/product/issues/4242)
+in `microsoft-history.test.ts` (`-t 'newly discovered folder'`). The Inbox
+kept two downloaded messages while the new folder's count request failed.
+After reopening encrypted storage and retrying, all three messages counted
+toward completion. Graph responses were controlled. This run covered neither
+live Graph nor the app UI.
+
 ## IMAP history after an interrupted update, 2026-12-13
 
 On macOS 27.2.1 with Xcode 27.2, the [later pass check](https://github.com/unwired-dev/product/issues/4200)
@@ -100,6 +138,17 @@ macOS 27.2.1 with Xcode 27.2, `mise exec -- zsh native/private-inbox/integration
 passed all 49 Microsoft tests and 120 of 121 overall. Only the Gmail saved
 arrivals check failed ([#4178](https://github.com/unwired-dev/product/issues/4178)).
 This run did not exercise live Graph or the app UI.
+
+## IMAP deletions during history reconciliation, 2026-12-13
+
+On macOS 27.2.1 with Xcode 27.2, `mise exec -- zsh native/private-inbox/integration/history.zsh`
+passed all 14 IMAP tests against signed Mac storage. In
+[#4202](https://github.com/unwired-dev/product/issues/4202), the controlled server
+removed a second message from a batch the store had already checked. Saved search
+returned exactly the 1,098 surviving messages without another server read.
+The run passed 124 of 125 tests overall. The Gmail saved arrivals check failed
+([#4178](https://github.com/unwired-dev/product/issues/4178)). This run did not
+exercise live providers or the app UI.
 
 ## IMAP history after an interrupted expunge check, 2026-12-13
 

@@ -84,6 +84,42 @@ async function opened(
   return unifiedMailbox(snapshot(stores), role);
 }
 
+// Graph throttles requests for mail older than the first Archive page.
+const archiveMailbox = (id: string) => {
+  const graph = createSyntheticGraph({
+    address: `${id}@example.invalid`,
+    pageSize: 50,
+  });
+  const provider = 'microsoft-graph' as const;
+  let throttled = true;
+  const inbox = createInboxStore(
+    {
+      ...graph.native,
+      graphRequest: (url, owner) => {
+        if (
+          throttled &&
+          url.includes('/archive/messages?') &&
+          url.includes('$filter=')
+        ) {
+          graph.fail({ status: 429 });
+        }
+        return graph.native.graphRequest(url, owner);
+      },
+    },
+    { provider, connection: id },
+  );
+  onTestFinished(() => inbox.forget());
+  return {
+    id,
+    provider,
+    inbox,
+    graph,
+    allow: () => {
+      throttled = false;
+    },
+  };
+};
+
 async function downloadedArchive(stores: Stores) {
   for (const { inbox } of stores) {
     onTestFinished(() => inbox.forget());
@@ -103,10 +139,10 @@ async function downloadedArchive(stores: Stores) {
   return opened(stores, 'ARCHIVE');
 }
 
-const scrollArchive = (stores: Stores) =>
+const scroll = (stores: Stores, role: Parameters<typeof unifiedMailbox>[1]) =>
   Promise.all(
     snapshot(stores).flatMap((mailbox) =>
-      (unifiedFolders(mailbox, 'ARCHIVE') ?? []).map((folder) =>
+      (unifiedFolders(mailbox, role) ?? []).map((folder) =>
         mailbox.inbox.showOlder(folder),
       ),
     ),
@@ -250,11 +286,65 @@ describe('unified mailboxes across connections', () => {
       bare.server.reads.length,
     ];
     const before = reads();
-    await scrollArchive(stores);
+    await scroll(stores, 'ARCHIVE');
     const archive = unifiedMailbox(snapshot(stores), 'ARCHIVE');
     expect(rows(archive)).toStrictEqual([...expected, kept]);
     expect(archive.missing.map(({ id }) => id)).toStrictEqual(['bare']);
     expect(reads()).toStrictEqual(before);
+  });
+
+  it('keeps matching Graph IDs separate while one Archive download pauses and resumes', async () => {
+    expect.hasAssertions();
+    const work = archiveMailbox('work');
+    const home = archiveMailbox('home');
+    const stores = [work, home];
+    const expected = Array.from({ length: 201 }, (_, index) => {
+      const archive = { folder: 'archive', at: minute(index) };
+      const id = work.graph.deliver({ ...archive, subject: `Work ${index}` });
+      home.graph.deliver({ ...archive, subject: `Home ${index}` });
+      return [
+        ['work', id, `Work ${index}`],
+        ['home', id, `Home ${index}`],
+      ];
+    })
+      .toReversed()
+      .flat();
+
+    const paused = {
+      history: { downloaded: 50, complete: false, paused: true },
+    };
+    const complete = { history: { downloaded: 201, complete: true } };
+    for (const { inbox } of stores) {
+      await inbox.load();
+      await vi.waitFor(() => {
+        expect(inbox.getSnapshot()).toMatchObject(paused);
+      });
+    }
+    // Opening Archive synchronizes both connections. Only Work can finish.
+    work.allow();
+    await opened(stores, 'ARCHIVE');
+    await vi.waitFor(() => {
+      expect(work.inbox.getSnapshot()).toMatchObject(complete);
+      expect(home.inbox.getSnapshot()).toMatchObject(paused);
+    });
+    const archiveRows = () =>
+      unifiedMailbox(snapshot(stores), 'ARCHIVE').entries.map(
+        ({ mailbox, message }) => [mailbox.id, message.id, message.subject],
+      );
+    expect(archiveRows()).toStrictEqual(expected.slice(0, -2));
+    const workReads = work.graph.requests.length;
+    const homeReads = home.graph.requests.length;
+    await scrollArchive(stores);
+    expect(archiveRows()).toStrictEqual(expected.slice(0, -1));
+    expect(home.graph.requests).toHaveLength(homeReads);
+
+    home.allow();
+    await home.inbox.load();
+    await vi.waitFor(() => {
+      expect(home.inbox.getSnapshot()).toMatchObject(complete);
+      expect(archiveRows()).toStrictEqual(expected);
+    });
+    expect(work.graph.requests).toHaveLength(workReads);
   });
 
   it('drops a Microsoft connection without Archive from that mailbox only, and leaves All Inboxes unselected', async () => {
@@ -368,6 +458,55 @@ describe('unified mailboxes across connections', () => {
       'INBOX',
       'Archive',
     ]);
+  });
+
+  it('reveals older mail once in All Mail, including a custom folder named Deleted Items', async () => {
+    expect.hasAssertions();
+    const { gmail, graph, stores } = await connections();
+    const mailboxes = stores.filter(({ provider }) => provider !== 'imap');
+    const folder = graph.createFolder('Deleted Items', 'inbox');
+    const older = gmail.deliver({ subject: 'Labelled', at: minute(0) });
+    gmail.label(older, gmail.createLabel('Projects'));
+    gmail.label(older, gmail.createLabel('Travel'));
+    graph.deliver({ folder, subject: 'Filed', at: minute(1) });
+    for (const role of ['SPAM', 'TRASH']) {
+      gmail.label(gmail.deliver({ subject: role }), role);
+    }
+    for (const excluded of ['junkemail', 'deleteditems']) {
+      graph.deliver({ folder: excluded, subject: excluded });
+    }
+    const recent = Array.from({ length: 200 }, (_, index) => {
+      const at = minute(201 - index);
+      gmail.deliver({ subject: `Gmail ${index}`, at });
+      graph.deliver({ folder, subject: `Outlook ${index}`, at });
+      return [
+        ['gmail', `Gmail ${index}`, allMail],
+        ['graph', `Outlook ${index}`, folder],
+      ];
+    }).flat();
+    for (const { inbox } of mailboxes) {
+      onTestFinished(() => inbox.forget());
+      await inbox.load();
+      await vi.waitFor(
+        () => {
+          expect(inbox.getSnapshot()).toMatchObject({
+            history: { complete: true, downloaded: 201 },
+          });
+        },
+        { timeout: 30_000 },
+      );
+    }
+    expect(rows(await opened(mailboxes, allMail))).toStrictEqual(recent);
+
+    const reads = () => [gmail.requests.length, graph.requests.length];
+    const before = reads();
+    await scroll(mailboxes, allMail);
+    expect(rows(unifiedMailbox(snapshot(mailboxes), allMail))).toStrictEqual([
+      ...recent,
+      ['graph', 'Filed', folder],
+      ['gmail', 'Labelled', allMail],
+    ]);
+    expect(reads()).toStrictEqual(before);
   });
 
   it('leaves an IMAP connection out of All Mail until its server marks one Junk and one Trash folder', async () => {

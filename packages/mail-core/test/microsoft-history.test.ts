@@ -1035,26 +1035,39 @@ describe('microsoft historical metadata backfill', () => {
   it('stays incomplete when a newly discovered folder cannot read its total', async () => {
     expect.hasAssertions();
     const graph = createGraph();
+    delivered(graph, 2, 'inbox');
     let refusal = false;
     const inbox = createInbox(refusingTotals(graph, () => refusal));
     await inbox.load();
     await backfilled(inbox);
     const projects = graph.createFolder('Projects');
     const ids = delivered(graph, 1, projects);
+    const snapshots: GmailInboxState[] = [];
+    const stop = inbox.subscribe(() => snapshots.push(inbox.getSnapshot()));
     refusal = true;
     await inbox.load();
     await vi.waitFor(() => {
-      expect(progress(inbox)).toStrictEqual({
-        downloaded: 0,
-        complete: false,
-        paused: true,
-      });
+      expect(progress(inbox)?.paused).toBe(true);
     });
+    stop();
+    const listed = snapshots
+      .map(ready)
+      .filter(({ labels }) => labels.some(({ id }) => id === projects));
+    expect(listed.length).toBeGreaterThan(0);
+    for (const { history } of listed) {
+      expect(history).toMatchObject({ downloaded: 2, complete: false });
+      expect(history).not.toHaveProperty('total');
+    }
     inbox.forget();
     refusal = false;
     const relaunched = createInbox(graph.native);
     await relaunched.load();
     await backfilled(relaunched);
+    expect(progress(relaunched)).toStrictEqual({
+      downloaded: 3,
+      total: 3,
+      complete: true,
+    });
     const folders = await downloaded(graph);
     expect(folders.get(projects)).toStrictEqual(ids);
   });
