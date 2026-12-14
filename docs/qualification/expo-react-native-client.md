@@ -11,6 +11,17 @@ The [mobile bootstrap](../expo-client.md) now uses Expo 57.0.25, React Native
 are available on the development host. The maintainer's earlier native-validation
 deferral still applies to unavailable release checks. Mac host evidence follows.
 
+## IMAP saved search and reader recovery, 2026-12-13
+
+On macOS 27.2.1 with Xcode 27.2, `mise exec -- zsh native/private-inbox/integration/history.zsh`
+passed all 143 tests in four suites, including the 19 [IMAP saved search
+tests](../imap-mailboxes.md#validate) added to the signed run for
+[#4177](https://github.com/unwired-dev/product/issues/4177). A reader reopened a
+saved body offline after relaunch. The Gmail saved arrivals check below also
+passed after it waited for synchronization ([#4178](https://github.com/unwired-dev/product/issues/4178)).
+The run used the encrypted Mac store and controlled provider responses. It
+did not exercise live mail servers or the client UI.
+
 ## Gmail page token recovery, 2026-12-13
 
 The [expired page token check](https://github.com/unwired-dev/product/issues/4171)
@@ -34,6 +45,18 @@ The final run passed all 49 Microsoft tests and 118 of 119 overall. The Gmail
 saved arrivals check failed at `gmail-history.test.ts:844` on every run. One
 earlier run also timed out waiting for a pause at `microsoft-history.test.ts:741`.
 
+## IMAP history after an interrupted update, 2026-12-13
+
+On macOS 27.2.1 with Xcode 27.2, the [later pass check](https://github.com/unwired-dev/product/issues/4200)
+reopened encrypted history in a new Inbox store. The resumed history download
+fetched the missing message before the newest arrival. The check used the signed
+Mac storage process and controlled IMAP responses. It did not exercise a live
+server or the app UI.
+
+`mise exec -- zsh native/private-inbox/integration/history.zsh` passed 124 of 125
+tests. Only the Gmail saved arrivals check failed ([#4178](https://github.com/unwired-dev/product/issues/4178)).
+A rerun restricted to `imap-history.test.ts` passed all 14 tests.
+
 ## Microsoft move to a deleted folder, 2026-12-14
 
 The [queued move check](https://github.com/unwired-dev/product/issues/4246)
@@ -53,6 +76,16 @@ macOS 27.2.1 with Xcode 27.2, `mise exec -- zsh native/private-inbox/integration
 passed all 49 Microsoft tests and 120 of 121 overall. Only the Gmail saved
 arrivals check failed ([#4178](https://github.com/unwired-dev/product/issues/4178)).
 This run did not exercise live Graph or the app UI.
+
+## IMAP history after an interrupted expunge check, 2026-12-13
+
+The [relaunch check](https://github.com/unwired-dev/product/issues/4198) passed
+with signed Mac storage and controlled IMAP responses on macOS 27.2.1 with Xcode
+27.2. `mise exec -- zsh native/private-inbox/integration/history.zsh` passed
+124 of 125 tests. Only the [Gmail saved arrivals check](https://github.com/unwired-dev/product/issues/4178)
+failed. A focused signed run passed all 14 IMAP history tests. This covered
+reopening encrypted history across store instances. Live IMAP and client
+scrolling remain outside this check.
 
 ## iPad Command Palette query hit area, 2026-12-10
 

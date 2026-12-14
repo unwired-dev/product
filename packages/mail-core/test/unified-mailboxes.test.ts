@@ -20,6 +20,7 @@ import {
   unifiedFolders,
   unifiedMailbox,
   withoutSearchLeft,
+  withoutSearchOnly,
 } from '@private-email/mail-core/mailboxes';
 import { pinnedThread } from '@private-email/mail-core/pins';
 import { defaultProfile } from '@private-email/mail-core/registration';
@@ -81,6 +82,25 @@ async function opened(
     }
   }
   return unifiedMailbox(snapshot(stores), role);
+}
+
+async function downloadedArchive(stores: Stores) {
+  for (const { inbox } of stores) {
+    onTestFinished(() => inbox.forget());
+    await inbox.load();
+  }
+  await vi.waitFor(
+    () => {
+      for (const { state } of snapshot(stores)) {
+        expect(state).toMatchObject({
+          kind: 'ready',
+          history: { complete: true },
+        });
+      }
+    },
+    { timeout: 30_000 },
+  );
+  return opened(stores, 'ARCHIVE');
 }
 
 const scroll = (stores: Stores, role: Parameters<typeof unifiedMailbox>[1]) =>
@@ -220,22 +240,7 @@ describe('unified mailboxes across connections', () => {
     imap.deliver('Archive', { subject: 'Kept', received: minute(0) });
     bare.deliver('Archive', { subject: 'Unmarked', received: minute(0) });
     const kept = ['imap', 'Kept', 'Archive'];
-    for (const { inbox } of stores) {
-      onTestFinished(() => inbox.forget());
-      await inbox.load();
-    }
-    await vi.waitFor(
-      () => {
-        for (const { state } of snapshot(stores)) {
-          expect(state).toMatchObject({
-            kind: 'ready',
-            history: { complete: true },
-          });
-        }
-      },
-      { timeout: 30_000 },
-    );
-    const recent = await opened(stores, 'ARCHIVE');
+    const recent = await downloadedArchive(stores);
     expect(rows(recent)).toStrictEqual([...expected.slice(0, 400), kept]);
 
     const reads = () => [
@@ -589,6 +594,58 @@ describe('unified mailboxes across connections', () => {
       expect(gmail.labelsOf(id)).toContain(kept);
     },
   );
+
+  it('keeps a cached Archive row when another IMAP connection searches history with the same ID', async () => {
+    expect.hasAssertions();
+    const first = createSyntheticImap();
+    const second = createSyntheticImap({ address: 'second@example.invalid' });
+    const inbox = createImapInbox(first.native);
+    const stores = [
+      { id: 'first', provider: 'imap' as const, inbox },
+      {
+        id: 'second',
+        provider: 'imap' as const,
+        inbox: createImapInbox(second.native),
+      },
+    ];
+    first.addFolder('Archive', ['archive']);
+    second.addFolder('Archive', ['archive']);
+    // Both folders start at the same UID. Only the first connection has 200 newer messages.
+    first.deliver('Archive', { subject: 'History' });
+    second.deliver('Archive', { subject: 'Cached' });
+    for (let index = 0; index < 200; index += 1) {
+      first.deliver('Archive', { subject: `Recent ${index}` });
+    }
+    const { entries } = await downloadedArchive(stores);
+    const row = ({ mailbox, message }: (typeof entries)[number]) => [
+      mailbox.id,
+      message.id,
+      message.subject,
+    ];
+    const before = entries.map(row);
+    expect(before).toHaveLength(201);
+    const id = entries.at(-1)?.message.id;
+    const reads = () => [first.server.reads.length, second.server.reads.length];
+    const initialReads = reads();
+
+    const end = inbox.searchHistory('Archive');
+    await inbox.showOlder('Archive', Infinity);
+    const searched = unifiedMailbox(snapshot(stores), 'ARCHIVE').entries;
+    expect(searched.map(row)).toStrictEqual([
+      ...before.slice(0, -1),
+      ['first', id, 'History'],
+      ['second', id, 'Cached'],
+    ]);
+    expect(
+      withoutSearchOnly(searched, () => 'Archive', false).map(row),
+    ).toStrictEqual(before);
+
+    end();
+    expect(
+      unifiedMailbox(snapshot(stores), 'ARCHIVE').entries.map(row),
+    ).toStrictEqual(before);
+    expect(reads()).toStrictEqual(initialReads);
+  });
 
   it('leaves out of search only the row of the folder whose search leaves it out (#3958)', async () => {
     expect.hasAssertions();
