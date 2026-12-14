@@ -884,6 +884,14 @@ local search then finds all 501 messages on one host and 502 on the other, once
 each. Live password repair on devices remains part of
 [#855](https://github.com/unwired-dev/product/issues/855).
 
+In `test/imap-history.test.ts`, the synthetic server goes offline after the
+Inbox saves 500 of 501 messages. A saved search finds the oldest downloaded
+message. Archiving it hides it from Inbox searches across an offline restart.
+On reconnect the server moves it once, and the download resumes from that
+message's UID. Reopening the saved mail shows all 500 remaining messages once
+each in the Inbox and the moved message once in Archive. This check covers
+the store with controlled responses, leaving live IMAP and the app UI untested.
+
 The [unified Archive test](../packages/mail-core/test/unified-mailboxes.test.ts)
 uses two controlled IMAP connections with the same folder name, UIDVALIDITY and
 UID. During saved search, the list includes the first connection’s older message and the

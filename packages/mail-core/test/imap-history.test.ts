@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+
 import type { ImapInboxState } from '@private-email/mail-core/imap-inbox';
 
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
@@ -120,6 +122,82 @@ describe('imap historical metadata backfill', () => {
     expect(new Set(savedUids(imap, 'Archive'))).toStrictEqual(
       new Set(archived),
     );
+  });
+
+  it('moves an older message to Archive once after an offline restart during backfill', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    imap.addFolder('Archive', ['archive']);
+    const uids = fill(imap, 'INBOX', 501);
+    beforeHistoryReads(imap, {
+      2: () => {
+        imap.server.failure = 'offline';
+      },
+    });
+    const first = createImapInbox(imap.native);
+    await first.load();
+    await vi.waitFor(() => {
+      expect(historyOf(first)).toMatchObject({ downloaded: 500, paused: true });
+    });
+    const end = first.searchHistory('INBOX');
+    await first.showOlder('INBOX', Infinity);
+    // The oldest downloaded row also marks where the next page starts.
+    const page = ready(first.getSnapshot());
+    const target = page.messages.at(-1);
+    assert.ok(target);
+    assert.equal(target.uid, uids[1]);
+    expect(page.searchOnly).toContain(target.id);
+    await first.organize(target, { kind: 'archive', destination: 'Archive' });
+    end();
+    first.forget();
+
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    const stop = inbox.searchHistory('INBOX');
+    await inbox.showOlder('INBOX', Infinity);
+    const offline = ready(inbox.getSnapshot());
+    expect({
+      pending: offline.pending,
+      changes: imap.server.changes,
+      inbox: offline.messages.map(({ uid }) => uid),
+    }).toStrictEqual({
+      pending: 1,
+      changes: [],
+      inbox: uids.slice(2).toReversed(),
+    });
+    stop();
+
+    const reads = historyReads(imap).length;
+    imap.server.failure = undefined;
+    await inbox.load();
+    await completed(inbox);
+    const remaining = uids.filter((uid) => uid !== target.uid);
+    expect({
+      resumed: historyReads(imap)[reads],
+      pending: ready(inbox.getSnapshot()).pending,
+      changes: imap.server.changes,
+      saved: savedUids(imap, 'INBOX').toSorted((a, b) => a - b),
+    }).toStrictEqual({
+      resumed: `history INBOX ${target.uid}`,
+      pending: 0,
+      changes: [`move INBOX ${target.uid} Archive`],
+      saved: remaining,
+    });
+    await inbox.openFolder('Archive');
+    inbox.forget();
+
+    const reopened = createImapInbox(imap.native);
+    await reopened.showSaved();
+    const finish = reopened.searchHistory('INBOX');
+    await reopened.showOlder('INBOX', Infinity);
+    expect(
+      ready(reopened.getSnapshot()).messages.map(({ uid }) => uid),
+    ).toStrictEqual(remaining.toReversed());
+    expect(reopened.folder('Archive')).toMatchObject({
+      kind: 'ready',
+      messages: [{ subject: target.subject }],
+    });
+    finish();
   });
 
   it('lets a synchronization queued behind the next history read go first', async () => {
