@@ -423,9 +423,10 @@ failure pauses both kinds of work until the next Inbox synchronization.
   password again, as synchronization does. A folder that is gone or refuses its
   UIDVALIDITY is skipped until the next launch.
 
-Scrolling to the end of a cached IMAP folder, including Inbox, reveals up to
-50 more downloaded messages without contacting the server. In a Unified Mailbox,
-each contributing IMAP folder supplies its own page. Reaching the end of search
+At the end of a cached IMAP folder, including Inbox, each page request reveals
+up to 50 more downloaded messages without contacting the server. On iPhone and
+iPad, a single scroll can request another page when scrolling stops. In a Unified
+Mailbox, each contributing IMAP folder supplies its own page. Reaching the end of search
 results leaves the ordinary list unchanged ([#4183](https://github.com/unwired-dev/product/issues/4183)).
 
 `showOlder(folder, count)` defaults to that page size. It lists the newest
