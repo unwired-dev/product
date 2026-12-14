@@ -177,9 +177,10 @@ public actor MailboxWorker {
       }
       try await update { current in
         guard current.pending?.first == head else { throw MailboxFailure.invalidated }
+        let cached = current.messages.first { $0.id == target.id }
+        if !restore, let cached { current.preserveForUndo(cached) }
         current.pending?.removeFirst()
         // A winning page may already contain the restored message with newer labels.
-        let cached = current.messages.first { $0.id == target.id }
         if restore, let cached,
           current.checkpoint.historyId != observed.checkpoint.historyId
             || cached != observed.messages.first(where: { $0.id == target.id })
@@ -190,11 +191,6 @@ public actor MailboxWorker {
           row.labels = labels
           row.unread = labels.contains("UNREAD")
           current.messages.append(row)
-        } else if let cached, let undo = current.pending?.lastIndex(where: {
-          $0.action.kind == .restore && $0.message.id == target.id
-        }) {
-          // The last Undo determines the visible row after Archive removes it from the cache.
-          current.pending?[undo].message = cached
         }
       }
     }
@@ -237,6 +233,11 @@ public actor MailboxWorker {
           fetched.pending?.isEmpty != false, !page.cacheOnly
         else {
           throw MailboxFailure.unavailable
+        }
+        // A refresh can observe Archive before its lost reply is reconciled.
+        let listed = Set(fetched.messages.map(\.id))
+        for row in state.messages where !listed.contains(row.id) {
+          state.preserveForUndo(row)
         }
         state.messages = fetched.messages
         state.checkpoint = fetched.checkpoint

@@ -94,6 +94,16 @@ struct InboxState: Codable, Sendable {
     else { throw MailboxFailure.invalidated }
   }
 
+  // The last Undo determines the visible row after Archive removes it from the cache.
+  mutating func preserveForUndo(_ row: InboxMessage) {
+    // Never rewrite the head while dispatch is validating it.
+    if let undo = pending?.dropFirst().lastIndex(where: {
+      $0.action.kind == .restore && $0.message.id == row.id
+    }) {
+      pending?[undo].message = row
+    }
+  }
+
   var projected: [InboxMessage] {
     var rows = messages
     for item in pending ?? [] {
