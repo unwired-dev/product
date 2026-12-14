@@ -1899,7 +1899,7 @@ export function createImapInbox(
             return;
           }
           const rows = yield* storedSegment(scope, segment).pipe(
-            Effect.map(Option.getOrElse((): readonly ImapMessage[] => [])),
+            Effect.map(Option.getOrUndefined),
             // The native store reports a damaged segment as unavailable.
             Effect.catchIf(
               ({ cause }) => rejectionCode(cause) === 'unavailable',

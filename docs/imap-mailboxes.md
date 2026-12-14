@@ -445,15 +445,17 @@ until the message leaves that history: a move or a folder read marks it gone, an
 drops it, a new UIDVALIDITY discards the history, or the folder is retired. A body the budget
 evicted leaves the record the next time that history keeps a body.
 
-If the device reports a segment as unavailable, saved search still covers cached mail
-and the other readable segments.
-The next search request retries that segment locally
-([#4196](https://github.com/unwired-dev/product/issues/4196)).
 If a move succeeds while its segment is unreadable,
 the open mailbox remembers the removal. When the segment becomes readable again, saved
 search still excludes the source message for the rest of that session
 ([#4190](https://github.com/unwired-dev/product/issues/4190)). Scrolling past a folder's
 cached messages still shows only those messages.
+
+If a downloaded segment is missing or the device reports it as unavailable,
+saved search still covers recent mail and the other readable segments. The next
+request in the same search retries that segment without contacting the mail server
+([#4216](https://github.com/unwired-dev/product/issues/4216),
+[#4196](https://github.com/unwired-dev/product/issues/4196)).
 
 If downloaded segments repeat a message, saved search lists it once. The recent
 cache takes precedence over a downloaded copy
