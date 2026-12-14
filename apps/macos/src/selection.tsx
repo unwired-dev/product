@@ -470,7 +470,7 @@ export function SelectToggle({
 type Listed = Message | GmailMessage | ImapMessage;
 
 // A listed message a selection can hold; a server result offers no change to its message.
-export type Selectable = Readonly<{
+type Selectable = Readonly<{
   mailbox: InboxMailbox;
   message: Listed;
   server: boolean;

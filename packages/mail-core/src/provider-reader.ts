@@ -60,7 +60,7 @@ export type ReaderViews = Readonly<{
 
 // The step of Historical Metadata Backfill a reader took: the document to commit, the segment
 // files it wrote and the segment files the document still names.
-export type HistoryStep = Readonly<{
+type HistoryStep = Readonly<{
   document: MailboxDocument;
   written: ReadonlyArray<readonly [string, readonly GmailMessage[]]>;
   keep: readonly string[];

@@ -62,7 +62,7 @@ import {
   sendReminders as defaultSendReminders,
 } from './registration.ts';
 
-export type SendReminders = typeof defaultSendReminders;
+type SendReminders = typeof defaultSendReminders;
 
 const DraftsContext = createContext<Drafts>(defaultDrafts);
 const OutboxContext = createContext<Outbox>(defaultOutbox);

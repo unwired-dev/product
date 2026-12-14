@@ -270,7 +270,7 @@ const fieldFrame = (width: number, offset: number) => {
 
 // How far the window's center lies before the panes' center: half the sidebar's visible width,
 // which AppKit reports through each frame of its animation. A store, so only the bar follows it.
-export type BarOffset = Readonly<{
+type BarOffset = Readonly<{
   subscribe: (listener: () => void) => () => void;
   get: () => number;
 }>;

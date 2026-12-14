@@ -45,7 +45,7 @@ type Item = Readonly<{
   enabled: boolean;
 }>;
 
-export type SelectionPane = Readonly<{
+type SelectionPane = Readonly<{
   count: number;
   senders: readonly string[];
   // Mark as Read or Unread, then Archive and Delete.

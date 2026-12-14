@@ -85,7 +85,6 @@ const rowStyle = (
   selected && { backgroundColor: colors.accentFill },
 ];
 
-// fallow-ignore-start code-duplication -- iPhone and iPad draw the same paperclip: the apps share no UI package.
 // A row's paperclip beside its time while it has files.
 function Paperclip({
   shown,
@@ -103,7 +102,6 @@ function Paperclip({
     />
   ) : null;
 }
-// fallow-ignore-end code-duplication
 
 interface MessageRowProps {
   readonly message: Message | GmailMessage | ImapMessage;

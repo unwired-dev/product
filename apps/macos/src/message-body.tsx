@@ -97,11 +97,11 @@ const noSubscription = () => () => undefined;
 
 // Discards a pending confirmation chosen in one message's body, keeping one another message of
 // the same window owns.
-export const withoutLinkFrom =
+const withoutLinkFrom =
   (inbox: object, id: string) => (pending: PendingLink | undefined) =>
     pending?.inbox === inbox && pending.id === id ? undefined : pending;
 
-export const LinkConfirmationContext = createContext<
+const LinkConfirmationContext = createContext<
   Dispatch<SetStateAction<PendingLink | undefined>> | undefined
 >(undefined);
 
@@ -775,7 +775,7 @@ function RichDocument({
   );
 }
 
-export function Presentation({
+function Presentation({
   presentation,
   onChoose,
   onCopy,
@@ -1232,7 +1232,7 @@ const attachmentBatch = 20;
 
 // The opened message's received attachments. Listing them downloads nothing; each downloads
 // only when asked, and opens or shares through the system.
-export function ReceivedAttachments({
+function ReceivedAttachments({
   inbox,
   id,
   current,

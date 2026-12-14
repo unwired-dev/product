@@ -52,7 +52,6 @@
   "devDependencies": {
     "@effect/tsgo": "catalog:",
     "@rajzik/oxfmt-config": "catalog:",
-    "@rajzik/oxlint-config": "catalog:",
     "@react-native/jest-preset": "catalog:mobile",
     "@react-native/metro-config": "catalog:mobile",
     "@testing-library/react-native": "catalog:mobile",

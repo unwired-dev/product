@@ -84,9 +84,7 @@ const announce = (key: string, heard: string | undefined, words = heard) => {
 // VoiceOver hears where each of the window's Outbox messages stands, and each answer to Check Again
 // that leaves delivery unknown, whichever list the window shows. A message sent again after Undo
 // has a new deadline, so its words are heard again.
-export function useOutboxAnnouncements(
-  entries: readonly OutboxSnapshotEntry[],
-) {
+function useOutboxAnnouncements(entries: readonly OutboxSnapshotEntry[]) {
   const { t } = useLocalization();
   const mailboxes = use(AccountContext)?.mailboxes;
   useEffect(() => {
@@ -209,7 +207,7 @@ export function useOutboxActions(onOpen: (id: string) => Promise<void>) {
   return { toast, actions: { returnToDrafts, undoResponse, check, dismiss } };
 }
 
-export type OutboxActions = ReturnType<typeof useOutboxActions>['actions'];
+type OutboxActions = ReturnType<typeof useOutboxActions>['actions'];
 
 // The way out of an unknown outcome: check the Sent mailbox again, or, after a warning that the
 // provider may already have sent it, return the message to the Drafts to send again deliberately.

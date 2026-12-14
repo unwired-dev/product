@@ -80,7 +80,7 @@ export type Reports = ReadonlyMap<
 >;
 
 // A settled removal: its notice depends on the key epoch this device holds after synchronizing.
-export type Settlement = Readonly<{
+type Settlement = Readonly<{
   keyEpoch?: number;
   recoveryKeyCurrent: boolean;
   settledEpoch: number;

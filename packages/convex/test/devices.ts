@@ -12,14 +12,8 @@ import { trustedDeviceCredentialDigest } from '../convex/productAccountAuth.js';
 type Backend = TestConvex<typeof schema>;
 type Client = ReturnType<Backend['withIdentity']>;
 type Connection = FunctionReturnType<typeof api.productAccount.connect>;
-export type TrustedConnection = Extract<
-  Connection,
-  { trustedDeviceId: unknown }
->;
-export type PendingConnection = Extract<
-  Connection,
-  { pendingDeviceId: unknown }
->;
+type TrustedConnection = Extract<Connection, { trustedDeviceId: unknown }>;
+type PendingConnection = Extract<Connection, { pendingDeviceId: unknown }>;
 
 export function trustedConnection(connection: Connection): TrustedConnection {
   if (!('trustedDeviceId' in connection)) {

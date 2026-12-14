@@ -153,7 +153,7 @@ export const wellKnownFolders = [
   'sentitems',
   'outbox',
 ] as const;
-export type WellKnownFolder = (typeof wellKnownFolders)[number];
+type WellKnownFolder = (typeof wellKnownFolders)[number];
 
 // A continuation of an Inbox delta round, as Graph returns it.
 export const GraphDeltaLink = Schema.String.check(
@@ -521,7 +521,7 @@ const graphCategoryColors = [
   'preset23',
   'preset24',
 ] as const;
-export type GraphCategoryColor = (typeof graphCategoryColors)[number];
+type GraphCategoryColor = (typeof graphCategoryColors)[number];
 // A category as Graph stores it: the ID a change names, its name and its colour preset.
 const GraphCategorySchema = Schema.Struct({
   id: GraphId,

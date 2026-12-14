@@ -62,7 +62,7 @@ export interface BodyLink {
   readonly text: string;
 }
 
-export interface SanitizedHtml {
+interface SanitizedHtml {
   // A complete app-owned document for the isolated WebKit view.
   readonly document: string;
   // The same content as readable text: the fallback when rich presentation is unavailable.
