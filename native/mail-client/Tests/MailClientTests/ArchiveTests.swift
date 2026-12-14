@@ -2,6 +2,7 @@
   import Foundation
   import MailDomain
   import MailEngine
+  @testable import MailPresentation
   import MailScenarios
   import Synchronization
   import Testing
@@ -66,7 +67,7 @@
   }
 
   // Synthetic messages only. Reopen the file (including the revision) on every read.
-  private actor Mailbox: MailboxStore, GmailTransport {
+  private actor Mailbox: CachedBodyStore, GmailTransport {
     struct File: Codable {
       let revision: Int
       let document: String
@@ -86,6 +87,10 @@
       self.scope = scope
       self.provider = provider
       self.url = url
+    }
+
+    func body(id: String) -> String? {
+      #"{"version":2,"id":"\#(id)","html":"<p onclick='hidden()'>Letter \#(id)</p>"}"#
     }
 
     func offline(_ value: Bool) { cacheOnly = value }
@@ -176,6 +181,70 @@
   private func snapshot(_ inbox: MailboxWorker.Inbox) async throws -> MailboxWorker.Snapshot {
     var iterator = inbox.snapshots.makeAsyncIterator()
     return try #require(await iterator.next())
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func windowsShareMailButNotSelection() async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    try seed(url, target: "132", count: 2)
+    let owner = scope("offline")
+    let provider = ArchiveTranscript(scope: owner, target: "132", replies: [.offline, .ok])
+    let mailbox = Mailbox(scope: owner, provider: provider, url: url)
+    let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
+    let first = InboxModel(worker: worker)
+    let second = InboxModel(worker: worker)
+    let a = Task { await first.observe(profile: "personal") }
+    let b = Task { await second.observe(profile: "personal") }
+    defer { a.cancel(); b.cancel() }
+    while first.snapshot == nil || second.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    first.select("132")
+    second.select("m1")
+    while first.body == nil || second.body == nil { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(first.body?.plainText == "Letter 132")
+    #expect(second.body?.rich?.document.contains("Letter m1") == true)
+    #expect(second.body?.rich?.document.contains("hidden") == false)
+    let observing = try await worker.open(profile: "personal")
+    let stale = try #require(try await snapshot(observing).rows.first { $0.message.id == "132" })
+    first.archive()
+    while first.saving || first.snapshot?.pending != 1 || second.snapshot?.pending != 1 {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(first.selection == nil && first.body == nil)
+    #expect(second.selection == "m1" && !second.canUndo)
+    #expect(second.snapshot?.rows.map(\.message.id) == ["m1"])
+    second.select(nil)
+    #expect(second.body == nil && !second.canArchive)
+    a.cancel()
+    await a.value
+    #expect(!first.canUndo && !first.canArchive)
+    await #expect(throws: MailboxFailure.invalidated) { try await worker.reader(stale, in: observing) }
+    let remaining = try #require(try await snapshot(observing).rows.first)
+    await worker.close(observing)
+    await #expect(throws: MailboxFailure.invalidated) { try await worker.reader(remaining, in: observing) }
+    try await worker.reconnect()
+    #expect(await provider.effects == 1)
+  }
+
+  @Test func signedTraceKeepsUnreadThroughLostRepliesAndRestart() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let fixture = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../Fixtures/archive-v1.json")
+    let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: fixture))
+    let scenario = try #require(trace.cases.first { $0.connection == "undo" })
+    let provider = try trace.provider(for: scenario, directory: directory)
+    let target = GmailMessageID(scope: provider.scope, id: "132", threadId: "original")
+    // A failed write must not consume a lost reply or publish the Archive to Refresh.
+    await #expect(throws: MailboxFailure.unavailable) { try await provider.request(.archive(target)) }
+    #expect(try await provider.request(.metadata(target)).body.contains("INBOX"))
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    await #expect(throws: MailboxFailure.unavailable) { try await provider.request(.archive(target)) }
+    await #expect(throws: MailboxFailure.unavailable) { try await provider.request(.restore(target)) }
+    let reopened = try trace.provider(for: scenario, directory: directory)
+    let id = GmailMessageID(scope: reopened.scope, id: "132", threadId: "original")
+    let reply = try await reopened.request(.metadata(id))
+    #expect(reply.body.contains("UNREAD"))
   }
 
   @Test func archiveAcrossRestart() async throws {

@@ -2336,3 +2336,26 @@ The iPad reference, the owner's physical iPad Pro 13-inch with Apple M4
 [#1105](https://github.com/unwired-dev/product/issues/1105) on 2026-10-21. At
 nomination it ran iPadOS 27.0.1 (24A446). Its RAM and storage capacity were not
 exposed by the host tooling.
+
+## Swift Inbox pilot
+
+Use the [signed Debug apps](architecture/swift-client-architecture.md#signed-inbox-pilot)
+on fresh iPhone and iPad Simulators and a Mac with an unused pilot container.
+Use the same [Archive trace](../native/mail-client/Tests/Fixtures/archive-v1.json)
+on each host. The fixture has one message per Thread. Check Light and Dark,
+the accessibility names for unread rows and actions, and the body in WebKit.
+
+1. In the offline connection open **Lisbon weekend — final plan**. Verify the
+   letter ends with Ana, with no tracking image or script output. On Mac open
+   a second window and select the contract from Tomáš there.
+2. Archive Lisbon from the first window (E on a keyboard). Check one waiting
+   action and no Lisbon row in either list. The second window keeps its own
+   reader. Close the first window and quit. Relaunch before refreshing. The
+   pending change must still be there.
+3. Refresh to reconnect. The waiting count clears. Relaunch and verify the row
+   stays absent. The controlled provider must show two requests and one effect.
+4. Switch to the undo connection. Lisbon has the same ID and is still present.
+   Archive and Undo. Both replies are lost. Relaunch, refresh and relaunch
+   again. Lisbon stays present with no pending work. The provider must show
+   two requests and two effects. Compare with the nine checkpoints in the
+   [worker replay](architecture/swift-client-architecture.md#compare-archive-across-restarts).

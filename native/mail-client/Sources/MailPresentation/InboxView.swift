@@ -1,0 +1,357 @@
+import MailDomain
+import MailEngine
+import SwiftUI
+
+extension InboxMessage {
+  private var received: Date? { try? Date(receivedAt, strategy: .iso8601) }
+  var time: String { received?.formatted(date: .omitted, time: .shortened) ?? "" }
+  var day: String {
+    guard let received else { return "" }
+    if Calendar.current.isDateInToday(received) { return "Today" }
+    if Calendar.current.isDateInYesterday(received) { return "Yesterday" }
+    return received.formatted(date: .abbreviated, time: .omitted)
+  }
+}
+
+// Shared mail-core content and graphite tokens, in sRGB.
+struct MailColors {
+  let scheme: ColorScheme
+  private func token(_ light: Int, _ dark: Int) -> Color {
+    let rgb = scheme == .light ? light : dark
+    return Color(
+      red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255,
+      blue: Double(rgb & 255) / 255)
+  }
+
+  var content: Color { token(0xFFFFFF, 0x1E1E1E) }
+  var primary: Color { (scheme == .light ? Color.black : .white).opacity(0.85) }
+  var secondary: Color { token(0x4F4F54, 0xB0B0B5) }
+  var accent: Color { token(0x3A3D44, 0x6A6E78) }
+  var ink: Color { token(0x3A3D44, 0xC8CBD2) }
+  var unread: Color { token(0x3A3D44, 0x7A7E88) }
+  var rule: Color { token(0xE5E5E5, 0x353535) }
+  var monogram: Color { token(0x15171B, 0x6A6E78) }
+  var avatar: Color { token(0xF1F1F4, 0x2C2C2E) }
+  var avatarEdge: Color { token(0xD8D8DB, 0x424243) }
+}
+
+public struct InboxConnection {
+  let address: String
+  let worker: MailboxWorker
+  let reconnect: () async -> Void
+
+  public init(address: String, worker: MailboxWorker, reconnect: @escaping () async -> Void) {
+    self.address = address
+    self.worker = worker
+    self.reconnect = reconnect
+  }
+}
+
+public struct InboxView<Document: View>: View {
+  let connections: [InboxConnection]
+  let render: (ReaderBody.Rich, Binding<Bool>) -> Document
+  @State private var connection = 0
+
+  public init(
+    connections: [InboxConnection], render: @escaping (ReaderBody.Rich, Binding<Bool>) -> Document
+  ) {
+    self.connections = connections
+    self.render = render
+  }
+
+  public var body: some View {
+    if connections.indices.contains(connection) {
+      MailWindow(
+        model: InboxModel(worker: connections[connection].worker), connections: connections,
+        connection: $connection, render: render
+      )
+      .id(connection)
+    }
+  }
+}
+
+private struct MailWindow<Document: View>: View {
+  @State var model: InboxModel
+  let connections: [InboxConnection]
+  @Binding var connection: Int
+  let render: (ReaderBody.Rich, Binding<Bool>) -> Document
+  @State private var attempt = 0
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.dynamicTypeSize) private var type
+  #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var size
+    private var compact: Bool { size == .compact }
+    private var scale: CGFloat { compact ? 1 : 1.15 }
+  #else
+    private var compact: Bool { false }
+    private var scale: CGFloat { 1 }
+  #endif
+
+  private var colors: MailColors { MailColors(scheme: scheme) }
+
+  var body: some View {
+    Group {
+      if compact {
+        NavigationStack {
+          list()
+            .navigationTitle("Inbox")
+            #if os(iOS)
+              .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+              ToolbarItem(placement: .navigation) { accounts }
+              ToolbarItem(placement: .principal) {
+                VStack(spacing: 0) {
+                  Text("Inbox").font(.headline).foregroundStyle(colors.primary)
+                  Text(subtitle).font(.caption).foregroundStyle(colors.secondary)
+                }
+                .lineLimit(1)
+              }
+            }
+            .navigationDestination(
+              isPresented: Binding(
+                get: { model.selected != nil }, set: { if !$0 { model.select(nil) } }
+              )
+            ) { detail() }
+        }
+      } else {
+        #if os(iOS)
+          GeometryReader { bounds in
+            if bounds.size.width < 1100 || type.isAccessibilitySize {
+              // A three-column split overlays the reader in portrait. Keep both mail panes visible.
+              HStack(spacing: 0) {
+                NavigationStack {
+                  list(narrow: true).toolbar { ToolbarItem(placement: .navigation) { accounts } }
+                }
+                .frame(width: min(391, bounds.size.width * 0.47))
+                Divider()
+                NavigationStack { detail(narrow: true) }
+              }
+            } else {
+              columns
+            }
+          }
+        #else
+          columns
+        #endif
+      }
+    }
+    .tint(colors.primary)
+    .task(id: attempt) { await model.observe(profile: "personal") }
+  }
+
+  private var columns: some View {
+    NavigationSplitView {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+          HStack(spacing: 8 * scale) {
+            let diameter: CGFloat = scale == 1 ? 22 : 28
+            Image(systemName: "person.fill")
+              .font(.system(size: diameter / 2))
+              .foregroundStyle(.white)
+              .frame(width: diameter, height: diameter)
+              .background(colors.monogram, in: Circle())
+              .accessibilityHidden(true)
+            Text("Personal").fontWeight(.semibold)
+          }
+          .padding(.leading, 8)
+          .frame(minHeight: 32 * scale)
+          .padding(.top, scale == 1 ? 4 : 10)
+          Text("Gmail").font(scale == 1 ? .subheadline : .footnote)
+            .fontWeight(.semibold).foregroundStyle(colors.secondary)
+            .padding(.leading, 8).padding(.top, 14).padding(.bottom, 4)
+          ForEach(connections.indices, id: \.self) { index in
+            let active = index == connection
+            Button {
+              connection = index
+            } label: {
+              HStack {
+                Image(systemName: "tray").foregroundStyle(colors.ink)
+                Text(connections[index].address).fontWeight(active ? .semibold : .regular)
+              }
+              .padding(.horizontal, 8)
+              .frame(maxWidth: .infinity, minHeight: scale == 1 ? 28 : 44, alignment: .leading)
+              .background(
+                active ? colors.ink.opacity(scheme == .light ? 0.12 : 0.16) : .clear,
+                in: RoundedRectangle(cornerRadius: 6 * scale))
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(active ? .isSelected : [])
+          }
+        }
+        .font(scale == 1 ? .body : .subheadline)
+        .foregroundStyle(colors.primary)
+        .padding(.horizontal, 16 * scale)
+      }
+      .navigationSplitViewColumnWidth(236 * scale + 16)
+      .navigationTitle("")
+    } content: {
+      list().navigationSplitViewColumnWidth(340 * scale)
+    } detail: {
+      detail()
+    }
+    .navigationSplitViewStyle(.balanced)
+  }
+
+  private func refresh() async {
+    await connections[connection].reconnect()
+    await model.reconnect()
+  }
+
+  private var accounts: some View {
+    Menu("Mailboxes", systemImage: "tray") {
+      Picker("Inbox", selection: $connection) {
+        ForEach(connections.indices, id: \.self) { index in
+          Text(connections[index].address).tag(index)
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private func detail(narrow: Bool = false) -> some View {
+    if let message = model.selected?.message {
+      Reader(render: render, model: model, message: message, compact: compact, narrow: narrow)
+        .id(message.id)
+    } else {
+      Text("No Thread Selected").font(scale == 1 ? .title3 : .body).foregroundStyle(colors.secondary)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(colors.content.ignoresSafeArea())
+    }
+  }
+
+  private var subtitle: String {
+    "\(connections[connection].address) · \(model.unread) unread"
+  }
+
+  @ViewBuilder private func list(narrow: Bool = false) -> some View {
+    if let snapshot = model.snapshot {
+      VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: compact ? .center : .leading, spacing: 1) {
+          if !compact {
+            #if os(iOS)
+              Text("Inbox").font(.headline).frame(minHeight: 23)
+            #endif
+            Text(subtitle).font(scale == 1 ? .subheadline : .footnote).foregroundStyle(colors.secondary)
+          }
+          if snapshot.cacheOnly {
+            Text("Read only until refreshed").font(.caption)
+          }
+          if model.actionFailed {
+            Text("Couldn’t update Inbox").font(.caption)
+          }
+          if snapshot.pending > 0 {
+            Text("\(snapshot.pending) waiting to sync").font(.caption)
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
+        #if os(iOS)
+          .padding(.top, narrow ? 8 : 11)
+        #endif
+        .padding(.bottom, 10).padding(.horizontal, 14 * scale)
+        ScrollView {
+          LazyVStack(spacing: 0) {
+            ForEach(snapshot.rows.enumerated(), id: \.element.message.id) { index, row in
+              let day = row.message.day
+              if index == 0 || day != snapshot.rows[index - 1].message.day {
+                HStack(spacing: 10) {
+                  colors.rule.frame(height: 1)
+                  Text(day).fixedSize().accessibilityAddTraits(.isHeader)
+                  colors.rule.frame(height: 1)
+                }
+                .font(compact || scale > 1 ? .footnote : .subheadline)
+                .fontWeight(.semibold).foregroundStyle(colors.secondary)
+                .frame(minHeight: compact ? 38 : 32 * scale)
+                .padding(.horizontal, compact ? 4 : 10 * scale)
+              }
+              let next = snapshot.rows.indices.contains(index + 1) ? snapshot.rows[index + 1].message : nil
+              messageRow(row.message, separator: next?.day == day)
+            }
+          }.padding(.horizontal, compact ? 16 : 6 * scale)
+        }
+        .refreshable { await refresh() }
+        .safeAreaInset(edge: .bottom) {
+          if model.canUndo {
+            HStack(spacing: 16) {
+              Label("Archived", systemImage: "archivebox")
+              Button("Undo") { model.restore() }.keyboardShortcut("z")
+            }
+            .fontWeight(.semibold).padding(.horizontal, 18)
+            .frame(minHeight: 48).glassEffect().padding(.bottom, 12)
+          }
+        }
+      }
+      .foregroundStyle(colors.primary)
+      .background(colors.content.ignoresSafeArea())
+      .toolbar {
+        #if os(macOS)
+          ToolbarItem(placement: .navigation) {
+            Text("Inbox").font(.title3.weight(.semibold))
+              .padding(.leading, 9).padding(.top, 10)
+          }
+          .sharedBackgroundVisibility(.hidden)
+        #endif
+        ToolbarItem {
+          Button("Refresh", systemImage: "arrow.clockwise") {
+            Task { await refresh() }
+          }.keyboardShortcut("r")
+        }
+      }
+    } else if model.unavailable {
+      ContentUnavailableView {
+        Label("Inbox Unavailable", systemImage: "lock")
+      } actions: {
+        Button("Try Again") { attempt += 1 }
+      }
+    } else {
+      ProgressView()
+    }
+  }
+
+  private func messageRow(_ message: InboxMessage, separator: Bool) -> some View {
+    let selected = !compact && model.selection == message.id
+    let dot: CGFloat = compact ? 9 : 8 * scale
+    let rowHeight: CGFloat = scale > 1 && !selected && separator ? 69 : 68
+    return Button {
+      model.select(message.id)
+    } label: {
+      HStack(alignment: .top, spacing: compact ? 7 : 6) {
+        Circle().fill(selected ? .white : colors.unread)
+          .frame(width: dot, height: dot)
+          .padding(.top, compact ? 7 : 4 * scale).opacity(message.unread ? 1 : 0)
+        VStack(alignment: .leading, spacing: scale > 1 ? 2 * scale : compact ? 2 : 1) {
+          HStack {
+            Text(message.sender)
+              .font(compact || scale == 1 ? .body : .subheadline)
+              .fontWeight(message.unread || compact ? .semibold : .regular)
+            Spacer()
+            Text(message.time).font(compact || scale == 1 ? .subheadline : .footnote)
+              .foregroundStyle(selected ? .white : colors.secondary)
+          }
+          .frame(minHeight: compact ? 22 : nil)
+          Text(message.subject).frame(minHeight: compact ? 20 : nil)
+          Text(message.preview).foregroundStyle(selected ? .white : colors.secondary)
+            .frame(minHeight: compact ? 20 : nil)
+        }
+        .font(compact || scale != 1 ? .subheadline : .body)
+        .lineLimit(type.isAccessibilitySize ? nil : 1)
+      }
+      .foregroundStyle(selected ? Color.white : colors.primary)
+      .fontWeight(.regular)
+      .padding(.leading, compact ? 2 : 8 * scale)
+      .padding(.trailing, compact ? 0 : 12 * scale)
+      .padding(.vertical, compact ? 12 : 7 * scale)
+      .frame(minHeight: compact ? 97 : rowHeight * scale)
+      .background(selected ? colors.accent : .clear, in: RoundedRectangle(cornerRadius: 7 * scale))
+      .overlay(alignment: .bottom) {
+        if separator && !selected { colors.rule.frame(height: 1) }
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(
+      (message.unread ? "Unread, " : "") + message.sender + ", " + message.subject
+    )
+    .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+}

@@ -2,7 +2,8 @@ require 'fileutils'
 require 'xcodeproj'
 
 Dir.chdir(__dir__)
-project = Xcodeproj::Project.new('UnwiredMail.xcodeproj')
+testing = ARGV.delete('--testing')
+project = Xcodeproj::Project.new(testing ? 'PilotTesting.xcodeproj' : 'UnwiredMail.xcodeproj')
 package = project.new(Xcodeproj::Project::Object::XCLocalSwiftPackageReference)
 package.relative_path = '../../native/mail-client'
 project.root_object.package_references << package
@@ -18,7 +19,14 @@ bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_pr
   sources = Dir["#{folder}/**/*.swift"].map { |file| group.new_file(file.delete_prefix("#{folder}/")) }
   target.add_file_references(bootstrap + sources)
 
-  %w[MailDomain MailEngine AppleAdapters MailPresentation].each do |name|
+  products = %w[MailDomain MailEngine AppleAdapters MailPresentation]
+  if testing
+    products << 'MailScenarios'
+    fixture = project.main_group.new_file('../../native/mail-client/Tests/Fixtures/archive-v1.json')
+    target.resources_build_phase.add_file_reference(fixture)
+    identifier = identifier.sub('dev.unwired.', 'dev.unwired.mock.')
+  end
+  products.each do |name|
     product = project.new(Xcodeproj::Project::Object::XCSwiftPackageProductDependency)
     product.package = package
     product.product_name = name
@@ -37,6 +45,19 @@ bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_pr
       'SWIFT_DEFAULT_ACTOR_ISOLATION' => 'MainActor',
       'SWIFT_APPROACHABLE_CONCURRENCY' => 'YES'
     )
+    if testing
+      settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) PILOT_TESTING'
+      if platform == :osx
+        settings['CODE_SIGN_ENTITLEMENTS'] = 'macOS/Pilot.entitlements'
+        if (profile = ENV['UNWIRED_MAC_PROFILE'])
+          data = IO.popen(['security', 'cms', '-D', '-i', profile], &:read)
+          settings['PROVISIONING_PROFILE'] = data[%r{<key>UUID</key>\s*<string>([^<]+)</string>}, 1] or abort 'Invalid Mac profile'
+          settings['CODE_SIGN_STYLE'] = 'Manual'
+          settings['CODE_SIGN_IDENTITY'] = 'Apple Development'
+          settings['DEVELOPMENT_TEAM'] = ENV.fetch('UNWIRED_DEVELOPMENT_TEAM')
+        end
+      end
+    end
     if platform == :ios
       settings['TARGETED_DEVICE_FAMILY'] = '1,2'
       settings['SUPPORTS_MACCATALYST'] = 'NO'

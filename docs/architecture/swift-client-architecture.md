@@ -48,7 +48,7 @@ in separate WebKit views outside the engine. Neither can call a provider.
 The [client package](../../native/mail-client/Package.swift) has five production
 library targets and one test-support target. Only `AppleAdapters` depends on the
 existing [PrivateInbox package](../../native/private-inbox/Package.swift).
-Both app entry points host an empty scene. They have separate pilot identifiers
+The ordinary app builds have no admitted account. They have separate pilot identifiers
 (`dev.unwired.pilot.mobile` and `dev.unwired.pilot.mac`), no production service
 configuration and no credentials, push or shared Keychain entitlements.
 The maintained clients still own all mail workflows and release builds.
@@ -198,12 +198,50 @@ and reopens a temporary file containing only synthetic data. The separate
 reopens a queued Archive through the encrypted vault with controlled Gmail
 replies. Neither test qualifies live Gmail or the signed device workload.
 
-Only the test target selects the trace. The maintained adapter reuses
+Only the tests and the [signed test apps](#signed-inbox-pilot) select the trace. The maintained adapter reuses
 `testing/gmail-mailbox.ts` for Gmail and its cache. The build and journey lists
 in [mock-mail-scenarios.json](../../scripts/mock-mail-scenarios.json) still
 serve the maintained hosts. Their preview seeds, registration relay, native
 storage and provider checks cover different boundaries. Keep those fixtures
 through [host retirement](https://github.com/unwired-dev/product/issues/4295).
+
+### Signed Inbox pilot
+
+Generate a separate Debug project for [#4273](https://github.com/unwired-dev/product/issues/4273).
+Use an installed Mac development profile covering `dev.unwired.mock.pilot.mac` and
+the signing team from [Mac signing setup](../private-inbox-storage.md#native-wiring-and-signing).
+The Simulator app uses `dev.unwired.mock.pilot.mobile`. Keep signing on for both.
+The ordinary project, Release archives and maintained apps do not select a scenario.
+
+```sh
+UNWIRED_MAC_PROFILE="<installed profile path>" UNWIRED_DEVELOPMENT_TEAM="<team>" \
+  mise exec -- ruby apps/apple/create-project.rb --testing
+for scheme in UnwiredMobile UnwiredMac; do
+  destination='generic/platform=iOS Simulator'
+  if [ "$scheme" = UnwiredMac ]; then destination='platform=macOS'; fi
+  mise exec -- zsh scripts/with-native-build-lock.zsh xcodebuild \
+    -project apps/apple/PilotTesting.xcodeproj -scheme "$scheme" \
+    -configuration Debug -destination "$destination" \
+    -derivedDataPath "$PWD/apps/apple/DerivedData" \
+    -onlyUsePackageVersionsFromResolvedFile build || exit 1
+done
+```
+
+[The test composition](../../apps/apple/Shared/PilotScene.swift) substitutes registration
+and Gmail. It seeds two isolated encrypted mailboxes from the Archive trace, with
+50 synthetic messages and cached bodies each. Only the controlled provider's synthetic
+membership and counters live outside the vault. Each connection owns a worker.
+[MailPresentation](../../native/mail-client/Sources/MailPresentation/MailPresentation.swift)
+subscribes per window. It clears the selection when the message leaves the Inbox or
+the subscription ends. The worker checks the subscription before and after the
+encrypted body read. Only [MailContent](../../native/mail-client/Sources/MailContent/MailContent.swift)
+output reaches the [nonpersistent reader host](../../apps/apple/Shared/IsolatedDocument.swift).
+Remote content and external navigation stay disabled.
+
+Run the [signed journey](../native-journeys.md#swift-inbox-pilot) separately from the
+package replay. The controlled session does not qualify live authorization, release
+performance or an upgrade. Retain the maintained lists, reader hosts, WebView dependencies,
+bridges and comparison builds for rollback through #4295.
 
 ### Swift migration checklist
 
@@ -233,13 +271,13 @@ still need these paths for comparison and rollback. [#4295](https://github.com/u
 owns their retirement after the last consumer moves, [#4294](https://github.com/unwired-dev/product/issues/4294)
 accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) separates the remaining builds and checks.
 
-| Ledger entry             | Last consumers to check                                                                                            | Shared owner and evidence to keep                                                                                                                                                                                                                                   |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Encrypted Inbox          | Both maintained Inbox stores and registration bridges                                                              | [AppleMailbox](#pilot-mailbox-access) shares the vault. The signed mailbox probe compares scope, revisions and locked storage. Keep the underlying vault.                                                                                                           |
-| Offline Archive and Undo | Both Inbox stores and the maintained replay adapter using synthetic Gmail                                          | [MailEngine](#compare-archive-across-restarts) replays the same trace across restart and checks effective changes. Keep the trace for Swift and the separate Gmail backfill regression for lost label replies.                                                      |
-| Cached reader            | Both message views use the sanitizer and remote consent policy. Both composers also import `react-native-webview`. | `MailContent.readerBody` and `ReaderTests` cover passive output and plain fallback. Keep consent tests and each host's WebView dependency through its last importer. Signed WebKit evidence belongs to [#4273](https://github.com/unwired-dev/product/issues/4273). |
-| Lost Send reply          | Both maintained Outboxes                                                                                           | Retain mail-core authorization and recovery tests through Swift fault injection and delivery qualification. The pilot has no live Send authority.                                                                                                                   |
-| Comparison builds        | Expo and React Native macOS release and journey runners                                                            | Retain each host's `native:build` and the `open-read-relaunch` build and journey fixture. Keep synthetic selection outside distribution builds.                                                                                                                     |
+| Ledger entry             | Last consumers to check                                                                                            | Shared owner and evidence to keep                                                                                                                                                                                                                    |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Encrypted Inbox          | Both maintained Inbox stores and registration bridges                                                              | [AppleMailbox](#pilot-mailbox-access) shares the vault. The signed mailbox probe compares scope, revisions and locked storage. Keep the underlying vault.                                                                                            |
+| Offline Archive and Undo | Both Inbox stores and the maintained replay adapter using synthetic Gmail                                          | [MailEngine](#compare-archive-across-restarts) replays the same trace across restart and checks effective changes. Keep the trace for Swift and the separate Gmail backfill regression for lost label replies.                                       |
+| Cached reader            | Both message views use the sanitizer and remote consent policy. Both composers also import `react-native-webview`. | `MailContent.readerBody` and `ReaderTests` cover passive output and plain fallback. Keep consent tests and each host's WebView dependency through its last importer. The [signed pilot](#signed-inbox-pilot) exercises WebKit and the scoped reader. |
+| Lost Send reply          | Both maintained Outboxes                                                                                           | Retain mail-core authorization and recovery tests through Swift fault injection and delivery qualification. The pilot has no live Send authority.                                                                                                    |
+| Comparison builds        | Expo and React Native macOS release and journey runners                                                            | Retain each host's `native:build` and the `open-read-relaunch` build and journey fixture. Keep synthetic selection outside distribution builds.                                                                                                      |
 
 ### Allowed direct imports
 

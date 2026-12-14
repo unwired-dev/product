@@ -1,4 +1,6 @@
+import Foundation
 import MailDomain
+import Synchronization
 
 /// Controlled Gmail responses. A lost reply still changes provider membership.
 package actor ArchiveTranscript: GmailTransport {
@@ -7,15 +9,37 @@ package actor ArchiveTranscript: GmailTransport {
   package let scope: MailboxScope
   private let target: String
   private let replies: [Reply]
-  package private(set) var inInbox = true
-  package private(set) var requests = 0
-  package private(set) var effects = 0
+  private struct State: Codable {
+    var archived = Set<String>()
+    var requests = 0
+    var effects = 0
+  }
+
+  private var state = State()
+  private let file: URL?
+  private let unread: Set<String>
+  package var inInbox: Bool { !state.archived.contains(target) }
+  package var requests: Int { state.requests }
+  package var effects: Int { state.effects }
   private var thread = "original"
 
   package init(scope: MailboxScope, target: String, replies: [Reply]) {
     self.scope = scope
     self.target = target
     self.replies = replies
+    file = nil
+    unread = []
+  }
+
+  init(scope: MailboxScope, target: String, replies: [Reply], file: URL, unread: Set<String>) throws {
+    self.scope = scope
+    self.target = target
+    self.replies = replies
+    self.file = file
+    self.unread = unread
+    if FileManager.default.fileExists(atPath: file.path) {
+      state = try JSONDecoder().decode(State.self, from: Data(contentsOf: file))
+    }
   }
 
   package func recreate() { thread = "replacement" }
@@ -29,18 +53,117 @@ package actor ArchiveTranscript: GmailTransport {
     case .restore(let id): (message, desired) = (id, true)
     case .inbox: throw .invalidated
     }
-    guard message.scope == scope, message.id == target else { throw .invalidated }
+    guard message.scope == scope, message.id == target || file != nil else { throw .invalidated }
+    let id = message.id
+    let expected = id == target ? thread : id
     if let desired {
-      guard message.threadId == thread, replies.indices.contains(requests) else { throw .invalidated }
-      let reply = replies[requests]
-      requests += 1
-      if reply == .offline { throw .unavailable }
-      if desired != inInbox { effects += 1 }
-      inInbox = desired
-      if reply == .lost { throw .unavailable }
+      guard message.threadId == expected else { throw .invalidated }
+      let reply: Reply
+      if id == target && replies.indices.contains(requests) {
+        reply = replies[requests]
+      } else if file != nil { reply = .ok }
+      else { throw .invalidated }
+      var updated = state
+      updated.requests += 1
+      if reply != .offline {
+        if desired == updated.archived.contains(id) { updated.effects += 1 }
+        if desired { updated.archived.remove(id) } else { updated.archived.insert(id) }
+      }
+      if let file {
+        do { try JSONEncoder().encode(updated).write(to: file, options: .atomic) }
+        catch { throw .unavailable }
+      }
+      state = updated
+      if reply != .ok { throw .unavailable }
     }
-    let labels = inInbox ? #"["INBOX"]"# : "[]"
+    var labels = state.archived.contains(id) ? [] : [#""INBOX""#]
+    if unread.contains(id) { labels.append(#""UNREAD""#) }
     return GmailReply(
-      status: 200, body: #"{"id":"\#(target)","threadId":"\#(thread)","labelIds":\#(labels)}"#)
+      status: 200, body: #"{"id":"\#(id)","threadId":"\#(expected)","labelIds":[\#(labels.joined(separator: ","))]}"#)
+  }
+}
+
+/// Only the controlled provider's synthetic effects survive a process restart here.
+/// The encrypted mailbox and action queue are owned by the vault and worker.
+public struct PilotTrace: Decodable, Sendable {
+  public struct Scenario: Decodable, Sendable {
+    package let connection: String
+    let replies: [ArchiveTranscript.Reply]
+  }
+
+  public let cases: [Scenario]
+  let start: Int64
+  let account, target: String
+  let messages: Int
+
+  private func messageID(_ index: Int) -> String { index == 1 ? target : "m\(index)" }
+  private var unreadIDs: Set<String> {
+    Set((0..<min(messages, 15)).filter { ![2, 4, 5].contains($0) }.map(messageID))
+  }
+
+  // Each scripted command is one second apart. Archive and Undo run in the same process.
+  public func clock() -> @Sendable () -> Int64 {
+    let next = Mutex(start)
+    return {
+      next.withLock { instant in
+        defer { instant += 1000 }
+        return instant
+      }
+    }
+  }
+
+  public func provider(for scenario: Scenario, directory: URL) throws -> any GmailTransport {
+    let scope = MailboxScope(
+      account: account, connection: scenario.connection, epoch: "1", generation: UUID().uuidString)
+    let file = directory.appending(path: scenario.connection + ".json")
+    return try ArchiveTranscript(
+      scope: scope, target: target, replies: scenario.replies, file: file, unread: unreadIDs)
+  }
+
+  public func seed() throws -> (document: String, bodies: [String: String]) {
+    let examples = [
+      ("Tomáš Dvořák", "Smlouva k bytu na Vinohradech", "Dobrý den, posílám upravenou verzi smlouvy. Prosím o kontrolu článku 4 a 7."),
+      ("Ana Kovač", "Lisbon weekend — final plan", "Flights are booked! Here is the plan for Friday, and one thing I need from you before Wednesday."),
+      ("ČSA Booking", "Your trip to Lisbon is confirmed", "Booking reference K7QX2M. Prague → Lisbon, Friday at 07:05."),
+      ("Jonas Weber", "Climbing on Saturday?", "The gym opens at nine. I can bring the spare harness if Ana is coming too."),
+      ("Mum", "Sunday lunch", "Dad is making svíčková again. Come at one and bring the photos."),
+      ("Apple", "Your receipt from Apple", "iCloud+ with 200 GB storage. Billed to Mara Novak."),
+      ("Lukas Brandt", "Photos from the wedding", "Finally sorted through them. The ones by the lake are my favourite."),
+      ("Field Notes Weekly", "Issue 112: Quiet tools", "This week: why the best software gets out of the way."),
+    ]
+    let paragraphs = [
+      "Hi both,",
+      "Flights are booked! We leave Friday at 07:05 from Terminal 1, so let’s share a taxi at 5:30. I’ve reserved the apartment in Alfama for two nights; the host will meet us at noon.",
+      "One thing I need from you, Mara: could you book dinner for Saturday before Wednesday? Somewhere near Miradouro da Graça would be perfect.",
+      "Jonas, bring the good camera.", "Ana",
+    ]
+    let letter = paragraphs.map { "<p>\($0)</p>" }.joined() + """
+      <img onerror="bad()" src="https://example.test/pixel" width="1" height="1">
+      """
+    var rows = [[String: Any]]()
+    var bodies = [String: String]()
+    let unreadMessages = unreadIDs
+    for index in 0..<messages {
+      let id = messageID(index)
+      let (sender, subject, text) = examples[index % examples.count]
+      let unread = unreadMessages.contains(id)
+      let date = Date(timeIntervalSince1970: Double(start) / 1000 - Double(index * 5400))
+      rows.append([
+        "id": id, "threadId": index == 1 ? "original" : id, "sender": sender,
+        "address": index == 1 ? "ana.kovac@gmail.com" : "sender\(index)@example.test",
+        "subject": index < examples.count ? subject : "\(subject) (\(index))",
+        "recipients": ["Mara Novak", "Jonas Weber"], "preview": text, "receivedAt": date.ISO8601Format(), "unread": unread,
+        "labels": unread ? ["INBOX", "UNREAD"] : ["INBOX"],
+      ])
+      let html = index == 1 ? letter : "<p>\(text)</p>"
+      bodies[id] = try json(["version": 2, "id": id, "html": html, "text": index == 1 ? paragraphs.joined(separator: "\n\n") : text])
+    }
+    return (try json([
+      "version": 1, "messages": rows, "checkpoint": ["kind": "current", "historyId": "1"],
+    ]), bodies)
+  }
+
+  private func json(_ value: [String: Any]) throws -> String {
+    String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
   }
 }

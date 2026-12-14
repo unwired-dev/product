@@ -26,11 +26,12 @@ public actor MailboxWorker {
   }
 
   public nonisolated let scope: MailboxScope
-  private let mailbox: any MailboxStore & GmailTransport
+  let mailbox: any MailboxStore & GmailTransport
   private let owner: MailboxOwner
   private let now: @Sendable () -> Int64
   private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
   private var undoable: [UUID: UUID] = [:]
+  private var visible = [InboxMessage]()
   private var latest = (revision: -1, cacheOnly: false, publication: 0)
   private let reads = ReadScheduler()
 
@@ -66,10 +67,10 @@ public actor MailboxWorker {
   private func publish(_ state: InboxState, revision: MailboxRevision, cacheOnly: Bool) {
     guard revision.number >= latest.revision else { return }
     latest = (revision.number, cacheOnly, latest.publication + 1)
-    let messages = state.projected
+    visible = state.projected
     for (id, window) in windows {
       window.yield(Snapshot(
-        revision: revision, rows: messages.map { Row(window: id, message: $0) },
+        revision: revision, rows: visible.map { Row(window: id, message: $0) },
         pending: state.pending?.count ?? 0, cacheOnly: cacheOnly))
     }
   }
@@ -109,12 +110,17 @@ public actor MailboxWorker {
     }
   }
 
+  func validate(_ row: Row, in inbox: Inbox) throws {
+    guard row.window == inbox.id, windows[inbox.id] != nil,
+      visible.contains(where: row.message.identifies)
+    else { throw MailboxFailure.invalidated }
+  }
+
   public func archive(_ row: Row, in inbox: Inbox) async throws -> Undo {
-    guard row.window == inbox.id, windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
+    try validate(row, in: inbox)
     let id = UUID()
     let undo = try await update { state in
-      guard let message = state.projected.first(where: { $0.id == row.message.id }),
-        message.threadId == row.message.threadId, message.receivedAt == row.message.receivedAt
+      guard let message = state.projected.first(where: row.message.identifies)
       else {
         throw MailboxFailure.invalidated
       }
