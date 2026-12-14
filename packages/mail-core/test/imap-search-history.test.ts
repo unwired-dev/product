@@ -265,7 +265,7 @@ describe('saved search of IMAP downloaded history', () => {
           { ...repeated, left: true, uid: repeated.uid + 1 },
         ]),
       })
-      .mockResolvedValueOnce({
+      .mockResolvedValue({
         document: JSON.stringify([
           ...expected.messages.slice(-2),
           { ...removedLast, left: true },
@@ -285,6 +285,18 @@ describe('saved search of IMAP downloaded history', () => {
     finish();
     expect(ready(inbox.getSnapshot()).messages).toStrictEqual(
       state.messages.slice(0, 499),
+    );
+    const published = new Set<string>();
+    const unsubscribe = inbox.subscribe(() => {
+      for (const { id } of ready(inbox.getSnapshot()).messages) {
+        published.add(id);
+      }
+    });
+    const restart = await searched(inbox, 'INBOX');
+    unsubscribe();
+    restart();
+    expect(published).toStrictEqual(
+      new Set(state.messages.map(({ id }) => id)),
     );
     expect(imap.server.reads).toHaveLength(reads);
   });
@@ -985,6 +997,26 @@ describe('saved search of IMAP downloaded history', () => {
 });
 
 describe('paging through downloaded IMAP history', () => {
+  it('advances one row after another window replaces a paged segment', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 205);
+    const inbox = await opened(imap);
+    await inbox.showOlder('INBOX', 3);
+    const writer = await opened(imap);
+    await writer.organize(inboxRow(writer, 'INBOX 204'), { kind: 'read' });
+    await vi.waitFor(() => {
+      expect(ready(writer.getSnapshot()).pending).toBe(0);
+    });
+
+    await inbox.load();
+    const before = ready(inbox.getSnapshot()).messages.length;
+    await inbox.showOlder('INBOX', 1);
+    expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
+      range('INBOX', 204, 204 - before),
+    );
+  });
+
   it('starts with the newest arrivals outside the cache across download passes', async () => {
     expect.hasAssertions();
     const imap = createImap();

@@ -1325,10 +1325,7 @@ export function createImapInbox(
     ) {
       return memo.rows;
     }
-    const saved = searchedHistory(document, name, read);
-    // A move can succeed even when we cannot read the segment to mark the row gone.
-    const downloaded =
-      gone.size === 0 ? saved : saved.filter(({ id }) => !gone.has(id));
+    const downloaded = searchedHistory(document, name, { read, gone });
     const rows = historySearches.has(name)
       ? downloaded
       : downloaded.filter(({ id }) => paged.get(name)?.has(id));
@@ -1970,6 +1967,19 @@ export function createImapInbox(
       const kept = keptSegments(segmentNames(folder), read, written);
       if (kept !== undefined) {
         searchedSegments.set(folder, kept);
+        // Another window can replace a segment without giving us its rows.
+        // Only skip page IDs that are still held when the cache reopens.
+        const page = paged.get(folder);
+        if (page !== undefined) {
+          const ids = historyRows(folder)
+            .map(({ id }) => id)
+            .filter((id) => page.has(id));
+          if (ids.length > 0) {
+            paged.set(folder, new Set(ids));
+          } else {
+            paged.delete(folder);
+          }
+        }
         keepPage(folder);
       }
     }
@@ -2025,6 +2035,7 @@ export function createImapInbox(
     interrupted = false;
     document = stored;
     retireSuperseded();
+    adoptWritten(new Map());
     refreshSearched();
     // Reopening refreshes no other folder, so one whose last read failed keeps saying so.
     const previous = new Map(folderViews);
@@ -2431,8 +2442,8 @@ export function createImapInbox(
         const page = paged.get(name);
         const read = new Map(searchedSegments.get(name));
         const select = () => {
-          const saved = searchedHistory(document, name, read).filter(
-            ({ id }) => !gone.has(id) && !page?.has(id),
+          const saved = searchedHistory(document, name, { read, gone }).filter(
+            ({ id }) => !page?.has(id),
           );
           return newestFirst(projected(saved, changes())).slice(0, count);
         };
