@@ -1473,6 +1473,55 @@ describe('microsoft downloaded history in lists and search', () => {
     expect(shown(relaunched, replacement)).toStrictEqual(ids.toReversed());
   });
 
+  it('rejects a pending move from downloaded history when Outlook recreates the destination by name', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const projects = graph.createFolder('Projects');
+    const ids = delivered(graph, 300, 'inbox').toReversed();
+    const inbox = createInbox(refusingAfter(graph, 5, () => 503));
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(progress(inbox)?.paused).toBe(true);
+    });
+    await inbox.showOlder('INBOX');
+    const older = defined(ready(inbox.getSnapshot()).messages.at(200));
+    graph.failModify({ code: 'unavailable' });
+    const move = gmailAction.move(projects);
+    await inbox.organize(older, move);
+    expect(shown(inbox, 'INBOX')).not.toContain(older.id);
+    inbox.forget();
+
+    graph.deleteFolder(projects);
+    const replacement = graph.createFolder('Projects');
+    const own = delivered(graph, 1, replacement);
+    const earlier = historyListings(graph);
+    const relaunched = createInbox(graph.native);
+    await relaunched.showSaved();
+    expect(ready(relaunched.getSnapshot()).pending).toBe(1);
+    await relaunched.load();
+    await backfilled(relaunched);
+    expect(ready(relaunched.getSnapshot())).toMatchObject({
+      pending: 0,
+      notice: { kind: 'rejected', action: move },
+    });
+    await relaunched.showOlder('INBOX', 100);
+    const folders = await downloaded(graph);
+    const attempt = { message: older.id, folder: projects };
+    expect({
+      attempts: graph.modifies,
+      repeated: historyListings(graph)
+        .slice(earlier.length)
+        .filter((page) => earlier.includes(page)),
+      inbox: shown(relaunched, 'INBOX'),
+      projects: folders.get(replacement),
+    }).toStrictEqual({
+      attempts: [attempt, attempt],
+      repeated: [],
+      inbox: ids,
+      projects: own,
+    });
+  });
+
   it('searches a folder through its whole downloaded history, asking Microsoft nothing', async () => {
     expect.hasAssertions();
     const graph = createGraph();
