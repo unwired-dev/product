@@ -6,6 +6,11 @@ import type {
 } from '@private-email/mail-core/imap-inbox';
 
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
+import {
+  singleMailbox,
+  unifiedMailbox,
+  withoutSearchOnly,
+} from '@private-email/mail-core/mailboxes';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 
 import { withNativeHistory } from './native-history-store.ts';
@@ -185,6 +190,37 @@ describe('saved search of IMAP downloaded history', () => {
     );
   });
 
+  it('lists each message once when downloaded IMAP segments overlap', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 502);
+    const inbox = await opened(imap);
+    const recent = ready(inbox.getSnapshot()).messages;
+    const reads = imap.server.reads.length;
+    const end = await searched(inbox, 'INBOX');
+    const expected = ready(inbox.getSnapshot());
+    const repeated = inboxRow(inbox, 'INBOX 2');
+    const stale = { ...inboxRow(inbox, 'INBOX 501'), subject: 'Stale' };
+    end();
+
+    // The second segment already holds INBOX 1 and 0. Repeat 2 within the first
+    // segment and include 1 in both, alongside a stale copy of a recent row.
+    vi.spyOn(imap.native, 'openMailboxSegment').mockResolvedValueOnce({
+      document: JSON.stringify([
+        stale,
+        ...expected.messages.slice(200, -1),
+        repeated,
+      ]),
+    });
+    const finish = await searched(inbox, 'INBOX');
+    const state = ready(inbox.getSnapshot());
+    expect(state.messages).toStrictEqual(expected.messages);
+    expect(state.searchOnly).toStrictEqual(expected.searchOnly);
+    finish();
+    expect(ready(inbox.getSnapshot()).messages).toStrictEqual(recent);
+    expect(imap.server.reads).toHaveLength(reads);
+  });
+
   it('keeps Mark as Read and Archive on a history row when the search runs again', async () => {
     expect.hasAssertions();
     const imap = createImap();
@@ -318,6 +354,48 @@ describe('saved search of IMAP downloaded history', () => {
     expect(readyView(inbox.folder('Archive')).searchOnly).toBeUndefined();
     expect(inbox.message(String(id))).toBeUndefined();
     end();
+  });
+
+  it('keeps older search results out of ordinary lists when the searched folder becomes Trash', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    imap.addFolder('Junk', ['junk']);
+    imap.addFolder('Bin');
+    imap.addFolder('Projects');
+    fill(imap, 'Bin', 1);
+    fill(imap, 'Projects', 201);
+    const inbox = await opened(imap);
+    inbox.choose({ trash: 'Bin' });
+    await inbox.openFolder('Bin');
+    await inbox.openFolder('Projects');
+    const reads = imap.server.reads.length;
+    const mailboxes = singleMailbox(inbox, 'imap');
+    const listed = (role: 'ALL_MAIL' | 'TRASH') => {
+      const { entries } = unifiedMailbox(mailboxes.getSnapshot(), role);
+      return {
+        available: entries.map(({ message }) => message.subject),
+        ordinary: withoutSearchOnly(entries, () => 'INBOX', false).map(
+          ({ message }) => message.subject,
+        ),
+      };
+    };
+    const lists = () => ({
+      allMail: listed('ALL_MAIL'),
+      trash: listed('TRASH'),
+    });
+    const cached = range('Projects', 200, 1);
+    const recent = { available: cached, ordinary: cached };
+    const projects = { available: [...cached, 'Projects 0'], ordinary: cached };
+    const bin = { available: ['Bin 0'], ordinary: ['Bin 0'] };
+    expect(lists()).toStrictEqual({ allMail: recent, trash: bin });
+    const end = await searched(inbox, 'Projects');
+    expect(lists()).toStrictEqual({ allMail: projects, trash: bin });
+
+    inbox.choose({ trash: 'Projects' });
+    expect(lists()).toStrictEqual({ allMail: bin, trash: projects });
+    end();
+    expect(lists()).toStrictEqual({ allMail: bin, trash: recent });
+    expect(imap.server.reads).toHaveLength(reads);
   });
 
   it('keeps Mark as Read on a cached row in its downloaded row once newer mail evicts it', async () => {
@@ -660,6 +738,50 @@ describe('saved search of IMAP downloaded history', () => {
     await inbox.load();
     expect(imap.cache.document).not.toContain(row.id);
     expect(imap.bodies.has(row.id)).toBe(false);
+  });
+
+  it('stops pending and queued history reads when the last search closes, even if another starts', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 501);
+    const inbox = await opened(imap);
+    const reads = imap.server.reads.length;
+    const read = imap.native.openMailboxSegment;
+    const started = Promise.withResolvers<undefined>();
+    const resume = Promise.withResolvers<undefined>();
+    const segments = vi
+      .spyOn(imap.native, 'openMailboxSegment')
+      .mockImplementationOnce(async (scope, name) => {
+        started.resolve(undefined);
+        await resume.promise;
+        return read(scope, name);
+      });
+    const end = inbox.searchHistory('INBOX');
+    const pending = inbox.showOlder('INBOX', Infinity);
+    await started.promise;
+    const queued = inbox.showOlder('INBOX', Infinity);
+    end();
+    const replacement = inbox.searchHistory('INBOX');
+    resume.resolve(undefined);
+    await Promise.all([pending, queued]);
+
+    const recent = ready(inbox.getSnapshot());
+    expect({
+      reads: segments.mock.calls.length,
+      listed: recent.messages.length,
+      searchOnly: recent.searchOnly,
+    }).toStrictEqual({ reads: 1, listed: 200, searchOnly: undefined });
+
+    const other = inbox.searchHistory('INBOX');
+    const fresh = inbox.showOlder('INBOX', Infinity);
+    replacement();
+    await fresh;
+    const state = ready(inbox.getSnapshot());
+    expect(subjects(state.messages)).toStrictEqual(range('INBOX', 500, 0));
+    expect(state.searchOnly).toHaveLength(301);
+    other();
+    expect(ready(inbox.getSnapshot()).messages).toHaveLength(200);
+    expect(imap.server.reads).toHaveLength(reads);
   });
 
   it('leaves the cached rows and every other segment searchable when one segment cannot be read', async () => {
