@@ -345,6 +345,36 @@ describe('imap historical metadata backfill', () => {
     expect(saved).not.toContain(expunged[1]);
   });
 
+  it('removes mail expunged from a segment already checked during backfill', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    const uids = fill(imap, 'INBOX', 1100);
+    // Both messages are in the first segment, outside the recent 200. Read 4 checks it.
+    const first = Number(uids[600]);
+    const second = Number(uids[601]);
+    beforeHistoryReads(imap, {
+      3: () => imap.expunge('INBOX', first),
+      5: () => imap.expunge('INBOX', second),
+    });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    await completed(inbox);
+
+    const kept = uids.toSpliced(600, 2);
+    expect(savedUids(imap, 'INBOX').toSorted((a, b) => a - b)).toStrictEqual(
+      kept,
+    );
+    const reads = imap.server.reads.length;
+    const end = inbox.searchHistory('INBOX');
+    await inbox.showOlder('INBOX', Infinity);
+    expect(
+      ready(inbox.getSnapshot()).messages.map(({ uid }) => uid),
+    ).toStrictEqual(kept.toReversed());
+    end();
+    expect(ready(inbox.getSnapshot()).messages).toHaveLength(200);
+    expect(imap.server.reads).toHaveLength(reads);
+  });
+
   it('resumes at the first unchecked segment after a relaunch during expunge checks', async () => {
     expect.hasAssertions();
     const imap = createImap();
