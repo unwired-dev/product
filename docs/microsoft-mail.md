@@ -657,6 +657,13 @@ expired delta link without lowering progress, stay incomplete when the last cont
 page's check is refused, remain incomplete when a new folder's first count request
 is throttled and recover after relaunch, and download 5,000 messages in bounded pages.
 
+In a folder of 351 messages with the same receipt time, synthetic Graph deletes
+the first message as it serves the last page and throttles the final check.
+The saved history has 350 messages, including the deleted one and missing one
+that shifted onto the preceding page. After relaunch, the store reports
+incomplete history before contacting Graph. Sync recovers the skipped message
+and keeps each of the 350 surviving messages once.
+
 In the [access recovery test](https://github.com/unwired-dev/product/issues/4238),
 synthetic Graph throttles the download after 246 of 260 Inbox messages and
 refuses the next attempt. A new Inbox store opens the newest 200 messages
