@@ -23,9 +23,11 @@ assignments override the global skills' model defaults in this repository.
   - **Figma frame exports:** the frame images for the design judge's
     [pairs](design-judge.md#2-export-the-frames).
   - **Long test runs:** native journeys, E2E and test suites. It watches for
-    stalls, retries flakes and returns the logs and results.
-  - **CI triage:** while babysitting a PR, it reads failed CI logs, reruns
-    each failed job once and summarises the failures that persist.
+    stalls, retries only as the
+    [native validation guide](native-validation.md) allows and returns the
+    logs and results.
+  - **CI triage:** while babysitting a PR, it reads failed CI logs and
+    summarises each failure. The lead decides reruns.
   - **Codebase lookups:** read-only questions such as where a symbol is used.
     It returns paths and facts and edits nothing.
 
@@ -48,7 +50,8 @@ review. CI and automated PR reviews still follow [PR delivery](pull-request-baby
 Before delegating or retrying, check provider and harness signals for usage,
 rate limits, context space and concurrency. Stay within reported limits,
 including shared budgets across models. A catalog listing is not a quota.
-When capacity is unknown, keep routine work with the lead and run at most
+When capacity is unknown, keep routine work other than
+[mechanical work](#model-routing) with the lead and run at most
 one delegate at a time. Never invent a quota or reset time.
 
 | Capacity signal       | Action                                                                                                                |
@@ -210,9 +213,9 @@ in Figma. Implementing existing frames needs no new approval.
    approval settles (an order, a rule, a removed control) into DESIGN.md or the
    owning product document in the same session.
 
-Figma steps need the Figma MCP server. If the lead lacks access, delegate to
-an [implementation model](#model-routing) with access. Missing Figma access
-blocks design-dependent work.
+The Figma steps of design approval need the Figma MCP server. If the lead
+lacks access, delegate them to an [implementation model](#model-routing) with
+access. Missing Figma access blocks design-dependent work.
 
 ## Design review
 
