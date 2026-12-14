@@ -459,11 +459,19 @@ request in the same search retries that segment without contacting the mail serv
 
 If downloaded segments repeat a message, saved search lists it once. The recent
 cache takes precedence over a downloaded copy
-([#4208](https://github.com/unwired-dev/product/issues/4208)).
+([#4208](https://github.com/unwired-dev/product/issues/4208)). If any copy records
+that the message left the folder, saved search ignores all downloaded copies
+with that folder, UIDVALIDITY and UID
+([#4224](https://github.com/unwired-dev/product/issues/4224)).
 
 When the last window stops searching a folder, the device finishes any segment
 read already in progress and discards its result. It skips queued reads for
 that search. A new search of the same folder reads the history afresh.
+
+If a history read reports locked storage or revoked access, the Inbox hides
+cached mail. Only revocation reports device removal. If a restore invalidates
+the mailbox generation, the Inbox keeps saved mail available for retry. A late
+error from the previous generation leaves the reopened Inbox unchanged.
 
 ## Reading
 
