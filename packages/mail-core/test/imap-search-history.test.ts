@@ -6,6 +6,11 @@ import type {
 } from '@private-email/mail-core/imap-inbox';
 
 import { createImapInbox } from '@private-email/mail-core/imap-inbox';
+import {
+  singleMailbox,
+  unifiedMailbox,
+  withoutSearchOnly,
+} from '@private-email/mail-core/mailboxes';
 import { createSyntheticImap } from '@private-email/mail-core/testing/imap-mailbox';
 
 import { withNativeHistory } from './native-history-store.ts';
@@ -379,6 +384,48 @@ describe('saved search of IMAP downloaded history', () => {
     );
     expect(imap.server.reads).toHaveLength(reads);
     end();
+  });
+
+  it('keeps older search results out of ordinary lists when the searched folder becomes Trash', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    imap.addFolder('Junk', ['junk']);
+    imap.addFolder('Bin');
+    imap.addFolder('Projects');
+    fill(imap, 'Bin', 1);
+    fill(imap, 'Projects', 201);
+    const inbox = await opened(imap);
+    inbox.choose({ trash: 'Bin' });
+    await inbox.openFolder('Bin');
+    await inbox.openFolder('Projects');
+    const reads = imap.server.reads.length;
+    const mailboxes = singleMailbox(inbox, 'imap');
+    const listed = (role: 'ALL_MAIL' | 'TRASH') => {
+      const { entries } = unifiedMailbox(mailboxes.getSnapshot(), role);
+      return {
+        available: entries.map(({ message }) => message.subject),
+        ordinary: withoutSearchOnly(entries, () => 'INBOX', false).map(
+          ({ message }) => message.subject,
+        ),
+      };
+    };
+    const lists = () => ({
+      allMail: listed('ALL_MAIL'),
+      trash: listed('TRASH'),
+    });
+    const cached = range('Projects', 200, 1);
+    const recent = { available: cached, ordinary: cached };
+    const projects = { available: [...cached, 'Projects 0'], ordinary: cached };
+    const bin = { available: ['Bin 0'], ordinary: ['Bin 0'] };
+    expect(lists()).toStrictEqual({ allMail: recent, trash: bin });
+    const end = await searched(inbox, 'Projects');
+    expect(lists()).toStrictEqual({ allMail: projects, trash: bin });
+
+    inbox.choose({ trash: 'Projects' });
+    expect(lists()).toStrictEqual({ allMail: bin, trash: projects });
+    end();
+    expect(lists()).toStrictEqual({ allMail: bin, trash: recent });
+    expect(imap.server.reads).toHaveLength(reads);
   });
 
   it('keeps Mark as Read on a cached row in its downloaded row once newer mail evicts it', async () => {
