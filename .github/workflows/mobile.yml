@@ -95,6 +95,11 @@ jobs:
         run: pnpm install --frozen-lockfile --strict-peer-dependencies
       - name: Check native runner failure handling
         run: pnpm test:native-runner
+      - name: Check Swift pilot dependencies and direct imports
+        run: |
+          ruby apps/apple/create-project.rb
+          ruby apps/apple/check-graph.rb
+          swift test --package-path native/mail-client --force-resolved-versions
       - name: Verify native language matching and preferences
         run: node --test native/localization/test/native.test.mjs
       - name: Verify text storage edits off the main thread never wait for it
