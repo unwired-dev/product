@@ -1,0 +1,183 @@
+#if os(macOS)
+  import Foundation
+  import Testing
+
+  // Executable references for the #4267 ledger. Keep the protected outcomes independent
+  // of the evidence list so deleting the last scenario cannot also erase the obligation.
+  private enum Outcome: String, CaseIterable {
+    case scopedCommit, lockedStore, restart, singleEffect, passiveDocument, plainFallback
+    case labelRecovery, remoteConsent, sendAuthorization, noResubmission
+  }
+
+  private struct Reference {
+    let path: String
+    let marker: String
+
+    init(_ path: String, _ marker: String) {
+      self.path = path
+      self.marker = marker
+    }
+
+    func exists(in root: URL) throws -> Bool {
+      let file = root.appending(path: path)
+      guard FileManager.default.fileExists(atPath: file.path) else { return false }
+      return try String(contentsOf: file, encoding: .utf8).contains(marker)
+    }
+  }
+
+  private struct Scenario {
+    let test: Reference
+    let covers: Set<Outcome>
+  }
+
+  private struct Workflow {
+    let inputs: [Reference]
+    let owner: Reference
+    let scenarios: [Scenario]
+  }
+
+  private let core = "packages/mail-core"
+  private let client = "native/mail-client"
+  private let bridge = "native/private-inbox/bridge"
+  private let registration = "\(bridge)/UnwiredRegistration.swift"
+  private let archive = "\(client)/Tests/MailClientTests/ArchiveTests.swift"
+  private let reader = "\(client)/Tests/MailClientTests/ReaderTests.swift"
+
+  private func maintained(_ suite: String, _ name: String) -> Reference {
+    Reference("\(core)/test/\(suite).test.ts", "it('\(name)'")
+  }
+
+  private let pilot = [
+    Workflow(
+      inputs: [
+        Reference("\(core)/src/persistent-inbox.ts", "function createPersistentInbox("),
+        Reference("\(bridge)/UnwiredPrivateInbox.swift", "PrivateInboxStore.applicationStore()"),
+        Reference(registration, "func openMailbox("),
+        Reference(registration, "func commitMailbox("),
+        Reference(registration, "func gmailRequest("), Reference(registration, "func gmailModify("),
+        maintained(
+          "persistent-inbox",
+          "hides stale mail on failed writes and retries the preserved store after unlock"),
+      ],
+      owner: Reference(
+        "\(client)/Sources/AppleAdapters/AppleAdapters.swift", "struct AppleMailbox:"),
+      scenarios: [
+        Scenario(
+          test: Reference(
+            "native/private-inbox/integration/MailboxAdapterTests.swift",
+            "@Test @MainActor func swiftAndBridgeShareOneEncryptedMailbox("),
+          covers: [.scopedCommit, .lockedStore])
+      ]),
+    Workflow(
+      inputs: [
+        Reference("\(core)/src/inbox-store.ts", "function createInboxStore("),
+        Reference("\(core)/src/testing/gmail-mailbox.ts", "function createSyntheticGmail("),
+        Reference("\(core)/scripts/replay-archive.ts", "archive-v1.json"),
+        Reference("\(client)/Tests/Fixtures/archive-v1.json", "pilot-archive-v1"),
+        maintained(
+          "gmail-organize",
+          "shows each change at once, keeps it through an outage and relaunch, and applies Gmail label semantics"
+        ),
+      ],
+      owner: Reference(archive, "import MailEngine"),
+      scenarios: [
+        Scenario(
+          test: Reference(archive, "@Test func archiveAcrossRestart("),
+          covers: [.restart, .singleEffect]),
+        Scenario(
+          test: maintained(
+            "gmail-history",
+            "moves older mail between saved labels when a paused backfill resumes after relaunch"),
+          covers: [.labelRecovery]),
+      ]),
+    Workflow(
+      inputs: [
+        Reference("\(core)/src/html-sanitizer.ts", "function sanitizeHtml("),
+        maintained(
+          "rich-reader",
+          "admits only passive markup, app colors, vetted links and non-loading placeholders"),
+      ],
+      owner: Reference("\(client)/Sources/MailContent/MailContent.swift", "func readerBody("),
+      scenarios: [
+        Scenario(
+          test: Reference(reader, "@Test func cachedReaderKeepsDestinationsOutsideTheDocument("),
+          covers: [.passiveDocument]),
+        Scenario(
+          test: Reference(
+            reader, "@Test func unsupportedOrExcessiveHTMLDiscardsTheWholePresentation("),
+          covers: [.plainFallback]),
+        Scenario(
+          test: maintained(
+            "remote-content",
+            "loads nothing until a presentation authorizes it, then shows validated bytes from the cache"
+          ),
+          covers: [.remoteConsent]),
+      ]),
+    // Retained by both maintained hosts until Swift delivery and rollback are qualified.
+    Workflow(
+      inputs: [],
+      owner: Reference("\(core)/src/outbox.ts", "function createOutbox("),
+      scenarios: [
+        Scenario(
+          test: maintained(
+            "outbox-authorization",
+            "stops delivery when native device removal is reported through Registration during held verification"
+          ),
+          covers: [.sendAuthorization]),
+        Scenario(
+          test: maintained(
+            "outbox-recovery", "opens the relaunched mailbox and reconciles an accepted handoff"),
+          covers: [.noResubmission]),
+      ]),
+  ]
+
+  private let root = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../..").standardizedFileURL
+
+  @Test func pilotRetirement() throws {
+    let fixtures = try JSONDecoder().decode(
+      [String: [String]].self,
+      from: Data(contentsOf: root.appending(path: "scripts/mock-mail-scenarios.json")))
+    for list in ["build", "nativeJourney"] {
+      #expect(fixtures[list]?.contains("open-read-relaunch") == true)
+    }
+
+    var covered = Set<Outcome>()
+    for workflow in pilot {
+      for reference in workflow.inputs + [workflow.owner] {
+        #expect(try reference.exists(in: root), "Missing \(reference.path) · \(reference.marker)")
+      }
+      for scenario in workflow.scenarios {
+        if try scenario.test.exists(in: root) {
+          covered.formUnion(scenario.covers)
+        } else {
+          Issue.record("Missing scenario \(scenario.test.path) · \(scenario.test.marker)")
+        }
+      }
+    }
+    let missing = Set(Outcome.allCases).subtracting(covered)
+    #expect(missing.isEmpty, "Uncovered pilot outcomes: \(missing.map(\.rawValue).sorted())")
+  }
+
+  @Test(arguments: ["mobile", "macos"])
+  func retainedComparisonHost(host: String) throws {
+    struct Manifest: Decodable {
+      let scripts, dependencies: [String: String]
+    }
+    let app = root.appending(path: "apps/\(host)")
+    let manifest = try JSONDecoder().decode(
+      Manifest.self, from: Data(contentsOf: app.appending(path: "package.json")))
+    #expect(manifest.scripts["native:build"]?.contains("scripts/build-native.zsh") == true)
+    #expect(
+      FileManager.default.fileExists(atPath: app.appending(path: "scripts/build-native.zsh").path))
+
+    // The composer still needs WebView even if the reader moves first.
+    let webView = "react-native-webview"
+    #expect(manifest.dependencies[webView] != nil)
+    let consumers = ["message-body", "evaluation-composer"]
+    let live = try consumers.filter {
+      try Reference("src/\($0).tsx", "from '\(webView)'").exists(in: app)
+    }
+    #expect(!live.isEmpty, "Stale \(webView) dependency in \(host)")
+  }
+#endif
