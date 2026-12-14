@@ -132,25 +132,37 @@ const inboxRow = (inbox: Inbox, subject: string) => {
 };
 
 describe('saved search of IMAP downloaded history', () => {
-  it('lists the Inbox’s whole downloaded history from this device only while a search lasts', async () => {
+  it('recovers missing Inbox history locally on retry and lists it only while a search lasts', async () => {
     expect.hasAssertions();
     const imap = createImap();
-    fill(imap, 'INBOX', 300);
+    fill(imap, 'INBOX', 501);
     fill(imap, 'Archive', 50);
     const inbox = await opened(imap);
     expect(ready(inbox.getSnapshot()).messages).toHaveLength(200);
     const reads = imap.server.reads.length;
 
+    // The newest segment is missing. The recent cache and the oldest segment still answer.
+    vi.spyOn(imap.native, 'openMailboxSegment').mockResolvedValueOnce({
+      document: null,
+    });
     const end = await searched(inbox, 'INBOX');
+    expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual([
+      ...range('INBOX', 500, 301),
+      'INBOX 0',
+    ]);
 
+    await inbox.showOlder('INBOX', Infinity);
     const state = ready(inbox.getSnapshot());
     // Newest first, each folder's own history only, and nothing asked of the server.
-    expect(subjects(state.messages)).toStrictEqual(range('INBOX', 299, 0));
-    expect(
-      subjects(
+    expect({
+      listed: subjects(state.messages),
+      searchOnly: subjects(
         state.messages.filter(({ id }) => state.searchOnly?.includes(id)),
       ),
-    ).toStrictEqual(range('INBOX', 99, 0));
+    }).toStrictEqual({
+      listed: range('INBOX', 500, 0),
+      searchOnly: range('INBOX', 300, 0),
+    });
     expect(imap.server.reads).toHaveLength(reads);
 
     end();
@@ -159,7 +171,7 @@ describe('saved search of IMAP downloaded history', () => {
       subjects: subjects(after.messages),
       searchOnly: after.searchOnly,
     }).toStrictEqual({
-      subjects: range('INBOX', 299, 100),
+      subjects: range('INBOX', 500, 301),
       searchOnly: undefined,
     });
   });

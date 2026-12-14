@@ -439,6 +439,11 @@ evicted leaves the record the next time that history keeps a body. A segment tha
 leaves the cached messages searched. Scrolling past a folder's cached messages still shows only
 those messages.
 
+If a downloaded segment is missing, saved search still covers recent mail and
+the other readable segments. The next request in the same search checks the
+device for the missing segment again without contacting the mail server
+([#4216](https://github.com/unwired-dev/product/issues/4216)).
+
 When the last window stops searching a folder, the device finishes any segment
 read already in progress and discards its result. It skips queued reads for
 that search. A new search of the same folder reads the history afresh.
