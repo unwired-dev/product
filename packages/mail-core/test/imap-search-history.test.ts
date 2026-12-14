@@ -185,7 +185,7 @@ describe('saved search of IMAP downloaded history', () => {
     );
   });
 
-  it('lists each message once when downloaded IMAP segments overlap', async () => {
+  it('lists each remaining message once when downloaded IMAP segments overlap', async () => {
     expect.hasAssertions();
     const imap = createImap();
     fill(imap, 'INBOX', 502);
@@ -196,21 +196,40 @@ describe('saved search of IMAP downloaded history', () => {
     const expected = ready(inbox.getSnapshot());
     const repeated = inboxRow(inbox, 'INBOX 2');
     const stale = { ...inboxRow(inbox, 'INBOX 501'), subject: 'Stale' };
+    const removedFirst = inboxRow(inbox, 'INBOX 0');
+    const removedLast = inboxRow(inbox, 'INBOX 3');
     end();
 
-    // The second segment already holds INBOX 1 and 0. Repeat 2 within the first
-    // segment and include 1 in both, alongside a stale copy of a recent row.
-    vi.spyOn(imap.native, 'openMailboxSegment').mockResolvedValueOnce({
-      document: JSON.stringify([
-        stale,
-        ...expected.messages.slice(200, -1),
-        repeated,
-      ]),
-    });
+    // Repeat 2 within one segment and 1 across both. The removal of 0 comes
+    // before its stale copy, and the removal of 3 comes after its copy.
+    vi.spyOn(imap.native, 'openMailboxSegment')
+      .mockResolvedValueOnce({
+        document: JSON.stringify([
+          stale,
+          ...expected.messages.slice(200, -1),
+          repeated,
+          { ...removedFirst, left: true },
+          // A mismatched removal cannot hide the surviving message.
+          { ...repeated, left: true, folder: 'Archive' },
+          { ...repeated, left: true, uidValidity: repeated.uidValidity + 1 },
+          { ...repeated, left: true, uid: repeated.uid + 1 },
+        ]),
+      })
+      .mockResolvedValueOnce({
+        document: JSON.stringify([
+          ...expected.messages.slice(-2),
+          { ...removedLast, left: true },
+        ]),
+      });
     const finish = await searched(inbox, 'INBOX');
     const state = ready(inbox.getSnapshot());
-    expect(state.messages).toStrictEqual(expected.messages);
-    expect(state.searchOnly).toStrictEqual(expected.searchOnly);
+    const removed = new Set([removedFirst.id, removedLast.id]);
+    expect(state.messages).toStrictEqual(
+      expected.messages.filter(({ id }) => !removed.has(id)),
+    );
+    expect(state.searchOnly).toStrictEqual(
+      expected.searchOnly?.filter((id) => !removed.has(id)),
+    );
     finish();
     expect(ready(inbox.getSnapshot()).messages).toStrictEqual(recent);
     expect(imap.server.reads).toHaveLength(reads);
