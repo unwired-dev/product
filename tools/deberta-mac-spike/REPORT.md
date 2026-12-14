@@ -66,9 +66,9 @@ Mode without a password (`probe/run.zsh` is the XCUITest equivalent). For each
 candidate and precision it checked the golden outputs, classified one sample and
 benchmarked 3 rounds of the 12 golden samples; Custom candidates ran 5, 20 and 50
 Custom Categories. It then recorded compute plans and compared compute units for
-System XSmall. Raw evidence: [`results/host-matrix-2026-10-15.jsonl`](results/host-matrix-2026-10-15.jsonl);
-tables regenerate with `uv run python summarize.py results/host-matrix-2026-10-15.jsonl`
-([`results/host-tables.md`](results/host-tables.md)).
+System XSmall. Raw evidence: [`results/host-matrix-2026-10-15.jsonl`](results/host-matrix-2026-10-15.jsonl).
+See the [archived tables](https://github.com/unwired-dev/product/blob/005ce243025d04fa69ddf86969be89327555e1a2/tools/deberta-mac-spike/results/host-tables.md)
+or [regenerate them from the recorded measurements](README.md#reproduce-the-tables).
 
 - **Load** is the first load of a candidate, precision and compute-unit choice in a
   fresh process; it includes Core ML's device specialization, which the system

@@ -8,17 +8,16 @@ categories no model was trained on. It is research for
 the apps: no production assignments, no historical classification and no cloud
 fallback. Delivery stays in #649 and #650.
 
-It reuses the System Category slice (#828): corpus v2, its input preprocessing
-and its measurement code in [run.py](run.py), which this spike does not change,
-so the #828 results stay valid. Generated tables are in
-[custom/tables.md](custom/tables.md).
+The comparison uses the System Category corpus v2 and the same preprocessing
+and measurement code in [run.py](run.py). See the [archive instructions](README.md#reproduce-the-published-tables)
+to regenerate both sets of tables from the original measurements.
 
 ## Findings
 
 Test split: 838 messages (171 real-random and 161 real-enriched English, 170
 English and 163 Czech System synthetic, 86 English and 87 Czech Custom synthetic),
 52 Custom Categories. Macro-F1 is over the categories with test support; every
-number comes from [custom/tables.md](custom/tables.md).
+number comes from [the archived Custom tables](https://github.com/unwired-dev/product/blob/24185c6257874f850695fcc55d164271776d2620/tools/system-category-benchmark/custom/tables.md).
 
 1. **NLI checkpoints used as they are do not assign Custom Categories usefully.**
    The best zero-shot run, the XSmall universal classifier with descriptions,
@@ -89,9 +88,9 @@ number comes from [custom/tables.md](custom/tables.md).
 ## Frozen candidate bundle
 
 [custom/bundle-v1.json](custom/bundle-v1.json) freezes one candidate per model
-family for each category mode, for the device slices #830 and #831. Weights are
-not committed. They are reproducible with the commands below, and the bundle
-records each weight file's SHA-256.
+family for each category mode, for the device slices #830 and #831. The bundle
+records each weight file's SHA-256. The weights are uncommitted and retraining
+can produce different hashes.
 
 | Mode   | Candidate                                                     | Why                                                                                                             |
 | ------ | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -120,16 +119,19 @@ Adaptation cost on this Mac: 19 minutes and 4,352 MiB peak MPS memory for XSmall
 
 ## Run it
 
-Set up the tool as in the [README](README.md#run-it), including `corpus.py fetch`
-and `corpus.py build` (or a `work/corpus.jsonl` that passes the manifest check).
-Everything downloaded or trained goes to the ignored `work/` directory.
+Set up the tool as in the [README](README.md#run-it), including `corpus.py fetch`,
+`corpus.py select` and `corpus.py build` (or use a verified `work/corpus.jsonl`).
+For a new comparison, first run the System TF-IDF baseline and both System
+candidates (`xsmall body256` and `mdeberta body512`) from that guide. The tables
+read their results from `results/`. Keep the committed labels. Run the two
+annotation commands only when preparing new labels.
 
 ```sh
 cd tools/system-category-benchmark
 
 # Labels (already committed; rerunning needs the annotation agents again)
-mise exec -- uv run python custom.py annotate   # work/custom-annotate/batch-NN.txt
-mise exec -- uv run python custom.py labels     # merge work/custom-annotations/ into custom/labels-v1.jsonl
+# mise exec -- uv run python custom.py annotate   # work/custom-annotate/batch-NN.txt
+# mise exec -- uv run python custom.py labels     # merge work/custom-annotations/ into custom/labels-v1.jsonl
 mise exec -- uv run python custom.py agreement  # compare with custom/labels-agreement-v1.jsonl
 
 # Baseline, probes and candidates
@@ -151,8 +153,6 @@ done
 for run in xsmall-zs-adapted-body256-description mdeberta-nli-adapted-body256-description; do
   mise exec -- uv run python custom.py overrides $run
 done
-mise exec -- uv run python custom.py golden xsmall-zs-adapted-body256-description \
-    mdeberta-nli-adapted-body256-description
 mise exec -- uv run python custom.py tables     # custom/tables.md
 
 mise exec -- uv run pytest
@@ -177,13 +177,28 @@ backfill followed the removal of `custom_report.py` from the digest (decision
 panel, 3-0): `git diff` against the stamped commit `5d96e0a9d` showed no change to
 scoring or evaluation code, every cache carried that commit's digest, and all
 evaluations were rerun.
-`golden` needs the #828 System candidate artifacts in `work/runs/` (from
-`run.py deberta xsmall body256` and `run.py deberta mdeberta body512`) and rejects
-System results with an incompatible corpus or shared experiment digest before
-loading those models. It regenerates the existing `custom/bundle-v1.json` freeze:
-local System thresholds must match the committed result, and local System weights
-must match the bundle's recorded hash. Missing frozen System entries or weight
-hashes are rejected; this command does not establish a new System candidate identity.
+
+### Regenerate the frozen fixtures
+
+Use the [published snapshot and verified corpus](README.md#reproduce-the-published-tables)
+in `$archive`. The current runner rejects the original adaptation metadata because
+its experiment digest changed. Regeneration also requires the original model and
+tokenizer directories, which Git does not store. Copy these directories into the snapshot.
+
+- `$archive/work/runs/{deberta-xsmall-body256,deberta-mdeberta-body512}`, including
+  each System run's `thresholds.json`.
+- `$archive/work/custom-adapted/{xsmall-zs,mdeberta-nli}`, including each
+  Custom model's `adaptation.json`.
+
+From `tools/system-category-benchmark`, run the archived generator. It checks
+the System thresholds against the archived results, the System weights against
+the frozen bundle and the Custom weights against the results and adaptation
+metadata. It writes the bundle and reference outputs only inside the snapshot.
+
+```sh
+mise exec -- uv run --locked python "$archive/custom.py" golden \
+  xsmall-zs-adapted-body256-description mdeberta-nli-adapted-body256-description
+```
 
 ## Data
 

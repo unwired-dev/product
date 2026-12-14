@@ -36,6 +36,11 @@ or the [native boundary](../adr/0067-keep-native-code-to-a-minimal-vault.md).
 - [Editor comparisons](../research/editor-alternatives.md) · [BlockNote](../research/blocknote.md) · [Original client rewrite](../research/expo-react-native-rewrite.md)
 - [System Categories](../../tools/system-category-benchmark/README.md) · [Custom Categories](../../tools/system-category-benchmark/CUSTOM.md) · [Concluded DeBERTa study](../../tools/deberta-mac-spike/README.md)
 
-The [retired Swift prototype and harness](https://github.com/unwired-dev/product/issues/1371)
-do not qualify either maintained client. See the [historical index](https://github.com/unwired-dev/product/blob/420990da93c9261fb480783835b9135941f4dffc/docs/architecture/README.md#retired-prototype-architecture-and-qualification)
-for the old architecture, provider runs, disabled SwiftMail workflow and archive.
+The [historical index](https://github.com/unwired-dev/product/blob/420990da93c9261fb480783835b9135941f4dffc/docs/architecture/README.md#retired-prototype-architecture-and-qualification)
+records the [retired Swift prototype](https://github.com/unwired-dev/product/issues/1371)
+and its provider runs. Its [SwiftMail 1.11.0 tool](https://github.com/unwired-dev/product/tree/420990da93c9261fb480783835b9135941f4dffc/tools/swiftmail-provider-qualification)
+and [disabled workflow](https://github.com/unwired-dev/product/blob/420990da93c9261fb480783835b9135941f4dffc/.github/workflows/swiftmail-provider-qualification.yml)
+are archived. For the maintained clients, use the [PrivateInbox pin](../imap-mailboxes.md#engine-and-dependencies)
+and [certification runs](../imap-mailboxes.md#certification-mailboxes).
+[ADR 0047](../adr/transport.md#adr-0047-stage-mail-engine-adoption-before-provider-certification)
+requires certification of the exact pin, subject to the [ADR 0069 exceptions](../adr/0069-expand-the-apple-launch-to-power-user-mail.md#imap-and-smtp-certification-acceptance-2026-11-30).
