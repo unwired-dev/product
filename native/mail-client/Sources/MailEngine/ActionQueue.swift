@@ -34,7 +34,7 @@ struct Pending: Codable, Equatable, Sendable {
 
   let id: UUID
   let owner: MailboxOwner
-  let message: InboxMessage
+  var message: InboxMessage
   let action: Change
   var attempts: [Attempt] = []
 }
@@ -100,7 +100,7 @@ struct InboxState: Codable, Sendable {
       if item.action.kind == .archive {
         rows.removeAll { $0.id == item.message.id }
       } else if !rows.contains(where: { $0.id == item.message.id }) {
-        rows.append(item.message)
+        rows.append(messages.first { $0.id == item.message.id } ?? item.message)
       }
     }
     return rows.sorted { ($0.receivedAt, $0.id) > ($1.receivedAt, $1.id) }

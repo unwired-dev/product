@@ -190,6 +190,11 @@ public actor MailboxWorker {
           row.labels = labels
           row.unread = labels.contains("UNREAD")
           current.messages.append(row)
+        } else if let cached, let undo = current.pending?.firstIndex(where: {
+          $0.action.kind == .restore && $0.message.id == target.id
+        }) {
+          // Archive removed the cached row. Keep its latest metadata while Undo is pending.
+          current.pending?[undo].message = cached
         }
       }
     }
