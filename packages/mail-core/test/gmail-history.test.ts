@@ -838,15 +838,8 @@ describe('gmail history backfill', () => {
       const arrived = Array.from({ length: 205 }, (_, index) =>
         gmail.deliver({ subject: `Arrived ${index}` }),
       ).toReversed();
-      void inbox.load();
-      await vi.waitFor(
-        () => {
-          expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(
-            arrived.slice(0, 200),
-          );
-        },
-        { interval: 1 },
-      );
+      await inbox.load();
+      expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(arrived.slice(0, 200));
       await inbox.showOlder('INBOX', Infinity);
 
       expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(arrived);
@@ -2270,12 +2263,11 @@ describe('gmail history backfill', () => {
     }
   });
 
-  it('keeps downloaded history visible while a pass after an expired history ID reconciles it', async () => {
+  it('keeps newer read changes when a replacement history download resumes after relaunch', async () => {
     expect.hasAssertions();
     const gmail = createGmail();
     const everything = mailbox(gmail, 500, 300);
-    const history = holdingHistory(gmail);
-    const inbox = createInbox(history.native);
+    const inbox = createInbox(gmail.native);
     await inbox.load();
     await backfilled(inbox);
     inbox.openView(allMail);
@@ -2292,17 +2284,45 @@ describe('gmail history backfill', () => {
     // The fake keeps its history ID until the next change, so expire before removing.
     gmail.expireHistory();
     gmail.remove(at(everything, -1));
-    history.hold();
+    gmail.failPage('300', { code: 'unavailable' });
     await inbox.load();
-    expect(ready(inbox.getSnapshot()).history?.complete).toBe(false);
-    expect(ids(shown(inbox, allMail))).toStrictEqual(everything);
-    expect(shown(inbox, allMail).at(-3)?.unread).toBe(false);
-
-    history.release();
-    await backfilled(inbox);
     await vi.waitFor(() => {
-      expect(ids(shown(inbox, allMail))).toStrictEqual(everything.slice(0, -1));
+      expect(ready(inbox.getSnapshot()).history).toMatchObject({
+        downloaded: 300,
+        complete: false,
+        paused: true,
+      });
     });
+    expect(ids(shown(inbox, allMail))).toStrictEqual(everything);
+    // Both passes already saved this message as unread on the third page.
+    const changed = at(shown(inbox, allMail), 249);
+    expect(changed.unread).toBe(true);
+    inbox.forget();
+
+    gmail.markRead(changed.id);
+    const pages = historyPages(gmail).length;
+    const history = holdingHistory(gmail);
+    history.hold();
+    const relaunched = createInbox(history.native);
+    try {
+      await relaunched.load();
+      await history.reached;
+      await relaunched.showOlder(allMail, 300);
+      expect(ids(shown(relaunched, allMail))).toStrictEqual(everything);
+      expect(shown(relaunched, allMail).at(-3)?.unread).toBe(false);
+    } finally {
+      history.release();
+    }
+    await backfilled(relaunched);
+    expect(historyPages(gmail).slice(pages)).toStrictEqual(['300', '400']);
+    await vi.waitFor(() => {
+      expect(ids(shown(relaunched, allMail))).toStrictEqual(
+        everything.slice(0, -1),
+      );
+    });
+    expect(
+      shown(relaunched, allMail).find(({ id }) => id === changed.id)?.unread,
+    ).toBe(false);
   });
 
   it('backfills thousands of messages in pages', async () => {
