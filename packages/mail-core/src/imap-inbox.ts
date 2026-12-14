@@ -1289,6 +1289,10 @@ export function createImapInbox(
     | undefined = undefined;
   // Online search results, by message ID, held for the reader until the Inbox closes.
   const found = new Map<string, ImapMessage>();
+  // Messages a confirmed change moved or removed. A server never reuses a UID within its
+  // UIDVALIDITY, so a search answer that still lists one was read before the change.
+  // ponytail: grows with the moves confirmed while the Inbox is open.
+  const gone = new Set<string>();
   // Saved searches under way in each folder, which also list its downloaded history, and the
   // segments of that history read for them, by name; a renamed segment is read again (#3977).
   const historySearches = new Map<string, Set<symbol>>();
@@ -1318,7 +1322,10 @@ export function createImapInbox(
     ) {
       return memo.rows;
     }
-    const rows = searchedHistory(document, name, read);
+    const saved = searchedHistory(document, name, read);
+    // A move can succeed even when we cannot read the segment to mark the row gone.
+    const rows =
+      gone.size === 0 ? saved : saved.filter(({ id }) => !gone.has(id));
     shownHistory.set(name, { document, read, rows });
     return rows;
   };
@@ -1421,10 +1428,6 @@ export function createImapInbox(
     searchedViews.set(view, { rows, view: next });
     return next;
   };
-  // Messages a confirmed change moved or removed. A server never reuses a UID within its
-  // UIDVALIDITY, so a search answer that still lists one was read before the change.
-  // ponytail: grows with the moves confirmed while the Inbox is open.
-  const gone = new Set<string>();
   // Searches under way, and each flag change the server confirmed meanwhile, by message, with
   // when it was confirmed; a search applies those confirmed after it asked for a folder's
   // envelopes to that folder's answer.
@@ -1448,6 +1451,7 @@ export function createImapInbox(
     const [retained] = settledMessages([change.message], change, answer);
     if (retained === undefined) {
       gone.add(change.message.id);
+      shownHistory.delete(change.message.folder);
       found.delete(change.message.id);
     } else if (
       searches > 0 &&
