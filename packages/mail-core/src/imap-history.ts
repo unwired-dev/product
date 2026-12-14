@@ -249,16 +249,21 @@ export function searchedHistory(
   if (cache === undefined || history?.uidValidity !== cache.uidValidity) {
     return [];
   }
-  const cached = new Set(cache.messages.map(({ id }) => id));
+  const listed = new Set(cache.messages.map(({ id }) => id));
   return history.segments.flatMap(({ name }) =>
-    (read.get(name) ?? []).filter(
-      (message) =>
-        message.left !== true &&
-        !cached.has(message.id) &&
-        message.folder === folder &&
-        message.uidValidity === cache.uidValidity &&
-        message.id === messageId(folder, cache.uidValidity, message.uid),
-    ),
+    (read.get(name) ?? []).filter((message) => {
+      if (
+        message.left === true ||
+        listed.has(message.id) ||
+        message.folder !== folder ||
+        message.uidValidity !== cache.uidValidity ||
+        message.id !== messageId(folder, cache.uidValidity, message.uid)
+      ) {
+        return false;
+      }
+      listed.add(message.id);
+      return true;
+    }),
   );
 }
 
