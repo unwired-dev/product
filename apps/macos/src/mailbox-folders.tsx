@@ -35,8 +35,7 @@ import { PinsContext } from './pins.tsx';
 
 const noSubscription = () => () => undefined;
 
-// A Gmail or Microsoft view whose downloaded history a list reveals below its saved messages, or an
-// IMAP folder whose downloaded history its saved search lists.
+// A provider view whose downloaded history the list and saved search can reveal.
 type HistoryView = Readonly<{
   mailbox: InboxMailbox | undefined;
   label: string;
@@ -170,8 +169,7 @@ function useMailboxFolder<E>(
         : messages.map((message) => ({ mailbox: chosen, message })),
     [chosen, messages],
   );
-  // Reaching the end reveals older Gmail mail its devices downloaded, in the chosen view or in
-  // each shown mailbox's Inbox.
+  // Page the chosen view or each shown mailbox's Inbox.
   const history =
     folder === inboxFolder
       ? shown.map((mailbox) => ({ mailbox, label: inboxFolder }))
@@ -303,7 +301,7 @@ export function useListedMailbox<E>(
       folderOf,
     };
   }
-  // Reaching the end reveals each Gmail mailbox's older downloaded mail with the role.
+  // Page each contributing folder in its own mailbox.
   const history = shown.flatMap((mailbox) =>
     (unifiedFolders(mailbox, role) ?? []).map((label) => ({ mailbox, label })),
   );

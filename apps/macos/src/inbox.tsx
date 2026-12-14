@@ -1719,6 +1719,11 @@ export function Inbox({
   });
   const { emptyScope } = listHeading;
   const own = ownListOf(outboxView, draftsView);
+  const onEndReached = () => {
+    if (own === undefined && results === undefined) {
+      showOlder();
+    }
+  };
   const { title, subtitle: heading } = own ?? listHeading;
   // While selecting, the subtitle counts the selection.
   const subtitle = selection.subtitle(heading);
@@ -1995,7 +2000,7 @@ export function Inbox({
             );
           }}
           contentContainerStyle={styles.list}
-          onEndReached={own === undefined ? showOlder : undefined}
+          onEndReached={onEndReached}
           sections={placed}
           stickySectionHeadersEnabled={false}
           renderSectionHeader={({ section }) => {

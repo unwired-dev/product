@@ -109,9 +109,8 @@ export const gmailMailbox = (mailbox: BrowsableMailbox | undefined) => {
     : undefined;
 };
 
-// The store that shows a ready mailbox's downloaded history, and how far that history has come:
-// a Gmail or Microsoft one, whose lists and searches reveal it, or an IMAP one, whose searches
-// list it (#3977).
+// The store that reveals a ready mailbox's downloaded history for scrolling and saved search,
+// and how far the download has come.
 export const historyMailbox = (mailbox: BrowsableMailbox | undefined) => {
   const gmail = gmailMailbox(mailbox);
   if (gmail !== undefined) {

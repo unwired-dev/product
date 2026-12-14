@@ -258,26 +258,25 @@ describe('unified mailboxes across connections', () => {
     expect(spam.missing.map(({ id }) => id)).toStrictEqual(['bare']);
   });
 
-  it('interleaves older Gmail and Microsoft Archive rows with cached IMAP mail without provider reads', async () => {
+  it('pages through downloaded Gmail, Microsoft and IMAP Archive mail without provider reads', async () => {
     expect.hasAssertions();
     const { gmail, graph, imap, bare, stores } = await connections();
-    const expected = Array.from({ length: 201 }, (_, index) => {
+    const expected = Array.from({ length: 251 }, (_, index) => {
       const at = minute(index);
       gmail.archive(gmail.deliver({ subject: `Gmail ${index}`, at }));
       graph.deliver({ subject: `Outlook ${index}`, folder: 'archive', at });
+      imap.deliver('Archive', { subject: `IMAP ${index}`, received: at });
       return [
         ['gmail', `Gmail ${index}`, gmailArchive],
         ['graph', `Outlook ${index}`, 'ARCHIVE'],
+        ['imap', `IMAP ${index}`, 'Archive'],
       ];
     })
       .toReversed()
       .flat();
-    // Both older rows tie with the IMAP message already in the list.
-    imap.deliver('Archive', { subject: 'Kept', received: minute(0) });
     bare.deliver('Archive', { subject: 'Unmarked', received: minute(0) });
-    const kept = ['imap', 'Kept', 'Archive'];
     const recent = await downloadedArchive(stores);
-    expect(rows(recent)).toStrictEqual([...expected.slice(0, 400), kept]);
+    expect(rows(recent)).toStrictEqual(expected.slice(0, 3 * 200));
 
     const reads = () => [
       gmail.requests.length,
@@ -287,8 +286,13 @@ describe('unified mailboxes across connections', () => {
     ];
     const before = reads();
     await scroll(stores, 'ARCHIVE');
+    // Gmail and Graph reveal whole segments. Only the oldest IMAP row needs a second page.
+    expect(rows(unifiedMailbox(snapshot(stores), 'ARCHIVE'))).toStrictEqual(
+      expected.slice(0, -1),
+    );
+    await scroll(stores, 'ARCHIVE');
     const archive = unifiedMailbox(snapshot(stores), 'ARCHIVE');
-    expect(rows(archive)).toStrictEqual([...expected, kept]);
+    expect(rows(archive)).toStrictEqual(expected);
     expect(archive.missing.map(({ id }) => id)).toStrictEqual(['bare']);
     expect(reads()).toStrictEqual(before);
   });

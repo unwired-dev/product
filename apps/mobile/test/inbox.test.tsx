@@ -1320,7 +1320,7 @@ describe('connected Gmail Inbox', () => {
     { scope: 'folder', view: { mailbox: 'home-mailbox', folder: 'Filed' } },
     { scope: 'unified Archive', view: { unified: 'ARCHIVE' } },
   ] as const)(
-    'lists downloaded IMAP matches in $scope only while searching (#3977, #4210)',
+    'keeps IMAP matches in $scope search-only until the ordinary list scrolls',
     async ({ view }) => {
       expect.hasAssertions();
       const imap = createSyntheticImap();
@@ -1356,10 +1356,9 @@ describe('connected Gmail Inbox', () => {
         await fireEvent(field, 'focus');
         // Only saved search folds accents and matches these nonadjacent words.
         await fireEvent.changeText(field, 'cafe river');
-        await expect(
-          screen.findByRole('button', { name: /Café by the river/u }),
-        ).resolves.toBeVisible();
+        await screen.findByRole('button', { name: /Café by the river/u });
         expect(inbox.folder('Filed')).toHaveProperty('searchOnly.length', 21);
+        await fireEvent(screen.getByLabelText('Inbox messages'), 'endReached');
 
         await fireEvent.changeText(field, '');
         await waitFor(() => {
@@ -1375,6 +1374,10 @@ describe('connected Gmail Inbox', () => {
         expect(
           screen.queryByRole('button', { name: /Café by the river/u }),
         ).toBeNull();
+        await fireEvent(screen.getByLabelText('Inbox messages'), 'endReached');
+        await expect(
+          screen.findByRole('button', { name: /Café by the river/u }),
+        ).resolves.toBeVisible();
       } finally {
         await cleanup();
         inbox.forget();
