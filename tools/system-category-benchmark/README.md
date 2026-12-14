@@ -25,21 +25,23 @@ The corpus manifest, labels, candidate bundle and golden fixtures stay here
 so comparisons can use the same inputs and reference outputs offline.
 
 Follow [Run it](#run-it) through `corpus.py build`, then run these commands
-from `tools/system-category-benchmark`. With a full clone, installed dependencies
+in Bash or zsh from `tools/system-category-benchmark`. With a full clone, installed dependencies
 and the verified corpus, this works offline without model weights. The two
 `cmp` commands produce no output when the tables match.
 
-```sh
-revision=24185c6257874f850695fcc55d164271776d2620
-# In a shallow clone, fetch the snapshot first with git fetch origin "$revision".
-archive=$(mktemp -d)
-git archive "$revision" -- . ':!results/tables.md' ':!custom/tables.md' | tar -xf - -C "$archive"
-mkdir "$archive/work"
-cp work/corpus.jsonl "$archive/work/"
-mise exec -- uv run --locked python "$archive/report.py"
-mise exec -- uv run --locked python "$archive/custom.py" tables
-git show "$revision:./results/tables.md" | cmp - "$archive/results/tables.md"
-git show "$revision:./custom/tables.md" | cmp - "$archive/custom/tables.md"
+```bash
+archive=$(mktemp -d) && (
+  set -eo pipefail
+  revision=24185c6257874f850695fcc55d164271776d2620
+  # In a shallow clone, fetch the snapshot first with git fetch origin "$revision".
+  git archive "$revision" -- . ':!results/tables.md' ':!custom/tables.md' | tar -xf - -C "$archive"
+  mkdir "$archive/work"
+  cp work/corpus.jsonl "$archive/work/"
+  mise exec -- uv run --locked python "$archive/report.py"
+  mise exec -- uv run --locked python "$archive/custom.py" tables
+  git show "$revision:./results/tables.md" | cmp - "$archive/results/tables.md"
+  git show "$revision:./custom/tables.md" | cmp - "$archive/custom/tables.md"
+)
 ```
 
 ## Run it

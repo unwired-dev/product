@@ -15,16 +15,20 @@ original device timings and failures cannot be recreated exactly.
 
 ## Reproduce the tables
 
-From the repository root, use Python 3.12 and the archived summarizer to check
-the recorded actions and print both tables. This needs no model or device.
+Run this in Bash or zsh from the repository root with Python 3.12. The archived
+summarizer checks the recorded actions and prints both tables without a model
+or device.
 
-```sh
-revision=005ce243025d04fa69ddf86969be89327555e1a2
-spike=tools/deberta-mac-spike
-for matrix in "$spike"/results/*-matrix-*.jsonl; do
-  git show "$revision:$spike/summarize.py" | python3 - --check-matrix "$matrix"
-done
-git show "$revision:$spike/summarize.py" | python3 - --check-states "$spike/results/iphone-states-2026-10-26.jsonl"
+```bash
+(
+  set -eo pipefail
+  revision=005ce243025d04fa69ddf86969be89327555e1a2
+  spike=tools/deberta-mac-spike
+  for matrix in host-matrix-2026-10-15.jsonl iphone-matrix-2026-10-26.jsonl; do
+    git show "$revision:$spike/summarize.py" | python3 - --check-matrix "$spike/results/$matrix"
+  done
+  git show "$revision:$spike/summarize.py" | python3 - --check-states "$spike/results/iphone-states-2026-10-26.jsonl"
+)
 ```
 
 ## Conversion
