@@ -1005,10 +1005,13 @@ the missing UID before the new arrival. Saved search lists all 503 messages once
 contacting the server. Clearing the search restores the 200 recent messages.
 
 `test/imap-history.test.ts` downloads a 1,100-message Inbox and a 600-message Archive
-in bounded reads while the Inbox keeps 200 recent messages, pauses on an outage and
-resumes after relaunch from the committed cursor, removes a message expunged during the
-download and adds one that arrived, restarts only the folder whose UIDVALIDITY changed,
-keeps history for a folder evicted from the cache, and reports a refused password.
+in bounded reads while the Inbox keeps 200 recent messages. After an outage and
+relaunch, a saved search finds all 500 downloaded Inbox messages without contacting
+the server. As the download resumes from its saved cursor, the same search lists
+1,000 then 1,100 messages, newest first. Closing it leaves the newest 200.
+The suite also removes a message expunged during the download and adds one that
+arrived, restarts only the folder whose UIDVALIDITY changed, keeps history for a
+folder evicted from the cache, and reports a refused password.
 A controlled run removes two messages from different pages of a 1,100-message
 Inbox. The connection drops after the store records the first removal. The newest
 200 messages remain available. On relaunch the store checks only the remaining
