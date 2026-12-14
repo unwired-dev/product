@@ -76,7 +76,8 @@ done
 The [graph check](../../apps/apple/check-graph.rb) compares the SwiftPM
 manifests, generated app memberships and link phases with the
 [allowed imports](../../apps/apple/imports.json). The macOS package test
-asks the Swift compiler for direct imports targeting both iOS and macOS.
+asks the Swift compiler for direct imports in Debug and Release for macOS,
+iOS devices and the iOS Simulator, defining `SWIFT_PACKAGE` for library sources.
 Both checks run in the Mobile workflow. These unsigned builds leave signed
 storage tests, device measurements and archive qualification to later steps.
 
