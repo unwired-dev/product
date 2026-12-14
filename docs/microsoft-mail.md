@@ -648,6 +648,15 @@ counts the previous download while the new one is incomplete. Sync resumes
 without repeating either page. The new history includes both arrivals and every
 other surviving message once. It omits the oldest message, deleted during the pause.
 
+In [#4258](https://github.com/unwired-dev/product/issues/4258), one Inbox store
+waits for its first 50-message history page while a second store finishes
+downloading all 260 messages to the same cache. The late page cannot replace
+that download. A fresh store opens offline, reports complete history and shows
+the newest 200 messages. Revealing older mail brings the list to all 260
+messages exactly once, newest first, without another request to synthetic Graph.
+With the `sameGraphHistory` check temporarily disabled, the test failed because
+the offline store reported only 50 of 260 messages downloaded.
+
 One test pauses a 300-message download and archives a message below the newest 200.
 Synthetic Graph moves it but loses the reply. On relaunch the saved action is
 still pending. Sync settles it without a second move and resumes the download

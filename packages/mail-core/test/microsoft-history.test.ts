@@ -1479,6 +1479,57 @@ describe('microsoft downloaded history in lists and search', () => {
     expect(graph.requests).toHaveLength(asked);
   });
 
+  it('keeps a completed Inbox download when another store saves a late history page', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const ids = delivered(graph, 260, 'inbox').toReversed();
+    const reached = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    onTestFinished(() => release.resolve(undefined));
+    // Let only the first page through so a lost checkpoint cannot heal by downloading again.
+    const held = answering(
+      refusingAfter(graph, 0, () => 503),
+      (url) => new URL(url).searchParams.get('$top') === '50',
+      async (...args) => {
+        held.disarm();
+        const page = await graph.native.graphRequest(...args);
+        reached.resolve(undefined);
+        await release.promise;
+        return page;
+      },
+    );
+    held.arm();
+    const slow = createInbox(held.native);
+    await slow.load();
+    await reached.promise;
+
+    const other = createInbox(graph.native);
+    await other.load();
+    await backfilled(other);
+    other.forget();
+    release.resolve(undefined);
+    await vi.waitFor(() => {
+      expect(progress(slow)?.paused).toBe(true);
+    });
+    slow.forget();
+
+    const asked = graph.requests.length;
+    const cache = await graph.native.openMailbox();
+    const offline = createInbox({
+      ...graph.native,
+      openMailbox: () => Promise.resolve({ ...cache, availability: 'retry' }),
+    });
+    await offline.load();
+    expect(progress(offline)).toMatchObject({
+      complete: true,
+      downloaded: ids.length,
+    });
+    expect(shown(offline, 'INBOX')).toStrictEqual(ids.slice(0, 200));
+    await offline.showOlder('INBOX', Infinity);
+    expect(shown(offline, 'INBOX')).toStrictEqual(ids);
+    expect(graph.requests).toHaveLength(asked);
+  });
+
   it('scrolls each folder through its own downloaded history, leaving Deleted Items out', async () => {
     expect.hasAssertions();
     const graph = createGraph();
