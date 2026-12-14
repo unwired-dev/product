@@ -423,15 +423,17 @@ failure pauses both kinds of work until the next Inbox synchronization.
   password again, as synchronization does. A folder that is gone or refuses its
   UIDVALIDITY is skipped until the next launch.
 
-The IMAP store can reveal older messages from a cached folder, including Inbox,
-in explicit pages ([#4234](https://github.com/unwired-dev/product/issues/4234)).
-`showOlder(folder, count)` with a positive integer count lists the newest
+Scrolling to the end of a cached IMAP folder, including Inbox, reveals up to
+50 more downloaded messages without contacting the server. In a Unified Mailbox,
+each contributing IMAP folder supplies its own page. Reaching the end of search
+results leaves the ordinary list unchanged ([#4183](https://github.com/unwired-dev/product/issues/4183)).
+
+`showOlder(folder, count)` defaults to that page size. It lists the newest
 remaining messages, skipping pending moves. Each new segment records its
 latest receipt time in the encrypted checkpoint. The store reads older
 segments without that timestamp first, then stops once the remaining segments
 cannot change the page. A failed read leaves the existing list in place for a
-retry. The clients still omit the count when scrolling, so scrolling alone
-stops at the recent cache ([#4183](https://github.com/unwired-dev/product/issues/4183)).
+retry.
 
 If a folder's cache was evicted or still has an older UIDVALIDITY, saved search waits
 to read its downloaded history. An open search picks up that history as soon as the
@@ -850,6 +852,15 @@ controlled `ImapSession`.
 Use controlled responses for repeatable store and component checks. The
 [earlier validation records](https://github.com/unwired-dev/product/blob/420990da93c9261fb480783835b9135941f4dffc/docs/imap-mailboxes.md#validate)
 include the unified Archive journeys on both clients.
+
+The [Unified Mailbox integration test](../packages/mail-core/test/unified-mailboxes.test.ts)
+downloads 251 Archive messages per provider. It checks the recent list and
+two page requests against Gmail, Microsoft and IMAP, including tied dates,
+folder roles and unchanged provider request counts. The
+[mobile](../apps/mobile/test/inbox.test.tsx) and [Mac](../apps/macos/test/inbox.test.tsx)
+Inbox tests exercise list-end events during search and ordinary browsing.
+These checks use controlled providers and rendered components. They do not
+exercise native gestures or live accounts.
 
 From the workspace root:
 

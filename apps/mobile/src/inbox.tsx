@@ -1931,7 +1931,11 @@ export function Inbox({
         signIn,
         title,
       }),
-      onEndReached: showOlder,
+      onEndReached: () => {
+        if (!searching) {
+          showOlder();
+        }
+      },
       footer: searching ? (
         <>
           <WidenedPreferencesNotice

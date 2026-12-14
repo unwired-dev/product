@@ -125,7 +125,7 @@ import {
 } from './inbox-store.ts';
 import { inlineImageLimits } from './inline-images.ts';
 import { withResponse } from './invitation-record.ts';
-import { sameMailbox } from './mailbox-document.ts';
+import { pageSize, sameMailbox } from './mailbox-document.ts';
 import { fieldDay } from './mailbox-matching.ts';
 import { SyncFailure } from './mailbox-read.ts';
 import {
@@ -4934,11 +4934,11 @@ export function createImapInbox(
       };
     },
     // A finite page joins the ordinary list. Only a saved search asks for all history.
-    showOlder: (folder: string, count?: number) => {
+    showOlder: (folder: string, count = pageSize) => {
       if (count === Infinity && historySearches.has(folder)) {
         return runLogged(readSearched(folder));
       }
-      return count !== undefined && Number.isSafeInteger(count) && count > 0
+      return Number.isSafeInteger(count) && count > 0
         ? runLogged(readPage(folder, count))
         : Promise.resolve();
     },

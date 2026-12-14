@@ -674,7 +674,7 @@ describe('message list', () => {
     { folder: 'INBOX', view: {} },
     { folder: 'Filed', view: { unified: 'ARCHIVE' } },
   ] as const)(
-    'keeps downloaded IMAP matches in $folder out of the other window’s list (#3977, #4210)',
+    'keeps IMAP matches in $folder out of the other window until that window scrolls',
     async ({ folder, view }) => {
       expect.hasAssertions();
       const imap = createSyntheticImap();
@@ -725,13 +725,19 @@ describe('message list', () => {
           searching.getByLabelText('Search senders and subjects'),
           'cafe river',
         );
-        await expect(
-          searching.findByText('Café by the river'),
-        ).resolves.toBeVisible();
+        await searching.findByText('Café by the river');
+        await fireEvent(
+          searching.getByLabelText('Inbox messages'),
+          'endReached',
+        );
         expect(listing.queryByText('Café by the river')).toBeNull();
         expect(listing.getByText(/unread/u)).toHaveTextContent(
           /\b200 unread\b/u,
         );
+        await fireEvent(listing.getByLabelText('Inbox messages'), 'endReached');
+        await expect(
+          listing.findByText('Café by the river'),
+        ).resolves.toBeVisible();
         // Only the mail server search asked the server.
         expect(
           imap.server.reads
