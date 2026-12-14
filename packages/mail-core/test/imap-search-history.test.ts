@@ -197,6 +197,37 @@ describe('saved search of IMAP downloaded history', () => {
     );
   });
 
+  it('lists each message once when downloaded IMAP segments overlap', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 502);
+    const inbox = await opened(imap);
+    const recent = ready(inbox.getSnapshot()).messages;
+    const reads = imap.server.reads.length;
+    const end = await searched(inbox, 'INBOX');
+    const expected = ready(inbox.getSnapshot());
+    const repeated = inboxRow(inbox, 'INBOX 2');
+    const stale = { ...inboxRow(inbox, 'INBOX 501'), subject: 'Stale' };
+    end();
+
+    // The second segment already holds INBOX 1 and 0. Repeat 2 within the first
+    // segment and include 1 in both, alongside a stale copy of a recent row.
+    vi.spyOn(imap.native, 'openMailboxSegment').mockResolvedValueOnce({
+      document: JSON.stringify([
+        stale,
+        ...expected.messages.slice(200, -1),
+        repeated,
+      ]),
+    });
+    const finish = await searched(inbox, 'INBOX');
+    const state = ready(inbox.getSnapshot());
+    expect(state.messages).toStrictEqual(expected.messages);
+    expect(state.searchOnly).toStrictEqual(expected.searchOnly);
+    finish();
+    expect(ready(inbox.getSnapshot()).messages).toStrictEqual(recent);
+    expect(imap.server.reads).toHaveLength(reads);
+  });
+
   it('keeps Mark as Read and Archive on a history row when the search runs again', async () => {
     expect.hasAssertions();
     const imap = createImap();
