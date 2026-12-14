@@ -169,6 +169,25 @@ const holdingHistory = (gmail: Gmail, pageToken?: string) => {
   };
 };
 
+// The third page is the first outside the recent cache. Its write can fail on either side of the save.
+const interruptedWrite = (
+  gmail: Gmail,
+  when: 'before' | 'after',
+): Gmail['native'] => ({
+  ...gmail.native,
+  commitMailbox: async (...args) => {
+    if (args[3]?.keep.length !== 3) {
+      return gmail.native.commitMailbox(...args);
+    }
+    if (when === 'after') {
+      await gmail.native.commitMailbox(...args);
+    }
+    throw Object.assign(new Error('Interrupted history write'), {
+      code: 'unavailable',
+    });
+  },
+});
+
 // Holds commits that write history segments, as a fold does, once `hold` is called.
 const holdingSegmentWrites = (gmail: Gmail) => {
   const release = Promise.withResolvers<undefined>();
@@ -1229,6 +1248,35 @@ describe('gmail history backfill', () => {
     await scrolled(relaunched, allMail, 500);
     expect(ids(shown(relaunched, allMail))).toStrictEqual(everything);
   });
+
+  it.each([
+    { when: 'before', remaining: ['200', '300'] },
+    { when: 'after', remaining: ['300'] },
+  ] as const)(
+    'resumes from the durable checkpoint when storage fails $when saving a history page',
+    async ({ when, remaining }) => {
+      expect.hasAssertions();
+      const gmail = createGmail();
+      const everything = mailbox(gmail, 400, 0);
+      const inbox = createInbox(interruptedWrite(gmail, when));
+      await inbox.load();
+      await vi.waitFor(() => {
+        expect(ready(inbox.getSnapshot()).history?.paused).toBe(true);
+      });
+      expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(
+        everything.slice(0, 200),
+      );
+      expect(historyPages(gmail)).toStrictEqual(['', '100', '200']);
+      inbox.forget();
+
+      const relaunched = createInbox(gmail.native);
+      await relaunched.load();
+      await backfilled(relaunched);
+      expect(historyPages(gmail).slice(3)).toStrictEqual(remaining);
+      await scrolled(relaunched, 'INBOX', everything.length);
+      expect(ids(shown(relaunched, 'INBOX'))).toStrictEqual(everything);
+    },
+  );
 
   it('moves older mail between saved labels when a paused backfill resumes after relaunch', async () => {
     expect.hasAssertions();
