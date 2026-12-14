@@ -45,6 +45,18 @@ The final run passed all 49 Microsoft tests and 118 of 119 overall. The Gmail
 saved arrivals check failed at `gmail-history.test.ts:844` on every run. One
 earlier run also timed out waiting for a pause at `microsoft-history.test.ts:741`.
 
+## IMAP history after an interrupted update, 2026-12-13
+
+On macOS 27.2.1 with Xcode 27.2, the [later pass check](https://github.com/unwired-dev/product/issues/4200)
+reopened encrypted history in a new Inbox store. The resumed history download
+fetched the missing message before the newest arrival. The check used the signed
+Mac storage process and controlled IMAP responses. It did not exercise a live
+server or the app UI.
+
+`mise exec -- zsh native/private-inbox/integration/history.zsh` passed 124 of 125
+tests. Only the Gmail saved arrivals check failed ([#4178](https://github.com/unwired-dev/product/issues/4178)).
+A rerun restricted to `imap-history.test.ts` passed all 14 tests.
+
 ## Microsoft move to a deleted folder, 2026-12-14
 
 The [queued move check](https://github.com/unwired-dev/product/issues/4246)

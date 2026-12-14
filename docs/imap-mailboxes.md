@@ -939,6 +939,14 @@ cancellation that aborts the source read and frees its load once the read ends, 
 UIDVALIDITY with a download in flight, including for a folder that
 had left the cache, a body arriving after that change, isolation between folders
 whose names contain delimiters, and deletion with the last reader and the Inbox.
+
+In `test/imap-history.test.ts`, a complete Inbox receives 501 more messages from
+the controlled server. After one page downloads and the next fails, saved search
+finds the original message and the 500 downloaded arrivals. One more message
+arrives while the store is closed. On relaunch the resumed history download fetches
+the missing UID before the new arrival. Saved search lists all 503 messages once each without
+contacting the server. Clearing the search restores the 200 recent messages.
+
 `test/imap-history.test.ts` downloads a 1,100-message Inbox and a 600-message Archive
 in bounded reads while the Inbox keeps 200 recent messages, pauses on an outage and
 resumes after relaunch from the committed cursor, removes a message expunged during the
