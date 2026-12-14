@@ -443,6 +443,11 @@ When the last window stops searching a folder, the device finishes any segment
 read already in progress and discards its result. It skips queued reads for
 that search. A new search of the same folder reads the history afresh.
 
+If a history read reports locked storage or revoked access, the Inbox hides
+cached mail. Only revocation reports device removal. If a restore invalidates
+the mailbox generation, the Inbox keeps saved mail available for retry. A late
+error from the previous generation leaves the reopened Inbox unchanged.
+
 ## Reading
 
 Opening a message downloads its source (up to 40 MB), subject to bounded MIME parsing,
