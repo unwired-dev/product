@@ -56,6 +56,9 @@
     try #require(trace.version == 1)
     let baseline = try maintained(in: root)
     var replay: [Observation] = []
+    var recoveredOfflineArchive = false
+    var reconciledLostUndo = false
+    var pendingRestart: (connection: String, state: Observation)?
 
     for scenario in trace.cases {
       let target = ArchiveTarget(
@@ -84,12 +87,29 @@
           pending: saved.pending, revision: saved.revision, requests: provider.requests,
           effects: provider.effects)
         #expect(actual == expected, "\(scenario.connection) \(step.command)")
+        // Both engines can agree on a shortened trace that never reopens pending work.
+        if step.command == .reconnect, let (connection, before) = pendingRestart,
+          connection == scenario.connection,
+          actual.pending.isEmpty, actual.stored == before.visible, actual.provider == actual.stored
+        {
+          let reply = try #require(scenario.replies.prefix(before.requests).last)
+          if reply == .offline && !before.visible && actual.effects == before.effects + 1 {
+            recoveredOfflineArchive = true
+          }
+          if reply == .lost && before.visible && actual.requests == before.requests {
+            reconciledLostUndo = true
+          }
+        }
+        pendingRestart =
+          step.command == .restart && !actual.pending.isEmpty ? (scenario.connection, actual) : nil
         replay.append(actual)
         clock.milliseconds += 1000
       }
       #expect(provider.requests == scenario.replies.count)
     }
 
+    #expect(recoveredOfflineArchive)
+    #expect(reconciledLostUndo)
     #expect(replay == baseline)
     // A duplicate provider effect must fail parity even with an identical Inbox.
     let last = try #require(replay.indices.last)
