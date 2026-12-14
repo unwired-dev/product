@@ -2226,6 +2226,14 @@ service rejects the saved token. The download starts over, and the Inbox still
 shows all 300 saved messages when the new pass pauses after 100. After retry,
 the Inbox lists all 400 messages once, in order.
 
+In the [expired history ID check](https://github.com/unwired-dev/product/issues/4236),
+Gmail deletes the oldest of 500 messages. The replacement download pauses after
+300 messages. While the app is closed, Gmail marks a message on the third page
+as read. On relaunch, all 500 saved messages remain available until the download
+resumes at page four and finishes. All Mail then lists the 499 remaining messages
+once, in order, with the read change intact. This check uses simulated Gmail and
+storage.
+
 In the [interrupted download check](https://github.com/unwired-dev/product/issues/4152),
 the Inbox has downloaded 300 of 400 messages when Gmail becomes unreachable.
 After an offline relaunch, scrolling back to the 300th message shows it as read
