@@ -814,6 +814,14 @@ controlled `ImapSession`.
 
 ## Validate
 
+The [Mac](../apps/macos/test/inbox.test.tsx) and [Expo](../apps/mobile/test/inbox.test.tsx)
+Inbox tests for [#4210](https://github.com/unwired-dev/product/issues/4210) search
+unified Archive in a synthetic IMAP folder named Filed. Both find a message outside
+the 200 cached messages. On Mac the other window keeps its 200 unread messages and
+omits the match. On mobile clearing the query releases the search results, and
+**Close Search** restores the recent list. These component tests use the real IMAP
+store with simulated responses. They do not exercise native devices or live mail.
+
 From the workspace root:
 
 ```sh
