@@ -36,18 +36,34 @@ private func escaped(_ text: String) -> String {
 }
 
 private struct Reader {
-  static let inline: Set = ["b", "strong", "em", "i", "u", "s", "span", "code", "small"]
+  var breaks = 0
   var text = ""
   var markup: [String] = []
   var links: [(text: String, href: String)] = []
   var images: [String] = []
 
+  mutating func appendText(_ value: String) {
+    if visible(value) { breaks = 0 }
+    text += value.components(separatedBy: .newlines).joined(separator: " ")
+    markup.append(escaped(value))
+  }
+
+  mutating func appendBreak(_ tag: String? = nil) {
+    guard breaks < 4 else { return }
+    if let tag {
+      markup.append("<\(tag)>")
+    } else if text.isEmpty || text.hasSuffix("\n") {
+      return
+    }
+    breaks += 1
+    text += "\n"
+  }
+
   mutating func render(_ nodes: [HTML], inLink: Bool = false) throws {
     for node in nodes {
       switch node {
       case .text(let value):
-        text += value
-        markup.append(escaped(value))
+        appendText(value)
       case .element(let name, let attributes, let children):
         if attributes["hidden"] != nil { continue }
         // Never guess a label or a tracking pixel's visibility from unqualified CSS.
@@ -55,24 +71,23 @@ private struct Reader {
         switch name {
         case "script", "title", "meta", "base", "link", "iframe", "object", "form":
           continue
-        case "html", "head", "body":
+        case "html", "head", "body", "small":
           try render(children, inLink: inLink)
-        case _ where Self.inline.contains(name):
+        case "b", "strong", "em", "i", "u", "s", "span", "code":
           markup.append("<\(name)>")
           try render(children, inLink: inLink)
           markup.append("</\(name)>")
         case "p", "div", "blockquote", "ul", "ol", "li", "table", "thead", "tbody", "tfoot",
           "tr", "th", "td", "h1", "h2", "h3", "h4", "h5", "h6":
           guard !inLink else { throw HTML.Refused() }
-          if !text.isEmpty && !text.hasSuffix("\n") { text += "\n" }
+          appendBreak()
           markup.append("<\(name)>")
           try render(children, inLink: inLink)
           markup.append("</\(name)>")
-          if !text.hasSuffix("\n") { text += "\n" }
+          appendBreak()
         case "br", "hr":
           guard !inLink else { throw HTML.Refused() }
-          text += "\n"
-          markup.append("<\(name)>")
+          appendBreak(name)
         case "a":
           guard !inLink else { throw HTML.Refused() }
           let start = text.utf8.count
@@ -98,15 +113,18 @@ private struct Reader {
 
   mutating func image(_ attributes: [String: String]) {
     let alt = attributes["alt"] ?? ""
-    for key in ["width", "height"] {
-      if let value = attributes[key], (Int(value) ?? 0) <= 1 { return }
-    }
-    text += alt
-    guard let src = attributes["src"], let reference = remoteImage(src) else {
-      markup.append(escaped(alt))
+    let dimensions = [attributes["width"], attributes["height"]].compactMap { $0 }
+    let pixels = dimensions.compactMap { Int($0) }
+    guard !pixels.contains(where: { $0 <= 1 }) else { return }
+    guard pixels.count == dimensions.count, let src = attributes["src"],
+      let reference = remoteImage(src)
+    else {
+      appendText(alt)
       return
     }
-    markup.append("<span data-remote=\"\(images.count)\">\(escaped(alt))</span>")
+    markup.append("<span data-remote=\"\(images.count)\">")
+    appendText(alt)
+    markup.append("</span>")
     images.append(reference)
   }
 }
@@ -132,7 +150,7 @@ private func destination(_ raw: String) -> URLComponents? {
     guard !url.path.isEmpty else { return nil }
   case "https", "http":
     guard let host = url.percentEncodedHost, !host.isEmpty, !host.contains("%"),
-      (1...65535).contains(url.port ?? 443)
+      url.rangeOfPort == nil || (1...65535).contains(url.port ?? 0)
     else { return nil }
   default:
     return nil
