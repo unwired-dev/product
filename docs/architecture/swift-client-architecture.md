@@ -55,13 +55,15 @@ The maintained clients still own all mail workflows and release builds.
 Use Xcode 27 and the repository Ruby with the same `xcodeproj` gem (1.28.1)
 as the maintained hosts. Run from the repository root. Regenerate after
 adding app sources or updating the vault's dependency pins. The generator
-copies the vault's lockfile into both build roots. No Pods, pnpm installation
-or Metro process is needed for these targets.
+copies the vault's lockfile into both build roots. The apps need neither Pods
+nor Metro. The package tests also run the maintained engine with Node 24, so
+install the [workspace dependencies](../../README.md#local-development) first.
 
 ```sh
 mise exec -- ruby apps/apple/create-project.rb
 mise exec -- ruby apps/apple/check-graph.rb
 zsh scripts/with-native-build-lock.zsh swift test --package-path native/mail-client --force-resolved-versions
+zsh scripts/with-native-build-lock.zsh ruby apps/apple/check-archives.rb
 
 for scheme in UnwiredMobile UnwiredMac; do
   destination='generic/platform=iOS Simulator'
@@ -79,8 +81,11 @@ manifests, generated app memberships and link phases with the
 [allowed imports](../../apps/apple/imports.json). The macOS package test
 asks the Swift compiler for direct imports in Debug and Release for macOS,
 iOS devices and the iOS Simulator, defining `SWIFT_PACKAGE` for library sources.
-Both checks run in the Mobile workflow. These unsigned builds leave signed
-storage tests, device measurements and archive qualification to later steps.
+The [archive check](../../apps/apple/check-archives.rb) builds unsigned Release
+archives for iOS devices and Mac and scans each app's paths and bytes for the
+scenario module, test bundles and Archive fixture. These checks run in the
+Mobile workflow. Signed storage, distribution signing and device measurements
+remain separate qualification steps.
 
 ```text
 apps/apple/
@@ -135,6 +140,34 @@ The React entry points still serve Expo and React Native macOS. Their removal
 belongs to [#4295](https://github.com/unwired-dev/product/issues/4295) after
 rollout and retirement approval. The worker owns Profile selection, document
 decoding, retry and reconciliation.
+
+### Compare Archive across restarts
+
+The [versioned trace](../../native/mail-client/Tests/Fixtures/archive-v1.json)
+defines two synthetic Gmail connections with the same provider message ID,
+their commands, replies and independent expected outcomes. One loses connectivity
+before Archive takes effect. The other loses both the Archive and Undo replies
+after Gmail applies each change. A cache-only restart must preserve pending
+work. Reconnection must reconcile an applied change before trying it again.
+
+Run the package test above to compare the
+[maintained store](../../packages/mail-core/scripts/replay-archive.ts) and
+[Swift queue](../../native/mail-client/Sources/MailEngine/ArchiveQueue.swift).
+At each command the [test](../../native/mail-client/Tests/MailClientTests/ArchiveTests.swift)
+compares visible, saved and provider Inbox membership for the target, pending
+actions and attempt times, action revisions, mutation requests and effective
+changes. A revision counts a commit that changes the queue, excluding unrelated
+history and freshness writes. Each restart reopens saved state. The Swift
+test serializes that state in memory until [#4272](https://github.com/unwired-dev/product/issues/4272)
+connects the durable mailbox worker. This covers one target per connection.
+It does not qualify encrypted storage, live Gmail or the signed pilot workload.
+
+Only the test target selects the trace. The maintained adapter reuses
+`testing/gmail-mailbox.ts` for Gmail and its cache. The build and journey lists
+in [mock-mail-scenarios.json](../../scripts/mock-mail-scenarios.json) still
+serve the maintained hosts. Their preview seeds, registration relay, native
+storage and provider checks cover different boundaries. Keep those fixtures
+through [host retirement](https://github.com/unwired-dev/product/issues/4295).
 
 ### Allowed direct imports
 
