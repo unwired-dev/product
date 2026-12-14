@@ -1899,12 +1899,13 @@ export function createImapInbox(
             return;
           }
           const rows = yield* storedSegment(scope, segment).pipe(
-            Effect.map(Option.getOrElse((): readonly ImapMessage[] => [])),
+            Effect.map(Option.getOrUndefined),
             Effect.catchIf(
               ({ kind }) => kind === 'failed',
               ({ diagnostic }) =>
                 Effect.logError('IMAP history search failed:', diagnostic),
             ),
+            Effect.tapError((failure) => historyAccessFailed(scope, failure)),
           );
           if (active.size === 0 || !owns(scope)) {
             return;
@@ -3329,6 +3330,11 @@ export function createImapInbox(
     scope.lifetime === lifetime &&
     opened?.address === scope.address &&
     opened.generation === scope.generation;
+  function historyAccessFailed(scope: Scope, failure: Failure) {
+    return current(scope) && closesAccess(failure.kind)
+      ? loadFailed(failure)
+      : Effect.void;
+  }
   const listed = (id: string) =>
     document?.mailboxes.some(({ cache }) =>
       cache.messages.some((message) => message.id === id),

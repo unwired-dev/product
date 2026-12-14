@@ -44,8 +44,8 @@ const fill = (imap: Imap, folder: string, count: number) =>
     imap.deliver(folder, { subject: `${folder} ${index}` }),
   );
 
-const opened = async (imap: Imap) => {
-  const inbox = createImapInbox(imap.native);
+const opened = async (imap: Imap, removed?: () => void) => {
+  const inbox = createImapInbox(imap.native, { removed });
   await inbox.load();
   await vi.waitFor(
     () => {
@@ -137,25 +137,37 @@ const inboxRow = (inbox: Inbox, subject: string) => {
 };
 
 describe('saved search of IMAP downloaded history', () => {
-  it('lists the Inbox’s whole downloaded history from this device only while a search lasts', async () => {
+  it('recovers missing Inbox history locally on retry and lists it only while a search lasts', async () => {
     expect.hasAssertions();
     const imap = createImap();
-    fill(imap, 'INBOX', 300);
+    fill(imap, 'INBOX', 501);
     fill(imap, 'Archive', 50);
     const inbox = await opened(imap);
     expect(ready(inbox.getSnapshot()).messages).toHaveLength(200);
     const reads = imap.server.reads.length;
 
+    // The newest segment is missing. The recent cache and the oldest segment still answer.
+    vi.spyOn(imap.native, 'openMailboxSegment').mockResolvedValueOnce({
+      document: null,
+    });
     const end = await searched(inbox, 'INBOX');
+    expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual([
+      ...range('INBOX', 500, 301),
+      'INBOX 0',
+    ]);
 
+    await inbox.showOlder('INBOX', Infinity);
     const state = ready(inbox.getSnapshot());
     // Newest first, each folder's own history only, and nothing asked of the server.
-    expect(subjects(state.messages)).toStrictEqual(range('INBOX', 299, 0));
-    expect(
-      subjects(
+    expect({
+      listed: subjects(state.messages),
+      searchOnly: subjects(
         state.messages.filter(({ id }) => state.searchOnly?.includes(id)),
       ),
-    ).toStrictEqual(range('INBOX', 99, 0));
+    }).toStrictEqual({
+      listed: range('INBOX', 500, 0),
+      searchOnly: range('INBOX', 300, 0),
+    });
     expect(imap.server.reads).toHaveLength(reads);
 
     end();
@@ -164,7 +176,7 @@ describe('saved search of IMAP downloaded history', () => {
       subjects: subjects(after.messages),
       searchOnly: after.searchOnly,
     }).toStrictEqual({
-      subjects: range('INBOX', 299, 100),
+      subjects: range('INBOX', 500, 301),
       searchOnly: undefined,
     });
   });
@@ -816,6 +828,62 @@ describe('saved search of IMAP downloaded history', () => {
     await inbox.load();
     expect(imap.cache.document).not.toContain(row.id);
     expect(imap.bodies.has(row.id)).toBe(false);
+  });
+
+  it.each([
+    { code: 'locked', state: { kind: 'locked' }, removals: 0 },
+    { code: 'mailbox-revoked', state: { kind: 'failed' }, removals: 1 },
+    {
+      code: 'mailbox-invalidated',
+      state: { kind: 'ready', status: 'retry' },
+      removals: 0,
+    },
+  ])(
+    'propagates $code from a history read',
+    async ({ code, state, removals }) => {
+      expect.hasAssertions();
+      const imap = createImap();
+      fill(imap, 'INBOX', 501);
+      const removed = vi.fn<() => void>();
+      const inbox = await opened(imap, removed);
+      const recent = inboxRow(inbox, 'INBOX 500');
+      const read = vi
+        .spyOn(imap.native, 'openMailboxSegment')
+        .mockRejectedValueOnce({ code });
+
+      await searched(inbox, 'INBOX');
+
+      expect(inbox.getSnapshot()).toMatchObject(state);
+      expect({
+        reads: read.mock.calls.length,
+        visible: inbox.message(recent.id) !== undefined,
+        removals: removed.mock.calls.length,
+      }).toStrictEqual({ reads: 1, visible: state.kind === 'ready', removals });
+    },
+  );
+
+  it('ignores a late revocation from a history read after the mailbox reopens', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    imap.cache.owner = 'same-owner';
+    fill(imap, 'INBOX', 201);
+    const removed = vi.fn<() => void>();
+    const inbox = await opened(imap, removed);
+    const started = Promise.withResolvers<undefined>();
+    const answer = Promise.withResolvers<unknown>();
+    vi.spyOn(imap.native, 'openMailboxSegment').mockImplementationOnce(() => {
+      started.resolve(undefined);
+      return answer.promise;
+    });
+    const pending = searched(inbox, 'INBOX');
+    await started.promise;
+    imap.cache.generation = 'generation-2';
+    await inbox.load();
+    answer.reject({ code: 'mailbox-revoked' });
+    await pending;
+
+    expect(ready(inbox.getSnapshot()).status).toBe('current');
+    expect(removed).not.toHaveBeenCalled();
   });
 
   it('stops pending and queued history reads when the last search closes, even if another starts', async () => {

@@ -450,6 +450,11 @@ search still excludes the source message for the rest of that session
 ([#4190](https://github.com/unwired-dev/product/issues/4190)). Scrolling past a folder's
 cached messages still shows only those messages.
 
+If a downloaded segment is missing, saved search still covers recent mail and
+the other readable segments. The next request in the same search checks the
+device for the missing segment again without contacting the mail server
+([#4216](https://github.com/unwired-dev/product/issues/4216)).
+
 If downloaded segments repeat a message, saved search lists it once. The recent
 cache takes precedence over a downloaded copy
 ([#4208](https://github.com/unwired-dev/product/issues/4208)).
@@ -457,6 +462,11 @@ cache takes precedence over a downloaded copy
 When the last window stops searching a folder, the device finishes any segment
 read already in progress and discards its result. It skips queued reads for
 that search. A new search of the same folder reads the history afresh.
+
+If a history read reports locked storage or revoked access, the Inbox hides
+cached mail. Only revocation reports device removal. If a restore invalidates
+the mailbox generation, the Inbox keeps saved mail available for retry. A late
+error from the previous generation leaves the reopened Inbox unchanged.
 
 ## Reading
 
@@ -813,6 +823,14 @@ close-answers-at-once cases, including a session closed during IDLE, use a
 controlled `ImapSession`.
 
 ## Validate
+
+The [Mac](../apps/macos/test/inbox.test.tsx) and [Expo](../apps/mobile/test/inbox.test.tsx)
+Inbox tests for [#4210](https://github.com/unwired-dev/product/issues/4210) search
+unified Archive in a synthetic IMAP folder named Filed. Both find a message outside
+the 200 cached messages. On Mac the other window keeps its 200 unread messages and
+omits the match. On mobile clearing the query releases the search results, and
+**Close Search** restores the recent list. These component tests use the real IMAP
+store with simulated responses. They do not exercise native devices or live mail.
 
 From the workspace root:
 

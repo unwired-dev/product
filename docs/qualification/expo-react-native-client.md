@@ -45,6 +45,18 @@ were outside the check.
 ([#4178](https://github.com/unwired-dev/product/issues/4178)). A signed rerun
 limited to `imap-history.test.ts` passed all 14 tests.
 
+## Microsoft restore during backfill, 2026-12-14
+
+The [Move to Inbox recovery check](../microsoft-mail.md#deterministic-evidence)
+for [#4218](https://github.com/unwired-dev/product/issues/4218) passed with
+signed Mac storage on macOS 27.2.1 and Xcode 27.2. It reopened the saved
+mailbox in a new Inbox store using controlled Graph responses. This check
+did not exercise live Graph or the app UI.
+
+`mise exec -- zsh native/private-inbox/integration/history.zsh` passed all 51
+Microsoft tests and 124 of 125 overall. Only the Gmail saved arrivals check
+failed ([#4178](https://github.com/unwired-dev/product/issues/4178)).
+
 ## Microsoft Archive recovery during backfill, 2026-12-13
 
 The [lost Archive reply](../microsoft-mail.md#deterministic-evidence) test for
