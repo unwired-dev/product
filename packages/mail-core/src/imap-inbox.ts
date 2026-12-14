@@ -1865,11 +1865,17 @@ export function createImapInbox(
   // drops those its history no longer names. A missing segment lists nothing; a failed read keeps
   // the rows read before, so the listed results stay searchable.
   const searchReads = Semaphore.makeUnsafe(1);
+  const historyOf = (name: string) =>
+    document?.history?.find(({ folder }) => folder === name);
+  const searchableHistory = (name: string) => {
+    const history = historyOf(name);
+    return history?.uidValidity === cacheOf(name)?.uidValidity
+      ? history
+      : undefined;
+  };
   // The segments the folder's committed history names now: a commit may rename one during a read.
   const segmentNames = (name: string) =>
-    (
-      document?.history?.find(({ folder }) => folder === name)?.segments ?? []
-    ).map((segment) => segment.name);
+    (historyOf(name)?.segments ?? []).map((segment) => segment.name);
   // Capture the searches before waiting for the permit. A later search of the same folder
   // gets a new set once the last window ends its search.
   const readSearched = (name: string, active = historySearches.get(name)) =>
@@ -1880,10 +1886,18 @@ export function createImapInbox(
         if (scope === undefined || known === undefined || !active?.size) {
           return;
         }
+        const history = searchableHistory(name);
+        if (history === undefined) {
+          return;
+        }
         const read = new Map<string, readonly ImapMessage[]>();
-        for (const segment of segmentNames(name).filter(
-          (each) => !known.has(each),
+        for (const { name: segment } of history.segments.filter(
+          (each) => !known.has(each.name),
         )) {
+          // Either the cache or the history can change while the previous segment opens.
+          if (searchableHistory(name)?.uidValidity !== history.uidValidity) {
+            return;
+          }
           const rows = yield* storedSegment(scope, segment).pipe(
             Effect.map(Option.getOrElse((): readonly ImapMessage[] => [])),
             Effect.catchIf(
@@ -1931,9 +1945,9 @@ export function createImapInbox(
   // Reads the segments a commit added to or renamed in a searched folder's history.
   const refreshSearched = () => {
     for (const [name, read] of searchedSegments) {
-      const unread = document?.history
-        ?.find(({ folder }) => folder === name)
-        ?.segments.some((segment) => !read.has(segment.name));
+      const unread = searchableHistory(name)?.segments.some(
+        (segment) => !read.has(segment.name),
+      );
       if (unread === true) {
         void runLogged(readSearched(name));
       }
