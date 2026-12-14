@@ -2441,7 +2441,7 @@ export function createImapInbox(
         const unread = pageSegments(history).filter(
           (segment) => !read.has(segment.name),
         );
-        let next: readonly ImapMessage[] | undefined;
+        let next: readonly ImapMessage[] | undefined = undefined;
         for (const { name: segment, newest } of unread) {
           // Unindexed segments all need reading before we can choose a cutoff.
           if (newest !== undefined) {
