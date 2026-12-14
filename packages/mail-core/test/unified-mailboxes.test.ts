@@ -334,7 +334,7 @@ describe('unified mailboxes across connections', () => {
     expect(archiveRows()).toStrictEqual(expected.slice(0, -2));
     const workReads = work.graph.requests.length;
     const homeReads = home.graph.requests.length;
-    await scrollArchive(stores);
+    await scroll(stores, 'ARCHIVE');
     expect(archiveRows()).toStrictEqual(expected.slice(0, -1));
     expect(home.graph.requests).toHaveLength(homeReads);
 
