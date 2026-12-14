@@ -675,6 +675,65 @@ describe('imap historical metadata backfill', () => {
     ]);
   });
 
+  it('resumes a paused shared folder after a skippable LIST omits it on relaunch', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    const folder = 'Shared/Team';
+    imap.addFolder(folder);
+    const uids = fill(imap, folder, 501);
+    beforeHistoryReads(imap, {
+      3: () => {
+        imap.server.historyFailure = 'offline';
+      },
+    });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(historyOf(inbox)?.paused).toBe(true);
+    });
+    inbox.forget();
+
+    // Let another folder finish while Shared/Team is missing from this listing.
+    imap.server.historyFailure = undefined;
+    imap.addFolder('Personal');
+    fill(imap, 'Personal', 1);
+    vi.spyOn(imap.native, 'imapListFolders').mockResolvedValueOnce({
+      folders: ['INBOX', 'Personal'].map((name) => ({
+        name,
+        attributes: [],
+        delimiter: '/',
+      })),
+      skippable: ['Shared/*'],
+    });
+    const relaunched = createImapInbox(imap.native);
+    const reads = historyReads(imap).length;
+    await relaunched.load();
+    const sharedReads = () =>
+      historyReads(imap)
+        .slice(reads)
+        .filter((read) => read.startsWith(`history ${folder} `));
+    await completed(relaunched);
+    const state = ready(relaunched.getSnapshot());
+    expect({
+      folders: state.folders.map(({ name }) => name),
+      history: state.history,
+      saved: savedUids(imap, folder).length,
+      reads: sharedReads(),
+    }).toStrictEqual({
+      folders: ['INBOX', 'Personal'],
+      history: { downloaded: 1, total: 1, complete: true },
+      saved: 500,
+      reads: [],
+    });
+
+    await relaunched.load();
+    await completed(relaunched);
+    expect(sharedReads()).toStrictEqual([`history ${folder} ${uids[1]}`]);
+    expect(savedUids(imap, folder).toSorted((a, b) => a - b)).toStrictEqual(
+      uids,
+    );
+  });
+
   it('keeps a folder history while it is listed, after its opened view leaves the bounded cache', async () => {
     expect.hasAssertions();
     const imap = createImap();
