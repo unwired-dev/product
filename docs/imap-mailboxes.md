@@ -419,12 +419,20 @@ failure pauses both kinds of work until the next Inbox synchronization.
   password again, as synchronization does. A folder that is gone or refuses its
   UIDVALIDITY is skipped until the next launch.
 
+If a folder's cache was evicted or still has an older UIDVALIDITY, saved search waits
+to read its downloaded history. An open search picks up that history as soon as the
+folder is cached at the matching UIDVALIDITY.
+
 While a saved search of a cached folder is under way, the folder lists its downloaded history
 too, so search covers every message of it this device holds, also offline
 ([#3977](https://github.com/unwired-dev/product/issues/3977)). The history is read from this
 device's encrypted segments only, the segments a commit adds or renames as they change;
-nothing is asked of the server and nothing new is stored. Each folder lists only its own history at its cached UIDVALIDITY, without the rows a
-read or move marked gone. Only the search results show these rows: other windows' lists and the
+nothing is asked of the server and nothing new is stored. Each folder lists only its own history
+at its cached UIDVALIDITY, without the rows a read or move marked gone. Search skips a row
+if its folder or UIDVALIDITY differs from the cache or its ID disagrees with its folder,
+UIDVALIDITY and UID. Other rows in the same segment remain searchable
+([#4188](https://github.com/unwired-dev/product/issues/4188)).
+Only the search results show these rows: other windows' lists and the
 unread counts leave them out, as for [Gmail](gmail-inbox.md#searching-saved-mail). A
 history row shows read state and the star as downloaded, or as changed here since: a change
 the server confirms is saved in the message's downloaded row too, so it still shows once the
@@ -435,11 +443,21 @@ under the same body budget, so it reopens offline and saved search matches it
 ([#3992](https://github.com/unwired-dev/product/issues/3992)). The folder's history records it
 until the message leaves that history: a move or a folder read marks it gone, an expunge check
 drops it, a new UIDVALIDITY discards the history, or the folder is retired. A body the budget
-evicted leaves the record the next time that history keeps a body. If the device reports a
-segment as unavailable, saved search still covers cached mail and the other readable segments.
+evicted leaves the record the next time that history keeps a body.
+
+If the device reports a segment as unavailable, saved search still covers cached mail
+and the other readable segments.
 The next search request retries that segment locally
-([#4196](https://github.com/unwired-dev/product/issues/4196)). Scrolling past a folder's
+([#4196](https://github.com/unwired-dev/product/issues/4196)).
+If a move succeeds while its segment is unreadable,
+the open mailbox remembers the removal. When the segment becomes readable again, saved
+search still excludes the source message for the rest of that session
+([#4190](https://github.com/unwired-dev/product/issues/4190)). Scrolling past a folder's
 cached messages still shows only those messages.
+
+If downloaded segments repeat a message, saved search lists it once. The recent
+cache takes precedence over a downloaded copy
+([#4208](https://github.com/unwired-dev/product/issues/4208)).
 
 When the last window stops searching a folder, the device finishes any segment
 read already in progress and discards its result. It skips queued reads for
@@ -804,7 +822,7 @@ controlled `ImapSession`.
 From the workspace root:
 
 ```sh
-mise exec -- pnpm --filter @private-email/mail-core exec vitest run test/imap.test.ts test/imap-organize.test.ts test/imap-send.test.ts test/imap-registration.test.ts test/imap-remote-content.test.ts test/imap-attachments.test.ts test/imap-prefetch.test.ts test/imap-history.test.ts
+mise exec -- pnpm --filter @private-email/mail-core exec vitest run test/imap.test.ts test/imap-organize.test.ts test/imap-send.test.ts test/imap-registration.test.ts test/imap-remote-content.test.ts test/imap-attachments.test.ts test/imap-prefetch.test.ts test/imap-history.test.ts test/imap-search-history.test.ts
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer mise exec -- zsh native/private-inbox/integration/test.zsh ios
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer mise exec -- zsh native/private-inbox/integration/history.zsh
 ```
@@ -844,6 +862,14 @@ The same Inbox retries the refused page without a manual refresh or relaunch,
 and local search finds all 501 messages once each. Live password repair on
 devices remains part of [#855](https://github.com/unwired-dev/product/issues/855).
 
+The [unified Archive test](../packages/mail-core/test/unified-mailboxes.test.ts)
+uses two controlled IMAP connections with the same folder name, UIDVALIDITY and
+UID. During saved search, the list includes the first connection’s older message and the
+second connection’s cached message. The ordinary list keeps the cached message
+and excludes the search result throughout, without another server read. This
+checks the shared stores and list filter. Scrolling past the cache on the
+maintained clients remains open in [#4183](https://github.com/unwired-dev/product/issues/4183).
+
 In `test/thread-mail.test.ts`, two replies in one Thread share a UID and UIDVALIDITY
 across Archive and Sent. Opening the Sent reply offline marks only that reply as read.
 After an offline restart, the Inbox message and archived reply still show as unread.
@@ -855,6 +881,15 @@ older than the 200 cached messages. Mark as Read stays queued across an offline
 restart. When the synthetic server recreates Archive with a new UIDVALIDITY and
 reuses the UID, the store rejects the change without a server write. The next
 search shows only the unread replacement at that UID.
+
+The same suite checks a change of Trash folder during a saved search
+([#4230](https://github.com/unwired-dev/product/issues/4230)). With a controlled
+IMAP provider, the new Trash folder leaves All Mail and the former one returns
+without another server read. The store makes all 201 messages in the new Trash
+folder available to search. The ordinary list keeps the newest 200 during and
+after the search.
+This covers the shared store and unified lists. It does not exercise a native
+window or a live server.
 
 The sending journeys (`test/imap-send.test.ts`) run the real Draft store,
 Outbox and IMAP Inbox against controlled native bridge fixtures for IMAP and SMTP: one submission from
@@ -909,17 +944,33 @@ cancellation that aborts the source read and frees its load once the read ends, 
 UIDVALIDITY with a download in flight, including for a folder that
 had left the cache, a body arriving after that change, isolation between folders
 whose names contain delimiters, and deletion with the last reader and the Inbox.
+
+In `test/imap-history.test.ts`, a complete Inbox receives 501 more messages from
+the controlled server. After one page downloads and the next fails, saved search
+finds the original message and the 500 downloaded arrivals. One more message
+arrives while the store is closed. On relaunch the resumed history download fetches
+the missing UID before the new arrival. Saved search lists all 503 messages once each without
+contacting the server. Clearing the search restores the 200 recent messages.
+
 `test/imap-history.test.ts` downloads a 1,100-message Inbox and a 600-message Archive
 in bounded reads while the Inbox keeps 200 recent messages, pauses on an outage and
 resumes after relaunch from the committed cursor, removes a message expunged during the
 download and adds one that arrived, restarts only the folder whose UIDVALIDITY changed,
 keeps history for a folder evicted from the cache, and reports a refused password.
+A controlled run removes two messages from different pages of a 1,100-message
+Inbox. The connection drops after the store records the first removal. The newest
+200 messages remain available. On relaunch the store checks only the remaining
+pages. Saved search then lists all 1,098 surviving messages once each without
+contacting the server ([#4198](https://github.com/unwired-dev/product/issues/4198)).
 With controlled IMAP responses, it also pauses after saving 500 of 501 Archive
 messages. The server recreates Archive with a new UIDVALIDITY and reuses all 501
 UIDs for different messages. On relaunch the store saves each replacement once,
 discards the old page and keeps the Inbox history without downloading it again.
-`native/private-inbox/integration/history.zsh` runs these journeys and the Gmail
-history journeys against the real encrypted store in a signed Mac process.
+`test/imap-search-history.test.ts` searches downloaded mail beyond the newest
+200 messages, keeps a selected message open after search ends and reopens its
+saved body offline after relaunch. `native/private-inbox/integration/history.zsh`
+runs both IMAP suites alongside Gmail and Microsoft history against the encrypted
+store in a signed Mac process with controlled provider responses.
 `test/imap-prefetch.test.ts` saves recent single-part bodies after synchronization
 without reading the source of a message with an attachment, opens them offline, reads
 nothing again at the next synchronization, pauses while the server cannot be reached or

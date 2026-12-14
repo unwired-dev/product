@@ -838,15 +838,8 @@ describe('gmail history backfill', () => {
       const arrived = Array.from({ length: 205 }, (_, index) =>
         gmail.deliver({ subject: `Arrived ${index}` }),
       ).toReversed();
-      void inbox.load();
-      await vi.waitFor(
-        () => {
-          expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(
-            arrived.slice(0, 200),
-          );
-        },
-        { interval: 1 },
-      );
+      await inbox.load();
+      expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(arrived.slice(0, 200));
       await inbox.showOlder('INBOX', Infinity);
 
       expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(arrived);
