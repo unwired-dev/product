@@ -638,9 +638,17 @@ listed before go during the pass or newly arrived mail shares that receipt,
 resume after an interrupted page and relaunch without listing a page twice, keep new, moved, deleted
 and read mail current during and after the pass, list a folder again after an
 expired delta link without lowering progress, stay incomplete when the last continued
-page's check is refused, pause on throttling and keep their place
-through a refused grant, remain incomplete when a new folder's first count request
+page's check is refused, remain incomplete when a new folder's first count request
 is throttled and recover after relaunch, and download 5,000 messages in bounded pages.
+
+In the [access recovery test](https://github.com/unwired-dev/product/issues/4238),
+synthetic Graph throttles the download after 246 of 260 Inbox messages and
+refuses the next attempt. A new Inbox store opens the newest 200 messages
+and reveals 46 more on scroll without contacting Graph. All 246 stay visible
+when Graph again asks for authorization. Once requests succeed, the store
+resumes without repeating a saved page and lists all 260 messages once,
+newest first. This checks local recovery with controlled responses. It does
+not exercise Microsoft sign-in or the app UI.
 
 After a delta link expires, synthetic Graph delivers two messages and throttles
 the replacement download after two Inbox pages. On relaunch, the Inbox still
