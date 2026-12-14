@@ -7,7 +7,8 @@ or cause another window to send it again.
 
 The [pilot build](#build-the-pilot) implements the target graph and entry
 points. The [mailbox adapter](#pilot-mailbox-access) implements the first vault
-operations. The remaining runtime contracts and feature folders are proposals. The
+operations and the [Inbox worker](#pilot-inbox-worker) uses them for Archive and Undo.
+The remaining runtime contracts and feature folders are proposals. The
 [migration specification](native-apple-client.md) owns scope, approvals,
 dependency selection, estimates and cutover. Use the maintained clients and
 tests at the [approved pilot baseline](https://github.com/unwired-dev/product/issues/4267#issuecomment-7694298598).
@@ -116,11 +117,11 @@ issued inside the vault for an admitted Product Account and an authorized
 connection. The signed storage probe supplies the registration and controlled
 provider. The pilot apps have no production sign-in or second writer.
 
-| Maintained entry point                                | Swift capability                 | Shared implementation                                                                                                                                              |
-| ----------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `UnwiredPrivateInbox` store setup                     | The registration's mail cache    | `PrivateInboxStore.applicationStore()` owns the host directory and Keychain service. The probe substitutes a disposable namespace.                                 |
-| `UnwiredRegistration.openMailbox` and `commitMailbox` | `MailboxStore.read` and `commit` | `RegistrationStore` checks revocation, generation and access. `PrivateInboxStore` checks the revision under the file lock and seals the same document.             |
-| `UnwiredRegistration.gmailRequest` and `gmailModify`  | `GmailTransport.request`         | The vault calls `gmail` for Inbox pages and message metadata and `gmailModify` to remove INBOX. The adapter exposes no URL, headers, arbitrary body or credential. |
+| Maintained entry point                                | Swift capability                 | Shared implementation                                                                                                                                                         |
+| ----------------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UnwiredPrivateInbox` store setup                     | The registration's mail cache    | `PrivateInboxStore.applicationStore()` owns the host directory and Keychain service. The probe substitutes a disposable namespace.                                            |
+| `UnwiredRegistration.openMailbox` and `commitMailbox` | `MailboxStore.read` and `commit` | `RegistrationStore` checks revocation, generation and access. `PrivateInboxStore` checks the revision under the file lock and seals the same document.                        |
+| `UnwiredRegistration.gmailRequest` and `gmailModify`  | `GmailTransport.request`         | The vault calls `gmail` for Inbox pages and message metadata and `gmailModify` to remove or restore INBOX. The adapter exposes no URL, headers, arbitrary body or credential. |
 
 Each revision carries the account, connection, epoch and generation it was
 read from. A commit to a different scope fails before file access. A refused
@@ -141,6 +142,33 @@ belongs to [#4295](https://github.com/unwired-dev/product/issues/4295) after
 rollout and retirement approval. The worker owns Profile selection, document
 decoding, retry and reconciliation.
 
+### Pilot Inbox worker
+
+The account supplies one [MailboxWorker](../../native/mail-client/Sources/MailEngine/MailboxWorker.swift)
+per admitted Gmail connection and its resolved Profile. Each window opens its own
+subscription and closes it before changing Profiles. Its rows and Undo receipt
+belong to that subscription. Closing the last window leaves the durable queue
+available to the account. A Profile reassignment invalidates the vault handle.
+
+The worker opens a prewarmed, current [v1 Inbox](../../packages/mail-core/src/mailbox-document.ts).
+It saves the intent before publishing the projected rows. The account calls
+`reconnect()` after intake and on network recovery. Cache-only access can
+display pending work but cannot change it. The [action queue](../../native/mail-client/Sources/MailEngine/ActionQueue.swift)
+serializes dispatch per account and connection in this process. A new process
+gets a fresh vault generation. Pending work must still match the account,
+connection, epoch and Profile. Before modifying Gmail the worker checks the
+message and Thread IDs, reconciles membership and persists the attempt.
+An uncertain reply leaves the head pending. After five attempts it can still
+reconcile but makes no further automatic mutation.
+
+The read scheduler shares a controlled complete Inbox page of up to 50 rows
+at a given revision. A stale page is fetched again. An action conflict instead
+reapplies only the local change to the latest document, without repeating a
+provider call. Both paths retry a conflict at most twice. The maintained hosts
+keep [their store](../../packages/mail-core/src/inbox-store.ts) through
+[#4295](https://github.com/unwired-dev/product/issues/4295). Full Gmail history,
+other actions and recovery controls belong to [#4277](https://github.com/unwired-dev/product/issues/4277).
+
 ### Compare Archive across restarts
 
 The [versioned trace](../../native/mail-client/Tests/Fixtures/archive-v1.json)
@@ -152,15 +180,16 @@ work. Reconnection must reconcile an applied change before trying it again.
 
 Run the package test above to compare the
 [maintained store](../../packages/mail-core/scripts/replay-archive.ts) and
-[Swift queue](../../native/mail-client/Sources/MailEngine/ArchiveQueue.swift).
+[Swift worker](../../native/mail-client/Sources/MailEngine/MailboxWorker.swift).
 At each command the [test](../../native/mail-client/Tests/MailClientTests/ArchiveTests.swift)
 compares visible, saved and provider Inbox membership for the target, pending
 actions and attempt times, action revisions, mutation requests and effective
 changes. A revision counts a commit that changes the queue, excluding unrelated
-history and freshness writes. Each restart reopens saved state. The Swift
-test serializes that state in memory until [#4272](https://github.com/unwired-dev/product/issues/4272)
-connects the durable mailbox worker. This covers one target per connection.
-It does not qualify encrypted storage, live Gmail or the signed pilot workload.
+history and freshness writes. At restart the Swift test rebuilds the worker
+and reopens a temporary file containing only synthetic data. The separate
+[hosted test](../../native/private-inbox/integration/MailboxAdapterTests.swift)
+reopens a queued Archive through the encrypted vault with controlled Gmail
+replies. Neither test qualifies live Gmail or the signed device workload.
 
 Only the test target selects the trace. The maintained adapter reuses
 `testing/gmail-mailbox.ts` for Gmail and its cache. The build and journey lists

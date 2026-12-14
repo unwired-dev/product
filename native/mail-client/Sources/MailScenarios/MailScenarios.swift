@@ -1,47 +1,46 @@
 import MailDomain
 
-package struct ScenarioClock: MailClock {
-  package var milliseconds: Int64
+/// Controlled Gmail responses. A lost reply still changes provider membership.
+package actor ArchiveTranscript: GmailTransport {
+  package enum Reply: String, Decodable { case offline, lost, ok }
 
-  package init(start: Int64) {
-    milliseconds = start
-  }
-}
-
-package struct ArchiveTranscript: ArchiveProvider {
-  package enum Reply: String, Decodable {
-    case offline, lost, ok
-  }
-
-  private enum Mismatch: Error {
-    case wrongTarget, unexpectedRequest
-  }
-
-  private let target: ArchiveTarget
+  package let scope: MailboxScope
+  private let target: String
   private let replies: [Reply]
-  private var inInbox = true
+  package private(set) var inInbox = true
   package private(set) var requests = 0
   package private(set) var effects = 0
+  private var thread = "original"
 
-  package init(target: ArchiveTarget, replies: [Reply]) {
+  package init(scope: MailboxScope, target: String, replies: [Reply]) {
+    self.scope = scope
     self.target = target
     self.replies = replies
   }
 
-  package func contains(_ target: ArchiveTarget) throws -> Bool {
-    guard target == self.target else { throw Mismatch.wrongTarget }
-    return inInbox
-  }
+  package func recreate() { thread = "replacement" }
 
-  package mutating func apply(_ change: InboxChange, to target: ArchiveTarget) throws {
-    guard target == self.target else { throw Mismatch.wrongTarget }
-    guard replies.indices.contains(requests) else { throw Mismatch.unexpectedRequest }
-    let reply = replies[requests]
-    requests += 1
-    if reply == .offline { throw ArchiveFailure.unavailable }
-    let desired = change == .restore
-    if desired != inInbox { effects += 1 }
-    inInbox = desired
-    if reply == .lost { throw ArchiveFailure.unavailable }
+  package func request(_ request: GmailRequest) throws(MailboxFailure) -> GmailReply {
+    let desired: Bool?
+    let message: GmailMessageID
+    switch request {
+    case .metadata(let id): (message, desired) = (id, nil)
+    case .archive(let id): (message, desired) = (id, false)
+    case .restore(let id): (message, desired) = (id, true)
+    case .inbox: throw .invalidated
+    }
+    guard message == GmailMessageID(scope: scope, id: target) else { throw .invalidated }
+    if let desired {
+      guard replies.indices.contains(requests) else { throw .invalidated }
+      let reply = replies[requests]
+      requests += 1
+      if reply == .offline { throw .unavailable }
+      if desired != inInbox { effects += 1 }
+      inInbox = desired
+      if reply == .lost { throw .unavailable }
+    }
+    let labels = inInbox ? #"["INBOX"]"# : "[]"
+    return GmailReply(
+      status: 200, body: #"{"id":"\#(target)","threadId":"\#(thread)","labelIds":\#(labels)}"#)
   }
 }

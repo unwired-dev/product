@@ -1,6 +1,7 @@
 import AppleAdapters
 import Foundation
 import MailDomain
+import MailEngine
 import Synchronization
 import Testing
 
@@ -116,6 +117,11 @@ extension PrivateInboxTests {
     await #expect(throws: MailboxFailure.unavailable) {
       try await adapter.request(.metadata(GmailMessageID(scope: adapter.scope, id: "101/attachments/a")))
     }
+    _ = try await adapter.request(.restore(message))
+    let undoBody = try #require(google.gmailBodies.last ?? nil)
+    #expect(try JSONDecoder().decode([String: [String]].self, from: undoBody) == [
+      "addLabelIds": ["INBOX"], "removeLabelIds": [],
+    ])
     // A provider subject can change while the address stays the same. Even the current
     // revision cannot authorize replacing that other owner's encrypted record.
     _ = try cache.commitMailbox(
@@ -154,6 +160,64 @@ extension PrivateInboxTests {
     revoked = true
     await #expect(throws: MailboxFailure.deviceRevoked) { try await other.read() }
     #expect(try store.load() == nil)
-    #expect(google.gmailRequests.count == 3)
+    #expect(google.gmailRequests.count == 4)
+  }
+
+  @Test @MainActor func offlineArchiveReopensTheEncryptedQueue() async throws {
+    let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let keys = DeviceKeychain(service: service)
+    defer {
+      try? keys.remove("registration")
+      try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let google = SyntheticGoogleRegistrationProvider()
+    google.scopes = [RegistrationStore.gmailScope]
+    let cache = PrivateInboxStore(directory: directory, service: service)
+    let store = google.store(keys: keys, mailCache: cache, deviceRevoked: { _ in false })
+    _ = try await store.signIn()
+    _ = try await store.authorizeGmail()
+    let id = MailboxConnection.id(subject: google.subject)
+    let account = try store.mailboxAccount(id).productAccountId
+    let gate = RegistrationOperationGate()
+    func adapter() throws -> AppleMailbox {
+      AppleMailbox(try GmailMailboxAccess(store: store, gate: gate, account: account, connection: id))
+    }
+    let first = try adapter()
+    let document = """
+      {"version":1,"checkpoint":{"kind":"current","historyId":"1"},"messages":[
+        {"id":"101","threadId":"2","sender":"","address":"","subject":"Encrypted test","preview":"",
+        "receivedAt":"2026-12-14T10:00:00.000Z","unread":false,"labels":["INBOX"]}]}
+      """
+    _ = try await first.commit(document: document, expectedRevision: first.read().revision)
+    let worker = MailboxWorker(mailbox: first, profile: "personal")
+    let window = try await worker.open(profile: "personal")
+    var snapshots = window.snapshots.makeAsyncIterator()
+    let row = try #require(await snapshots.next()?.rows.first)
+    _ = try await worker.archive(row, in: window)
+    await worker.close(window)
+    google.gmailFailure = RegistrationError.unavailable
+    await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+    let file = directory.appendingPathComponent("mailboxes/\(id)/mailbox.enc")
+    #expect(try Data(contentsOf: file).range(of: Data("Encrypted test".utf8)) == nil)
+
+    google.gmailFailure = nil
+    google.gmailResponse = (200, Data(#"{"id":"101","threadId":"2","labelIds":["INBOX"]}"#.utf8))
+    google.beforeGmail = {
+      google.beforeGmail = {
+        google.gmailResponse = (200, Data(#"{"id":"101","threadId":"2","labelIds":[]}"#.utf8))
+      }
+    }
+    let reopened = MailboxWorker(mailbox: try adapter(), profile: "personal")
+    try await reopened.reconnect()
+    try await reopened.reconnect()
+    #expect(google.gmailBodies.compactMap { $0 }.count == 1)
+    let saved = try await first.read()
+    #expect(saved.revision.number == 4)
+    let inbox = try await reopened.open(profile: "personal")
+    var results = inbox.snapshots.makeAsyncIterator()
+    let result = try #require(await results.next())
+    #expect(result.pending == 0 && result.rows.isEmpty)
   }
 }

@@ -120,6 +120,7 @@ public struct MailboxSnapshot: Sendable {
     case inbox(pageToken: String?)
     case metadata(message: String)
     case archive(message: String)
+    case restore(message: String)
   }
 
   public func request(_ request: Request) async throws -> (status: Int, body: String) {
@@ -139,11 +140,13 @@ public struct MailboxSnapshot: Sendable {
         result = try await store.gmail(
           path: "messages/\(message)", query: [URLQueryItem(name: "format", value: "metadata")],
           connection: connection, address: owner.address, generation: generation, gate: gate)
-      case .archive(let message):
+      case .archive(let message), .restore(let message):
         guard Self.validMessage(message) else { throw PrivateInboxError.unavailable }
+        let restore: Bool
+        if case .restore = request { restore = true } else { restore = false }
         result = try await store.gmailModify(
-          message: message, add: [], remove: ["INBOX"], connection: connection, address: owner.address,
-          generation: generation)
+          message: message, add: restore ? ["INBOX"] : [], remove: restore ? [] : ["INBOX"],
+          connection: connection, address: owner.address, generation: generation)
       }
       guard let status = result["status"] as? Int, let body = result["body"] as? String else {
         throw PrivateInboxError.unavailable

@@ -65,6 +65,7 @@ public enum GmailRequest: Sendable {
   case inbox(pageToken: String?)
   case metadata(GmailMessageID)
   case archive(GmailMessageID)
+  case restore(GmailMessageID)
 }
 
 public struct GmailReply: Sendable {

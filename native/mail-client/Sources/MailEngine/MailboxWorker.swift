@@ -1,0 +1,233 @@
+import Foundation
+import MailDomain
+
+/// One worker per admitted connection. Windows hold subscriptions, never a queue.
+public actor MailboxWorker {
+  public struct Row: Sendable {
+    fileprivate let window: UUID
+    public let message: InboxMessage
+  }
+
+  public struct Snapshot: Sendable {
+    public let revision: MailboxRevision
+    public let rows: [Row]
+    public let pending: Int
+    public let cacheOnly: Bool
+  }
+
+  public struct Inbox: Sendable {
+    fileprivate let id: UUID
+    public let snapshots: AsyncStream<Snapshot>
+  }
+
+  public struct Undo: Sendable {
+    fileprivate let id: UUID
+    fileprivate let message: InboxMessage
+  }
+
+  public nonisolated let scope: MailboxScope
+  private let mailbox: any MailboxStore & GmailTransport
+  private let owner: MailboxOwner
+  private let now: @Sendable () -> Int64
+  private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
+  private var undoable: [UUID: UUID] = [:]
+  private var latest = -1
+  private let reads = ReadScheduler()
+
+  public init(
+    mailbox: some MailboxStore & GmailTransport, profile: String,
+    now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
+  ) {
+    self.mailbox = mailbox
+    scope = mailbox.scope
+    owner = MailboxOwner(scope, profile: profile)
+    self.now = now
+  }
+
+  public func open(profile: String) async throws -> Inbox {
+    guard profile == owner.profile else { throw MailboxFailure.invalidated }
+    let (document, state) = try await read()
+    try Task.checkCancellation()
+    let id = UUID()
+    let (stream, continuation) = AsyncStream.makeStream(of: Snapshot.self, bufferingPolicy: .bufferingNewest(1))
+    windows[id] = continuation
+    continuation.onTermination = { [weak self] _ in Task { await self?.close(id) } }
+    publish(state, revision: document.revision, cacheOnly: document.cacheOnly)
+    return Inbox(id: id, snapshots: stream)
+  }
+
+  public func close(_ inbox: Inbox) { close(inbox.id) }
+
+  private func close(_ id: UUID) {
+    windows.removeValue(forKey: id)?.finish()
+    undoable[id] = nil
+  }
+
+  private func publish(_ state: InboxState, revision: MailboxRevision, cacheOnly: Bool) {
+    guard revision.number >= latest else { return }
+    latest = revision.number
+    let messages = state.projected
+    for (id, window) in windows {
+      window.yield(Snapshot(
+        revision: revision, rows: messages.map { Row(window: id, message: $0) },
+        pending: state.pending?.count ?? 0, cacheOnly: cacheOnly))
+    }
+  }
+
+  private func read() async throws -> (MailboxDocument, InboxState) {
+    let document = try await mailbox.read()
+    guard document.revision.scope == scope else { throw MailboxFailure.invalidated }
+    guard document.revision.number >= latest else { throw MailboxFailure.conflict }
+    return (document, try InboxState.decode(document.document, owner: owner))
+  }
+
+  private func commit(_ state: InboxState, over base: MailboxDocument) async throws {
+    guard !base.cacheOnly, let text = base.document else { throw MailboxFailure.unavailable }
+    let revision = try await mailbox.commit(
+      document: state.encoded(over: text), expectedRevision: base.revision)
+    guard revision.scope == scope else { throw MailboxFailure.invalidated }
+    publish(state, revision: revision, cacheOnly: false)
+  }
+
+  // Reapply just this transition to the winning document. Never replay a provider call.
+  private func update(_ change: (inout InboxState) throws -> Void) async throws {
+    for attempt in 0...2 {
+      do {
+        var (base, state) = try await read()
+        try change(&state)
+        try await commit(state, over: base)
+        return
+      } catch MailboxFailure.conflict where attempt < 2 { continue }
+    }
+  }
+
+  public func archive(_ row: Row, in inbox: Inbox) async throws -> Undo {
+    guard row.window == inbox.id, windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
+    let message = row.message
+    let undo = Undo(id: UUID(), message: message)
+    try await update { state in
+      guard state.projected.contains(message) else {
+        throw MailboxFailure.invalidated
+      }
+      try state.validate(message)
+      state.pending = (state.pending ?? []) + [
+        Pending(id: undo.id, owner: owner, message: message, action: .init(.archive))
+      ]
+    }
+    if windows[inbox.id] != nil { undoable[inbox.id] = undo.id }
+    return undo
+  }
+
+  public func undo(_ undo: Undo, in inbox: Inbox) async throws {
+    guard undoable[inbox.id] == undo.id else { throw MailboxFailure.invalidated }
+    undoable[inbox.id] = nil
+    do {
+      try await update { state in
+        try state.validate(undo.message)
+        state.pending = (state.pending ?? []) + [
+          Pending(id: UUID(), owner: owner, message: undo.message, action: .init(.restore))
+        ]
+      }
+    } catch {
+      if windows[inbox.id] != nil, undoable[inbox.id] == nil { undoable[inbox.id] = undo.id }
+      throw error
+    }
+  }
+
+  /// Called by the connection after intake and on reconnect, including without a window.
+  public func reconnect() async throws {
+    try await ActionQueue.shared.drain(self)
+  }
+
+  func dispatch() async throws {
+    while true {
+      try Task.checkCancellation()
+      let (base, state) = try await read()
+      publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
+      guard !base.cacheOnly, var head = state.pending?.first else { return }
+      let target = GmailMessageID(scope: scope, id: head.message.id)
+      let restore = head.action.kind == .restore
+      var labels = try await membership(.metadata(target), for: head.message)
+      if labels.contains("INBOX") != restore {
+        guard head.attempts.count < 5 else { throw MailboxFailure.unavailable }
+        let attempt = Pending.Attempt(id: UUID(), at: now())
+        try await update { current in
+          guard current.pending?.first == head else { throw MailboxFailure.invalidated }
+          current.pending?[0].attempts.append(attempt)
+        }
+        head.attempts.append(attempt)
+        let (saved, prepared) = try await read()
+        guard !saved.cacheOnly, prepared.pending?.first == head else {
+          throw MailboxFailure.invalidated
+        }
+        labels = try await membership(restore ? .restore(target) : .archive(target), for: head.message)
+        guard labels.contains("INBOX") == restore else { throw MailboxFailure.unavailable }
+      }
+      try await update { current in
+        guard current.pending?.first == head else { throw MailboxFailure.invalidated }
+        current.pending?.removeFirst()
+        var row = current.messages.first { $0.id == target.id } ?? head.message
+        current.messages.removeAll { $0.id == target.id }
+        if restore {
+          row.labels = labels
+          current.messages.append(row)
+        }
+      }
+    }
+  }
+
+  private func membership(_ request: GmailRequest, for message: InboxMessage) async throws -> [String] {
+    struct Result: Decodable {
+      let id, threadId: String
+      let labelIds: [String]
+    }
+    let reply = try await mailbox.request(request)
+    guard reply.status == 200,
+      let result = try? JSONDecoder().decode(Result.self, from: Data(reply.body.utf8))
+    else { throw MailboxFailure.unavailable }
+    guard result.id == message.id, result.threadId == message.threadId else {
+      throw MailboxFailure.invalidated
+    }
+    return result.labelIds
+  }
+
+  // The pilot provider supplies one complete, bounded Inbox page. A conflict
+  // invalidates its read point, so fetch again instead of reviving archived rows.
+  public func refresh(
+    load: @escaping @Sendable (MailboxRevision) async throws -> MailboxDocument
+  ) async throws {
+    for attempt in 0...2 {
+      do {
+        var (base, state) = try await read()
+        guard !base.cacheOnly else { throw MailboxFailure.unavailable }
+        let page = try await reads.page(at: base.revision, load: load)
+        guard page.revision == base.revision else { throw MailboxFailure.invalidated }
+        let fetched = try InboxState.decode(page.document, owner: owner)
+        guard state.messages.count <= 50, fetched.messages.count <= 50,
+          fetched.pending?.isEmpty != false, !page.cacheOnly
+        else {
+          throw MailboxFailure.unavailable
+        }
+        state.messages = fetched.messages
+        state.checkpoint = fetched.checkpoint
+        for item in state.pending ?? [] { try state.validate(item.message) }
+        try await commit(state, over: base)
+        return
+      } catch MailboxFailure.conflict where attempt < 2 { continue }
+    }
+  }
+}
+
+private actor ReadScheduler {
+  private var current: (MailboxRevision, Task<MailboxDocument, Error>)?
+
+  func page(
+    at revision: MailboxRevision, load: @escaping @Sendable (MailboxRevision) async throws -> MailboxDocument
+  ) async throws -> MailboxDocument {
+    if let (point, task) = current, point == revision { return try await task.value }
+    let task = Task { try await load(revision) }
+    current = (revision, task)
+    defer { if current?.0 == revision { current = nil } }
+    return try await task.value
+  }
+}

@@ -3,11 +3,28 @@
   import MailDomain
   import MailEngine
   import MailScenarios
+  import Synchronization
   import Testing
+
+  private struct Saved: Decodable {
+    struct Entry: Decodable {
+      struct Action: Decodable { let kind: String }
+      struct Attempt: Decodable { let at: Int64 }
+      let message: InboxMessage
+      let action: Action
+      let attempts: [Attempt]
+    }
+    let messages: [InboxMessage]
+    let pending: [Entry]?
+  }
 
   private struct Observation: Decodable, Equatable {
     let visible, stored, provider: Bool
-    let pending: [ArchiveQueue.Intent]
+    struct Intent: Decodable, Equatable {
+      let action: String
+      let at: Int64?
+    }
+    let pending: [Intent]
     let revision, requests: Int
     var effects: Int
   }
@@ -27,7 +44,7 @@
       let steps: [Step]
     }
 
-    let version: Int
+    let version, messages: Int
     let account, target: String
     let start: Int64
     let cases: [Scenario]
@@ -48,7 +65,82 @@
     return try JSONDecoder().decode([Observation].self, from: data)
   }
 
-  @Test func archiveAcrossRestart() throws {
+  // Synthetic messages only. Reopen the file (including the revision) on every read.
+  private actor Mailbox: MailboxStore, GmailTransport {
+    struct File: Codable {
+      let revision: Int
+      let document: String
+    }
+
+    let scope: MailboxScope
+    let provider: ArchiveTranscript
+    let url: URL
+    var cacheOnly = false
+    var valid = true
+    private var competingPageAt: Int?
+
+    init(scope: MailboxScope, provider: ArchiveTranscript, url: URL) {
+      self.scope = scope
+      self.provider = provider
+      self.url = url
+    }
+
+    func offline(_ value: Bool) { cacheOnly = value }
+    func invalidate() { valid = false }
+    func racePage(at revision: Int) { competingPageAt = revision }
+
+    func read() throws(MailboxFailure) -> MailboxDocument {
+      guard valid else { throw .invalidated }
+      guard let file = try? JSONDecoder().decode(File.self, from: Data(contentsOf: url)) else {
+        throw .unavailable
+      }
+      return MailboxDocument(
+        revision: MailboxRevision(scope: scope, number: file.revision),
+        document: file.document, cacheOnly: cacheOnly)
+    }
+
+    func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure) -> MailboxRevision {
+      let current = try read()
+      guard !cacheOnly, current.revision.scope == expectedRevision.scope else { throw .invalidated }
+      guard current.revision == expectedRevision else { throw .conflict }
+      if competingPageAt == expectedRevision.number, let latest = current.document {
+        competingPageAt = nil
+        _ = try commit(
+          document: latest.replacingOccurrences(of: #""historyId":"2""#, with: #""historyId":"3""#),
+          expectedRevision: expectedRevision)
+        throw .conflict
+      }
+      let file = File(revision: expectedRevision.number + 1, document: document)
+      do { try JSONEncoder().encode(file).write(to: url, options: .atomic) }
+      catch { throw .unavailable }
+      return MailboxRevision(scope: scope, number: file.revision)
+    }
+
+    func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
+      guard valid, !cacheOnly else { throw .invalidated }
+      return try await provider.request(request)
+    }
+  }
+
+  private func seed(_ url: URL, target: String, count: Int = 1) throws {
+    let messages = (0..<count).map { index in
+      let id = index == 0 ? target : "m\(index)"
+      return #"{"id":"\#(id)","threadId":"original","sender":"","address":"","subject":"","preview":"","receivedAt":"2026-12-14T10:00:00.000Z","unread":false,"labels":["INBOX"]}"#
+    }
+    let document = #"{"version":1,"messages":[\#(messages.joined(separator: ","))],"checkpoint":{"kind":"current","historyId":"1"}}"#
+    try JSONEncoder().encode(Mailbox.File(revision: 0, document: document)).write(to: url)
+  }
+
+  private func scope(_ connection: String, account: String = "test", epoch: String = "1") -> MailboxScope {
+    MailboxScope(account: account, connection: connection, epoch: epoch, generation: UUID().uuidString)
+  }
+
+  private func snapshot(_ inbox: MailboxWorker.Inbox) async throws -> MailboxWorker.Snapshot {
+    var iterator = inbox.snapshots.makeAsyncIterator()
+    return try #require(await iterator.next())
+  }
+
+  @Test func archiveAcrossRestart() async throws {
     let root = URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../..").standardizedFileURL
     let fixture = root.appending(path: "native/mail-client/Tests/Fixtures/archive-v1.json")
@@ -58,42 +150,142 @@
     var replay: [Observation] = []
 
     for scenario in trace.cases {
-      let target = ArchiveTarget(
-        account: trace.account, connection: scenario.connection, generation: "0", message: trace.target)
-      var provider = ArchiveTranscript(target: target, replies: scenario.replies)
-      var clock = ScenarioClock(start: trace.start)
-      var queue = ArchiveQueue(target: target)
-      var bytes = try JSONEncoder().encode(queue)
+      let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: url) }
+      try seed(url, target: trace.target, count: trace.messages)
+      let owner = scope(scenario.connection, account: trace.account)
+      let provider = ArchiveTranscript(scope: owner, target: trace.target, replies: scenario.replies)
+      var mailbox = Mailbox(scope: owner, provider: provider, url: url)
+      let clock = Mutex(trace.start)
+      func worker(_ mailbox: Mailbox) -> MailboxWorker {
+        MailboxWorker(mailbox: mailbox, profile: "personal", now: { clock.withLock { $0 } })
+      }
+      var engine = worker(mailbox)
+      var inbox = try await engine.open(profile: "personal")
+      var undo: MailboxWorker.Undo?
       for step in scenario.steps {
         let expected = try #require(trace.expected[step.expect])
-        func submit(_ change: InboxChange?) throws {
-          try queue.submit(change, clock: clock, provider: &provider) {
-            bytes = try JSONEncoder().encode($0)
-          }
-        }
         switch step.command {
-        case .archive: try submit(.archive)
-        case .undo: try submit(.restore)
-        case .restart: queue = try JSONDecoder().decode(ArchiveQueue.self, from: bytes)
-        case .reconnect: try submit(nil)
+        case .archive:
+          let row = try #require(try await snapshot(inbox).rows.first { $0.message.id == trace.target })
+          undo = try await engine.archive(row, in: inbox)
+        case .undo:
+          try await engine.undo(try #require(undo), in: inbox)
+        case .restart:
+          await engine.close(inbox)
+          mailbox = Mailbox(scope: owner, provider: provider, url: url)
+          await mailbox.offline(true)
+          engine = worker(mailbox)
+          inbox = try await engine.open(profile: "personal")
+        case .reconnect:
+          await mailbox.offline(false)
         }
-        let saved = try JSONDecoder().decode(ArchiveQueue.self, from: bytes)
-        #expect(saved.target == target)
-        let actual = try Observation(
-          visible: queue.visible, stored: saved.stored, provider: provider.contains(target),
-          pending: saved.pending, revision: saved.revision, requests: provider.requests,
-          effects: provider.effects)
+        do { try await engine.reconnect() }
+        catch MailboxFailure.unavailable where !expected.pending.isEmpty {}
+        let visible = try await snapshot(inbox)
+        let saved = try await mailbox.read()
+        let bytes = Data(try #require(saved.document).utf8)
+        let document = try JSONDecoder().decode(Saved.self, from: bytes)
+        let pending = document.pending ?? []
+        #expect(pending.allSatisfy { $0.message.id == trace.target })
+        #expect(visible.revision == saved.revision)
+        #expect(visible.pending == pending.count)
+        #expect(visible.cacheOnly == (step.command == .restart))
+        let actual = await Observation(
+          visible: visible.rows.contains { $0.message.id == trace.target },
+          stored: document.messages.contains { $0.id == trace.target }, provider: provider.inInbox,
+          pending: pending.map { .init(action: $0.action.kind, at: $0.attempts.last?.at) },
+          revision: saved.revision.number, requests: provider.requests, effects: provider.effects)
         #expect(actual == expected, "\(scenario.connection) \(step.command)")
         replay.append(actual)
-        clock.milliseconds += 1000
+        clock.withLock { $0 += 1000 }
       }
-      #expect(provider.requests == scenario.replies.count)
+      #expect(await provider.requests == scenario.replies.count)
     }
 
     #expect(replay == baseline)
-    // A duplicate provider effect must fail parity even with an identical Inbox.
     let last = try #require(replay.indices.last)
     replay[last].effects += 1
     #expect(replay != baseline)
+  }
+
+  @Test func pageLosesToIntakeAndWindowSwitchDoesNotCancelArchive() async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    try seed(url, target: "132")
+    let owner = scope("race")
+    let provider = ArchiveTranscript(scope: owner, target: "132", replies: [.ok])
+    let mailbox = Mailbox(scope: owner, provider: provider, url: url)
+    let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
+    let first = try await worker.open(profile: "personal")
+    let second = try await worker.open(profile: "personal")
+    let row = try #require(try await snapshot(first).rows.first)
+    let original = try #require(try await mailbox.read().document)
+    try await worker.refresh { revision in
+      if revision.number == 0 {
+        _ = try await worker.archive(row, in: first)
+        await worker.close(first)
+      }
+      return MailboxDocument(
+        revision: revision,
+        document: original.replacingOccurrences(of: #""historyId":"1""#, with: #""historyId":"2""#),
+        cacheOnly: false)
+    }
+    let pending = try await snapshot(second)
+    #expect(pending.rows.isEmpty && pending.pending == 1 && pending.revision.number == 2)
+    await #expect(throws: MailboxFailure.invalidated) { try await worker.open(profile: "work") }
+    await #expect(throws: MailboxFailure.invalidated) { try await worker.archive(row, in: second) }
+    await worker.close(second)
+    // Let another page win the settlement CAS after the mutation took effect.
+    await mailbox.racePage(at: 3)
+    async let wake: Void = worker.reconnect()
+    async let online: Void = worker.reconnect()
+    _ = try await (wake, online)
+    let saved = try await mailbox.read()
+    #expect(saved.revision.number == 5)
+    #expect(saved.document?.contains(#""historyId":"3""#) == true)
+    #expect(await provider.requests == 1)
+    #expect(await provider.effects == 1)
+  }
+
+  @Test func recreatedTargetAndReplacementOwnersCannotConsumePendingWork() async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    try seed(url, target: "132")
+    let original = scope("original")
+    let provider = ArchiveTranscript(scope: original, target: "132", replies: [.ok])
+    let mailbox = Mailbox(scope: original, provider: provider, url: url)
+    let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
+    let first = try await worker.open(profile: "personal")
+    let row = try #require(try await snapshot(first).rows.first)
+    _ = try await worker.archive(row, in: first)
+    let queued = try Data(contentsOf: url)
+    await mailbox.invalidate()
+    await #expect(throws: MailboxFailure.invalidated) { try await worker.reconnect() }
+    for (replacement, profile) in [
+      (scope("original", account: "other"), "personal"), (scope("other"), "personal"),
+      (scope("original", epoch: "2"), "personal"), (scope("original"), "work"),
+    ] {
+      let other = ArchiveTranscript(scope: replacement, target: "132", replies: [.ok])
+      let replaced = Mailbox(scope: replacement, provider: other, url: url)
+      let stale = MailboxWorker(mailbox: replaced, profile: profile)
+      await #expect(throws: MailboxFailure.invalidated) { try await stale.reconnect() }
+      #expect(await other.requests == 0)
+    }
+    let fresh = scope("original")
+    let gmail = ArchiveTranscript(scope: fresh, target: "132", replies: [.ok])
+    let reopened = Mailbox(scope: fresh, provider: gmail, url: url)
+    let restarted = MailboxWorker(mailbox: reopened, profile: "personal")
+    await gmail.recreate()
+    await #expect(throws: MailboxFailure.invalidated) { try await restarted.reconnect() }
+    #expect(await gmail.requests == 0)
+    #expect(try Data(contentsOf: url) == queued)
+
+    // A restart renews the vault generation without changing the persistent epoch.
+    let renewed = scope("original")
+    let available = ArchiveTranscript(scope: renewed, target: "132", replies: [.ok])
+    let valid = Mailbox(scope: renewed, provider: available, url: url)
+    try await MailboxWorker(mailbox: valid, profile: "personal").reconnect()
+    #expect(await available.effects == 1)
   }
 #endif
