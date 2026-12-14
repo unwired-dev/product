@@ -83,6 +83,42 @@ async function opened(
   return unifiedMailbox(snapshot(stores), role);
 }
 
+// Graph throttles requests for mail older than the first Archive page.
+const archiveMailbox = (id: string) => {
+  const graph = createSyntheticGraph({
+    address: `${id}@example.invalid`,
+    pageSize: 50,
+  });
+  const provider = 'microsoft-graph' as const;
+  let throttled = true;
+  const inbox = createInboxStore(
+    {
+      ...graph.native,
+      graphRequest: (url, owner) => {
+        if (
+          throttled &&
+          url.includes('/archive/messages?') &&
+          url.includes('$filter=')
+        ) {
+          graph.fail({ status: 429 });
+        }
+        return graph.native.graphRequest(url, owner);
+      },
+    },
+    { provider, connection: id },
+  );
+  onTestFinished(() => inbox.forget());
+  return {
+    id,
+    provider,
+    inbox,
+    graph,
+    allow: () => {
+      throttled = false;
+    },
+  };
+};
+
 const scrollArchive = (stores: Stores) =>
   Promise.all(
     snapshot(stores).flatMap((mailbox) =>
@@ -250,6 +286,60 @@ describe('unified mailboxes across connections', () => {
     expect(rows(archive)).toStrictEqual([...expected, kept]);
     expect(archive.missing.map(({ id }) => id)).toStrictEqual(['bare']);
     expect(reads()).toStrictEqual(before);
+  });
+
+  it('keeps matching Graph IDs separate while one Archive download pauses and resumes', async () => {
+    expect.hasAssertions();
+    const work = archiveMailbox('work');
+    const home = archiveMailbox('home');
+    const stores = [work, home];
+    const expected = Array.from({ length: 201 }, (_, index) => {
+      const archive = { folder: 'archive', at: minute(index) };
+      const id = work.graph.deliver({ ...archive, subject: `Work ${index}` });
+      home.graph.deliver({ ...archive, subject: `Home ${index}` });
+      return [
+        ['work', id, `Work ${index}`],
+        ['home', id, `Home ${index}`],
+      ];
+    })
+      .toReversed()
+      .flat();
+
+    const paused = {
+      history: { downloaded: 50, complete: false, paused: true },
+    };
+    const complete = { history: { downloaded: 201, complete: true } };
+    for (const { inbox } of stores) {
+      await inbox.load();
+      await vi.waitFor(() => {
+        expect(inbox.getSnapshot()).toMatchObject(paused);
+      });
+    }
+    // Opening Archive synchronizes both connections. Only Work can finish.
+    work.allow();
+    await opened(stores, 'ARCHIVE');
+    await vi.waitFor(() => {
+      expect(work.inbox.getSnapshot()).toMatchObject(complete);
+      expect(home.inbox.getSnapshot()).toMatchObject(paused);
+    });
+    const archiveRows = () =>
+      unifiedMailbox(snapshot(stores), 'ARCHIVE').entries.map(
+        ({ mailbox, message }) => [mailbox.id, message.id, message.subject],
+      );
+    expect(archiveRows()).toStrictEqual(expected.slice(0, -2));
+    const workReads = work.graph.requests.length;
+    const homeReads = home.graph.requests.length;
+    await scrollArchive(stores);
+    expect(archiveRows()).toStrictEqual(expected.slice(0, -1));
+    expect(home.graph.requests).toHaveLength(homeReads);
+
+    home.allow();
+    await home.inbox.load();
+    await vi.waitFor(() => {
+      expect(home.inbox.getSnapshot()).toMatchObject(complete);
+      expect(archiveRows()).toStrictEqual(expected);
+    });
+    expect(work.graph.requests).toHaveLength(workReads);
   });
 
   it('drops a Microsoft connection without Archive from that mailbox only, and leaves All Inboxes unselected', async () => {
