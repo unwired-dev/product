@@ -904,6 +904,12 @@ restart. When the synthetic server recreates Archive with a new UIDVALIDITY and
 reuses the UID, the store rejects the change without a server write. The next
 search shows only the unread replacement at that UID.
 
+The same suite holds a local read of the old Archive until the open search
+shows the replacement beyond its 200 recent messages. When the old reply
+arrives, the search still lists the replacement once, with no further server
+read. Closing the search leaves the 200 recent messages. This check uses
+controlled IMAP and storage responses.
+
 The same suite checks a change of Trash folder during a saved search
 ([#4230](https://github.com/unwired-dev/product/issues/4230)). With a controlled
 IMAP provider, the new Trash folder leaves All Mail and the former one returns
