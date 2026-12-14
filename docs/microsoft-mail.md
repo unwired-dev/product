@@ -631,6 +631,14 @@ the refresh fails and Pins keeps the previous messages until a retry succeeds.
 If Graph then finds neither the conversation nor a message with that ID,
 Pins clears the list for that Thread.
 
+In `packages/mail-core/test/unified-mailboxes.test.ts`, two Microsoft connections
+each have 201 Archive messages with matching Graph IDs and receipt times but
+different subjects. While one download is paused after 50 messages, scrolling
+adds only the other connection’s oldest message to the 400 recent rows, without
+a Graph request. Retrying the paused connection brings the list to 402 messages,
+each shown once under its own connection, without querying the other mailbox.
+This test uses simulated Graph responses and storage.
+
 History tests in `packages/mail-core/test/microsoft-history.test.ts` download the
 Inbox, Sent Items, Archive and a folder of the mailbox's own while leaving out Deleted
 Items, list messages sharing one receipt across pages once each, also when messages
