@@ -25,6 +25,31 @@ is unavailable, report the blocked step rather than silently substituting
 another model. The lead verifies the integrated result before independent
 review. CI and automated PR reviews still follow [PR delivery](pull-request-babysitting.md).
 
+### Capacity and handoff
+
+Before delegating or retrying, check provider and harness signals for usage,
+rate limits, context space and concurrency. Stay within reported limits,
+including shared budgets across models. A catalog listing is not a quota.
+When capacity is unknown, keep routine work with the lead and run at most
+one delegate at a time. Never invent a quota or reset time.
+
+| Capacity signal       | Action                                                                                                                |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Astra low             | Reserve capacity for coordination and independent review. Prefer Opus or available Neon for implementation.           |
+| Opus low or exhausted | Prefer Astra or Neon for implementation without spending their reserved capacity.                                     |
+| Neon low              | Reserve it for optimization. Route ordinary implementation to Astra or Opus.                                          |
+| Astra exhausted       | Pause work requiring Astra, including review and rechecks. Do not substitute another reviewer or ship without review. |
+| Neon exhausted        | Continue independent work. Record optimization as deferred and keep any acceptance criterion that requires it open.   |
+
+Use an alternative only for flexible implementation work and only within the
+user's model choices. If no eligible model has capacity, pause that work.
+Respect retry-after or reset signals; do not busy-retry or bypass a shared
+limit. Keep briefs scoped to the relevant files and evidence. Before context
+runs out or work changes hands, record the revision, edits, decisions, checks
+and next unfinished step. Confirm the previous writer has stopped, reconcile
+its changes and resume there. Reuse valid evidence; rerun affected checks
+when inputs change.
+
 ## Implement
 
 1. Record `git status --short` and leave unrelated changes where they are. Use
@@ -177,12 +202,14 @@ components, styles, copy, icons, motion, notifications and accessibility labels.
 
 ## Decisions
 
-The implementer chooses reversible details within the acceptance criteria and
-records material assumptions. A question that remains, including how to prove
-a change, goes to the global `council` skill
+The lead decides routine, reversible details within the acceptance criteria
+without convening a panel and records material assumptions. A question that
+remains, including how to prove a change, goes to the global `council` skill
 (`~/.agents/skills/council/SKILL.md`; this rule invokes it), not to the user:
 use the three [implementation models](#model-routing) as read-only advisers
-instead of the default panel. Give them the question, options, recommendation,
+instead of the default panel. Apply [capacity limits](#capacity-and-handoff)
+to the panel too. If needed, collect the three opinions sequentially, not by
+substituting or skipping a member. Give them the question, options, recommendation,
 code, ADRs and requirements. Record the decision and any disagreement in the
 PR. Advice does not replace independent Astra review.
 

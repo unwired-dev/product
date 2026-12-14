@@ -13,14 +13,15 @@ relevant entries of the [domain index](GLOSSARY.md) and the nearest nested
 read those too: they explain why the code is shaped the way it is.
 
 Use the latest GPT Astra as lead. Follow [model routing](docs/agents/implementation-review.md#model-routing)
-for implementation, Neon optimization and independent Astra review, then
-deliver with the global `full-stop` skill.
+for implementation, Neon optimization and independent Astra review. Check
+[capacity](docs/agents/implementation-review.md#capacity-and-handoff) before
+delegating. Deliver with the global `full-stop` skill.
 
 ## Coding principles
 
 - State the acceptance criteria and the checks that prove them before you start.
-- Answer your own questions with the global `council` skill instead of asking the
-  user; see [Decisions](docs/agents/implementation-review.md#decisions).
+- Decide routine details directly. Use the global `council` skill for unresolved
+  questions; see [Decisions](docs/agents/implementation-review.md#decisions).
 - Make the smallest complete change. Match existing style, preserve unrelated
   working-tree changes and remove only code made unused by this task.
 - Packages are deep modules: read [packages/README.md](packages/README.md) before
