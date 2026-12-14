@@ -35,39 +35,47 @@ struct MailColors {
   var avatarEdge: Color { token(0xD8D8DB, 0x424243) }
 }
 
-public struct InboxView: View {
-  public struct Connection {
-    let address: String
-    let worker: MailboxWorker
-    let reconnect: () async -> Void
+public struct InboxConnection {
+  let address: String
+  let worker: MailboxWorker
+  let reconnect: () async -> Void
 
-    public init(address: String, worker: MailboxWorker, reconnect: @escaping () async -> Void) {
-      self.address = address
-      self.worker = worker
-      self.reconnect = reconnect
-    }
+  public init(address: String, worker: MailboxWorker, reconnect: @escaping () async -> Void) {
+    self.address = address
+    self.worker = worker
+    self.reconnect = reconnect
   }
+}
 
-  let connections: [Connection]
+public struct InboxView<Document: View>: View {
+  let connections: [InboxConnection]
+  let render: (ReaderBody.Rich, Binding<Bool>) -> Document
   @State private var connection = 0
 
-  public init(connections: [Connection]) { self.connections = connections }
+  public init(
+    connections: [InboxConnection], render: @escaping (ReaderBody.Rich, Binding<Bool>) -> Document
+  ) {
+    self.connections = connections
+    self.render = render
+  }
 
   public var body: some View {
     if connections.indices.contains(connection) {
       MailWindow(
         model: InboxModel(worker: connections[connection].worker), connections: connections,
-        connection: $connection
+        connection: $connection, render: render
       )
       .id(connection)
     }
   }
 }
 
-private struct MailWindow: View {
+private struct MailWindow<Document: View>: View {
   @State var model: InboxModel
-  let connections: [InboxView.Connection]
+  let connections: [InboxConnection]
   @Binding var connection: Int
+  let render: (ReaderBody.Rich, Binding<Bool>) -> Document
+  @State private var attempt = 0
   @Environment(\.colorScheme) private var scheme
   @Environment(\.dynamicTypeSize) private var type
   #if os(iOS)
@@ -129,7 +137,7 @@ private struct MailWindow: View {
       }
     }
     .tint(colors.primary)
-    .task { await model.observe(profile: "personal") }
+    .task(id: attempt) { await model.observe(profile: "personal") }
   }
 
   private var columns: some View {
@@ -203,7 +211,7 @@ private struct MailWindow: View {
 
   @ViewBuilder private func detail(narrow: Bool = false) -> some View {
     if let message = model.selected?.message {
-      Reader(model: model, message: message, compact: compact, narrow: narrow)
+      Reader(render: render, model: model, message: message, compact: compact, narrow: narrow)
         .id(message.id)
     } else {
       Text("No Thread Selected").font(scale == 1 ? .title3 : .body).foregroundStyle(colors.secondary)
@@ -290,7 +298,11 @@ private struct MailWindow: View {
         }
       }
     } else if model.unavailable {
-      ContentUnavailableView("Inbox Unavailable", systemImage: "lock")
+      ContentUnavailableView {
+        Label("Inbox Unavailable", systemImage: "lock")
+      } actions: {
+        Button("Try Again") { attempt += 1 }
+      }
     } else {
       ProgressView()
     }

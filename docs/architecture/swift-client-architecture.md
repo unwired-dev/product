@@ -235,7 +235,7 @@ membership and counters live outside the vault. Each connection owns a worker.
 subscribes per window. It clears the selection when the message leaves the Inbox or
 the subscription ends. The worker checks the subscription before and after the
 encrypted body read. Only [MailContent](../../native/mail-client/Sources/MailContent/MailContent.swift)
-output reaches the [nonpersistent reader](../../native/mail-client/Sources/MailPresentation/Reader.swift).
+output reaches the [nonpersistent reader host](../../apps/apple/Shared/IsolatedDocument.swift).
 Remote content and external navigation stay disabled.
 
 Run the [signed journey](../native-journeys.md#swift-inbox-pilot) separately from the

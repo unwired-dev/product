@@ -113,7 +113,8 @@
         "\(client)/Sources/MailPresentation/MailPresentation.swift", "final class InboxModel"),
       scenarios: [
         Scenario(
-          test: Reference(archive, "func windowsShareMailButNotSelection("),
+          test: Reference(
+            archive, "@Test(.timeLimit(.minutes(1))) @MainActor\n  func windowsShareMailButNotSelection("),
           covers: [.scopedSelection])
       ]),
     Workflow(

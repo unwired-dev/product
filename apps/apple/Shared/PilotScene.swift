@@ -12,7 +12,19 @@ import SwiftUI
   #endif
 
   // Every window awaits the same bootstrap. The vault, workers and provider outlive scenes.
-  private let workers = Task { () throws -> [InboxView.Connection] in
+  @MainActor private var workers: Task<[InboxConnection], any Error>?
+
+  @MainActor private func connections() async throws -> [InboxConnection] {
+    if let workers { return try await workers.value }
+    let pending = Task { try await bootstrap() }
+    workers = pending
+    do { return try await pending.value } catch {
+      workers = nil
+      throw error
+    }
+  }
+
+  private func bootstrap() async throws -> [InboxConnection] {
     guard let url = Bundle.main.url(forResource: "archive-v1", withExtension: "json"),
       let identifier = Bundle.main.bundleIdentifier, identifier.hasPrefix("dev.unwired.mock.")
     else { throw MailboxFailure.unavailable }
@@ -20,7 +32,7 @@ import SwiftUI
     let directory = URL.applicationSupportDirectory.appending(path: identifier)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let seed = try trace.seed()
-    var result = [InboxView.Connection]()
+    var result = [InboxConnection]()
     for (index, scenario) in trace.cases.enumerated() {
       let provider = try trace.provider(for: scenario, directory: directory)
       let mailbox = PilotMailbox(
@@ -28,7 +40,7 @@ import SwiftUI
       try await mailbox.prepare(seed: seed.document, bodies: seed.bodies)
       let worker = MailboxWorker(mailbox: mailbox, profile: "personal", now: trace.clock())
       result.append(
-        await InboxView.Connection(address: mailbox.address, worker: worker) {
+        InboxConnection(address: await mailbox.address, worker: worker) {
           await mailbox.reconnect()
         })
     }
@@ -55,18 +67,24 @@ struct PilotScene: Scene {
 
 #if PILOT_TESTING
   private struct PilotWindow: View {
-    @State private var mailboxes: [InboxView.Connection] = []
+    @State private var mailboxes: [InboxConnection] = []
     @State private var unavailable = false
 
     var body: some View {
       Group {
         if !mailboxes.isEmpty {
-          InboxView(connections: mailboxes)
+          InboxView(connections: mailboxes) { rich, fallback in
+            IsolatedDocument(rich: rich, fallback: fallback)
+          }
         } else if unavailable {
-          ContentUnavailableView("Inbox Unavailable", systemImage: "lock")
+          ContentUnavailableView {
+            Label("Inbox Unavailable", systemImage: "lock")
+          } actions: {
+            Button("Try Again") { unavailable = false }
+          }
         } else {
           ProgressView().task {
-            do { mailboxes = try await workers.value } catch { unavailable = true }
+            do { mailboxes = try await connections() } catch { unavailable = true }
           }
         }
       }

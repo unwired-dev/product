@@ -63,15 +63,17 @@ package actor ArchiveTranscript: GmailTransport {
         reply = replies[requests]
       } else if file != nil { reply = .ok }
       else { throw .invalidated }
-      state.requests += 1
+      var updated = state
+      updated.requests += 1
       if reply != .offline {
-        if desired == state.archived.contains(id) { state.effects += 1 }
-        if desired { state.archived.remove(id) } else { state.archived.insert(id) }
+        if desired == updated.archived.contains(id) { updated.effects += 1 }
+        if desired { updated.archived.remove(id) } else { updated.archived.insert(id) }
       }
       if let file {
-        do { try JSONEncoder().encode(state).write(to: file, options: .atomic) }
+        do { try JSONEncoder().encode(updated).write(to: file, options: .atomic) }
         catch { throw .unavailable }
       }
+      state = updated
       if reply != .ok { throw .unavailable }
     }
     var labels = state.archived.contains(id) ? [] : [#""INBOX""#]

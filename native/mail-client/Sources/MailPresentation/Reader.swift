@@ -1,8 +1,8 @@
 import MailDomain
 import SwiftUI
-import WebKit
 
-struct Reader: View {
+struct Reader<Document: View>: View {
+  let render: (ReaderBody.Rich, Binding<Bool>) -> Document
   let model: InboxModel
   let message: InboxMessage
   let compact, narrow: Bool
@@ -74,7 +74,7 @@ struct Reader: View {
       }
       if let body = model.body {
         if let rich = body.rich, !fallback {
-          IsolatedDocument(document: rich.document, fallback: $fallback)
+          render(rich, $fallback)
         } else {
           ScrollView {
             Text(body.plainText).frame(maxWidth: .infinity, alignment: .leading).textSelection(
@@ -114,70 +114,4 @@ struct Reader: View {
       .keyboardShortcut("e", modifiers: [])
       .disabled(!model.canArchive)
   }
-}
-
-#if os(iOS)
-  private typealias PlatformView = UIViewRepresentable
-#else
-  private typealias PlatformView = NSViewRepresentable
-#endif
-
-// Each selection gets a fresh web view. The only navigation is our own local document.
-private struct IsolatedDocument: PlatformView {
-  let document: String
-  @Binding var fallback: Bool
-
-  final class Coordinator: NSObject, WKNavigationDelegate {
-    let fail: () -> Void
-    init(fail: @escaping () -> Void) { self.fail = fail }
-
-    func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction) async
-      -> WKNavigationActionPolicy
-    {
-      action.navigationType == .other && action.targetFrame?.isMainFrame == true
-        && action.request.url?.absoluteString == "about:blank" ? .allow : .cancel
-    }
-
-    func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
-      fail()
-    }
-
-    func webView(
-      _ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
-      withError error: any Error
-    ) {
-      fail()
-    }
-
-    func webViewWebContentProcessDidTerminate(_ view: WKWebView) { fail() }
-  }
-
-  func makeCoordinator() -> Coordinator { Coordinator { fallback = true } }
-
-  private func makeView(_ context: Context) -> WKWebView {
-    let config = WKWebViewConfiguration()
-    config.websiteDataStore = .nonPersistent()
-    config.defaultWebpagePreferences.allowsContentJavaScript = false
-    let view = WKWebView(frame: .zero, configuration: config)
-    view.navigationDelegate = context.coordinator
-    view.allowsLinkPreview = false
-    view.loadHTMLString(document, baseURL: nil)
-    return view
-  }
-
-  #if os(iOS)
-    func makeUIView(context: Context) -> WKWebView { makeView(context) }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
-      view.navigationDelegate = nil
-      view.stopLoading()
-    }
-  #else
-    func makeNSView(context: Context) -> WKWebView { makeView(context) }
-    func updateNSView(_ nsView: WKWebView, context: Context) {}
-    static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
-      view.navigationDelegate = nil
-      view.stopLoading()
-    }
-  #endif
 }

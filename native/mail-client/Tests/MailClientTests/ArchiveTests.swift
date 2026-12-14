@@ -228,14 +228,17 @@
 
   @Test func signedTraceKeepsUnreadThroughLostRepliesAndRestart() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-    defer { try? FileManager.default.removeItem(at: directory) }
     let fixture = URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../Fixtures/archive-v1.json")
     let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: fixture))
     let scenario = try #require(trace.cases.first { $0.connection == "undo" })
     let provider = try trace.provider(for: scenario, directory: directory)
     let target = GmailMessageID(scope: provider.scope, id: "132", threadId: "original")
+    // A failed write must not consume a lost reply or publish the Archive to Refresh.
+    await #expect(throws: MailboxFailure.unavailable) { try await provider.request(.archive(target)) }
+    #expect(try await provider.request(.metadata(target)).body.contains("INBOX"))
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
     await #expect(throws: MailboxFailure.unavailable) { try await provider.request(.archive(target)) }
     await #expect(throws: MailboxFailure.unavailable) { try await provider.request(.restore(target)) }
     let reopened = try trace.provider(for: scenario, directory: directory)
