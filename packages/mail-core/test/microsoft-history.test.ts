@@ -1187,17 +1187,18 @@ describe('microsoft historical metadata backfill', () => {
     });
   });
 
-  it('pauses on throttling and stops for a refused grant, keeping its place', async () => {
+  it('keeps older mail available offline across relaunch after throttling and a refused grant', async () => {
     expect.hasAssertions();
     const graph = createGraph();
-    delivered(graph, 120, 'inbox');
-    let refusal: number | undefined = 429;
-    const inbox = createInbox(refusingAfter(graph, 1, () => refusal));
+    const ids = delivered(graph, 260, 'inbox').toReversed();
+    let refusal = 429;
+    const inbox = createInbox(refusingAfter(graph, 5, () => refusal));
     await inbox.load();
+    // Each page after the first repeats the previous page's oldest receipt.
     await vi.waitFor(() => {
       expect(progress(inbox)).toStrictEqual({
-        downloaded: 50,
-        total: 120,
+        downloaded: 246,
+        total: ids.length,
         complete: false,
         paused: true,
       });
@@ -1206,14 +1207,46 @@ describe('microsoft historical metadata backfill', () => {
     refusal = 401;
     await inbox.load();
     await vi.waitFor(() => {
-      expect(ready(inbox.getSnapshot()).sync).toBe('authentication');
+      expect(ready(inbox.getSnapshot())).toMatchObject({
+        sync: 'authentication',
+        history: { downloaded: 246, complete: false },
+      });
     });
-    expect(progress(inbox)?.downloaded).toBe(50);
+    inbox.forget();
 
-    refusal = undefined;
-    await inbox.load();
-    await backfilled(inbox);
-    expect(progress(inbox)?.downloaded).toBe(120);
+    const earlier = historyListings(graph);
+    graph.requests.length = 0;
+    const relaunched = createInbox(graph.native);
+    const visible = () =>
+      ready(relaunched.getSnapshot()).messages.map(({ id }) => id);
+    await relaunched.showSaved();
+    const recent = visible();
+    await relaunched.showOlder('INBOX');
+    expect({
+      recent,
+      scrolled: visible(),
+      requests: graph.requests,
+    }).toStrictEqual({
+      recent: ids.slice(0, 200),
+      scrolled: ids.slice(0, 246),
+      requests: [],
+    });
+
+    graph.fail({ status: 401 });
+    await relaunched.load();
+    expect(ready(relaunched.getSnapshot()).sync).toBe('authentication');
+    expect(visible()).toStrictEqual(ids.slice(0, 246));
+
+    await relaunched.load();
+    await backfilled(relaunched);
+    await relaunched.showOlder('INBOX');
+    expect({
+      downloaded: progress(relaunched)?.downloaded,
+      messages: visible(),
+      repeated: historyListings(graph).filter((entry) =>
+        earlier.includes(entry),
+      ),
+    }).toStrictEqual({ downloaded: ids.length, messages: ids, repeated: [] });
   });
 
   it('downloads a large folder in bounded pages', async () => {
@@ -1458,6 +1491,55 @@ describe('microsoft downloaded history in lists and search', () => {
     await relaunched.openView(replacement);
     await relaunched.showOlder(replacement, Infinity);
     expect(shown(relaunched, replacement)).toStrictEqual(ids.toReversed());
+  });
+
+  it('rejects a pending move from downloaded history when Outlook recreates the destination by name', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const projects = graph.createFolder('Projects');
+    const ids = delivered(graph, 300, 'inbox').toReversed();
+    const inbox = createInbox(refusingAfter(graph, 5, () => 503));
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(progress(inbox)?.paused).toBe(true);
+    });
+    await inbox.showOlder('INBOX');
+    const older = defined(ready(inbox.getSnapshot()).messages.at(200));
+    graph.failModify({ code: 'unavailable' });
+    const move = gmailAction.move(projects);
+    await inbox.organize(older, move);
+    expect(shown(inbox, 'INBOX')).not.toContain(older.id);
+    inbox.forget();
+
+    graph.deleteFolder(projects);
+    const replacement = graph.createFolder('Projects');
+    const own = delivered(graph, 1, replacement);
+    const earlier = historyListings(graph);
+    const relaunched = createInbox(graph.native);
+    await relaunched.showSaved();
+    expect(ready(relaunched.getSnapshot()).pending).toBe(1);
+    await relaunched.load();
+    await backfilled(relaunched);
+    expect(ready(relaunched.getSnapshot())).toMatchObject({
+      pending: 0,
+      notice: { kind: 'rejected', action: move },
+    });
+    await relaunched.showOlder('INBOX', 100);
+    const folders = await downloaded(graph);
+    const attempt = { message: older.id, folder: projects };
+    expect({
+      attempts: graph.modifies,
+      repeated: historyListings(graph)
+        .slice(earlier.length)
+        .filter((page) => earlier.includes(page)),
+      inbox: shown(relaunched, 'INBOX'),
+      projects: folders.get(replacement),
+    }).toStrictEqual({
+      attempts: [attempt, attempt],
+      repeated: [],
+      inbox: ids,
+      projects: own,
+    });
   });
 
   it('searches a folder through its whole downloaded history, asking Microsoft nothing', async () => {
@@ -2135,6 +2217,50 @@ describe('microsoft downloaded history in lists and search', () => {
       moves: 1,
       inbox: sorted(ids.filter((id) => id !== older.id)),
       archive: [older.id],
+    });
+  });
+
+  it('recovers a lost Move to Inbox reply for mail older than the paused download', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const [left, restored] = delivered(graph, 2, 'deleteditems');
+    const newer = delivered(graph, 260, 'inbox').toReversed();
+    const inbox = createInbox(refusingAfter(graph, 1, () => 503));
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(progress(inbox)).toMatchObject({ downloaded: 50, paused: true });
+    });
+    await inbox.openView('TRASH');
+    const deleted = defined(
+      listOf(inbox, 'TRASH')?.messages.find(({ id }) => id === restored),
+    );
+    graph.failModify({ lost: true });
+    await inbox.organize(deleted, gmailAction.restore('TRASH'));
+    expect(graph.folderOf(deleted.id)).toBe('inbox');
+    inbox.forget();
+
+    const earlier = historyListings(graph);
+    const relaunched = createInbox(graph.native);
+    await relaunched.showSaved();
+    expect(ready(relaunched.getSnapshot()).pending).toBe(1);
+    await relaunched.load();
+    await backfilled(relaunched);
+    await relaunched.showOlder('INBOX');
+
+    const resumed = historyListings(graph).slice(earlier.length);
+    expect(resumed.filter((entry) => earlier.includes(entry))).toStrictEqual(
+      [],
+    );
+    expect({
+      pending: ready(relaunched.getSnapshot()).pending,
+      moves: graph.modifies,
+      inbox: shown(relaunched, 'INBOX'),
+      deleted: shown(relaunched, 'TRASH'),
+    }).toStrictEqual({
+      pending: 0,
+      moves: [{ message: restored, folder: 'inbox' }],
+      inbox: [...newer, restored],
+      deleted: [left],
     });
   });
 

@@ -67,13 +67,13 @@ const beforeHistoryReads = (
 ) => {
   const read = imap.native.imapHistory;
   let calls = 0;
-  vi.spyOn(imap.native, 'imapHistory').mockImplementation(
-    async (...request) => {
+  return vi
+    .spyOn(imap.native, 'imapHistory')
+    .mockImplementation(async (...request) => {
       calls += 1;
       before[calls]?.();
       return read(...request);
-    },
-  );
+    });
 };
 
 // Refuses every history read of the folder as gone, counting the refusals.
@@ -243,6 +243,62 @@ describe('imap historical metadata backfill', () => {
     expect(new Set(savedUids(imap, 'INBOX'))).toStrictEqual(new Set(uids));
   });
 
+  it('resumes a later pass within its saved UID range before fetching newer arrivals', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    const original = imap.deliver('INBOX', { subject: 'Already downloaded' });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    await completed(inbox);
+
+    // Discover UIDs 2–502, save 3–502, then lose the connection before UID 2.
+    const arrivals = fill(imap, 'INBOX', 501).toReversed();
+    const read = imap.native.imapHistory;
+    const history = vi
+      .spyOn(imap.native, 'imapHistory')
+      .mockImplementationOnce(read)
+      .mockImplementationOnce(read)
+      .mockRejectedValueOnce({ code: 'offline' });
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(history).toHaveBeenCalledTimes(3);
+    });
+
+    const checkSaved = async (
+      store: typeof inbox,
+      expected: readonly number[],
+    ) => {
+      const reads = imap.server.reads.length;
+      const uids = () =>
+        ready(store.getSnapshot()).messages.map(({ uid }) => uid);
+      const recent = expected.slice(0, 200);
+      expect(uids()).toStrictEqual(recent);
+      const end = store.searchHistory('INBOX');
+      await store.showOlder('INBOX', Infinity);
+      expect(uids()).toStrictEqual(expected);
+      end();
+      expect(uids()).toStrictEqual(recent);
+      expect(imap.server.reads).toHaveLength(reads);
+    };
+    await checkSaved(inbox, [...arrivals.slice(0, 500), original]);
+    inbox.forget();
+
+    const latest = imap.deliver('INBOX', { subject: 'Arrived while offline' });
+    history.mockClear();
+    const reopened = createImapInbox(imap.native);
+    await reopened.load();
+    await vi.waitFor(() => {
+      expect(historyOf(reopened)?.downloaded).toBe(503);
+    });
+    expect(
+      history.mock.calls.map(([, { above, below }]) => [above, below]),
+    ).toStrictEqual([
+      [2, 3],
+      [503, 504],
+    ]);
+    await checkSaved(reopened, [latest, ...arrivals, original]);
+  });
+
   it('replaces a paused Archive page when a new UIDVALIDITY reuses its UIDs on relaunch', async () => {
     expect.hasAssertions();
     const imap = createImap();
@@ -320,6 +376,58 @@ describe('imap historical metadata backfill', () => {
     expect(saved).toContain(arrived);
     expect(saved).not.toContain(expunged[0]);
     expect(saved).not.toContain(expunged[1]);
+  });
+
+  it('resumes at the first unchecked segment after a relaunch during expunge checks', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    const uids = fill(imap, 'INBOX', 1100);
+    const first = Number(uids[700]);
+    const second = Number(uids[200]);
+    const history = beforeHistoryReads(imap, {
+      // Both messages are saved before the last page downloads.
+      3: () => {
+        imap.expunge('INBOX', first);
+        imap.expunge('INBOX', second);
+      },
+      // The first segment has been checked and committed.
+      5: () => {
+        imap.server.historyFailure = 'offline';
+      },
+    });
+    const inbox = createImapInbox(imap.native);
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(historyOf(inbox)?.paused).toBe(true);
+    });
+    expect(
+      ready(inbox.getSnapshot()).messages.map(({ uid }) => uid),
+    ).toStrictEqual(uids.slice(-200).toReversed());
+    expect(new Set(savedUids(imap, 'INBOX'))).toStrictEqual(
+      new Set(uids.filter((uid) => uid !== first)),
+    );
+
+    history.mockClear();
+    imap.server.historyFailure = undefined;
+    const relaunched = createImapInbox(imap.native);
+    await relaunched.load();
+    await completed(relaunched);
+    expect(
+      history.mock.calls.map(([, { known }]) => new Set(known)),
+    ).toStrictEqual([
+      new Set(uids.slice(100, 600)),
+      new Set(uids.slice(0, 100)),
+    ]);
+
+    const reads = imap.server.reads.length;
+    const end = relaunched.searchHistory('INBOX');
+    await relaunched.showOlder('INBOX', Infinity);
+    const { messages } = ready(relaunched.getSnapshot());
+    end();
+    expect(messages.map(({ uid }) => uid)).toStrictEqual(
+      uids.filter((uid) => ![first, second].includes(uid)).toReversed(),
+    );
+    expect(imap.server.reads).toHaveLength(reads);
   });
 
   it('downloads a message that arrives during the last expunge check', async () => {
