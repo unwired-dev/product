@@ -35,6 +35,8 @@ private func escaped(_ text: String) -> String {
     .replacingOccurrences(of: ">", with: "&gt;", options: .literal)
 }
 
+private let htmlWhitespace = CharacterSet(charactersIn: " \t\n\r\u{C}")
+
 private struct Reader {
   var breaks = 0
   var text = ""
@@ -95,7 +97,8 @@ private struct Reader {
           markup.append("")
           try render(children, inLink: true)
           let label = String(decoding: text.utf8.dropFirst(start), as: UTF8.self)
-          if links.count < 200, visible(label), let href = attributes["href"],
+          if links.count < 200, visible(label),
+            let href = attributes["href"]?.trimmingCharacters(in: htmlWhitespace),
             destination(href) != nil
           {
             markup[position] = "<a data-link=\"\(links.count)\">"
@@ -116,7 +119,8 @@ private struct Reader {
     let dimensions = [attributes["width"], attributes["height"]].compactMap { $0 }
     let pixels = dimensions.compactMap { Int($0) }
     guard !pixels.contains(where: { $0 <= 1 }) else { return }
-    guard pixels.count == dimensions.count, let src = attributes["src"],
+    guard pixels.count == dimensions.count,
+      let src = attributes["src"]?.trimmingCharacters(in: htmlWhitespace),
       let reference = remoteImage(src)
     else {
       appendText(alt)
@@ -136,7 +140,7 @@ private func remoteImage(_ src: String) -> String? {
   url.scheme = "https"
   url.percentEncodedHost = url.percentEncodedHost?.lowercased()
   if url.port == 443 { url.port = nil }
-  if url.path.isEmpty { url.path = "/" }
+  if url.percentEncodedPath.isEmpty { url.path = "/" }
   url.fragment = nil
   return url.string
 }
