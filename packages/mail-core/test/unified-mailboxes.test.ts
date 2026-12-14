@@ -83,10 +83,10 @@ async function opened(
   return unifiedMailbox(snapshot(stores), role);
 }
 
-const scrollArchive = (stores: Stores) =>
+const scroll = (stores: Stores, role: Parameters<typeof unifiedMailbox>[1]) =>
   Promise.all(
     snapshot(stores).flatMap((mailbox) =>
-      (unifiedFolders(mailbox, 'ARCHIVE') ?? []).map((folder) =>
+      (unifiedFolders(mailbox, role) ?? []).map((folder) =>
         mailbox.inbox.showOlder(folder),
       ),
     ),
@@ -245,7 +245,7 @@ describe('unified mailboxes across connections', () => {
       bare.server.reads.length,
     ];
     const before = reads();
-    await scrollArchive(stores);
+    await scroll(stores, 'ARCHIVE');
     const archive = unifiedMailbox(snapshot(stores), 'ARCHIVE');
     expect(rows(archive)).toStrictEqual([...expected, kept]);
     expect(archive.missing.map(({ id }) => id)).toStrictEqual(['bare']);
@@ -363,6 +363,55 @@ describe('unified mailboxes across connections', () => {
       'INBOX',
       'Archive',
     ]);
+  });
+
+  it('reveals older mail once in All Mail, including a custom folder named Deleted Items', async () => {
+    expect.hasAssertions();
+    const { gmail, graph, stores } = await connections();
+    const mailboxes = stores.filter(({ provider }) => provider !== 'imap');
+    const folder = graph.createFolder('Deleted Items', 'inbox');
+    const older = gmail.deliver({ subject: 'Labelled', at: minute(0) });
+    gmail.label(older, gmail.createLabel('Projects'));
+    gmail.label(older, gmail.createLabel('Travel'));
+    graph.deliver({ folder, subject: 'Filed', at: minute(1) });
+    for (const role of ['SPAM', 'TRASH']) {
+      gmail.label(gmail.deliver({ subject: role }), role);
+    }
+    for (const excluded of ['junkemail', 'deleteditems']) {
+      graph.deliver({ folder: excluded, subject: excluded });
+    }
+    const recent = Array.from({ length: 200 }, (_, index) => {
+      const at = minute(201 - index);
+      gmail.deliver({ subject: `Gmail ${index}`, at });
+      graph.deliver({ folder, subject: `Outlook ${index}`, at });
+      return [
+        ['gmail', `Gmail ${index}`, allMail],
+        ['graph', `Outlook ${index}`, folder],
+      ];
+    }).flat();
+    for (const { inbox } of mailboxes) {
+      onTestFinished(() => inbox.forget());
+      await inbox.load();
+      await vi.waitFor(
+        () => {
+          expect(inbox.getSnapshot()).toMatchObject({
+            history: { complete: true, downloaded: 201 },
+          });
+        },
+        { timeout: 30_000 },
+      );
+    }
+    expect(rows(await opened(mailboxes, allMail))).toStrictEqual(recent);
+
+    const reads = () => [gmail.requests.length, graph.requests.length];
+    const before = reads();
+    await scroll(mailboxes, allMail);
+    expect(rows(unifiedMailbox(snapshot(mailboxes), allMail))).toStrictEqual([
+      ...recent,
+      ['graph', 'Filed', folder],
+      ['gmail', 'Labelled', allMail],
+    ]);
+    expect(reads()).toStrictEqual(before);
   });
 
   it('leaves an IMAP connection out of All Mail until its server marks one Junk and one Trash folder', async () => {

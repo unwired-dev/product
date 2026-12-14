@@ -2374,6 +2374,14 @@ with the same timestamp appear once in connection order. An IMAP folder named
 Archive without the special-use role stays out. The test uses controlled
 provider responses. Scrolling beyond the IMAP cache remains open in #4183.
 
+The same suite checks unified All Mail with controlled Gmail and Microsoft
+responses (#4260). Scrolling past 200 messages from each connection reveals
+one Gmail message with two labels and one message from a custom Outlook
+folder named **Inbox / Deleted Items**. Each appears once in date order,
+without another provider request. Gmail Spam and Trash and Outlook Junk
+Email and Deleted Items stay out. This checks the shared stores without
+live accounts or native scrolling.
+
 The #617 shared tests drive two controlled Gmail mailboxes through application
 lifecycles:
 
