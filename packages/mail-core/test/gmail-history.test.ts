@@ -190,9 +190,11 @@ const interruptedWrite = (
 
 // Holds commits that write history segments, as a fold does, once `hold` is called.
 const holdingSegmentWrites = (gmail: Gmail) => {
+  const reached = Promise.withResolvers<undefined>();
   const release = Promise.withResolvers<undefined>();
   let holding = false;
   return {
+    reached: reached.promise,
     hold: () => {
       holding = true;
     },
@@ -201,6 +203,7 @@ const holdingSegmentWrites = (gmail: Gmail) => {
       ...gmail.native,
       commitMailbox: async (...args) => {
         if (holding && Object.keys(args[3]?.segments ?? {}).length > 0) {
+          reached.resolve(undefined);
           await release.promise;
         }
         return gmail.native.commitMailbox(...args);
@@ -490,6 +493,49 @@ describe('gmail history backfill', () => {
     });
     await relaunched.load();
     expect(ready(relaunched.getSnapshot()).synchronizedAt).toBe(synchronizedAt);
+  });
+
+  it('keeps a deletion when another store tries to save an older history page', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const messages = mailbox(gmail, 300, 0);
+    const writes = holdingSegmentWrites(gmail);
+    onTestFinished(writes.release);
+    const first = createInbox(writes.native);
+    gmail.failPage('200', { code: 'unavailable' });
+    await first.load();
+    await vi.waitFor(() => {
+      expect(ready(first.getSnapshot()).history).toMatchObject({
+        downloaded: 200,
+        paused: true,
+      });
+    });
+
+    // The last page still includes the oldest message when it reaches storage.
+    writes.hold();
+    await first.load();
+    await writes.reached;
+    expect(ready(first.getSnapshot()).history?.paused).toBeUndefined();
+    gmail.remove(at(messages, -1));
+    const second = createInbox(gmail.native);
+    await second.load();
+    await backfilled(second);
+    writes.release();
+    await vi.waitFor(() => {
+      expect(ready(first.getSnapshot()).history?.paused).toBe(true);
+    });
+
+    const requests = gmail.requests.length;
+    const cache = await gmail.native.openMailbox();
+    const offline = createInbox({
+      ...gmail.native,
+      openMailbox: () => Promise.resolve({ ...cache, availability: 'retry' }),
+    });
+    await offline.load();
+    expect(ready(offline.getSnapshot()).history?.complete).toBe(true);
+    await offline.showOlder('INBOX', 100);
+    expect(ids(shown(offline, 'INBOX'))).toStrictEqual(messages.slice(0, -1));
+    expect(gmail.requests).toHaveLength(requests);
   });
 
   it('reveals equal-timestamp pages without duplicating folded changes', async () => {
