@@ -250,6 +250,19 @@ export function searchedHistory(
     return [];
   }
   const listed = new Set(cache.messages.map(({ id }) => id));
+  // A move may mark just one copy. Exclude that identity even if a stale copy comes first.
+  for (const { name } of history.segments) {
+    for (const row of read.get(name) ?? []) {
+      if (
+        row.left === true &&
+        row.folder === folder &&
+        row.uidValidity === cache.uidValidity &&
+        row.id === messageId(folder, cache.uidValidity, row.uid)
+      ) {
+        listed.add(row.id);
+      }
+    }
+  }
   return history.segments.flatMap(({ name }) =>
     (read.get(name) ?? []).filter((message) => {
       if (
