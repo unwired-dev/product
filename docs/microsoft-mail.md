@@ -654,6 +654,13 @@ still pending. Sync settles it without a second move and resumes the download
 without repeating a page. Archive holds the message once and the Inbox holds
 the other 299 messages.
 
+A restore test starts with two messages in Deleted Items and 260 newer messages
+in the Inbox. With the first 50 saved, synthetic Graph accepts **Move to Inbox**
+but loses the reply. After relaunch, sync clears the pending move without
+repeating it or downloading the first page again. Scrolling shows all 261
+messages in order, with the restored message last. The other message stays
+in Deleted Items.
+
 Another test pauses after saving 50 messages from a Projects folder. While the
 store is closed, synthetic Graph replaces Projects with a folder of the same name
 and a different ID. After relaunch, the old folder is gone from saved history.

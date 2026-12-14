@@ -2138,6 +2138,50 @@ describe('microsoft downloaded history in lists and search', () => {
     });
   });
 
+  it('recovers a lost Move to Inbox reply for mail older than the paused download', async () => {
+    expect.hasAssertions();
+    const graph = createGraph();
+    const [left, restored] = delivered(graph, 2, 'deleteditems');
+    const newer = delivered(graph, 260, 'inbox').toReversed();
+    const inbox = createInbox(refusingAfter(graph, 1, () => 503));
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(progress(inbox)).toMatchObject({ downloaded: 50, paused: true });
+    });
+    await inbox.openView('TRASH');
+    const deleted = defined(
+      listOf(inbox, 'TRASH')?.messages.find(({ id }) => id === restored),
+    );
+    graph.failModify({ lost: true });
+    await inbox.organize(deleted, gmailAction.restore('TRASH'));
+    expect(graph.folderOf(deleted.id)).toBe('inbox');
+    inbox.forget();
+
+    const earlier = historyListings(graph);
+    const relaunched = createInbox(graph.native);
+    await relaunched.showSaved();
+    expect(ready(relaunched.getSnapshot()).pending).toBe(1);
+    await relaunched.load();
+    await backfilled(relaunched);
+    await relaunched.showOlder('INBOX');
+
+    const resumed = historyListings(graph).slice(earlier.length);
+    expect(resumed.filter((entry) => earlier.includes(entry))).toStrictEqual(
+      [],
+    );
+    expect({
+      pending: ready(relaunched.getSnapshot()).pending,
+      moves: graph.modifies,
+      inbox: shown(relaunched, 'INBOX'),
+      deleted: shown(relaunched, 'TRASH'),
+    }).toStrictEqual({
+      pending: 0,
+      moves: [{ message: restored, folder: 'inbox' }],
+      inbox: [...newer, restored],
+      deleted: [left],
+    });
+  });
+
   it('marks read and archives revealed mail, which stays settled after a reload', async () => {
     expect.hasAssertions();
     const graph = createGraph();
