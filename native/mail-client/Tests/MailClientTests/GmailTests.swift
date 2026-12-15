@@ -289,23 +289,27 @@ func blockedActionResumesTheTailAfterRecovery(recovery: MailboxWorker.Recovery) 
   #expect(rows.count == 200 && rows.last?.message.id == "2")
 }
 
-@Test func historicalActionSurvivesBackfillAndConcurrentRefresh() async throws {
+@Test(arguments: [1, 2])
+func historicalActionSurvivesBackfillAndConcurrentRefresh(page: Int) async throws {
   let gmail = Gmail(count: 305)
   let worker = await gmail.worker()
   try await worker.refresh(allowBackfill: { false })
   let inbox = try await worker.open(profile: "personal")
   for _ in 0..<3 { try await worker.backfillStep() }
-  let target = try await worker.historyPage(2, in: inbox)[0]
+  // Page one ends at the Inbox boundary. Page two is already outside it.
+  let target = try await worker.historyPage(page, in: inbox)[99]
   try await worker.backfillStep()
   try await worker.organize(.read, target, in: inbox)
   await gmail.duringWrite {
-    await gmail.change(["305"], to: ["INBOX"], event: "labelsRemoved")
+    await gmail.change(["306"], to: ["INBOX"], event: "messagesAdded")
     try? await worker.refresh(allowBackfill: { false })
   }
   try await worker.reconnect()
   let settled = try await snapshot(inbox)
-  #expect(settled.pending == 0 && settled.rows.first?.message.unread == false)
-  #expect(try await !worker.historyPage(2, in: inbox)[0].message.unread)
+  #expect(settled.pending == 0 && settled.rows.first?.message.id == "306")
+  #expect(await gmail.requests == 1)
+  #expect(!settled.rows.contains { $0.message.id == target.message.id })
+  #expect(try await !worker.historyPage(page, in: inbox)[99].message.unread)
   await gmail.change([target.message.id], to: nil, event: "messagesDeleted")
   try await worker.refresh(allowBackfill: { false })
   await #expect(throws: MailboxFailure.invalidated) { try await worker.organize(.star, target, in: inbox) }
@@ -322,4 +326,9 @@ func blockedActionResumesTheTailAfterRecovery(recovery: MailboxWorker.Recovery) 
   var ids = [String]()
   for index in 0..<3 { ids += try await worker.historyPage(index, in: inbox).map(\.message.id) }
   #expect(ids == (1...205).reversed().map(String.init))
+  let restored = try #require(try await worker.historyPage(2, in: inbox).first { $0.message.id == "2" })
+  await gmail.change(["2"], to: nil, event: "messagesDeleted")
+  await gmail.change((6...205).map(String.init), to: ["INBOX"], event: "labelsRemoved")
+  try await worker.refresh()
+  await #expect(throws: MailboxFailure.invalidated) { try await worker.organize(.star, restored, in: inbox) }
 }

@@ -292,6 +292,9 @@ public actor MailboxWorker {
         }
         let latest = target(in: current)
         let changed = latest != target(in: observed)
+        // Eviction from the Inbox is ambiguous. Keep the head for a fresh
+        // membership read, unlike an explicit deletion in the history overlay.
+        if changed && latest == nil { return }
         let cached = latest?.message
         defer { current.pending?.removeFirst() }
         if let catalog, current.labels == observed.labels { current.adopt(catalog) }
@@ -402,9 +405,7 @@ public actor MailboxWorker {
     guard try await mailbox.read().revision == base.revision, windows[inbox.id] != nil else {
       throw MailboxFailure.conflict
     }
-    let segments = history.displayed.segments
-    let segment = segments.indices.contains(index) ? segments[index].name : nil
-    return rows.compactMap { row in
+    return rows.compactMap { row, segment in
       let message = state.project(row)
       guard message.inView("ALL_MAIL") else { return nil }
       return Row(window: inbox.id, message: message, source: (segment, row))

@@ -44,16 +44,20 @@ struct GmailHistory: Codable, Sendable {
 
   var displayed: Pass { previous ?? current }
 
-  func page(_ index: Int, from store: any GmailHistoryStore) async throws -> [InboxMessage] {
+  func page(
+    _ index: Int, from store: any GmailHistoryStore
+  ) async throws -> [(message: InboxMessage, segment: String?)] {
     let segments = displayed.segments
     guard segments.indices.contains(index) || index == 0 && segments.isEmpty else { return [] }
-    let rows = segments.isEmpty ? [] : try await segments[index].read(from: store)
-    guard !changes.isEmpty else { return rows }
+    let segment = segments.isEmpty ? nil : segments[index]
+    let rows = try await segment?.read(from: store) ?? []
+    guard !changes.isEmpty else { return rows.map { ($0, segment?.name) } }
     // Place each restoration between consecutive page boundaries, including
     // either end of a completed pass. Never scan the whole archive for one page.
     let upper = index == 0 ? nil : try await segments[index - 1].read(from: store).last
     let lower = index + 1 >= segments.count && displayed.complete == true ? nil : rows.last
     var merged = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let stored = merged.keys
     for change in changes {
       merged[change.id] = nil
       guard let row = change.message,
@@ -61,7 +65,8 @@ struct GmailHistory: Codable, Sendable {
         lower.map({ !InboxMessage.newer($0, row) }) != false else { continue }
       merged[row.id] = row
     }
-    return merged.values.sorted(by: InboxMessage.newer)
+    // An overlay-only row loses its authority when that change disappears.
+    return merged.values.sorted(by: InboxMessage.newer).map { ($0, stored.contains($0.id) ? segment?.name : nil) }
   }
 
   var names: Set<String> { Set((current.segments + (previous?.segments ?? [])).map(\.name)) }
