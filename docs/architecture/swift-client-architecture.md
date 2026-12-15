@@ -195,7 +195,11 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
   A move names the current owner and live descriptor epoch. It writes ownership
   and the destination definition together, except that Default has no definition.
   The protected registration retains authenticated winners and version floors.
-  Mailbox handles recheck ownership after suspended work.
+  Mailbox handles recheck ownership after suspended work. A local move waits
+  for the connection's action queue to drain. If another device moves it first,
+  the destination can read cached Inbox rows without projecting or dispatching
+  the former Profile's pending actions. Those actions remain encrypted until
+  ownership returns or the recovery controls in #4277 can resolve them.
 
 The [hosted replay](../../native/private-inbox/integration/SyncTests.swift)
 uses independent Keychain services and controlled transport. Keep the maintained

@@ -24,7 +24,11 @@ import MailDomain
       if case .refresh = command { return }
       throw SyncFailure.recoveryRequired
     }
-    try await trust.perform(command)
+    // A completed trust command must not be retried because of a later mailbox failure.
+    switch command {
+    case .refresh, .move, .recover: break
+    default: return try await trust.perform(command)
+    }
     for attempt in 0...1 {
       do {
         try await reconcile()

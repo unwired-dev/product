@@ -6,7 +6,6 @@ private struct ProfileState {
   var state: Fields
   var definitions: [Fields]
   var owners: [Fields]
-  var readable = true
 
   var hasNonDefaultOwner: Bool {
     let removed = Set(definitions.compactMap {
@@ -58,7 +57,14 @@ private struct ProfileState {
     return true
   }
 
-  @MainActor mutating func learn(_ rows: [StoredPayload], store: RegistrationStore) throws {
+  // Merge against the latest registration after each network wait, including CAS replies.
+  @MainActor static func learn(_ rows: [StoredPayload], store: RegistrationStore) throws -> Bool {
+    var current = try ProfileState(store.saved().profiles)
+    return try current.merge(rows, store: store)
+  }
+
+  @MainActor private mutating func merge(_ rows: [StoredPayload], store: RegistrationStore) throws -> Bool {
+    var readable = true
     var changed = false
     let values = try store.openProfileRecords(
       rows.map {
@@ -108,6 +114,7 @@ private struct ProfileState {
       state["owners"] = owners
       try store.recordProfiles(state)
     }
+    return readable
   }
 }
 
@@ -142,12 +149,14 @@ extension SessionVault {
       .mutation, "productSync:declareMailProfileCapability",
       ["capabilityVersion": 1])
     guard !fence.fenced else { throw RegistrationError.unavailable }
-    var state = try ProfileState(store.saved().profiles)
+    var readable = true
     for prefix in ["profile.", "mailbox-profile."] {
-      try await pages(prefix) { try state.learn($0, store: store) }
+      try await pages(prefix) { rows in
+        if try !ProfileState.learn(rows, store: store) { readable = false }
+      }
     }
     // A bad definition must not hide a readable owner on a later page.
-    guard state.readable else { throw WriteFailure.changed }
+    guard readable else { throw WriteFailure.changed }
   }
 
   public func assign(_ connection: String, to profile: String) async throws -> Bool {
@@ -158,7 +167,20 @@ extension SessionVault {
     let saved = try store.saved()
     guard let mailbox = saved.connection(connection), let epoch = mailbox.epoch
     else { throw RegistrationError.unavailable }
-    var state = try ProfileState(saved.profiles)
+    // The session gate excludes mailbox commits through the end of the move.
+    if let cache = store.mailCache {
+      let receipt = mailbox.receipt
+      let clear = try await cache.perform { cache in
+        guard let text = try cache.readMailboxDocument(
+          connection: connection, address: receipt.address, subject: receipt.subject,
+          requireOwner: true).document else { return true }
+        guard let document = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+        else { return false }
+        return document["pending"] == nil || (document["pending"] as? [Any])?.isEmpty == true
+      }
+      guard clear, try store.saved().profiles == saved.profiles else { return false }
+    }
+    let state = try ProfileState(saved.profiles)
     let record = try store.publishedVault().ring.identifier("mailbox", mailbox.receipt.account)
     var writes = [[String: Any]]()
     var expected = [String: EncryptedPayload]()
@@ -191,8 +213,8 @@ extension SessionVault {
     guard ids.count == reply.payloads.count, ids.isSubset(of: expected.keys),
       !reply.committed || ids.count == expected.count
     else { throw RegistrationError.unavailable }
-    try state.learn(reply.payloads, store: store)
-    return state.readable && reply.committed
+    let readable = try ProfileState.learn(reply.payloads, store: store)
+    return readable && reply.committed
       && reply.payloads.allSatisfy { expected[$0.payloadIdentifier] == $0.encryptedPayload }
   }
 }

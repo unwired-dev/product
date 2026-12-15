@@ -194,6 +194,7 @@ import MailDomain
       case .unavailable, .offline: try vault.pauseSetup("interrupted")
       default: throw failure
       }
+      return try vault.state()
     }
     return try await synchronizeIfAvailable()
   }
@@ -293,25 +294,24 @@ extension SessionCoordinator {
         } else {
           try await reconfirm(.google)
         }
-      case .refresh where current.pendingDevice:
-        // An expired code also expires its Pending Device credential.
-        if current.provider == .google {
-          try await reconfirm(.google)
-        } else {
-          do {
-            try vault.beginSync()
-            try await vault.establish(replacing: false)
-          } catch SessionFailure.staleAuthentication {
-            try await renewSignIn(.apple)
-          }
-        }
+      case .refresh where current.pendingDevice && current.provider == .google:
+        try await reconfirm(.google)
       default: break
       }
       let sync = SyncCoordinator(vault: vault)
       do {
+        // An expired code also expires its Pending Device credential.
+        if case .refresh = command, current.pendingDevice, current.provider == .apple {
+          try vault.beginSync()
+          try await vault.establish(replacing: false)
+        }
         try await sync.synchronize(command)
       } catch SessionFailure.staleAuthentication {
-        guard case .confirmRevocation = command else { throw SessionFailure.staleAuthentication }
+        switch command {
+        case .confirmRevocation: break
+        case .refresh where current.pendingDevice && current.provider == .apple: break
+        default: throw SessionFailure.staleAuthentication
+        }
         try await renewSignIn(current.provider)
         try await sync.synchronize(command)
       }

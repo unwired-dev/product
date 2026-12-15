@@ -44,7 +44,8 @@ extension SessionVault {
   }
 
   public func beginSync() throws {
-    if try trust().pending, let expiry = (store.identity ?? store.session)?.tokenExpiresAt,
+    _ = try trust()
+    if let expiry = (store.identity ?? store.session)?.tokenExpiresAt,
       expiry <= Date().timeIntervalSince1970
     { throw RegistrationError.staleAuthentication }
     try store.adoptIdentity()
