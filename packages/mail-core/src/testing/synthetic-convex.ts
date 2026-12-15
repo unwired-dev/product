@@ -941,8 +941,15 @@ export class SyntheticConvex extends Context.Service<SyntheticConvex>()(
         // Every device of a synthetic account runs this build, so no older client fences Profiles.
         'productSync:declareMailProfileCapability': () =>
           success({ fenced: false }),
-        '/product-account/delete': ({ product }) =>
+        '/product-account/delete': ({ args, product }) =>
           Effect.gen(function* () {
+            const expected = args.expectedProductAccountId;
+            if (
+              expected !== undefined &&
+              expected !== product.productAccountId
+            ) {
+              return yield* reply(403, {});
+            }
             if (!state.deleted.includes(product.productAccountId)) {
               yield* changed((next) => {
                 next.deleted.push(product.productAccountId);
@@ -953,7 +960,10 @@ export class SyntheticConvex extends Context.Service<SyntheticConvex>()(
                 return yield* refuse('unavailable');
               }
             }
-            return yield* reply(200, { deleted: true });
+            return yield* reply(200, {
+              deleted: true,
+              productAccountId: expected,
+            });
           }),
       };
 
