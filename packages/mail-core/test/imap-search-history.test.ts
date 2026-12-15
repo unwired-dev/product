@@ -102,6 +102,20 @@ const holdChecks = (imap: Imap) => {
   };
 };
 
+const holdNextSegment = (imap: Imap) => {
+  const read = imap.native.openMailboxSegment;
+  const started = Promise.withResolvers<undefined>();
+  const resume = Promise.withResolvers<undefined>();
+  const segments = vi
+    .spyOn(imap.native, 'openMailboxSegment')
+    .mockImplementationOnce(async (scope, name) => {
+      started.resolve(undefined);
+      await resume.promise;
+      return read(scope, name);
+    });
+  return { segments, started, resume };
+};
+
 // Holds reads of segments saved from now on until released.
 const holdNewSegments = (imap: Imap) => {
   const saved = new Set(imap.segments.keys());
@@ -1028,16 +1042,7 @@ describe('saved search of IMAP downloaded history', () => {
     fill(imap, 'INBOX', 501);
     const inbox = await opened(imap);
     const reads = imap.server.reads.length;
-    const read = imap.native.openMailboxSegment;
-    const started = Promise.withResolvers<undefined>();
-    const resume = Promise.withResolvers<undefined>();
-    const segments = vi
-      .spyOn(imap.native, 'openMailboxSegment')
-      .mockImplementationOnce(async (scope, name) => {
-        started.resolve(undefined);
-        await resume.promise;
-        return read(scope, name);
-      });
+    const { segments, started, resume } = holdNextSegment(imap);
     const end = inbox.searchHistory('INBOX');
     const pending = inbox.showOlder('INBOX', Infinity);
     await started.promise;
@@ -1100,24 +1105,74 @@ describe('saved search of IMAP downloaded history', () => {
 });
 
 describe('paging through downloaded IMAP history', () => {
-  it('advances one row after another window replaces a paged segment', async () => {
+  it('keeps a page revealed while refreshing changes from another window', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    imap.cache.owner = 'same-owner';
+    fill(imap, 'INBOX', 550);
+    const inbox = await opened(imap);
+    const end = await searched(inbox, 'INBOX');
+    await inbox.showOlder('INBOX', 300);
+    // Load the saved page without starting a backfill that could invalidate its read.
+    const writer = createImapInbox(imap.native);
+    await writer.showSaved();
+    await writer.showOlder('INBOX', 350);
+    for (const subject of ['INBOX 50', 'INBOX 0']) {
+      await writer.organize(inboxRow(writer, subject), { kind: 'read' });
+    }
+    await vi.waitFor(() => {
+      expect(ready(writer.getSnapshot()).pending).toBe(0);
+    });
+
+    const { started, resume } = holdNextSegment(imap);
+    imap.cache.generation = 'generation-2';
+    const refresh = inbox.load();
+    await started.promise;
+    await inbox.showOlder('INBOX', 50);
+    end();
+    const revealed = ready(inbox.getSnapshot()).messages;
+    const { id } = inboxRow(inbox, 'INBOX 0');
+    const close = inbox.retainMessage(id);
+    const reading = inbox.readMessage(id);
+    resume.resolve(undefined);
+    await Promise.all([refresh, reading]);
+    expect(revealed).toHaveLength(550);
+    expect(ready(inbox.getSnapshot()).messages).toHaveLength(550);
+    expect(inboxRow(inbox, 'INBOX 0').unread).toBe(false);
+    expect(inbox.messageBody(id)?.kind).toBe('ready');
+    close();
+  });
+
+  it('keeps the page when another window replaces the segment again during refresh', async () => {
     expect.hasAssertions();
     const imap = createImap();
     fill(imap, 'INBOX', 205);
     const inbox = await opened(imap);
     await inbox.showOlder('INBOX', 3);
-    const writer = await opened(imap);
-    await writer.organize(inboxRow(writer, 'INBOX 204'), { kind: 'read' });
+    const selected = inboxRow(inbox, 'INBOX 4');
+    const writer = createImapInbox(imap.native);
+    await writer.showSaved();
+    await writer.showOlder('INBOX', 3);
+    await writer.organize(inboxRow(writer, 'INBOX 4'), { kind: 'read' });
+    const { started, resume } = holdNextSegment(imap);
+    const refresh = inbox.load();
+    await started.promise;
+    await writer.organize(inboxRow(writer, 'INBOX 3'), {
+      kind: 'archive',
+      destination: 'Archive',
+    });
     await vi.waitFor(() => {
       expect(ready(writer.getSnapshot()).pending).toBe(0);
     });
 
-    await inbox.load();
-    const before = ready(inbox.getSnapshot()).messages.length;
+    imap.server.failure = 'offline';
+    resume.resolve(undefined);
+    await refresh;
+    const page = () => subjects(ready(inbox.getSnapshot()).messages.slice(200));
+    expect(page()).toStrictEqual(['INBOX 4', 'INBOX 2']);
+    expect(inbox.message(selected.id)?.unread).toBe(false);
     await inbox.showOlder('INBOX', 1);
-    expect(subjects(ready(inbox.getSnapshot()).messages)).toStrictEqual(
-      range('INBOX', 204, 204 - before),
-    );
+    expect(page()).toStrictEqual(['INBOX 4', 'INBOX 2', 'INBOX 1']);
   });
 
   it('starts with the newest arrivals outside the cache across download passes', async () => {
