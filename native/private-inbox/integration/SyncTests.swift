@@ -262,7 +262,7 @@ extension PrivateInboxTests {
     #expect(try JSONDecoder().decode(MailboxDescriptor.self, from: bytes).epoch == record.epoch)
     google.beforeGmail = { _ = try? await recovery.restore() }
     await #expect(throws: MailboxFailure.invalidated) {
-      try await mailbox.request(.inbox(pageToken: nil))
+      try await mailbox.request(.list(label: "INBOX", pageToken: nil))
     }
     #expect(try third.load() == nil)
     #expect(try third.loadVault(account.id) == nil)
@@ -416,7 +416,7 @@ extension PrivateInboxTests {
     let saved = try #require(store.saved().profiles)
     #expect(String(decoding: saved, as: UTF8.self).contains("Personal"))
     await #expect(throws: MailboxFailure.invalidated) {
-      try await old.request(.inbox(pageToken: nil))
+      try await old.request(.list(label: "INBOX", pageToken: nil))
     }
     #expect(throws: (any Error).self) {
       try adapter.mailbox(account: account, connection: local.id, profile: "default")
@@ -437,7 +437,7 @@ extension PrivateInboxTests {
     #expect(try adapter.assignedProfile(local.id) == "work")
     fixture.backend.records[account.id]?[bad] = nil
     let access = try adapter.mailbox(account: account, connection: local.id, profile: "work")
-    _ = try await access.request(.inbox(pageToken: nil))
+    _ = try await access.request(.list(label: "INBOX", pageToken: nil))
     let wrong = MailboxWorker(mailbox: access, profile: "other")
     await #expect(throws: MailboxFailure.invalidated) { try await wrong.open(profile: "other") }
     _ = try await engine.synchronize(

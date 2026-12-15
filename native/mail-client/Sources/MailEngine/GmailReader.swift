@@ -1,0 +1,309 @@
+import Foundation
+import MailDomain
+
+extension InboxMessage {
+  static func newer(_ left: Self, _ right: Self) -> Bool {
+    (left.receivedAt, left.id) > (right.receivedAt, right.id)
+  }
+
+  func inView(_ label: String) -> Bool {
+    if label == "SPAM" || label == "TRASH" { return labels.contains(label) }
+    guard !labels.contains("SPAM"), !labels.contains("TRASH") else { return false }
+    if label == "ARCHIVED" { return Set(labels).isDisjoint(with: ["INBOX", "SENT", "DRAFT"]) }
+    return label == "ALL_MAIL" || labels.contains(label)
+  }
+
+  func withLabels(_ labels: [String]) -> Self {
+    var row = self
+    row.labels = labels
+    row.unread = labels.contains("UNREAD")
+    return row
+  }
+}
+
+struct GmailReader: Sendable {
+  let transport: any GmailTransport
+  let reads: ReadScheduler
+
+  struct Profile: Decodable {
+    let historyId: String
+    let messagesTotal: Int?
+  }
+
+  struct Page {
+    let ids: Set<String>
+    let rows: [InboxMessage]
+    let next: String?
+  }
+
+  struct Delta {
+    let id: String
+    let ids: Set<String>
+    let rows, arrivals: [InboxMessage]
+    let more: Bool
+  }
+
+  private struct ID: Decodable { let id: String }
+  private struct Listing: Decodable {
+    let messages: [ID]?
+    let nextPageToken: String?
+  }
+
+  private struct History: Decodable {
+    struct Record: Decodable {
+      struct Entry: Decodable { let message: ID }
+      let id: String
+      let messagesAdded, messagesDeleted, labelsAdded, labelsRemoved: [Entry]?
+    }
+    let historyId: String
+    let history: [Record]?
+    let nextPageToken: String?
+  }
+
+  private struct Metadata: Decodable {
+    struct Payload: Decodable {
+      struct Header: Decodable { let name, value: String }
+      let headers: [Header]?
+    }
+    let id, threadId, internalDate: String
+    let snippet: String?
+    let payload: Payload?
+    let labelIds: [String]?
+
+    func row(for expected: String) throws -> InboxMessage {
+      guard id == expected, !threadId.isEmpty, internalDate.wholeMatch(of: #/[0-9]{1,15}/#) != nil,
+        let milliseconds = Int64(internalDate)
+      else { throw MailboxFailure.unavailable }
+      let headers = payload?.headers ?? []
+      func header(_ key: String) -> String { headers.first { $0.name.lowercased() == key }?.value ?? "" }
+      let from = header("from").trimmingCharacters(in: .whitespaces)
+      var name = "", address = from
+      if let bracket = from.firstIndex(of: "<"), from.hasSuffix(">") {
+        name = from[..<bracket].trimmingCharacters(in: CharacterSet(charactersIn: " \"\t"))
+        address = from[bracket...].dropFirst().dropLast().trimmingCharacters(in: .whitespaces)
+      }
+      let labels = labelIds ?? []
+      var recipients = [String]()
+      if labels.contains("SENT") {
+        for field in headers where ["to", "cc", "bcc"].contains(field.name.lowercased()) {
+          for match in field.value.matches(of: #/[^<>,\s"]+@[^<>,\s"]+/#) {
+            let address = String(match.output).lowercased()
+            if !recipients.contains(address) { recipients.append(address) }
+          }
+        }
+      }
+      let list = header("list-id").firstMatch(of: #/<([^<>\s]+)>/#)?.1
+      // Formatting a fractional Date can truncate a millisecond and change row identity.
+      let seconds = Date(timeIntervalSince1970: Double(milliseconds / 1000)).ISO8601Format()
+      let received = String(seconds.dropLast()) + String(format: ".%03lldZ", milliseconds % 1000)
+      return InboxMessage(
+        id: id, threadId: threadId, sender: name.isEmpty ? address : name, address: address,
+        subject: header("subject"), preview: (snippet ?? "").replacingOccurrences(of: "&lt;", with: "<")
+          .replacingOccurrences(of: "&gt;", with: ">").replacingOccurrences(of: "&#39;", with: "'")
+          .replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&amp;", with: "&"),
+        receivedAt: received,
+        labels: labels, recipients: labels.contains("SENT") ? recipients : nil,
+        attachment: header("content-type").lowercased().hasPrefix("multipart/mixed") ? true : nil,
+        list: list?.lowercased() ?? "")
+    }
+  }
+
+  private func decode<T: Decodable>(_ reply: GmailReply) throws -> T {
+    if reply.status == 401 { throw MailboxFailure.authorizationRequired }
+    if reply.status == 403,
+      !["usageLimits", "rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded", "quotaExceeded"]
+        .contains(where: reply.body.contains) { throw MailboxFailure.authorizationRequired }
+    guard reply.status == 200,
+      let value = try? JSONDecoder().decode(T.self, from: Data(reply.body.utf8))
+    else { throw MailboxFailure.unavailable }
+    return value
+  }
+
+  func profile() async throws -> Profile {
+    let profile: Profile = try decode(await transport.request(.profile))
+    guard UInt64(profile.historyId) != nil, (profile.messagesTotal ?? 0) >= 0 else {
+      throw MailboxFailure.unavailable
+    }
+    return profile
+  }
+
+  func labels() async throws -> [GmailLabel] {
+    struct Catalog: Decodable {
+      struct Label: Decodable { let id, name: String; let type: String? }
+      let labels: [Label]?
+    }
+    let catalog: Catalog = try decode(await transport.request(.labels))
+    return (catalog.labels ?? []).filter { $0.type == "user" && GmailLabel.valid($0.id) }
+      .map { GmailLabel(id: $0.id, name: $0.name) }.sorted { $0.name < $1.name }
+  }
+
+  private func fetch(_ ids: Set<String>) async throws -> [InboxMessage] {
+    guard ids.allSatisfy({ $0.wholeMatch(of: #/[0-9A-Za-z]+/#) != nil }) else {
+      throw MailboxFailure.unavailable
+    }
+    return try await withThrowingTaskGroup(of: InboxMessage?.self) { group in
+      var remaining = ids.makeIterator()
+      func add() {
+        guard let id = remaining.next() else { return }
+        group.addTask {
+          try Task.checkCancellation()
+          let message = GmailMessageID(scope: transport.scope, id: id, threadId: "")
+          let reply = try await reads.metadata(message, on: transport)
+          if reply.status == 404 { return nil }
+          let value: Metadata = try decode(reply)
+          return try value.row(for: id)
+        }
+      }
+      for _ in 0..<4 { add() }
+      var rows = [InboxMessage]()
+      for try await row in group {
+        if let row { rows.append(row) }
+        add()
+      }
+      return rows.sorted(by: InboxMessage.newer)
+    }
+  }
+
+  // A nil page rejects only a saved continuation. Other failures preserve it.
+  func page(label: String?, token: String?) async throws -> Page? {
+    let reply = try await transport.request(.list(label: label, pageToken: token))
+    if token != nil && reply.status == 400 { return nil }
+    let listing: Listing = try decode(reply)
+    let listed = listing.messages ?? []
+    guard listed.count <= (label == nil ? 100 : 50),
+      listing.nextPageToken == nil || listing.nextPageToken != token && listing.nextPageToken != ""
+    else { throw MailboxFailure.unavailable }
+    let ids = Set(listed.map(\.id))
+    return try await Page(ids: ids, rows: fetch(ids), next: listing.nextPageToken)
+  }
+
+  func history(after start: String, observed: String) async throws -> Delta? {
+    let reply = try await transport.request(.history(after: start))
+    if reply.status == 404 { return nil }
+    let page: History = try decode(reply)
+    let records = page.history ?? []
+    let more = page.nextPageToken != nil
+    guard let end = UInt64(page.historyId), var last = UInt64(start), let boundary = UInt64(observed),
+      end >= last, !more || !records.isEmpty
+    else { throw MailboxFailure.unavailable }
+    var deleted = Set<String>(), changed = Set<String>(), added = Set<String>()
+    for record in records {
+      guard let id = UInt64(record.id), id > last, id <= end else { throw MailboxFailure.unavailable }
+      last = id
+      deleted.formUnion((record.messagesDeleted ?? []).map(\.message.id))
+      let arrivals = (record.messagesAdded ?? []).map(\.message.id)
+      changed.formUnion(arrivals)
+      changed.formUnion((record.labelsAdded ?? []).map(\.message.id))
+      changed.formUnion((record.labelsRemoved ?? []).map(\.message.id))
+      if id > boundary { added.formUnion(arrivals) }
+    }
+    let rows = try await fetch(changed.subtracting(deleted))
+    return Delta(
+      id: more ? String(last) : page.historyId, ids: deleted.union(changed), rows: rows,
+      arrivals: rows.filter { added.contains($0.id) && $0.unread && $0.inView("INBOX") }, more: more)
+  }
+
+  func membership(_ message: InboxMessage, change: Pending.Change? = nil) async throws -> [String]? {
+    struct Result: Decodable {
+      let id, threadId: String
+      let labelIds: [String]?
+    }
+    let target = GmailMessageID(scope: transport.scope, id: message.id, threadId: message.threadId)
+    let reply: GmailReply
+    if let change {
+      reply = try await transport.request(.modify(target, add: change.add, remove: change.remove))
+    } else {
+      reply = try await reads.metadata(target, on: transport)
+    }
+    if reply.status == 404 || change != nil && reply.status == 400 { return nil }
+    let result: Result = try decode(reply)
+    guard result.id == message.id, result.threadId == message.threadId else {
+      throw MailboxFailure.invalidated
+    }
+    return result.labelIds ?? []
+  }
+}
+
+extension GmailReader {
+  struct Step {
+    var done = false
+    var restart = false
+    var arrivals = [InboxMessage]()
+  }
+
+  private func list(
+    _ label: String, messages: inout [InboxMessage], listing: inout InboxState.View.Listing
+  ) async throws -> Bool {
+    let filter = ["ALL_MAIL", "ARCHIVED"].contains(label) ? nil : label
+    guard let page = try await page(label: filter, token: listing.pageToken) else {
+      listing.pageToken = nil
+      listing.seen = []
+      return true
+    }
+    let merged = (messages.filter { !page.ids.contains($0.id) } + page.rows.filter { $0.inView(label) })
+      .sorted(by: InboxMessage.newer)
+    let seen = Set(listing.seen).union(page.ids)
+    let verified = merged.filter { seen.contains($0.id) }
+    if page.next != nil && verified.count < 200 {
+      let retained = merged.filter { !seen.contains($0.id) }
+      messages = (verified + retained.prefix(200 - verified.count)).sorted(by: InboxMessage.newer)
+      listing.seen = verified.map(\.id)
+      listing.pageToken = page.next
+    } else {
+      messages = Array(verified.prefix(200))
+      listing.pageToken = nil
+    }
+    return false
+  }
+
+  func advance(_ state: inout InboxState, initial: Bool) async throws -> Step {
+    let checkpoint = state.checkpoint
+    let start = checkpoint.historyId
+    if initial || checkpoint.kind == "backfill" {
+      let id = initial ? try await profile().historyId : start
+      var listing = InboxState.View.Listing(
+        historyId: id, pageToken: checkpoint.pageToken, seen: checkpoint.seen ?? [])
+      var rows = state.messages
+      let restart = try await list("INBOX", messages: &rows, listing: &listing)
+      state.replaceInbox(rows)
+      state.notificationHistoryId = state.notificationHistoryId ?? id
+      state.checkpoint = restart || listing.pageToken != nil
+        ? .init(kind: "backfill", historyId: id, pageToken: listing.pageToken, seen: listing.seen)
+        : .init(historyId: id)
+      return Step(restart: restart)
+    }
+
+    if let index = state.views?.firstIndex(where: { $0.listing != nil }),
+      var view = state.views?[index], var listing = view.listing
+    {
+      let restart = try await list(view.label, messages: &view.messages, listing: &listing)
+      view.listing = restart || listing.pageToken != nil ? listing : nil
+      state.views?[index] = view
+      state.notificationHistoryId = state.notificationHistoryId ?? start
+      if view.listing == nil, let id = UInt64(listing.historyId), id < (UInt64(start) ?? 0) {
+        state.checkpoint = .init(historyId: listing.historyId)
+      }
+      return Step(restart: restart)
+    }
+
+    let observed = state.notificationHistoryId ?? start
+    guard let delta = try await history(after: start, observed: observed) else {
+      let profile = try await profile()
+      state.history?.restart()
+      state.history?.total = profile.messagesTotal
+      state.checkpoint = .init(kind: "backfill", historyId: profile.historyId, seen: [])
+      state.notificationHistoryId = String(max(UInt64(observed) ?? 0, UInt64(profile.historyId) ?? 0))
+      for index in state.views?.indices ?? 0..<0 {
+        state.views?[index].listing = .init(historyId: profile.historyId, seen: [])
+      }
+      return Step(restart: true)
+    }
+    state.checkpoint = .init(historyId: delta.id)
+    state.notificationHistoryId = String(max(UInt64(observed) ?? 0, UInt64(delta.id) ?? 0))
+    state.apply(delta.ids, rows: delta.rows)
+    let refill = state.checkpoint.kind == "backfill" || state.views?.contains { $0.listing != nil } == true
+    return Step(
+      done: !delta.more && !refill,
+      arrivals: delta.arrivals)
+  }
+}

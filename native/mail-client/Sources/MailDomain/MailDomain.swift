@@ -65,11 +65,20 @@ public struct GmailMessageID: Sendable, Equatable {
   }
 }
 
+public protocol GmailHistoryStore: MailboxStore {
+  func segment(_ name: String) async throws(MailboxFailure) -> String
+  func commit(
+    document: String, expectedRevision: MailboxRevision,
+    segments: [String: String], keep: Set<String>
+  ) async throws(MailboxFailure) -> MailboxRevision
+}
+
 public enum GmailRequest: Sendable {
-  case inbox(pageToken: String?)
+  case profile, labels
+  case history(after: String)
+  case list(label: String?, pageToken: String?)
   case metadata(GmailMessageID)
-  case archive(GmailMessageID)
-  case restore(GmailMessageID)
+  case modify(GmailMessageID, add: [String], remove: [String])
 }
 
 public struct GmailReply: Sendable {

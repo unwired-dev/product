@@ -49,9 +49,9 @@ package actor ArchiveTranscript: GmailTransport {
     let message: GmailMessageID
     switch request {
     case .metadata(let id): (message, desired) = (id, nil)
-    case .archive(let id): (message, desired) = (id, false)
-    case .restore(let id): (message, desired) = (id, true)
-    case .inbox: throw .invalidated
+    case .modify(let id, [], ["INBOX"]): (message, desired) = (id, false)
+    case .modify(let id, ["INBOX"], []): (message, desired) = (id, true)
+    default: throw .invalidated
     }
     guard message.scope == scope, message.id == target || file != nil else { throw .invalidated }
     let id = message.id

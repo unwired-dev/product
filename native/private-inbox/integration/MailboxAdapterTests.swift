@@ -60,7 +60,13 @@ extension PrivateInboxTests {
     }
     #expect(try Data(contentsOf: file) == before)
     #expect(try Data(contentsOf: otherFile) == otherBefore)
-    let committed = try await adapter.commit(document: "{}", expectedRevision: opened.revision)
+    let committed = try await adapter.commit(
+      document: "{}", expectedRevision: opened.revision, segments: ["page1": document], keep: ["page1"])
+    let segment = try await store.openMailboxSegment(connection: id, name: "page1", generation: generation)
+    #expect(segment["document"] as? String == document)
+    #expect(try await adapter.segment("page1") == document)
+    let encrypted = file.deletingLastPathComponent().appendingPathComponent("history/page1.enc")
+    #expect(try Data(contentsOf: encrypted).range(of: Data("Private pilot fixture".utf8)) == nil)
     #expect(committed.number == 2)
     let legacy = try await store.openMailbox(id)
     #expect(legacy["document"] as? String == "{}")
@@ -99,15 +105,22 @@ extension PrivateInboxTests {
     await #expect(throws: MailboxFailure.unavailable) {
       try await adapter.commit(document: document, expectedRevision: committed)
     }
-    await #expect(throws: MailboxFailure.unavailable) { try await adapter.request(.archive(message)) }
+    await #expect(throws: MailboxFailure.unavailable) { try await adapter.request(.modify(message, add: [], remove: ["INBOX"])) }
     store.cacheOnlyMailboxes.remove(id)
     store.verifiedMailboxes.insert(id)
 
-    _ = try await adapter.request(.inbox(pageToken: "a+b"))
+    _ = try await adapter.request(.list(label: "INBOX", pageToken: "a+b"))
     #expect(google.gmailRequests.last?.absoluteString.hasSuffix("labelIds=INBOX&maxResults=50&pageToken=a%2Bb") == true)
     _ = try await adapter.request(.metadata(message))
-    #expect(google.gmailRequests.last?.absoluteString.hasSuffix("/messages/101?format=metadata") == true)
-    let reply = try await adapter.request(.archive(message))
+    #expect(google.gmailRequests.last?.absoluteString.contains("/messages/101?format=metadata&metadataHeaders=From") == true)
+    _ = try await adapter.request(.history(after: "123"))
+    #expect(google.gmailRequests.last?.absoluteString.hasSuffix("/history?startHistoryId=123&maxResults=100") == true)
+    _ = try await adapter.request(.list(label: nil, pageToken: "a+b"))
+    #expect(google.gmailRequests.last?.absoluteString.hasSuffix("/messages?maxResults=100&pageToken=a%2Bb") == true)
+    google.gmailResponse = (200, Data(#"{"emailAddress":"wrong@example.test","historyId":"9"}"#.utf8))
+    await #expect(throws: MailboxFailure.invalidated) { try await adapter.request(.profile) }
+    google.gmailResponse = (200, Data(#"{"historyId":"7"}"#.utf8))
+    let reply = try await adapter.request(.modify(message, add: [], remove: ["INBOX"]))
     #expect(reply.status == 200)
     #expect(google.gmailRequests.last?.path.hasSuffix("/messages/101/modify") == true)
     let body = try #require(google.gmailBodies.last ?? nil)
@@ -117,7 +130,7 @@ extension PrivateInboxTests {
     await #expect(throws: MailboxFailure.unavailable) {
       try await adapter.request(.metadata(GmailMessageID(scope: adapter.scope, id: "101/attachments/a", threadId: "2")))
     }
-    _ = try await adapter.request(.restore(message))
+    _ = try await adapter.request(.modify(message, add: ["INBOX"], remove: []))
     let undoBody = try #require(google.gmailBodies.last ?? nil)
     #expect(try JSONDecoder().decode([String: [String]].self, from: undoBody) == [
       "addLabelIds": ["INBOX"], "removeLabelIds": [],
@@ -150,17 +163,17 @@ extension PrivateInboxTests {
     let replacement = AppleMailbox(try GmailMailboxAccess(
       store: store, gate: gate, account: account, connection: id))
     try store.markMailbox(id, access: "authorization")
-    await #expect(throws: MailboxFailure.invalidated) { try await adapter.request(.archive(message)) }
+    await #expect(throws: MailboxFailure.invalidated) { try await adapter.request(.modify(message, add: [], remove: ["INBOX"])) }
     await #expect(throws: MailboxFailure.authorizationRequired) { try await replacement.read() }
     google.refreshFailure = RegistrationError.gmailUnavailable
     await #expect(throws: MailboxFailure.authorizationRequired) {
-      try await other.request(.inbox(pageToken: nil))
+      try await other.request(.list(label: "INBOX", pageToken: nil))
     }
     google.refreshFailure = nil
     revoked = true
     await #expect(throws: MailboxFailure.deviceRevoked) { try await other.read() }
     #expect(try store.load() == nil)
-    #expect(google.gmailRequests.count == 4)
+    #expect(google.gmailRequests.count == 7)
   }
 
   @Test @MainActor func offlineArchiveReopensTheEncryptedQueue() async throws {

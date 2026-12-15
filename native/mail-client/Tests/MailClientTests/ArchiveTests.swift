@@ -145,11 +145,32 @@
       return MailboxRevision(scope: scope, number: file.revision)
     }
 
+    private var beforeHistory: (@Sendable () async throws -> Void)?
+    func duringHistory(_ action: @escaping @Sendable () async throws -> Void) { beforeHistory = action }
+
     func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
       guard valid, !cacheOnly else { throw .invalidated }
-      if replaceAtDispatch, case .archive = request { await provider.recreate() }
+      switch request {
+      case .labels: return GmailReply(status: 200, body: "{}")
+      case .history(let id):
+        if let action = beforeHistory {
+          beforeHistory = nil
+          do { try await action() } catch { throw .unavailable }
+        }
+        let next = id == "1" ? "2" : "3"
+        return GmailReply(status: 200, body: """
+          {"historyId":"\(next)","history":[{"id":"\(next)","labelsAdded":[{"message":{"id":"132"}}]}]}
+          """)
+      case .metadata(let id) where id.threadId.isEmpty:
+        let labels = await provider.inInbox ? #"["INBOX","UNREAD"]"# : "[]"
+        return GmailReply(status: 200, body: """
+          {"id":"132","threadId":"original","internalDate":"1797242400001","labelIds":\(labels)}
+          """)
+      default: break
+      }
+      if replaceAtDispatch, case .modify = request { await provider.recreate() }
       let reply = try await provider.request(request)
-      guard restoreUnread, case .restore = request else { return reply }
+      guard restoreUnread, case .modify(_, ["INBOX"], []) = request else { return reply }
       return GmailReply(status: reply.status, body: reply.body.replacingOccurrences(
         of: #"["INBOX"]"#, with: #"["INBOX","UNREAD","STARRED"]"#))
     }
@@ -161,7 +182,7 @@
   }
 
   private func message(_ id: String) -> String {
-    #"{"id":"\#(id)","threadId":"original","sender":"","address":"","subject":"","preview":"","receivedAt":"2026-12-14T10:00:00.000Z","unread":false,"labels":["INBOX"]}"#
+    #"{"id":"\#(id)","threadId":"original","sender":"","address":"","subject":"","preview":"","receivedAt":"2026-12-14T10:00:00.001Z","unread":false,"labels":["INBOX"]}"#
   }
 
   private func seed(_ url: URL, target: String, count: Int = 1, initiallyUnread: Bool = false) throws {
@@ -235,12 +256,12 @@
     let provider = try trace.provider(for: scenario, directory: directory)
     let target = GmailMessageID(scope: provider.scope, id: "132", threadId: "original")
     // A failed write must not consume a lost reply or publish the Archive to Refresh.
-    await #expect(throws: MailboxFailure.unavailable) { try await provider.request(.archive(target)) }
+    await #expect(throws: MailboxFailure.unavailable) { try await provider.request(.modify(target, add: [], remove: ["INBOX"])) }
     #expect(try await provider.request(.metadata(target)).body.contains("INBOX"))
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
-    await #expect(throws: MailboxFailure.unavailable) { try await provider.request(.archive(target)) }
-    await #expect(throws: MailboxFailure.unavailable) { try await provider.request(.restore(target)) }
+    await #expect(throws: MailboxFailure.unavailable) { try await provider.request(.modify(target, add: [], remove: ["INBOX"])) }
+    await #expect(throws: MailboxFailure.unavailable) { try await provider.request(.modify(target, add: ["INBOX"], remove: [])) }
     let reopened = try trace.provider(for: scenario, directory: directory)
     let id = GmailMessageID(scope: reopened.scope, id: "132", threadId: "original")
     let reply = try await reopened.request(.metadata(id))
@@ -347,17 +368,11 @@
     let first = try await worker.open(profile: "personal")
     let second = try await worker.open(profile: "personal")
     let row = try #require(try await snapshot(first).rows.first)
-    let original = try #require(try await mailbox.read().document)
-    try await worker.refresh { revision in
-      if revision.number == 0 {
-        _ = try await worker.archive(row, in: first)
-        await worker.close(first)
-      }
-      return MailboxDocument(
-        revision: revision,
-        document: original.replacingOccurrences(of: #""historyId":"1""#, with: #""historyId":"2""#),
-        cacheOnly: false)
+    await mailbox.duringHistory {
+      _ = try await worker.archive(row, in: first)
+      await worker.close(first)
     }
+    try await worker.refresh()
     let pending = try await snapshot(second)
     #expect(pending.rows.isEmpty && pending.pending == 1 && pending.revision.number == 2)
     await #expect(throws: MailboxFailure.invalidated) { try await worker.open(profile: "work") }
@@ -454,15 +469,10 @@
     let mailbox = Mailbox(scope: owner, provider: provider, url: url)
     let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
-    let page = try #require(try await mailbox.read().document)
     for pair in 1...pairs {
       let row = try #require(try await snapshot(inbox).rows.first)
       let receipt = try await worker.archive(row, in: inbox)
-      if pair == pairs {
-        try await worker.refresh { revision in
-          MailboxDocument(revision: revision, document: unread(page), cacheOnly: false)
-        }
-      }
+      if pair == pairs { try await worker.refresh() }
       try await worker.undo(receipt, in: inbox)
     }
     let queued = try await snapshot(inbox)
@@ -471,10 +481,7 @@
 
     await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
     if lostReply {
-      let empty = page.replacingOccurrences(of: message("132"), with: "")
-      try await worker.refresh { revision in
-        MailboxDocument(revision: revision, document: empty, cacheOnly: false)
-      }
+      try await worker.refresh()
       #expect(try await snapshot(inbox).rows.first?.message.unread == true)
       await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
     }
