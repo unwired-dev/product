@@ -34,7 +34,9 @@ account. During a switch, link completion or pending proof check, the vault trea
 a different identity's deletion as an identity mismatch and keeps the saved data.
 
 When deletion starts while a ticket is live, completion verifies the Trusted
-Device proof before returning `PRODUCT_ACCOUNT_DELETED` with the ticket's
-`productAccountId`. The vault accepts this response only for its saved account.
+Device Credential against its stored digest before returning
+`PRODUCT_ACCOUNT_DELETED` with the ticket's `productAccountId`. A legacy device
+without a digest receives `TRUSTED_DEVICE_RECONNECT_REQUIRED` and no account ID.
+The vault accepts a deletion response only for its saved account.
 A tombstone for the proposed sign-in instead returns `SIGN_IN_IDENTITY_OWNED`,
 so even an earlier host keeps the saved account.

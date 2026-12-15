@@ -20,6 +20,7 @@ import {
   requireTrustedDeviceProof,
   signInProviderForIssuer,
   signInProvidersForAccount,
+  throwTrustedDeviceReconnectRequired,
   trustedDeviceCredentialArgs,
   trustedDeviceCredentialDigest,
 } from './productAccountAuth.js';
@@ -239,7 +240,7 @@ export const complete = internalMutation({
       identity,
       { ...args, trustedDeviceId },
     );
-    await requireTrustedDeviceProof(
+    const proof = await requireTrustedDeviceProof(
       ctx,
       {
         deviceCredentialEnforcementActivatedAt:
@@ -251,8 +252,11 @@ export const complete = internalMutation({
         trustedDeviceId,
       },
     );
-    // Only the device that proved ownership may learn which account was deleted.
     if (await productAccountDeletionIsFenced(ctx, account._id)) {
+      // A legacy device ID alone cannot authorize disclosing the deleted account.
+      if (proof !== 'credential') {
+        throwTrustedDeviceReconnectRequired();
+      }
       throw new ConvexError({
         code: productAccountDeletedCode,
         productAccountId: account._id,
