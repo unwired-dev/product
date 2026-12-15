@@ -5155,7 +5155,7 @@ final class WindowTests: XCTestCase {
       let subject = String(format: "\(prefix) update %03d", index % 5 + 1)
       let start = uptime()
       row(subject).click()
-      return (start, until(body("\(subject) body.", in: window), from: start))
+      return (start, until(webText("\(subject) body.", in: window), from: start))
     }
     let providers = ["Outlook", "Gmail"]
     for (index, provider) in providers.enumerated() {
