@@ -1105,6 +1105,29 @@ describe('saved search of IMAP downloaded history', () => {
 });
 
 describe('paging through downloaded IMAP history', () => {
+  it('restores just the selected row when a cache refresh interrupts the lookup', async () => {
+    expect.hasAssertions();
+    const imap = createImap();
+    fill(imap, 'INBOX', 205);
+    const first = await opened(imap);
+    await first.showOlder('INBOX');
+    const { id } = inboxRow(first, 'INBOX 0');
+    first.forget();
+
+    const inbox = createImapInbox(imap.native);
+    await inbox.showSaved();
+    const { started, resume } = holdNextSegment(imap);
+    const restoring = inbox.showOlder('INBOX', { id });
+    await started.promise;
+    imap.server.failure = 'offline';
+    await inbox.load();
+    resume.resolve(undefined);
+    await restoring;
+    expect(
+      subjects(ready(inbox.getSnapshot()).messages.slice(200)),
+    ).toStrictEqual(['INBOX 0']);
+  });
+
   it('keeps a page revealed while refreshing changes from another window', async () => {
     expect.hasAssertions();
     const imap = createImap();

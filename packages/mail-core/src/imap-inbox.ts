@@ -5067,8 +5067,26 @@ export function createImapInbox(
       if (count === Infinity && historySearches.has(folder)) {
         return runLogged(readSearched(folder));
       }
-      return typeof count !== 'number' ||
-        (Number.isSafeInteger(count) && count > 0)
+      if (typeof count !== 'number') {
+        // A refresh invalidates a page read. Recheck a restored selection
+        // against the new cache before the window decides it is gone.
+        const scope = opened;
+        return runLogged(
+          Effect.gen(function* () {
+            if (scope === undefined) {
+              return;
+            }
+            while (owns(scope)) {
+              const before = document;
+              yield* readPage(folder, count);
+              if (document === before) {
+                return;
+              }
+            }
+          }),
+        );
+      }
+      return Number.isSafeInteger(count) && count > 0
         ? runLogged(readPage(folder, count))
         : Promise.resolve();
     },

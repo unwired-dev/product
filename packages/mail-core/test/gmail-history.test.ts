@@ -780,6 +780,40 @@ describe('gmail history backfill', () => {
     });
   });
 
+  it('restores a selection across a concurrent cache refresh', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const id = at(mailbox(gmail, 205, 0), 204);
+    const first = createInbox(gmail.native);
+    await first.load();
+    await backfilled(first);
+    first.forget();
+    const reached = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    const inbox = createInbox({
+      ...gmail.native,
+      openMailboxSegment: async (...args) => {
+        reached.resolve(undefined);
+        await release.promise;
+        return gmail.native.openMailboxSegment(...args);
+      },
+    });
+    await inbox.showSaved();
+    const restoring = inbox.showOlder('INBOX', { id });
+    await reached.promise;
+    const before = inbox.getSnapshot();
+    const refreshing = inbox.load();
+    try {
+      await vi.waitFor(() => {
+        expect(inbox.getSnapshot()).not.toBe(before);
+      });
+    } finally {
+      release.resolve(undefined);
+    }
+    await Promise.all([restoring, refreshing]);
+    expect(ids(shown(inbox, 'INBOX')).slice(200)).toStrictEqual([id]);
+  });
+
   it('reveals one batch of downloaded history per scroll', async () => {
     expect.hasAssertions();
     const gmail = createGmail();

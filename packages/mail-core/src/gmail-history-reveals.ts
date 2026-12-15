@@ -392,43 +392,49 @@ export function createHistoryReveals<E>({
   };
   // Read one segment at a time. A later change wins even when the original segment
   // still lists the message, or its new folder has not downloaded that far yet.
-  const restore = (label: string, id: string) =>
-    revealing.withPermit(
+  const restore = (label: string, id: string) => {
+    const entry = reveals.get(label);
+    if (entry === undefined) {
+      return Effect.void;
+    }
+    return revealing.withPermit(
       Effect.gen(function* () {
-        const current = snapshot();
-        const history = historyOf(current?.document, label);
-        const entry = reveals.get(label);
-        if (
-          current === undefined ||
-          history === undefined ||
-          entry === undefined
-        ) {
-          return;
-        }
-        const change = latestChange(history.changes, id);
-        if (change !== undefined) {
-          if (change.message !== undefined) {
+        let index = 0;
+        while (reveals.get(label) === entry) {
+          const current = snapshot();
+          const history = historyOf(current?.document, label);
+          if (current === undefined || history === undefined) {
+            return;
+          }
+          if (index === 0 && latestChange(history.changes, id) !== undefined) {
             entry.restored.set(id, undefined);
             publish();
+            return;
           }
-          return;
-        }
-        for (const { name } of shownPass(history).segments) {
+          const name = shownPass(history).segments[index]?.name;
+          if (name === undefined) {
+            return;
+          }
           const segment = yield* read(current.scope, name);
-          if (snapshot() !== current || reveals.get(label) !== entry) {
-            return;
-          }
-          const message = Option.getOrUndefined(segment)?.find(
-            (item) => item.id === id,
-          );
-          if (message !== undefined) {
-            entry.restored.set(id, { segment: name, message });
-            publish();
-            return;
+          // A refresh can replace the pass during a read. Resolve against the
+          // new snapshot only while this mailbox still owns the same view.
+          if (snapshot() === current) {
+            const message = Option.getOrUndefined(segment)?.find(
+              (item) => item.id === id,
+            );
+            if (message !== undefined) {
+              entry.restored.set(id, { segment: name, message });
+              publish();
+              return;
+            }
+            index += 1;
+          } else {
+            index = 0;
           }
         }
       }),
     );
+  };
   // Reads further segments until the view has the messages it asked for or the pass runs out; a
   // fold or a completed pass rewrote the segments, so the view reads them again. Publishes only
   // when the view's revealed rows changed.
