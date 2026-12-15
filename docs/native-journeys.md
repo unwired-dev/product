@@ -2396,3 +2396,71 @@ first successful accessibility query, or from the launch request for launches.
 Compare the 100 ms stalls in `lifecycle.jsonl` with the preceding launch
 timestamp. Keep the samples and host load with the issue. This optimized
 Debug run cannot qualify a Release build or substitute for physical devices.
+
+### iPhone and iPad warm-cache comparison
+
+Use the [physical references](#reference-device-history), unlocked and connected
+by USB, one at a time. Use a fresh checkout with the [Expo tools](expo-client.md#install-and-run),
+a development signing team with both devices registered, and Xcode 27.3. Export
+`UNWIRED_DEVELOPMENT_TEAM` and set `device` to the device UDID. Check first that
+none of the three mock IDs below is installed. Keep the person's own apps and
+Keychain intact. The [build](../apps/mobile/native-tests/performance/build.zsh)
+uses automatic provisioning for separate mock IDs. It temporarily adds the
+same timing probe to each generated app target and omits push and Apple
+sign-in entitlements from the synthetic Expo app.
+
+```sh
+bench=apps/mobile/native-tests/performance
+d="$PWD/scratchpad/comparison"
+mise exec -- zsh "$bench/build.zsh" "$d"
+timeout 30 xcrun devicectl device info apps --device "$device"
+timeout 90 xcrun devicectl device install app --device "$device" \
+  "$d/pilot/Build/Products/Debug-iphoneos/UnwiredMobile.app"
+timeout 90 xcrun devicectl device install app --device "$device" \
+  "$d/mobile/Build/Products/Release-iphoneos/UnwiredMail.app"
+mise exec -- zsh "$bench/run.zsh" "$d" "$device" pilot phone-pilot-1
+mise exec -- zsh "$bench/run.zsh" "$d" "$device" mobile phone-mobile-1
+```
+
+Run each client twice per device, with a new run name each time. If XCTest
+asks for a passcode, the owner enables UI Automation on the device. Stop if a
+system prompt or notification interrupts the test and discard the incomplete
+run. After the last run on a device, remove only the apps installed by this
+comparison.
+
+```sh
+for suffix in pilot.mobile performance inboxprobe.xctrunner; do
+  timeout 45 xcrun devicectl device uninstall app --device "$device" "dev.unwired.mock.$suffix"
+done
+```
+
+The [journey](../apps/mobile/native-tests/performance/WarmCache.swift) opens
+five bodies per connection, returns to All Inboxes and measures ten relaunches,
+21 switches and ten opens per connection. Before ending the seeding launch
+on the maintained iPad, the runner backgrounds the app so it can save the
+selected view. Each timed launch must show both mailboxes without help.
+Both fixtures have 126 and 128 Threads. The maintained Release app uses the registration-performance Microsoft
+and Gmail mailboxes with plain and rich bodies. The Swift pilot uses the
+[Mac fixture](#swift-mac-warm-cache-comparison), two synthetic Gmail stores
+and HTML throughout. The pilot requires Debug with Swift `-O`, whole-module
+compilation and GCC `-Os`. It cannot qualify a Release archive. The Mac-only
+spare WebKit view does not run on iOS.
+
+The app and runner share device uptime. Launch starts at the request. A
+selection starts at touch release, excluding the tap to reveal the sidebar or
+menu. Timing ends when accessibility finds the expected rows from both
+mailboxes or the selected mailbox alone, or the expected body text in the
+reader (in WebKit for Swift). The runner skips its post-event idle wait during
+sampling. Event completion and queries still make these upper bounds. An
+overrun leaves the [budget](agents/native-validation.md#performance-qualification)
+unproven. Keep the run directory with the log, host load, result bundle,
+app evidence and nearest-rank p50 and p95 report. Samples remain in run order.
+The maintained synthetic relay records a timestamp for each provider body
+read. Check that the first run on a fresh install records priming requests.
+The report rejects any provider body read after priming, a missing launch or
+touch and an incomplete sample group. A repeat may prime from disk.
+The app pings the main queue every 10 ms after the preceding ping finishes,
+starting at process initialization. The report lists observed delays of at
+least 100 ms and identifies overlapping samples. The last observed lifetime
+peak physical footprint is for the final app process alone, excluding WebKit
+child processes.
