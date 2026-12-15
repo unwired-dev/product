@@ -6,14 +6,14 @@ extension SessionVault {
   private func request(
     _ endpoint: BackendRequest.Endpoint, _ path: String, _ arguments: [String: Any] = [:]
   ) async throws -> (Int, Data) {
-    guard let identity = store.identity, let transport = store.transport,
-      let product = try store.saved().product
+    let saved = try store.saved()
+    guard let identity = store.identity, let product = saved.product
     else { throw RegistrationError.unavailable }
-    return try await transport(
+    return try await store.registrationRequest(
       BackendRequest(
         endpoint: endpoint, path: path,
         args: arguments.merging(RegistrationStore.proof(product)) { $1 },
-        identity: identity, product: product))
+        identity: identity, product: product), saved: saved)
   }
 
   private func result<Value: Decodable>(

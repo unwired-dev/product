@@ -48,13 +48,15 @@ import MailDomain
         try await vault.retryCleanup()
         do {
           try await reconfirm(account.provider)
-        } catch SessionFailure.offline where !account.pendingDevice {
+        } catch SessionFailure.offline
+          where account.mailboxes.contains(where: { $0.access != .authorizationRequired })
+        {
           for mailbox in account.mailboxes where mailbox.access != .authorizationRequired {
             try vault.mark(mailbox, offline: true)
           }
           return try vault.state()
         } catch let failure as SessionFailure
-          where [.unavailable, .invalidIdentity].contains(failure)
+          where [.offline, .unavailable, .invalidIdentity].contains(failure)
         {
           try vault.pauseSetup("unavailable")
           return try vault.state()

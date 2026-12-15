@@ -6,7 +6,7 @@ import Testing
 
 @testable import PrivateInbox
 
-// Substitute SDK and network responses only. Both clients reopen the same Keychain item.
+// Substitute SDK and network responses only. Each new vault reopens the same Keychain item.
 @MainActor private final class RegistrationFixture {
   let keys = DeviceKeychain(service: "dev.unwired.registration.tests.\(UUID().uuidString)")
   let google = SyntheticGoogleRegistrationProvider()
@@ -52,6 +52,11 @@ import Testing
           )
         case "/sign-in-links/complete":
           #expect(request.args["linkTicket"] as? String == String(repeating: "a", count: 64))
+          if request.identity?.subject == "deleted-apple" {
+            return (
+              403, Data(#"{"status":"error","errorData":{"code":"PRODUCT_ACCOUNT_DELETED"}}"#.utf8)
+            )
+          }
           linked = true
           return (
             200,
@@ -62,6 +67,10 @@ import Testing
         case "/product-account/delete":
           #expect(
             (request.args["authorizationCode"] != nil) == (request.identity?.provider == .apple))
+          if request.identity?.subject == "deleted-apple" {
+            return request.args["expectedProductAccountId"] as? String == "account"
+              ? (403, Data()) : (200, Data(#"{"deleted":true}"#.utf8))
+          }
           guard let deletion else { throw URLError(.timedOut) }
           return (deletion.0, Data(deletion.1.utf8))
         case "productAccount:unregisterTrustedDevice":
@@ -74,6 +83,7 @@ import Testing
       },
       connect: { [self] identity, _, previous in
         connections += 1
+        if identity.subject == "deleted-apple" { throw RegistrationError.deleted }
         if interrupted { throw URLError(.timedOut) }
         if let previous, previous.signInProviders?.contains(identity.provider) != true && !linked {
           throw RegistrationError.invalidIdentity
@@ -161,8 +171,13 @@ extension PrivateInboxTests {
     ] {
       #expect(!snapshot.contains(secret))
     }
-    // Same sequence and projection used by the maintained bridge.
-    #expect(try await fixture.store().restore()["kind"] == "connected")
+    // Reopen the Swift-written item through the maintained emitter's vault projection.
+    let reopened = fixture.store()
+    let projection = try #require(try reopened.registration())
+    #expect(projection["signInProvider"] as? String == other.rawValue)
+    #expect(
+      (projection["mailboxes"] as? [[String: Any]])?.first?["access"] as? String == "unverified")
+    #expect(try await reopened.restore()["kind"] == "connected")
     #expect(try fixture.store().saved().connections.count == 1)
     #expect(try await restored.signOut() == .signedOut(.signOut))
     #expect(try fixture.store().load() == nil)
@@ -201,11 +216,48 @@ extension PrivateInboxTests {
     #expect(fixture.requests.filter { $0 == "productSyncEnrollment:status" }.count == 1)
   }
 
+  @Test @MainActor func anotherAccountsDeletionCannotPurgeThisDevice() async throws {
+    let fixture = RegistrationFixture()
+    defer { try? fixture.keys.remove("registration") }
+    let engine = fixture.engine()
+    _ = try await engine.signIn(.google)
+    let original = try fixture.keys.read("registration")
+    let apple = fixture.apple.subject
+    fixture.apple.subject = "deleted-apple"
+    await #expect(throws: SessionFailure.invalidIdentity) { try await engine.signIn(.apple) }
+    await #expect(throws: SessionFailure.invalidIdentity) { try await engine.link(.apple) }
+    #expect(try fixture.keys.read("registration") == original)
+    fixture.apple.subject = apple
+    _ = try await engine.link(.apple)
+    fixture.apple.subject = "deleted-apple"
+    await #expect(throws: SessionFailure.removalRefused) { try await engine.deleteAccount() }
+    #expect(try fixture.store().saved().accountRemoval == nil)
+    fixture.apple.subject = apple
+    await #expect(throws: SessionFailure.offline) { try await engine.deleteAccount() }
+    let restart = fixture.engine()
+    fixture.apple.subject = "deleted-apple"
+    await #expect(throws: SessionFailure.unavailable) { try await restart.deleteAccount() }
+    fixture.apple.subject = apple
+    fixture.deletion = (200, #"{"deleted":true}"#)
+    await #expect(throws: SessionFailure.unavailable) { try await restart.deleteAccount() }
+    #expect(try await restart.restore() == .removing(.deletion, acknowledged: false))
+    fixture.deletion = (200, #"{"deleted":true,"productAccountId":"account"}"#)
+    #expect(try await restart.deleteAccount() == .signedOut(.deletion))
+    #expect(fixture.connections == 2)
+  }
+
   @Test @MainActor func lostSignOutAndCompetingCommandsCannotReopenMail() async throws {
     let fixture = RegistrationFixture()
     defer { try? fixture.keys.remove("registration") }
     let engine = fixture.engine()
     _ = try await engine.signIn(.google)
+    fixture.google.refreshFailure = URLError(.notConnectedToInternet)
+    guard case .account(let setup) = try await engine.restore() else {
+      Issue.record("Missing offline setup")
+      return
+    }
+    #expect(setup.setupReason == "unavailable")
+    fixture.google.refreshFailure = nil
     fixture.google.beforeRefresh = {
       await #expect(throws: SessionFailure.busy) { try await engine.signIn(.apple) }
     }

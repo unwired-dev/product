@@ -27,7 +27,8 @@ which a newer request may supersede.
 
 Convex mutations are serializable, so racing link attempts cannot both commit.
 
-Reconnects send the device's saved Product Account ID.
-
-`productAccount:connect` fails with
-`SIGN_IN_NOT_LINKED`.
+Reconnects send the device's saved Product Account ID as `expectedProductAccountId`.
+`productAccount:connect` rejects a different live account with `SIGN_IN_NOT_LINKED`.
+Convex can report the presented identity's deletion before checking the saved
+account. During a switch, link completion or pending proof check, the vault treats
+a different identity's deletion as an identity mismatch and keeps the saved data.

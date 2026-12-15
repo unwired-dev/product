@@ -87,6 +87,7 @@ const decodeProductAccountDeletionRequest = Schema.decodeUnknownOption(
     appleClientId: Schema.optionalKey(Schema.String),
     // Required by an account that Sign in with Apple opens, so its authorization is revoked.
     authorizationCode: Schema.optionalKey(Schema.String),
+    expectedProductAccountId: Schema.optionalKey(Schema.String),
     // A Pending Device may delete the Product Account; any other caller is a Trusted Device.
     pendingDeviceCredential: Schema.optionalKey(Schema.String),
     pendingDeviceId: Schema.optionalKey(Schema.String),
@@ -293,13 +294,15 @@ async function deleteProductAccountResponse(
     return new Response('Invalid Product Account deletion', { status: 400 });
   }
   try {
-    return Response.json(
-      await ctx.runAction(
-        internal.productAccountDeletion
-          .deleteRecentlyAuthenticatedProductAccount,
-        decoded.value,
-      ),
+    const result = await ctx.runAction(
+      internal.productAccountDeletion.deleteRecentlyAuthenticatedProductAccount,
+      decoded.value,
     );
+    // A linked sign-in needs confirmation that even a retry matched its saved account.
+    return Response.json({
+      ...result,
+      productAccountId: decoded.value.expectedProductAccountId,
+    });
   } catch (error) {
     const trustedDeviceFailure = trustedDeviceFailureResponse(error);
     if (trustedDeviceFailure !== null) {

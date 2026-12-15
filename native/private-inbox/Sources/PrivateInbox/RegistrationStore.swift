@@ -642,7 +642,13 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     case .switch, .renew:
       guard previous != nil else { throw RegistrationError.unavailable }
     }
-    let product = try await connect(identity, saved.deviceIdentifier, previous)
+    let product: ProductRegistrationReceipt
+    do {
+      product = try await connect(identity, saved.deviceIdentifier, previous)
+    } catch RegistrationError.deleted where !opens(saved, identity) {
+      // Convex checks the presented identity's tombstone before the expected account.
+      throw RegistrationError.invalidIdentity
+    }
     if let previous, product.productAccountId != previous.productAccountId {
       throw RegistrationError.invalidIdentity
     }
@@ -1039,11 +1045,41 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     throw reply.errorData.flatMap { Self.backendErrors[$0.code] } ?? RegistrationError.unavailable
   }
 
+  // An alternate identity's deletion is not evidence about our saved account. Both
+  // clients use this check before interpreting a deletion as permission to purge.
+  func registrationRequest(_ request: BackendRequest, saved: SavedRegistration?) async throws
+    -> (Int, Data)
+  {
+    guard let transport else { throw RegistrationError.unavailable }
+    guard let identity = request.identity, let product = saved?.product, !opens(saved, identity)
+    else { return try await transport(request) }
+    var request = request
+    let deleting = request.path == "/product-account/delete"
+    if deleting { request.args["expectedProductAccountId"] = product.productAccountId }
+    let (status, data) = try await transport(request)
+    struct Failure: Decodable { let code: String }
+    struct Envelope: Decodable { let errorData: Failure? }
+    let decoder = JSONDecoder()
+    if deleting && status == 200 {
+      // Older deployments can acknowledge a different account's tombstone.
+      struct Receipt: Decodable { let productAccountId: String }
+      let receipt = try decoder.decode(Receipt.self, from: data)
+      guard receipt.productAccountId == product.productAccountId else {
+        throw RegistrationError.unavailable
+      }
+    } else {
+      let failure = deleting
+        ? try? decoder.decode(Failure.self, from: data)
+        : try? decoder.decode(Envelope.self, from: data).errorData
+      if failure?.code == "PRODUCT_ACCOUNT_DELETED" { throw RegistrationError.invalidIdentity }
+    }
+    return (status, data)
+  }
+
   // TypeScript names a Convex call; this device attaches the credentials it asks for and returns
   // the reply. Connecting issues a credential, so it is only available as its own operation.
   func call(_ request: [String: Any]) async throws -> [String: Any] {
-    guard let transport,
-      let endpoint = (request["endpoint"] as? String).flatMap(BackendRequest.Endpoint.init),
+    guard let endpoint = (request["endpoint"] as? String).flatMap(BackendRequest.Endpoint.init),
       let path = request["path"] as? String, path != "productAccount:connect",
       (endpoint == .action) == path.hasPrefix("/"),
       var args = request["args"] as? [String: Any]
@@ -1073,7 +1109,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
       args["authorizationCode"] = code
     }
     backend.args = args
-    let (status, data) = try await transport(backend)
+    let (status, data) = try await registrationRequest(backend, saved: saved)
     return ["status": status, "body": String(decoding: data, as: UTF8.self)]
   }
 }

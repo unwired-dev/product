@@ -148,13 +148,17 @@ UNWIRED_CONVEX_URL=https://example.convex.cloud \
 Build both schemes as above. Check each app's Info.plist for the configured
 `GIDClientID` and its reversed URL scheme. The host forwards only
 `<reversed-client-ID>:/oauth2callback` to the SDK for state validation.
-This configuration adds Sign in with Apple entitlements and restores a saved
-session without a registration screen. It cannot run with the synthetic pilot.
+This configuration adds Sign in with Apple entitlements. Each activation
+rechecks the saved session, including after unlocking. An activation during
+another command waits for it to finish. There is no registration screen.
+This configuration cannot run with the synthetic pilot.
 Regenerate without the flag to return to the ordinary configuration.
 
 The [hosted replay](../../native/private-inbox/integration/SessionTests.swift)
 uses the [storage probe](../private-inbox-storage.md#verification) with real
-Keychain operations and controlled SDK and Convex responses. Live authorization,
+Keychain operations and controlled SDK and Convex responses. It reopens the
+record through the vault projection used by the maintained emitter. The hosted
+suite does not run React Native or the TypeScript flow. Live authorization,
 signed redirects and provider qualification still require matching client
 registrations and signing profiles. [#4276](https://github.com/unwired-dev/product/issues/4276)
 owns enrollment, recovery and Private Sync, [#4282](https://github.com/unwired-dev/product/issues/4282)

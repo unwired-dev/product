@@ -24,6 +24,14 @@ bounded cleanup removes those rows before completion. Initial requests and
 revocation-pending work still verify the device proof. Linked identities receive
 their own identity tombstones before their links are drained.
 
+When deletion uses a different provider from the saved sign-in, the vault sends
+the same `expectedProductAccountId` constraint as [reconnect](linked-sign-in.md).
+Convex resolves the authenticated identity first and compares the saved ID with
+its account or tombstone before starting or resuming deletion. A mismatch returns 403. Only a matching request receives its `productAccountId` back with `deleted`.
+The vault requires that acknowledgement before local cleanup. Deploy the route
+before releasing the clients. An older response without the ID leaves removal
+pending for a retry. Requests without the constraint keep their original response.
+
 [ADR 0066](../adr/devices.md#adr-0066-admit-devices-only-through-authorized-enrollment)'s
 Pending Device deletion is implemented in #750. An expired pending record may
 still prove initial deletion if it remains stored. Before an initial local attempt,

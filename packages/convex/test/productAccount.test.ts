@@ -2724,8 +2724,24 @@ describe('gmail operational connection registration', () => {
       foreignProof.status,
       forbidden.status,
     ]).toStrictEqual([400, 401, 403, 403]);
-    const resumed = await deleteRecentlyAuthenticated(asUser, proof);
-    await expect(resumed.json()).resolves.toStrictEqual({ deleted: true });
+    const retry = (expectedProductAccountId: string) =>
+      deleteRecentlyAuthenticated(asUser, {
+        ...proof,
+        expectedProductAccountId,
+      });
+    const wrongDuringCleanup = await retry(other.productAccountId);
+    const resumed = await retry(device.productAccountId);
+    await expect(resumed.json()).resolves.toStrictEqual({
+      deleted: true,
+      productAccountId: device.productAccountId,
+    });
+    const wrongAfterCleanup = await retry(other.productAccountId);
+    const repeated = await retry(device.productAccountId);
+    expect([
+      wrongDuringCleanup.status,
+      wrongAfterCleanup.status,
+      repeated.status,
+    ]).toStrictEqual([403, 403, 200]);
     await expect(storedAccountData(t)).resolves.toStrictEqual({
       accounts: 1,
       linked: 0,

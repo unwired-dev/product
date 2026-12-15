@@ -567,6 +567,7 @@ const deleteAccount = Effect.fnUntraced(function* (
   args: Readonly<{
     appleClientId?: string;
     authorizationCode?: string;
+    expectedProductAccountId?: string;
     pendingDeviceCredential?: string;
     pendingDeviceId?: string;
     trustedDeviceCredential?: string;
@@ -657,6 +658,7 @@ export const deleteRecentlyAuthenticatedProductAccount = internalAction({
     ...trustedDeviceCredentialArgs,
     appleClientId: v.optional(v.string()),
     authorizationCode: v.optional(v.string()),
+    expectedProductAccountId: v.optional(v.string()),
     pendingDeviceCredential: v.optional(v.string()),
     pendingDeviceId: v.optional(v.string()),
     trustedDeviceId: v.optional(v.string()),

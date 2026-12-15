@@ -76,7 +76,7 @@ import SwiftUI
   // one coordinator and one registration, even when the first scene closes.
   @MainActor final class ApplicationSession {
     static let shared = ApplicationSession()
-    private weak var window: ASPresentationAnchor?
+    private var window: ASPresentationAnchor?
     private lazy var coordinator: SessionCoordinator? = {
       guard let adapter = try? AppleSession(window: { [weak self] in self?.window },
         withdrawNotifications: { _ in
@@ -85,28 +85,43 @@ import SwiftUI
       return SessionCoordinator(adapter)
     }()
 
-    private var started = false
+    private var restoring = false
+    private var restorePending = false
 
-    func restoreIfNeeded() async {
-      guard !started, let coordinator else { return }
-      started = true
-      do { _ = try await coordinator.restore() }
-      catch { started = false }
+    func activate() {
+      restorePending = true
+      guard !restoring, window == nil, let coordinator else { return }
+      restoring = true
+      Task {
+        while restorePending {
+          restorePending = false
+          // A locked Keychain can be retried on the next activation.
+          _ = try? await coordinator.restore()
+        }
+        restoring = false
+      }
     }
 
     func perform(in anchor: ASPresentationAnchor,
       _ operation: (SessionCoordinator) async throws -> SessionState
     ) async throws -> SessionState {
-      guard window == nil else { throw SessionFailure.busy }
+      guard !restoring, window == nil else { throw SessionFailure.busy }
       guard let coordinator else { throw SessionFailure.unavailable }
       window = anchor
-      defer { window = nil }
+      defer {
+        window = nil
+        if restorePending { activate() }
+      }
       return try await operation(coordinator)
     }
   }
 #endif
 
 struct PilotScene: Scene {
+  #if REGISTRATION
+    @Environment(\.scenePhase) private var phase
+  #endif
+
   var body: some Scene {
     WindowGroup {
       #if PILOT_TESTING
@@ -114,7 +129,9 @@ struct PilotScene: Scene {
       #elseif REGISTRATION
         Color.clear
           .onOpenURL { _ = AppleSession.handleRedirect($0) }
-          .task { _ = await ApplicationSession.shared.restoreIfNeeded() }
+          .onChange(of: phase, initial: true) {
+            if phase == .active { ApplicationSession.shared.activate() }
+          }
       #else
         // No production account is admitted during the pilot.
         EmptyView()
