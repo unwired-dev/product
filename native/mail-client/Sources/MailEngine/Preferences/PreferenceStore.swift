@@ -60,13 +60,20 @@ import MailDomain
 
   public func profiles() throws -> [ProfileDetails] { try vault.profiles(account: account) }
 
-  @discardableResult public func saveProfile(id: String? = nil, name: String, color: String?, icon: String?) throws -> String {
+  @discardableResult public func saveProfile(
+    editing original: ProfileDetails? = nil, name: String, color: String?, icon: String?
+  ) throws -> String {
+    let id = original?.id
     let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty else { throw SyncFailure.rejected }
     try vault.beginPreferences(account: account, profile: id ?? "default")
     defer { vault.endPreferences() }
+    if let original {
+      guard let current = try profiles().first(where: { $0.id == original.id }), current == original
+      else { throw SyncFailure.changed }
+    }
     let profile = id ?? UUID().uuidString.lowercased()
-    try vault.editProfile(account: account, profile: (profile, name, color, icon, true), creating: id == nil)
+    try vault.editProfile(account: account, profile: (profile, name, color, icon, true, nil), creating: id == nil)
     return profile
   }
 
@@ -262,11 +269,12 @@ private struct WorkflowPreferences {
       let plain = Self.plain(local)
       if let incoming {
         let equal = NSDictionary(dictionary: plain).isEqual(to: incoming)
-        if equal || (local["base"] != nil && (plain["value"] as? NSObject)?.isEqual(incoming["value"]) == true) {
-          fields[key] = incoming
-          continue
-        }
+        if equal { fields[key] = incoming; continue }
         if let base = local["base"], !key.hasPrefix("hiddenSuggestion:") {
+          if (plain["value"] as? NSObject)?.isEqual(incoming["value"]) == true {
+            fields[key] = incoming
+            continue
+          }
           let sameBase = (base as? NSDictionary)?.isEqual(to: incoming) == true
           let ownWrite = (local["sent"] as? NSDictionary)?.isEqual(to: incoming) == true
           if !sameBase && !ownWrite {

@@ -484,7 +484,23 @@ extension PrivateInboxTests {
     fixture.backend.offline = false
     try await a.publishProfiles()
     try await b.publishProfiles()
-    #expect(try b.profiles().first?.name == "Work")
+    let original = try #require(b.profiles().first)
+    #expect(original.name == "Work")
+    try a.saveProfile(editing: #require(a.profiles().first), name: "Office", color: "red", icon: nil)
+    try b.saveProfile(editing: original, name: "Team", color: "blue", icon: "star")
+    try await b.publishProfiles()
+    try await a.publishProfiles()
+    try await a.publishProfiles()
+    let competing = try #require(a.profiles().first)
+    #expect(competing.name == "Office" && competing.competing?["name"] == "Team")
+    #expect(competing.color == "red" && competing.icon == "star")
+    try await b.publishProfiles()
+    let merged = try #require(b.profiles().first)
+    #expect(merged.name == "Team" && merged.color == "red" && merged.icon == "star")
+    try a.saveProfile(editing: competing, name: "Office", color: competing.color, icon: competing.icon)
+    try await a.publishProfiles()
+    try await b.publishProfiles()
+    #expect(try b.profiles().first?.name == "Office")
     try await a.synchronize(.inbox, profile: work)
     try await b.synchronize(.inbox, profile: work)
     #expect(try await b.selection(.density, profile: work).choice == .density(.compact))
@@ -512,6 +528,9 @@ extension PrivateInboxTests {
     #expect(try await !b.isBlocked("user@a.example.org", profile: "default"))
     try await b.setBlocked(false, sender: domain, profile: work)
     try await b.synchronize(.blocked, profile: work)
+    // Replaying the same local block must not undo the other device's later unblock.
+    let replay = PreferenceStore(adapter, account: account, now: { 9_000_000_000_000 })
+    try await replay.setBlocked(true, sender: domain, profile: work)
     try await a.synchronize(.blocked, profile: work)
     #expect(try await a.blocks(profile: work).isEmpty)
     let encrypted = try Data(contentsOf: directory.appendingPathComponent(services[0]).appendingPathComponent("blocked-senders.enc"))
@@ -525,7 +544,22 @@ extension PrivateInboxTests {
     #expect(try await b.selection(.markRead, profile: work).choice == .markRead(.manually))
     #expect(try await b.selection(hidden, profile: work).choice == .hidden(true))
     #expect(try await b.selection(hidden, profile: "default").choice == .hidden(false))
-    try await store.purge()
+    // Hide at 100 and 300 on separate devices. The show at 200 arrives last.
+    let delayed = PreferenceStore(secondAdapter, account: account, now: { 100 })
+    let recent = PreferenceStore(adapter, account: account, now: { 300 })
+    try await delayed.selection(hidden, profile: "default", setting: .hidden(true))
+    try await delayed.synchronize(.compose, profile: "default")
+    try await recent.selection(hidden, profile: "default", setting: .hidden(true))
+    try await PreferenceStore(secondAdapter, account: account, now: { 200 })
+      .selection(hidden, profile: "default", setting: .hidden(false))
+    try await recent.synchronize(.compose, profile: "default")
+    try await delayed.synchronize(.compose, profile: "default")
+    #expect(try await delayed.selection(hidden, profile: "default").choice == .hidden(true))
+
+    fixture.backend.revoked.insert(try #require(store.saved().product?.trustedDeviceId))
+    await #expect(throws: SessionFailure.revoked) { try await a.retryPending() }
+    #expect(try store.loadVault(account.id) == nil)
+    #expect(try store.load() == nil)
     await #expect(throws: (any Error).self) { _ = try await a.selection(.density, profile: work) }
   }
 }

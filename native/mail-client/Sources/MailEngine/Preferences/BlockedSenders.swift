@@ -19,7 +19,7 @@ extension PreferenceStore {
     defer { vault.endPreferences() }
     let local = try await vault.open(.blocked, account: account)
     var rules = try BlockedSenders(local.document, profile: profile)
-    try rules.set(blocked, sender: sender, at: now())
+    guard try rules.set(blocked, sender: sender, at: now()) else { return }
     try await vault.save(.blocked, account: account, revision: local.revision, document: rules.encoded())
   }
 
@@ -117,8 +117,8 @@ struct BlockedSenders {
     }
   }
 
-  mutating func set(_ blocked: Bool, sender: PreferenceStore.Block, at: Double) throws {
-    var change = Change(address: nil, domain: nil, blocked: blocked, at: at)
+  mutating func set(_ blocked: Bool, sender: PreferenceStore.Block, at: Double) throws -> Bool {
+    var change: Change
     switch sender {
     case .address(let address):
       change = Change(address: try Self.normalize(address, domain: false), domain: nil, blocked: blocked, at: at)
@@ -128,8 +128,12 @@ struct BlockedSenders {
       change = Change(address: nil, domain: host, blocked: blocked, at: at,
         subdomains: blocked ? children : nil, exempt: blocked ? addresses.sorted() : nil)
     }
-    if let old = changes[change.key] { change.at = max(old.at + 1, at) }
+    if let old = changes[change.key] {
+      if blocked == old.blocked && (!blocked || change.tie == old.tie) { return false }
+      change.at = max(old.at + 1, at)
+    } else if !blocked { return false }
     try adopt(change, domain: change.domain != nil)
+    return true
   }
 
   private mutating func adopt(_ change: Change, domain: Bool) throws {

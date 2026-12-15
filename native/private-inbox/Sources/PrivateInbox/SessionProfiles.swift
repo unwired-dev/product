@@ -57,6 +57,33 @@ private struct ProfileState {
     return true
   }
 
+  // Keep the first divergent base locally across refreshes. An empty string represents
+  // a missing color or icon, since the wire format only permits nonempty style keys.
+  static func mergeEdits(_ known: Fields, into fields: inout Fields) {
+    fields["pendingRemoval"] = known["pendingRemoval"]
+    let prior = known["conflictBase"] as? [String: String] ?? [:]
+    var conflicts = [String: String]()
+    var style = [String: String]()
+    for key in ["name", "color", "icon"] {
+      let old = known[key] as? String
+      let incoming = fields[key] as? String
+      let pending = key == "name" ? (known["pending"] as? String ?? old)
+        : ((known["pendingStyle"] as? Fields) ?? known)[key] as? String
+      let base = prior[key] ?? old ?? ""
+      let edited = (pending ?? "") != base && pending != incoming
+      if edited, (incoming ?? "") != base { conflicts[key] = base }
+      if key == "name" {
+        if edited { fields["pending"] = pending }
+      } else {
+        style[key] = edited ? pending : incoming
+      }
+    }
+    if style["color"] != fields["color"] as? String || style["icon"] != fields["icon"] as? String {
+      fields["pendingStyle"] = style
+    }
+    if !conflicts.isEmpty { fields["conflictBase"] = conflicts }
+  }
+
   // Merge against the latest registration after each network wait, including CAS replies.
   @MainActor static func learn(_ rows: [StoredPayload], store: RegistrationStore) throws -> Bool {
     var current = try ProfileState(store.saved().profiles)
@@ -91,15 +118,8 @@ private struct ProfileState {
           readable = false
           continue
         }
-        if definition, let name = fields["name"] as? String {
-          if known["pending"] as? String != name { fields["pending"] = known["pending"] }
-          fields["pendingRemoval"] = known["pendingRemoval"]
-          if let style = known["pendingStyle"] as? Fields,
-            style["color"] as? String != fields["color"] as? String
-              || style["icon"] as? String != fields["icon"] as? String
-          {
-            fields["pendingStyle"] = style
-          }
+        if definition, fields["name"] != nil {
+          Self.mergeEdits(known, into: &fields)
         }
         if NSDictionary(dictionary: known).isEqual(to: fields) { continue }
         items[index] = fields
@@ -232,13 +252,15 @@ extension SessionVault {
     return try ProfileState(saved.profiles)
   }
 
-  public func profiles(account: String) throws -> [(String, String, String?, String?, Bool)] {
+  public func profiles(account: String) throws -> [(String, String, String?, String?, Bool, [String: String]?)] {
     try profileState(account).definitions.compactMap { fields in
       guard let id = fields["id"] as? String, fields["pendingRemoval"] == nil,
         let name = (fields["pending"] ?? fields["name"]) as? String else { return nil }
       let style = fields["pendingStyle"] as? ProfileState.Fields ?? fields
+      let competing = fields["conflictBase"] == nil ? nil
+        : fields.filter { ["name", "color", "icon"].contains($0.key) }.compactMapValues { $0 as? String }
       return (id, name, style["color"] as? String, style["icon"] as? String,
-        fields["pending"] != nil || fields["pendingStyle"] != nil)
+        fields["pending"] != nil || fields["pendingStyle"] != nil, competing)
     }
   }
 
@@ -252,6 +274,7 @@ extension SessionVault {
     var fields = index.map { state.definitions[$0] } ?? ["id": id]
     guard fields["pendingRemoval"] == nil, fields["version"] == nil || fields["name"] != nil
     else { throw WriteFailure.changed }
+    fields["conflictBase"] = nil
     fields["pending"] = fields["name"] as? String == name ? nil : name
     if fields["version"] == nil {
       fields["color"] = color
@@ -267,9 +290,18 @@ extension SessionVault {
   }
 
   public func publishProfiles() async throws {
-    try beginSync()
-    try await checkRevocation()
-    try await refreshProfiles()
+    guard let account = try store.saved().product?.productAccountId else { throw RegistrationError.unavailable }
+    do {
+      try await checkRevocation()
+      try beginSync()
+      try await refreshProfiles()
+      try await publishEdits()
+    } catch {
+      try await store.draftSyncFailure(owner: account, error: error)
+    }
+  }
+
+  private func publishEdits() async throws {
     for fields in try ProfileState(store.saved().profiles).definitions {
       guard fields["pendingRemoval"] == nil,
         fields["pending"] != nil || fields["pendingStyle"] != nil else { continue }
@@ -279,6 +311,13 @@ extension SessionVault {
       definition["name"] = fields["pending"] ?? fields["name"]
       definition["color"] = style["color"]
       definition["icon"] = style["icon"]
+      // Publish independent edits, leaving each contested field at the server value.
+      if let conflicts = fields["conflictBase"] as? [String: String] {
+        for key in conflicts.keys { definition[key] = fields[key] }
+        if ["name", "color", "icon"].allSatisfy({ definition[$0] as? String == fields[$0] as? String }) {
+          continue
+        }
+      }
       guard try await commitProfiles([(definition, fields)]) else { throw WriteFailure.changed }
     }
   }

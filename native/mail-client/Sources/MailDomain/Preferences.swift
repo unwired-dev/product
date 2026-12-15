@@ -4,7 +4,10 @@ public enum PreferenceFile: String, CaseIterable, Sendable {
 
 public typealias StoredPreferences = (revision: Int, document: String?)
 public typealias PublishedPreferences = (version: Int, updatedAt: Double, document: String)
-public typealias ProfileDetails = (id: String, name: String, color: String?, icon: String?, pending: Bool)
+public typealias ProfileDetails = (
+  id: String, name: String, color: String?, icon: String?, pending: Bool,
+  competing: [String: String]?
+)
 
 @MainActor public protocol PreferenceOperations: AnyObject {
   func beginPreferences(account: String, profile: String) throws
