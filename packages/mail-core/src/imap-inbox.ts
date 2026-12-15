@@ -2032,29 +2032,37 @@ export function createImapInbox(
     return next.segments.slice(0, limit).filter(({ name }) => !known.has(name));
   };
 
+  type PageReads = Readonly<{
+    attempted: ReadonlySet<string>;
+    replacements: ReadonlyMap<string, readonly ImapMessage[]>;
+  }>;
   // Read another window's replacements before publishing the new cache so the list
   // never loses the surviving rows between snapshots.
   const reopenHistory = Effect.fnUntraced(function* (
     scope: Scope,
     stored: ImapDocument,
+    previous?: PageReads,
   ) {
-    const replacements = new Map<string, readonly ImapMessage[]>();
+    const reads = {
+      attempted: new Set(previous?.attempted),
+      replacements: new Map(previous?.replacements),
+    };
     if (opened === undefined) {
-      return { replacements, missing: false };
+      return reads;
     }
     // Another owner's mailbox keeps none of the search results held for the last one.
     if (!sameMailbox(opened, scope)) {
       found.clear();
       gone.clear();
       forgetSearched();
-      return { replacements, missing: false };
+      return reads;
     }
     // New reads need the renewed access immediately. Keep the revision paired with
     // the displayed document until its replacement and pages are ready together.
     opened = { ...opened, generation: scope.generation };
     // Scrolling can reveal more of an active search during a read. Recheck every
-    // folder before publishing, attempting each segment at most once per refresh.
-    const attempted = new Set<string>();
+    // folder before publishing, attempting each segment at most once per revision.
+    const { attempted, replacements } = reads;
     const pending = () =>
       [...paged].flatMap(([folder, page]) =>
         replacementNames(folder, page, stored).filter(
@@ -2084,11 +2092,17 @@ export function createImapInbox(
         }
       }
     }
-    return { replacements, missing: attempted.size !== replacements.size };
+    return reads;
   });
 
   // Opens the cache through `read`: the connection's own open, or one several connections share.
-  const readCache = Effect.fnUntraced(function* (read: () => Promise<unknown>) {
+  const readCache = Effect.fnUntraced(function* (
+    read: () => Promise<unknown>,
+    previous?: Readonly<{
+      scope: Scope & { readonly revision: number };
+      history: PageReads;
+    }>,
+  ) {
     const started = lifetime;
     const cache = yield* decoded(read, decodeCache);
     if (forgotten || started !== lifetime) {
@@ -2108,33 +2122,37 @@ export function createImapInbox(
       revision: cache.revision,
       lifetime,
     };
-    return { scope, stored, verified: cache.availability === undefined };
+    // On the same revision, read only pages revealed during the cache recheck.
+    const unchanged =
+      previous?.scope.revision === scope.revision &&
+      currentGeneration(scope) &&
+      sameMailbox(previous.scope, scope);
+    const history = yield* reopenHistory(
+      scope,
+      stored,
+      unchanged ? previous.history : undefined,
+    );
+    if (history !== undefined) {
+      return {
+        scope,
+        stored,
+        history,
+        verified: cache.availability === undefined,
+      };
+    }
   });
   const openCacheWith = Effect.fnUntraced(function* (
     read: () => Promise<unknown>,
   ) {
     let cache = yield* readCache(read);
+    // A second commit can remove a replacement during the read. Check once.
+    if (
+      cache &&
+      cache.history.attempted.size !== cache.history.replacements.size
+    ) {
+      cache = yield* readCache(read, cache);
+    }
     if (cache === undefined) {
-      return;
-    }
-    let history = yield* reopenHistory(cache.scope, cache.stored);
-    // A second commit can remove the replacement during the read. Check once
-    // before pruning page IDs, without rereading a genuinely missing segment.
-    if (history?.missing) {
-      const latest = yield* readCache(read);
-      if (latest === undefined) {
-        return;
-      }
-      if (
-        latest.scope.revision !== cache.scope.revision ||
-        !currentGeneration(latest.scope) ||
-        !sameMailbox(cache.scope, latest.scope)
-      ) {
-        history = yield* reopenHistory(latest.scope, latest.stored);
-      }
-      cache = latest;
-    }
-    if (history === undefined) {
       return;
     }
     const { scope, stored } = cache;
@@ -2142,7 +2160,7 @@ export function createImapInbox(
     interrupted = false;
     document = stored;
     retireSuperseded();
-    adoptWritten(history.replacements);
+    adoptWritten(cache.history.replacements);
     refreshSearched();
     // Reopening refreshes no other folder, so one whose last read failed keeps saying so.
     const previous = new Map(folderViews);
