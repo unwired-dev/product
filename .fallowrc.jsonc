@@ -84,8 +84,9 @@
       "dup:a4489f3b:2",
       "dup:64bfc872:2",
       // The list hooks' reveal of the searched views' downloaded history (#3787), the search of
-      // the saved mail their lists leave out (#3791), and their rows' folder lookup (#3958).
-      "dup:f638dc71:2",
+      // the saved mail their lists leave out (#3791), their rows' folder lookup (#3958)
+      // and the two hosts' local selection check on relaunch (#3408).
+      "dup:09652339:2",
       // The apps' sync status, counting unread mail in the list without search-only rows (#3791).
       "dup:cfc1b825:2",
       // Making helpers private extended existing Mac and mobile matches for remote images,

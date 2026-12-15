@@ -2368,10 +2368,9 @@ describe('the mobile Profile Switcher', () => {
     gmail.setLabel(flight, travel, true);
     gmail.deliver({ subject: 'Garden plan' });
     const launch = () => {
-      showMailboxes(
-        singleMailbox(createInboxStore(gmail.native), 'garden'),
-        'work',
-      );
+      const inbox = createInboxStore(gmail.native);
+      showMailboxes(singleMailbox(inbox, 'garden'), 'work');
+      return inbox;
     };
     try {
       savedPreferences(new Map([['window-profile', 'work']]));
@@ -2397,13 +2396,30 @@ describe('the mobile Profile Switcher', () => {
         });
       });
       await first.unmount();
+      // More mail pushes the flight out of Travel's cache. Open it from downloaded history.
+      for (let index = 0; index < 220; index += 1) {
+        const id = gmail.deliver({ subject: `Trip ${index}` });
+        gmail.setLabel(id, travel, true);
+        gmail.archive(id);
+      }
+      const previous = createInboxStore(gmail.native);
+      await previous.load();
+      await previous.openView(travel);
+      await waitFor(() => {
+        expect(previous.getSnapshot()).toMatchObject({
+          history: { complete: true },
+        });
+      });
+      await previous.showOlder(travel);
+      await previous.readMessage(flight);
+      previous.forget();
       // The relaunch's Gmail requests never answer, so the place shows from this device's mail.
       // oxlint-disable-next-line promise/avoid-new -- Holds every Gmail request the relaunch makes.
       const unanswered = new Promise<never>(() => {
         // Never settles.
       });
       jest.spyOn(gmail.native, 'gmailRequest').mockReturnValue(unanswered);
-      launch();
+      const reopened = launch();
       route.setParams({});
       const relaunched = await render(view());
       await expect(
@@ -2418,6 +2434,11 @@ describe('the mobile Profile Switcher', () => {
         folder: travel,
         profileId: 'work',
       });
+      const state = reopened.getSnapshot();
+      ok(state.kind === 'ready');
+      expect(
+        state.views?.find(({ label }) => label === travel)?.messages,
+      ).toHaveLength(201);
       await relaunched.unmount();
       // A saved message that has gone leaves nothing selected.
       await windowPlaces.save(account, 'scene\nwork', {

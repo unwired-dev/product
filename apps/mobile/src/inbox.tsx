@@ -104,7 +104,7 @@ import {
   useReadSections,
 } from './list-density.tsx';
 import { useLocalization } from './localization.ts';
-import { useListedMailbox } from './mailbox-folders.tsx';
+import { useRestoredSelection, useListedMailbox } from './mailbox-folders.tsx';
 import { useNow } from './mailbox-state.ts';
 import {
   MailboxScope,
@@ -1096,53 +1096,6 @@ function useShownInboxes<W extends Readonly<{ id: string }>>({
   };
 }
 
-// Tells the scene's restored message whether the list, read from this device, still has it: once
-// its mailboxes and the Profile's preferences are read, or at once when its mailbox cannot open.
-function useRestoredSelection(
-  onRestoredSelection: InboxProps['onRestoredSelection'],
-  {
-    selected,
-    listed,
-    unlisted,
-    reading,
-    unreadable,
-    shown,
-    connections,
-  }: Readonly<{
-    selected: Selection | undefined;
-    listed: ReadonlyArray<
-      Readonly<{
-        mailbox: Readonly<{ id: string }>;
-        message: Readonly<{ id: string }>;
-      }>
-    >;
-    unlisted: boolean;
-    reading: boolean;
-    unreadable: boolean;
-    shown: number;
-    connections: ReadonlyArray<Readonly<{ id: string; state: string }>>;
-  }>,
-) {
-  // A mailbox the Profile no longer connects, or that awaits authorization and so opens no Inbox,
-  // holds no message to restore.
-  const connected = connections.some(
-    ({ id, state }) => id === selected?.mailbox && state !== 'authorization',
-  );
-  const has =
-    connected &&
-    listed.some(
-      ({ mailbox, message }) =>
-        mailbox.id === selected?.mailbox && message.id === selected.id,
-    );
-  const settled =
-    !connected || (!unlisted && !reading && !unreadable && shown > 0);
-  useEffect(() => {
-    if (settled) {
-      onRestoredSelection?.(has);
-    }
-  }, [onRestoredSelection, settled, has]);
-}
-
 // The opened Saved Search as it is now, once its search has started. Beside iPad's shown sidebar,
 // which keeps its row selected, it lists its results without a heading or the search field, as the
 // approved frames draw it, until Search Mail, or focusing the field where it shows, reveals the
@@ -1336,12 +1289,13 @@ export function Inbox({
   } = useListedMailbox(searchedMailboxes, inboxListed, { view, onView });
   useRestoredSelection(onRestoredSelection, {
     selected,
+    history,
     listed,
+    connections,
     unlisted,
     reading,
     unreadable,
     shown: shown.length,
-    connections,
   });
   const searchState = useInboxSearch(search, {
     mailboxes: unhidden,

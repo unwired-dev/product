@@ -6120,13 +6120,31 @@ describe('mac windows of different Mail Profiles', () => {
         view: {},
         selected: { mailbox: 'waiting', id: 'synthetic-message' },
       });
+      // Reopen the invoice from downloaded history once newer receipts fill the folder cache.
+      for (let index = 0; index < 220; index += 1) {
+        imap.deliver('Receipts', { subject: `Receipt ${index}` });
+      }
+      const previous = createImapInbox(imap.native);
+      await previous.load();
+      await previous.openFolder('Receipts');
+      await waitFor(() => {
+        expect(previous.getSnapshot()).toMatchObject({
+          history: { complete: true },
+        });
+      });
+      await previous.showOlder('Receipts');
+      const invoice = await windowPlaces.read(account, 'first');
+      ok(invoice?.selected);
+      await previous.readMessage(invoice.selected.id);
+      previous.forget();
       // A relaunch's provider requests never answer here.
       // oxlint-disable-next-line promise/avoid-new -- Holds every IMAP session the relaunch opens.
       const unanswered = new Promise(() => {
         // Never settles.
       });
       jest.spyOn(imap.native, 'imapOpen').mockReturnValue(unanswered);
-      showMailboxes(singleMailbox(createImapInbox(imap.native), alex));
+      const reopened = createImapInbox(imap.native);
+      showMailboxes(singleMailbox(reopened, alex));
       const app = await render(
         <WithWork
           mailboxes={[
@@ -6186,6 +6204,11 @@ describe('mac windows of different Mail Profiles', () => {
         restored.findByText('Your receipt is attached.'),
       ).resolves.toBeVisible();
       expect(restored.getByRole('header', { name: 'Receipts' })).toBeVisible();
+      // Only the invoice joined the first 200 rows.
+      expect(reopened.folder('Receipts')).toHaveProperty(
+        'messages.length',
+        201,
+      );
       // The second window shows its own message in All Inboxes.
       const restoredSecond = within(app.getByTestId('inbox-window-second'));
       await expect(

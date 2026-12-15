@@ -25,6 +25,9 @@ interface Reveal {
   // The oldest receipt in the segments read so far.
   frontier?: string | undefined;
   target: number;
+  // Restored selections do not move the ordinary paging cursor.
+  // An ID without a segment came from the changes awaiting a fold.
+  restored: Map<string, { segment: string; message: GmailMessage } | undefined>;
   // The older messages last rendered, kept while a fold's renamed segments are read again.
   shown: readonly GmailMessage[];
   // The pass `names` was last checked against; a new one is checked again before reading on.
@@ -118,6 +121,50 @@ const keptOf = (
   );
 };
 
+const latestChange = (changes: MailboxHistory['changes'], id: string) => {
+  for (let index = changes.length - 1; index >= 0; index -= 1) {
+    const change = changes[index];
+    if (change?.id === id) {
+      return change;
+    }
+  }
+  return undefined;
+};
+
+// A page takes over a selection when it reaches it. Until then, a removal or
+// a replacement of the segment that supplied the row retires it.
+function restoredRows(
+  label: string,
+  restored: Reveal['restored'],
+  {
+    history,
+    listed,
+  }: Readonly<{ history: MailboxHistory; listed: ReadonlySet<string> }>,
+) {
+  const rows = [];
+  for (const [id, row] of restored) {
+    const changed = latestChange(history.changes, id);
+    let message = changed?.message;
+    if (
+      changed === undefined &&
+      row !== undefined &&
+      shownPass(history).segments.some(({ name }) => name === row.segment)
+    ) {
+      ({ message } = row);
+    }
+    if (
+      message !== undefined &&
+      !listed.has(id) &&
+      inView(label, labelsOf(message))
+    ) {
+      rows.push(message);
+    } else {
+      restored.delete(id);
+    }
+  }
+  return rows;
+}
+
 // Owns only the device-memory cursors. The Inbox supplies its current snapshot, decoded segment
 // reads and publication, retaining mailbox fencing and failure recovery at that boundary.
 export function createHistoryReveals<E>({
@@ -191,11 +238,15 @@ export function createHistoryReveals<E>({
       return kept;
     });
     entry.shown = older;
+    const listed = new Set([...cached, ...older].map(({ id }) => id));
+    const restored = restoredRows(label, entry.restored, { history, listed });
+    for (const { id } of restored) {
+      listed.add(id);
+    }
     // Search also lists saved mail the list leaves out to keep its downloaded mail contiguous:
     // changes older than the segments read, and what a pass after an expired history ID saved.
     // Only listed rows hide them: a version the list rejected, such as one archived before a
     // restore, must not hide the restored one.
-    const listed = new Set([...cached, ...older].map(({ id }) => id));
     const searched = searches.has(label)
       ? [
           ...overlaid(
@@ -234,7 +285,7 @@ export function createHistoryReveals<E>({
             .filter(({ id, left }) => removed.get(id) ?? left === true)
             .map(({ id }) => id)
         : [];
-    const rows = [...older, ...searched];
+    const rows = [...older, ...restored, ...searched];
     return rows.length === 0
       ? cached
       : Arr.sort([...cached, ...rows], newestFirst);
@@ -339,6 +390,45 @@ export function createHistoryReveals<E>({
     const next = history.current.segments[entry.replacement.names.length]?.name;
     return next === undefined ? undefined : { name: next, replacement: true };
   };
+  // Read one segment at a time. A later change wins even when the original segment
+  // still lists the message, or its new folder has not downloaded that far yet.
+  const restore = (label: string, id: string) =>
+    revealing.withPermit(
+      Effect.gen(function* () {
+        const current = snapshot();
+        const history = historyOf(current?.document, label);
+        const entry = reveals.get(label);
+        if (
+          current === undefined ||
+          history === undefined ||
+          entry === undefined
+        ) {
+          return;
+        }
+        const change = latestChange(history.changes, id);
+        if (change !== undefined) {
+          if (change.message !== undefined) {
+            entry.restored.set(id, undefined);
+            publish();
+          }
+          return;
+        }
+        for (const { name } of shownPass(history).segments) {
+          const segment = yield* read(current.scope, name);
+          if (snapshot() !== current || reveals.get(label) !== entry) {
+            return;
+          }
+          const message = Option.getOrUndefined(segment)?.find(
+            (item) => item.id === id,
+          );
+          if (message !== undefined) {
+            entry.restored.set(id, { segment: name, message });
+            publish();
+            return;
+          }
+        }
+      }),
+    );
   // Reads further segments until the view has the messages it asked for or the pass runs out; a
   // fold or a completed pass rewrote the segments, so the view reads them again. Publishes only
   // when the view's revealed rows changed.
@@ -410,7 +500,8 @@ export function createHistoryReveals<E>({
       const entry = reveals.get(label);
       return (
         entry !== undefined &&
-        (entry.shown.some((message) => message.id === id) ||
+        (entry.restored.has(id) ||
+          entry.shown.some((message) => message.id === id) ||
           (searches.has(label) && entry.searched.includes(id)))
       );
     },
@@ -445,7 +536,7 @@ export function createHistoryReveals<E>({
       };
     },
     // fallow-ignore-next-line complexity -- Each guard keeps a reveal to a view with a full cache or a running listing.
-    request: (label: string, count: number) => {
+    request: (label: string, count: number | Readonly<{ id: string }>) => {
       if (label === 'SPAM' || label === 'TRASH') {
         return undefined;
       }
@@ -458,19 +549,27 @@ export function createHistoryReveals<E>({
       if (
         history === undefined ||
         covers === undefined ||
-        (covers && existing === undefined && count !== Infinity)
+        (covers &&
+          existing === undefined &&
+          typeof count === 'number' &&
+          count !== Infinity)
       ) {
         return undefined;
       }
-      const entry = existing ?? {
+      const entry: Reveal = existing ?? {
         names: [],
         messages: [],
         target: 0,
+        restored: new Map(),
         shown: [],
         replacement: { names: [], messages: [] },
         searched: [],
         left: [],
       };
+      if (typeof count !== 'number') {
+        reveals.set(label, entry);
+        return restore(label, count.id);
+      }
       // A pending scroll keeps its target, but search's unlimited request outgrows it.
       const visible =
         count === Infinity

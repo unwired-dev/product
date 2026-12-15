@@ -16,6 +16,7 @@ import {
   unifiedFolders,
   unifiedRow,
 } from '@private-email/mail-core/mailboxes';
+import { restoredSelection } from '@private-email/mail-core/profile-windows';
 import {
   use,
   useEffect,
@@ -40,6 +41,42 @@ type HistoryView = Readonly<{
   mailbox: InboxMailbox | undefined;
   label: string;
 }>;
+
+// Wait for one local lookup before clearing a selection beyond the first page.
+export function useRestoredSelection(
+  onRestored: ((listed: boolean) => void) | undefined,
+  options: Parameters<typeof restoredSelection>[0],
+) {
+  const [checked, setChecked] = useState(false);
+  const result = onRestored && restoredSelection(options, checked);
+  const id = options.selected?.id;
+  const folder = options.selected?.folder ?? inboxFolder;
+  const finish = useEffectEvent((listed: boolean) => onRestored?.(listed));
+  useEffect(() => {
+    if (typeof result === 'boolean') {
+      finish(result);
+      return undefined;
+    }
+    if (result === undefined || id === undefined) {
+      return undefined;
+    }
+    let current = true;
+    const restore = async () => {
+      try {
+        await result.showOlder(folder, { id });
+      } catch {
+        // An unreadable history leaves the original list in place.
+      }
+      if (current) {
+        setChecked(true);
+      }
+    };
+    void restore();
+    return () => {
+      current = false;
+    };
+  }, [result, folder, id]);
+}
 
 // Reveals `count` more of each view's downloaded history, a page by default; settles once shown.
 const revealHistory = (views: readonly HistoryView[], count?: number) =>

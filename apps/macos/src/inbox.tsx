@@ -82,7 +82,11 @@ import {
 import { styles } from './inbox-styles.ts';
 import { Label } from './label.tsx';
 import { useLocalization } from './localization.ts';
-import { useListedMailbox, useSearchedHistory } from './mailbox-folders.tsx';
+import {
+  useRestoredSelection,
+  useListedMailbox,
+  useSearchedHistory,
+} from './mailbox-folders.tsx';
 import { useAllMailboxes } from './mailbox-list.ts';
 import {
   MailboxScope,
@@ -1301,25 +1305,14 @@ export function Inbox({
     history,
     showOlder,
   } = useListedMailbox(shown, inboxListed, { view, onView });
-  // A mailbox the Profile no longer connects, or that awaits authorization and so opens no Inbox,
-  // holds no message to restore.
-  const connected = connections.some(
-    ({ id, state }) => id === selected?.mailbox && state !== 'authorization',
-  );
-  useEffect(() => {
-    if (
-      onRestoredSelection !== undefined &&
-      (!connected || (!unlisted && shown.length > 0))
-    ) {
-      onRestoredSelection(
-        connected &&
-          listed.some(
-            ({ mailbox, message }) =>
-              mailbox.id === selected?.mailbox && message.id === selected.id,
-          ),
-      );
-    }
-  }, [onRestoredSelection, connected, unlisted, shown, listed, selected]);
+  useRestoredSelection(onRestoredSelection, {
+    selected,
+    history,
+    listed,
+    connections,
+    unlisted,
+    shown: shown.length,
+  });
   // A message chosen outside the Inbox names its folder, which its actions can take it out of.
   const selectionOf = (mailbox: string, id: string) => {
     const listedIn = folderOf(mailbox, id);

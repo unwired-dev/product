@@ -2548,13 +2548,15 @@ export function createImapInbox(
     );
   // Stop once no unread segment can change the page. A changed folder or checkpoint
   // invalidates the pending read, including while it waits behind a search.
-  const readPage = (name: string, count: number) => {
+  const readPage = (name: string, count: number | Readonly<{ id: string }>) => {
     const scope = opened;
     const cache = cacheOf(name);
     const history = searchableHistory(name);
     if (scope === undefined || history === undefined || cache === undefined) {
       return Effect.void;
     }
+    const keep = (rows: readonly ImapMessage[]) =>
+      typeof count === 'number' || rows.some(({ id }) => id === count.id);
     const current = () =>
       owns(scope) &&
       cacheOf(name) === cache &&
@@ -2570,7 +2572,10 @@ export function createImapInbox(
           const saved = searchedHistory(document, name, { read, gone }).filter(
             ({ id }) => !page?.has(id),
           );
-          return newestFirst(projected(saved, changes())).slice(0, count);
+          const visible = projected(saved, changes());
+          return typeof count === 'number'
+            ? newestFirst(visible).slice(0, count)
+            : visible.filter(({ id }) => id === count.id);
         };
         // Include held segments even when the search has already read past the page.
         // Another copy of a candidate can record that it left the folder.
@@ -2580,7 +2585,7 @@ export function createImapInbox(
         let next: readonly ImapMessage[] | undefined = undefined;
         for (const { name: segment, newest } of unread) {
           // Unindexed segments all need reading before we can choose a cutoff.
-          if (newest !== undefined) {
+          if (typeof count === 'number' && newest !== undefined) {
             const candidates = select();
             const cutoff = candidates[count - 1];
             if (cutoff && newest < cutoff.receivedAt) {
@@ -2592,7 +2597,11 @@ export function createImapInbox(
           if (!current()) {
             return;
           }
-          read.set(segment, rows);
+          // For a restored selection keep only matching segments. Read through
+          // the end because another copy may record a move out of this folder.
+          if (keep(rows)) {
+            read.set(segment, rows);
+          }
         }
         next ??= select();
         if (next.length > 0) {
@@ -5051,11 +5060,15 @@ export function createImapInbox(
       };
     },
     // A finite page joins the ordinary list. Only a saved search asks for all history.
-    showOlder: (folder: string, count = pageSize) => {
+    showOlder: (
+      folder: string,
+      count: number | Readonly<{ id: string }> = pageSize,
+    ) => {
       if (count === Infinity && historySearches.has(folder)) {
         return runLogged(readSearched(folder));
       }
-      return Number.isSafeInteger(count) && count > 0
+      return typeof count !== 'number' ||
+        (Number.isSafeInteger(count) && count > 0)
         ? runLogged(readPage(folder, count))
         : Promise.resolve();
     },

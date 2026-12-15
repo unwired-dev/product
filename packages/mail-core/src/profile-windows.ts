@@ -7,6 +7,7 @@ import * as Semaphore from 'effect/Semaphore';
 
 import type { NativePreferences } from './commands.ts';
 import type { MenuSection } from './context-menu.ts';
+import type { BrowsableMailbox } from './mailbox-views.ts';
 import type {
   MailboxConnection,
   MailProfile,
@@ -22,7 +23,9 @@ import {
   ownerMismatch,
   report,
 } from './draft-native.ts';
+import { inboxFolder } from './imap-inbox.ts';
 import {
+  historyMailbox,
   mailboxSidebar,
   profileMailboxes,
   unifiedRoles,
@@ -355,6 +358,70 @@ const WindowPlaceSchema = Schema.Struct({
   ),
 });
 export type WindowPlace = typeof WindowPlaceSchema.Type;
+
+// Only the saved connection and a folder contributing to this view can supply a
+// missing row. After the local lookup the list decides, including pending moves.
+export function restoredSelection(
+  {
+    selected,
+    history,
+    listed,
+    connections,
+    unlisted,
+    shown,
+    reading,
+    unreadable,
+  }: Readonly<{
+    selected: WindowPlace['selected'];
+    history: ReadonlyArray<
+      Readonly<{
+        mailbox: (BrowsableMailbox & Readonly<{ id: string }>) | undefined;
+        label: string;
+      }>
+    >;
+    listed: ReadonlyArray<
+      Readonly<{
+        mailbox: Readonly<{ id: string }>;
+        message: Readonly<{ id: string }>;
+      }>
+    >;
+    connections: ReadonlyArray<Readonly<{ id: string; state: string }>>;
+    unlisted: boolean;
+    shown: number;
+    reading?: boolean;
+    unreadable?: boolean;
+  }>,
+  checked: boolean,
+) {
+  if (
+    selected === undefined ||
+    !connections.some(
+      ({ id, state }) => id === selected.mailbox && state !== 'authorization',
+    )
+  ) {
+    return false;
+  }
+  if (unlisted || reading || unreadable || shown === 0) {
+    return undefined;
+  }
+  if (
+    listed.some(
+      ({ mailbox, message }) =>
+        mailbox.id === selected.mailbox && message.id === selected.id,
+    )
+  ) {
+    return true;
+  }
+  if (checked) {
+    return false;
+  }
+  const folder = selected.folder ?? inboxFolder;
+  const view = history.find(
+    ({ mailbox, label }) =>
+      mailbox?.id === selected.mailbox && label === folder,
+  );
+  return historyMailbox(view?.mailbox)?.inbox ?? false;
+}
 // Each window's place under the token AppKit saves with the window. One that does not decode
 // reads as none.
 const SavedPlaceSchema = Schema.Struct({

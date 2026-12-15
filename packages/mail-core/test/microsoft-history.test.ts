@@ -1647,7 +1647,22 @@ describe('microsoft downloaded history in lists and search', () => {
       graph,
       inbox,
     );
-    expect(shown(inbox, projects)).toStrictEqual(projectIds.slice(0, 200));
+    // A selected message after a move belongs only to its new folder. Restoring
+    // one row in the next page must not skip the intervening mail or repeat it.
+    await inbox.showOlder('INBOX', { id: moved });
+    expect({
+      movedInInbox: shown(inbox, 'INBOX').includes(moved),
+      projects: shown(inbox, projects),
+    }).toStrictEqual({
+      movedInInbox: false,
+      projects: projectIds.slice(0, 200),
+    });
+    const selected = defined(projectIds.at(240));
+    await inbox.showOlder(projects, { id: selected });
+    expect(shown(inbox, projects)).toStrictEqual([
+      ...projectIds.slice(0, 200),
+      selected,
+    ]);
 
     // Scrolling past the cached messages reveals downloaded pages until 50 more show: Graph's
     // pages hold 50, then 49 new below each page's oldest receipt.

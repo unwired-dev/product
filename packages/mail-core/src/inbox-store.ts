@@ -5067,7 +5067,11 @@ export function createInboxStore(
     // Reveals the next stored messages below the cached ones of the Inbox or an opened view;
     // with an incomplete history, more appear as the backfill stores them. `Infinity` reveals all
     // of them, as search does. Settles once the stored messages asked for are shown.
-    showOlder: async (label: string, count = pageSize) => {
+    // A restored selection asks for just its own row, without paging through intervening mail.
+    showOlder: async (
+      label: string,
+      count: number | Readonly<{ id: string }> = pageSize,
+    ) => {
       const requested = reveals.request(label, count);
       if (requested === undefined) {
         return;
