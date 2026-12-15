@@ -50,7 +50,7 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
   private let metadata: ReportingMetadata
   private let collector: any ReportingCollector
   private let session: URLSession
-  private let now: () -> Date
+  fileprivate let now: () -> Date
   private var startedGeneration: Int?
   private var tasks: [UUID: (String, URLSessionDataTask)] = [:]
   private var blocked = false
@@ -324,6 +324,31 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
     }
   }
 
+  fileprivate func enabled(_ generation: Int) throws -> ReportingDocument {
+    let state = try load()
+    guard state.enabled, state.generation == generation else { throw ReportingError.disabled }
+    let document = try ReportingDocument.decode(state.document, now: now())
+    guard document.deletion == "idle" else { throw ReportingError.disabled }
+    return document
+  }
+
+  fileprivate func collect(generation: Int, limit: Int) throws -> Bool {
+    var state = try load()
+    guard state.enabled, state.generation == generation else { throw ReportingError.disabled }
+    var document = try ReportingDocument.decode(state.document, now: now())
+    guard document.deletion == "idle" else { throw ReportingError.disabled }
+    if nativeQualified {
+      document.queue += state.native.filter { $0.valid(now: now()) }
+    }
+    document.queue = Array(document.queue.suffix(min(max(limit, 0), 32)))
+    let encoded = try document.encoded()
+    if state.native.isEmpty && state.document == encoded { return !document.queue.isEmpty }
+    state.native = []
+    state.document = encoded
+    try persist(state)
+    return !document.queue.isEmpty
+  }
+
   func takeNative() throws -> [String: Any] {
     var value = try load()
     let reports =
@@ -464,5 +489,81 @@ private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @un
       result["retryAfterMs"] = delay
     }
     return result
+  }
+}
+
+// Swift clients can operate on the approved queue, never supply a payload or inspect credentials.
+@MainActor public struct ReportingVault {
+  private let store: ErrorReportingStore
+
+  public init() { self.init(ErrorReportingRuntime.shared) }
+  init(_ store: ErrorReportingStore) { self.store = store }
+
+  public func state() throws -> (enabled: Bool, generation: Int, deletion: String) {
+    let snapshot = store.read()
+    guard snapshot["available"] as? Bool == true, let generation = snapshot["generation"] as? Int,
+      let enabled = snapshot["enabled"] as? Bool else { throw ReportingError.unavailable }
+    let document = try ReportingDocument.decode(snapshot["document"] as? String, now: store.now())
+    return (enabled, generation, document.deletion)
+  }
+
+  public func consent(_ enabled: Bool, generation: Int, renew: Bool) throws {
+    _ = try store.consent(enabled: enabled, renewIdentity: renew, expectedGeneration: generation)
+    if !enabled { _ = store.read() }
+  }
+
+  public func beginDeletion(generation: Int) throws {
+    do {
+      guard try store.save(generation: generation, document: ReportingDocument(deletion: "pending").encoded())
+      else { throw ReportingError.stale }
+    } catch {
+      try store.disableForAccountRemoval()
+      throw error
+    }
+  }
+
+  public func delete(generation: Int) async throws {
+    var phase: String
+    do {
+      let result = try await store.request(operation: "delete", body: "{}", generation: generation)
+      switch result["status"] as? String {
+      case "complete": phase = "complete"
+      case "pending": phase = "pending"
+      default: phase = "failed"
+      }
+    } catch ReportingError.offline { phase = "offline" }
+    catch { phase = "failed" }
+    guard try store.save(generation: generation, document: ReportingDocument(deletion: phase).encoded())
+    else { throw ReportingError.stale }
+  }
+
+  public func collect(generation: Int, limit: Int) throws -> Bool {
+    try store.collect(generation: generation, limit: limit)
+  }
+
+  public func enable(generation: Int) async throws {
+    let result = try await store.request(operation: "enable", body: "{}", generation: generation)
+    guard result["status"] as? String == "enabled" else { throw ReportingError.retry }
+  }
+
+  public func capture(generation: Int) async throws -> (more: Bool, retry: Int?) {
+    let document = try store.enabled(generation)
+    var batch = document.queue.prefix(10)
+    guard !batch.isEmpty else { return (false, nil) }
+    var body = try JSONEncoder().encode(["reports": Array(batch)])
+    while body.count > 60_000 && batch.count > 1 {
+      batch = batch.dropLast()
+      body = try JSONEncoder().encode(["reports": Array(batch)])
+    }
+    let result = try await store.request(operation: "capture", body: String(decoding: body, as: UTF8.self),
+      generation: generation)
+    guard result["status"] as? String == "accepted" else {
+      return (false, result["retryAfterMs"] as? Int ?? 0)
+    }
+    var current = try store.enabled(generation)
+    let accepted = Set(batch.map(\.id))
+    current.queue.removeAll { accepted.contains($0.id) }
+    guard try store.save(generation: generation, document: current.encoded()) else { throw ReportingError.stale }
+    return (!current.queue.isEmpty, nil)
   }
 }

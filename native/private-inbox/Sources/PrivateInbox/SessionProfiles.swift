@@ -1,6 +1,6 @@
 import Foundation
 
-// Retain the maintained registration format, including preferences this port doesn't edit.
+// Retain the maintained registration format, including fields other clients own.
 private struct ProfileState {
   typealias Fields = [String: Any]
   var state: Fields
@@ -160,10 +160,6 @@ extension SessionVault {
   }
 
   public func assign(_ connection: String, to profile: String) async throws -> Bool {
-    struct Reply: Decodable {
-      let committed: Bool
-      let payloads: [StoredPayload]
-    }
     let saved = try store.saved()
     guard let mailbox = saved.connection(connection), let epoch = mailbox.epoch
     else { throw RegistrationError.unavailable }
@@ -182,9 +178,28 @@ extension SessionVault {
     }
     let state = try ProfileState(saved.profiles)
     let record = try store.publishedVault().ring.identifier("mailbox", mailbox.receipt.account)
+    var records: [(ProfileState.Fields, ProfileState.Fields?)] = []
+    records.append((
+      ["kind": "mailbox", "record": record, "epoch": epoch, "profile": profile],
+      state.owners.first { $0["record"] as? String == record }))
+    if profile != "default" {
+      guard var target = state.definitions.first(where: { $0["id"] as? String == profile }),
+        target["name"] != nil, target["version"] != nil, target["pendingRemoval"] == nil
+      else { throw RegistrationError.unavailable }
+      target["kind"] = "profile"
+      records.append((target, target))
+    }
+    return try await commitProfiles(records)
+  }
+
+  private func commitProfiles(_ records: [(ProfileState.Fields, ProfileState.Fields?)]) async throws -> Bool {
+    struct Reply: Decodable {
+      let committed: Bool
+      let payloads: [StoredPayload]
+    }
     var writes = [[String: Any]]()
     var expected = [String: EncryptedPayload]()
-    func append(_ fields: [String: Any], over current: [String: Any]?) throws {
+    for (fields, current) in records {
       var value = fields
       value["version"] = (current?["version"] as? Int ?? 0) + 1
       var sealed = try store.sealProfileRecord(value)
@@ -196,16 +211,6 @@ extension SessionVault {
       sealed["expectedUpdatedAt"] = current?["updatedAt"]
       writes.append(sealed)
     }
-    try append(
-      ["kind": "mailbox", "record": record, "epoch": epoch, "profile": profile],
-      over: state.owners.first { $0["record"] as? String == record })
-    if profile != "default" {
-      guard var target = state.definitions.first(where: { $0["id"] as? String == profile }),
-        target["name"] != nil, target["version"] != nil, target["pendingRemoval"] == nil
-      else { throw RegistrationError.unavailable }
-      target["kind"] = "profile"
-      try append(target, over: target)
-    }
     let reply: Reply = try await write(
       "productSync:putEncryptedPayloadsAtomically",
       ["checks": [], "deletes": [], "writes": writes])
@@ -216,5 +221,77 @@ extension SessionVault {
     let readable = try ProfileState.learn(reply.payloads, store: store)
     return readable && reply.committed
       && reply.payloads.allSatisfy { expected[$0.payloadIdentifier] == $0.encryptedPayload }
+  }
+}
+
+extension SessionVault {
+  private func profileState(_ account: String) throws -> ProfileState {
+    let saved = try store.saved()
+    guard saved.product?.productAccountId == account, saved.product?.pending != true,
+      saved.accountRemoval == nil else { throw RegistrationError.unavailable }
+    return try ProfileState(saved.profiles)
+  }
+
+  public func profiles(account: String) throws -> [(String, String, String?, String?, Bool)] {
+    try profileState(account).definitions.compactMap { fields in
+      guard let id = fields["id"] as? String, fields["pendingRemoval"] == nil,
+        let name = (fields["pending"] ?? fields["name"]) as? String else { return nil }
+      let style = fields["pendingStyle"] as? ProfileState.Fields ?? fields
+      return (id, name, style["color"] as? String, style["icon"] as? String,
+        fields["pending"] != nil || fields["pendingStyle"] != nil)
+    }
+  }
+
+  public func editProfile(account: String, id: String, name: String, color: String?, icon: String?,
+    creating: Bool) throws
+  {
+    var state = try profileState(account)
+    let index = state.definitions.firstIndex { $0["id"] as? String == id }
+    guard creating == (index == nil), id != "default", id != "unavailable", !id.isEmpty,
+      id.count <= 200, !name.isEmpty, color != "", icon != "" else { throw WriteFailure.changed }
+    var fields = index.map { state.definitions[$0] } ?? ["id": id]
+    guard fields["pendingRemoval"] == nil, fields["version"] == nil || fields["name"] != nil
+    else { throw WriteFailure.changed }
+    fields["pending"] = fields["name"] as? String == name ? nil : name
+    if fields["version"] == nil {
+      fields["color"] = color
+      fields["icon"] = icon
+    } else {
+      let same = fields["color"] as? String == color && fields["icon"] as? String == icon
+      fields["pendingStyle"] = same ? nil : ["color": color, "icon": icon].compactMapValues { $0 }
+    }
+    if let index { state.definitions[index] = fields } else { state.definitions.append(fields) }
+    state.state["profiles"] = state.definitions
+    state.state["owners"] = state.owners
+    try store.recordProfiles(state.state)
+  }
+
+  public func publishProfiles() async throws {
+    try beginSync()
+    try await checkRevocation()
+    try await refreshProfiles()
+    for fields in try ProfileState(store.saved().profiles).definitions {
+      guard fields["pendingRemoval"] == nil,
+        fields["pending"] != nil || fields["pendingStyle"] != nil else { continue }
+      let style = fields["pendingStyle"] as? ProfileState.Fields ?? fields
+      var definition: ProfileState.Fields = ["kind": "profile"]
+      definition["id"] = fields["id"]
+      definition["name"] = fields["pending"] ?? fields["name"]
+      definition["color"] = style["color"]
+      definition["icon"] = style["icon"]
+      guard try await commitProfiles([(definition, fields)]) else { throw WriteFailure.changed }
+    }
+  }
+
+  public func badges(profile: String) -> Bool {
+    let key = RegistrationStore.notificationProfilesOffKey
+    return !(UserDefaults.standard.stringArray(forKey: key) ?? []).contains(profile)
+  }
+
+  public func setBadges(_ enabled: Bool, profile: String) {
+    let key = RegistrationStore.notificationProfilesOffKey
+    var off = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+    if enabled { off.remove(profile) } else { off.insert(profile) }
+    UserDefaults.standard.set(Array(off), forKey: key)
   }
 }

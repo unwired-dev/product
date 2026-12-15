@@ -128,3 +128,17 @@ The retained #1050 probe establishes the exercised macOS lifecycle feasibility,
 not signed-project, mobile, vendor deletion or symbolication qualification. Raw
 local crash persistence while opted in is permitted; it never bypasses the safe
 outgoing inventory or withdrawal purge.
+
+## Swift client
+
+[ReportingPolicy](../../native/mail-client/Sources/MailEngine/Preferences/ReportingPolicy.swift)
+shares consent and deletion decisions across the Swift registration host's windows.
+On activation it retries outstanding deletion or drains eligible reports. The
+[typed adapter](../../native/mail-client/Sources/AppleAdapters/AppleReporting.swift)
+can request delivery of a validated batch but cannot supply arbitrary errors or
+read installation credentials. The vault moves native reports into the saved
+queue in one write and fences every acknowledgement by the consent generation.
+Withdrawal cancels requests and purges the queue and cache synchronously.
+The disconnected collector, qualification flag, receiver and wire inventory are
+unchanged. The maintained clients continue to use the Effect store and startup
+hooks until retirement.

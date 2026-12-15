@@ -77,18 +77,20 @@ import SwiftUI
   @MainActor final class ApplicationSession {
     static let shared = ApplicationSession()
     private var window: ASPresentationAnchor?
-    private lazy var coordinator: SessionCoordinator? = {
-      guard let adapter = try? AppleSession(window: { [weak self] in self?.window },
-        withdrawNotifications: { _ in
-          UNUserNotificationCenter.current().removeAllDeliveredNotifications()
-        }) else { return nil }
-      return SessionCoordinator(adapter)
-    }()
+    let reporting = ReportingPolicy(AppleReporting())
+    let catalog = InterfaceCatalog()
+    private lazy var adapter = try? AppleSession(
+      window: { [weak self] in self?.window },
+      withdrawNotifications: { _ in
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+      })
+    private lazy var coordinator = adapter.map { SessionCoordinator($0) }
 
     private var restoring = false
     private var restorePending = false
 
     func activate() {
+      Task { try? await reporting.flush() }
       restorePending = true
       guard !restoring, window == nil, let coordinator else { return }
       restoring = true
@@ -96,7 +98,12 @@ import SwiftUI
         while restorePending {
           restorePending = false
           // A locked Keychain can be retried on the next activation.
-          _ = try? await coordinator.restore()
+          if case .account(let session) = try? await coordinator.restore(), !session.pendingDevice,
+            let adapter
+          {
+            let store = PreferenceStore(adapter, account: session.account)
+            try? await store.retryPending()
+          }
         }
         restoring = false
       }

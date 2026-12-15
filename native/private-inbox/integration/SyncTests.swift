@@ -446,3 +446,86 @@ extension PrivateInboxTests {
     #expect(try adapter.assignedProfile(local.id) == "default")
   }
 }
+
+extension PrivateInboxTests {
+  @Test @MainActor func offlineSettingsKeepBothChoicesAndIsolateProfiles() async throws {
+    let fixture = SyncFixture()
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let services = ["a", "b"].map { "dev.unwired.settings.\(directory.lastPathComponent).\($0)" }
+    defer {
+      fixture.cleanup()
+      for service in services { try? DeviceKeychain(service: service + ".database").remove("encryption-key") }
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let caches = services.map { PrivateInboxStore(directory: directory.appendingPathComponent($0), service: $0) }
+    let (store, adapter, first) = fixture.device(cache: caches[0])
+    guard case .account(let session) = try await first.signIn(.google) else {
+      Issue.record("Missing account")
+      return
+    }
+    let account = session.account
+    let key = try #require(adapter.backupPrompt(account: account).recovery)
+    _ = try await first.synchronize(.confirmBackup(String(key.suffix(4))), for: account)
+    let (_, secondAdapter, second) = fixture.device(cache: caches[1])
+    _ = try await second.signIn(.google)
+    _ = try await second.synchronize(.recover(key), for: account)
+    let a = PreferenceStore(adapter, account: account)
+    let b = PreferenceStore(secondAdapter, account: account)
+    fixture.backend.offline = true
+    let work = try a.saveProfile(name: " Work ", color: "blue", icon: nil)
+    defer { _ = try? a.badges(profile: work, setting: true) }
+    #expect(try !a.badges(profile: work, setting: false))
+    #expect(try a.badges(profile: "default"))
+    try await a.selection(.previewLines, profile: "default", setting: .previewLines(1))
+    try await a.selection(.density, profile: work, setting: .density(.compact))
+    try await b.selection(.previewLines, profile: "default", setting: .previewLines(3))
+    try await b.selection(.groupByThread, profile: "default", setting: .groupByThread(false))
+    await #expect(throws: SessionFailure.unavailable) { try await a.synchronize(.inbox, profile: "default") }
+    fixture.backend.offline = false
+    try await a.publishProfiles()
+    try await b.publishProfiles()
+    #expect(try b.profiles().first?.name == "Work")
+    try await a.synchronize(.inbox, profile: work)
+    try await b.synchronize(.inbox, profile: work)
+    #expect(try await b.selection(.density, profile: work).choice == .density(.compact))
+    #expect(try await b.selection(.density, profile: "default").choice == .density(.comfortable))
+    try await b.synchronize(.inbox, profile: "default")
+    try await a.synchronize(.inbox, profile: "default")
+    let (_, reopened, _) = fixture.device(reopening: store, cache: caches[0])
+    let restored = PreferenceStore(reopened, account: account)
+    let conflict = try await restored.selection(.previewLines, profile: "default")
+    #expect(conflict.choice == .previewLines(1) && conflict.competing == .previewLines(3) && conflict.pending)
+    #expect(try await restored.selection(.groupByThread, profile: "default").choice == .groupByThread(false))
+    try await a.selection(.previewLines, profile: "default", setting: .previewLines(1))
+    try await a.synchronize(.inbox, profile: "default")
+    try await b.synchronize(.inbox, profile: "default")
+    #expect(try await b.selection(.previewLines, profile: "default").choice == .previewLines(1))
+    try await a.setPreviewLines(2)
+    #expect(try await a.selection(.previewLines, profile: work).choice == .previewLines(2))
+    #expect(try await a.selection(.previewLines, profile: "default").choice == .previewLines(2))
+    let domain = PreferenceStore.Block.domain("@Example.org", subdomains: true, exempt: ["Safe@example.org"])
+    try await a.setBlocked(true, sender: domain, profile: work)
+    try await a.synchronize(.blocked, profile: work)
+    try await b.synchronize(.blocked, profile: work)
+    #expect(try await b.isBlocked("user@a.example.org", profile: work))
+    #expect(try await !b.isBlocked("safe@example.org", profile: work))
+    #expect(try await !b.isBlocked("user@a.example.org", profile: "default"))
+    try await b.setBlocked(false, sender: domain, profile: work)
+    try await b.synchronize(.blocked, profile: work)
+    try await a.synchronize(.blocked, profile: work)
+    #expect(try await a.blocks(profile: work).isEmpty)
+    let encrypted = try Data(contentsOf: directory.appendingPathComponent(services[0]).appendingPathComponent("blocked-senders.enc"))
+    #expect(!String(decoding: encrypted, as: UTF8.self).contains("example.org"))
+    #expect(!fixture.backend.records[account.id, default: [:]].keys.contains { $0.contains(work) })
+    try await a.selection(.markRead, profile: work, setting: .markRead(.manually))
+    let hidden = PreferenceStore.Field.hiddenSuggestion("A@Example.org")
+    try await a.selection(hidden, profile: work, setting: .hidden(true))
+    try await a.retryPending()
+    try await b.retryPending()
+    #expect(try await b.selection(.markRead, profile: work).choice == .markRead(.manually))
+    #expect(try await b.selection(hidden, profile: work).choice == .hidden(true))
+    #expect(try await b.selection(hidden, profile: "default").choice == .hidden(false))
+    try await store.purge()
+    await #expect(throws: (any Error).self) { _ = try await a.selection(.density, profile: work) }
+  }
+}
