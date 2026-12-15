@@ -69,7 +69,9 @@ import Foundation
     if result.status == "success", status == 200 {
       return result.value
     }
-    if result.status == "error", ["productSync:putEncryptedPayloadIfUnchanged", "productSync:putEncryptedPayloadsAtomically"].contains(path),
+    if result.status == "error",
+      path == "productSync:putEncryptedPayloadIfUnchanged"
+        || path == "productSync:putEncryptedPayloadsAtomically",
       let code = result.errorData?.code, let refusal = ProductSyncWriteFailure(rawValue: code)
     {
       throw refusal

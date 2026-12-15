@@ -7,6 +7,10 @@ import MailDomain
   func synchronize(_ command: SessionCoordinator.SyncCommand) async throws {
     defer { vault.finishSync() }
     try vault.beginSync()
+    if case .confirmBackup(let entry) = command {
+      try vault.confirmBackup(entry)
+      return
+    }
     let trust = TrustCoordinator(vault: vault)
     // A lost device key only permits replay of a previously confirmed proposal.
     let state = try vault.trust()

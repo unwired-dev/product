@@ -47,7 +47,6 @@ import MailDomain
 
   func perform(_ command: SessionCoordinator.SyncCommand) async throws {
     switch command {
-    case .confirmBackup(let entry): try vault.confirmBackup(entry)
     case .approve(let id, let code): try await vault.answer(id, code: code)
     case .decline(let id): try await vault.answer(id, code: nil)
     case .revoke(let device):
@@ -64,7 +63,7 @@ import MailDomain
       guard try vault.trust().removalSubmitted == nil else { throw SessionFailure.unavailable }
     case .cancelRevocation:
       if try vault.trust().removalSubmitted != nil { try vault.discardRemoval() }
-    case .refresh, .recover, .move: break
+    case .refresh, .recover, .confirmBackup, .move: break
     }
   }
 }

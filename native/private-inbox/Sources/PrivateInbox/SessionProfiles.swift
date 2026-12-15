@@ -177,10 +177,10 @@ extension SessionVault {
       "productSync:putEncryptedPayloadsAtomically",
       ["checks": [], "deletes": [], "writes": writes])
     let ids = Set(reply.payloads.map(\.payloadIdentifier))
-    guard ids.count == reply.payloads.count, ids.isSubset(of: expected.keys)
+    guard ids.count == reply.payloads.count, ids.isSubset(of: expected.keys),
+      !reply.committed || ids.count == expected.count
     else { throw RegistrationError.unavailable }
     try state.learn(reply.payloads, store: store)
-    return reply.committed && ids.count == expected.count
-      && reply.payloads.allSatisfy { expected[$0.payloadIdentifier] == $0.encryptedPayload }
+    return reply.committed && reply.payloads.allSatisfy { expected[$0.payloadIdentifier] == $0.encryptedPayload }
   }
 }
