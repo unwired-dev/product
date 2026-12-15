@@ -2459,8 +2459,9 @@ unproven. Keep the run directory with the log, host load, result bundle,
 app evidence and nearest-rank p50 and p95 report. Samples remain in run order.
 The maintained synthetic relay records a timestamp for each provider body
 read. Check that the first run on a fresh install records priming requests.
-The report rejects any provider body read after priming, a missing launch or
-touch and an incomplete sample group. A repeat may prime from disk.
+The report rejects a provider body read at or after the first measured
+relaunch, a missing launch or touch and an incomplete sample group. It does
+not check reads between priming and that relaunch. A repeat may prime from disk.
 The app pings the main queue every 10 ms after the preceding ping finishes,
 starting at process initialization. The report lists observed delays of at
 least 100 ms and identifies overlapping samples. The last observed lifetime
