@@ -1,0 +1,190 @@
+import AuthenticationServices
+import Foundation
+import GoogleSignIn
+
+#if os(iOS)
+  import UIKit
+#else
+  import AppKit
+#endif
+
+typealias RegistrationWindow = @MainActor () -> ASPresentationAnchor?
+
+extension SessionVault {
+  public static func application(
+    window: @escaping @MainActor () -> ASPresentationAnchor?,
+    withdrawNotifications: @escaping @MainActor (String?) -> Void
+  ) throws -> SessionVault {
+    let store = try RegistrationStore.application(
+      mailCache: PrivateInboxStore.applicationStore(), presentation: window)
+    store.stopErrorReporting = { try ErrorReportingRuntime.shared.disableForAccountRemoval() }
+    store.withdrawNotifications = withdrawNotifications
+    return SessionVault(store)
+  }
+
+  public static func handleGoogleRedirect(_ url: URL) -> Bool {
+    guard let client = Bundle.main.object(forInfoDictionaryKey: "GIDClientID") as? String,
+      acceptsGoogleRedirect(url, client: client)
+    else { return false }
+    return GIDSignIn.sharedInstance.handle(url)
+  }
+
+  static func acceptsGoogleRedirect(_ url: URL, client: String) -> Bool {
+    guard client.hasSuffix(".apps.googleusercontent.com"),
+      let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+    else { return false }
+    let scheme = client.components(separatedBy: ".").reversed().joined(separator: ".")
+    return parts.scheme?.lowercased() == scheme.lowercased() && parts.host == nil
+      && parts.percentEncodedPath == "/oauth2callback" && parts.fragment == nil
+  }
+}
+
+extension RegistrationStore {
+  static func foregroundWindow() -> ASPresentationAnchor? {
+    #if os(iOS)
+      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }?.windows.first { $0.isKeyWindow }
+    #else
+      NSApp.keyWindow
+    #endif
+  }
+
+  static func application(
+    mailCache: PrivateInboxStore?, presentation: @escaping RegistrationWindow = foregroundWindow
+  ) throws -> RegistrationStore {
+    guard let bundle = Bundle.main.bundleIdentifier,
+      let clientID = Bundle.main.object(forInfoDictionaryKey: "GIDClientID") as? String,
+      clientID.hasSuffix(".apps.googleusercontent.com"),
+      let deployment = Bundle.main.object(forInfoDictionaryKey: "UnwiredConvexURL") as? String,
+      let base = URL(string: deployment), base.scheme == "https", base.host != nil,
+      base.user == nil, base.password == nil, base.query == nil, base.fragment == nil
+    else { throw RegistrationError.unavailable }
+    // Microsoft mail needs the public-client application registered for this redirect scheme.
+    let microsoftClientID =
+      Bundle.main.object(forInfoDictionaryKey: "UnwiredMicrosoftClientID") as? String ?? ""
+    let authentication = MicrosoftAuthentication(presentation: presentation)
+    return RegistrationStore(
+      keys: DeviceKeychain(service: bundle + ".google-registration"),
+      deployment: deployment, clientID: clientID,
+      provider: NativeGoogleRegistrationProvider(clientID: clientID, presentation: presentation),
+      apple: NativeAppleRegistrationProvider(audience: bundle, presentation: presentation),
+      microsoft: microsoftClientID.isEmpty
+        ? nil
+        : GraphMailProvider(
+          clientID: microsoftClientID, callbackScheme: "msauth." + bundle,
+          authenticate: { try await authentication.authenticate($0, callbackScheme: $1) }),
+      productSync: RegistrationBackend.productSync(base: base),
+      deviceRevoked: { product in
+        try await RegistrationBackend.mutation(
+          base: base, identity: nil, path: "productAccount:isTrustedDeviceRevoked",
+          args: [
+            "productAccountId": product.productAccountId,
+            "trustedDeviceId": product.trustedDeviceId,
+            "trustedDeviceCredential": product.trustedDeviceCredential,
+          ], function: "query")
+      },
+      transport: { request in try await RegistrationBackend.send(base: base, request) },
+      mailCache: mailCache,
+      connect: { identity, deviceIdentifier, previous in
+        try await RegistrationBackend.connect(
+          base: base, identity: identity, deviceIdentifier: deviceIdentifier,
+          previous: previous)
+      })
+  }
+}
+
+@MainActor final class NativeGoogleRegistrationProvider: GoogleRegistrationProvider {
+  let clientID: String
+  private let mailSession = URLSession(configuration: .ephemeral)
+  let presentation: RegistrationWindow
+  init(clientID: String, presentation: @escaping RegistrationWindow) {
+    self.clientID = clientID
+    self.presentation = presentation
+  }
+
+  func identity(_ user: GIDGoogleUser, nonce: String? = nil) throws -> GoogleRegistrationIdentity {
+    guard let subject = user.userID, let token = user.idToken?.tokenString else {
+      throw RegistrationError.invalidIdentity
+    }
+    try IdentityTokenClaims.validate(
+      token, issuers: IdentityTokenClaims.google, audience: clientID, subject: subject, nonce: nonce
+    )
+    return GoogleRegistrationIdentity(
+      subject: subject,
+      credential: try NSKeyedArchiver.archivedData(
+        withRootObject: user, requiringSecureCoding: true),
+      idToken: token, accessToken: user.accessToken.tokenString,
+      scopes: Set(user.grantedScopes ?? []))
+  }
+
+  func signIn(mail: Bool, hint: String?, settings: Bool) async throws -> GoogleRegistrationIdentity
+  {
+    GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: clientID)
+    let nonce = UUID().uuidString + UUID().uuidString
+    let scopes =
+      (mail ? [RegistrationStore.gmailScope] : [])
+      + (settings ? [RegistrationStore.gmailSettingsScope] : [])
+    // The SDK's transient cache is cleared after copying into our device-only Keychain.
+    defer { GIDSignIn.sharedInstance.signOut() }
+    let result: GIDSignInResult
+    do {
+      guard let window = presentation() else { throw RegistrationError.unavailable }
+      #if os(iOS)
+        guard var presenter = window.rootViewController else { throw RegistrationError.unavailable }
+        while let presented = presenter.presentedViewController { presenter = presented }
+        result = try await GIDSignIn.sharedInstance.signIn(
+          withPresenting: presenter, hint: hint, additionalScopes: scopes, nonce: nonce)
+      #else
+        result = try await GIDSignIn.sharedInstance.signIn(
+          withPresenting: window, hint: hint, additionalScopes: scopes, nonce: nonce)
+      #endif
+    } catch {
+      let failure = error as NSError
+      if failure.domain == kGIDSignInErrorDomain
+        && failure.code == GIDSignInError.canceled.rawValue
+      {
+        throw RegistrationError.cancelled
+      }
+      throw error
+    }
+    return try identity(result.user, nonce: nonce)
+  }
+
+  func refresh(_ credential: Data) async throws -> GoogleRegistrationIdentity {
+    guard
+      let user = try NSKeyedUnarchiver.unarchivedObject(
+        ofClass: GIDGoogleUser.self, from: credential)
+    else {
+      throw RegistrationError.invalidIdentity
+    }
+    let refreshed = try await user.refreshTokensIfNeeded()
+    return try identity(refreshed)
+  }
+
+  func verifyGmail(_ identity: GoogleRegistrationIdentity) async throws -> GmailRegistrationReceipt
+  {
+    let address: String
+    do {
+      address = try await GmailTransport.profileAddress(
+        token: identity.accessToken, session: mailSession)
+    } catch let error as URLError where error.code == .cancelled {
+      throw CancellationError()
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch  where RegistrationStore.transientMailboxFailure(error) {
+      throw error
+    } catch {
+      throw RegistrationError.gmailUnavailable
+    }
+    return GmailRegistrationReceipt(subject: identity.subject, address: address)
+  }
+
+  func gmail(
+    _ identity: GoogleRegistrationIdentity, url: URL, body: Data?, contentType: String,
+    method: String
+  ) async throws -> (Int, Data) {
+    try await GmailTransport.send(
+      token: identity.accessToken, url: url, body: body, session: mailSession,
+      contentType: contentType, method: method)
+  }
+}

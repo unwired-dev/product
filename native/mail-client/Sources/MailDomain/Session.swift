@@ -1,0 +1,88 @@
+public enum ProductProvider: String, Sendable { case apple, google }
+public enum ConsentProvider: String, Sendable {
+  case gmail
+  case microsoft = "microsoft-graph"
+}
+public enum Removal: String, Sendable { case signOut, deletion, revoked }
+
+public enum SessionFailure: String, Error {
+  case unavailable, locked, offline, cancelled, declined, busy
+  case imapRefused = "imap-refused"
+  case invalidIdentity = "invalid-identity"
+  case identityOwned = "identity-owned"
+  case staleAuthentication = "stale-authentication"
+  case mailboxUnavailable = "gmail-unavailable"
+  case revoked, deleted, removalRefused, deletionAborted, appleRequired, backupRequired
+}
+
+public struct SessionMailbox: Sendable, Equatable {
+  public enum Access: Sendable { case unverified, authorizationRequired, cached, verified }
+  public let id: String
+  // IMAP has no interactive OAuth consent here.
+  public let consent: ConsentProvider?
+  public let access: Access
+
+  public init(id: String, consent: ConsentProvider?, access: Access) {
+    self.id = id
+    self.consent = consent
+    self.access = access
+  }
+}
+
+public struct AccountSession: Sendable, Equatable {
+  public let account: MailboxScope.Account
+  public let provider: ProductProvider
+  public let providers: Set<ProductProvider>
+  public let pendingDevice: Bool
+  public let mailboxes: [SessionMailbox]
+  public let setupReason: String?
+
+  public init(
+    id: String, provider: ProductProvider, providers: Set<ProductProvider>,
+    pendingDevice: Bool, mailboxes: [SessionMailbox], setupReason: String?
+  ) {
+    account = .init(id: id)
+    self.provider = provider
+    self.providers = providers
+    self.pendingDevice = pendingDevice
+    self.mailboxes = mailboxes
+    self.setupReason = setupReason
+  }
+}
+
+public enum SessionState: Sendable, Equatable {
+  case signedOut(Removal?)
+  case interrupted(ProductProvider)
+  case account(AccountSession)
+  case removing(Removal, acknowledged: Bool)
+}
+
+// Only the serialized coordinator uses this capability. Proofs and single-use tickets stay
+// in custody across the steps of one command.
+@MainActor public protocol SessionOperations: AnyObject {
+  func state() throws -> SessionState
+  func checkRevocation() async throws
+  func beginCommand() throws
+  func endCommand()
+  func forgetAccess() throws
+  func retryCleanup() async throws
+  func authenticate(_ provider: ProductProvider, hint: Bool) async throws -> Bool
+  func renewGoogle() async throws
+  func checkApple() async throws
+  func establish(replacing: Bool) async throws
+  func switchIdentity() async throws
+  func requestLink(_ other: ProductProvider) async throws -> Bool
+  func completeLink() async throws
+  func consent(_ provider: ConsentProvider, connection: String?, suggest: Bool) async throws
+  func verify(_ mailbox: SessionMailbox) async throws
+  func mark(_ mailbox: SessionMailbox, offline: Bool) throws
+  func pauseSetup(_ reason: String) throws
+  func removalIdentity() throws -> (provider: ProductProvider, appleLinked: Bool, pending: Bool)
+  func prepareSignOut() async throws
+  func renewMissingProof() async throws
+  func beginRemoval(_ operation: Removal) async throws
+  func unregister() async throws
+  func deleteAccount() async throws
+  func refusedDeletion(kept: Bool, needsApple: Bool) throws
+  func purge(_ operation: Removal) async throws
+}

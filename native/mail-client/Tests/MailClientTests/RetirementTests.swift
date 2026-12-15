@@ -5,6 +5,7 @@
   // Executable references for the #4267 ledger. Keep the protected outcomes independent
   // of the evidence list so deleting the last scenario cannot also erase the obligation.
   private enum Outcome: String, CaseIterable {
+    case identitySeparation, removalFence, redirectBinding
     case scopedCommit, lockedStore, restart, singleEffect, passiveDocument, plainFallback
     case labelRecovery, remoteConsent, sendAuthorization, noResubmission
     case syntheticHandoff, encryptedQueue, actionIsolation, pendingUndo, scopedSelection
@@ -48,7 +49,25 @@
     Reference("\(core)/test/\(suite).test.ts", "it('\(name)'")
   }
 
+  private let sessions = "native/private-inbox/integration/SessionTests.swift"
   private let pilot = [
+    Workflow(
+      inputs: [
+        Reference("\(core)/src/registration-flow.ts", "function createRegistrationFlow("),
+        Reference("\(core)/src/registration-native.ts", "function nativeSteps("),
+        Reference(registration, "func signInIdentity("), Reference(registration, "func call("),
+        maintained("registration-flow", "links after verifying both identities and opens the account from either provider"),
+        maintained("registration-removal-flow", "signs out only after unregistering and never before the Recovery Key is backed up"),
+      ],
+      owner: Reference("\(client)/Sources/MailEngine/Session/SessionCoordinator.swift", "class SessionCoordinator"),
+      scenarios: [
+        Scenario(test: Reference(sessions, "func sessionRestoresWithoutGrantingOrLinkingByAddress("),
+          covers: [.identitySeparation]),
+        Scenario(test: Reference(sessions, "func unansweredDeletionFencesEveryNewCommand("),
+          covers: [.removalFence]),
+        Scenario(test: Reference(sessions, "func googleRedirectBelongsToThisHost("),
+          covers: [.redirectBinding]),
+      ]),
     Workflow(
       inputs: [
         Reference("\(core)/src/persistent-inbox.ts", "function createPersistentInbox("),

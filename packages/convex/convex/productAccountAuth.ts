@@ -345,7 +345,7 @@ export async function requireTrustedDeviceProof(
   ctx: QueryCtx | MutationCtx,
   account: TrustedDeviceProofAccount,
   proof: TrustedDeviceProof,
-): Promise<void> {
+): Promise<'credential' | 'legacy'> {
   const trustedDevice = await requireTrustedDevice(
     ctx,
     account.productAccountId,
@@ -360,7 +360,7 @@ export async function requireTrustedDeviceProof(
     ) {
       throwTrustedDeviceReconnectRequired();
     }
-    return;
+    return 'credential';
   }
   if (account.deviceCredentialEnforcementActivatedAt !== undefined) {
     throwTrustedDeviceReconnectRequired();
@@ -374,6 +374,7 @@ export async function requireTrustedDeviceProof(
   if (priorRevocation !== null) {
     throwTrustedDeviceReconnectRequired();
   }
+  return 'legacy';
 }
 
 export async function requireAuthenticatedTrustedDevice(

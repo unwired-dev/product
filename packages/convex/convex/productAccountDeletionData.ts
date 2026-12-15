@@ -141,12 +141,24 @@ async function requireDeletingDevice(
   return { requestedByTrustedDeviceId: trustedDeviceId };
 }
 
+// Authentication owns deletion. The saved account can only narrow it, even
+// after cleanup has drained the device and sign-in link.
+function requireExpectedAccount(
+  expected: string | undefined,
+  actual: Id<'productAccounts'> | undefined,
+): void {
+  if (expected !== undefined && expected !== actual) {
+    throw new Error('Trusted device required');
+  }
+}
+
 export const prepareDeletion = internalMutation({
   args: {
     ...trustedDeviceCredentialArgs,
     attemptId: v.string(),
     // Omitted only after the HTTP route verified a recent Product Sign-In.
     authorizationCode: v.optional(v.string()),
+    expectedProductAccountId: v.optional(v.string()),
     // Strings, because the HTTP route forwards them unvalidated. Exactly one device asks: a
     // Trusted Device, or a Pending Device, which may delete the account but read none of it.
     pendingDeviceCredential: v.optional(v.string()),
@@ -168,9 +180,14 @@ export const prepareDeletion = internalMutation({
       )
       .unique();
     if (tombstone !== null) {
+      requireExpectedAccount(
+        args.expectedProductAccountId,
+        tombstone.productAccountId,
+      );
       return { state: 'already-deleted' as const };
     }
     const account = await productAccountForSignIn(ctx, tokenIdentifier);
+    requireExpectedAccount(args.expectedProductAccountId, account?._id);
     if (account === null) {
       throw new Error('Product Account required');
     }

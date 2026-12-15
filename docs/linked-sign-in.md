@@ -66,13 +66,16 @@ the link session is an explicit choice and still requires its own verification.
 
 The Product Account, its linked identities and the device record stay unchanged
 until completion commits. Cancelling either session, a stale token, an
-expired ticket or a network failure leaves the Product Account and its sign-ins
-unchanged. The host shows a link-specific
-message; offline, it says so. Any other unexplained failure says linking didn't
+expired ticket or a network failure before commit leaves the Product Account
+and its sign-ins unchanged. The host shows a link-specific message. If the
+device is offline, it says so. Any other unexplained failure says linking didn't
 finish and to choose **Link Google Sign-In** or **Link Apple Sign-In** again,
-without claiming the account is unchanged. Retrying starts a new request. If completion committed but the response
-was lost, retrying the consumed ticket returns the committed link. A later
-request also reports the provider as already linked.
+without claiming the account is unchanged. Retrying in the app starts a new request.
+
+If completion committed but the response was lost, retrying the consumed ticket
+returns the committed link while the Product Account is active. A new request
+also reports the provider as already linked. Once Convex blocks access for
+[account deletion](account-removal.md), neither request can confirm the link.
 
 Racing link attempts cannot both commit.
 A newer ticket invalidates an older one for the same provider. An identity
@@ -82,6 +85,10 @@ If the presented identity
 does not resolve to that account, sign-in is rejected. It creates no account and reveals no other account.
 
 ## Deletion and remaining work
+
+If another device starts deleting the saved Product Account during linking,
+confirmation of that deletion ends the session and removes the local data.
+A deleted identity offered as a new sign-in leaves the saved account intact.
 
 Deleting a Product Account tombstones every Linked Sign-In with it. A linked
 identity can then neither reopen the account nor create a new one. A deletion

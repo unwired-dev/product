@@ -1,0 +1,243 @@
+import MailDomain
+
+// One coordinator per application. Reject a competing interaction instead of queueing a
+// second prompt that could run against a different registration.
+@MainActor public final class SessionCoordinator {
+  private let vault: any SessionOperations
+
+  public init(_ vault: any SessionOperations) { self.vault = vault }
+
+  private func perform(
+    removing: Removal? = nil, _ operation: (SessionState) async throws -> SessionState
+  ) async throws -> SessionState {
+    try vault.beginCommand()
+    defer { vault.endCommand() }
+    do {
+      try Task.checkCancellation()
+      let state = try vault.state()
+      if case .removing(let pending, let acknowledged) = state {
+        if acknowledged { return try await purge(pending) }
+        try vault.forgetAccess()
+        if pending != removing { return state }
+      }
+      try await vault.checkRevocation()
+      try Task.checkCancellation()
+      return try await operation(state)
+    } catch SessionFailure.revoked {
+      return try await purge(.revoked)
+    } catch SessionFailure.deleted {
+      return try await purge(.deletion)
+    } catch is CancellationError {
+      throw SessionFailure.cancelled
+    }
+  }
+
+  private func purge(_ operation: Removal) async throws -> SessionState {
+    try await vault.purge(operation)
+    return .signedOut(operation)
+  }
+
+  public func restore() async throws -> SessionState {
+    try await perform { state in
+      try vault.forgetAccess()
+      switch state {
+      case .signedOut, .interrupted(.apple): return .signedOut(nil)
+      case .interrupted(.google):
+        try await reconfirm(.google)
+      case .account(let account):
+        try await vault.retryCleanup()
+        do {
+          try await reconfirm(account.provider)
+        } catch SessionFailure.offline
+          where account.mailboxes.contains(where: { $0.access != .authorizationRequired })
+        {
+          for mailbox in account.mailboxes where mailbox.access != .authorizationRequired {
+            try vault.mark(mailbox, offline: true)
+          }
+          return try vault.state()
+        } catch let failure as SessionFailure
+          where [.offline, .unavailable, .invalidIdentity].contains(failure)
+        {
+          try vault.pauseSetup("unavailable")
+          return try vault.state()
+        }
+      case .removing: return state
+      }
+      return try await verifyMailboxes()
+    }
+  }
+
+  private func reconfirm(_ provider: ProductProvider) async throws {
+    switch provider {
+    case .apple: try await vault.checkApple()
+    case .google:
+      try await vault.renewGoogle()
+      try await vault.establish(replacing: false)
+    }
+  }
+
+  public func signIn(_ provider: ProductProvider) async throws -> SessionState {
+    try await perform { state in
+      if case .account(let account) = state, account.provider != provider {
+        // Convex checks the saved device proof and expected account, even for a link
+        // made elsewhere since this installation last connected.
+        _ = try await vault.authenticate(provider, hint: false)
+        try await vault.switchIdentity()
+      } else {
+        let matches = try await vault.authenticate(provider, hint: provider == .google)
+        if case .account = state, !matches { throw SessionFailure.invalidIdentity }
+        try await vault.establish(replacing: !matches)
+      }
+      let result = try await verifyMailboxes()
+      // The first mailbox is always an explicit choice. Resume consent only when
+      // every saved grant needs repair, skipping password-based IMAP connections.
+      if case .account(let confirmed) = result,
+        confirmed.mailboxes.allSatisfy({ $0.access == .authorizationRequired }),
+        let mailbox = confirmed.mailboxes.first(where: { $0.consent != nil }),
+        let grant = mailbox.consent
+      {
+        return try await consent(grant, account: confirmed, connection: mailbox.id, suggest: false)
+      }
+      return result
+    }
+  }
+
+  public func link(_ other: ProductProvider) async throws -> SessionState {
+    try await perform { state in
+      guard case .account(let account) = state, !account.pendingDevice else {
+        throw SessionFailure.unavailable
+      }
+      guard other != account.provider,
+        try await vault.authenticate(account.provider, hint: account.provider == .google)
+      else { throw SessionFailure.invalidIdentity }
+      if try await vault.requestLink(other) {
+        _ = try await vault.authenticate(other, hint: false)
+        try await vault.completeLink()
+      }
+      return try vault.state()
+    }
+  }
+
+  private func verifyMailboxes() async throws -> SessionState {
+    let state = try vault.state()
+    guard case .account(let account) = state, !account.pendingDevice else { return state }
+    for mailbox in account.mailboxes {
+      do {
+        try await vault.verify(mailbox)
+      } catch let failure as SessionFailure {
+        switch failure {
+        case .cancelled, .locked, .revoked, .deleted: throw failure
+        default:
+          let cached = mailbox.consent == nil ? failure != .imapRefused : failure == .offline
+          try vault.mark(mailbox, offline: cached)
+        }
+      }
+    }
+    return try vault.state()
+  }
+
+  public func authorize(
+    _ provider: ConsentProvider, connection: String? = nil, chooseAccount: Bool = false
+  ) async throws -> SessionState {
+    try await perform { state in
+      guard case .account(let account) = state, !account.pendingDevice else {
+        throw SessionFailure.unavailable
+      }
+      if let connection {
+        guard account.mailboxes.contains(where: { $0.id == connection && $0.consent == provider })
+        else { throw SessionFailure.unavailable }
+      }
+      do {
+        try await reconfirm(account.provider)
+      } catch let failure as SessionFailure {
+        switch failure {
+        case .unavailable, .offline, .invalidIdentity:
+          if failure == .offline,
+            account.mailboxes.contains(where: {
+              $0.id != connection && $0.access != .authorizationRequired
+            })
+          {
+            throw failure
+          }
+          try vault.forgetAccess()
+          try vault.pauseSetup(account.provider == .apple ? "unavailable" : "interrupted")
+          return try vault.state()
+        default: throw failure
+        }
+      }
+      guard case .account(let confirmed) = try vault.state(), !confirmed.pendingDevice,
+        confirmed.account == account.account
+      else { throw SessionFailure.unavailable }
+      let suggest =
+        provider == .gmail && !chooseAccount && account.mailboxes.isEmpty
+        && account.provider == .google
+      return try await consent(
+        provider, account: confirmed, connection: connection, suggest: suggest)
+    }
+  }
+
+  private func consent(
+    _ provider: ConsentProvider, account: AccountSession, connection: String?, suggest: Bool
+  ) async throws -> SessionState {
+    do {
+      try await vault.consent(provider, connection: connection, suggest: suggest)
+    } catch let failure as SessionFailure {
+      guard
+        !account.mailboxes.contains(where: {
+          $0.id != connection && $0.access != .authorizationRequired
+        })
+      else { throw failure }
+      switch failure {
+      case .cancelled, .declined: try vault.pauseSetup(failure.rawValue)
+      case .mailboxUnavailable:
+        try vault.pauseSetup(provider == .gmail ? "gmail-unavailable" : "microsoft-unavailable")
+      case .unavailable, .offline: try vault.pauseSetup("interrupted")
+      default: throw failure
+      }
+    }
+    return try vault.state()
+  }
+
+  public func signOut() async throws -> SessionState {
+    try await perform(removing: .signOut) { state in
+      if case .signedOut = state { return state }
+      if case .interrupted = state { return try await purge(.signOut) }
+      let identity = try vault.removalIdentity()
+      if identity.provider == .google {
+        try await vault.renewGoogle()
+      } else if try await !vault.authenticate(.apple, hint: false) {
+        throw SessionFailure.invalidIdentity
+      }
+      if case .account = state, !identity.pending { try await vault.prepareSignOut() }
+      try await vault.beginRemoval(.signOut)
+      try await vault.unregister()
+      return try await purge(.signOut)
+    }
+  }
+
+  public func deleteAccount() async throws -> SessionState {
+    try await perform(removing: .deletion) { state in
+      let identity = try vault.removalIdentity()
+      let provider = identity.appleLinked ? ProductProvider.apple : identity.provider
+      let matches = try await vault.authenticate(provider, hint: provider == .google)
+      guard matches || provider != identity.provider else { throw SessionFailure.invalidIdentity }
+      let retry = state == .removing(.deletion, acknowledged: false)
+      if identity.pending && !retry { try await vault.renewMissingProof() }
+      try await vault.beginRemoval(.deletion)
+      do {
+        try await vault.deleteAccount()
+      } catch let failure as SessionFailure {
+        switch failure {
+        case .staleAuthentication, .removalRefused, .appleRequired, .deletionAborted:
+          // Refusing this attempt says nothing about a lost earlier reply. Only an
+          // explicit abort settles both.
+          let kept = !retry || failure == .deletionAborted
+          try vault.refusedDeletion(kept: kept, needsApple: failure == .appleRequired)
+          throw kept ? failure : SessionFailure.unavailable
+        default: throw failure
+        }
+      }
+      return try await purge(.deletion)
+    }
+  }
+}

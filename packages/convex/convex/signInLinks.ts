@@ -13,11 +13,14 @@ import type { MutationCtx } from './_generated/server.js';
 import { internalMutation } from './_generated/server.js';
 import {
   issueTrustedDeviceCredential,
+  productAccountDeletedCode,
+  productAccountDeletionIsFenced,
   requireAuthenticatedTrustedDevice,
   requireProductAccountNotDeleted,
   requireTrustedDeviceProof,
   signInProviderForIssuer,
   signInProvidersForAccount,
+  throwTrustedDeviceReconnectRequired,
   trustedDeviceCredentialArgs,
   trustedDeviceCredentialDigest,
 } from './productAccountAuth.js';
@@ -237,8 +240,7 @@ export const complete = internalMutation({
       identity,
       { ...args, trustedDeviceId },
     );
-    await requireProductAccountNotDeleted(ctx, account.tokenIdentifier);
-    await requireTrustedDeviceProof(
+    const proof = await requireTrustedDeviceProof(
       ctx,
       {
         deviceCredentialEnforcementActivatedAt:
@@ -250,6 +252,16 @@ export const complete = internalMutation({
         trustedDeviceId,
       },
     );
+    if (await productAccountDeletionIsFenced(ctx, account._id)) {
+      // A legacy device ID alone cannot authorize disclosing the deleted account.
+      if (proof !== 'credential') {
+        throwTrustedDeviceReconnectRequired();
+      }
+      throw new ConvexError({
+        code: productAccountDeletedCode,
+        productAccountId: account._id,
+      });
+    }
     // A retried completion whose response was lost finds its committed link.
     if (existing?.productAccountId === account._id) {
       return linkResponse(ctx, account);

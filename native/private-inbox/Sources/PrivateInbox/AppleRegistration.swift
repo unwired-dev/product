@@ -39,19 +39,14 @@ private final class AppleAuthorizationSession: NSObject, ASAuthorizationControll
 @MainActor final class NativeAppleRegistrationProvider: AppleRegistrationProvider {
   let audience: String
   private var active: (ASAuthorizationController, AppleAuthorizationSession)?
-  init(audience: String) { self.audience = audience }
+  let presentation: RegistrationWindow
+  init(audience: String, presentation: @escaping RegistrationWindow) {
+    self.audience = audience
+    self.presentation = presentation
+  }
 
   func signIn() async throws -> AppleRegistrationIdentity {
-    #if os(iOS)
-      guard
-        let anchor = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
-          .first(where: { $0.activationState == .foregroundActive })?.windows.first(where: {
-            $0.isKeyWindow
-          })
-      else { throw RegistrationError.unavailable }
-    #else
-      guard let anchor = NSApp.keyWindow else { throw RegistrationError.unavailable }
-    #endif
+    guard let anchor = presentation() else { throw RegistrationError.unavailable }
     guard active == nil else { throw RegistrationError.unavailable }
     let nonce = UUID().uuidString + UUID().uuidString
     let request = ASAuthorizationAppleIDProvider().createRequest()

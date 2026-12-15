@@ -1,0 +1,174 @@
+import Foundation
+
+// A single owner of the saved registration and the transient proof for this command.
+// No provider subjects, link tickets or credential-bearing envelopes cross this boundary.
+@MainActor public final class SessionVault {
+  public struct Mailbox {
+    public let id: String
+    public let provider: MailProvider
+    public let authorizationNeeded: Bool
+    public let verified: Bool
+    public let cached: Bool
+  }
+
+  public struct Account {
+    public let id: String
+    public let provider: SignInProvider
+    public let providers: [SignInProvider]
+    public let pending: Bool
+    public let mailboxes: [Mailbox]
+    public let setupReason: String?
+  }
+
+  public enum State {
+    case absent
+    case interrupted(SignInProvider)
+    case account(Account)
+    case removing(operation: String, acknowledged: Bool)
+  }
+
+  let store: RegistrationStore
+  private var active = false
+  var link: (ticket: String, provider: SignInProvider, account: String)?
+
+  init(_ store: RegistrationStore) { self.store = store }
+
+  public static func failureCode(_ error: any Error) -> String {
+    if error is CancellationError || (error as? URLError)?.code == .cancelled { return "cancelled" }
+    return RegistrationStore.rejectionCode(error)
+  }
+
+  public func beginCommand() throws {
+    guard !active else { throw RegistrationError.unavailable }
+    active = true
+  }
+
+  public func endCommand() {
+    store.identity = nil
+    store.mailboxAuthorization = nil
+    link = nil
+    active = false
+  }
+
+  public func state() throws -> State {
+    if let failure = store.pushRegistrationFailure { throw failure }
+    guard let saved = try store.load() else { return .absent }
+    if let removal = saved.accountRemoval {
+      return .removing(operation: removal.operation.rawValue, acknowledged: removal.acknowledged)
+    }
+    guard let product = saved.product else { return .interrupted(saved.provider) }
+    return .account(
+      Account(
+        id: product.productAccountId, provider: saved.provider,
+        providers: product.signInProviders ?? [saved.provider], pending: product.pending == true,
+        mailboxes: product.pending == true
+          ? []
+          : saved.connections.map {
+            Mailbox(
+              id: $0.id, provider: $0.receipt.mailProvider,
+              authorizationNeeded: $0.authorizationNeeded == true,
+              verified: store.verifiedMailboxes.contains($0.id),
+              cached: store.cacheOnlyMailboxes.contains($0.id))
+          }, setupReason: saved.mailboxSetupReason))
+  }
+
+  public func checkRevocation() async throws {
+    if let product = try store.load()?.product, product.pending != true {
+      try await store.requireNotRevoked(product)
+    }
+  }
+
+  public func forgetAccess() throws {
+    store.forgetMailboxAccess()
+    if try store.load()?.accountRemoval != nil { try store.endSession() }
+  }
+
+  public func retryCleanup() async throws { try await store.retryMailboxCleanup() }
+
+  public func authenticate(_ provider: SignInProvider, hint: Bool) async throws -> Bool {
+    try Task.checkCancellation()
+    _ = try await store.signInIdentity(provider, hint: hint)
+    try Task.checkCancellation()
+    guard let identity = store.identity else { throw RegistrationError.invalidIdentity }
+    return try store.opens(store.load(), identity)
+  }
+
+  public func renewGoogle() async throws {
+    _ = try await store.renewIdentity()
+    try Task.checkCancellation()
+    guard let identity = store.identity, try store.opens(store.load(), identity) else {
+      throw RegistrationError.invalidIdentity
+    }
+  }
+
+  public func checkApple() async throws {
+    guard try await store.appleCredentialState() == "authorized" else {
+      throw RegistrationError.unavailable
+    }
+  }
+
+  public func establish(replacing: Bool) async throws {
+    try store.saveIdentity(replacing: replacing)
+    try await store.connectIdentity(.establish)
+  }
+
+  public func switchIdentity() async throws { try await store.connectIdentity(.switch) }
+
+  private func verifyGrant(_ provider: MailProvider) async throws {
+    guard let scopes = store.mailboxAuthorization?.grant.scopes else {
+      throw RegistrationError.unavailable
+    }
+    switch provider {
+    case .gmail:
+      guard
+        scopes.contains(RegistrationStore.gmailScope) || scopes.contains("https://mail.google.com/")
+      else { throw RegistrationError.declined }
+    case .microsoftGraph:
+      let accepted = ["mail.read", "mail.readwrite"]
+      guard
+        scopes.contains(where: {
+          let scope = $0.lowercased()
+          return accepted.contains(scope)
+            || accepted.contains { scope == "https://graph.microsoft.com/" + $0 }
+        })
+      else { throw RegistrationError.declined }
+    case .imap: throw RegistrationError.unavailable
+    }
+    _ = try await store.verifyMailbox()
+    try Task.checkCancellation()
+  }
+
+  public func consent(_ provider: MailProvider, connection: String?, suggest: Bool) async throws {
+    let saved = try store.saved()
+    guard saved.product != nil, saved.product?.pending != true, saved.accountRemoval == nil,
+      connection == nil || connection.flatMap(saved.connection)?.receipt.mailProvider == provider
+    else { throw RegistrationError.unavailable }
+    try Task.checkCancellation()
+    _ = try await store.signInMailbox(connection, suggest: suggest, provider: provider)
+    try Task.checkCancellation()
+    try await verifyGrant(provider)
+    if let connection, store.mailboxAuthorization?.receipt.map(MailboxConnection.id) != connection {
+      throw RegistrationError.gmailUnavailable
+    }
+    try await retryCleanup()
+    try Task.checkCancellation()
+    try store.storeMailbox()
+  }
+
+  public func verify(_ id: String) async throws {
+    try Task.checkCancellation()
+    guard let connection = try store.saved().connection(id) else {
+      throw RegistrationError.unavailable
+    }
+    if connection.receipt.mailProvider == .imap { return try await store.verifyImap(id) }
+    _ = try await store.refreshMailbox(id)
+    try await verifyGrant(connection.receipt.mailProvider)
+    try store.confirmMailbox(id)
+  }
+
+  public func mark(_ id: String, cached: Bool, refused: Bool) throws {
+    try store.markMailbox(id, access: refused ? "authorization" : cached ? "cached" : "unverified")
+  }
+
+  public func pauseSetup(_ reason: String) throws { try store.recordMailboxSetup(reason) }
+}
