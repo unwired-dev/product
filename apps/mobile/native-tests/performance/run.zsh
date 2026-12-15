@@ -18,7 +18,7 @@ function device_command() {
 device_command info lockState | tee "$run/lock.txt"
 grep -q 'passcodeRequired: false' "$run/lock.txt" || exit 1
 products="$d/probe/Build/Products"
-plan="$products/${4:t}.xctestrun"
+plan="$products/run-${4//\//-}.xctestrun"
 cp "$products"/InboxProbe_*.xctestrun "$plan"
 plutil -replace InboxProbe.EnvironmentVariables.UNWIRED_BUNDLE_ID -string "$bundle" "$plan"
 scripts/record-host-load.sh "$run/host-load.txt" before
