@@ -1,0 +1,231 @@
+import Foundation
+
+extension SessionVault {
+  public struct Trust {
+    public let pending: Bool
+    public let initialized: Bool?
+    public let deviceKey: Bool
+    public let enrolling: Bool
+    public let epoch: Int?
+    public let published: Bool
+    public let backupRequired: Bool
+    public let removalSubmitted: Bool?
+  }
+
+  public func trust() throws -> Trust {
+    let saved = try store.saved()
+    guard saved.accountRemoval == nil, let product = saved.product,
+      store.productSync != nil
+    else { throw RegistrationError.unavailable }
+    let account = product.productAccountId
+    let vault = try store.loadVault(account)
+    return Trust(
+      pending: product.pending == true, initialized: product.productSyncMaterialInitialized,
+      deviceKey: try store.keys.read(store.deviceKeyAccount(account)) != nil,
+      enrolling: try store.loadEnrollment(product) != nil, epoch: vault?.ring.current,
+      published: vault?.published == true, backupRequired: vault?.recoveryKeyConfirmed == false,
+      removalSubmitted: vault?.revocation?.submitted)
+  }
+
+  // Transient display only. Neither the engine's session snapshot nor the roster holds codes.
+  public func backupPrompt(account: String) throws -> (enrollment: String?, recovery: String?) {
+    let saved = try store.saved()
+    guard saved.accountRemoval == nil, let product = saved.product,
+      account == product.productAccountId
+    else { throw RegistrationError.unavailable }
+    if product.pending == true {
+      let enrollment = try store.loadEnrollment(product)
+      return (try enrollment.map { try EnrollmentCode(parsing: $0.code).display }, nil)
+    }
+    guard let vault = try store.loadVault(account), vault.published else { return (nil, nil) }
+    let key =
+      vault.revocation?.recoveryKey ?? (vault.recoveryKeyConfirmed ? nil : vault.recoveryKey)
+    return (nil, try key.map { try RecoveryKey(bytes: $0).display })
+  }
+
+  public func beginSync() throws {
+    _ = try trust()
+    if let expiry = (store.identity ?? store.session)?.tokenExpiresAt,
+      expiry <= Date().timeIntervalSince1970
+    { throw RegistrationError.staleAuthentication }
+    try store.adoptIdentity()
+  }
+
+  public func finishSync() { store.finishSynchronization() }
+
+  public func initializeKeys() async throws -> Bool {
+    struct Reply: Decodable { let initialized: Bool }
+    let keys = try store.createKeyRing()
+    let reply: Reply = try await result(
+      .mutation, "productSync:initialize",
+      [
+        "encryptedPayload": keys["recoveryEnvelope"] as Any,
+        "recoveryVerifier": keys["recoveryVerifier"] as Any,
+        "deviceEncryptionPublicKey": keys["deviceKey"] as Any,
+      ])
+    try store.recordInitialization(reply.initialized)
+    return reply.initialized
+  }
+
+  public func confirmBackup(_ entry: String) throws { try store.confirmRecoveryKey(entry) }
+  public func reenroll() async throws { try await store.reenroll() }
+  public func confirmAdmission() async throws -> Bool { try await store.confirmAdmission() }
+
+  public func requestEnrollment() async throws {
+    struct Reply: Decodable { let expiresAt: Double }
+    let keys = try store.beginEnrollment(notice: nil)
+    let _: Reply = try await result(
+      .mutation, "productSyncEnrollment:request",
+      [
+        "enrollmentPublicKey": keys["enrollmentPublicKey"] as Any,
+        "deviceEncryptionPublicKey": keys["deviceKey"] as Any,
+      ])
+  }
+
+  public enum Collection { case waiting, renew, stored }
+
+  public func collectEnrollment() async throws -> Collection {
+    struct Status: Decodable {
+      enum State: String, Decodable { case pending, approved, cancelled, expired }
+      struct Approval: Decodable {
+        let ciphertextBase64: String
+        let encapsulatedKeyBase64: String
+        let keyVersion: Int
+      }
+      let state: State
+      let approval: Approval?
+    }
+    let reply: Status = try await result(.mutation, "productSyncEnrollment:status")
+    switch reply.state {
+    case .pending: return .waiting
+    case .cancelled, .expired: return .renew
+    case .approved:
+      guard let approval = reply.approval,
+        try store.openEnrollment([
+          "keyVersion": approval.keyVersion,
+          "encapsulatedKeyBase64": approval.encapsulatedKeyBase64,
+          "ciphertextBase64": approval.ciphertextBase64,
+        ])
+      else { return .renew }
+      return .stored
+    }
+  }
+
+  private struct Pending: Decodable {
+    let pendingDeviceId: String
+    let deviceEncryptionPublicKey: String
+    let enrollmentPublicKey: String
+  }
+
+  private struct Device: Decodable {
+    let id: String
+    let deviceEncryptionPublicKey: String?
+  }
+
+  private func pending() async throws -> [Pending] {
+    try await result(.mutation, "productSyncEnrollment:listPending")
+  }
+
+  private func devices() async throws -> [Device] {
+    try await result(.query, "productAccount:listTrustedDevices")
+  }
+
+  public func roster() async throws -> (pending: [String], trusted: [String]) {
+    (try await pending().map(\.pendingDeviceId), try await devices().map(\.id))
+  }
+
+  public func answer(_ id: String, code: String?) async throws {
+    guard !id.isEmpty else { throw RegistrationError.enrollmentUnavailable }
+    guard let code else {
+      struct Reply: Decodable { let declined: Bool }
+      let reply: Reply = try await result(
+        .mutation, "productSyncEnrollment:decline", ["pendingDeviceId": id])
+      guard reply.declined else { throw RegistrationError.enrollmentUnavailable }
+      return
+    }
+    guard let candidate = try await pending().first(where: { $0.pendingDeviceId == id })
+    else { throw RegistrationError.enrollmentUnavailable }
+    let request = [
+      "pendingDeviceId": id, "enrollmentPublicKey": candidate.enrollmentPublicKey,
+      "deviceEncryptionPublicKey": candidate.deviceEncryptionPublicKey,
+    ]
+    let sealed = try store.sealEnrollment(code, request: request)
+    struct Reply: Decodable { let approved: Bool }
+    let reply: Reply = try await result(
+      .mutation, "productSyncEnrollment:approve",
+      sealed.merging(request) { $1 })
+    guard reply.approved else { throw RegistrationError.enrollmentUnavailable }
+  }
+
+  private func recovery() async throws -> StoredPayload {
+    let id = "product-account-recovery-v1"
+    let record: StoredPayload = try await result(
+      .query, "productSync:getEncryptedPayloadForTrustedDevice",
+      ["payloadIdentifier": id, "mailProfileCapability": 1])
+    guard record.payloadIdentifier == id else { throw RegistrationError.unavailable }
+    return record
+  }
+
+  public func readsAsRecoveryKey(_ entry: String) -> Bool { store.readsAsRecoveryKey(entry) }
+  public func recover(_ entry: String) async throws {
+    let rejected: Bool
+    if try trust().pending {
+      rejected = try await store.recoverPendingDevice(entry)
+    } else {
+      let envelope = try await recovery().encryptedPayload
+      rejected = try await store.recoverTrustedDevice(entry, envelope: object(envelope))
+    }
+    if rejected { throw RegistrationError.recoveryKeyMismatch }
+  }
+
+  public func prepareRemoval(_ target: String) async throws {
+    let revision = try await recovery().updatedAt
+    let roster = try await devices()
+    guard roster.contains(where: { $0.id == target }),
+      Set(roster.map(\.id)).count == roster.count
+    else { throw RegistrationError.unavailable }
+    try store.prepareRevocation([
+      "trustedDeviceId": target, "expectedRecoveryUpdatedAt": revision,
+      "devices": roster.filter { $0.id != target }.map {
+        ["id": $0.id, "deviceEncryptionPublicKey": $0.deviceEncryptionPublicKey as Any]
+      },
+    ])
+  }
+
+  public func discardRemoval() throws {
+    guard try trust().removalSubmitted == false else { throw RegistrationError.unavailable }
+    try store.discardRevocation()
+  }
+
+  public func activateRemoval(_ entry: String) async throws -> Bool {
+    struct Success: Decodable { let keyEpoch: Int }
+    struct Failure: Decodable { let code: String }
+    let submitted = try trust().removalSubmitted
+    let proposal = try store.submitRevocation(entry)
+    let (status, data) = try await request(.action, "/trusted-devices/revoke", proposal)
+    let code = try? JSONDecoder().decode(Failure.self, from: data).code
+    switch status {
+    case 200:
+      let reply = try JSONDecoder().decode(Success.self, from: data)
+      guard let epoch = proposal["expectedKeyEpoch"] as? Int, reply.keyEpoch == epoch + 1
+      else { throw RegistrationError.unavailable }
+      return true
+    case 409 where code == "KEY_ROTATION_CONFLICT" || code == "TRUSTED_DEVICE_ALREADY_REMOVED":
+      try store.discardRevocation()
+      return false
+    case 400, 401, 403, 404, 409:
+      if submitted == false { try store.withdrawRevocation() }
+      if status == 401 { throw RegistrationError.staleAuthentication }
+      throw code.flatMap { RegistrationStore.backendErrors[$0] } ?? RegistrationError.unavailable
+    default: throw RegistrationError.unavailable
+    }
+  }
+
+  func object(_ value: some Encodable) throws -> [String: Any] {
+    guard
+      let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
+        as? [String: Any]
+    else { throw RegistrationError.unavailable }
+    return object
+  }
+}

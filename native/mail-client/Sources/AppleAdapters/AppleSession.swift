@@ -5,7 +5,7 @@ import PrivateInbox
 
 // Supply the initiating scene's window throughout a command, including both link prompts.
 @MainActor public final class AppleSession: SessionOperations {
-  private let vault: SessionVault
+  let vault: SessionVault
 
   public init(_ vault: SessionVault) { self.vault = vault }
 
@@ -37,12 +37,16 @@ import PrivateInbox
     return SessionFailure(rawValue: SessionVault.failureCode(error)) ?? .unavailable
   }
 
-  private func read<T>(_ work: () throws -> T) throws -> T {
+  func read<T>(_ work: () throws -> T) throws -> T {
     do { return try work() } catch { throw failure(error) }
   }
 
-  private func run<T>(_ work: () async throws -> T) async throws -> T {
-    do { return try await work() } catch { throw failure(error) }
+  func run<T>(_ work: () async throws -> T) async throws -> T {
+    do { return try await work() } catch SessionVault.WriteFailure.rotation {
+      throw SyncFailure.rotationRequired
+    } catch SessionVault.WriteFailure.changed { throw SyncFailure.changed } catch {
+      throw failure(error)
+    }
   }
 
   private func product(_ provider: SignInProvider) -> ProductProvider {

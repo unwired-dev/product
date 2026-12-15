@@ -109,7 +109,8 @@ extension RegistrationStore {
 
     init?(_ value: [String: Any]) {
       guard let kind = value["kind"] as? String,
-        let version = (value["version"] as? Double).flatMap({ Int(exactly: $0) }), version >= 1
+        let version = value["version"] as? Int
+          ?? (value["version"] as? Double).flatMap({ Int(exactly: $0) }), version >= 1
       else { return nil }
       if kind == "notifications" {
         guard let record = value["record"] as? String, record.hasPrefix("mailbox."),

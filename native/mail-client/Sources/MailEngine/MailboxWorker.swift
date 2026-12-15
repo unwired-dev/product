@@ -47,7 +47,7 @@ public actor MailboxWorker {
 
   public func open(profile: String) async throws -> Inbox {
     guard profile == owner.profile else { throw MailboxFailure.invalidated }
-    let (document, state) = try await read()
+    let (document, state) = try await read(displayOnly: true)
     try Task.checkCancellation()
     let id = UUID()
     let (stream, continuation) = AsyncStream.makeStream(of: Snapshot.self, bufferingPolicy: .bufferingNewest(1))
@@ -75,7 +75,8 @@ public actor MailboxWorker {
     }
   }
 
-  private func read() async throws -> (MailboxDocument, InboxState) {
+  private func read(displayOnly: Bool = false) async throws -> (MailboxDocument, InboxState) {
+    guard scope.profile == nil || scope.profile == owner.profile else { throw MailboxFailure.invalidated }
     for _ in 0...2 {
       let start = latest.publication
       let document = try await mailbox.read()
@@ -84,7 +85,15 @@ public actor MailboxWorker {
       // Availability can change without a commit. Recheck a read overtaken by reconnect.
       if start != latest.publication, document.revision.number == latest.revision,
         document.cacheOnly != latest.cacheOnly { continue }
-      return (document, try InboxState.decode(document.document, owner: owner))
+      var state = try InboxState.decode(document.document, owner: owner)
+      if state.pending?.contains(where: { $0.owner != owner }) == true {
+        // Another device moved this connection. The new Profile can read the Inbox,
+        // but never project, overwrite or send the previous Profile's pending actions.
+        guard displayOnly, scope.profile == owner.profile else { throw MailboxFailure.invalidated }
+        state.pending = nil
+        return (MailboxDocument(revision: document.revision, document: nil, cacheOnly: true), state)
+      }
+      return (document, state)
     }
     throw MailboxFailure.conflict
   }

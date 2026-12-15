@@ -1,0 +1,91 @@
+import MailDomain
+import PrivateInbox
+
+extension AppleSession: PrivateSyncOperations {
+  public func beginSync() throws { try read(vault.beginSync) }
+  public func finishSync() { vault.finishSync() }
+  public func trust() throws -> DeviceTrust {
+    let value = try read(vault.trust)
+    return DeviceTrust(
+      pending: value.pending, initialized: value.initialized, deviceKey: value.deviceKey,
+      enrolling: value.enrolling, epoch: value.epoch, published: value.published,
+      backupRequired: value.backupRequired, removalSubmitted: value.removalSubmitted)
+  }
+  public func initializeKeys() async throws -> Bool { try await run(vault.initializeKeys) }
+  public func confirmBackup(_ entry: String) throws { try read { try vault.confirmBackup(entry) } }
+  public func reenroll() async throws { try await run(vault.reenroll) }
+  public func requestEnrollment() async throws { try await run(vault.requestEnrollment) }
+  public func collectEnrollment() async throws -> EnrollmentCollection {
+    switch try await run(vault.collectEnrollment) {
+    case .waiting: .waiting
+    case .renew: .renew
+    case .stored: .stored
+    }
+  }
+  public func confirmAdmission() async throws -> Bool { try await run(vault.confirmAdmission) }
+  public func readsAsRecoveryKey(_ entry: String) -> Bool { vault.readsAsRecoveryKey(entry) }
+  public func recover(_ entry: String) async throws {
+    try await run { try await vault.recover(entry) }
+  }
+  public func roster() async throws -> (pending: [String], trusted: [String]) {
+    try await run(vault.roster)
+  }
+  public func answer(_ id: String, code: String?) async throws {
+    try await run { try await vault.answer(id, code: code) }
+  }
+  public func catchUp() async throws { try await run(vault.catchUp) }
+  public func prepareRemoval(_ target: String) async throws {
+    try await run { try await vault.prepareRemoval(target) }
+  }
+  public func activateRemoval(_ entry: String) async throws -> Bool {
+    try await run { try await vault.activateRemoval(entry) }
+  }
+  public func discardRemoval() throws { try read(vault.discardRemoval) }
+
+  public func localMailboxes() throws -> (connections: [SyncConnection], removals: [SyncRemoval]) {
+    try read(vault.localMailboxes)
+  }
+  public func descriptors(readback: Bool) async throws -> [String: SyncedDescriptor] {
+    try await run { try await vault.descriptors(readback: readback) }
+  }
+  public func publish(_ record: String, epoch: String, removed: Bool, revision: Double?)
+    async throws -> SyncedDescriptor
+  {
+    try await run {
+      try await vault.publish(record, epoch: epoch, removed: removed, revision: revision)
+    }
+  }
+  public func checkpoint(_ id: String, epoch: String?, published: Bool) throws {
+    try read { try vault.checkpoint(id, epoch: epoch, published: published) }
+  }
+  public func settleRemovals(_ records: [String]) async throws {
+    try await run { try await vault.settleRemovals(records) }
+  }
+  public func purgeMailbox(_ id: String) async throws {
+    try await run { try await vault.purgeMailbox(id) }
+  }
+  public func refreshProfiles() async throws { try await run(vault.refreshProfiles) }
+  public func assignedProfile(_ connection: String) throws -> String {
+    try read { try vault.assignedProfile(connection) }
+  }
+  public func assign(_ connection: String, to profile: String) async throws -> Bool {
+    try await run { try await vault.assign(connection, to: profile) }
+  }
+
+  public func backupPrompt(account: MailboxScope.Account) throws -> (
+    enrollment: String?, recovery: String?
+  ) {
+    try read { try vault.backupPrompt(account: account.id) }
+  }
+}
+
+extension AppleSession {
+  public func mailbox(account: MailboxScope.Account, connection: String, profile: String) throws
+    -> AppleMailbox
+  {
+    do {
+      return AppleMailbox(
+        try vault.mailbox(account: account.id, connection: connection, profile: profile))
+    } catch { throw failure(error) }
+  }
+}

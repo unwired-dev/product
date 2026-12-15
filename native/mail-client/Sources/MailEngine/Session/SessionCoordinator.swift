@@ -119,7 +119,7 @@ import MailDomain
   }
 
   private func verifyMailboxes() async throws -> SessionState {
-    let state = try vault.state()
+    let state = try await synchronizeIfAvailable()
     guard case .account(let account) = state, !account.pendingDevice else { return state }
     for mailbox in account.mailboxes {
       do {
@@ -194,8 +194,9 @@ import MailDomain
       case .unavailable, .offline: try vault.pauseSetup("interrupted")
       default: throw failure
       }
+      return try vault.state()
     }
-    return try vault.state()
+    return try await synchronizeIfAvailable()
   }
 
   public func signOut() async throws -> SessionState {
@@ -239,5 +240,95 @@ import MailDomain
       }
       return try await purge(.deletion)
     }
+  }
+}
+
+extension SessionCoordinator {
+  public enum SyncCommand {
+    case refresh
+    case recover(String)
+    case confirmBackup(String)
+    case approve(request: String, code: String)
+    case decline(request: String)
+    case revoke(device: String)
+    case confirmRevocation(String)
+    case cancelRevocation
+    case move(MailboxScope.Connection, from: String, to: String)
+  }
+
+  public func devices(for account: MailboxScope.Account) async throws -> (
+    pending: [String], trusted: [String]
+  ) {
+    var devices: (pending: [String], trusted: [String])?
+    _ = try await perform { state in
+      guard case .account(let current) = state, current.account == account, !current.pendingDevice
+      else { throw SessionFailure.invalidIdentity }
+      try vault.beginSync()
+      devices = try await vault.roster()
+      return state
+    }
+    guard let devices else { throw SessionFailure.unavailable }
+    return devices
+  }
+
+  private func renewSignIn(_ provider: ProductProvider) async throws {
+    guard try await vault.authenticate(provider, hint: provider == .google)
+    else { throw SessionFailure.invalidIdentity }
+    try await vault.establish(replacing: false)
+  }
+
+  public func synchronize(_ command: SyncCommand = .refresh, for account: MailboxScope.Account)
+    async throws -> SessionState
+  {
+    try await perform { state in
+      guard case .account(let current) = state, current.account == account else {
+        throw SessionFailure.invalidIdentity
+      }
+      try await vault.retryCleanup()
+      switch command {
+      case .revoke: try await renewSignIn(current.provider)
+      case .recover(let entry):
+        guard vault.readsAsRecoveryKey(entry) else { throw SyncFailure.rejected }
+        if current.provider == .apple {
+          try await renewSignIn(.apple)
+        } else {
+          try await reconfirm(.google)
+        }
+      case .refresh where current.pendingDevice && current.provider == .google:
+        try await reconfirm(.google)
+      default: break
+      }
+      let sync = SyncCoordinator(vault: vault)
+      do {
+        // An expired code also expires its Pending Device credential.
+        if case .refresh = command, current.pendingDevice, current.provider == .apple {
+          try vault.beginSync()
+          try await vault.establish(replacing: false)
+        }
+        try await sync.synchronize(command)
+      } catch SessionFailure.staleAuthentication {
+        switch command {
+        case .confirmRevocation: break
+        case .refresh where current.pendingDevice && current.provider == .apple: break
+        default: throw SessionFailure.staleAuthentication
+        }
+        try await renewSignIn(current.provider)
+        try await sync.synchronize(command)
+      }
+      return try vault.state()
+    }
+  }
+
+  private func synchronizeIfAvailable() async throws -> SessionState {
+    do {
+      try await SyncCoordinator(vault: vault).synchronize(.refresh)
+    } catch let failure as SessionFailure
+      where [.deleted, .revoked, .locked, .cancelled].contains(failure)
+    {
+      throw failure
+    } catch is CancellationError { throw SessionFailure.cancelled } catch
+    { /* Local mailbox access survives an unavailable sync. Explicit refresh reports the failure. */
+    }
+    return try vault.state()
   }
 }

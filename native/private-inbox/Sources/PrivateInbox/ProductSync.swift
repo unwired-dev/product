@@ -225,15 +225,16 @@ extension RegistrationStore {
     guard var product = saved.product, var vault = try loadVault(product.productAccountId),
       !vault.published
     else { throw RegistrationError.unavailable }
-    if initialized {
-      vault.published = true
-      try saveVault(vault)
-      return
-    }
-    try keys.remove(vaultAccount(product.productAccountId))
+    // A lost vault must not let this session create a second ring from the old connect reply.
     product.productSyncMaterialInitialized = true
     saved.product = product
     try save(saved)
+    if initialized {
+      vault.published = true
+      try saveVault(vault)
+    } else {
+      try keys.remove(vaultAccount(product.productAccountId))
+    }
   }
 
   // A Trusted Device that lost its encryption key cannot replace its immutable registration. It

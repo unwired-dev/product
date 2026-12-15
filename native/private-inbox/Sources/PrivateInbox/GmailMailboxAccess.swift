@@ -28,6 +28,7 @@ public struct MailboxSnapshot: Sendable {
   private let store: RegistrationStore
   private let gate: RegistrationOperationGate
   public let connection: String
+  public var profile: String { owner.profile }
   public var account: String { owner.account }
   public var epoch: String? { owner.epoch }
   public var generation: String { owner.generation }
@@ -41,6 +42,7 @@ public struct MailboxSnapshot: Sendable {
     let address: String
     let epoch: String?
     let generation: String
+    let profile: String
     let profiles: Data?
 
     @MainActor init(
@@ -55,6 +57,7 @@ public struct MailboxSnapshot: Sendable {
       address = mailbox.receipt.address
       epoch = mailbox.epoch
       generation = store.mailboxGeneration(connection).uuidString
+      profile = try store.profile(of: mailbox, saved: saved)
       profiles = saved.profiles
       // Stale work must not start authorization recovery for a replacement connection.
       if let expected, self != expected { throw PrivateInboxError.mailboxInvalidated }

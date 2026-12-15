@@ -5,6 +5,7 @@
   // Executable references for the #4267 ledger. Keep the protected outcomes independent
   // of the evidence list so deleting the last scenario cannot also erase the obligation.
   private enum Outcome: String, CaseIterable {
+    case authorizedRecovery, rotationRecovery, revokedRead, profileAssignment
     case identitySeparation, removalFence, redirectBinding
     case scopedCommit, lockedStore, restart, singleEffect, passiveDocument, plainFallback
     case labelRecovery, remoteConsent, sendAuthorization, noResubmission
@@ -50,7 +51,30 @@
   }
 
   private let sessions = "native/private-inbox/integration/SessionTests.swift"
+  private let sync = "native/private-inbox/integration/SyncTests.swift"
   private let pilot = [
+    Workflow(
+      inputs: [
+        Reference("\(core)/src/product-sync-devices.ts", "function createDeviceTrustProgram("),
+        Reference("\(core)/src/product-sync.ts", "function createProductSyncProgram("),
+        maintained("device-revocation", "keeps a committed activation until this device durably adopts its ring"),
+        maintained("product-sync", "converges concurrent additions on the compare-and-set winner"),
+      ],
+      owner: Reference("\(client)/Sources/MailEngine/PrivateSync/SyncCoordinator.swift", "struct SyncCoordinator"),
+      scenarios: [
+        Scenario(test: Reference(sync, "func authorizedDevicesRecoverAndRotateAcrossRestart("),
+          covers: [.authorizedRecovery, .rotationRecovery, .revokedRead])
+      ]),
+    Workflow(
+      inputs: [
+        Reference("\(core)/src/mail-profiles.ts", "function createMailProfileProgram"),
+        maintained("mail-profiles", "moves a connection in one compare-and-set write and keeps it only for that incarnation"),
+      ],
+      owner: Reference("\(client)/Sources/MailEngine/PrivateSync/ProfileDirectory.swift", "struct ProfileDirectory"),
+      scenarios: [
+        Scenario(test: Reference(sync, "func losingAssignmentInvalidatesOldMailAndKeepsWinner("),
+          covers: [.profileAssignment])
+      ]),
     Workflow(
       inputs: [
         Reference("\(core)/src/registration-flow.ts", "function createRegistrationFlow("),

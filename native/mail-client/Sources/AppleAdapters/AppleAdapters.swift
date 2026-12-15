@@ -9,7 +9,7 @@ public struct AppleMailbox: MailboxStore, GmailTransport {
     self.access = access
     scope = MailboxScope(
       account: access.account, connection: access.connection, epoch: access.epoch,
-      generation: access.generation)
+      generation: access.generation, profile: access.profile)
   }
 
   public func read() async throws(MailboxFailure) -> MailboxDocument {

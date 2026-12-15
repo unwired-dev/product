@@ -191,8 +191,8 @@ extension PrivateInboxTests {
         "receivedAt":"2026-12-14T10:00:00.000Z","unread":false,"labels":["INBOX"]}]}
       """
     _ = try await first.commit(document: document, expectedRevision: first.read().revision)
-    let worker = MailboxWorker(mailbox: first, profile: "personal")
-    let window = try await worker.open(profile: "personal")
+    let worker = MailboxWorker(mailbox: first, profile: "default")
+    let window = try await worker.open(profile: "default")
     var snapshots = window.snapshots.makeAsyncIterator()
     let row = try #require(await snapshots.next()?.rows.first)
     _ = try await worker.archive(row, in: window)
@@ -209,13 +209,13 @@ extension PrivateInboxTests {
         google.gmailResponse = (200, Data(#"{"id":"101","threadId":"2","labelIds":[]}"#.utf8))
       }
     }
-    let reopened = MailboxWorker(mailbox: try adapter(), profile: "personal")
+    let reopened = MailboxWorker(mailbox: try adapter(), profile: "default")
     try await reopened.reconnect()
     try await reopened.reconnect()
     #expect(google.gmailBodies.compactMap { $0 }.count == 1)
     let saved = try await first.read()
     #expect(saved.revision.number == 4)
-    let inbox = try await reopened.open(profile: "personal")
+    let inbox = try await reopened.open(profile: "default")
     var results = inbox.snapshots.makeAsyncIterator()
     let result = try #require(await results.next())
     #expect(result.pending == 0 && result.rows.isEmpty)

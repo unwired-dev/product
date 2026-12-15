@@ -32,7 +32,13 @@ import Foundation
     if active { await withCheckedContinuation { waiting.append($0) } } else { active = true }
   }
 
-  private func release() {
+  func tryAcquire() -> Bool {
+    guard !active else { return false }
+    active = true
+    return true
+  }
+
+  func release() {
     if waiting.isEmpty { active = false } else { waiting.removeFirst().resume() }
   }
 }

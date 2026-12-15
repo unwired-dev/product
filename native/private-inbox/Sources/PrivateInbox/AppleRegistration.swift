@@ -77,7 +77,8 @@ private final class AppleAuthorizationSession: NSObject, ASAuthorizationControll
       nonce: nonce)
     return AppleRegistrationIdentity(
       subject: credential.user, idToken: token, email: credential.email ?? claims.email,
-      authorizationCode: credential.authorizationCode.flatMap { String(data: $0, encoding: .utf8) })
+      authorizationCode: credential.authorizationCode.flatMap { String(data: $0, encoding: .utf8) },
+      tokenExpiresAt: claims.exp)
   }
 
   func credentialState(_ subject: String) async -> AppleCredentialState {
