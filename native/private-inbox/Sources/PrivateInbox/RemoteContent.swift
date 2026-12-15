@@ -499,16 +499,19 @@ public final class RemoteImageTransfer: Sendable {
 
   public init() {}
 
-  public func image(_ url: URL) async throws -> Data {
+  /// A refused destination stays blocked for the presentation. Transient errors may retry.
+  public func image(_ url: URL) async throws -> Data? {
     #if UNWIRED_REGISTRATION_MOCK || UNWIRED_ASSISTANCE_MOCK || UNWIRED_ASSISTANCE_QUALIFICATION
-      throw RemoteContentError.refused
+      return nil
     #else
-      let bytes = try await RemoteContentFetcher(
-        exchange: { [budget] in try await RemoteTransport(budget: budget).exchange($0) },
-        budget: budget
-      ).fetch(url)
-      try Task.checkCancellation()
-      return bytes
+      do {
+        let bytes = try await RemoteContentFetcher(
+          exchange: { [budget] in try await RemoteTransport(budget: budget).exchange($0) },
+          budget: budget
+        ).fetch(url)
+        try Task.checkCancellation()
+        return bytes
+      } catch RemoteContentError.refused { return nil }
     #endif
   }
 }

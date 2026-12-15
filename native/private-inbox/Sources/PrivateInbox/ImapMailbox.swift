@@ -355,7 +355,10 @@ struct SwiftMailImap: ImapProvider {
     _ account: ImapAccount, password: String, folder: String, uidValidity: UInt32, uid: UInt32,
     limit: Int
   ) async throws -> Data {
-    try await session(account, password) { server in
+    // UInt32.max is SwiftMail's wildcard. It must never select a different message.
+    guard uid > 0, uid != UID.latest.value, limit > 0, limit <= RegistrationStore.imapMessageLimit
+    else { throw ImapFailure.missing }
+    return try await session(account, password, literalLimit: limit) { server in
       let selection = try await Self.examine(server, folder: folder)
       guard selection.uidValidity.value == uidValidity else { throw ImapFailure.changed }
       guard
@@ -364,9 +367,22 @@ struct SwiftMailImap: ImapProvider {
         info.uid?.value == uid
       else { throw ImapFailure.missing }
       guard let size = info.size, (0...limit).contains(size) else { throw ImapFailure.tooLarge }
-      let raw = try await server.fetchRawMessage(identifier: UID(uid))
-      guard raw.count <= limit else { throw ImapFailure.tooLarge }
-      return raw
+      // SwiftMail 1.18 validates the UID, origin, section and a single literal only on
+      // ranged reads. Its Section([]) initializer substitutes part 1. Decode the pinned
+      // Section representation and fail closed if it no longer describes the whole message.
+      let whole = try JSONDecoder().decode(SwiftMail.Section.self, from: Data(#"{"numbers":[]}"#.utf8))
+      guard whole.components.isEmpty else { throw ImapFailure.unsupported }
+      do {
+        // Request one extra octet so a larger message cannot look complete at the cap.
+        let raw = try await server.fetchPart(section: whole, of: UID(uid), offset: 0, count: limit + 1)
+        guard raw.count <= limit else { throw ImapFailure.tooLarge }
+        guard raw.count == size else { throw ImapFailure.changed }
+        return raw
+      } catch PartialFetchError.messageNotFound {
+        throw ImapFailure.missing
+      } catch PartialFetchError.invalidResponse {
+        throw ImapFailure.changed
+      }
     }
   }
 

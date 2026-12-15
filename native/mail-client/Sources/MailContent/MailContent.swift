@@ -6,11 +6,10 @@ import MailDomain
 package func readerBody(
   html: String?, text: String?, inline: (String) -> ReaderImage? = { _ in nil }
 ) -> ReaderBody {
-  let plain = text.flatMap { $0.utf8.count <= 256 * 1024 && visible($0) ? $0 : nil }
+  let plain = text.flatMap { $0.utf8.count <= 256 * 1024 && hasVisibleText($0) ? $0 : nil }
   var reader = Reader()
   guard let html, let nodes = try? HTML.parse(html),
-    (try? reader.render(nodes)) != nil,
-    visible(reader.text) || !reader.images.isEmpty || !reader.inline.isEmpty
+    (try? reader.render(nodes)) != nil
   else { return ReaderBody(plainText: plain ?? "", rich: nil) }
 
   var images: [Int: ReaderImage] = [:]
@@ -26,14 +25,8 @@ package func readerBody(
       reader.markup[slot.position] = "<img src=\"\(image.source)\" alt=\"\(slot.alt)\">"
     }
   }
-  // An admitted image's alt text cannot hide a painted address from link inspection.
-  let links = reader.links.map { link in
-    let label = link.runs.compactMap { run in
-      if let index = run.image, images[index] != nil { return nil as String? }
-      return run.text
-    }.joined()
-    let text = visible(label) ? label : link.runs.map(\.text).joined()
-    return (text.split(whereSeparator: \.isWhitespace).joined(separator: " "), link.href)
+  guard hasVisibleText(reader.text) || !reader.images.isEmpty || !images.isEmpty else {
+    return ReaderBody(plainText: plain ?? "", rich: nil)
   }
   let style = """
     :root{color-scheme:light dark}body{margin:0;font:15px/22px -apple-system;color:#262626;overflow-wrap:anywhere}
@@ -53,16 +46,9 @@ package func readerBody(
     """
   return ReaderBody(
     plainText: plain ?? reader.text.trimmingCharacters(in: .whitespacesAndNewlines),
-    rich: .init(document: document, links: links, remoteImages: reader.images, inlineImages: images)
+    rich: .init(
+      document: document, links: reader.links, remoteImages: reader.images, inlineImages: images)
   )
-}
-
-private func visible(_ text: String) -> Bool {
-  text.unicodeScalars.contains {
-    !$0.properties.isWhitespace && $0.properties.generalCategory != .format
-      && $0.properties.generalCategory != .nonspacingMark
-      && $0.properties.generalCategory != .control
-  }
 }
 
 private func escaped(_ text: String) -> String {
@@ -77,15 +63,15 @@ private struct Reader {
   var breaks = 0
   var text = ""
   var markup: [String] = []
-  typealias Run = (image: Int?, text: String)
+  typealias Run = ReaderBody.Rich.Run
   var runs: [Run]?
   var links: [(runs: [Run], href: String)] = []
   var images: [String] = []
   var inline: [(id: String, position: Int, alt: String)] = []
 
-  mutating func appendText(_ value: String) {
-    runs?.append((nil, value))
-    if visible(value) { breaks = 0 }
+  mutating func appendText(_ value: String, remote: Int? = nil) {
+    runs?.append((nil, remote, value))
+    if hasVisibleText(value) { breaks = 0 }
     text += value.components(separatedBy: .newlines).joined(separator: " ")
     markup.append(escaped(value))
   }
@@ -138,7 +124,7 @@ private struct Reader {
           try render(children, inLink: true)
           let label = runs ?? []
           runs = nil
-          if links.count < 200, label.contains(where: { visible($0.text) }),
+          if links.count < 200, label.contains(where: { hasVisibleText($0.text) }),
             let href = attributes["href"]?.trimmingCharacters(in: htmlWhitespace),
             destination(href) != nil
           {
@@ -171,7 +157,7 @@ private struct Reader {
       !id.isEmpty, id.utf16.count <= 998, !id.contains(where: \.isWhitespace)
     {
       let label = escaped(alt).replacingOccurrences(of: "\"", with: "&quot;", options: .literal)
-      runs?.append((inline.count, alt))
+      runs?.append((inline.count, nil, alt))
       inline.append((id, markup.count, label))
       markup.append(escaped(alt))
       text += alt
@@ -183,7 +169,7 @@ private struct Reader {
       appendText(alt)
       return
     }
-    appendText(alt)
+    appendText(alt, remote: images.count - 1)
     markup.append("</span>")
   }
 }

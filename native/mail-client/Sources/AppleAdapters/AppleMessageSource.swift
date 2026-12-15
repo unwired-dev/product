@@ -44,7 +44,7 @@ public struct AppleRemoteImages: RemoteImages {
 
   public init() {}
 
-  public func image(_ url: URL) async throws(MailboxFailure) -> Data {
+  public func image(_ url: URL) async throws(MailboxFailure) -> Data? {
     do { return try await transfer.image(url) } catch { throw failure(error) }
   }
 }

@@ -10,7 +10,7 @@ public actor MessageReader {
   private let original: (IMAPMessageID, any MessageSource)?
   private let sender: String?
   private var closed = false
-  private var downloading: Set<String> = []
+  private var downloading: [String: Task<Data, any Error>] = [:]
 
   public enum Policy: Sendable { case never, ask, always }
   private let makeTransfer: @Sendable () -> any RemoteImages
@@ -18,7 +18,8 @@ public actor MessageReader {
   private var policy = Policy.never
   private var consent = false
   private var nearby: Set<Int> = []
-  private var pending: [String: Task<Data, any Error>] = [:]
+  private var pending: [String: Task<Data?, any Error>] = [:]
+  private var refused: Set<String> = []
   private var loaded: [String: ReaderImage] = [:]
   private var displayed: Set<Int> = []
   private var attempts = 0
@@ -74,6 +75,7 @@ public actor MessageReader {
 
   public func close() {
     closed = true
+    for task in downloading.values { task.cancel() }
     withdraw()
   }
 
@@ -83,13 +85,21 @@ public actor MessageReader {
       throw MailboxFailure.unavailable
     }
     let descriptor = attachments[index]
-    guard descriptor.downloadable, downloading.insert(descriptor.locator).inserted else {
+    guard descriptor.downloadable, downloading[descriptor.locator] == nil else {
       throw MailboxFailure.unavailable
     }
-    defer { downloading.remove(descriptor.locator) }
-    let mime = try await Self.read(message, from: source)
-    try check()
-    let bytes = try mime.download(descriptor)
+    let task = Task {
+      let mime = try await Self.read(message, from: source)
+      try check()
+      return try mime.download(descriptor)
+    }
+    downloading[descriptor.locator] = task
+    defer { downloading[descriptor.locator] = nil }
+    let bytes = try await withTaskCancellationHandler {
+      try await task.value
+    } onCancel: {
+      task.cancel()
+    }
     try check()
     let file = try await source.save(name: descriptor.name, bytes: bytes, protecting: files)
     do {
@@ -105,10 +115,10 @@ public actor MessageReader {
   public func inspectLink(at index: Int) async throws -> LinkInspection {
     try await validate()
     try check()
-    guard let links = body.rich?.links, links.indices.contains(index) else {
+    guard let rich = body.rich, rich.linkRuns.indices.contains(index) else {
       throw MailboxFailure.unavailable
     }
-    return inspect(links[index])
+    return inspect(rich.link(at: index, displayed: displayed))
   }
 
   /// Unknown settings block even a one-time grant. An override belongs to this connection.
@@ -156,7 +166,9 @@ public actor MessageReader {
       displayed.insert(index)
       return image
     }
-    guard attempts < 20, pending.count < 6, pending[key] == nil else { return nil }
+    guard !refused.contains(key), attempts < 20, pending.count < 6, pending[key] == nil else {
+      return nil
+    }
     attempts += 1
     let transport = transfer ?? makeTransfer()
     transfer = transport
@@ -173,9 +185,13 @@ public actor MessageReader {
     }
     try await validate()
     try check()
-    guard !task.isCancelled, authorized, nearby.contains(index),
-      let image = budget.admit(data, remote: true)
-    else { return nil }
+    guard !task.isCancelled, authorized, nearby.contains(index) else { return nil }
+    var validation = ImageBudget()
+    guard let data, let image = validation.admit(data, remote: true) else {
+      refused.insert(key)
+      return nil
+    }
+    guard budget.reserve(image) else { return nil }
     displayed.insert(index)
     loaded[key] = image
     return image

@@ -44,7 +44,7 @@ public protocol MessageSource: Sendable {
 }
 
 public protocol RemoteImages: Sendable {
-  func image(_ url: URL) async throws(MailboxFailure) -> Data
+  func image(_ url: URL) async throws(MailboxFailure) -> Data?
 }
 
 public struct ReceivedAttachment: Equatable, Sendable {

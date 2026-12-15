@@ -504,8 +504,15 @@ error from the previous generation leaves the reopened Inbox unchanged.
 
 ## Reading
 
-Opening a message downloads its source (up to 40 MB), subject to bounded MIME parsing,
-and retains the parsed readable body and admitted inline images in the Bounded
+Opening a message downloads its source (up to 40 MiB). After checking
+UIDVALIDITY, UID and advertised size, the vault requests the whole message from
+offset zero with a range one byte beyond the limit. The parser refuses a literal
+over the limit before buffering it. SwiftMail's ranged fetch checks the response
+UID, section and origin and refuses repeated body literals. Only a source matching
+the advertised length reaches MIME parsing. A server that omits the partial
+origin or returns inconsistent metadata leaves the message unavailable.
+
+The reader retains the parsed readable body and admitted inline images in the Bounded
 Encrypted Body Cache for later opens without the server.
 When a reader requests several Thread bodies together, downloads start in the order
 it requests them, even if the cache answers out of order. On Mac the opened message

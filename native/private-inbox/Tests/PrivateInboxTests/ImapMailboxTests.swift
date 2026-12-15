@@ -347,6 +347,15 @@ extension PrivateInboxTests {
     #expect(throws: PrivateInboxError.mailboxInvalidated) {
       _ = try vault.imapMailbox(account: owner, connection: id, profile: "another")
     }
+    imap.failure = .changed
+    await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+      _ = try await access.message(folder: "INBOX", uidValidity: 6, uid: 11)
+    }
+    imap.failure = .authentication
+    await #expect(throws: GmailMailboxAccess.AuthorizationFailure.grantRefused) {
+      _ = try await access.message(folder: "INBOX", uidValidity: 7, uid: 11)
+    }
+    imap.failure = nil
     let file = try await access.save(name: "report.bin", bytes: Data([0, 255]), protecting: [])
     let url = try await store.attachmentFile(
       connection: id, address: "alex@example.invalid", generation: generation, file: file)
@@ -923,7 +932,7 @@ extension PrivateInboxTests {
         limit: RegistrationStore.imapMessageLimit)
     }
     // The server lies in RFC822.SIZE, declares an oversized BODY[], and sends no body bytes.
-    // Without the parser bound this waits for SwiftMail's 10-second command timeout.
+    // Without the parser bound this waits for SwiftMail's command timeout.
     do {
       _ = try await provider.message(
         account, password: "synthetic-password", folder: "INBOX", uidValidity: 7, uid: 12,
@@ -938,6 +947,16 @@ extension PrivateInboxTests {
       try JSONDecoder().decode(
         ImapAccount.self,
         from: Data(#"{"host":"localhost","port":\#(port),"username":"\#(user)"}"#.utf8))
+    }
+    for (user, failure) in [
+      ("wrong-source", ImapFailure.missing), ("wrong-section", .changed),
+      ("duplicate-source", .changed), ("split-source", .tooLarge),
+    ] {
+      await #expect(throws: failure) {
+        _ = try await provider.message(
+          try fixtureAccount(user), password: "synthetic-password", folder: "INBOX",
+          uidValidity: 7, uid: 11, limit: RegistrationStore.imapMessageLimit)
+      }
     }
     let read = Task {
       try await provider.message(

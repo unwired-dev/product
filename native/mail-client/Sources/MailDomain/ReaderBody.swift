@@ -5,18 +5,34 @@ public struct ReaderBody: Sendable {
 
   public struct Rich: Sendable {
     public let document: String
-    public let links: [(text: String, href: String)]
+    package typealias Run = (inline: Int?, remote: Int?, text: String)
+    package let linkRuns: [(runs: [Run], href: String)]
+    public var links: [(text: String, href: String)] {
+      linkRuns.indices.map { link(at: $0, displayed: []) }
+    }
+
+    /// Keep a description only while its placeholder is painted or the link has no text.
+    package func link(at index: Int, displayed: Set<Int>) -> (text: String, href: String) {
+      let link = linkRuns[index]
+      let label = link.runs.compactMap { run -> String? in
+        if let id = run.inline, inlineImages[id] != nil { return nil }
+        if let id = run.remote, displayed.contains(id) { return nil }
+        return run.text
+      }.joined()
+      let text = hasVisibleText(label) ? label : link.runs.map(\.text).joined()
+      return (text.split(whereSeparator: \.isWhitespace).joined(separator: " "), link.href)
+    }
     public let remoteImages: [String]
 
     public let inlineImages: [Int: ReaderImage]
 
     package init(
-      document: String, links: [(text: String, href: String)], remoteImages: [String],
+      document: String, links: [(runs: [Run], href: String)], remoteImages: [String],
       inlineImages: [Int: ReaderImage]
     ) {
       self.inlineImages = inlineImages
       self.document = document
-      self.links = links
+      self.linkRuns = links
       self.remoteImages = remoteImages
     }
   }
@@ -56,5 +72,13 @@ public struct LinkInspection: Sendable {
   package init(destination: String, warnings: Set<Warning>) {
     self.destination = destination
     self.warnings = warnings
+  }
+}
+
+package func hasVisibleText(_ text: String) -> Bool {
+  text.unicodeScalars.contains {
+    !$0.properties.isWhitespace && $0.properties.generalCategory != .format
+      && $0.properties.generalCategory != .nonspacingMark
+      && $0.properties.generalCategory != .control
   }
 }

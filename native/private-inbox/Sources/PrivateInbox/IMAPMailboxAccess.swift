@@ -38,10 +38,18 @@ import Foundation
     try await gate.perform {
       try Task.checkCancellation()
       try validate()
-      let bytes = try await gate.released {
-        try await store.originalMessage(
-          connection: connection, address: owner.address, generation: generation, folder: folder,
-          uidValidity: uidValidity, uid: uid)
+      let bytes: Data
+      do {
+        bytes = try await gate.released {
+          try await store.originalMessage(
+            connection: connection, address: owner.address, generation: generation, folder: folder,
+            uidValidity: uidValidity, uid: uid)
+        }
+      } catch ImapFailure.missing, ImapFailure.changed {
+        throw PrivateInboxError.mailboxInvalidated
+      } catch RegistrationError.gmailUnavailable {
+        try validate()
+        throw GmailMailboxAccess.AuthorizationFailure.grantRefused
       }
       try Task.checkCancellation()
       try validate()

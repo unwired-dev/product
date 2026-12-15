@@ -151,7 +151,7 @@ private let sourceText = """
 
   <a href="http://user@192.0.2.3/?url=https%3A%2F%2Fother.example">https://bank.example</a>
   <img src="https://tracker.example/" height="1" width="1">
-  <img src="https://images.example/photo" alt="Photo">
+  <a href="https://other.example"><img src="https://images.example/photo" alt="Visit ">bank.example</a>
   --b
   Content-Type: application/octet-stream
   Content-Disposition: attachment; filename="../bad:na\u{202e}me.bin"
@@ -166,6 +166,9 @@ private actor Source: MessageSource {
   var value: MIMEInput
   var saved: Data?
   let writes = AsyncStream<Void>.makeStream()
+  let reads = AsyncStream<Void>.makeStream()
+  private var stalled = false
+  func stallRead() { stalled = true }
   private var hold = false
   private var release: CheckedContinuation<Void, Never>?
   func holdSave() { hold = true }
@@ -176,7 +179,13 @@ private actor Source: MessageSource {
   init(_ value: MIMEInput) { self.value = value }
   func replace(_ value: MIMEInput) { self.value = value }
   func validate() throws(MailboxFailure) {}
-  func read(_ message: IMAPMessageID) throws(MailboxFailure) -> MIMEInput { value }
+  func read(_ message: IMAPMessageID) async throws(MailboxFailure) -> MIMEInput {
+    if stalled {
+      reads.continuation.yield(())
+      do { try await Task.sleep(for: .seconds(10)) } catch { throw .cancelled }
+    }
+    return value
+  }
   func save(name: String, bytes: Data, protecting: Set<String>) async throws(MailboxFailure)
     -> String
   {
@@ -197,7 +206,7 @@ private actor Transfer: RemoteImages {
   private var reply: CheckedContinuation<Data, Never>?
   private(set) var count = 0
 
-  func image(_ url: URL) async throws(MailboxFailure) -> Data {
+  func image(_ url: URL) async throws(MailboxFailure) -> Data? {
     count += 1
     return await withCheckedContinuation {
       reply = $0
@@ -245,6 +254,13 @@ private actor Transfer: RemoteImages {
   await #expect(throws: MailboxFailure.invalidated) {
     _ = try await MessageReader.open(stale, from: source, transfer: { Transfer() })
   }
+  let reopened = try await MessageReader.open(id, from: source, transfer: { Transfer() })
+  await source.stallRead()
+  let stalled = Task { try await reopened.download(at: 0) }
+  var reads = source.reads.stream.makeAsyncIterator()
+  _ = await reads.next()
+  await reopened.close()
+  await #expect(throws: MailboxFailure.cancelled) { _ = try await stalled.value }
 }
 
 @Test(.timeLimit(.minutes(1))) func consentAndCancellationBelongToOneOpenMessage() async throws {
@@ -280,6 +296,47 @@ private actor Transfer: RemoteImages {
   _ = await requests.next()
   await transport.respond(data)
   #expect(try await retry.value?.width == 2)
+  #expect(try await reader.inspectLink(at: 1).warnings == [.text])
+  await reader.configure(device: .never)
+  #expect(try await reader.inspectLink(at: 1).warnings.isEmpty)
   await reader.close()
   await #expect(throws: MailboxFailure.invalidated) { _ = try await reader.inspectLink(at: 0) }
+}
+
+@Test func rejectedAlternativesPreserveReadableText() throws {
+  for html in ["<img src='cid:missing'>", String(repeating: "x", count: 256 * 1024 + 1)] {
+    let source = """
+      Content-Type: multipart/alternative; boundary=a
+
+      --a
+      Content-Type: text/plain
+
+      Fallback
+      --a
+      Content-Type: text/html
+
+      \(html)
+      --a--
+      """
+    let body = try mime(source).presentation()
+    #expect(body.plainText == "Fallback" && body.rich == nil)
+  }
+}
+
+@Test func refusedSourcesCannotReturnAsImages() async throws {
+  actor Rejected: RemoteImages {
+    var count = 0
+    func image(_ url: URL) throws(MailboxFailure) -> Data? {
+      count += 1
+      return count == 1 ? Data([0]) : Data(base64Encoded: png)
+    }
+  }
+  let source = Source(try MIMEInput(message: id, bytes: Data(sourceText.utf8)))
+  let transport = Rejected()
+  let reader = try await MessageReader.open(id, from: source, transfer: { transport })
+  await reader.visibleImages([0])
+  await reader.configure(device: .always)
+  #expect(try await reader.remoteImage(at: 0) == nil)
+  #expect(try await reader.remoteImage(at: 0) == nil)
+  #expect(await transport.count == 1)
 }
