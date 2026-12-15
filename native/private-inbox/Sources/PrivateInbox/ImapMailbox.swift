@@ -363,7 +363,7 @@ struct SwiftMailImap: ImapProvider {
           for: UID(uid), options: [.size], limits: Self.limits(1)),
         info.uid?.value == uid
       else { throw ImapFailure.missing }
-      guard let size = info.size, size <= limit else { throw ImapFailure.tooLarge }
+      guard let size = info.size, (0...limit).contains(size) else { throw ImapFailure.tooLarge }
       let raw = try await server.fetchRawMessage(identifier: UID(uid))
       guard raw.count <= limit else { throw ImapFailure.tooLarge }
       return raw
@@ -585,6 +585,16 @@ extension RegistrationStore {
     connection: String, address: String, generation: String, folder: String, uidValidity: UInt32,
     uid: UInt32
   ) async throws -> [String: Any] {
+    let raw = try await originalMessage(
+      connection: connection, address: address, generation: generation, folder: folder,
+      uidValidity: uidValidity, uid: uid)
+    return ["data": raw.base64EncodedString()]
+  }
+
+  func originalMessage(
+    connection: String, address: String, generation: String, folder: String, uidValidity: UInt32,
+    uid: UInt32
+  ) async throws -> Data {
     guard Self.imapFolderName(folder), uidValidity > 0, uid > 0 else {
       throw RegistrationError.unavailable
     }
@@ -593,7 +603,8 @@ extension RegistrationStore {
         $0, password: $1, folder: folder, uidValidity: uidValidity, uid: uid,
         limit: Self.imapMessageLimit)
     }
-    return ["data": raw.base64EncodedString()]
+    guard raw.count <= Self.imapMessageLimit else { throw ImapFailure.tooLarge }
+    return raw
   }
 
   // The Content-Type and Content-Disposition fields of up to 20 messages, without their bodies.

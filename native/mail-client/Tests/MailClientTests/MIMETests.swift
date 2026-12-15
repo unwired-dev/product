@@ -1,0 +1,285 @@
+import Foundation
+import MailContent
+import MailDomain
+import MailEngine
+import Testing
+
+private let scope = MailboxScope(
+  account: "account", connection: "one", epoch: "epoch", generation: "current", profile: "default")
+private let id = IMAPMessageID(scope: scope, folder: "INBOX", uidValidity: 7, uid: 11)
+private let png =
+  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg=="
+
+private func mime(_ text: String) throws -> MIMEMessage {
+  try MIMEMessage(MIMEInput(message: id, bytes: Data(text.utf8)))
+}
+
+@Test func originalBytesAndMIMELimits() throws {
+  let cap = 40 * 1024 * 1024
+  var bytes = Data(repeating: 0, count: cap)
+  _ = try MIMEInput(message: id, bytes: bytes)
+  bytes.append(0)
+  #expect(throws: MailboxFailure.unavailable) { _ = try MIMEInput(message: id, bytes: bytes) }
+  let nested = (0...32).map { "Content-Type: multipart/mixed; boundary=b\($0)\n\n--b\($0)\n" }
+    .joined()
+  let many =
+    "Content-Type: multipart/mixed; boundary=p\n\n" + String(repeating: "--p\n\nx\n", count: 10_000)
+    + "--p--"
+  for bad in [
+    nested + "\nBody", many, "X: " + String(repeating: "a", count: 256 * 1024) + "\n\nBody",
+    "Content-Type: multipart/mixed\n\nbody", "No colon\n\nbody",
+    "Content-Type: text/plain\nContent-Type: text/html\n\nsecret",
+    "Content-Transfer-Encoding: base64\n\nYWJj!=",
+    "Content-Transfer-Encoding: quoted-printable\n\n=x",
+  ] {
+    #expect(throws: (any Error).self) { _ = try mime(bad).presentation() }
+  }
+  let binary = Data((0...255).map(UInt8.init))
+  var source = Data(
+    "Content-Type: application/octet-stream\r\nContent-Disposition: attachment\r\n\r\n".utf8)
+  source.append(binary)
+  let parsed = try MIMEMessage(MIMEInput(message: id, bytes: source))
+  let descriptor = try #require(try parsed.attachments().first)
+  #expect(try parsed.download(descriptor) == binary)
+}
+
+@Test func repeatedHeadersLegacyTextAndSelectiveCalendar() throws {
+  for (charset, text) in [
+    ("windows-1250", "P=F8=EDli=9A =9Elu=9Dou=E8k=FD"),
+    ("iso-8859-2", "P=F8=EDli=B9 =BElu=BBou=E8k=FD"),
+  ] {
+    let source = """
+      Content-Type: multipart/mixed; boundary="b"
+
+      --b
+      Content-Type: text/plain
+      Content-Disposition: attachment
+      Content-Disposition: inline
+
+      Never the body
+      --b
+      Content-Type: text/plain; note=";charset=utf-8";
+       (charset=us-ascii) charset="\(charset)"
+      Content-Transfer-Encoding: quoted-printable
+
+      \(text)=
+      !
+      --b
+      Content-Type: application/octet-stream
+      Content-Disposition: attachment; filename=large
+      Content-Transfer-Encoding: base64
+
+      !deliberately-not-base64!
+      --b
+      Content-Type: text/calendar
+
+      BEGIN:VCALENDAR
+      --b--
+      """
+    let parsed = try mime(source)
+    #expect(try parsed.presentation().plainText == "Příliš žluťoučký!")
+    #expect(try parsed.calendar() == "BEGIN:VCALENDAR")
+    #expect(throws: (any Error).self) { _ = try parsed.attachments() }
+  }
+}
+
+@Test func inlineImagesFollowOnlyTheSelectedBranch() throws {
+  let message = """
+    Content-Type: multipart/alternative; boundary=a
+
+    --a
+    Content-Type: multipart/related; boundary=r
+
+    --r
+    Content-Type: text/html
+
+    <a href="https://elsewhere.example"><img src="cid:local%40id" alt="Visit">bank.example</a><img src="cid:other"><img hidden src="cid:hidden"><img src="cid:conflict">
+    --r
+    Content-Type: image/png
+    Content-ID: (comment) <local@id>
+    Content-Disposition: inline; filename="local.png"
+    Content-Transfer-Encoding: base64
+
+    \(png)
+    --r
+    Content-Type: image/png
+    Content-ID: <conflict>
+    Content-ID: <another>
+    Content-Transfer-Encoding: base64
+
+    \(png)
+    --r--
+    --a
+    Content-Type: image/png
+    Content-ID: <other>
+    Content-Transfer-Encoding: base64
+
+    \(png)
+    --a--
+    """
+  let parsed = try mime(message)
+  let rich = try #require(try parsed.presentation().rich)
+  #expect(rich.links.first?.text == "bank.example")
+  #expect(rich.inlineImages.count == 1)
+  #expect(rich.inlineImages[0]?.source == "data:image/png;base64," + png)
+  #expect(rich.document.contains("<img src=\"data:image/png;base64,"))
+  #expect(!rich.document.contains("cid:"))
+  #expect(!rich.document.contains("hidden"))
+  #expect(try parsed.attachments().isEmpty)
+  var budget = ImageBudget()
+  let data = try #require(Data(base64Encoded: png))
+  var corrupt = data
+  corrupt[corrupt.endIndex - 1] ^= 1
+  #expect(budget.admit(corrupt) == nil)
+  #expect(budget.admit(data.dropLast()) == nil)
+  #expect(budget.admit(data, declared: "image/gif") == nil)
+  let pixel = try #require(
+    Data(
+      base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+    ))
+  #expect(budget.admit(pixel, remote: true) == nil)
+}
+
+private let sourceText = """
+  From: Sender <sender@example.org>
+  X-Private: raw-header-secret
+  Content-Type: multipart/mixed; boundary=b
+
+  --b
+  Content-Type: text/html
+
+  <a href="http://user@192.0.2.3/?url=https%3A%2F%2Fother.example">https://bank.example</a>
+  <img src="https://tracker.example/" height="1" width="1">
+  <img src="https://images.example/photo" alt="Photo">
+  --b
+  Content-Type: application/octet-stream
+  Content-Disposition: attachment; filename="../bad:na\u{202e}me.bin"
+  Content-Transfer-Encoding: base64
+
+  AQD/
+  --b--
+  """
+
+private actor Source: MessageSource {
+  nonisolated let scope = id.scope
+  var value: MIMEInput
+  var saved: Data?
+  let writes = AsyncStream<Void>.makeStream()
+  private var hold = false
+  private var release: CheckedContinuation<Void, Never>?
+  func holdSave() { hold = true }
+  func finishSave() {
+    release?.resume()
+    release = nil
+  }
+  init(_ value: MIMEInput) { self.value = value }
+  func replace(_ value: MIMEInput) { self.value = value }
+  func validate() throws(MailboxFailure) {}
+  func read(_ message: IMAPMessageID) throws(MailboxFailure) -> MIMEInput { value }
+  func save(name: String, bytes: Data, protecting: Set<String>) async throws(MailboxFailure)
+    -> String
+  {
+    saved = bytes
+    if hold {
+      await withCheckedContinuation {
+        release = $0
+        writes.continuation.yield(())
+      }
+    }
+    return "file"
+  }
+  func discard(_ file: String) throws(MailboxFailure) { saved = nil }
+}
+
+private actor Transfer: RemoteImages {
+  let requests = AsyncStream<URL>.makeStream()
+  private var reply: CheckedContinuation<Data, Never>?
+  private(set) var count = 0
+
+  func image(_ url: URL) async throws(MailboxFailure) -> Data {
+    count += 1
+    return await withCheckedContinuation {
+      reply = $0
+      requests.continuation.yield(url)
+    }
+  }
+
+  func respond(_ bytes: Data) {
+    reply?.resume(returning: bytes)
+    reply = nil
+  }
+}
+
+@Test(.timeLimit(.minutes(1))) func explicitDownloadRechecksSourceAndNeverPublishesRawMIME()
+  async throws
+{
+  let input = try MIMEInput(message: id, bytes: Data(sourceText.utf8))
+  let source = Source(input)
+  let reader = try await MessageReader.open(id, from: source, transfer: { Transfer() })
+  let descriptor = try #require(reader.attachments.first)
+  #expect(descriptor.name == "_bad_name.bin")
+  #expect(descriptor.size == 3)
+  #expect(await source.saved == nil)
+  for snapshot in [
+    String(reflecting: input), String(reflecting: reader.body), String(reflecting: descriptor),
+  ] {
+    #expect(!snapshot.contains("raw-header-secret") && !snapshot.contains("AQD/"))
+  }
+  let other = sourceText.replacingOccurrences(of: "me.bin", with: "else.bin")
+  await source.replace(try MIMEInput(message: id, bytes: Data(other.utf8)))
+  await #expect(throws: (any Error).self) { _ = try await reader.download(at: 0) }
+  #expect(await source.saved == nil)
+  await source.replace(input)
+  #expect(try await reader.download(at: 0) == "file")
+  #expect(await source.saved == Data([1, 0, 255]))
+  await source.holdSave()
+  let saving = Task { try await reader.download(at: 0) }
+  var writes = source.writes.stream.makeAsyncIterator()
+  _ = await writes.next()
+  await reader.close()
+  await source.finishSave()
+  await #expect(throws: MailboxFailure.invalidated) { _ = try await saving.value }
+  #expect(await source.saved == nil)
+  let stale = IMAPMessageID(scope: scope, folder: "INBOX", uidValidity: 6, uid: 11)
+  await #expect(throws: MailboxFailure.invalidated) {
+    _ = try await MessageReader.open(stale, from: source, transfer: { Transfer() })
+  }
+}
+
+@Test(.timeLimit(.minutes(1))) func consentAndCancellationBelongToOneOpenMessage() async throws {
+  let source = Source(try MIMEInput(message: id, bytes: Data(sourceText.utf8)))
+  let transport = Transfer()
+  let reader = try await MessageReader.open(id, from: source, transfer: { transport })
+  let link = try await reader.inspectLink(at: 0)
+  #expect(link.warnings == [.credentials, .numeric, .text, .insecure, .forwards])
+  #expect(reader.body.rich?.remoteImages == ["https://images.example/photo"])
+  await reader.visibleImages([0])
+  await reader.loadImages()
+  #expect(try await reader.remoteImage(at: 0) == nil)
+  await reader.configure(device: .ask)
+  #expect(try await reader.remoteImage(at: 0) == nil)
+  await reader.loadImages()
+  await reader.visibleImages([])
+  #expect(try await reader.remoteImage(at: 0) == nil)
+  #expect(await transport.count == 0)
+  var requests = transport.requests.stream.makeAsyncIterator()
+  await reader.visibleImages([0])
+  let pending = Task { try await reader.remoteImage(at: 0) }
+  #expect(await requests.next()?.host() == "images.example")
+  await reader.configure(device: .always, connection: .never)
+  await reader.configure(device: .ask)
+  let data = try #require(Data(base64Encoded: png))
+  await transport.respond(data)
+  #expect(try await pending.value == nil)
+  #expect(try await reader.remoteImage(at: 0) == nil)
+  await reader.configure(device: .ask, allowedSenders: ["other@example.org"])
+  #expect(try await reader.remoteImage(at: 0) == nil)
+  await reader.configure(device: .ask, allowedSenders: ["sender@example.org"])
+  let retry = Task { try await reader.remoteImage(at: 0) }
+  _ = await requests.next()
+  await transport.respond(data)
+  #expect(try await retry.value?.width == 2)
+  await reader.close()
+  await #expect(throws: MailboxFailure.invalidated) { _ = try await reader.inspectLink(at: 0) }
+}

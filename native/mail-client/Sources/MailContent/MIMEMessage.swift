@@ -1,0 +1,73 @@
+import Foundation
+import MailDomain
+
+/// The tree lives only while selecting or extracting parts. No descriptor holds a body slice.
+package struct MIMEMessage {
+  private let root: MIMEPart
+  package var sender: String? { root.fields.sender }
+  private let html: MIMEPart?
+  private let images: [String: MIMEPart]
+
+  package init(_ input: MIMEInput) throws {
+    var parser = MIMEParser(bytes: input.bytes)
+    root = try parser.parse(input.bytes.indices)
+    let path = root.readable("text/html") ?? []
+    html = path.last
+    var found: [String: MIMEPart] = [:]
+    // Walk outward from the selected branch. Do not visit a discarded alternative.
+    for (parent, selected) in zip(path, path.dropFirst()).reversed() {
+      if parent.fields.type == "multipart/alternative" { continue }
+      for child in parent.content where child.locator != selected.locator {
+        child.collectImages(in: parent.fields.type, into: &found)
+      }
+    }
+    images = found
+  }
+
+  package func presentation() throws -> ReaderBody {
+    var budget = ImageBudget()
+    let body = readerBody(
+      html: try html?.text(), text: try root.readable("text/plain")?.last?.text()
+    ) { id in
+      guard !Task.isCancelled, let part = images[id],
+        let data = try? part.decoded(limit: 5 * 1024 * 1024)
+      else { return nil }
+      return budget.admit(data, declared: part.fields.type)
+    }
+    try Task.checkCancellation()
+    return body
+  }
+
+  package func attachments() throws -> [ReceivedAttachment] {
+    let inline = Set(images.values.map(\.locator))
+    var result: [ReceivedAttachment] = []
+    try root.leaves { part in
+      if !inline.contains(part.locator), part.fields.filename != nil || part.fields.attached {
+        result.append(try part.descriptor())
+      }
+    }
+    return result
+  }
+
+  package func download(_ descriptor: ReceivedAttachment) throws -> Data {
+    guard descriptor.downloadable, try attachments().contains(descriptor) else {
+      throw MIMEFailure.malformed
+    }
+    var data: Data?
+    try root.leaves { part in
+      if part.locator == descriptor.locator { data = try part.decoded(limit: descriptor.size) }
+    }
+    guard let data, data.count == descriptor.size else { throw MIMEFailure.malformed }
+    return data
+  }
+
+  package func calendar() throws -> String? {
+    var calendar: MIMEPart?
+    var file: MIMEPart?
+    root.leaves { part in
+      if part.fields.type == "text/calendar", calendar == nil { calendar = part }
+      if part.fields.type == "application/ics", file == nil { file = part }
+    }
+    return try (calendar ?? file)?.text()
+  }
+}

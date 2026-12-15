@@ -2,14 +2,39 @@ import CryptoKit
 import Foundation
 import MailDomain
 
-/// The caller selects the cached Gmail alternatives and owns consent and presentation.
-package func readerBody(html: String?, text: String?) -> ReaderBody {
+/// Only references surviving the entire sanitizer may resolve an image.
+package func readerBody(
+  html: String?, text: String?, inline: (String) -> ReaderImage? = { _ in nil }
+) -> ReaderBody {
   let plain = text.flatMap { $0.utf8.count <= 256 * 1024 && visible($0) ? $0 : nil }
   var reader = Reader()
   guard let html, let nodes = try? HTML.parse(html),
-    (try? reader.render(nodes)) != nil, visible(reader.text) || !reader.images.isEmpty
+    (try? reader.render(nodes)) != nil,
+    visible(reader.text) || !reader.images.isEmpty || !reader.inline.isEmpty
   else { return ReaderBody(plainText: plain ?? "", rich: nil) }
 
+  var images: [Int: ReaderImage] = [:]
+  var resolved: [String: ReaderImage] = [:]
+  var attempted = Set<String>()
+  var display = ImageBudget()
+  for (index, slot) in reader.inline.enumerated() {
+    if attempted.count < 20, attempted.insert(slot.id).inserted {
+      resolved[slot.id] = inline(slot.id)
+    }
+    if let image = resolved[slot.id], display.reserve(image) {
+      images[index] = image
+      reader.markup[slot.position] = "<img src=\"\(image.source)\" alt=\"\(slot.alt)\">"
+    }
+  }
+  // An admitted image's alt text cannot hide a painted address from link inspection.
+  let links = reader.links.map { link in
+    let label = link.runs.compactMap { run in
+      if let index = run.image, images[index] != nil { return nil as String? }
+      return run.text
+    }.joined()
+    let text = visible(label) ? label : link.runs.map(\.text).joined()
+    return (text.split(whereSeparator: \.isWhitespace).joined(separator: " "), link.href)
+  }
   let style = """
     :root{color-scheme:light dark}body{margin:0;font:15px/22px -apple-system;color:#262626;overflow-wrap:anywhere}
     @media(prefers-color-scheme:dark){body{background:#1e1e1e;color:#ddd}}
@@ -20,7 +45,7 @@ package func readerBody(html: String?, text: String?) -> ReaderBody {
   let digest = Data(SHA256.hash(data: Data(style.utf8))).base64EncodedString()
   let document = """
     <!doctype html><html><head><meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-\(digest)'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; base-uri 'none'; form-action 'none'; style-src 'sha256-\(digest)'">
     <meta name="referrer" content="no-referrer">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>\(style)</style>
@@ -28,7 +53,8 @@ package func readerBody(html: String?, text: String?) -> ReaderBody {
     """
   return ReaderBody(
     plainText: plain ?? reader.text.trimmingCharacters(in: .whitespacesAndNewlines),
-    rich: .init(document: document, links: reader.links, remoteImages: reader.images))
+    rich: .init(document: document, links: links, remoteImages: reader.images, inlineImages: images)
+  )
 }
 
 private func visible(_ text: String) -> Bool {
@@ -51,10 +77,14 @@ private struct Reader {
   var breaks = 0
   var text = ""
   var markup: [String] = []
-  var links: [(text: String, href: String)] = []
+  typealias Run = (image: Int?, text: String)
+  var runs: [Run]?
+  var links: [(runs: [Run], href: String)] = []
   var images: [String] = []
+  var inline: [(id: String, position: Int, alt: String)] = []
 
   mutating func appendText(_ value: String) {
+    runs?.append((nil, value))
     if visible(value) { breaks = 0 }
     text += value.components(separatedBy: .newlines).joined(separator: " ")
     markup.append(escaped(value))
@@ -102,18 +132,19 @@ private struct Reader {
           appendBreak(name)
         case "a":
           guard !inLink else { throw HTML.Refused() }
-          let start = text.utf8.count
+          runs = []
           let position = markup.endIndex
           markup.append("")
           try render(children, inLink: true)
-          let label = String(decoding: text.utf8.dropFirst(start), as: UTF8.self)
-          if links.count < 200, visible(label),
+          let label = runs ?? []
+          runs = nil
+          if links.count < 200, label.contains(where: { visible($0.text) }),
             let href = attributes["href"]?.trimmingCharacters(in: htmlWhitespace),
             destination(href) != nil
           {
             markup[position] = "<a data-link=\"\(links.count)\">"
             markup.append("</a>")
-            links.append((label.split(whereSeparator: \.isWhitespace).joined(separator: " "), href))
+            links.append((label, href))
           }
         case "img":
           image(attributes)
@@ -130,21 +161,35 @@ private struct Reader {
     let pixels = dimensions.compactMap { Int($0) }
     guard !pixels.contains(where: { $0 <= 1 }) else { return }
     guard pixels.count == dimensions.count,
-      let src = attributes["src"]?.trimmingCharacters(in: htmlWhitespace),
-      let reference = remoteImage(src)
+      let src = attributes["src"]?.trimmingCharacters(in: htmlWhitespace)
     else {
       appendText(alt)
       return
     }
-    markup.append("<span data-remote=\"\(images.count)\">")
+    if src.prefix(4).lowercased() == "cid:",
+      let id = String(src.dropFirst(4)).removingPercentEncoding,
+      !id.isEmpty, id.utf16.count <= 998, !id.contains(where: \.isWhitespace)
+    {
+      let label = escaped(alt).replacingOccurrences(of: "\"", with: "&quot;", options: .literal)
+      runs?.append((inline.count, alt))
+      inline.append((id, markup.count, label))
+      markup.append(escaped(alt))
+      text += alt
+      return
+    } else if let reference = remoteImage(src) {
+      markup.append("<span data-remote=\"\(images.count)\">")
+      images.append(reference)
+    } else {
+      appendText(alt)
+      return
+    }
     appendText(alt)
     markup.append("</span>")
-    images.append(reference)
   }
 }
 
 private func remoteImage(_ src: String) -> String? {
-  guard var url = destination(src),
+  guard src.utf8.allSatisfy({ (33...126).contains($0) }), var url = destination(src),
     url.scheme?.lowercased() == "https", url.user == nil, url.password == nil
   else { return nil }
   url.scheme = "https"

@@ -10,7 +10,8 @@ The [pilot build](#build-the-pilot) implements the target graph and entry
 points. The [mailbox adapter](#pilot-mailbox-access) implements the first vault
 operations and the [Inbox worker](#pilot-inbox-worker) uses them for Archive and Undo.
 The [session coordinator](#product-sign-in-and-removal) runs registration and
-account removal. The remaining runtime contracts and feature folders are proposals. The
+account removal. The [message reader](#bounded-message-reads) shares MIME and resource policy.
+The remaining runtime contracts and feature folders are proposals. The
 [migration specification](native-apple-client.md) owns scope, approvals,
 dependency selection, estimates and cutover. Use the maintained clients and
 tests at the [approved pilot baseline](https://github.com/unwired-dev/product/issues/4267#issuecomment-7694298598).
@@ -361,6 +362,43 @@ package replay. The controlled session does not qualify live authorization, rele
 performance or an upgrade. Retain the maintained lists, reader hosts, WebView dependencies,
 bridges and comparison builds for rollback through #4295.
 
+### Bounded message reads
+
+[MessageReader](../../native/mail-client/Sources/MailEngine/Reader/MessageReader.swift)
+owns one explicit open. For IMAP, obtain an `AppleMessageSource` from the
+session for the assigned Profile. The [vault handle](../../native/private-inbox/Sources/PrivateInbox/IMAPMailboxAccess.swift)
+checks the account, device, connection incarnation, generation and Profile
+before and after the provider wait. The [existing transport](../../native/private-inbox/Sources/PrivateInbox/ImapMailbox.swift)
+checks the selected folder's UIDVALIDITY, the UID, advertised size, literal
+limit and actual bytes. Only the maintained bridge converts the result to
+base64. The engine rechecks the reference before parsing.
+
+[MailContent](../../native/mail-client/Sources/MailContent/MIMEMessage.swift)
+walks slices of the original bytes. It refuses messages above 40 MiB, depth
+above 32, more than 10,000 parts or more than 256 KiB of headers in an entity.
+Repeated dispositions, media types and Content-IDs participate in selection.
+Only the chosen text, referenced inline images or explicitly requested parts
+need decoding. Calendar extraction skips unrelated payloads. A download rereads
+the same message and checks the locator, safe name, type, decoded length and
+25 MiB limit before saving to protected storage. A late save is discarded.
+Neither raw source nor attachment bytes belong in a reader snapshot.
+
+The cached Gmail path and IMAP use the same passive document, local link
+inspection and raster checks. Only sanitized CID occurrences may become local
+images. A host supplies the saved device policy, connection override, allowed
+sender addresses and nearby occurrence indexes. Unknown settings block requests.
+Never withdraws consent. Ask requires a grant for this open or an exact allowed
+sender. The first authorized request creates one `AppleRemoteImages` transfer
+with a shared deadline and byte budget. Closing the reader or losing the rich
+view must call `close()` to cancel requests and reject late results.
+No provider credentials, cookies or referrers go to image hosts.
+
+This step supplies engine operations. The signed pilot still opens synthetic
+cached mail. Provider sync, settings persistence, shared allocation across live
+windows and host controls remain with the corresponding migration steps.
+Keep the [maintained reader contract](../gmail-inbox.md#mime-inline-images)
+and [IMAP recovery behavior](../imap-mailboxes.md#reading) for qualification.
+
 ### Swift migration checklist
 
 For each port, extend the [baseline ledger](https://github.com/unwired-dev/product/issues/4267#issuecomment-7694298598)
@@ -389,14 +427,15 @@ still need these paths for comparison and rollback. [#4295](https://github.com/u
 owns their retirement after the last consumer moves, [#4294](https://github.com/unwired-dev/product/issues/4294)
 accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) separates the remaining builds and checks.
 
-| Ledger entry              | Last consumers to check                                                                                            | Shared owner and evidence to keep                                                                                                                                                                                                                    |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Private Sync and Profiles | Expo and React Native macOS registration, devices and Profile settings                                             | [Shared coordinators](#trusted-devices-private-sync-and-profile-assignment) and hosted Keychain scenarios cover admission, recovery, rotation, stale reads and ownership conflicts. Keep vault and older-ciphertext tests.                           |
-| Encrypted Inbox           | Both maintained Inbox stores and registration bridges                                                              | [AppleMailbox](#pilot-mailbox-access) shares the vault. The signed mailbox probe compares scope, revisions and locked storage. Keep the underlying vault.                                                                                            |
-| Offline Archive and Undo  | Both Inbox stores and the maintained replay adapter using synthetic Gmail                                          | [MailEngine](#compare-archive-across-restarts) replays the same trace across restart and checks effective changes. Keep the trace for Swift and the separate Gmail backfill regression for lost label replies.                                       |
-| Cached reader             | Both message views use the sanitizer and remote consent policy. Both composers also import `react-native-webview`. | `MailContent.readerBody` and `ReaderTests` cover passive output and plain fallback. Keep consent tests and each host's WebView dependency through its last importer. The [signed pilot](#signed-inbox-pilot) exercises WebKit and the scoped reader. |
-| Lost Send reply           | Both maintained Outboxes                                                                                           | [Synthetic Send](#synthetic-send) covers restart after a lost reply. Retain mail-core authorization and recovery tests through live delivery qualification.                                                                                          |
-| Comparison builds         | Expo and React Native macOS release and journey runners                                                            | Retain each host's `native:build` and the `open-read-relaunch` build and journey fixture. Keep synthetic selection outside distribution builds.                                                                                                      |
+| Ledger entry              | Last consumers to check                                                                                              | Shared owner and evidence to keep                                                                                                                                                                                                                                                                     |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Private Sync and Profiles | Expo and React Native macOS registration, devices and Profile settings                                               | [Shared coordinators](#trusted-devices-private-sync-and-profile-assignment) and hosted Keychain scenarios cover admission, recovery, rotation, stale reads and ownership conflicts. Keep vault and older-ciphertext tests.                                                                            |
+| Encrypted Inbox           | Both maintained Inbox stores and registration bridges                                                                | [AppleMailbox](#pilot-mailbox-access) shares the vault. The signed mailbox probe compares scope, revisions and locked storage. Keep the underlying vault.                                                                                                                                             |
+| Offline Archive and Undo  | Both Inbox stores and the maintained replay adapter using synthetic Gmail                                            | [MailEngine](#compare-archive-across-restarts) replays the same trace across restart and checks effective changes. Keep the trace for Swift and the separate Gmail backfill regression for lost label replies.                                                                                        |
+| MIME and reader resources | Both maintained Inbox stores still use mail-core MIME selection, attachments, remote settings and the native bridge. | [MessageReader](#bounded-message-reads) and [MIMETests](../../native/mail-client/Tests/MailClientTests/MIMETests.swift) cover bounded bytes, header conflicts, explicit downloads, CID scope, link inspection and withdrawal. Retain the vault, TLS fixtures and host recovery tests through rollout. |
+| Cached reader             | Both message views use the sanitizer and remote consent policy. Both composers also import `react-native-webview`.   | `MailContent.readerBody` and `ReaderTests` cover passive output and plain fallback. Keep consent tests and each host's WebView dependency through its last importer. The [signed pilot](#signed-inbox-pilot) exercises WebKit and the scoped reader.                                                  |
+| Lost Send reply           | Both maintained Outboxes                                                                                             | [Synthetic Send](#synthetic-send) covers restart after a lost reply. Retain mail-core authorization and recovery tests through live delivery qualification.                                                                                                                                           |
+| Comparison builds         | Expo and React Native macOS release and journey runners                                                              | Retain each host's `native:build` and the `open-read-relaunch` build and journey fixture. Keep synthetic selection outside distribution builds.                                                                                                                                                       |
 
 ### Allowed direct imports
 
@@ -441,7 +480,7 @@ keys, provider tokens and mutable reference graphs out. Define capabilities only
 that really vary, such as a durable store, provider transport, clock or system
 notification service. Internal feature helpers need no protocol.
 
-For a scoped IMAP read, define `MIMEInput` in `MailDomain`: the message
+For a [scoped IMAP read](#bounded-message-reads), `MIMEInput` holds the message
 reference and its original, untrusted bytes. Preserve the [native read checks](../../native/private-inbox/Sources/PrivateInbox/ImapMailbox.swift)
 on UIDVALIDITY, UID, advertised size and actual byte count. `AppleAdapters`
 returns `MIMEInput` only if the bytes fit the 40 MiB limit. `MailEngine`

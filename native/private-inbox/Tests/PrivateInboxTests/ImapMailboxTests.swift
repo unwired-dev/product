@@ -339,6 +339,20 @@ extension PrivateInboxTests {
       connection: id, address: "alex@example.invalid", generation: generation, folder: "INBOX",
       uidValidity: 7, uid: 11)
     #expect(message["data"] as? String == Data("Subject: Synthetic\r\n\r\nBody".utf8).base64EncodedString())
+    let vault = SessionVault(store)
+    let owner = try #require(try store.saved().product?.productAccountId)
+    let access = try vault.imapMailbox(account: owner, connection: id, profile: "default")
+    let original = try await access.message(folder: "INBOX", uidValidity: 7, uid: 11)
+    #expect(original == Data("Subject: Synthetic\r\n\r\nBody".utf8))
+    #expect(throws: PrivateInboxError.mailboxInvalidated) {
+      _ = try vault.imapMailbox(account: owner, connection: id, profile: "another")
+    }
+    let file = try await access.save(name: "report.bin", bytes: Data([0, 255]), protecting: [])
+    let url = try await store.attachmentFile(
+      connection: id, address: "alex@example.invalid", generation: generation, file: file)
+    #expect(try Data(contentsOf: url) == Data([0, 255]))
+    try await access.discard(file)
+    #expect(!FileManager.default.fileExists(atPath: url.path))
     // A fetch names a folder without control characters and positive identifiers.
     for (folder, uidValidity, uid) in [
       ("INBOX\r\nA1 LOGOUT", UInt32(7), UInt32(11)), ("INBOX\u{0}", 7, 11), ("", 7, 11),
@@ -428,6 +442,9 @@ extension PrivateInboxTests {
     imap.failure = nil
     // A connection waiting for its password reaches no server, as a refused Gmail grant does.
     try store.markMailbox(id, access: "authorization")
+    await #expect(throws: (any Error).self) {
+      _ = try await access.message(folder: "INBOX", uidValidity: 7, uid: 11)
+    }
     await #expect(throws: RegistrationError.gmailUnavailable) {
       _ = try await store.imapOpen(
         connection: id, address: "alex@example.invalid", generation: generation)

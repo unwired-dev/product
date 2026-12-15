@@ -492,3 +492,23 @@ struct RemoteTransport: Sendable {
     }
   }
 }
+
+/// Shared by the authorized requests and redirects of one reader presentation.
+public final class RemoteImageTransfer: Sendable {
+  private let budget = RemoteContentBudget()
+
+  public init() {}
+
+  public func image(_ url: URL) async throws -> Data {
+    #if UNWIRED_REGISTRATION_MOCK || UNWIRED_ASSISTANCE_MOCK || UNWIRED_ASSISTANCE_QUALIFICATION
+      throw RemoteContentError.refused
+    #else
+      let bytes = try await RemoteContentFetcher(
+        exchange: { [budget] in try await RemoteTransport(budget: budget).exchange($0) },
+        budget: budget
+      ).fetch(url)
+      try Task.checkCancellation()
+      return bytes
+    #endif
+  }
+}

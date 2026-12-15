@@ -36,7 +36,7 @@ public struct MailboxSnapshot: Sendable {
 
   // Keep the Profile projection inside the vault. If it changes, the worker must obtain a
   // new handle after resolving the assignment, even when the connection itself survived.
-  private struct Owner: Equatable {
+  struct Owner: Equatable {
     let account: String
     let device: String
     let address: String
@@ -46,11 +46,12 @@ public struct MailboxSnapshot: Sendable {
     let profiles: Data?
 
     @MainActor init(
-      _ store: RegistrationStore, account: String, connection: String, matching expected: Owner? = nil
+      _ store: RegistrationStore, account: String, connection: String, provider: MailProvider = .gmail,
+      matching expected: Owner? = nil
     ) throws {
       guard let saved = try store.load(), let product = saved.product,
         product.productAccountId == account, product.pending != true, saved.accountRemoval == nil,
-        let mailbox = saved.connection(connection), mailbox.receipt.mailProvider == .gmail
+        let mailbox = saved.connection(connection), mailbox.receipt.mailProvider == provider
       else { throw PrivateInboxError.mailboxInvalidated }
       self.account = account
       device = product.trustedDeviceId
