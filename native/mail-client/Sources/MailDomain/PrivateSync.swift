@@ -1,0 +1,67 @@
+public struct DeviceTrust: Sendable {
+  public let pending: Bool
+  public let initialized: Bool?
+  public let deviceKey: Bool
+  public let enrolling: Bool
+  public let epoch: Int?
+  public let published: Bool
+  public let backupRequired: Bool
+  public let removalSubmitted: Bool?
+
+  public init(
+    pending: Bool, initialized: Bool?, deviceKey: Bool, enrolling: Bool, epoch: Int?,
+    published: Bool, backupRequired: Bool, removalSubmitted: Bool?
+  ) {
+    self.pending = pending
+    self.initialized = initialized
+    self.deviceKey = deviceKey
+    self.enrolling = enrolling
+    self.epoch = epoch
+    self.published = published
+    self.backupRequired = backupRequired
+    self.removalSubmitted = removalSubmitted
+  }
+}
+
+public enum EnrollmentCollection { case waiting, renew, stored }
+public enum SyncFailure: Error { case changed, rotationRequired, recoveryRequired, rejected }
+
+public typealias SyncConnection = (
+  id: String, record: String, epoch: String?, published: Bool, fresh: Bool, usable: Bool,
+  observed: String?
+)
+public typealias SyncRemoval = (record: String, epoch: String?)
+public typealias SyncedDescriptor = (
+  revision: Double, readable: Bool, epoch: String?, removed: Bool, matchesAddress: Bool
+)
+
+@MainActor public protocol PrivateSyncOperations: AnyObject {
+  func beginSync() throws
+  func finishSync()
+  func trust() throws -> DeviceTrust
+  func initializeKeys() async throws -> Bool
+  func confirmBackup(_ entry: String) throws
+  func reenroll() async throws
+  func requestEnrollment() async throws
+  func collectEnrollment() async throws -> EnrollmentCollection
+  func confirmAdmission() async throws -> Bool
+  func recover(_ entry: String) async throws
+  func roster() async throws -> (pending: [String], trusted: [String])
+  func answer(_ id: String, code: String?) async throws
+  func catchUp() async throws
+  func prepareRemoval(_ target: String) async throws
+  func activateRemoval(_ entry: String) async throws -> Bool
+  func discardRemoval() throws
+
+  func localMailboxes() throws -> (connections: [SyncConnection], removals: [SyncRemoval])
+  func descriptors(readback: Bool) async throws -> [String: SyncedDescriptor]
+  func publish(_ record: String, epoch: String, removed: Bool, revision: Double?) async throws
+    -> SyncedDescriptor
+  func checkpoint(_ id: String, epoch: String?, published: Bool) throws
+  func settleRemovals(_ records: [String]) async throws
+  func purgeMailbox(_ id: String) async throws
+
+  func refreshProfiles() async throws
+  func assignedProfile(_ connection: String) throws -> String
+  func assign(_ connection: String, to profile: String) async throws -> Bool
+}

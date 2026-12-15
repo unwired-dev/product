@@ -3,20 +3,27 @@ import Foundation
 extension SessionVault {
   // The backend verifies the bearer. Proofs name only the saved installation. Link tickets
   // are single-use, stay in memory and disappear even when the second prompt is cancelled.
-  private func request(
+  func request(
     _ endpoint: BackendRequest.Endpoint, _ path: String, _ arguments: [String: Any] = [:]
   ) async throws -> (Int, Data) {
     let saved = try store.saved()
     guard let identity = store.identity, let product = saved.product
     else { throw RegistrationError.unavailable }
-    return try await store.registrationRequest(
+    let response = try await store.registrationRequest(
       BackendRequest(
         endpoint: endpoint, path: path,
         args: arguments.merging(RegistrationStore.proof(product)) { $1 },
         identity: identity, product: product), saved: saved)
+    let current = try store.saved()
+    guard current.product?.productAccountId == product.productAccountId,
+      current.product?.trustedDeviceId == product.trustedDeviceId,
+      current.product?.trustedDeviceCredential == product.trustedDeviceCredential,
+      current.accountRemoval?.operation == saved.accountRemoval?.operation
+    else { throw RegistrationError.unavailable }
+    return response
   }
 
-  private func result<Value: Decodable>(
+  func result<Value: Decodable>(
     _ endpoint: BackendRequest.Endpoint, _ path: String, _ arguments: [String: Any] = [:]
   ) async throws -> Value {
     let (status, data) = try await request(endpoint, path, arguments)
@@ -91,6 +98,11 @@ extension SessionVault {
   // Settle already published key material before the backup guard. This cannot create
   // a device key, a new ring, or a replacement Recovery Key.
   public func prepareSignOut() async throws -> Bool {
+    try await catchUp()
+    return try store.prepareSignOut()
+  }
+
+  public func catchUp() async throws {
     guard let product = try store.saved().product else { throw RegistrationError.unavailable }
     let account = product.productAccountId
     if let vault = try store.loadVault(account), vault.published {
@@ -130,7 +142,6 @@ extension SessionVault {
         { /* Adoption is durable. A later sync can acknowledge it. */  }
       }
     }
-    return try store.prepareSignOut()
   }
 
   public func beginRemoval(deleting: Bool) async throws {

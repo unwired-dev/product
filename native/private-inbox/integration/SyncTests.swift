@@ -1,0 +1,309 @@
+import AppleAdapters
+import Foundation
+import MailDomain
+import MailEngine
+import Testing
+
+@testable import PrivateInbox
+
+// Replay the Convex wire contract across separate Keychain services. Only the server and
+// Google are simulated. The proposals, approvals, ciphertext and saved sessions are real.
+@MainActor private final class SyncFixture {
+  let backend = SyntheticProductSyncBackend()
+  let account = "account-synthetic-product-subject"
+  var requests = [String: [String: Any]]()
+  var approvals = [String: [String: Any]]()
+  var rotations = [String: [String: Any]]()
+  var proposal: String?
+  var acknowledgements = Set<String>()
+  var hideRotationOnce = false
+  var staleWrites = 0
+  var conflict: StoredPayload?
+  var services = [DeviceKeychain]()
+
+  func cleanup() {
+    for keys in services {
+      for name in [
+        "registration", "product-sync.", "product-sync-enrollment.", "product-sync-device-key.",
+      ] {
+        try? keys.remove(name == "registration" ? name : name + account)
+      }
+    }
+  }
+
+  func device(reopening previous: RegistrationStore? = nil) -> (
+    RegistrationStore, AppleSession, SessionCoordinator
+  ) {
+    let keys =
+      previous?.keys ?? DeviceKeychain(service: "dev.unwired.sync.tests.\(UUID().uuidString)")
+    services.append(keys)
+    let google = SyntheticGoogleRegistrationProvider()
+    google.scopes = [RegistrationStore.gmailScope]
+    let store = RegistrationStore(
+      keys: keys, deployment: "https://synthetic.example.invalid", clientID: "synthetic-client",
+      provider: google, productSync: backend.backend,
+      deviceRevoked: { [self] in backend.revoked.contains($0.trustedDeviceId) },
+      transport: { [self] request in try await send(request, keys: keys) },
+      connect: { [self] _, device, _ in try backend.connect(account, device: device) })
+    let adapter = AppleSession(SessionVault(store))
+    return (store, adapter, SessionCoordinator(adapter))
+  }
+
+  func object(_ value: some Encodable) throws -> Any {
+    try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
+  }
+
+  func row(_ fields: [String: Any]) throws -> StoredPayload {
+    var fields = fields
+    backend.clock += 1
+    fields["updatedAt"] = backend.clock
+    return try JSONDecoder().decode(
+      StoredPayload.self, from: JSONSerialization.data(withJSONObject: fields))
+  }
+
+  func send(_ request: BackendRequest, keys: DeviceKeychain) async throws -> (Int, Data) {
+    let product = try #require(request.product)
+    let id = product.trustedDeviceId
+    let args = request.args
+    let value: Any
+    let wire = try JSONSerialization.data(withJSONObject: args)
+    #expect(!String(decoding: wire, as: UTF8.self).contains("same@example.invalid"))
+    if product.pending != true { try backend.trusted(product) }
+    switch request.path {
+    case "productSyncEnrollment:request":
+      requests[id] = [
+        "pendingDeviceId": id, "enrollmentPublicKey": args["enrollmentPublicKey"] as Any,
+        "deviceEncryptionPublicKey": args["deviceEncryptionPublicKey"] as Any,
+      ]
+      value = ["expiresAt": backend.clock + 900_000]
+    case "productSyncEnrollment:listPending": value = Array(requests.values)
+    case "productSyncEnrollment:approve":
+      let target = try #require(args["pendingDeviceId"] as? String)
+      approvals[target] = args
+      backend.pending[target]?.approved = true
+      backend.pending[target]?.deviceKey = Data(
+        base64Encoded: try #require(args["deviceEncryptionPublicKey"] as? String))
+      value = ["approved": true]
+    case "productSyncEnrollment:status":
+      if let approval = approvals[id] {
+        value = ["state": "approved", "approval": approval] as [String: Any]
+      } else {
+        value = ["state": "pending"]
+      }
+    case "productSyncEnrollment:complete", "productAccount:acknowledgeProductSyncKeyRotation":
+      let bytes = try #require(try keys.read("product-sync." + account))
+      let saved = try JSONDecoder().decode(ProductSyncVault.self, from: bytes)
+      #expect(saved.ring.current == backend.epoch(account))
+      if product.pending == true {
+        requests[id] = nil
+        return try backend.transport(request)
+      }
+      acknowledgements.insert(id)
+      value = ["keyEpoch": saved.ring.current]
+    case "productAccount:getProductSyncKeyRotation":
+      if hideRotationOnce {
+        hideRotationOnce = false
+        value = NSNull()
+      } else {
+        value = rotations[id] as Any? ?? NSNull()
+      }
+    case "productAccount:getKeyRotationProposal":
+      #expect(args["proposalId"] as? String == proposal)
+      value = ["keyEpoch": backend.epoch(account), "recoveryKeyCurrent": true] as [String: Any]
+    case "productAccount:listTrustedDevices":
+      value = (backend.devices[account] ?? []).map {
+        [
+          "id": $0,
+          "deviceEncryptionPublicKey": backend.deviceKeys[$0]?.base64EncodedString() as Any,
+        ]
+      }
+    case "productSync:getEncryptedPayloadForTrustedDevice":
+      value = try object(
+        StoredPayload(
+          payloadIdentifier: "product-account-recovery-v1",
+          encryptedPayload: #require(backend.recovery[account]), updatedAt: 1))
+    case "/trusted-devices/revoke":
+      let target = try #require(args["trustedDeviceToRevokeId"] as? String)
+      proposal = try #require(args["proposalId"] as? String)
+      backend.revoked.insert(target)
+      backend.devices[account]?.removeAll { $0 == target }
+      backend.committed[account] = 2
+      backend.recovery[account] = try JSONDecoder().decode(
+        EncryptedPayload.self,
+        from: JSONSerialization.data(withJSONObject: #require(args["recoveryWrappedAccountKey"])))
+      backend.verifiers[account] = args["recoveryVerifier"] as? String
+      for var item in try #require(args["keyEnvelopes"] as? [[String: Any]]) {
+        item["keyEpoch"] = 2
+        rotations[try #require(item["trustedDeviceId"] as? String)] = item
+      }
+      throw URLError(.timedOut)
+    case "productSync:listEncryptedPayloadsForTrustedDevice":
+      let prefix = try #require(args["payloadIdentifierPrefix"] as? String)
+      let rows = try await backend.backend.list(#require(request.identity), product, prefix)
+      value = ["page": try object(rows), "isDone": true, "continueCursor": ""] as [String: Any]
+    case "productSync:putEncryptedPayloadIfUnchanged":
+      let record = try row(args)
+      if record.encryptedPayload.keyVersion < backend.epoch(account) {
+        staleWrites += 1
+        return (
+          400,
+          Data(
+            #"{"status":"error","errorData":{"code":"PRODUCT_SYNC_KEY_ROTATION_REQUIRED"}}"#.utf8)
+        )
+      }
+      value = try await object(
+        backend.backend.put(
+          #require(request.identity), product,
+          record.payloadIdentifier, record.encryptedPayload, args["expectedUpdatedAt"] as? Double))
+    case "productSync:declareMailProfileCapability": value = ["fenced": false]
+    case "productSync:putEncryptedPayloadsAtomically":
+      let writes = try #require(args["writes"] as? [[String: Any]])
+      let rows = try writes.map(row)
+      #expect(rows.count == 2)
+      if let conflict {
+        backend.records[account, default: [:]][conflict.payloadIdentifier] = conflict
+        self.conflict = nil
+        value = ["committed": false, "payloads": try object([conflict])] as [String: Any]
+      } else {
+        for (fields, row) in zip(writes, rows) {
+          #expect(
+            fields["expectedUpdatedAt"] as? Double
+              == backend.records[account]?[row.payloadIdentifier]?.updatedAt)
+          backend.records[account, default: [:]][row.payloadIdentifier] = row
+        }
+        value = ["committed": true, "payloads": try object(rows)] as [String: Any]
+      }
+    default: return try backend.transport(request)
+    }
+    return (200, try JSONSerialization.data(withJSONObject: ["status": "success", "value": value]))
+  }
+}
+
+extension PrivateInboxTests {
+  @Test @MainActor func authorizedDevicesRecoverAndRotateAcrossRestart() async throws {
+    let fixture = SyncFixture()
+    defer { fixture.cleanup() }
+    let (creator, adapter, engine) = fixture.device()
+    guard case .account(let session) = try await engine.signIn(.google) else {
+      Issue.record("Missing first account")
+      return
+    }
+    let account = session.account
+    let key = try #require(adapter.backupPrompt(account: account).recovery)
+    _ = try await engine.synchronize(.confirmBackup(String(key.suffix(4))), for: account)
+    _ = try await engine.authorize(.gmail)
+    let record = try #require(adapter.localMailboxes().connections.first)
+    let original = try #require(fixture.backend.records[account.id]?[record.record])
+    let (second, enrolled, approval) = fixture.device()
+    _ = try await approval.signIn(.google)
+    #expect(try second.loadVault(account.id) == nil)
+    await #expect(throws: SessionFailure.unavailable) { try await approval.authorize(.gmail) }
+    let code = try #require(enrolled.backupPrompt(account: account).enrollment)
+    let id = try #require(try await engine.devices(for: account).pending.first)
+    _ = try await engine.synchronize(.approve(request: id, code: code), for: account)
+    _ = try await approval.synchronize(for: account)
+    let initial = try creator.loadVault(account.id)?.ring
+    #expect(try second.loadVault(account.id)?.ring == initial)
+    _ = try await approval.authorize(.gmail)
+
+    let (third, recovered, recovery) = fixture.device()
+    _ = try await recovery.signIn(.google)
+    await #expect(throws: SessionFailure.unavailable) {
+      try await recovery.synchronize(.recover(RecoveryKey.generate().display), for: account)
+    }
+    #expect(try third.loadVault(account.id) == nil)
+    _ = try await recovery.synchronize(.recover(key), for: account)
+    _ = try await recovery.authorize(.gmail)
+    let target = try #require(third.saved().product?.trustedDeviceId)
+    let mailbox = try recovered.mailbox(account: account, connection: record.id, profile: "default")
+    _ = try await engine.synchronize(.revoke(device: target), for: account)
+    let replacement = try #require(adapter.backupPrompt(account: account).recovery)
+    await #expect(throws: SessionFailure.offline) {
+      try await engine.synchronize(.confirmRevocation(String(replacement.suffix(4))), for: account)
+    }
+    #expect(try creator.loadVault(account.id)?.revocation?.submitted == true)
+    #expect(fixture.rotations[target] == nil)
+    let (reopened, _, restarted) = fixture.device(reopening: creator)
+    _ = try await restarted.restore()
+    #expect(try reopened.loadVault(account.id)?.revocation == nil)
+    // A removal can overtake a descriptor edit between the rotation query and the CAS.
+    let survivor = try #require(second.provider as? SyntheticGoogleRegistrationProvider)
+    survivor.address = "changed@example.invalid"
+    fixture.hideRotationOnce = true
+    _ = try await approval.authorize(.gmail, connection: record.id)
+    #expect(fixture.staleWrites == 1)
+    #expect(fixture.backend.records[account.id]?[record.record]?.encryptedPayload.keyVersion == 2)
+    #expect(fixture.acknowledgements.count == 2)
+    let ring = try #require(second.loadVault(account.id)?.ring)
+    #expect(ring.current == 2)
+    #expect(try ring.identifier("mailbox", "gmail:synthetic-product-subject") == record.record)
+    let bytes = try ring.open(
+      record: original.encryptedPayload, account: account.id, identifier: record.record,
+      schemaVersion: 1)
+    #expect(try JSONDecoder().decode(MailboxDescriptor.self, from: bytes).epoch == record.epoch)
+    let google = try #require(third.provider as? SyntheticGoogleRegistrationProvider)
+    google.beforeGmail = { _ = try? await recovery.restore() }
+    await #expect(throws: MailboxFailure.invalidated) {
+      try await mailbox.request(.inbox(pageToken: nil))
+    }
+    #expect(try third.load() == nil)
+    #expect(try third.loadVault(account.id) == nil)
+    try second.keys.remove(second.vaultAccount(account.id))
+    await #expect(throws: SyncFailure.recoveryRequired) {
+      try await approval.synchronize(for: account)
+    }
+    #expect(try second.loadVault(account.id) == nil)
+    #expect(fixture.backend.initializations == 1)
+  }
+
+  @Test @MainActor func losingAssignmentInvalidatesOldMailAndKeepsWinner() async throws {
+    let fixture = SyncFixture()
+    defer { fixture.cleanup() }
+    let (store, adapter, engine) = fixture.device()
+    _ = try await engine.signIn(.google)
+    _ = try await engine.authorize(.gmail)
+    let local = try #require(adapter.localMailboxes().connections.first)
+    let old = try AppleMailbox(
+      GmailMailboxAccess(
+        store: store, gate: RegistrationOperationGate(),
+        account: fixture.account, connection: local.id))
+    let account = old.scope.account
+    let epoch = try #require(local.epoch)
+    for id in ["work", "other"] {
+      let profile = try fixture.row(
+        store.sealProfileRecord(["kind": "profile", "id": id, "name": id, "version": 1]))
+      fixture.backend.records[account.id, default: [:]][profile.payloadIdentifier] = profile
+    }
+    func owner(_ profile: String, _ version: Int) throws -> StoredPayload {
+      try fixture.row(
+        store.sealProfileRecord([
+          "kind": "mailbox", "record": local.record,
+          "epoch": epoch, "profile": profile, "version": version,
+        ]))
+    }
+    let winner = try owner("other", 2)
+    fixture.conflict = winner
+    await #expect(throws: SyncFailure.changed) {
+      try await engine.synchronize(
+        .move(old.scope.connection, from: "default", to: "work"), for: account)
+    }
+    #expect(try adapter.assignedProfile(local.id) == "other")
+    await #expect(throws: MailboxFailure.invalidated) {
+      try await old.request(.inbox(pageToken: nil))
+    }
+    #expect(throws: (any Error).self) {
+      try adapter.mailbox(account: account, connection: local.id, profile: "default")
+    }
+    fixture.backend.records[account.id]?[winner.payloadIdentifier] = try owner("default", 1)
+    await #expect(throws: SyncFailure.changed) { try await engine.synchronize(for: account) }
+    #expect(try adapter.assignedProfile(local.id) == "other")
+    fixture.backend.records[account.id]?[winner.payloadIdentifier] = winner
+    _ = try await engine.synchronize(
+      .move(old.scope.connection, from: "other", to: "work"), for: account)
+    #expect(try adapter.assignedProfile(local.id) == "work")
+    let access = try adapter.mailbox(account: account, connection: local.id, profile: "work")
+    _ = try await access.request(.inbox(pageToken: nil))
+    let wrong = MailboxWorker(mailbox: access, profile: "other")
+    await #expect(throws: MailboxFailure.invalidated) { try await wrong.open(profile: "other") }
+  }
+}

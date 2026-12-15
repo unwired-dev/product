@@ -76,6 +76,7 @@ public actor MailboxWorker {
   }
 
   private func read() async throws -> (MailboxDocument, InboxState) {
+    guard scope.profile == nil || scope.profile == owner.profile else { throw MailboxFailure.invalidated }
     for _ in 0...2 {
       let start = latest.publication
       let document = try await mailbox.read()

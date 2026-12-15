@@ -163,13 +163,45 @@ Keychain operations and controlled SDK and Convex responses. It reopens the
 record through the vault projection used by the maintained emitter. The hosted
 suite does not run React Native or the TypeScript flow. Live authorization,
 signed redirects and provider qualification still require matching client
-registrations and signing profiles. [#4276](https://github.com/unwired-dev/product/issues/4276)
-owns enrollment, recovery and Private Sync, [#4282](https://github.com/unwired-dev/product/issues/4282)
+registrations and signing profiles. [#4282](https://github.com/unwired-dev/product/issues/4282)
 owns the Gmail beta journey and [#4293](https://github.com/unwired-dev/product/issues/4293)
 owns release qualification. Keep the TypeScript flow, bridge, Pod integration,
 comparison fixtures and tests for both maintained clients until the last-consumer
 audit and rollout gates in [ADR 0081](../adr/platform.md#adr-0081-port-the-apple-clients-to-one-swift-engine)
 permit retirement under [#4295](https://github.com/unwired-dev/product/issues/4295).
+
+### Trusted devices, Private Sync and Profile assignment
+
+Both Swift targets use the same session command gate for sign-in, synchronization
+and removal. Sign-in, restore and mailbox consent attempt a refresh. Explicit
+commands name the Product Account. [AppleSession](../../native/mail-client/Sources/AppleAdapters/AppleSync.swift)
+supplies the vault operations and the transient Enrollment Code or Recovery Key
+prompt. The [existing protocol](private-product-sync.md) and Convex routes are unchanged.
+
+- [TrustCoordinator](../../native/mail-client/Sources/MailEngine/PrivateSync/TrustCoordinator.swift)
+  replaces the enrollment, recovery and revocation flow in
+  [product-sync-devices.ts](../../packages/mail-core/src/product-sync-devices.ts).
+  A later sign-in requests admission. Only a sealed approval or Recovery Key
+  proof can supply missing keys. PrivateInbox saves the ring before admission
+  or rotation acknowledgement. A submitted removal survives a lost reply.
+- [SyncCoordinator](../../native/mail-client/Sources/MailEngine/PrivateSync/SyncCoordinator.swift)
+  takes the descriptor reconciliation rules from
+  [product-sync.ts](../../packages/mail-core/src/product-sync.ts). The vault
+  derives the same first-epoch addresses. The coordinator checks the consent
+  and connection epoch before adopting a competing write and purges a grant
+  when read-back shows a later incarnation.
+- [ProfileDirectory](../../native/mail-client/Sources/MailEngine/PrivateSync/ProfileDirectory.swift)
+  takes assignment from [mail-profiles.ts](../../packages/mail-core/src/mail-profiles.ts).
+  A move names the current owner and live descriptor epoch. It writes ownership
+  and the destination definition together, except that Default has no definition.
+  The protected registration retains authenticated winners and version floors.
+  Mailbox handles recheck ownership after suspended work.
+
+The [hosted replay](../../native/private-inbox/integration/SyncTests.swift)
+uses independent Keychain services and controlled transport. Keep the maintained
+flows, settings and fixtures on both hosts through qualification and rollback.
+[#4287](https://github.com/unwired-dev/product/issues/4287) owns Settings,
+including Profile editing and device presentation. No rollout or new UI is enabled.
 
 ### Pilot mailbox access
 
@@ -353,13 +385,14 @@ still need these paths for comparison and rollback. [#4295](https://github.com/u
 owns their retirement after the last consumer moves, [#4294](https://github.com/unwired-dev/product/issues/4294)
 accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) separates the remaining builds and checks.
 
-| Ledger entry             | Last consumers to check                                                                                            | Shared owner and evidence to keep                                                                                                                                                                                                                    |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Encrypted Inbox          | Both maintained Inbox stores and registration bridges                                                              | [AppleMailbox](#pilot-mailbox-access) shares the vault. The signed mailbox probe compares scope, revisions and locked storage. Keep the underlying vault.                                                                                            |
-| Offline Archive and Undo | Both Inbox stores and the maintained replay adapter using synthetic Gmail                                          | [MailEngine](#compare-archive-across-restarts) replays the same trace across restart and checks effective changes. Keep the trace for Swift and the separate Gmail backfill regression for lost label replies.                                       |
-| Cached reader            | Both message views use the sanitizer and remote consent policy. Both composers also import `react-native-webview`. | `MailContent.readerBody` and `ReaderTests` cover passive output and plain fallback. Keep consent tests and each host's WebView dependency through its last importer. The [signed pilot](#signed-inbox-pilot) exercises WebKit and the scoped reader. |
-| Lost Send reply          | Both maintained Outboxes                                                                                           | [Synthetic Send](#synthetic-send) covers restart after a lost reply. Retain mail-core authorization and recovery tests through live delivery qualification.                                                                                          |
-| Comparison builds        | Expo and React Native macOS release and journey runners                                                            | Retain each host's `native:build` and the `open-read-relaunch` build and journey fixture. Keep synthetic selection outside distribution builds.                                                                                                      |
+| Ledger entry              | Last consumers to check                                                                                            | Shared owner and evidence to keep                                                                                                                                                                                                                    |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Private Sync and Profiles | Expo and React Native macOS registration, devices and Profile settings                                             | [Shared coordinators](#trusted-devices-private-sync-and-profile-assignment) and hosted Keychain scenarios cover admission, recovery, rotation, stale reads and ownership conflicts. Keep vault and older-ciphertext tests.                           |
+| Encrypted Inbox           | Both maintained Inbox stores and registration bridges                                                              | [AppleMailbox](#pilot-mailbox-access) shares the vault. The signed mailbox probe compares scope, revisions and locked storage. Keep the underlying vault.                                                                                            |
+| Offline Archive and Undo  | Both Inbox stores and the maintained replay adapter using synthetic Gmail                                          | [MailEngine](#compare-archive-across-restarts) replays the same trace across restart and checks effective changes. Keep the trace for Swift and the separate Gmail backfill regression for lost label replies.                                       |
+| Cached reader             | Both message views use the sanitizer and remote consent policy. Both composers also import `react-native-webview`. | `MailContent.readerBody` and `ReaderTests` cover passive output and plain fallback. Keep consent tests and each host's WebView dependency through its last importer. The [signed pilot](#signed-inbox-pilot) exercises WebKit and the scoped reader. |
+| Lost Send reply           | Both maintained Outboxes                                                                                           | [Synthetic Send](#synthetic-send) covers restart after a lost reply. Retain mail-core authorization and recovery tests through live delivery qualification.                                                                                          |
+| Comparison builds         | Expo and React Native macOS release and journey runners                                                            | Retain each host's `native:build` and the `open-read-relaunch` build and journey fixture. Keep synthetic selection outside distribution builds.                                                                                                      |
 
 ### Allowed direct imports
 

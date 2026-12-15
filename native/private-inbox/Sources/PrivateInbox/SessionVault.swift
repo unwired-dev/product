@@ -28,7 +28,7 @@ import Foundation
   }
 
   let store: RegistrationStore
-  private var active = false
+  private let gate = RegistrationOperationGate()
   var link: (ticket: String, provider: SignInProvider, account: String)?
 
   init(_ store: RegistrationStore) { self.store = store }
@@ -39,15 +39,20 @@ import Foundation
   }
 
   public func beginCommand() throws {
-    guard !active else { throw RegistrationError.unavailable }
-    active = true
+    guard gate.tryAcquire() else { throw RegistrationError.unavailable }
   }
 
   public func endCommand() {
     store.identity = nil
     store.mailboxAuthorization = nil
     link = nil
-    active = false
+    gate.release()
+  }
+
+  public func mailbox(account: String, connection: String, profile: String) throws -> GmailMailboxAccess {
+    let access = try GmailMailboxAccess(store: store, gate: gate, account: account, connection: connection)
+    guard access.profile == profile else { throw PrivateInboxError.mailboxInvalidated }
+    return access
   }
 
   public func state() throws -> State {

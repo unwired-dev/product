@@ -9,8 +9,10 @@ public struct MailboxScope: Sendable, Equatable {
   public let account: Account
   public let connection: Connection
   public let generation: String
+  public let profile: String?
 
-  public init(account: String, connection: String, epoch: String?, generation: String) {
+  public init(account: String, connection: String, epoch: String?, generation: String, profile: String? = nil) {
+    self.profile = profile
     self.account = Account(id: account)
     self.connection = Connection(id: connection, epoch: epoch)
     self.generation = generation

@@ -38,6 +38,7 @@ Dir.glob(File.join(root, 'Tests/PrivateInboxTests/*.swift')).each do |file|
 end
 tests.add_file_references([project.main_group.new_file(File.join(root, 'integration/MailboxAdapterTests.swift'))])
 tests.add_file_references([project.main_group.new_file(File.join(root, 'integration/SessionTests.swift'))])
+tests.add_file_references([project.main_group.new_file(File.join(root, 'integration/SyncTests.swift'))])
 [host, tests].each do |target|
   target.build_configurations.each do |config|
     config.build_settings.merge!({

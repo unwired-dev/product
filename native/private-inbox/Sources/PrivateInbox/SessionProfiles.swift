@@ -1,0 +1,186 @@
+import Foundation
+
+// Retain the maintained registration format, including preferences this port doesn't edit.
+private struct ProfileState {
+  typealias Fields = [String: Any]
+  var state: Fields
+  var definitions: [Fields]
+  var owners: [Fields]
+
+  init(_ data: Data?) throws {
+    guard let data else {
+      state = [:]
+      definitions = []
+      owners = []
+      return
+    }
+    guard let state = try JSONSerialization.jsonObject(with: data) as? Fields,
+      let definitions = state["profiles"] as? [Fields], let owners = state["owners"] as? [Fields],
+      Set(definitions.compactMap { $0["id"] as? String }).count == definitions.count,
+      Set(owners.compactMap { $0["record"] as? String }).count == owners.count,
+      definitions.allSatisfy({ Self.valid($0, definition: true) }),
+      owners.allSatisfy({ Self.valid($0, definition: false) })
+    else { throw PrivateInboxError.mailboxInvalidated }
+    self.state = state
+    self.definitions = definitions
+    self.owners = owners
+  }
+
+  static func valid(_ fields: Fields, definition: Bool) -> Bool {
+    func text(_ key: String) -> Bool { (fields[key] as? String)?.isEmpty == false }
+    if definition {
+      guard text("id"), fields["id"] as? String != "default",
+        fields["id"] as? String != "unavailable",
+        fields["name"] == nil || text("name")
+      else { return false }
+      if fields["version"] == nil {
+        return text("pending") || fields["pendingRemoval"] as? Bool == true
+      }
+    } else {
+      guard (fields["record"] as? String)?.hasPrefix("mailbox.") == true,
+        text("epoch"), text("profile")
+      else { return false }
+    }
+    guard let version = fields["version"] as? Int, version > 0, version < Int.max,
+      fields["updatedAt"] is Double
+    else { return false }
+    return true
+  }
+
+  @MainActor mutating func learn(_ rows: [StoredPayload], store: RegistrationStore) throws {
+    var changed = false
+    var readable = true
+    let values = try store.openProfileRecords(
+      rows.map {
+        try JSONSerialization.jsonObject(with: JSONEncoder().encode($0))
+      })
+    for (row, value) in zip(rows, values) {
+      guard var fields = value as? Fields else {
+        readable = false
+        continue
+      }
+      let definition = fields.removeValue(forKey: "kind") as? String == "profile"
+      fields["updatedAt"] = row.updatedAt
+      let key = definition ? "id" : "record"
+      guard Self.valid(fields, definition: definition), let id = fields[key] as? String,
+        let version = fields["version"] as? Int
+      else {
+        readable = false
+        continue
+      }
+      var items = definition ? definitions : owners
+      if let index = items.firstIndex(where: { $0[key] as? String == id }) {
+        let known = items[index]
+        guard version >= (known["version"] as? Int ?? 0) else {
+          readable = false
+          continue
+        }
+        if definition, let name = fields["name"] as? String {
+          if known["pending"] as? String != name { fields["pending"] = known["pending"] }
+          fields["pendingRemoval"] = known["pendingRemoval"]
+          if let style = known["pendingStyle"] as? Fields,
+            style["color"] as? String != fields["color"] as? String
+              || style["icon"] as? String != fields["icon"] as? String
+          {
+            fields["pendingStyle"] = style
+          }
+        }
+        if NSDictionary(dictionary: known).isEqual(to: fields) { continue }
+        items[index] = fields
+      } else {
+        items.append(fields)
+      }
+      if definition { definitions = items } else { owners = items }
+      changed = true
+    }
+    if changed {
+      state["profiles"] = definitions
+      state["owners"] = owners
+      try store.recordProfiles(state)
+    }
+    guard readable else { throw SessionVault.WriteFailure.changed }
+  }
+}
+
+extension RegistrationStore {
+  func profile(of connection: MailboxConnection, saved: SavedRegistration) throws -> String {
+    let state = try ProfileState(saved.profiles)
+    guard !state.owners.isEmpty else { return "default" }
+    let record = try publishedVault().ring.identifier("mailbox", connection.receipt.account)
+    guard let owner = state.owners.first(where: { $0["record"] as? String == record }),
+      owner["epoch"] as? String == connection.epoch, let id = owner["profile"] as? String,
+      id != "default"
+    else { return "default" }
+    guard let definition = state.definitions.first(where: { $0["id"] as? String == id }),
+      definition["version"] != nil, definition["pendingRemoval"] == nil
+    else { throw PrivateInboxError.mailboxInvalidated }
+    return definition["name"] == nil ? "default" : id
+  }
+}
+
+extension SessionVault {
+  public func assignedProfile(_ connection: String) throws -> String {
+    let saved = try store.saved()
+    guard let mailbox = saved.connection(connection), saved.accountRemoval == nil,
+      let product = saved.product, product.pending != true
+    else { throw RegistrationError.unavailable }
+    return try store.profile(of: mailbox, saved: saved)
+  }
+
+  public func refreshProfiles() async throws {
+    struct Fence: Decodable { let fenced: Bool }
+    let fence: Fence = try await result(
+      .mutation, "productSync:declareMailProfileCapability",
+      ["capabilityVersion": 1])
+    guard !fence.fenced else { throw RegistrationError.unavailable }
+    var state = try ProfileState(store.saved().profiles)
+    for prefix in ["profile.", "mailbox-profile."] {
+      try await pages(prefix) { try state.learn($0, store: store) }
+    }
+  }
+
+  public func assign(_ connection: String, to profile: String) async throws -> Bool {
+    struct Reply: Decodable {
+      let committed: Bool
+      let payloads: [StoredPayload]
+    }
+    let saved = try store.saved()
+    guard let mailbox = saved.connection(connection), let epoch = mailbox.epoch
+    else { throw RegistrationError.unavailable }
+    var state = try ProfileState(saved.profiles)
+    let record = try store.publishedVault().ring.identifier("mailbox", mailbox.receipt.account)
+    var writes = [[String: Any]]()
+    var expected = [String: EncryptedPayload]()
+    func append(_ fields: [String: Any], over current: [String: Any]?) throws {
+      var value = fields
+      value["version"] = (current?["version"] as? Int ?? 0) + 1
+      var sealed = try store.sealProfileRecord(value)
+      guard let id = sealed["payloadIdentifier"] as? String,
+        let payload = sealed["encryptedPayload"]
+      else { throw RegistrationError.unavailable }
+      expected[id] = try JSONDecoder().decode(
+        EncryptedPayload.self, from: JSONSerialization.data(withJSONObject: payload))
+      sealed["expectedUpdatedAt"] = current?["updatedAt"]
+      writes.append(sealed)
+    }
+    try append(
+      ["kind": "mailbox", "record": record, "epoch": epoch, "profile": profile],
+      over: state.owners.first { $0["record"] as? String == record })
+    if profile != "default" {
+      guard var target = state.definitions.first(where: { $0["id"] as? String == profile }),
+        target["name"] != nil, target["version"] != nil, target["pendingRemoval"] == nil
+      else { throw RegistrationError.unavailable }
+      target["kind"] = "profile"
+      try append(target, over: target)
+    }
+    let reply: Reply = try await write(
+      "productSync:putEncryptedPayloadsAtomically",
+      ["checks": [], "deletes": [], "writes": writes])
+    let ids = Set(reply.payloads.map(\.payloadIdentifier))
+    guard ids.count == reply.payloads.count, ids.isSubset(of: expected.keys)
+    else { throw RegistrationError.unavailable }
+    try state.learn(reply.payloads, store: store)
+    return reply.committed && ids.count == expected.count
+      && reply.payloads.allSatisfy { expected[$0.payloadIdentifier] == $0.encryptedPayload }
+  }
+}

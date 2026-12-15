@@ -59,7 +59,7 @@ public enum SessionState: Sendable, Equatable {
 
 // Only the serialized coordinator uses this capability. Proofs and single-use tickets stay
 // in custody across the steps of one command.
-@MainActor public protocol SessionOperations: AnyObject {
+@MainActor public protocol SessionOperations: PrivateSyncOperations {
   func state() throws -> SessionState
   func checkRevocation() async throws
   func beginCommand() throws
