@@ -1,0 +1,157 @@
+import AuthenticationServices
+import Foundation
+import MailDomain
+import PrivateInbox
+
+// Supply the initiating scene's window throughout a command, including both link prompts.
+@MainActor public final class AppleSession: SessionOperations {
+  private let vault: SessionVault
+
+  public init(_ vault: SessionVault) { self.vault = vault }
+
+  public convenience init(
+    window: @escaping @MainActor () -> ASPresentationAnchor?,
+    withdrawNotifications: @escaping @MainActor (String?) -> Void
+  ) throws {
+    do {
+      try self.init(
+        SessionVault.application(window: window, withdrawNotifications: withdrawNotifications))
+    } catch { throw SessionFailure.unavailable }
+  }
+
+  public static func handleRedirect(_ url: URL) -> Bool {
+    SessionVault.handleGoogleRedirect(url)
+  }
+
+  // Never forward an SDK error, response body or transport URL to the engine.
+  private func failure(_ error: any Error) -> SessionFailure {
+    if let failure = error as? SessionFailure { return failure }
+    if let refusal = error as? SessionVault.Refusal {
+      switch refusal {
+      case .stale: return .staleAuthentication
+      case .refused: return .removalRefused
+      case .appleRequired: return .appleRequired
+      case .aborted: return .deletionAborted
+      }
+    }
+    return SessionFailure(rawValue: SessionVault.failureCode(error)) ?? .unavailable
+  }
+
+  private func read<T>(_ work: () throws -> T) throws -> T {
+    do { return try work() } catch { throw failure(error) }
+  }
+
+  private func run<T>(_ work: () async throws -> T) async throws -> T {
+    do { return try await work() } catch { throw failure(error) }
+  }
+
+  private func product(_ provider: SignInProvider) -> ProductProvider {
+    provider == .apple ? .apple : .google
+  }
+
+  public func state() throws -> SessionState {
+    switch try read(vault.state) {
+    case .absent: return .signedOut(nil)
+    case .interrupted(let provider): return .interrupted(product(provider))
+    case .removing(let operation, let acknowledged):
+      guard let removal = Removal(rawValue: operation) else { throw SessionFailure.unavailable }
+      return .removing(removal, acknowledged: acknowledged)
+    case .account(let value):
+      let mailboxes = value.mailboxes.map { mailbox in
+        let access: SessionMailbox.Access
+        if mailbox.authorizationNeeded {
+          access = .authorizationRequired
+        } else if mailbox.verified {
+          access = .verified
+        } else if mailbox.cached {
+          access = .cached
+        } else {
+          access = .unverified
+        }
+        return SessionMailbox(
+          id: mailbox.id,
+          consent: ConsentProvider(rawValue: mailbox.provider.rawValue), access: access)
+      }
+      return .account(
+        AccountSession(
+          id: value.id, provider: product(value.provider),
+          providers: Set(value.providers.map(product)), pendingDevice: value.pending,
+          mailboxes: mailboxes, setupReason: value.setupReason))
+    }
+  }
+
+  public func beginCommand() throws {
+    do { try vault.beginCommand() } catch { throw SessionFailure.busy }
+  }
+  public func endCommand() { vault.endCommand() }
+  public func checkRevocation() async throws { try await run(vault.checkRevocation) }
+  public func forgetAccess() throws { try read(vault.forgetAccess) }
+  public func retryCleanup() async throws { try await run(vault.retryCleanup) }
+
+  public func authenticate(_ provider: ProductProvider, hint: Bool) async throws -> Bool {
+    try await run {
+      try await vault.authenticate(provider == .apple ? .apple : .google, hint: hint)
+    }
+  }
+
+  public func renewGoogle() async throws { try await run(vault.renewGoogle) }
+  public func checkApple() async throws { try await run(vault.checkApple) }
+  public func establish(replacing: Bool) async throws {
+    try await run { try await vault.establish(replacing: replacing) }
+  }
+  public func switchIdentity() async throws { try await run(vault.switchIdentity) }
+  public func requestLink(_ other: ProductProvider) async throws -> Bool {
+    try await run { try await vault.requestLink(other == .apple ? .apple : .google) }
+  }
+  public func completeLink() async throws { try await run(vault.completeLink) }
+
+  public func consent(_ provider: ConsentProvider, connection: String?, suggest: Bool) async throws
+  {
+    try await run {
+      try await vault.consent(
+        provider == .gmail ? .gmail : .microsoftGraph,
+        connection: connection, suggest: suggest)
+    }
+  }
+  public func verify(_ mailbox: SessionMailbox) async throws {
+    try await run { try await vault.verify(mailbox.id) }
+  }
+  public func mark(_ mailbox: SessionMailbox, offline: Bool) throws {
+    try read {
+      try vault.mark(
+        mailbox.id, cached: offline && mailbox.access != .authorizationRequired,
+        refused: !offline)
+    }
+  }
+  public func pauseSetup(_ reason: String) throws { try read { try vault.pauseSetup(reason) } }
+
+  public func removalIdentity() throws -> (
+    provider: ProductProvider, appleLinked: Bool, pending: Bool
+  ) {
+    let (provider, linked, pending) = try read(vault.removalIdentity)
+    return (product(provider), linked, pending)
+  }
+
+  public func prepareSignOut() async throws {
+    guard try await run(vault.prepareSignOut) else { throw SessionFailure.backupRequired }
+  }
+
+  public func renewMissingProof() async throws { try await run(vault.renewMissingProof) }
+  public func beginRemoval(_ operation: Removal) async throws {
+    try await run { try await vault.beginRemoval(deleting: operation == .deletion) }
+  }
+  public func unregister() async throws { try await run(vault.unregister) }
+  public func deleteAccount() async throws { try await run(vault.deleteAccount) }
+  public func refusedDeletion(kept: Bool, needsApple: Bool) throws {
+    try read { try vault.refusedDeletion(kept: kept, needsApple: needsApple) }
+  }
+  public func purge(_ operation: Removal) async throws {
+    let notice =
+      switch operation {
+      case .deletion: "deleted"
+      case .signOut: "signed-out"
+      case .revoked: "revoked"
+      }
+    try await run { try await vault.purge(notice: notice) }
+  }
+}

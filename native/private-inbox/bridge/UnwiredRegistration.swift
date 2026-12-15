@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import GoogleSignIn
 import React
 import os
 
@@ -85,103 +84,6 @@ import os
   }
 #endif
 
-@MainActor final class NativeGoogleRegistrationProvider: GoogleRegistrationProvider {
-  let clientID: String
-  private let mailSession = URLSession(configuration: .ephemeral)
-  init(clientID: String) { self.clientID = clientID }
-
-  func identity(_ user: GIDGoogleUser, nonce: String? = nil) throws -> GoogleRegistrationIdentity {
-    guard let subject = user.userID, let token = user.idToken?.tokenString else {
-      throw RegistrationError.invalidIdentity
-    }
-    try IdentityTokenClaims.validate(
-      token, issuers: IdentityTokenClaims.google, audience: clientID, subject: subject, nonce: nonce
-    )
-    return GoogleRegistrationIdentity(
-      subject: subject,
-      credential: try NSKeyedArchiver.archivedData(
-        withRootObject: user, requiringSecureCoding: true),
-      idToken: token, accessToken: user.accessToken.tokenString,
-      scopes: Set(user.grantedScopes ?? []))
-  }
-
-  func signIn(mail: Bool, hint: String?, settings: Bool) async throws -> GoogleRegistrationIdentity {
-    GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: clientID)
-    let nonce = UUID().uuidString + UUID().uuidString
-    let scopes =
-      (mail ? [RegistrationStore.gmailScope] : [])
-      + (settings ? [RegistrationStore.gmailSettingsScope] : [])
-    // The SDK's transient cache is cleared after copying into our device-only Keychain.
-    defer { GIDSignIn.sharedInstance.signOut() }
-    let result: GIDSignInResult
-    do {
-      #if os(iOS)
-        guard
-          let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
-            .first(where: { $0.activationState == .foregroundActive })?.windows.first(where: {
-              $0.isKeyWindow
-            }),
-          var presenter = window.rootViewController
-        else { throw RegistrationError.unavailable }
-        while let presented = presenter.presentedViewController { presenter = presented }
-        result = try await GIDSignIn.sharedInstance.signIn(
-          withPresenting: presenter, hint: hint, additionalScopes: scopes, nonce: nonce)
-      #else
-        guard let window = NSApp.keyWindow else { throw RegistrationError.unavailable }
-        result = try await GIDSignIn.sharedInstance.signIn(
-          withPresenting: window, hint: hint, additionalScopes: scopes, nonce: nonce)
-      #endif
-    } catch {
-      let failure = error as NSError
-      if failure.domain == kGIDSignInErrorDomain
-        && failure.code == GIDSignInError.canceled.rawValue
-      {
-        throw RegistrationError.cancelled
-      }
-      throw error
-    }
-    return try identity(result.user, nonce: nonce)
-  }
-
-  func refresh(_ credential: Data) async throws -> GoogleRegistrationIdentity {
-    guard
-      let user = try NSKeyedUnarchiver.unarchivedObject(
-        ofClass: GIDGoogleUser.self, from: credential)
-    else {
-      throw RegistrationError.invalidIdentity
-    }
-    let refreshed = try await user.refreshTokensIfNeeded()
-    return try identity(refreshed)
-  }
-
-  func verifyGmail(_ identity: GoogleRegistrationIdentity) async throws -> GmailRegistrationReceipt
-  {
-    let address: String
-    do {
-      address = try await GmailTransport.profileAddress(
-        token: identity.accessToken, session: mailSession)
-    } catch let error as URLError where error.code == .cancelled {
-      throw CancellationError()
-    } catch is CancellationError {
-      throw CancellationError()
-    } catch  where RegistrationStore.transientMailboxFailure(error) {
-      throw error
-    } catch {
-      throw RegistrationError.gmailUnavailable
-    }
-    return GmailRegistrationReceipt(subject: identity.subject, address: address)
-  }
-
-  func gmail(
-    _ identity: GoogleRegistrationIdentity, url: URL, body: Data?, contentType: String,
-    method: String
-  ) async throws -> (Int, Data) {
-    try await GmailTransport.send(
-      token: identity.accessToken, url: url, body: body, session: mailSession,
-      contentType: contentType, method: method)
-  }
-}
-
 @objc(UnwiredRegistration)
 final class UnwiredRegistration: RCTEventEmitter {
   private static let logger = Logger(
@@ -227,53 +129,13 @@ final class UnwiredRegistration: RCTEventEmitter {
       let store = try syntheticRegistrationStore(mailCache: try await Self.launchMailCache())
       SyntheticDraftSaveFailure.observe()
       SyntheticDraftImportHold.observe()
-      store.stopErrorReporting = { try ErrorReportingRuntime.shared.disableForAccountRemoval() }
-      store.withdrawNotifications = { UnwiredNotifications.withdraw($0) }
-      Self.sharedStore = store
-      return store
     #else
-      guard let bundle = Bundle.main.bundleIdentifier,
-        let clientID = Bundle.main.object(forInfoDictionaryKey: "GIDClientID") as? String,
-        clientID.hasSuffix(".apps.googleusercontent.com"),
-        let deployment = Bundle.main.object(forInfoDictionaryKey: "UnwiredConvexURL") as? String,
-        let base = URL(string: deployment), base.scheme == "https", base.host != nil,
-        base.user == nil, base.password == nil, base.query == nil, base.fragment == nil
-      else { throw RegistrationError.unavailable }
-      // Microsoft mail needs the public-client application registered for this redirect scheme.
-      let microsoftClientID = Self.microsoftClientID
-      let authentication = MicrosoftAuthentication()
-      let store = RegistrationStore(
-        keys: DeviceKeychain(service: bundle + ".google-registration"),
-        deployment: deployment, clientID: clientID,
-        provider: NativeGoogleRegistrationProvider(clientID: clientID),
-        apple: NativeAppleRegistrationProvider(audience: bundle),
-        microsoft: microsoftClientID.isEmpty
-          ? nil
-          : GraphMailProvider(
-            clientID: microsoftClientID, callbackScheme: "msauth." + bundle,
-            authenticate: { try await authentication.authenticate($0, callbackScheme: $1) }),
-        productSync: Self.productSync(base: base),
-        deviceRevoked: { product in
-          try await Self.mutation(
-            base: base, identity: nil, path: "productAccount:isTrustedDeviceRevoked",
-            args: [
-              "productAccountId": product.productAccountId,
-              "trustedDeviceId": product.trustedDeviceId,
-              "trustedDeviceCredential": product.trustedDeviceCredential,
-            ], function: "query")
-        },
-        transport: { request in try await Self.send(base: base, request) },
-        mailCache: try await Self.launchMailCache(),
-        connect: { identity, deviceIdentifier, previous in
-          try await Self.connect(
-            base: base, identity: identity, deviceIdentifier: deviceIdentifier,
-            previous: previous)
-        })
-      store.stopErrorReporting = { try ErrorReportingRuntime.shared.disableForAccountRemoval() }
-      store.withdrawNotifications = { UnwiredNotifications.withdraw($0) }
-      Self.sharedStore = store
-      return store
+      let store = try RegistrationStore.application(mailCache: try await Self.launchMailCache())
     #endif
+    store.stopErrorReporting = { try ErrorReportingRuntime.shared.disableForAccountRemoval() }
+    store.withdrawNotifications = { UnwiredNotifications.withdraw($0) }
+    Self.sharedStore = store
+    return store
   }
 
   // The mailbox cache for this process. Downloaded Attachments from an earlier process have no
@@ -286,91 +148,6 @@ final class UnwiredRegistration: RCTEventEmitter {
     // Picked files an earlier process did not import have no Draft left to add them to.
     try? FileManager.default.removeItem(at: RegistrationStore.pickedDraftFiles)
     return cache
-  }
-
-  // The deployment's HTTP actions live on its .convex.site host.
-  private static func site(_ base: URL, path: String) throws -> URL {
-    guard let url = ConvexURL.site(base, path: path) else { throw RegistrationError.unavailable }
-    return url
-  }
-
-  // The deployment's Convex HTTP API for functions, or one of its HTTP action routes. The same
-  // transport serves TypeScript's credentialed calls, the vault's own proof-carrying calls and
-  // native Draft sync.
-  @MainActor static func send(base: URL, _ request: BackendRequest) async throws -> (Int, Data) {
-    var urlRequest: URLRequest
-    var body = request.args
-    switch request.endpoint {
-    case .action where request.path.hasPrefix("/"):
-      urlRequest = URLRequest(url: try site(base, path: request.path))
-      // Convex exchanges and revokes an Apple authorization code with the client that issued it.
-      if body["authorizationCode"] != nil { body["appleClientId"] = Bundle.main.bundleIdentifier }
-    case .query, .mutation, .action:
-      urlRequest = URLRequest(url: base.appending(path: "api/" + request.endpoint.rawValue))
-      body = ["path": request.path, "args": request.args, "format": "json"]
-    }
-    urlRequest.httpMethod = "POST"
-    urlRequest.timeoutInterval = 30
-    urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    if let identity = request.identity {
-      urlRequest.setValue("Bearer " + identity.idToken, forHTTPHeaderField: "Authorization")
-    }
-    urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
-    return try await BackendHTTP.send(urlRequest)
-  }
-
-  @MainActor private static func mutation<Value: Decodable>(
-    base: URL, identity: ProductSignInIdentity?, path: String, args: [String: Any],
-    function: String = "mutation"
-  ) async throws -> Value {
-    guard
-      let value: Value = try await optionalResult(
-        base: base, identity: identity, path: path, args: args, function: function)
-    else { throw RegistrationError.unavailable }
-    return value
-  }
-
-  // A successful null result is nil. Without an identity, only functions that take the Trusted
-  // Device credential as their proof can succeed.
-  @MainActor private static func optionalResult<Value: Decodable>(
-    base: URL, identity: ProductSignInIdentity?, path: String, args: [String: Any],
-    function: String = "mutation"
-  ) async throws -> Value? {
-    let (status, data) = try await send(
-      base: base,
-      BackendRequest(
-        endpoint: function == "query" ? .query : .mutation, path: path, args: args,
-        identity: identity))
-    // Application errors carry a code in errorData whatever the HTTP status.
-    guard let result = try? JSONDecoder().decode(ConvexEnvelope<Value>.self, from: data) else {
-      throw RegistrationError.unavailable
-    }
-    if result.status == "success", status == 200 {
-      return result.value
-    }
-    if result.status == "error", path == "productSync:putEncryptedPayloadIfUnchanged",
-      let code = result.errorData?.code, let refusal = ProductSyncWriteFailure(rawValue: code)
-    {
-      throw refusal
-    }
-    throw result.errorData.flatMap { RegistrationStore.backendErrors[$0.code] }
-      ?? RegistrationError.unavailable
-  }
-
-  @MainActor private static func connect(
-    base: URL, identity: ProductSignInIdentity, deviceIdentifier: String,
-    previous: ProductRegistrationReceipt?
-  ) async throws -> ProductRegistrationReceipt {
-    #if os(iOS)
-      let platform = "ios"
-    #else
-      let platform = "macos"
-    #endif
-    let reply: ConnectReply = try await mutation(
-      base: base, identity: identity, path: "productAccount:connect",
-      args: ProductRegistrationReceipt.connectArguments(
-        deviceIdentifier: deviceIdentifier, platform: platform, previous: previous))
-    return try ProductRegistrationReceipt(connected: reply)
   }
 
   func perform(
@@ -3114,66 +2891,5 @@ extension UnwiredRegistration {
       try? FileManager.default.removeItem(at: rendered)
     }
     resolve(nil)
-  }
-
-  // Native Draft sync's Product Sync calls; each carries the device proof, and Convex sees only
-  // opaque payloads.
-  @MainActor private static func productSync(base: URL) -> ProductSyncBackend {
-    // Payload calls also present the Mail Profile capability (`mailProfileCapabilityVersion` in
-    // @private-email/contracts/productSync); Convex refuses calls without it once Profiles exist.
-    func payloadProof(_ product: ProductRegistrationReceipt) -> [String: Any] {
-      RegistrationStore.proof(product).merging(["mailProfileCapability": 1]) { $1 }
-    }
-    func json(_ payload: EncryptedPayload) throws -> Any {
-      try JSONSerialization.jsonObject(with: JSONEncoder().encode(payload))
-    }
-    return ProductSyncBackend(
-      list: { identity, product, prefix in
-        struct Page: Decodable {
-          let page: [StoredPayload]
-          let isDone: Bool
-          let continueCursor: String
-        }
-        // Convex serves at most 100 records per page; read every page for a complete set.
-        var records: [StoredPayload] = []
-        var cursor: Any = NSNull()
-        while true {
-          let page: Page = try await mutation(
-            base: base, identity: identity,
-            path: "productSync:listEncryptedPayloadsForTrustedDevice",
-            args: payloadProof(product).merging([
-              "payloadIdentifierPrefix": prefix,
-              "paginationOpts": ["cursor": cursor, "numItems": 100],
-            ]) { $1 },
-            function: "query")
-          records += page.page
-          if page.isDone { return records }
-          cursor = page.continueCursor
-        }
-      },
-      put: { identity, product, identifier, payload, expectedUpdatedAt in
-        var args = payloadProof(product)
-        args["payloadIdentifier"] = identifier
-        args["encryptedPayload"] = try json(payload)
-        if let expectedUpdatedAt { args["expectedUpdatedAt"] = expectedUpdatedAt }
-        return try await mutation(
-          base: base, identity: identity, path: "productSync:putEncryptedPayloadIfUnchanged",
-          args: args)
-      },
-      get: { identity, product, identifier in
-        try await optionalResult(
-          base: base, identity: identity, path: "productSync:getEncryptedPayloadForTrustedDevice",
-          args: payloadProof(product).merging(["payloadIdentifier": identifier]) { $1 },
-          function: "query")
-      },
-      claimDelivery: { product, identifier in
-        struct Response: Decodable { let claimed: Bool }
-        let response: Response = try await mutation(
-          base: base, identity: nil, path: "draftDelivery:claim",
-          args: RegistrationStore.proof(product).merging([
-            "productAccountId": product.productAccountId, "claimIdentifier": identifier,
-          ]) { $1 })
-        return response.claimed
-      })
   }
 }

@@ -68,11 +68,53 @@ import SwiftUI
   }
 #endif
 
+#if REGISTRATION
+  import AuthenticationServices
+  import UserNotifications
+
+  // Keep the initiating window stable between the two link prompts. All windows share
+  // one coordinator and one registration, even when the first scene closes.
+  @MainActor final class ApplicationSession {
+    static let shared = ApplicationSession()
+    private weak var window: ASPresentationAnchor?
+    private lazy var coordinator: SessionCoordinator? = {
+      guard let adapter = try? AppleSession(window: { [weak self] in self?.window },
+        withdrawNotifications: { _ in
+          UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        }) else { return nil }
+      return SessionCoordinator(adapter)
+    }()
+
+    private var started = false
+
+    func restoreIfNeeded() async {
+      guard !started, let coordinator else { return }
+      started = true
+      do { _ = try await coordinator.restore() }
+      catch { started = false }
+    }
+
+    func perform(in anchor: ASPresentationAnchor,
+      _ operation: (SessionCoordinator) async throws -> SessionState
+    ) async throws -> SessionState {
+      guard window == nil else { throw SessionFailure.busy }
+      guard let coordinator else { throw SessionFailure.unavailable }
+      window = anchor
+      defer { window = nil }
+      return try await operation(coordinator)
+    }
+  }
+#endif
+
 struct PilotScene: Scene {
   var body: some Scene {
     WindowGroup {
       #if PILOT_TESTING
         PilotWindow()
+      #elseif REGISTRATION
+        Color.clear
+          .onOpenURL { _ = AppleSession.handleRedirect($0) }
+          .task { _ = await ApplicationSession.shared.restoreIfNeeded() }
       #else
         // No production account is admitted during the pilot.
         EmptyView()

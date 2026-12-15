@@ -75,7 +75,7 @@ extension ImapFailure {
   }
 }
 
-enum SignInProvider: String, Codable {
+public enum SignInProvider: String, Codable, Sendable {
   case google, apple
 }
 
@@ -112,7 +112,7 @@ struct ProductSignInIdentity {
 }
 
 // The Mail Provider a Mailbox Connection reads, named as TypeScript and Product Sync name it.
-enum MailProvider: String, Codable {
+public enum MailProvider: String, Codable, Sendable {
   case gmail
   case microsoftGraph = "microsoft-graph"
   case imap
@@ -178,10 +178,13 @@ extension ProductRegistrationReceipt {
   // The receipt the reply issues: only for a Product Account, a device and a well-formed credential.
   init(connected reply: ConnectReply) throws {
     guard
+      (reply.trustedDeviceId == nil) != (reply.pendingDeviceId == nil),
+      (reply.trustedDeviceId == nil) == (reply.trustedDeviceCredential == nil),
+      (reply.pendingDeviceId == nil) == (reply.pendingDeviceCredential == nil),
       let deviceId = reply.trustedDeviceId ?? reply.pendingDeviceId,
       let credential = reply.trustedDeviceCredential ?? reply.pendingDeviceCredential,
       !reply.productAccountId.isEmpty, !deviceId.isEmpty,
-      credential.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
+      credential.utf8.count == 64, credential.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
     else { throw RegistrationError.unavailable }
     self.init(
       productAccountId: reply.productAccountId, trustedDeviceId: deviceId,
@@ -631,6 +634,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   func connectIdentity(_ mode: ConnectMode) async throws {
     guard let identity else { throw RegistrationError.unavailable }
     var saved = try saved()
+    guard saved.accountRemoval == nil else { throw RegistrationError.unavailable }
     let previous = saved.product
     switch mode {
     case .establish:

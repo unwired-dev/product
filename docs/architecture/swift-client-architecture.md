@@ -9,7 +9,8 @@ or cause another window to send it again.
 The [pilot build](#build-the-pilot) implements the target graph and entry
 points. The [mailbox adapter](#pilot-mailbox-access) implements the first vault
 operations and the [Inbox worker](#pilot-inbox-worker) uses them for Archive and Undo.
-The remaining runtime contracts and feature folders are proposals. The
+The [session coordinator](#product-sign-in-and-removal) runs registration and
+account removal. The remaining runtime contracts and feature folders are proposals. The
 [migration specification](native-apple-client.md) owns scope, approvals,
 dependency selection, estimates and cutover. Use the maintained clients and
 tests at the [approved pilot baseline](https://github.com/unwired-dev/product/issues/4267#issuecomment-7694298598).
@@ -109,6 +110,59 @@ native/private-inbox/                      existing package; extend in place
   Sources/PrivateInbox/                    privileged operations
   Tests/PrivateInboxTests/                 storage, protocol and custody evidence
 ```
+
+### Product Sign-In and removal
+
+[SessionCoordinator](../../native/mail-client/Sources/MailEngine/Session/SessionCoordinator.swift)
+serializes registration commands across windows. [AppleSession](../../native/mail-client/Sources/AppleAdapters/AppleSession.swift)
+supplies the initiating window for both link prompts, translates vault failures to
+fixed codes and accepts Google redirects. [SessionVault](../../native/private-inbox/Sources/PrivateInbox/SessionVault.swift)
+keeps the identity, mailbox grant, link ticket and device proof. The maintained
+bridge uses the same [providers](../../native/private-inbox/Sources/PrivateInbox/RegistrationProviders.swift),
+[Convex transport](../../native/private-inbox/Sources/PrivateInbox/RegistrationBackend.swift)
+and Keychain record. The Swift package pins GoogleSignIn 10.0.0. Expo and React
+Native macOS still compile those sources with their existing Pod.
+
+- A Google restart renews the stored identity. Apple checks the system grant
+  and needs another interaction to finish an interrupted first sign-in.
+  [Linking](linked-sign-in.md) verifies the saved subject first and commits
+  only the providers Convex confirms for that account.
+- A Pending Device cannot authorize or open mail. An admitted device chooses its
+  first mailbox separately. Existing grants are rechecked with their providers.
+  A failed verification can leave a previously usable Inbox available from cache
+  during an outage. A provider refusal requires consent again.
+- [Removal](account-removal.md) saves intent before the remote operation.
+  An unanswered request permits only a retry of the same removal. Acknowledged
+  cleanup resumes without another prompt. The vault deletes registration last.
+
+The ordinary pilot remains unconfigured. For a build that exercises the callback
+wiring, use the [host configuration keys](../google-registration.md) with a
+disposable client and deployment. The following example is for compilation only.
+
+```sh
+UNWIRED_GOOGLE_CLIENT_ID=native.apps.googleusercontent.com \
+UNWIRED_CONVEX_URL=https://example.convex.cloud \
+  mise exec -- ruby apps/apple/create-project.rb --registration
+```
+
+Build both schemes as above. Check each app's Info.plist for the configured
+`GIDClientID` and its reversed URL scheme. The host forwards only
+`<reversed-client-ID>:/oauth2callback` to the SDK for state validation.
+This configuration adds Sign in with Apple entitlements and restores a saved
+session without a registration screen. It cannot run with the synthetic pilot.
+Regenerate without the flag to return to the ordinary configuration.
+
+The [hosted replay](../../native/private-inbox/integration/SessionTests.swift)
+uses the [storage probe](../private-inbox-storage.md#verification) with real
+Keychain operations and controlled SDK and Convex responses. Live authorization,
+signed redirects and provider qualification still require matching client
+registrations and signing profiles. [#4276](https://github.com/unwired-dev/product/issues/4276)
+owns enrollment, recovery and Private Sync, [#4282](https://github.com/unwired-dev/product/issues/4282)
+owns the Gmail beta journey and [#4293](https://github.com/unwired-dev/product/issues/4293)
+owns release qualification. Keep the TypeScript flow, bridge, Pod integration,
+comparison fixtures and tests for both maintained clients until the last-consumer
+audit and rollout gates in [ADR 0081](../adr/platform.md#adr-0081-port-the-apple-clients-to-one-swift-engine)
+permit retirement under [#4295](https://github.com/unwired-dev/product/issues/4295).
 
 ### Pilot mailbox access
 

@@ -6,6 +6,7 @@ let package = Package(
   platforms: [.macOS("27.0"), .iOS("27.0")],
   products: [.library(name: "PrivateInbox", targets: ["PrivateInbox"])],
   dependencies: [
+    .package(url: "https://github.com/google/GoogleSignIn-iOS.git", exact: "10.0.0"),
     // Sentry 9.30.2 is a permanently disconnected native crash collector.
     .package(
       url: "https://github.com/getsentry/sentry-cocoa.git",
@@ -24,6 +25,7 @@ let package = Package(
     .target(
       name: "PrivateInbox",
       dependencies: [
+        .product(name: "GoogleSignIn", package: "GoogleSignIn-iOS"),
         .product(name: "Sentry", package: "sentry-cocoa"),
         .product(name: "SwiftMail", package: "SwiftMail"),
         .product(name: "Logging", package: "swift-log"),

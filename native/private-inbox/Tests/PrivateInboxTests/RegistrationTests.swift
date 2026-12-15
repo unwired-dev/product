@@ -378,6 +378,8 @@ extension PrivateInboxTests {
     #expect(pending.trustedDeviceId == "pending")
     for json in [
       #"{"productAccountId":"","trustedDeviceId":"device","trustedDeviceCredential":"\#(credential)"}"#,
+      #"{"productAccountId":"account","pendingDeviceId":"pending","trustedDeviceCredential":"\#(credential)"}"#,
+      #"{"productAccountId":"account","pendingDeviceId":"p","pendingDeviceCredential":"\#(credential)","trustedDeviceId":"t","trustedDeviceCredential":"\#(credential)"}"#,
       #"{"productAccountId":"account","trustedDeviceCredential":"\#(credential)"}"#,
       #"{"productAccountId":"account","trustedDeviceId":"","trustedDeviceCredential":"\#(credential)"}"#,
       #"{"productAccountId":"account","trustedDeviceId":"device"}"#,

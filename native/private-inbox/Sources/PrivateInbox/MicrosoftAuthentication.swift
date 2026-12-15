@@ -11,20 +11,14 @@ import Foundation
 // its callback. The session shares the system browser's sign-in, so a Microsoft account already
 // signed in there is offered.
 @MainActor final class MicrosoftAuthentication: NSObject, ASWebAuthenticationPresentationContextProviding {
+  let presentation: RegistrationWindow
+  init(presentation: @escaping RegistrationWindow) { self.presentation = presentation }
+
   private var anchor: ASPresentationAnchor?
   private var session: ASWebAuthenticationSession?
 
   func authenticate(_ url: URL, callbackScheme: String) async throws -> URL {
-    #if os(iOS)
-      guard
-        let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
-          .first(where: { $0.activationState == .foregroundActive })?.windows.first(where: {
-            $0.isKeyWindow
-          })
-      else { throw RegistrationError.unavailable }
-    #else
-      guard let window = NSApp.keyWindow else { throw RegistrationError.unavailable }
-    #endif
+    guard let window = presentation() else { throw RegistrationError.unavailable }
     guard session == nil else { throw RegistrationError.unavailable }
     anchor = window
     defer {

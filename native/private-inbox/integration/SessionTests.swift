@@ -1,0 +1,257 @@
+import AppleAdapters
+import Foundation
+import MailDomain
+import MailEngine
+import Testing
+
+@testable import PrivateInbox
+
+// Substitute SDK and network responses only. Both clients reopen the same Keychain item.
+@MainActor private final class RegistrationFixture {
+  let keys = DeviceKeychain(service: "dev.unwired.registration.tests.\(UUID().uuidString)")
+  let google = SyntheticGoogleRegistrationProvider()
+  let apple = SyntheticAppleRegistrationProvider()
+  var connections = 0
+  var interrupted = false
+  var pending = false
+  var linked = false
+  var deletion: (Int, String)?
+  var requests: [String] = []
+  var revoked = false
+  var loseSignOut = false
+
+  func store() -> RegistrationStore {
+    RegistrationStore(
+      keys: keys, deployment: "https://example.convex.cloud", clientID: "test",
+      provider: google, apple: apple, deviceRevoked: { [self] _ in revoked },
+      transport: { [self] request in
+        requests.append(request.path)
+        let url = try RegistrationBackend.urlRequest(
+          base: #require(URL(string: "https://example.convex.cloud")), request)
+        let body = String(decoding: try #require(url.httpBody), as: UTF8.self)
+        for secret in [
+          google.subject, apple.subject, google.address, "synthetic-access-token",
+          "synthetic-id-token",
+        ] {
+          #expect(!body.contains(secret))
+        }
+        #expect(
+          url.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Bearer synthetic-") == true)
+        #expect(
+          url.url?.host
+            == (request.path.hasPrefix("/") ? "example.convex.site" : "example.convex.cloud"))
+        switch request.path {
+        case "/sign-in-links/request":
+          let ticket = String(repeating: "a", count: 64)
+          let provider = try #require(request.identity?.provider.rawValue)
+          return (
+            200,
+            Data(
+              #"{"status":"success","value":{"signInProviders":["\#(provider)"],"linkTicket":"\#(ticket)"}}"#
+                .utf8)
+          )
+        case "/sign-in-links/complete":
+          #expect(request.args["linkTicket"] as? String == String(repeating: "a", count: 64))
+          linked = true
+          return (
+            200,
+            Data(
+              #"{"status":"success","value":{"productAccountId":"account","signInProviders":["apple","google"]}}"#
+                .utf8)
+          )
+        case "/product-account/delete":
+          #expect(
+            (request.args["authorizationCode"] != nil) == (request.identity?.provider == .apple))
+          guard let deletion else { throw URLError(.timedOut) }
+          return (deletion.0, Data(deletion.1.utf8))
+        case "productAccount:unregisterTrustedDevice":
+          if loseSignOut { throw URLError(.timedOut) }
+          return (200, Data(#"{"status":"success","value":{"registered":false}}"#.utf8))
+        case "productSyncEnrollment:status":
+          return (200, Data(#"{"status":"success","value":{"state":"expired"}}"#.utf8))
+        default: throw RegistrationError.unavailable
+        }
+      },
+      connect: { [self] identity, _, previous in
+        connections += 1
+        if interrupted { throw URLError(.timedOut) }
+        if let previous, previous.signInProviders?.contains(identity.provider) != true && !linked {
+          throw RegistrationError.invalidIdentity
+        }
+        return ProductRegistrationReceipt(
+          productAccountId: "account", trustedDeviceId: "device",
+          trustedDeviceCredential: String(repeating: "c", count: 64), pending: pending,
+          signInProviders: linked ? [.google, .apple] : [identity.provider])
+      })
+  }
+
+  func engine() -> SessionCoordinator { SessionCoordinator(AppleSession(SessionVault(store()))) }
+
+  func cancel(_ provider: ProductProvider, _ enabled: Bool) {
+    if provider == .apple {
+      apple.outcome = enabled ? .cancelled : nil
+    } else {
+      google.outcome = enabled ? .cancelled : nil
+    }
+  }
+}
+
+extension PrivateInboxTests {
+  @Test(arguments: [ProductProvider.google, .apple]) @MainActor
+  func sessionRestoresWithoutGrantingOrLinkingByAddress(_ provider: ProductProvider) async throws {
+    let fixture = RegistrationFixture()
+    defer { try? fixture.keys.remove("registration") }
+    let engine = fixture.engine()
+    fixture.cancel(provider, true)
+    await #expect(throws: SessionFailure.cancelled) { try await engine.signIn(provider) }
+    #expect(try fixture.store().load() == nil)
+    fixture.cancel(provider, false)
+    fixture.interrupted = true
+    await #expect(throws: SessionFailure.offline) { try await engine.signIn(provider) }
+    fixture.interrupted = false
+    let restored = fixture.engine()
+    if provider == .apple {
+      #expect(try await restored.restore() == .signedOut(nil))
+      _ = try await restored.signIn(provider)
+    }
+    guard case .account(let account) = try await restored.restore() else {
+      Issue.record("Missing restored registration")
+      return
+    }
+    #expect(account.mailboxes.isEmpty)
+    #expect(account.providers == [provider])
+    let other: ProductProvider = provider == .google ? .apple : .google
+    let saved = try fixture.keys.read("registration")
+    let original = provider == .apple ? fixture.apple.subject : fixture.google.subject
+    if provider == .apple {
+      fixture.apple.subject = "wrong"
+    } else {
+      fixture.google.subject = "wrong"
+    }
+    await #expect(throws: SessionFailure.invalidIdentity) { try await restored.link(other) }
+    #expect(fixture.requests.isEmpty)
+    if provider == .apple {
+      fixture.apple.subject = original
+    } else {
+      fixture.google.subject = original
+    }
+    fixture.cancel(other, true)
+    await #expect(throws: SessionFailure.cancelled) { try await restored.link(other) }
+    #expect(try fixture.keys.read("registration") == saved)
+    #expect(fixture.requests == ["/sign-in-links/request"])
+    fixture.cancel(other, false)
+    _ = try await restored.link(other)
+    #expect(try fixture.store().saved().connections.isEmpty)
+    _ = try await restored.signIn(other)
+    fixture.google.outcome = .cancelled
+    _ = try await restored.authorize(.gmail)
+    #expect(try fixture.store().saved().mailboxSetupReason == "cancelled")
+    fixture.google.outcome = nil
+    fixture.google.scopes = [RegistrationStore.gmailScope]
+    guard case .account(let connected) = try await restored.authorize(.gmail) else {
+      Issue.record("Missing mailbox")
+      return
+    }
+    #expect(connected.provider == other)
+    #expect(connected.mailboxes.map(\.access) == [.verified])
+    let snapshot = String(reflecting: connected)
+    for secret in [
+      fixture.apple.subject, fixture.google.subject, "synthetic-",
+      String(repeating: "c", count: 64),
+    ] {
+      #expect(!snapshot.contains(secret))
+    }
+    // Same sequence and projection used by the maintained bridge.
+    #expect(try await fixture.store().restore()["kind"] == "connected")
+    #expect(try fixture.store().saved().connections.count == 1)
+    #expect(try await restored.signOut() == .signedOut(.signOut))
+    #expect(try fixture.store().load() == nil)
+  }
+
+  @Test(arguments: [ProductProvider.apple, .google]) @MainActor
+  func unansweredDeletionFencesEveryNewCommand(_ provider: ProductProvider) async throws {
+    let fixture = RegistrationFixture()
+    defer { try? fixture.keys.remove("registration") }
+    fixture.pending = true
+    let engine = fixture.engine()
+    _ = try await engine.signIn(provider)
+    await #expect(throws: SessionFailure.unavailable) { try await engine.authorize(.gmail) }
+    fixture.cancel(provider, true)
+    await #expect(throws: SessionFailure.cancelled) { try await engine.deleteAccount() }
+    #expect(try fixture.store().saved().accountRemoval == nil)
+    fixture.cancel(provider, false)
+    await #expect(throws: SessionFailure.offline) { try await engine.deleteAccount() }
+    let restart = fixture.engine()
+    let pending = SessionState.removing(.deletion, acknowledged: false)
+    #expect(try await restart.restore() == pending)
+    #expect(try await restart.signIn(.google) == pending)
+    #expect(try await restart.authorize(.gmail) == pending)
+    #expect(try await restart.link(.apple) == pending)
+    #expect(try await restart.signOut() == pending)
+    fixture.deletion = (401, "")
+    await #expect(throws: SessionFailure.unavailable) { try await restart.deleteAccount() }
+    #expect(try await restart.restore() == pending)
+    fixture.deletion = (200, #"{"deleted":"bad"}"#)
+    await #expect(throws: SessionFailure.unavailable) { try await restart.deleteAccount() }
+    #expect(try await restart.restore() == pending)
+    fixture.deletion = (200, #"{"deleted":false}"#)
+    #expect(try await restart.deleteAccount() == .signedOut(.deletion))
+    #expect(try fixture.store().load() == nil)
+    #expect(fixture.connections == 1)
+    #expect(fixture.requests.filter { $0 == "productSyncEnrollment:status" }.count == 1)
+  }
+
+  @Test @MainActor func lostSignOutAndCompetingCommandsCannotReopenMail() async throws {
+    let fixture = RegistrationFixture()
+    defer { try? fixture.keys.remove("registration") }
+    let engine = fixture.engine()
+    _ = try await engine.signIn(.google)
+    fixture.google.beforeRefresh = {
+      await #expect(throws: SessionFailure.busy) { try await engine.signIn(.apple) }
+    }
+    fixture.google.scopes = [RegistrationStore.gmailScope]
+    _ = try await engine.authorize(.gmail)
+    #expect(fixture.apple.signIns == 0)
+    fixture.google.refreshFailure = URLError(.notConnectedToInternet)
+    guard case .account(let cached) = try await engine.restore() else {
+      Issue.record("Missing offline cache")
+      return
+    }
+    #expect(cached.mailboxes.map(\.access) == [.cached])
+    fixture.google.refreshFailure = nil
+    fixture.loseSignOut = true
+    await #expect(throws: SessionFailure.offline) { try await engine.signOut() }
+    let connects = fixture.connections
+    let restart = fixture.engine()
+    #expect(try await restart.restore() == .removing(.signOut, acknowledged: false))
+    fixture.loseSignOut = false
+    #expect(try await restart.signOut() == .signedOut(.signOut))
+    #expect(fixture.connections == connects)
+    #expect(try fixture.store().load() == nil)
+  }
+
+  @Test @MainActor func revocationPrecedesEvenACancelledPrompt() async throws {
+    let fixture = RegistrationFixture()
+    defer { try? fixture.keys.remove("registration") }
+    let engine = fixture.engine()
+    _ = try await engine.signIn(.google)
+    fixture.revoked = true
+    fixture.cancel(.apple, true)
+    #expect(try await engine.signIn(.apple) == .signedOut(.revoked))
+    #expect(fixture.apple.signIns == 0)
+    #expect(try fixture.store().load() == nil)
+  }
+
+  @Test @MainActor func googleRedirectBelongsToThisHost() throws {
+    let client = "native.apps.googleusercontent.com"
+    let callback = "com.googleusercontent.apps.native:/oauth2callback?state=opaque"
+    #expect(try SessionVault.acceptsGoogleRedirect(#require(URL(string: callback)), client: client))
+    for url in [
+      "com.googleusercontent.apps.other:/oauth2callback",
+      "com.googleusercontent.apps.native:/other",
+      "com.googleusercontent.apps.native://other/oauth2callback",
+    ] {
+      #expect(try !SessionVault.acceptsGoogleRedirect(#require(URL(string: url)), client: client))
+    }
+  }
+}

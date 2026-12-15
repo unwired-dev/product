@@ -6,7 +6,9 @@ replacement requirements or release qualification.
 
 ## Native verification and restore (replacement hosts)
 
-The replacement hosts' `NativeAppleRegistrationProvider` bridge uses
+The maintained clients and the [Swift session coordinator](swift-client-architecture.md#product-sign-in-and-removal)
+share [NativeAppleRegistrationProvider](../../native/private-inbox/Sources/PrivateInbox/AppleRegistration.swift).
+It uses
 `ASAuthorizationAppleIDProvider` with the email scope and a
 fresh nonce for each session. It validates the returned identity token's issuer
 (`https://appleid.apple.com`), audience (the host's bundle ID), subject, expiry and

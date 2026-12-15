@@ -3,6 +3,15 @@ require 'xcodeproj'
 
 Dir.chdir(__dir__)
 testing = ARGV.delete('--testing')
+# Explicit opt-in only. Ordinary pilot builds have no service configuration.
+registration = ARGV.delete('--registration')
+if registration
+  abort 'Registration and synthetic sessions are mutually exclusive' if testing
+  client = ENV.fetch('UNWIRED_GOOGLE_CLIENT_ID')
+  abort 'Invalid Google client ID' unless client.match?(/\A[0-9A-Za-z-]+\.apps\.googleusercontent\.com\z/)
+  deployment = ENV.fetch('UNWIRED_CONVEX_URL')
+  abort 'Invalid Convex deployment' unless deployment.match?(/\Ahttps:\/\/[a-z0-9-]+\.convex\.cloud\z/)
+end
 project = Xcodeproj::Project.new(testing ? 'PilotTesting.xcodeproj' : 'UnwiredMail.xcodeproj')
 package = project.new(Xcodeproj::Project::Object::XCLocalSwiftPackageReference)
 package.relative_path = '../../native/mail-client'
@@ -34,6 +43,19 @@ bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_pr
     target.frameworks_build_phase.add_file_reference(nil).product_ref = product
   end
 
+  if registration
+    info = "#{project.path.basename}/#{name}.plist"
+    entitlements = "#{project.path.basename}/#{name}.entitlements"
+    FileUtils.mkdir_p(project.path)
+    rights = platform == :osx ? Xcodeproj::Plist.read_from_path('macOS/Pilot.entitlements') : {}
+    rights['com.apple.developer.applesignin'] = ['Default']
+    Xcodeproj::Plist.write_to_path(rights, entitlements)
+    Xcodeproj::Plist.write_to_path({
+      'GIDClientID' => client, 'UnwiredConvexURL' => deployment,
+      'CFBundleURLTypes' => [{ 'CFBundleURLSchemes' => [client.downcase.split('.').reverse.join('.')] }]
+    }, info)
+  end
+
   target.build_configurations.each do |config|
     settings = config.build_settings
     settings.merge!(
@@ -45,6 +67,11 @@ bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_pr
       'SWIFT_DEFAULT_ACTOR_ISOLATION' => 'MainActor',
       'SWIFT_APPROACHABLE_CONCURRENCY' => 'YES'
     )
+    if registration
+      settings['INFOPLIST_FILE'] = info
+      settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) REGISTRATION'
+      settings['CODE_SIGN_ENTITLEMENTS'] = entitlements
+    end
     if testing
       settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) PILOT_TESTING'
       if platform == :osx

@@ -42,7 +42,9 @@ qualification and reassess Google's requirements against the resulting flow.
 
 ## TypeScript flow and native vault
 
-The registration flow runs in TypeScript, in
+The maintained hosts and the [Swift session coordinator](swift-client-architecture.md#product-sign-in-and-removal)
+share the SDK providers and authenticated transport in PrivateInbox. For Expo
+and React Native macOS the registration flow runs in TypeScript, in
 `packages/mail-core/src/registration-flow.ts`, over a minimal native vault. Both
 hosts' `registration.ts` only wire the vault's native methods into
 `createRegistration`. The shared store builds `createRegistrationFlow` from that
