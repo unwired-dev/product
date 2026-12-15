@@ -15,6 +15,7 @@ import Testing
   var interrupted = false
   var pending = false
   var linked = false
+  var deletedLinkAccount: String?
   var deletion: (Int, String)?
   var requests: [String] = []
   var revoked = false
@@ -52,6 +53,14 @@ import Testing
           )
         case "/sign-in-links/complete":
           #expect(request.args["linkTicket"] as? String == String(repeating: "a", count: 64))
+          if let deletedLinkAccount {
+            return (
+              403,
+              Data(
+                #"{"status":"error","errorData":{"code":"PRODUCT_ACCOUNT_DELETED","productAccountId":"\#(deletedLinkAccount)"}}"#
+                  .utf8)
+            )
+          }
           if request.identity?.subject == "deleted-apple" {
             return (
               403, Data(#"{"status":"error","errorData":{"code":"PRODUCT_ACCOUNT_DELETED"}}"#.utf8)
@@ -214,6 +223,21 @@ extension PrivateInboxTests {
     #expect(try fixture.store().load() == nil)
     #expect(fixture.connections == 1)
     #expect(fixture.requests.filter { $0 == "productSyncEnrollment:status" }.count == 1)
+  }
+
+  @Test @MainActor func deletionDuringLinkRequiresTheSavedAccount() async throws {
+    let fixture = RegistrationFixture()
+    defer { try? fixture.keys.remove("registration") }
+    let engine = fixture.engine()
+    _ = try await engine.signIn(.apple)
+    let original = try fixture.keys.read("registration")
+    fixture.deletedLinkAccount = "another-account"
+    await #expect(throws: SessionFailure.invalidIdentity) { try await engine.link(.google) }
+    #expect(try fixture.keys.read("registration") == original)
+    fixture.deletedLinkAccount = "account"
+    #expect(try await engine.link(.google) == .signedOut(.deletion))
+    #expect(try fixture.store().load() == nil)
+    #expect(fixture.connections == 1)
   }
 
   @Test @MainActor func anotherAccountsDeletionCannotPurgeThisDevice() async throws {

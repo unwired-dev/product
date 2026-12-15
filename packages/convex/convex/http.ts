@@ -15,6 +15,7 @@ import { decodeGmailPushEnvelope } from './gmailPushPayload.js';
 import { keyRotationErrorCodes } from './productAccount.js';
 import {
   pendingDeviceUnavailableErrorCode,
+  productAccountDeletedCode,
   trustedDeviceReconnectRequiredErrorCode,
   trustedDeviceRevokedErrorCode,
 } from './productAccountAuth.js';
@@ -108,6 +109,12 @@ const decodeSignInLinkRequest = Schema.decodeUnknownOption(
 );
 const decodeSignInLinkCompletion = Schema.decodeUnknownOption(
   Schema.Struct({ ...signInLinkProof, linkTicket: Schema.String }),
+);
+const isDeletedSignIn = Schema.is(
+  Schema.Struct({
+    code: Schema.Literal(productAccountDeletedCode),
+    productAccountId: Schema.optionalKey(Schema.String),
+  }),
 );
 const isSignInLinkFailure = Schema.is(
   Schema.Struct({ code: Schema.Literals(Object.values(signInLinkErrorCodes)) }),
@@ -332,8 +339,15 @@ async function deleteProductAccountResponse(
   }
 }
 
-function signInLinkFailure(code: string, status: number): Response {
-  return Response.json({ status: 'error', errorData: { code } }, { status });
+function signInLinkFailure(
+  code: string,
+  status: number,
+  productAccountId?: string,
+): Response {
+  return Response.json(
+    { status: 'error', errorData: { code, productAccountId } },
+    { status },
+  );
 }
 
 async function recentlyAuthenticatedRequest(
@@ -380,9 +394,20 @@ async function signInLinkMutationResponse(
   return Response.json({ status: 'success', value });
 }
 
-function signInLinkErrorResponse(error: unknown): Response {
+function signInLinkErrorResponse(
+  error: unknown,
+  operation: 'request' | 'complete',
+): Response {
   const failure: unknown =
     error instanceof ConvexError ? error.data : undefined;
+  if (isDeletedSignIn(failure)) {
+    const { code, productAccountId } = failure;
+    // A tombstone for the proposed identity must never tell an older host to purge.
+    if (operation === 'complete' && productAccountId === undefined) {
+      return signInLinkFailure(signInLinkErrorCodes.identityOwned, 409);
+    }
+    return signInLinkFailure(code, 403, productAccountId);
+  }
   if (isSignInLinkFailure(failure)) {
     return signInLinkFailure(failure.code, 409);
   }
@@ -404,7 +429,7 @@ async function signInLinkResponse(
   try {
     return await signInLinkMutationResponse(ctx, body, operation);
   } catch (error) {
-    return signInLinkErrorResponse(error);
+    return signInLinkErrorResponse(error, operation);
   }
 }
 

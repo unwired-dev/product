@@ -44,7 +44,10 @@ const decodeLinkEnvelope = Schema.decodeUnknownSync(
     Schema.Struct({ status: Schema.Literal('success'), value: Schema.Unknown }),
     Schema.Struct({
       status: Schema.Literal('error'),
-      errorData: Schema.Struct({ code: Schema.String }),
+      errorData: Schema.Struct({
+        code: Schema.String,
+        productAccountId: Schema.optionalKey(Schema.String),
+      }),
     }),
   ]),
 );
@@ -497,6 +500,48 @@ describe('linked sign-ins', () => {
     expect(linked.signInProviders).toStrictEqual(['google', 'apple']);
   });
 
+  it('identifies only the proven account when deletion races link completion', async () => {
+    expect.hasAssertions();
+    // Hold the scheduled cleanup until the second identity redeems the live ticket.
+    vi.useFakeTimers();
+    try {
+      const t = convexTest(schema, modules);
+      const saved = google('saved');
+      const owner = await registered(t, saved);
+      const linkTicket = ticket(
+        await linkClient(t, saved).request({
+          ...owner.proof,
+          provider: 'apple',
+        }),
+      );
+      const complete = (proof = owner.proof) =>
+        linkClient(t, apple('other')).complete({ ...proof, linkTicket });
+
+      await t
+        .withIdentity(saved)
+        .mutation(internal.productAccountDeletionData.prepareDeletion, {
+          ...owner.proof,
+          attemptId: 'deletion-attempt-001',
+        });
+      await expect(
+        complete({ ...owner.proof, trustedDeviceCredential: '0'.repeat(64) }),
+      ).rejects.toMatchObject({
+        data: { code: 'TRUSTED_DEVICE_RECONNECT_REQUIRED' },
+      });
+      await expect(complete()).rejects.toMatchObject({
+        data: {
+          code: 'PRODUCT_ACCOUNT_DELETED',
+          productAccountId: owner.productAccountId,
+        },
+      });
+      await expect(
+        linkClient(t, saved).request({ ...owner.proof, provider: 'apple' }),
+      ).rejects.toMatchObject({ data: { code: 'PRODUCT_ACCOUNT_DELETED' } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('tombstones every Linked Sign-In when the Product Account is deleted', async () => {
     expect.hasAssertions();
     const t = convexTest(schema, modules);
@@ -539,6 +584,18 @@ describe('linked sign-ins', () => {
         ...(await ctx.db.query('linkedSignIns').collect()),
       ]),
     ).resolves.toStrictEqual([]);
+    const remaining = google('remaining');
+    const device = await registered(t, remaining);
+    const next = await linkClient(t, remaining).request({
+      ...device.proof,
+      provider: 'apple',
+    });
+    await expect(
+      linkClient(t, apple('apple-deleted')).complete({
+        ...device.proof,
+        linkTicket: ticket(next),
+      }),
+    ).rejects.toMatchObject({ data: { code: 'SIGN_IN_IDENTITY_OWNED' } });
     for (const deleted of [apple('apple-deleted'), google('google-deleted')]) {
       await expect(
         t.withIdentity(deleted).mutation(api.productAccount.connect, {

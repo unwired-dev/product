@@ -83,6 +83,10 @@ does not resolve to that account, sign-in is rejected. It creates no account and
 
 ## Deletion and remaining work
 
+If another device starts deleting the saved Product Account during linking,
+confirmation of that deletion ends the session and removes the local data.
+A deleted identity offered as a new sign-in leaves the saved account intact.
+
 Deleting a Product Account tombstones every Linked Sign-In with it. A linked
 identity can then neither reopen the account nor create a new one. A deletion
 request made through a Linked Sign-In is keyed by the account's original identity.

@@ -1059,10 +1059,10 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     let (status, data) = try await transport(request)
     struct Failure: Decodable { let code: String }
     struct Envelope: Decodable { let errorData: Failure? }
+    struct Receipt: Decodable { let productAccountId: String }
     let decoder = JSONDecoder()
     if deleting && status == 200 {
       // Older deployments can acknowledge a different account's tombstone.
-      struct Receipt: Decodable { let productAccountId: String }
       let receipt = try decoder.decode(Receipt.self, from: data)
       guard receipt.productAccountId == product.productAccountId else {
         throw RegistrationError.unavailable
@@ -1071,7 +1071,14 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
       let failure = deleting
         ? try? decoder.decode(Failure.self, from: data)
         : try? decoder.decode(Envelope.self, from: data).errorData
-      if failure?.code == "PRODUCT_ACCOUNT_DELETED" { throw RegistrationError.invalidIdentity }
+      if failure?.code == "PRODUCT_ACCOUNT_DELETED" {
+        // A live ticket can outlast the start of deletion on another device.
+        struct DeletedLink: Decodable { let errorData: Receipt }
+        guard request.path == "/sign-in-links/complete",
+          let link = try? decoder.decode(DeletedLink.self, from: data),
+          link.errorData.productAccountId == product.productAccountId
+        else { throw RegistrationError.invalidIdentity }
+      }
     }
     return (status, data)
   }
