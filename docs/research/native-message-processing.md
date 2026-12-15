@@ -88,16 +88,16 @@ Swift preserved the supplied plain alternative throughout. No Swift document
 had a source or destination attribute. [Regression tests][tests] cover this
 boundary. Live WebKit isolation and signed device checks belong to #4273.
 Full responsive CSS, CID and remote policy parity remain prerequisites for
-replacement under #4318 and #4278. Keep the existing Expo and Mac consumers,
+replacement under #4278 and #4293. Keep the existing Expo and Mac consumers,
 parsers, CSS helpers and fixtures through comparison and rollback. #4295
 owns removal after #4294 and #4300 and the last consumer moves.
 
 ### Reader parity estimate
 
-Budget **9–13 engineer-weeks** inside the reading workstream, conditional on
-approval at [#4318](https://github.com/unwired-dev/product/issues/4318). Use
-Lexbor for syntax and keep the restricted cascade and resource policy in
-MailContent. No dependency is approved by this estimate.
+The [approved port](https://github.com/unwired-dev/product/issues/4318#issuecomment-7733505143)
+includes an estimated **9–13 engineer-weeks** for reader parity. The estimate
+assumes Lexbor for syntax and a restricted cascade and resource policy in
+MailContent. Dependency and licence review remain open.
 
 | Work                                                                                                                                           | Engineer-weeks | Exit evidence                                                                                                                                               |
 | ---------------------------------------------------------------------------------------------------------------------------------------------- | -------------: | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |

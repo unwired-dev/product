@@ -1,12 +1,64 @@
 # Clients, workspace and backend
 
+- [ADR 0081: Port the Apple clients to one Swift engine](#adr-0081-port-the-apple-clients-to-one-swift-engine)
+- [ADR 0082: Separate Swift mail policy from vault operations](#adr-0082-separate-swift-mail-policy-from-vault-operations)
 - [ADR 0059: Replace the client for a shared cross-platform product](#adr-0059-replace-the-client-for-a-shared-cross-platform-product)
 - [ADR 0064: Isolate mobile and macOS native dependencies](#adr-0064-isolate-mobile-and-macos-native-dependencies)
 - [ADR 0003: TypeScript, Effect, and Convex backend](#adr-0003-typescript-effect-and-convex-backend)
 - [ADR 0065: Scope Effect adoption](#adr-0065-scope-effect-adoption)
 - [ADR 0004: SwiftData for local persistence](#adr-0004-swiftdata-for-local-persistence)
 
+## ADR 0081: Port the Apple clients to one Swift engine
+
+**Accepted — 2026-12-15.** The [owner approved the full port](https://github.com/unwired-dev/product/issues/4318#issuecomment-7733505143).
+This supersedes the host and shared TypeScript engine choice in
+[ADR 0059](#adr-0059-replace-the-client-for-a-shared-cross-platform-product)
+for the replacement. Build one Swift engine with a shared iPhone and iPad
+target and a separate Mac target. Start from the maintained behavior, tests
+and encrypted stores. The retired Swift prototype stays retired.
+
+The [extended pilot](https://github.com/unwired-dev/product/issues/4318#issuecomment-7733500546)
+showed faster cached switches and lower app memory across the reference
+hardware. One engine can serve both Apple hosts without a React bridge.
+We give up direct reuse of the TypeScript engine on Android and Windows and
+must carry safety fixes and comparison tests on both paths during migration.
+No platform met the full performance budget. Synthetic Send evidence covers
+only Mac. Launch scope, privacy, recovery, delivery and distribution rules stand.
+
+Expo and React Native macOS remain the release and rollback path until
+[qualification](https://github.com/unwired-dev/product/issues/4293) and
+[owner acceptance of rollout](https://github.com/unwired-dev/product/issues/4294).
+Allow one writer per installation. Prove [upgrade and rollback](https://github.com/unwired-dev/product/issues/4292)
+over the latest durable state before switching. This decision authorizes
+neither deployment nor fallback deletion. [Retirement](https://github.com/unwired-dev/product/issues/4295)
+also requires the [last-consumer audit](https://github.com/unwired-dev/product/issues/4300)
+and equivalent coverage for every remaining risk.
+
+## ADR 0082: Separate Swift mail policy from vault operations
+
+**Accepted — 2026-12-15.** For the [Swift port](#adr-0081-port-the-apple-clients-to-one-swift-engine),
+this supersedes [ADR 0067](0067-keep-native-code-to-a-minimal-vault.md)'s
+minimal-native rule and assignment of orchestration to TypeScript, including
+IMAP synchronization and Outbox policy. Both maintained clients keep that
+split while they serve release and rollback.
+
+Share registration, Private Sync, provider, Draft and delivery decisions in
+`MailEngine` so windows cannot start competing workflows. It calls scoped
+capabilities in `MailDomain`. Only `AppleAdapters` among the client libraries
+imports the existing `PrivateInbox` vault. The vault retains key and credential
+custody, encrypted storage, verified transport and authenticated operations.
+It must store issued secrets durably before acknowledging success. Expose
+neither raw keys nor credentials to the engine, views or diagnostics.
+Keep bridge restrictions and transient input exceptions unchanged.
+
+This requires typed adapters and signed integration tests even though both
+sides use Swift. It keeps privileged access narrow and preserves end-to-end
+encryption and the existing limits on what Convex can read.
+
 ## ADR 0059: Replace the client for a shared cross-platform product
+
+**Partly superseded by [ADR 0081](#adr-0081-port-the-apple-clients-to-one-swift-engine).**
+The original stack still governs both maintained clients.
 
 Use Expo for iPhone and iPad and a separate React Native macOS host. Share
 TypeScript application logic instead of wrapping the Swift prototype. This keeps
@@ -47,6 +99,19 @@ define the narrow exceptions to explicitly invoked on-device assistance.
 
 ## ADR 0064: Isolate mobile and macOS native dependencies
 
+### Swift client dependency amendment — 2026-12-15
+
+For [ADR 0081](#adr-0081-port-the-apple-clients-to-one-swift-engine), share
+Swift package targets instead of requiring workspace packages and separate
+React views. The [import graph](../architecture/swift-client-architecture.md#allowed-direct-imports)
+allows shared `MailPresentation` views and models and bounded conversion in
+`MailContent`. Keep platform lifecycle and service assembly in the app targets,
+AppKit in charge of Mac windows and `MailScenarios` out of distribution.
+Check both archives independently. The pnpm workspace, lockfile, renderer
+isolation and build checks below still apply to their existing consumers.
+
+### Maintained clients
+
 Use one root pnpm workspace and lockfile, replacing independent installs.
 The default catalog owns shared tooling and Effect; `catalogs.mobile` and
 `catalogs.macos` pin separate supported renderer and native dependency lines.
@@ -80,6 +145,18 @@ only the hosts and checks actually run, not full-product or provider readiness.
 The backend will use TypeScript with Effect for explicit error, dependency, and async workflow handling, and Convex for the backend database and server functions. Convex is a good fit for product account data, encrypted sync blobs, device records, minimal push metadata, webhook handling, and operational state, but it must not become a mailbox sync engine or store backend-readable mail content, categories, classifications, provider tokens, or message bodies.
 
 ## ADR 0065: Scope Effect adoption
+
+### Swift client validation amendment — 2026-12-15
+
+The [Swift engine](#adr-0082-separate-swift-mail-policy-from-vault-operations)
+uses typed operations and failures in place of client Effect programs.
+Validate untrusted input at each boundary, including bounds, discriminants
+and ownership. Decoding alone is insufficient. Run shared valid and invalid
+fixtures through both codecs to catch drift. Keep the TypeScript contracts,
+maintained client rules and [Convex backend](#adr-0003-typescript-effect-and-convex-backend)
+unchanged.
+
+### TypeScript scope
 
 [ADR 0003](#adr-0003-typescript-effect-and-convex-backend) chose TypeScript with Effect
 for explicit error, dependency, and async workflow handling, but did not define
