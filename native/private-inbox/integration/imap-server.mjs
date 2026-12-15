@@ -460,6 +460,43 @@ const answerChange = (socket, session, { tag, command }) => {
   }
   return true;
 };
+const invalidBodies = new Map([
+  [
+    'wrong-source',
+    (socket, tag) => {
+      operations.add('source-wrong');
+      socket.write(`* 1 FETCH (BODY[]<0> {${raw.length}}\r\n`);
+      socket.write(raw);
+      socket.write(` UID 12)\r\n${tag} OK Read\r\n`);
+    },
+  ],
+  [
+    'wrong-section',
+    (socket) => {
+      operations.add('source-section');
+      socket.write(`* 1 FETCH (UID 11 BODY[1]<0> {${raw.length}}\r\n`);
+    },
+  ],
+  [
+    'duplicate-source',
+    (socket) => {
+      operations.add('source-duplicate');
+      socket.write(`* 1 FETCH (UID 11 BODY[]<0> {1}\r\na BODY[]<0> {1}\r\n`);
+    },
+  ],
+  [
+    'split-source',
+    (socket) => {
+      // The second literal fits by itself but would take the reply over the cap.
+      // Send no more bytes. The client must refuse the declaration without waiting.
+      operations.add('source-split');
+      socket.write(`* 1 FETCH (UID 11 BODY[]<0> {${raw.length}}\r\n`);
+      socket.write(raw);
+      socket.write(` BODY[]<0> {${40 * 1024 * 1024}}\r\n`);
+    },
+  ],
+]);
+
 // Answers a FETCH: prefetch's MIME header fields, a message body, or metadata.
 // fallow-ignore-next-line complexity -- Exercised by the hosted native TLS test; the static JS test graph cannot see its real SwiftMail callers.
 const answerFetch = (socket, session, { tag, command }) => {
@@ -507,29 +544,14 @@ const answerFetch = (socket, session, { tag, command }) => {
   } else if (command.includes('BODY.PEEK[]')) {
     operations.add('body');
     assert.ok(command.includes(`BODY.PEEK[]<0.${40 * 1024 * 1024 + 1}>`));
+    const invalid = invalidBodies.get(session.user);
     if (command.startsWith('UID FETCH 12 ')) {
       operations.add('oversized');
       // Send only the hostile declaration. The native parser must refuse before waiting
       // for or retaining payload; a timeout is a regression, not a passing refusal.
       socket.write(`* 1 FETCH (UID 12 BODY[]<0> {${40 * 1024 * 1024 + 1}}\r\n`);
-    } else if (session.user === 'wrong-source') {
-      operations.add('source-wrong');
-      socket.write(`* 1 FETCH (BODY[]<0> {${raw.length}}\r\n`);
-      socket.write(raw);
-      socket.write(` UID 12)\r\n${tag} OK Read\r\n`);
-    } else if (session.user === 'wrong-section') {
-      operations.add('source-section');
-      socket.write(`* 1 FETCH (UID 11 BODY[1]<0> {${raw.length}}\r\n`);
-    } else if (session.user === 'duplicate-source') {
-      operations.add('source-duplicate');
-      socket.write(`* 1 FETCH (UID 11 BODY[]<0> {1}\r\na BODY[]<0> {1}\r\n`);
-    } else if (session.user === 'split-source') {
-      // The second literal fits by itself but would take the reply over the cap.
-      // Send no more bytes. The client must refuse the declaration without waiting.
-      operations.add('source-split');
-      socket.write(`* 1 FETCH (UID 11 BODY[]<0> {${raw.length}}\r\n`);
-      socket.write(raw);
-      socket.write(` BODY[]<0> {${40 * 1024 * 1024}}\r\n`);
+    } else if (invalid) {
+      invalid(socket, tag);
     } else if (session.user === 'stalled-source') {
       // Sends the first bytes of a larger source, then nothing: the transfer ends early only
       // when the client cancels the read and closes its session.
