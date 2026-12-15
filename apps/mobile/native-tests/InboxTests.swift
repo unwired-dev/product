@@ -37,6 +37,7 @@ private func attachScreen(
 // Once that wait runs out for an app process, later waits for the same process skip the animations
 // and still wait for its main run loop to idle.
 private var leakedAnimations = Set<Int32>()
+private var measuringDeviceAction = false
 private let waitPastLeakedAnimations: Void = {
   let selector = NSSelectorFromString(
     "waitForQuiescenceIncludingAnimationsIdle:usingActivity:isPreEvent:")
@@ -47,6 +48,9 @@ private let waitPastLeakedAnimations: Void = {
   let wait = unsafeBitCast(method_getImplementation(method), to: Wait.self)
   typealias Replacement = @convention(block) (NSObject, Bool, Bool, Bool) -> Void
   let replacement: Replacement = { process, animations, activity, preEvent in
+    // During the device benchmark the rendered result ends the sample. Waiting for all
+    // animations after the event adds about a second on launch, even for a ready list.
+    if measuringDeviceAction && !preEvent { return }
     let pid = process.value(forKey: "processID") as? Int32 ?? 0
     wait(process, selector, animations && !leakedAnimations.contains(pid), activity, preEvent)
     if animations && process.value(forKey: "animationsHaveFinished") as? Bool == false {
