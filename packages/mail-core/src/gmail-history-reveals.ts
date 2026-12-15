@@ -12,7 +12,7 @@ import type {
 import type { GmailMessage } from './mailbox-message.ts';
 
 import { inView, labelsOf } from './gmail-actions.ts';
-import { overlaid, shownPass } from './gmail-history.ts';
+import { overlaid, segmentNames, shownPass } from './gmail-history.ts';
 import { cacheLimit, newestFirst } from './mailbox-document.ts';
 
 // A fold or replacement pass invalidates a cursor; appended pages keep its prefix valid.
@@ -27,12 +27,12 @@ interface Reveal {
   target: number;
   // Restored selections do not move the ordinary paging cursor.
   // An ID without a segment came from the changes awaiting a fold.
-  restored: Map<string, { segment: string; message: GmailMessage } | undefined>;
+  restored: Map<string, { segment?: string; message: GmailMessage }>;
   // The older messages last rendered, kept while a fold's renamed segments are read again.
   shown: readonly GmailMessage[];
   // The pass `names` was last checked against; a new one is checked again before reading on.
   pass?: HistoryPass;
-  // The segments a pass after an expired history ID saved, read only for search.
+  // Search's cursor over the pass after an expired history ID.
   replacement: { names: string[]; messages: GmailMessage[] };
   // The rows last rendered only for search, which ordinary lists leave out.
   searched: readonly string[];
@@ -121,8 +121,14 @@ const keptOf = (
   );
 };
 
-const latestChange = (changes: MailboxHistory['changes'], id: string) => {
-  for (let index = changes.length - 1; index >= 0; index -= 1) {
+const latestChange = (
+  history: MailboxHistory,
+  id: string,
+  replacement: boolean,
+) => {
+  const { changes } = history;
+  const start = replacement ? (history.reconcilingThrough ?? 0) : 0;
+  for (let index = changes.length - 1; index >= start; index -= 1) {
     const change = changes[index];
     if (change?.id === id) {
       return change;
@@ -131,8 +137,8 @@ const latestChange = (changes: MailboxHistory['changes'], id: string) => {
   return undefined;
 };
 
-// A page takes over a selection when it reaches it. Until then, a removal or
-// a replacement of the segment that supplied the row retires it.
+// A page takes over a selection when it reaches it. Keep the last row while
+// a fold's renamed segments are read again, applying later changes immediately.
 function restoredRows(
   label: string,
   restored: Reveal['restored'],
@@ -143,20 +149,19 @@ function restoredRows(
 ) {
   const rows = [];
   for (const [id, row] of restored) {
-    const changed = latestChange(history.changes, id);
-    let message = changed?.message;
-    if (
-      changed === undefined &&
-      row !== undefined &&
-      shownPass(history).segments.some(({ name }) => name === row.segment)
-    ) {
-      ({ message } = row);
-    }
+    const replacement =
+      history.previous !== undefined &&
+      history.current.segments.some(({ name }) => name === row.segment);
+    const changed = latestChange(history, id, replacement);
+    const message = changed === undefined ? row.message : changed.message;
     if (
       message !== undefined &&
       !listed.has(id) &&
       inView(label, labelsOf(message))
     ) {
+      if (changed !== undefined) {
+        restored.set(id, { message });
+      }
       rows.push(message);
     } else {
       restored.delete(id);
@@ -390,8 +395,45 @@ export function createHistoryReveals<E>({
     const next = history.current.segments[entry.replacement.names.length]?.name;
     return next === undefined ? undefined : { name: next, replacement: true };
   };
-  // Read one segment at a time. A later change wins even when the original segment
-  // still lists the message, or its new folder has not downloaded that far yet.
+  // Check the shown pass first, then any pages already saved after an expired
+  // history ID. Only changes since that restart apply to replacement pages.
+  const lookup = Effect.fnUntraced(function* (
+    current: NonNullable<ReturnType<typeof snapshot>>,
+    history: MailboxHistory,
+    { label, id }: Readonly<{ label: string; id: string }>,
+  ) {
+    const change = latestChange(history, id, false);
+    if (
+      change?.message !== undefined &&
+      inView(label, labelsOf(change.message))
+    ) {
+      return { message: change.message };
+    }
+    // A removal from the shown pass rules out its segments, but the new
+    // pass may have listed the message again since that change.
+    if (
+      change !== undefined &&
+      (history.previous === undefined ||
+        latestChange(history, id, true) !== undefined)
+    ) {
+      return undefined;
+    }
+    const previous =
+      change === undefined ? history.previous?.segments : undefined;
+    for (const { name } of [...(previous ?? []), ...history.current.segments]) {
+      const segment = yield* read(current.scope, name);
+      if (snapshot() !== current) {
+        return undefined;
+      }
+      const message = Option.getOrUndefined(segment)?.find(
+        (item) => item.id === id,
+      );
+      if (message !== undefined && inView(label, labelsOf(message))) {
+        return { segment: name, message };
+      }
+    }
+    return undefined;
+  });
   const restore = (label: string, id: string) => {
     const entry = reveals.get(label);
     if (entry === undefined) {
@@ -399,37 +441,23 @@ export function createHistoryReveals<E>({
     }
     return revealing.withPermit(
       Effect.gen(function* () {
-        let index = 0;
         while (reveals.get(label) === entry) {
           const current = snapshot();
           const history = historyOf(current?.document, label);
           if (current === undefined || history === undefined) {
             return;
           }
-          if (index === 0 && latestChange(history.changes, id) !== undefined) {
-            entry.restored.set(id, undefined);
-            publish();
-            return;
-          }
-          const name = shownPass(history).segments[index]?.name;
-          if (name === undefined) {
-            return;
-          }
-          const segment = yield* read(current.scope, name);
+          const row = yield* lookup(current, history, { label, id });
           // A refresh can replace the pass during a read. Resolve against the
           // new snapshot only while this mailbox still owns the same view.
           if (snapshot() === current) {
-            const message = Option.getOrUndefined(segment)?.find(
-              (item) => item.id === id,
-            );
-            if (message !== undefined) {
-              entry.restored.set(id, { segment: name, message });
+            if (row !== undefined) {
+              entry.restored.set(id, row);
               publish();
-              return;
+            } else if (entry.restored.delete(id)) {
+              publish();
             }
-            index += 1;
-          } else {
-            index = 0;
+            return;
           }
         }
       }),
@@ -489,9 +517,24 @@ export function createHistoryReveals<E>({
         }
       }),
     );
-  const revealAll = Effect.suspend(() => {
+  const revealAll = Effect.gen(function* () {
     prune();
-    return Effect.forEach([...reveals.keys()], reveal, { discard: true });
+    for (const [label, entry] of reveals) {
+      yield* reveal(label);
+      // Re-read a selection if a fold or new pass replaced its source.
+      const history = historyOf(snapshot()?.document, label);
+      if (history !== undefined && reveals.get(label) === entry) {
+        for (const [id, row] of entry.restored) {
+          const missing =
+            row.segment === undefined
+              ? latestChange(history, id, false) === undefined
+              : !segmentNames(history).includes(row.segment);
+          if (missing) {
+            yield* restore(label, id);
+          }
+        }
+      }
+    }
   });
 
   return {

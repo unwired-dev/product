@@ -11,6 +11,8 @@ import {
   createInboxStore,
   listedUnread,
 } from '@private-email/mail-core/inbox-store';
+import { inboxUnlisted } from '@private-email/mail-core/mailboxes';
+import { restoredSelection } from '@private-email/mail-core/profile-windows';
 import { createSyntheticGmail } from '@private-email/mail-core/testing/gmail-mailbox';
 import * as Schema from 'effect/Schema';
 
@@ -780,6 +782,66 @@ describe('gmail history backfill', () => {
     });
   });
 
+  it('restores in All Inboxes while another mailbox awaits its first listing', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const id = at(mailbox(gmail, 205, 0), 204);
+    const savedInbox = createInbox(gmail.native);
+    await savedInbox.load();
+    await backfilled(savedInbox);
+    const waiting = createInbox(createSyntheticGmail().native);
+    await waiting.showSaved();
+    const history = [savedInbox, waiting].map((inbox, index) => ({
+      mailbox: { id: String(index), inbox, state: inbox.getSnapshot() },
+      label: 'INBOX',
+    }));
+    const restore = (mailboxId: string) =>
+      restoredSelection(
+        {
+          selected: { mailbox: mailboxId, id },
+          history,
+          listed: [],
+          connections: history.map(({ mailbox }) => ({
+            id: mailbox.id,
+            state: 'connected',
+          })),
+          unlisted: history.some(({ mailbox }) => inboxUnlisted(mailbox.state)),
+          shown: history.length,
+        },
+        false,
+      );
+    expect(restore('1')).toBeUndefined();
+    expect(restore('0')).toBe(savedInbox);
+  });
+
+  it('keeps the restored reader open when a fold replaces its segment', async () => {
+    expect.hasAssertions();
+    const gmail = createGmail();
+    const everything = mailbox(gmail, 500, 0);
+    const inbox = createInbox(gmail.native);
+    await inbox.load();
+    await backfilled(inbox);
+    const id = at(everything, 403);
+    await inbox.showOlder('INBOX', { id });
+    await inbox.readMessage(id);
+    const counts = new Set<number>();
+    onTestFinished(
+      inbox.subscribe(() => {
+        counts.add(shown(inbox, 'INBOX').length);
+      }),
+    );
+    for (const changed of everything.slice(200, 410)) {
+      gmail.markRead(changed);
+    }
+    await inbox.load();
+    await vi.waitFor(() => {
+      expect(savedChanges(gmail)).toBe(0);
+      expect(shown(inbox, 'INBOX').at(-1)).toMatchObject({ id, unread: false });
+    });
+    expect(counts).toStrictEqual(new Set([201]));
+    expect(inbox.messageBody(id)?.kind).toBe('ready');
+  });
+
   it('restores a selection across a concurrent cache refresh', async () => {
     expect.hasAssertions();
     const gmail = createGmail();
@@ -1182,6 +1244,14 @@ describe('gmail history backfill', () => {
       expect(ids(shown(inbox, 'INBOX'))).toStrictEqual(
         everything.slice(0, 200),
       );
+
+      const relaunched = createInbox(gmail.native);
+      await relaunched.showSaved();
+      await relaunched.showOlder('INBOX', { id: restored });
+      expect(ids(shown(relaunched, 'INBOX'))).toStrictEqual([
+        ...everything.slice(0, 200),
+        restored,
+      ]);
     } finally {
       history.release();
     }

@@ -25,6 +25,7 @@ import {
 } from './draft-native.ts';
 import { inboxFolder } from './imap-inbox.ts';
 import {
+  folderUnlisted,
   historyMailbox,
   mailboxSidebar,
   profileMailboxes,
@@ -401,7 +402,16 @@ export function restoredSelection(
   ) {
     return false;
   }
-  if (unlisted || reading || unreadable || shown === 0) {
+  const folder = selected.folder ?? inboxFolder;
+  const view = history.find(
+    ({ mailbox, label }) =>
+      mailbox?.id === selected.mailbox && label === folder,
+  );
+  const waiting =
+    view?.mailbox === undefined
+      ? unlisted
+      : folderUnlisted(view.mailbox, folder);
+  if (waiting || reading || unreadable || shown === 0) {
     return undefined;
   }
   if (
@@ -415,11 +425,6 @@ export function restoredSelection(
   if (checked) {
     return false;
   }
-  const folder = selected.folder ?? inboxFolder;
-  const view = history.find(
-    ({ mailbox, label }) =>
-      mailbox?.id === selected.mailbox && label === folder,
-  );
   return historyMailbox(view?.mailbox)?.inbox ?? false;
 }
 // Each window's place under the token AppKit saves with the window. One that does not decode

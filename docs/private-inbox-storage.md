@@ -303,8 +303,8 @@ Draft opened while the place is read, shows instead of it; a launch from a Draft
 link that names no Profile keeps the saved view and opens the Draft instead of the saved message. Restoring reads only mail this device holds: a
 removed mailbox or folder falls back as it does during a session, a restored
 IMAP folder is read again once its mailbox opens, and a message the list no
-longer has leaves nothing selected. Once the mailboxes and the Profile's Inbox
-preferences are read, a selection missing from the first page is looked up in
+longer has leaves nothing selected. Once the selected mailbox and the Profile's
+Inbox preferences are read, a selection missing from the first page is looked up in
 the chosen view's downloaded history ([#3408](https://github.com/unwired-dev/product/issues/3408)).
 The device reads one segment at a time and shows only the selected message
 alongside the first page. Scrolling still reveals the intervening mail in order.
