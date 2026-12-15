@@ -23,6 +23,7 @@ extension AppleSession: PrivateSyncOperations {
     }
   }
   public func confirmAdmission() async throws -> Bool { try await run(vault.confirmAdmission) }
+  public func readsAsRecoveryKey(_ entry: String) -> Bool { vault.readsAsRecoveryKey(entry) }
   public func recover(_ entry: String) async throws {
     try await run { try await vault.recover(entry) }
   }

@@ -45,6 +45,7 @@ public typealias SyncedDescriptor = (
   func requestEnrollment() async throws
   func collectEnrollment() async throws -> EnrollmentCollection
   func confirmAdmission() async throws -> Bool
+  func readsAsRecoveryKey(_ entry: String) -> Bool
   func recover(_ entry: String) async throws
   func roster() async throws -> (pending: [String], trusted: [String])
   func answer(_ id: String, code: String?) async throws

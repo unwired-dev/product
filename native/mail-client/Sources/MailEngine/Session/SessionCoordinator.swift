@@ -286,11 +286,24 @@ extension SessionCoordinator {
       try await vault.retryCleanup()
       switch command {
       case .revoke: try await renewSignIn(current.provider)
-      case .recover:
+      case .recover(let entry):
+        guard vault.readsAsRecoveryKey(entry) else { throw SyncFailure.rejected }
         if current.provider == .apple {
           try await renewSignIn(.apple)
         } else {
           try await reconfirm(.google)
+        }
+      case .refresh where current.pendingDevice:
+        // An expired code also expires its Pending Device credential.
+        if current.provider == .google {
+          try await reconfirm(.google)
+        } else {
+          do {
+            try vault.beginSync()
+            try await vault.establish(replacing: false)
+          } catch SessionFailure.staleAuthentication {
+            try await renewSignIn(.apple)
+          }
         }
       default: break
       }

@@ -71,12 +71,14 @@ import Testing
     if product.pending != true { try backend.trusted(product) }
     switch request.path {
     case "productSyncEnrollment:request":
+      _ = try backend.pendingDevice(product)
       requests[id] = [
         "pendingDeviceId": id, "enrollmentPublicKey": args["enrollmentPublicKey"] as Any,
         "deviceEncryptionPublicKey": args["deviceEncryptionPublicKey"] as Any,
       ]
       value = ["expiresAt": backend.clock + 900_000]
-    case "productSyncEnrollment:listPending": value = Array(requests.values)
+    case "productSyncEnrollment:listPending":
+      value = Array(requests.filter { backend.pending[$0.key] != nil }.values)
     case "productSyncEnrollment:approve":
       let target = try #require(args["pendingDeviceId"] as? String)
       approvals[target] = args
@@ -159,8 +161,8 @@ import Testing
     case "productSync:putEncryptedPayloadsAtomically":
       let writes = try #require(args["writes"] as? [[String: Any]])
       let rows = try writes.map(row)
-      #expect(rows.count == 2)
       if let conflict {
+        #expect(rows.count == 2)
         backend.records[account, default: [:]][conflict.payloadIdentifier] = conflict
         self.conflict = nil
         value = ["committed": false, "payloads": try object([conflict])] as [String: Any]
@@ -198,6 +200,10 @@ extension PrivateInboxTests {
     _ = try await approval.signIn(.google)
     #expect(try second.loadVault(account.id) == nil)
     await #expect(throws: SessionFailure.unavailable) { try await approval.authorize(.gmail) }
+    let expired = try #require(second.saved().product?.trustedDeviceId)
+    fixture.backend.clock += 900_001
+    _ = try await approval.synchronize(for: account)
+    #expect(try second.saved().product?.trustedDeviceId != expired)
     let code = try #require(enrolled.backupPrompt(account: account).enrollment)
     let id = try #require(try await engine.devices(for: account).pending.first)
     _ = try await engine.synchronize(.approve(request: id, code: code), for: account)
@@ -208,10 +214,19 @@ extension PrivateInboxTests {
 
     let (third, recovered, recovery) = fixture.device()
     _ = try await recovery.signIn(.google)
+    let google = try #require(third.provider as? SyntheticGoogleRegistrationProvider)
+    let renewals = google.refreshes
+    await #expect(throws: SyncFailure.rejected) {
+      try await recovery.synchronize(.recover("malformed"), for: account)
+    }
+    #expect(google.refreshes == renewals)
     await #expect(throws: SessionFailure.unavailable) {
       try await recovery.synchronize(.recover(RecoveryKey.generate().display), for: account)
     }
     #expect(try third.loadVault(account.id) == nil)
+    // Interrupted admission left a ring but lost the device key bound to it.
+    try third.saveVault(#require(try second.loadVault(account.id)))
+    try third.keys.remove(third.deviceKeyAccount(account.id))
     _ = try await recovery.synchronize(.recover(key), for: account)
     _ = try await recovery.authorize(.gmail)
     let target = try #require(third.saved().product?.trustedDeviceId)
@@ -241,7 +256,6 @@ extension PrivateInboxTests {
       record: original.encryptedPayload, account: account.id, identifier: record.record,
       schemaVersion: 1)
     #expect(try JSONDecoder().decode(MailboxDescriptor.self, from: bytes).epoch == record.epoch)
-    let google = try #require(third.provider as? SyntheticGoogleRegistrationProvider)
     google.beforeGmail = { _ = try? await recovery.restore() }
     await #expect(throws: MailboxFailure.invalidated) {
       try await mailbox.request(.inbox(pageToken: nil))
@@ -254,6 +268,29 @@ extension PrivateInboxTests {
     }
     #expect(try second.loadVault(account.id) == nil)
     #expect(fixture.backend.initializations == 1)
+  }
+
+  @Test @MainActor func readbackOfReplacementPurgesJustPublishedGrant() async throws {
+    let fixture = SyncFixture()
+    defer { fixture.cleanup() }
+    let (store, _, engine) = fixture.device()
+    _ = try await engine.signIn(.google)
+    let backend = fixture.backend
+    backend.beforeList = { account, prefix in
+      guard prefix == "mailbox.", let id = backend.records[account]?.keys.first else { return }
+      backend.beforeList = nil
+      let payload = try store.sealMailboxDescriptor(
+        id, ["address": "same@example.invalid", "provider": "gmail", "epoch": "replacement"])
+      backend.records[account]?[id] = try fixture.row([
+        "payloadIdentifier": id, "encryptedPayload": payload,
+      ])
+    }
+    _ = try await engine.authorize(.gmail)
+    #expect(backend.beforeList == nil)
+    #expect(try store.saved().connections.isEmpty)
+    let (reopened, _, restarted) = fixture.device(reopening: store)
+    _ = try await restarted.restore()
+    #expect(try reopened.saved().connections.isEmpty)
   }
 
   @Test @MainActor func losingAssignmentInvalidatesOldMailAndKeepsWinner() async throws {
@@ -301,9 +338,21 @@ extension PrivateInboxTests {
     _ = try await engine.synchronize(
       .move(old.scope.connection, from: "other", to: "work"), for: account)
     #expect(try adapter.assignedProfile(local.id) == "work")
+    // A fresh projection still learns the owner past an unrelated corrupt definition.
+    try store.recordProfiles(["owners": [], "profiles": []])
+    let bad = "profile.unreadable"
+    fixture.backend.records[account.id]?[bad] = StoredPayload(
+      payloadIdentifier: bad, encryptedPayload: winner.encryptedPayload, updatedAt: 1)
+    await #expect(throws: SyncFailure.changed) { try await engine.synchronize(for: account) }
+    #expect(try adapter.assignedProfile(local.id) == "work")
+    fixture.backend.records[account.id]?[bad] = nil
     let access = try adapter.mailbox(account: account, connection: local.id, profile: "work")
     _ = try await access.request(.inbox(pageToken: nil))
     let wrong = MailboxWorker(mailbox: access, profile: "other")
     await #expect(throws: MailboxFailure.invalidated) { try await wrong.open(profile: "other") }
+    _ = try await engine.synchronize(
+      .move(old.scope.connection, from: "work", to: "default"), for: account)
+    try store.keys.remove(store.vaultAccount(account.id))
+    #expect(try adapter.assignedProfile(local.id) == "default")
   }
 }

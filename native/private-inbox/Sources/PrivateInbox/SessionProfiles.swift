@@ -6,6 +6,17 @@ private struct ProfileState {
   var state: Fields
   var definitions: [Fields]
   var owners: [Fields]
+  var readable = true
+
+  var hasNonDefaultOwner: Bool {
+    let removed = Set(definitions.compactMap {
+      $0["version"] != nil && $0["name"] == nil ? $0["id"] as? String : nil
+    })
+    return owners.contains {
+      guard let id = $0["profile"] as? String else { return true }
+      return id != "default" && !removed.contains(id)
+    }
+  }
 
   init(_ data: Data?) throws {
     guard let data else {
@@ -49,7 +60,6 @@ private struct ProfileState {
 
   @MainActor mutating func learn(_ rows: [StoredPayload], store: RegistrationStore) throws {
     var changed = false
-    var readable = true
     let values = try store.openProfileRecords(
       rows.map {
         try JSONSerialization.jsonObject(with: JSONEncoder().encode($0))
@@ -98,14 +108,13 @@ private struct ProfileState {
       state["owners"] = owners
       try store.recordProfiles(state)
     }
-    guard readable else { throw SessionVault.WriteFailure.changed }
   }
 }
 
 extension RegistrationStore {
   func profile(of connection: MailboxConnection, saved: SavedRegistration) throws -> String {
     let state = try ProfileState(saved.profiles)
-    guard !state.owners.isEmpty else { return "default" }
+    guard state.hasNonDefaultOwner else { return "default" }
     let record = try publishedVault().ring.identifier("mailbox", connection.receipt.account)
     guard let owner = state.owners.first(where: { $0["record"] as? String == record }),
       owner["epoch"] as? String == connection.epoch, let id = owner["profile"] as? String,
@@ -137,6 +146,8 @@ extension SessionVault {
     for prefix in ["profile.", "mailbox-profile."] {
       try await pages(prefix) { try state.learn($0, store: store) }
     }
+    // A bad definition must not hide a readable owner on a later page.
+    guard state.readable else { throw WriteFailure.changed }
   }
 
   public func assign(_ connection: String, to profile: String) async throws -> Bool {
@@ -181,6 +192,7 @@ extension SessionVault {
       !reply.committed || ids.count == expected.count
     else { throw RegistrationError.unavailable }
     try state.learn(reply.payloads, store: store)
-    return reply.committed && reply.payloads.allSatisfy { expected[$0.payloadIdentifier] == $0.encryptedPayload }
+    return state.readable && reply.committed
+      && reply.payloads.allSatisfy { expected[$0.payloadIdentifier] == $0.encryptedPayload }
   }
 }

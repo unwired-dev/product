@@ -163,6 +163,7 @@ extension SessionVault {
     return record
   }
 
+  public func readsAsRecoveryKey(_ entry: String) -> Bool { store.readsAsRecoveryKey(entry) }
   public func recover(_ entry: String) async throws {
     let rejected: Bool
     if try trust().pending {

@@ -16,7 +16,7 @@ import MailDomain
     }
     if state.pending {
       guard state.initialized == true else { throw SyncFailure.recoveryRequired }
-      if state.epoch != nil, try await vault.confirmAdmission() { return true }
+      if state.deviceKey, state.epoch != nil, try await vault.confirmAdmission() { return true }
       if let recovery {
         if !state.deviceKey { try await vault.requestEnrollment() }
         try await vault.recover(recovery)
