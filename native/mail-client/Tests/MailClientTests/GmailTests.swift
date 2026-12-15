@@ -79,6 +79,12 @@ private actor Gmail: GmailTransport, GmailHistoryStore {
     history[head]?["messagesDeleted"] = [["message": ["id": id]]]
   }
 
+  private var tied: [String: Int] = [:]
+  func received(_ id: String, at time: Int) { tied[id] = time }
+
+  private var onReply: (@Sendable () async -> Void)?
+  func beforeReply(_ action: @Sendable @escaping () async -> Void) { onReply = action }
+
   private var onWrite: (@Sendable () async -> Void)?
   func duringWrite(_ action: @Sendable @escaping () async -> Void) { onWrite = action }
 
@@ -89,7 +95,7 @@ private actor Gmail: GmailTransport, GmailHistoryStore {
     func metadata(_ id: String) -> GmailReply {
       guard let labels = labels[id] else { return GmailReply(status: 404, body: "") }
       return json(["id": id, "threadId": id, "labelIds": labels,
-        "internalDate": String(1_797_242_400_000 + Int(id)! * 1000)])
+        "internalDate": String(1_797_242_400_000 + (tied[id] ?? Int(id)!) * 1000)])
     }
     switch request {
     case .profile: return json(["historyId": String(head), "messagesTotal": labels.count])
@@ -123,12 +129,16 @@ private actor Gmail: GmailTransport, GmailHistoryStore {
       await action?()
       requests += 1
       if failures > 0 { failures -= 1; throw .unavailable }
-      let old = state(target.id)
+      guard let old = labels[target.id] else { return GmailReply(status: 404, body: "") }
       let new = old.filter { !remove.contains($0) } + add.filter { !old.contains($0) }
       if old != new { effects += 1 }
       labels[target.id] = new
       if lost { lost = false; throw .unavailable }
-      return metadata(target.id)
+      let reply = metadata(target.id)
+      let delayed = onReply
+      onReply = nil
+      await delayed?()
+      return reply
     }
   }
 }
@@ -331,4 +341,63 @@ func historicalActionSurvivesBackfillAndConcurrentRefresh(page: Int) async throw
   await gmail.change((6...205).map(String.init), to: ["INBOX"], event: "labelsRemoved")
   try await worker.refresh()
   await #expect(throws: MailboxFailure.invalidated) { try await worker.organize(.star, restored, in: inbox) }
+}
+
+@Test func historyOverlapAfterArrivalKeepsEachMessageOnce() async throws {
+  let gmail = Gmail(count: 200)
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.backfillStep()
+  await gmail.change(["201"], to: ["INBOX"], event: "messagesAdded")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var ids = [String]()
+  for index in 0..<3 { ids += try await worker.historyPage(index, in: inbox).map(\.message.id) }
+  #expect(ids == (1...201).reversed().map(String.init))
+  #expect(await gmail.pages == [0, 100, 200])
+}
+
+@Test func foldKeepsReceiptTiesInIDOrder() async throws {
+  let gmail = Gmail(count: 205)
+  await gmail.received("204", at: 205)
+  await gmail.change(["204"], to: nil, event: "messagesDeleted")
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  await gmail.change(["204"], to: ["INBOX"], event: "labelsRemoved")
+  await gmail.change((1...200).map(String.init), to: ["INBOX"], event: "labelsRemoved")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  #expect(try await worker.historyPage(0, in: inbox).prefix(2).map(\.message.id) == ["205", "204"])
+}
+
+@Test(arguments: [false, true])
+func deletedDuringWriteStaysDeleted(afterMutation: Bool) async throws {
+  let gmail = Gmail(count: 205)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let target = try await worker.historyPage(2, in: inbox)[0]
+  try await worker.organize(.star, target, in: inbox)
+  let remove: @Sendable () async -> Void = {
+    await gmail.change(["5"], to: nil, event: "messagesDeleted")
+    await gmail.change((6...205).map(String.init), to: ["INBOX"], event: "labelsRemoved")
+    try? await worker.refresh()
+  }
+  if afterMutation { await gmail.beforeReply(remove) } else { await gmail.duringWrite(remove) }
+  try await worker.reconnect()
+  #expect(await gmail.effects == (afterMutation ? 1 : 0))
+  #expect(try await snapshot(inbox).pending == 0)
+  #expect(try await worker.historyPage(2, in: inbox).map(\.message.id) == ["4", "3", "2", "1"])
+}
+
+@Test func restoringArchiveOnlyAddsInbox() async throws {
+  let gmail = Gmail(count: 1)
+  await gmail.change(["1"], to: [], event: "labelsRemoved")
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let row = try await worker.historyPage(0, in: inbox)[0]
+  try await worker.organize(.restore(from: "ARCHIVED"), row, in: inbox)
+  try await worker.reconnect()
+  #expect(await gmail.state("1") == ["INBOX"])
 }

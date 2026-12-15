@@ -116,13 +116,17 @@ struct GmailHistory: Codable, Sendable {
     return [Segment(name: name, count: rows.count)]
   }
 
-  mutating func append(_ page: GmailReader.Page) throws -> [String: String] {
+  mutating func append(_ page: GmailReader.Page, from store: any GmailHistoryStore) async throws -> [String: String] {
     var files = [String: String]()
     let rows = page.rows.filter { $0.inView("ALL_MAIL") }
     let ids = Set(rows.map(\.id))
-    let changed = page.ids.intersection(changes.map(\.id))
+    // A shifting continuation can repeat earlier IDs. Apply everything above
+    // the committed boundary by ID and append only the strictly older suffix.
+    let boundary = try await current.segments.last?.read(from: store).last
+    let overlap = rows.prefix { row in boundary.map { !InboxMessage.newer($0, row) } ?? false }
+    let changed = page.ids.intersection(changes.map(\.id)).union(overlap.map(\.id))
     record(changed, rows: rows.filter { changed.contains($0.id) })
-    current.segments += try write(rows, into: &files)
+    current.segments += try write(Array(rows.dropFirst(overlap.count)), into: &files)
     current.pageToken = page.next
     if let waiting = reconciling {
       bodies = (bodies ?? []) + waiting.filter(ids.contains)
@@ -148,11 +152,11 @@ struct GmailHistory: Codable, Sendable {
     var kept = Array(current.segments.prefix(cursor.segment))
     let remaining = current.segments.dropFirst(cursor.segment)
     var files = [String: String]()
-    var oldest: String?
+    var oldest: InboxMessage?
     for segment in remaining.prefix(20) {
       let rows = try await segment.read(from: store)
       cursor.newest = cursor.newest ?? rows.first?.receivedAt
-      oldest = rows.last?.receivedAt
+      oldest = rows.last
       var merged = rows.compactMap { row -> InboxMessage? in
         if found.contains(row.id) { return nil }
         guard let change = updates[row.id] else { return row }
@@ -161,7 +165,7 @@ struct GmailHistory: Codable, Sendable {
       }
       if let oldest, let newest = cursor.newest {
         for row in updates.values.compactMap(\.message)
-        where row.receivedAt > oldest && row.receivedAt < newest && found.insert(row.id).inserted {
+        where InboxMessage.newer(row, oldest) && row.receivedAt <= newest && found.insert(row.id).inserted {
           merged.append(row)
         }
       }
@@ -178,8 +182,8 @@ struct GmailHistory: Codable, Sendable {
     changes.removeFirst(cursor.through)
     let later = Set(changes.map(\.id))
     for row in updates.values.compactMap(\.message).sorted(by: InboxMessage.newer) where !found.contains(row.id) {
-      if row.receivedAt >= (cursor.newest ?? "") { first.append(row) }
-      else if current.complete == true || row.receivedAt == oldest { last.append(row) }
+      if row.receivedAt > (cursor.newest ?? "") { first.append(row) }
+      else if current.complete == true || row.receivedAt == oldest?.receivedAt { last.append(row) }
       else if !later.contains(row.id) { pending.append(Change(id: row.id, message: row)) }
     }
     current.segments = try write(first, into: &files) + kept + write(last, into: &files)

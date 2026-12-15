@@ -292,9 +292,9 @@ public actor MailboxWorker {
         }
         let latest = target(in: current)
         let changed = latest != target(in: observed)
-        // Eviction from the Inbox is ambiguous. Keep the head for a fresh
-        // membership read, unlike an explicit deletion in the history overlay.
-        if changed && latest == nil { return }
+        // Eviction and a deletion already folded into history both leave no
+        // target. Recheck membership before applying a potentially stale reply.
+        if latest == nil && (changed || current.checkpoint != observed.checkpoint) { return }
         let cached = latest?.message
         defer { current.pending?.removeFirst() }
         if let catalog, current.labels == observed.labels { current.adopt(catalog) }
@@ -376,7 +376,7 @@ public actor MailboxWorker {
           guard history.current.complete != true else { return false }
           if state.history == nil { history.total = try await gmail.profile().messagesTotal }
           if let page = try await gmail.page(label: nil, token: history.current.pageToken) {
-            files = try history.append(page)
+            files = try await history.append(page, from: store)
           } else {
             history.restart()
             paused = true
@@ -401,10 +401,18 @@ public actor MailboxWorker {
     }
     let (base, state) = try await read(displayOnly: true)
     guard let history = state.history else { return [] }
-    let rows = try await history.page(index, from: store)
-    guard try await mailbox.read().revision == base.revision, windows[inbox.id] != nil else {
-      throw MailboxFailure.conflict
+    func checkRevision() async throws {
+      guard try await mailbox.read().revision == base.revision, windows[inbox.id] != nil else {
+        throw MailboxFailure.conflict
+      }
     }
+    let rows: [(message: InboxMessage, segment: String?)]
+    do { rows = try await history.page(index, from: store) }
+    catch {
+      try await checkRevision()
+      throw error
+    }
+    try await checkRevision()
     return rows.compactMap { row, segment in
       let message = state.project(row)
       guard message.inView("ALL_MAIL") else { return nil }
@@ -424,19 +432,31 @@ private actor BodyReads {
   func load(_ store: any CachedBodyStore, id: String) async throws -> String? {
     let account = store.scope.account.id, connection = store.scope.connection.id
     interactive[account, default: 0] += 1
-    while let loads = active[account], loads[connection, default: 0] >= 2 || loads.values.reduce(0, +) >= 4 {
-      await wait(account)
-    }
-    active[account, default: [:]][connection, default: 0] += 1
     defer {
       interactive[account]? -= 1
       if interactive[account] == 0 { interactive[account] = nil }
+      wake(account)
+    }
+    while let loads = active[account], loads[connection, default: 0] >= 2 || loads.values.reduce(0, +) >= 4 {
+      try Task.checkCancellation()
+      await withTaskCancellationHandler {
+        await wait(account)
+      } onCancel: {
+        Task { await self.wake(account) }
+      }
+    }
+    try Task.checkCancellation()
+    active[account, default: [:]][connection, default: 0] += 1
+    defer {
       active[account]?[connection]? -= 1
       if active[account]?[connection] == 0 { active[account]?[connection] = nil }
       if active[account]?.isEmpty == true { active[account] = nil }
-      for waiter in waiting.removeValue(forKey: account) ?? [] { waiter.resume() }
     }
     return try await store.body(id: id)
+  }
+
+  private func wake(_ account: String) {
+    for waiter in waiting.removeValue(forKey: account) ?? [] { waiter.resume() }
   }
 
   private func wait(_ account: String) async {
@@ -466,14 +486,29 @@ actor ReadScheduler {
 
   private var current: Task<Void, Error>?
   private var speculative: Task<Bool, Error>?
-  private var bodies = [String: Task<String?, Error>]()
+  private struct BodyLoad {
+    let task: Task<String?, Error>
+    var readers = Set<UUID>()
+  }
+  private var bodies = [String: BodyLoad]()
 
   func body(_ store: any CachedBodyStore, id: String) async throws -> String? {
-    if let task = bodies[id] { return try await task.value }
-    let task = Task { try await BodyReads.shared.load(store, id: id) }
-    bodies[id] = task
-    defer { bodies[id] = nil }
-    return try await task.value
+    try Task.checkCancellation()
+    let reader = UUID()
+    var load = bodies[id] ?? BodyLoad(task: Task { try await BodyReads.shared.load(store, id: id) })
+    load.readers.insert(reader)
+    bodies[id] = load
+    defer { release(id, reader) }
+    return try await withTaskCancellationHandler {
+      try await load.task.value
+    } onCancel: {
+      Task { await self.release(id, reader) }
+    }
+  }
+
+  private func release(_ id: String, _ reader: UUID) {
+    guard bodies[id]?.readers.remove(reader) != nil, bodies[id]?.readers.isEmpty == true else { return }
+    bodies.removeValue(forKey: id)?.task.cancel()
   }
 
   func refresh(_ operation: @escaping @Sendable () async throws -> Void) async throws {

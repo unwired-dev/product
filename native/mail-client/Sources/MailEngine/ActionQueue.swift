@@ -50,7 +50,8 @@ struct Pending: Codable, Equatable, Sendable {
       case .move(let to, let from):
         let source = ["ALL_MAIL", "SENT", "ARCHIVED"].contains(from) ? "INBOX" : from
         self.init(kind: .move, add: [to], remove: to == from ? [] : [source])
-      case .restore(let from): self.init(kind: .restore, add: ["INBOX"], remove: [from])
+      case .restore(let from):
+        self.init(kind: .restore, add: ["INBOX"], remove: from == "ARCHIVED" ? [] : [from])
       }
     }
 
