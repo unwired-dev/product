@@ -485,7 +485,7 @@ extension PrivateInboxTests {
     await #expect(throws: SessionFailure.unavailable) { try await a.synchronize(.inbox, profile: "default") }
     fixture.backend.offline = false
     fixture.loseProfileReply = true
-    await #expect(throws: SessionFailure.unavailable) { try await a.publishProfiles() }
+    await #expect(throws: SessionFailure.offline) { try await a.publishProfiles() }
     fixture.loseProfileReply = false
     try a.saveProfile(editing: #require(a.profiles().first), name: "Work", color: "blue", icon: nil)
     try await a.publishProfiles()
