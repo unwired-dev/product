@@ -38,7 +38,7 @@ import SwiftUI
         var connections = [InboxConnection]()
         for (index, fixture) in PerformanceInbox.allCases.enumerated() {
           let store = PilotMailbox(provider: fixture, directory: directory, identifier: identifier, slot: index)
-          if try await store.read().document == nil {
+          if try await store.needsSeed(messageIDs: fixture.messageIDs) {
             let seed = try fixture.seed()
             try await store.prepare(seed: seed.document, bodies: seed.bodies)
           }

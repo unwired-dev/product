@@ -9,12 +9,15 @@ public enum PerformanceInbox: String, CaseIterable {
 
   public var address: String { self == .outlook ? "casey@example.invalid" : "other@example.invalid" }
 
+  public var messageIDs: [String] {
+    (1...(self == .outlook ? 126 : 128)).map { rawValue + String(format: "%03d", $0) }
+  }
+
   public func seed() throws -> (document: String, bodies: [String: String]) {
     var rows = [[String: Any]]()
     var bodies = [String: String]()
-    for index in 0..<(self == .outlook ? 126 : 128) {
-      let number = String(format: "%03d", index + 1)
-      let id = rawValue + number
+    for (index, id) in messageIDs.enumerated() {
+      let number = id.suffix(3)
       let subject = "\(rawValue) update \(number)"
       let text = "\(subject) body. Nothing here came from a real mailbox."
       let date = Date(timeIntervalSince1970: 1_758_000_000 - Double(index * 7200 + (self == .outlook ? 3600 : 0)))
