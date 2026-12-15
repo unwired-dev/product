@@ -1,7 +1,8 @@
 # Swift client architecture
 
-**Proposed design · 14 December 2026.** One shared Swift engine owns mail on
-iPhone, iPad and Mac. Two application targets own platform behavior. A window
+**[Port approved](../adr/platform.md#adr-0081-port-the-apple-clients-to-one-swift-engine) · 15 December 2026.**
+One shared Swift engine owns mail on iPhone, iPad and Mac.
+Two application targets own platform behavior. A window
 can ask the engine to send a message; closing the window cannot cancel delivery
 or cause another window to send it again.
 

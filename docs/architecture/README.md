@@ -19,16 +19,17 @@ privacy, identity, transport and delivery guarantees still apply unless replaced
 - **Language and models:** [localization](localization.md), [translation](message-translation.md), [assistance](product/assistance.md), [category benchmarks](system-category-benchmark.md)
 - **Operations:** [Mock Mail Sessions](mock-mail-sessions.md), [telemetry](telemetry.md), [TestFlight signing](testflight.md), [qualification](../qualification/expo-react-native-client.md)
 
-## Proposals
+## Swift migration
 
 - [Swift client architecture: modules, interfaces and runtime ownership](swift-client-architecture.md)
 - [Native Apple client migration specification](native-apple-client.md)
 - [Message processing dependency analysis](../research/native-message-processing.md)
 
 The [Swift migration tracker](https://github.com/unwired-dev/product/issues/4266)
-orders the work. The proposal does not supersede the
-[client decision](../adr/platform.md#adr-0059-replace-the-client-for-a-shared-cross-platform-product)
-or the [native boundary](../adr/0067-keep-native-code-to-a-minimal-vault.md).
+orders the [approved port](../adr/platform.md#adr-0081-port-the-apple-clients-to-one-swift-engine)
+under the [Swift vault boundary](../adr/platform.md#adr-0082-separate-swift-mail-policy-from-vault-operations).
+Both maintained clients remain the release and rollback path through
+qualification and owner acceptance of rollout.
 
 ## Research and history
 

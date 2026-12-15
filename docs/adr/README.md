@@ -3,7 +3,7 @@
 Start with the topic you are changing. Follow the linked decision and its
 amendments, not every record. An accepted target is not evidence that it
 shipped or passed qualification. See the [architecture index](../architecture/README.md)
-for the maintained clients and proposals.
+for the maintained clients and Swift migration.
 
 ## Index
 
@@ -11,6 +11,7 @@ for the maintained clients and proposals.
 
 - [Apple launch scope and certification waivers](0069-expand-the-apple-launch-to-power-user-mail.md) — 0069
 - [Usability amendments and privacy exceptions](0077-remove-friction-that-privacy-does-not-require.md) — 0077
+- [Swift client port](platform.md#adr-0081-port-the-apple-clients-to-one-swift-engine) and [vault boundary](platform.md#adr-0082-separate-swift-mail-policy-from-vault-operations) — 0081, 0082
 - [Clients, workspace and backend](platform.md) — 0059, 0064, 0003, 0065, 0004
 - [Native vault and IMAP adapter](0067-keep-native-code-to-a-minimal-vault.md) — 0067
 - [Test isolation and provider qualification](testing.md) — 0032, 0033, 0034, 0035, 0036, 0037, 0038, 0039, 0040, 0041, 0042, 0049, 0060
@@ -59,7 +60,7 @@ preserve the old filenames, prototype evidence and superseded text.
 
 Reserve a new ID for a hard-to-reverse choice with a real trade-off that a
 future maintainer might otherwise undo. Use the next unused number after the
-highest in the index, currently 0080. Add the decision to its topic and update
+highest in the index, currently 0082. Add the decision to its topic and update
 this index. Explain why, the cost, privacy impact and exactly which earlier
 clauses it supersedes. Keep procedures in guides, work in issues and obsolete
 implementation detail in Git history.

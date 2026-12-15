@@ -1,21 +1,19 @@
 # Native Apple client migration specification
 
-**Proposal · 14 December 2026 · Pilot approved.** Build one Swift
+**[Full port approved](https://github.com/unwired-dev/product/issues/4318#issuecomment-7733505143) · 15 December 2026.** Build one Swift
 mail engine for two application targets: iPhone and iPad together, and Mac.
 Keep Convex, the encrypted stores and the provider transports. Replace React
 Native, Expo and the TypeScript application runtime, not the service or the
 product design. Start from the maintained clients, their tests and the current
 `native/` sources only.
 
-The [owner decision and parity ledger](https://github.com/unwired-dev/product/issues/4267#issuecomment-7694298598)
-authorize a three-week pilot against the maintained clients at
+The [pilot baseline](https://github.com/unwired-dev/product/issues/4267#issuecomment-7694298598)
+remains the maintained clients at
 [`420990da9`](https://github.com/unwired-dev/product/commit/420990da93c9261fb480783835b9135941f4dffc).
-Compare cached mailbox navigation on matched Release builds. The [#4274 decision](https://github.com/unwired-dev/product/issues/4274)
-authorized only a bounded extension for synthetic Send, a matched Mac comparison
-and a [reader estimate](../research/native-message-processing.md#reader-parity-estimate).
-Physical-device measurements and owner approval remain with
-[#4318](https://github.com/unwired-dev/product/issues/4318). The pilot must demonstrate safe
-data access, a measurable benefit and a credible route to parity.
+The [extended pilot ledger](https://github.com/unwired-dev/product/issues/4318#issuecomment-7733500546)
+records the physical comparisons and outstanding risks. Expo and React Native
+macOS remain the release and rollback path until qualification and owner
+acceptance of rollout. This gate authorizes no fallback deletion.
 
 ## Scope and approval
 
@@ -31,11 +29,10 @@ data access, a measurable benefit and a credible route to parity.
   drop them in a port. In particular, preserve [current Drafts](../drafts.md)
   until the [provider-hosted migration](../adr/drafts.md#adr-0074-use-provider-hosted-drafts-for-cross-client-editing)
   is independently ready. Do not combine two data migrations.
-- Before switching the maintained stack, obtain owner approval for a successor
-  to [ADR 0059](../adr/platform.md#adr-0059-replace-the-client-for-a-shared-cross-platform-product)
-  and [ADR 0067](../adr/0067-keep-native-code-to-a-minimal-vault.md). Amend the
-  client portions of [ADR 0064](../adr/platform.md#adr-0064-isolate-mobile-and-macos-native-dependencies)
-  and [ADR 0065](../adr/platform.md#adr-0065-scope-effect-adoption). Keep the backend's
+- Follow [ADR 0081](../adr/platform.md#adr-0081-port-the-apple-clients-to-one-swift-engine),
+  [ADR 0082](../adr/platform.md#adr-0082-separate-swift-mail-policy-from-vault-operations)
+  and the client amendments to [ADR 0064](../adr/platform.md#swift-client-dependency-amendment--2026-12-15)
+  and [ADR 0065](../adr/platform.md#swift-client-validation-amendment--2026-12-15). Keep the backend's
   TypeScript and Effect rules. This choice gives up a shared TypeScript client
   engine for future Android and Windows work; neither client is in this estimate.
 - No new backend access to readable mail, no change to identity or trust, no new
@@ -277,20 +274,20 @@ and verify zero provider submissions; type immediately before Close, Save or
 Send and verify the final edit survives or the operation stops. Terminate the
 editor before acknowledgement to prove a stale Draft cannot be sent.
 
-**Pilot decision.** Measure cached mailbox navigation from selection to
-interactive content. Compare p95 on matched signed Release builds for each
-reference device. Require a repeatable improvement over the maintained client
-beyond observed run-to-run variation. Record raw samples, device and build
+**Performance evidence.** The pilot sought a repeatable improvement in cached
+mailbox navigation beyond run-to-run variation. The optimized Debug pilot
+left the matched Release comparison open. Compare p95 from selection to
+interactive content on matched signed Release builds for each reference
+device. Record raw samples, device and build
 details, peak memory, main-thread stalls and implementation effort. Measure
 provider latency separately.
 Use the [reference devices and workloads](../agents/native-validation.md#performance-qualification):
 warm-cache launch at most 1 second p95, cached switches and opens at most 200 ms
 p95, empty composer at most 300 ms p95, next-frame editing feedback and no
 100 ms stalls. Test only implemented interactions at each stage; missing hardware
-or workflows remain deferred, never passing. Bring the evidence to
-[#4318](https://github.com/unwired-dev/product/issues/4318) for owner approval
-before proceeding. Stop or narrow the rewrite if the benefit is immaterial,
-evidence is missing or the data and delivery checks fail.
+or workflows remain deferred, never passing. Record the evidence in
+[#4293](https://github.com/unwired-dev/product/issues/4293) before the separate
+[rollout decision](https://github.com/unwired-dev/product/issues/4294).
 
 ## Planning estimate
 

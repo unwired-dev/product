@@ -4,6 +4,10 @@ status: accepted
 
 # Keep native code to a minimal vault
 
+**Partly superseded by [ADR 0082](platform.md#adr-0082-separate-swift-mail-policy-from-vault-operations) — 2026-12-15.**
+The TypeScript policy split remains in force for both maintained clients.
+The Swift replacement retains the vault's custody and durability guarantees.
+
 ## IMAP adapter amendment — 2026-10-11
 
 This amends ADR 0067's provider-adapter scope without reversing its decision to
