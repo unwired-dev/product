@@ -8,7 +8,7 @@ or cause another window to send it again.
 
 The [pilot build](#build-the-pilot) implements the target graph and entry
 points. The [mailbox adapter](#pilot-mailbox-access) implements the first vault
-operations and the [Inbox worker](#pilot-inbox-worker) uses them for Archive and Undo.
+operations and the [Inbox worker](#pilot-inbox-worker) uses them for Gmail synchronization and durable actions.
 The [session coordinator](#product-sign-in-and-removal) runs registration and
 account removal. The [message reader](#bounded-message-reads) shares MIME and resource policy.
 The remaining runtime contracts and feature folders are proposals. The
@@ -200,7 +200,7 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
   for the connection's action queue to drain. If another device moves it first,
   the destination can read cached Inbox rows without projecting or dispatching
   the former Profile's pending actions. Those actions remain encrypted until
-  ownership returns or the recovery controls in #4277 can resolve them.
+  ownership returns. Retry and Discard require the original Profile too.
 
 The [hosted replay](../../native/private-inbox/integration/SyncTests.swift)
 uses independent Keychain services and controlled transport. Keep the maintained
@@ -216,11 +216,11 @@ issued inside the vault for an admitted Product Account and an authorized
 connection. The signed storage probe supplies the registration and controlled
 provider. The pilot apps have no production sign-in or second writer.
 
-| Maintained entry point                                | Swift capability                 | Shared implementation                                                                                                                                                         |
-| ----------------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `UnwiredPrivateInbox` store setup                     | The registration's mail cache    | `PrivateInboxStore.applicationStore()` owns the host directory and Keychain service. The probe substitutes a disposable namespace.                                            |
-| `UnwiredRegistration.openMailbox` and `commitMailbox` | `MailboxStore.read` and `commit` | `RegistrationStore` checks revocation, generation and access. `PrivateInboxStore` checks the revision under the file lock and seals the same document.                        |
-| `UnwiredRegistration.gmailRequest` and `gmailModify`  | `GmailTransport.request`         | The vault calls `gmail` for Inbox pages and message metadata and `gmailModify` to remove or restore INBOX. The adapter exposes no URL, headers, arbitrary body or credential. |
+| Maintained entry point                                | Swift capability                 | Shared implementation                                                                                                                                                               |
+| ----------------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UnwiredPrivateInbox` store setup                     | The registration's mail cache    | `PrivateInboxStore.applicationStore()` owns the host directory and Keychain service. The probe substitutes a disposable namespace.                                                  |
+| `UnwiredRegistration.openMailbox` and `commitMailbox` | `MailboxStore.read` and `commit` | `RegistrationStore` checks revocation, generation and access. `PrivateInboxStore` checks the revision under the file lock and seals the same document.                              |
+| `UnwiredRegistration.gmailRequest` and `gmailModify`  | `GmailTransport.request`         | The vault calls `gmail` for profile, labels, listings, history and metadata and `gmailModify` for label changes. The adapter exposes no URL, headers, arbitrary body or credential. |
 
 Each revision carries the account, connection, epoch and generation it was
 read from. A commit to a different scope fails before file access. A refused
@@ -265,31 +265,46 @@ subscription and closes it before changing Profiles. Its rows and Undo receipt
 belong to that subscription. Closing the last window leaves the durable queue
 available to the account. A Profile reassignment invalidates the vault handle.
 
-The worker opens a prewarmed, current [v1 Inbox](../../packages/mail-core/src/mailbox-document.ts).
-It saves the intent before publishing the projected rows. The account calls
-`reconnect()` after intake and on network recovery. Cache-only access can
-display pending work but cannot change it. The [action queue](../../native/mail-client/Sources/MailEngine/ActionQueue.swift)
-serializes dispatch per account and connection in this process. A new process
-gets a fresh vault generation. Pending work must still match the account,
-connection, epoch and Profile. Before modifying Gmail the worker checks the
-message and Thread IDs, reconciles membership and persists the attempt.
-[Gmail message IDs](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages)
-are immutable. The controlled provider can reuse one to simulate a replacement,
-so it checks the expected Thread again at the point of mutation.
-An uncertain reply leaves the head pending. After five attempts it can still
-reconcile but makes no further automatic mutation. A mismatched Thread returns
-`invalidated` and leaves the head pending. Under the [provider ordering rule](../adr/providers.md),
-later actions on that connection wait for reconciliation or discard. Other
-connections continue independently. The pilot has no manual recovery controls.
-[#4277](https://github.com/unwired-dev/product/issues/4277) must add them before rollout.
+The worker opens the [v1 document](../../packages/mail-core/src/mailbox-document.ts)
+before asking Gmail. `refresh` on a new connection captures the profile history ID
+before listing. The [reader](../../native/mail-client/Sources/MailEngine/GmailReader.swift)
+fetches at most four metadata records at a time. Each 50-message Inbox page
+commits its rows, seen IDs and continuation together. The newest 200 stay
+in the document. An interrupted or expired listing keeps unverified cached
+rows until the replacement fills the cache or finishes.
 
-Concurrent callers share one refresh through commit. The pilot provider
-returns a complete Inbox page of up to 50 rows. A stale page is fetched again. An action conflict instead
-reapplies only the local change to the latest document, without repeating a
-provider call. Both paths retry a conflict at most twice. The maintained hosts
-keep [their store](../../packages/mail-core/src/inbox-store.ts) through
-[#4295](https://github.com/unwired-dev/product/issues/4295). Full Gmail history,
-other actions and recovery controls belong to [#4277](https://github.com/unwired-dev/product/issues/4277).
+History advances to the last record on intermediate pages and to the mailbox
+history ID on the last page. The worker reports unread Inbox additions only
+after committing their metadata and notification boundary. A 404 starts a
+new listing from the profile. The prior All Mail pass and its frozen changes
+stay readable until the replacement completes.
+
+The account can pause historical work between steps with `allowBackfill`.
+Each [All Mail step](../../native/mail-client/Sources/MailEngine/GmailHistory.swift)
+lists 100 messages or folds changes into at most 20 existing segments.
+`GmailHistoryStore` uses the vault's existing encrypted segment commit and
+read operations. A lost revision race retries from the winning document at
+most twice. Windows share foreground refreshes. Background work yields to
+refreshes and explicit body reads. Identical body opens share the worker's
+load, with two body reads per connection and four per account.
+
+The [queue](../../native/mail-client/Sources/MailEngine/ActionQueue.swift)
+saves each intent before publishing its projection. The account calls
+`reconnect()` after intake and on network recovery. Cache-only access can
+display pending work but cannot change it. One head per connection dispatches
+in this process. It checks message and Thread identity, verifies user label IDs
+and records each attempt before sending. A label recreated under the old name
+cannot receive that action. A lost reply leaves the attempt durable for
+reconciliation. Permanent refusal is saved before restoring provider labels
+and projecting the remaining queue. After five attempts, only reconciliation
+or explicit Retry or Discard can release the head. Recovery uses its ID and
+retains the attempt history. The [replays](../../native/mail-client/Tests/MailClientTests/GmailTests.swift)
+exercise these engine commands without adding controls to the pilot UI.
+
+Expo and React Native macOS still use [the maintained store](../../packages/mail-core/src/inbox-store.ts)
+and its Gmail reader, history and action modules. Keep both paths and their
+provider checks through [qualification](https://github.com/unwired-dev/product/issues/4293)
+and [retirement](https://github.com/unwired-dev/product/issues/4295).
 
 ### Compare Archive across restarts
 
@@ -394,8 +409,8 @@ view must call `close()` to cancel requests and reject late results.
 No provider credentials, cookies or referrers go to image hosts.
 
 This step supplies engine operations. The signed pilot still opens synthetic
-cached mail. Provider sync, settings persistence, shared allocation across live
-windows and host controls remain with the corresponding migration steps.
+cached mail. Settings persistence, shared allocation across live windows and
+host controls remain with the corresponding migration steps.
 Keep the [maintained reader contract](../gmail-inbox.md#mime-inline-images)
 and [IMAP recovery behavior](../imap-mailboxes.md#reading) for qualification.
 
