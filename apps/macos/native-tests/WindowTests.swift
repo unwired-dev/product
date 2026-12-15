@@ -5108,6 +5108,80 @@ final class WindowTests: XCTestCase {
     }
   }
 
+  // #4317: use the same release-to-render clock as the maintained journey. The pilot has
+  // no provider body path. Its seed launch fills both caches before the first timed launch.
+  func testSwiftPilotPerformance() throws {
+    continueAfterFailure = false
+    executionTimeAllowance = 600
+    let env = ProcessInfo.processInfo.environment
+    XCTAssertEqual(env["UNWIRED_TEST_SCENARIO"], "registration-performance")
+    let url = URL(fileURLWithPath: try XCTUnwrap(env["UNWIRED_APP_PATH"]))
+    let evidence = url.deletingLastPathComponent().appendingPathComponent("lifecycle.jsonl")
+    let app = XCUIApplication(url: url)
+    app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
+    app.launchEnvironment["UNWIRED_LIFECYCLE_PATH"] = evidence.path
+    app.launch()
+    addTeardownBlock { if app.state != .notRunning { app.terminate() } }
+    let window = app.windows.firstMatch
+    func row(_ subject: String) -> XCUIElement {
+      window.buttons.matching(NSPredicate(format: "label CONTAINS %@", subject)).firstMatch
+    }
+    let outlook = row("Outlook update 001")
+    let gmail = row("Gmail update 001")
+    XCTAssertTrue(outlook.waitForExistence(timeout: 90))
+    XCTAssertTrue(gmail.exists)
+
+    var groups = [PerformanceGroup]()
+    func measure(_ name: String, _ count: Int, _ sample: (Int) -> (Double, Double)) {
+      let before = firstQueryResults
+      let windows = (0..<count).map(sample)
+      groups.append((name, name == "launch-to-first-list" ? 1000 : 200, windows, firstQueryResults - before, []))
+    }
+    measure("launch-to-first-list", 10) { _ in
+      app.terminate()
+      let start = uptime()
+      app.launch()
+      return (start, until(outlook, from: start, and: gmail))
+    }
+
+    let views = ["casey@example.invalid", "other@example.invalid", "All Inboxes"]
+    func show(_ index: Int) -> (Double, Double) {
+      let start = uptime()
+      window.buttons[views[index]].click()
+      if index == 2 { return (start, until(outlook, from: start, and: gmail)) }
+      return (start, until(index == 0 ? outlook : gmail, from: start, without: index == 0 ? gmail : outlook))
+    }
+    func open(_ prefix: String, _ index: Int) -> (Double, Double) {
+      let subject = String(format: "\(prefix) update %03d", index % 5 + 1)
+      let start = uptime()
+      row(subject).click()
+      return (start, until(webText("\(subject) body.", in: window), from: start))
+    }
+    let providers = ["Outlook", "Gmail"]
+    for (index, provider) in providers.enumerated() {
+      _ = show(index)
+      for message in 0..<5 { _ = open(provider, message) }
+    }
+    _ = show(2)
+    measure("cached-mailbox-switch", 21) { show($0 % 3) }
+    for (index, provider) in providers.enumerated() {
+      _ = show(index)
+      measure("pilot-body \(provider)", 10) { open(provider, $0) }
+    }
+    let pid = try XCTUnwrap(NSWorkspace.shared.runningApplications.first {
+      $0.bundleURL?.resolvingSymlinksInPath() == url.resolvingSymlinksInPath()
+    }?.processIdentifier)
+    var usage = rusage_info_v4()
+    let result = withUnsafeMutablePointer(to: &usage) {
+      $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+        proc_pid_rusage(pid, RUSAGE_INFO_V4, $0)
+      }
+    }
+    XCTAssertEqual(result, 0)
+    print("PERFORMANCE peak footprint bytes \(usage.ri_lifetime_max_phys_footprint)")
+    try reportPerformance(groups, evidence: evidence, overhead: queryOverhead(gmail), name: "Swift pilot")
+  }
+
   // #626: warm encrypted-cache timings on this Mac for the local-mail budgets, over the
   // registration-performance build's Gmail and Microsoft Inboxes and their 250 added Threads.
   // A click sample runs from the release the app recorded to the first accessibility query that

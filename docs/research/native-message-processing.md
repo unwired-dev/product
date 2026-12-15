@@ -88,9 +88,29 @@ Swift preserved the supplied plain alternative throughout. No Swift document
 had a source or destination attribute. [Regression tests][tests] cover this
 boundary. Live WebKit isolation and signed device checks belong to #4273.
 Full responsive CSS, CID and remote policy parity remain prerequisites for
-replacement under #4274 and #4278. Keep the existing Expo and Mac consumers,
+replacement under #4318 and #4278. Keep the existing Expo and Mac consumers,
 parsers, CSS helpers and fixtures through comparison and rollback. #4295
 owns removal after #4294 and #4300 and the last consumer moves.
+
+### Reader parity estimate
+
+Budget **9–13 engineer-weeks** inside the reading workstream, conditional on
+approval at [#4318](https://github.com/unwired-dev/product/issues/4318). Use
+Lexbor for syntax and keep the restricted cascade and resource policy in
+MailContent. No dependency is approved by this estimate.
+
+| Work                                                                                                                                           | Engineer-weeks | Exit evidence                                                                                                                                               |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | -------------: | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Review the pinned source, licence, NOTICE and numeric conversion terms. Bound the C adapter and preserve token spans, comments and whitespace. |            1–2 | Distribution review and reproducible builds on all three platforms. Stop adoption if either fails.                                                          |
+| Implement the restricted cascade, including selector precedence, inheritance, arithmetic, media rules, contrast, fitting and wrapping.         |            4–5 | Replay all 584 CSS probes. Match the 400 rich and 184 fallback decisions and compare computed output at narrow and wide widths in both appearances.         |
+| Port passive tree conversion, links, blocked images, CID and plain fallback.                                                                   |            2–3 | Replay all 270 cases, including the 174 styled, six deep, five complex-anchor and one CID gap. Compare the 245 rich and 25 fallback decisions.              |
+| Qualify isolation and costs.                                                                                                                   |            2–3 | Run mutation and sanitizer checks, measure peak memory and cached opens on the reference devices, and verify isolated WebKit never loads a sender resource. |
+
+Compare ordered labels, destinations, image occurrences and fallback text with
+and without a plain alternative across both corpora. Investigate every difference,
+including the repeated port. Keep a safer rejection only with a recorded decision.
+Retain the maintained reader if the adapter cannot meet the limits or isolation
+rules. This estimate excludes live image transport and the Draft editor.
 
 [licence]: https://github.com/lexbor/lexbor/blob/v3.0.0/LICENSE
 [notice]: https://github.com/lexbor/lexbor/blob/v3.0.0/NOTICE

@@ -27,7 +27,7 @@ let package = Package(
       name: "MailClientTests",
       dependencies: [
         "MailDomain", "MailContent", "MailEngine", "MailPresentation", "AppleAdapters",
-        "MailScenarios",
+        "MailScenarios", .product(name: "PrivateInbox", package: "private-inbox"),
       ]),
   ]
 )

@@ -20,6 +20,14 @@
       store = PrivateInboxStore(directory: directory, service: identifier + ".private-inbox")
     }
 
+    // The mailbox commits before the bodies. Check the inventory without opening each body.
+    public func needsSeed(messageIDs: [String]) throws -> Bool {
+      guard try read().document != nil else { return true }
+      let bodies = try store.listMessageBodies(
+        connection: connection, address: address, subject: scope.account.id, ids: messageIDs)
+      return bodies.stored.count != messageIDs.count || !bodies.excluded.isEmpty
+    }
+
     public func prepare(seed: String, bodies: [String: String]) throws {
       let value = try read()
       if value.document == nil {

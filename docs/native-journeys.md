@@ -2359,3 +2359,40 @@ the accessibility names for unread rows and actions, and the body in WebKit.
    again. Lisbon stays present with no pending work. The provider must show
    two requests and two effects. Compare with the nine checkpoints in the
    [worker replay](architecture/swift-client-architecture.md#compare-archive-across-restarts).
+
+### Swift Mac warm-cache comparison
+
+Use the Mac [mock signing setup](macos-client.md#verification) on the reference
+host. Generate the Debug-only project. The Mac runner signs a disposable copy
+with the same [registration-performance](../apps/macos/native-tests/WindowTests.swift)
+scenario marker, writes timing evidence beside it and removes the copy and keys.
+Only mark the dedicated pilot build from this command.
+
+```sh
+mise exec -- ruby apps/apple/create-project.rb --testing
+mise exec -- zsh scripts/with-native-build-lock.zsh xcodebuild \
+  -project apps/apple/PilotTesting.xcodeproj -scheme UnwiredMac \
+  -configuration Debug -destination platform=macOS \
+  -derivedDataPath "$PWD/apps/apple/DerivedData" -onlyUsePackageVersionsFromResolvedFile \
+  SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=wholemodule \
+  GCC_OPTIMIZATION_LEVEL=s ENABLE_TESTABILITY=NO CODE_SIGNING_ALLOWED=NO build
+app="$PWD/apps/apple/DerivedData/Build/Products/Debug/UnwiredMac.app"
+codesign --force --sign "$UNWIRED_SIGNING_IDENTITY" "$app/Contents/Frameworks/Sentry.framework"
+plutil -replace UnwiredMockScenario -string registration-performance "$app/Contents/Info.plist"
+mise exec -- pnpm --dir apps/macos test:native "$app" testSwiftPilotPerformance
+```
+
+The [fixture](../native/mail-client/Sources/MailScenarios/Performance.swift)
+uses the maintained Thread counts (126 and 128), interleaved dates and five
+sample subjects per mailbox. Both connections use synthetic Gmail storage.
+Every body is rich HTML, so the endpoint always includes isolated WebKit.
+The maintained sample mixes plain and rich messages.
+
+After seeding, measure ten warm launches, prime five opens per connection,
+rotate through both and All Inboxes seven times, then open the five bodies twice
+per connection. Use the runner's nearest-rank p95 from mouse release to the
+first successful accessibility query, or from the launch request for launches.
+`PERFORMANCE` reports the last app process's peak physical footprint in bytes.
+Compare the 100 ms stalls in `lifecycle.jsonl` with the preceding launch
+timestamp. Keep the samples and host load with the issue. This optimized
+Debug run cannot qualify a Release build or substitute for physical devices.

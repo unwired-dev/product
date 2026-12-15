@@ -25,12 +25,34 @@ import SwiftUI
   }
 
   private func bootstrap() async throws -> [InboxConnection] {
-    guard let url = Bundle.main.url(forResource: "archive-v1", withExtension: "json"),
-      let identifier = Bundle.main.bundleIdentifier, identifier.hasPrefix("dev.unwired.mock.")
+    #if os(macOS)
+      PerformanceProbe.record("bootstrap")
+    #endif
+    guard let identifier = Bundle.main.bundleIdentifier, identifier.hasPrefix("dev.unwired.mock.")
     else { throw MailboxFailure.unavailable }
-    let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: url))
     let directory = URL.applicationSupportDirectory.appending(path: identifier)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    #if os(macOS)
+      if ProcessInfo.processInfo.environment["UNWIRED_LIFECYCLE_PATH"] != nil {
+        var stores = [PilotMailbox]()
+        var connections = [InboxConnection]()
+        for (index, fixture) in PerformanceInbox.allCases.enumerated() {
+          let store = PilotMailbox(provider: fixture, directory: directory, identifier: identifier, slot: index)
+          if try await store.needsSeed(messageIDs: fixture.messageIDs) {
+            let seed = try fixture.seed()
+            try await store.prepare(seed: seed.document, bodies: seed.bodies)
+          }
+          stores.append(store)
+          connections.append(InboxConnection(
+            address: fixture.address, worker: MailboxWorker(mailbox: store, profile: "personal")) {})
+        }
+        let all = MailboxWorker(mailbox: PerformanceUnion(stores), profile: "personal")
+        return [InboxConnection(address: "All Inboxes", worker: all) {}] + connections
+      }
+    #endif
+    guard let url = Bundle.main.url(forResource: "archive-v1", withExtension: "json")
+    else { throw MailboxFailure.unavailable }
+    let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: url))
     let seed = try trace.seed()
     var result = [InboxConnection]()
     for (index, scenario) in trace.cases.enumerated() {

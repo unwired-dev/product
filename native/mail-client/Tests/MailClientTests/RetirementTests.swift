@@ -7,7 +7,7 @@
   private enum Outcome: String, CaseIterable {
     case scopedCommit, lockedStore, restart, singleEffect, passiveDocument, plainFallback
     case labelRecovery, remoteConsent, sendAuthorization, noResubmission
-    case encryptedQueue, actionIsolation, pendingUndo, scopedSelection
+    case syntheticHandoff, encryptedQueue, actionIsolation, pendingUndo, scopedSelection
   }
 
   private struct Reference {
@@ -140,11 +140,20 @@
           ),
           covers: [.remoteConsent]),
       ]),
-    // Retained by both maintained hosts until Swift delivery and rollback are qualified.
     Workflow(
-      inputs: [],
-      owner: Reference("\(core)/src/outbox.ts", "function createOutbox("),
+      inputs: [
+        Reference("\(core)/src/outbox.ts", "function createOutbox("),
+        Reference("native/private-inbox/Sources/PrivateInbox/DeliveryExecution.swift", "class DeliveryExecution"),
+        maintained(
+          "outbox-recovery",
+          "retains unknown for conflicting Sent evidence and a failed check, without resubmission"),
+      ],
+      owner: Reference("\(client)/Sources/MailEngine/PilotSend.swift", "func replaySend("),
       scenarios: [
+        Scenario(
+          test: Reference("\(client)/Tests/MailClientTests/SendTests.swift", "func gmailHandoffAcrossRestart("),
+          covers: [.syntheticHandoff]),
+        // Retained by both maintained hosts until Swift delivery and rollback are qualified.
         Scenario(
           test: maintained(
             "outbox-authorization",
