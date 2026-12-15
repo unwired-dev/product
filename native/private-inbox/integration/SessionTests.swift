@@ -246,6 +246,33 @@ extension PrivateInboxTests {
     #expect(fixture.connections == 2)
   }
 
+  @Test(arguments: [ProductProvider.google, .apple]) @MainActor
+  func unconfirmedSignInClosesExistingMailBeforeConsent(_ provider: ProductProvider) async throws {
+    let fixture = RegistrationFixture()
+    defer { try? fixture.keys.remove("registration") }
+    let adapter = AppleSession(SessionVault(fixture.store()))
+    let engine = SessionCoordinator(adapter)
+    _ = try await engine.signIn(provider)
+    fixture.google.scopes = [RegistrationStore.gmailScope]
+    let connected = try await engine.authorize(.gmail)
+    let prompts = fixture.google.hints.count
+    if provider == .google {
+      fixture.google.refreshFailure = URLError(.notConnectedToInternet)
+      await #expect(throws: SessionFailure.offline) { try await engine.authorize(.gmail) }
+      #expect(try adapter.state() == connected)
+      fixture.google.refreshFailure = RegistrationError.invalidIdentity
+    } else {
+      fixture.apple.state = .unavailable
+    }
+    guard case .account(let paused) = try await engine.authorize(.gmail) else {
+      Issue.record("Missing retained account")
+      return
+    }
+    #expect(paused.setupReason == (provider == .apple ? "unavailable" : "interrupted"))
+    #expect(paused.mailboxes.map(\.access) == [.unverified])
+    #expect(fixture.google.hints.count == prompts)
+  }
+
   @Test @MainActor func lostSignOutAndCompetingCommandsCannotReopenMail() async throws {
     let fixture = RegistrationFixture()
     defer { try? fixture.keys.remove("registration") }

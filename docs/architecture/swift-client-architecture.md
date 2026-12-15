@@ -129,6 +129,9 @@ Native macOS still compile those sources with their existing Pod.
   only the providers Convex confirms for that account.
 - A Pending Device cannot authorize or open mail. An admitted device chooses its
   first mailbox separately. Existing grants are rechecked with their providers.
+  If Product Sign-In cannot be confirmed before consent, the vault clears
+  mailbox access and keeps setup resumable. An offline attempt with another
+  usable mailbox leaves its access unchanged.
   A failed verification can leave a previously usable Inbox available from cache
   during an outage. A provider refusal requires consent again.
 - [Removal](account-removal.md) saves intent before the remote operation.

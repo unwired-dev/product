@@ -152,11 +152,14 @@ import MailDomain
       } catch let failure as SessionFailure {
         switch failure {
         case .unavailable, .offline, .invalidIdentity:
-          guard
-            !account.mailboxes.contains(where: {
+          if failure == .offline,
+            account.mailboxes.contains(where: {
               $0.id != connection && $0.access != .authorizationRequired
             })
-          else { throw failure }
+          {
+            throw failure
+          }
+          try vault.forgetAccess()
           try vault.pauseSetup(account.provider == .apple ? "unavailable" : "interrupted")
           return try vault.state()
         default: throw failure
