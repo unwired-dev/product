@@ -204,17 +204,20 @@ private actor Source: MessageSource {
 private actor Transfer: RemoteImages {
   let requests = AsyncStream<URL>.makeStream()
   private var reply: CheckedContinuation<Data, Never>?
+  private var subsequent: Data?
   private(set) var count = 0
 
   func image(_ url: URL) async throws(MailboxFailure) -> Data? {
     count += 1
+    if let subsequent { return subsequent }
     return await withCheckedContinuation {
       reply = $0
       requests.continuation.yield(url)
     }
   }
 
-  func respond(_ bytes: Data) {
+  func respond(_ bytes: Data, then subsequent: Data? = nil) {
+    self.subsequent = subsequent
     reply?.resume(returning: bytes)
     reply = nil
   }
@@ -335,7 +338,7 @@ private actor Transfer: RemoteImages {
   let request = Task { try await reader.remoteImage(at: 0) }
   _ = await requests.next()
   await reader.visibleImages([1])
-  await transport.respond(Data([0]))
+  await transport.respond(Data([0]), then: try #require(Data(base64Encoded: png)))
   #expect(try await request.value == nil)
   #expect(try await reader.remoteImage(at: 1) == nil)
   #expect(await transport.count == 1)
