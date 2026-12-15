@@ -10,6 +10,7 @@ import Testing
 // Google are simulated. The proposals, approvals, ciphertext and saved sessions are real.
 @MainActor private final class SyncFixture {
   let backend = SyntheticProductSyncBackend()
+  let apple = SyntheticAppleRegistrationProvider()
   let account = "account-synthetic-product-subject"
   var requests = [String: [String: Any]]()
   var approvals = [String: [String: Any]]()
@@ -41,7 +42,7 @@ import Testing
     google.scopes = [RegistrationStore.gmailScope]
     let store = RegistrationStore(
       keys: keys, deployment: "https://synthetic.example.invalid", clientID: "synthetic-client",
-      provider: google, productSync: backend.backend,
+      provider: google, apple: apple, productSync: backend.backend,
       deviceRevoked: { [self] in backend.revoked.contains($0.trustedDeviceId) },
       transport: { [self] request in try await send(request, keys: keys) },
       connect: { [self] _, device, _ in try backend.connect(account, device: device) })
@@ -268,6 +269,27 @@ extension PrivateInboxTests {
     }
     #expect(try second.loadVault(account.id) == nil)
     #expect(fixture.backend.initializations == 1)
+  }
+
+  @Test @MainActor func pendingAppleRefreshRenewsExpiredSignInAndCode() async throws {
+    let fixture = SyncFixture()
+    defer { fixture.cleanup() }
+    let (_, _, creator) = fixture.device()
+    _ = try await creator.signIn(.apple)
+    let (store, adapter, pending) = fixture.device()
+    guard case .account(let session) = try await pending.signIn(.apple) else {
+      Issue.record("Missing pending account")
+      return
+    }
+    let old = try #require(store.saved().product?.trustedDeviceId)
+    let signIns = fixture.apple.signIns
+    store.session?.tokenExpiresAt = 0
+    fixture.backend.clock += 900_001
+    _ = try await pending.synchronize(for: session.account)
+    #expect(fixture.apple.signIns == signIns + 1)
+    #expect(try store.saved().product?.trustedDeviceId != old)
+    #expect(try adapter.backupPrompt(account: session.account).enrollment != nil)
+    #expect(try store.loadVault(fixture.account) == nil)
   }
 
   @Test @MainActor func readbackOfReplacementPurgesJustPublishedGrant() async throws {

@@ -94,6 +94,7 @@ struct AppleRegistrationIdentity {
   let email: String?
   // Single-use proof Convex exchanges and revokes when the Product Account is deleted.
   var authorizationCode: String? = nil
+  var tokenExpiresAt: Double? = nil
 }
 
 enum AppleCredentialState {
@@ -109,6 +110,7 @@ struct ProductSignInIdentity {
   let contactEmail: String?
   // Sign in with Apple only: lets Convex revoke this authorization when deleting the account.
   var authorizationCode: String? = nil
+  var tokenExpiresAt: Double? = nil
 }
 
 // The Mail Provider a Mailbox Connection reads, named as TypeScript and Product Sync name it.
@@ -554,7 +556,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
       return ProductSignInIdentity(
         provider: .apple, subject: identity.subject, idToken: identity.idToken,
         credential: Data(), contactEmail: identity.email,
-        authorizationCode: identity.authorizationCode)
+        authorizationCode: identity.authorizationCode, tokenExpiresAt: identity.tokenExpiresAt)
     }
   }
 
