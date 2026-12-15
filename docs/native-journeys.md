@@ -2405,9 +2405,11 @@ a development signing team with both devices registered, and Xcode 27.3. Export
 `UNWIRED_DEVELOPMENT_TEAM` and set `device` to the device UDID. Check first that
 none of the three mock IDs below is installed. Keep the person's own apps and
 Keychain intact. The [build](../apps/mobile/native-tests/performance/build.zsh)
-uses automatic provisioning for separate mock IDs. It temporarily adds the
-same timing probe to each generated app target and omits push and Apple
-sign-in entitlements from the synthetic Expo app.
+uses automatic provisioning for separate mock IDs. It generates the Expo
+workspace in a temporary copy under `scratchpad/` so ordinary device builds
+cannot reuse the mock scenario. It temporarily adds the same timing probe
+to each generated app target and omits push and Apple sign-in entitlements
+from the synthetic Expo app.
 
 ```sh
 bench=apps/mobile/native-tests/performance

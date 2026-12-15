@@ -1,5 +1,6 @@
 #!/bin/zsh
 set -euo pipefail
+setopt POSIX_TRAPS # Run the cleanup trap on failures inside build_device_target too.
 here=${0:A:h}
 builtin cd -q "$here/../../../.."
 : ${UNWIRED_DEVELOPMENT_TEAM:?Set the development signing team}
@@ -12,10 +13,15 @@ source scripts/native-build-lock.zsh
 acquire_native_build_lock
 
 ruby apps/apple/create-project.rb --testing
-# The next ordinary build must not reuse a workspace generated with this scenario.
-rm -f apps/mobile/ios/UnwiredMail.xcworkspace/.unwired-build-fingerprint
-pnpm --dir apps/mobile native:generate --no-install
-(builtin cd -q apps/mobile/ios && pod install)
+# Keep the mock workspace out of Expo's ordinary device builds, even if interrupted.
+# The Expo plugins resolve native packages two levels above the app.
+mkdir -p scratchpad
+mobile=$(mktemp -d "$PWD/scratchpad/mobile.XXXXXXXX")
+trap 'rm -rf -- "$mobile"' EXIT
+rsync -a --exclude=/ios --exclude=/node_modules apps/mobile/ "$mobile/"
+ln -s "$PWD/apps/mobile/node_modules" "$mobile/node_modules"
+pnpm --dir "$mobile" native:generate --no-install
+(builtin cd -q "$mobile/ios" && pod install)
 
 # Restore the generated projects even when a build fails. No normal build links the probe.
 function build_device_target() {
@@ -30,9 +36,10 @@ build_device_target apps/apple/PilotTesting.xcodeproj \
   -derivedDataPath "$d/pilot" -onlyUsePackageVersionsFromResolvedFile \
   SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=wholemodule \
   GCC_OPTIMIZATION_LEVEL=s ENABLE_TESTABILITY=NO build
-build_device_target apps/mobile/ios/UnwiredMail.xcodeproj \
-  -workspace apps/mobile/ios/UnwiredMail.xcworkspace -scheme UnwiredMail \
-  -configuration Release -derivedDataPath "$d/mobile" build
+# Outside the pnpm workspace Metro reports sources relative to the app.
+build_device_target "$mobile/ios/UnwiredMail.xcodeproj" \
+  -workspace "$mobile/ios/UnwiredMail.xcworkspace" -scheme UnwiredMail \
+  -configuration Release -derivedDataPath "$d/mobile" SOURCEMAP_FILE="$mobile/Unwired-main.jsbundle.map" build
 
 cat "$here/../InboxTests.swift" "$here/WarmCache.swift" > "$d/runner/InboxTests.swift"
 root=$PWD
