@@ -35,10 +35,12 @@ backend code, checks the shared fixture against disk, and verifies native
 autolinking. The host autolinks `@react-native-clipboard/clipboard` for Copy Link
 and `react-native-webview`, patched for the isolated message reader. Keep Expo
 Clipboard in the mobile host; the Mac bundle excludes Expo packages.
-The Mac Podfile declares only the `GoogleSignIn` pod. Private Inbox links its
-reviewed Swift packages, SwiftMail and swift-log, at the revisions
-[its manifest pins](imap-mailboxes.md#engine-and-dependencies). Adding any kind of
-native dependency requires an explicit update to `scripts/verify-native.ts`.
+The Mac Podfile declares only the `GoogleSignIn` pod. The generated project links
+Sentry, SwiftMail and swift-log at the revisions [Private Inbox pins](imap-mailboxes.md#engine-and-dependencies).
+Update the [Mac verifier](../apps/macos/scripts/verify-native.ts) for new native
+modules or pods. The [shared Swift package check](../scripts/verify-private-inbox-pins.ts)
+checks those three revisions and the SwiftPM-only GoogleSignIn exact version
+against the Private Inbox lockfile. Update its list for new Swift packages.
 The generated project currently also compiles `native/design`, the first-party
 SF Symbol and Liquid Glass views shared with the iPhone/iPad host, the Mac-only
 `UnwiredMenu` and `UnwiredAlert` presenters, `UnwiredAppleIDButton`,

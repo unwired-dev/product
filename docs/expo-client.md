@@ -377,7 +377,11 @@ checks the mobile React/native versions, shared mailbox source, Effect and nativ
 split view, and rejects the Mac renderer graph, React DOM and backend sources.
 It then requires Expo's native autolinking result to match the allowed Expo and
 React Native modules exactly. Adding a native module requires an explicit update to
-`scripts/verify-native.ts`. This is bundle and autolinking evidence, not a substitute for a native build or interaction test.
+the [mobile verifier](../apps/mobile/scripts/verify-native.ts). Update the
+[shared Swift package check](../scripts/verify-private-inbox-pins.ts) for new
+Private Inbox packages. It checks revision pins and the exact SwiftPM version of
+GoogleSignIn against the lockfile. The Expo host gets GoogleSignIn from CocoaPods.
+Run native builds and interaction tests separately.
 The primary CI job lints and formats the whole repository from the root, and
 runs types and tests for mobile, core, contracts and the retained Convex backend,
 plus the Effect import-policy tests. Formatting skips `AGENTS.md` files, whose

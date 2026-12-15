@@ -24,12 +24,21 @@
         "$TURBO_ROOT$/scripts/mock-mail-scenarios.json"
       ]
     },
+    "@private-email/macos#check-types": {
+      "dependsOn": ["^check-types"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tsconfig.effect.json",
+        "$TURBO_ROOT$/scripts/verify-private-inbox-pins.ts"
+      ]
+    },
     "@private-email/mobile#check-types": {
       "dependsOn": ["^check-types"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/tsconfig.effect.json",
-        "$TURBO_ROOT$/scripts/mock-mail-scenarios.json"
+        "$TURBO_ROOT$/scripts/mock-mail-scenarios.json",
+        "$TURBO_ROOT$/scripts/verify-private-inbox-pins.ts"
       ]
     },
     "transit": {
