@@ -6,7 +6,22 @@ public actor MailboxWorker {
   public struct Row: Sendable {
     fileprivate let window: UUID
     public let message: InboxMessage
-    fileprivate var historyRevision: Int?
+    fileprivate var source: (segment: String?, original: InboxMessage)?
+
+    fileprivate func current(in state: InboxState) -> InboxMessage? {
+      if let cached = state.projected.first(where: message.identifies) { return cached }
+      guard let source, let history = state.history else { return nil }
+      let row: InboxMessage
+      if let change = history.changes.last(where: { $0.id == message.id }) {
+        guard let updated = change.message, message.identifies(updated) else { return nil }
+        row = updated
+      } else {
+        guard history.displayed.segments.contains(where: { $0.name == source.segment }) else { return nil }
+        row = source.original
+      }
+      let projected = state.project(row)
+      return projected.inView("ALL_MAIL") ? projected : nil
+    }
   }
 
   public struct Snapshot: Sendable {
@@ -40,10 +55,10 @@ public actor MailboxWorker {
   private let now: @Sendable () -> Int64
   private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
   private var undoable: [UUID: UUID] = [:]
-  private var visible = [InboxMessage]()
+  private var published: InboxState?
   private var latest = (revision: -1, cacheOnly: false, publication: 0)
   let reads = ReadScheduler()
-  private var gmail: GmailReader { GmailReader(transport: mailbox) }
+  private var gmail: GmailReader { GmailReader(transport: mailbox, reads: reads) }
   private var rejected: UUID?
   private var paused = false
   private let arrived: @Sendable ([InboxMessage]) -> Void
@@ -82,7 +97,8 @@ public actor MailboxWorker {
   private func publish(_ state: InboxState, revision: MailboxRevision, cacheOnly: Bool) {
     guard revision.number >= latest.revision else { return }
     latest = (revision.number, cacheOnly, latest.publication + 1)
-    visible = state.projected
+    published = state
+    let visible = state.projected
     for (id, window) in windows {
       window.yield(Snapshot(
         revision: revision, rows: visible.map { Row(window: id, message: $0) },
@@ -153,7 +169,7 @@ public actor MailboxWorker {
 
   func validate(_ row: Row, in inbox: Inbox) throws {
     guard row.window == inbox.id, windows[inbox.id] != nil,
-      row.historyRevision == latest.revision || visible.contains(where: row.message.identifies)
+      let published, row.current(in: published) != nil
     else { throw MailboxFailure.invalidated }
   }
 
@@ -169,8 +185,8 @@ public actor MailboxWorker {
     let change = Pending.Change(action)
     let id = UUID()
     let message = try await update { state in
-      let cached = state.projected.first(where: row.message.identifies)
-      guard let message = cached ?? (row.historyRevision != nil ? state.project(row.message) : nil),
+      guard let message = row.current(in: state),
+        change.kind != .archive || message.inView("INBOX"),
         change.valid, change.custom.isSubset(of: (state.labels ?? []).map(\.id))
       else { throw MailboxFailure.invalidated }
       try state.validate(message)
@@ -269,9 +285,14 @@ public actor MailboxWorker {
       if head.refused == true && head.quiet != true { rejected = head.id }
       try await update { current in
         guard current.pending?.first == head else { throw MailboxFailure.invalidated }
-        let cached = current.messages.first { $0.id == head.message.id }
-        let changed = cached != observed.messages.first { $0.id == head.message.id }
-          || current.checkpoint != observed.checkpoint
+        func target(in state: InboxState) -> GmailHistory.Change? {
+          let id = head.message.id
+          if let row = state.messages.first(where: { $0.id == id }) { return .init(id: id, message: row) }
+          return state.history?.changes.last { $0.id == id }
+        }
+        let latest = target(in: current)
+        let changed = latest != target(in: observed)
+        let cached = latest?.message
         defer { current.pending?.removeFirst() }
         if let catalog, current.labels == observed.labels { current.adopt(catalog) }
         // Only our requested memberships can supersede an independent refresh.
@@ -377,17 +398,16 @@ public actor MailboxWorker {
     }
     let (base, state) = try await read(displayOnly: true)
     guard let history = state.history else { return [] }
-    let segments = (history.previous ?? history.current).segments
-    guard segments.indices.contains(index) else { return [] }
-    let rows = try await segments[index].read(from: store)
+    let rows = try await history.page(index, from: store)
     guard try await mailbox.read().revision == base.revision, windows[inbox.id] != nil else {
       throw MailboxFailure.conflict
     }
-    let changes = Dictionary(history.changes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+    let segments = history.displayed.segments
+    let segment = segments.indices.contains(index) ? segments[index].name : nil
     return rows.compactMap { row in
-      let current = changes[row.id] ?? .init(id: row.id, message: row)
-      guard let message = current.message.map(state.project), message.inView("ALL_MAIL") else { return nil }
-      return Row(window: inbox.id, message: message, historyRevision: base.revision.number)
+      let message = state.project(row)
+      guard message.inView("ALL_MAIL") else { return nil }
+      return Row(window: inbox.id, message: message, source: (segment, row))
     }
   }
 }
@@ -428,6 +448,21 @@ private actor BodyReads {
 }
 
 actor ReadScheduler {
+  private var available = 4
+  private var waiting = [CheckedContinuation<Void, Never>]()
+
+  // Page fan-out and action reconciliation share the connection's four slots.
+  func metadata(_ id: GmailMessageID, on transport: any GmailTransport) async throws -> GmailReply {
+    if available > 0 { available -= 1 }
+    else { await withCheckedContinuation { waiting.append($0) } }
+    defer {
+      if waiting.isEmpty { available += 1 }
+      else { waiting.removeFirst().resume() }
+    }
+    try Task.checkCancellation()
+    return try await transport.request(.metadata(id))
+  }
+
   private var current: Task<Void, Error>?
   private var speculative: Task<Bool, Error>?
   private var bodies = [String: Task<String?, Error>]()

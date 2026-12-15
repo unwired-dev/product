@@ -22,7 +22,7 @@ struct GmailHistory: Codable, Sendable {
     var complete: Bool?
   }
 
-  struct Change: Codable {
+  struct Change: Codable, Equatable {
     let id: String
     let message: InboxMessage?
   }
@@ -41,6 +41,28 @@ struct GmailHistory: Codable, Sendable {
   var reconcilingThrough, held: Int?
   var folding: Fold?
   var bodies, reconciling: [String]?
+
+  var displayed: Pass { previous ?? current }
+
+  func page(_ index: Int, from store: any GmailHistoryStore) async throws -> [InboxMessage] {
+    let segments = displayed.segments
+    guard segments.indices.contains(index) || index == 0 && segments.isEmpty else { return [] }
+    let rows = segments.isEmpty ? [] : try await segments[index].read(from: store)
+    guard !changes.isEmpty else { return rows }
+    // Place each restoration between consecutive page boundaries, including
+    // either end of a completed pass. Never scan the whole archive for one page.
+    let upper = index == 0 ? nil : try await segments[index - 1].read(from: store).last
+    let lower = index + 1 >= segments.count && displayed.complete == true ? nil : rows.last
+    var merged = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    for change in changes {
+      merged[change.id] = nil
+      guard let row = change.message,
+        upper.map({ InboxMessage.newer($0, row) }) != false,
+        lower.map({ !InboxMessage.newer($0, row) }) != false else { continue }
+      merged[row.id] = row
+    }
+    return merged.values.sorted(by: InboxMessage.newer)
+  }
 
   var names: Set<String> { Set((current.segments + (previous?.segments ?? [])).map(\.name)) }
   var foldDue: Bool {

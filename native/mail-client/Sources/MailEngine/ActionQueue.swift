@@ -183,22 +183,25 @@ struct InboxState: Codable, Sendable {
   }
 
   mutating func apply(_ ids: Set<String>, rows: [InboxMessage]) {
-    func merge(_ before: [InboxMessage], view: String) -> [InboxMessage] {
+    func merge(_ before: [InboxMessage], view: String) -> (rows: [InboxMessage], refill: Bool) {
       let next = before.filter { !ids.contains($0.id) } + rows.filter { $0.inView(view) }
-      return Array(next.sorted(by: InboxMessage.newer).prefix(200))
+      // An older changed row can mask a gap at the edge of a full window.
+      let retained = Set(next.map(\.id))
+      let refill = before.count == 200 && before.contains { !retained.contains($0.id) }
+      return (Array(next.sorted(by: InboxMessage.newer).prefix(200)), refill)
     }
-    let before = messages
-    replaceInbox(merge(before, view: "INBOX"))
-    if before.count == 200 && messages.count < 200 && checkpoint.kind == "current" {
+    let inbox = merge(messages, view: "INBOX")
+    replaceInbox(inbox.rows)
+    if inbox.refill && checkpoint.kind == "current" {
       checkpoint = Checkpoint(kind: "backfill", historyId: checkpoint.historyId, seen: [])
     }
     for index in views?.indices ?? 0..<0 {
       guard var view = views?[index] else { continue }
       let next = merge(view.messages, view: view.label)
-      if view.messages.count == 200 && next.count < 200 && view.listing == nil {
+      if next.refill && view.listing == nil {
         view.listing = .init(historyId: checkpoint.historyId, seen: [])
       }
-      view.messages = next
+      view.messages = next.rows
       views?[index] = view
     }
     history?.record(ids, rows: rows)

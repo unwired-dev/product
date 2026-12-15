@@ -23,6 +23,7 @@ extension InboxMessage {
 
 struct GmailReader: Sendable {
   let transport: any GmailTransport
+  let reads: ReadScheduler
 
   struct Profile: Decodable {
     let historyId: String
@@ -147,7 +148,7 @@ struct GmailReader: Sendable {
         group.addTask {
           try Task.checkCancellation()
           let message = GmailMessageID(scope: transport.scope, id: id, threadId: "")
-          let reply = try await transport.request(.metadata(message))
+          let reply = try await reads.metadata(message, on: transport)
           if reply.status == 404 { return nil }
           let value: Metadata = try decode(reply)
           return try value.row(for: id)
@@ -208,8 +209,12 @@ struct GmailReader: Sendable {
       let labelIds: [String]?
     }
     let target = GmailMessageID(scope: transport.scope, id: message.id, threadId: message.threadId)
-    let request = change.map { GmailRequest.modify(target, add: $0.add, remove: $0.remove) } ?? .metadata(target)
-    let reply = try await transport.request(request)
+    let reply: GmailReply
+    if let change {
+      reply = try await transport.request(.modify(target, add: change.add, remove: change.remove))
+    } else {
+      reply = try await reads.metadata(target, on: transport)
+    }
     if reply.status == 404 || change != nil && reply.status == 400 { return nil }
     let result: Result = try decode(reply)
     guard result.id == message.id, result.threadId == message.threadId else {

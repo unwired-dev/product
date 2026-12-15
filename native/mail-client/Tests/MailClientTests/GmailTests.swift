@@ -74,7 +74,15 @@ private actor Gmail: GmailTransport, GmailHistoryStore {
     history[head] = ["id": String(head), event: ids.map { ["message": ["id": $0]] }]
   }
 
-  func request(_ request: GmailRequest) throws(MailboxFailure) -> GmailReply {
+  func deleteAlongsideChange(_ id: String) {
+    labels[id] = nil
+    history[head]?["messagesDeleted"] = [["message": ["id": id]]]
+  }
+
+  private var onWrite: (@Sendable () async -> Void)?
+  func duringWrite(_ action: @Sendable @escaping () async -> Void) { onWrite = action }
+
+  func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
     func json(_ data: [String: Any]) -> GmailReply {
       GmailReply(status: 200, body: String(decoding: try! JSONSerialization.data(withJSONObject: data), as: UTF8.self))
     }
@@ -110,6 +118,9 @@ private actor Gmail: GmailTransport, GmailHistoryStore {
       return json(result)
     case .metadata(let target): return metadata(target.id)
     case .modify(let target, let add, let remove):
+      let action = onWrite
+      onWrite = nil
+      await action?()
       requests += 1
       if failures > 0 { failures -= 1; throw .unavailable }
       let old = state(target.id)
@@ -264,4 +275,51 @@ func blockedActionResumesTheTailAfterRecovery(recovery: MailboxWorker.Recovery) 
   #expect(settled.pending == 0 && settled.rows.first?.message.labels.contains("STARRED") == true)
   #expect(settled.rows.first?.message.unread == (recovery == .discard))
   #expect(await gmail.effects == (recovery == .discard ? 1 : 2))
+}
+
+@Test func mixedDeltaRefillsTheNewestTwoHundred() async throws {
+  let gmail = Gmail(count: 202)
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  await gmail.change(["1"], to: ["INBOX"], event: "labelsRemoved")
+  await gmail.deleteAlongsideChange("201")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let rows = try await snapshot(inbox).rows
+  #expect(rows.count == 200 && rows.last?.message.id == "2")
+}
+
+@Test func historicalActionSurvivesBackfillAndConcurrentRefresh() async throws {
+  let gmail = Gmail(count: 305)
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  for _ in 0..<3 { try await worker.backfillStep() }
+  let target = try await worker.historyPage(2, in: inbox)[0]
+  try await worker.backfillStep()
+  try await worker.organize(.read, target, in: inbox)
+  await gmail.duringWrite {
+    await gmail.change(["305"], to: ["INBOX"], event: "labelsRemoved")
+    try? await worker.refresh(allowBackfill: { false })
+  }
+  try await worker.reconnect()
+  let settled = try await snapshot(inbox)
+  #expect(settled.pending == 0 && settled.rows.first?.message.unread == false)
+  #expect(try await !worker.historyPage(2, in: inbox)[0].message.unread)
+  await gmail.change([target.message.id], to: nil, event: "messagesDeleted")
+  try await worker.refresh(allowBackfill: { false })
+  await #expect(throws: MailboxFailure.invalidated) { try await worker.organize(.star, target, in: inbox) }
+}
+
+@Test func restoredMailAppearsBeforeTheNextFold() async throws {
+  let gmail = Gmail(count: 205)
+  await gmail.change(["2"], to: ["TRASH"], event: "labelsAdded")
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  await gmail.change(["2"], to: ["INBOX"], event: "labelsRemoved")
+  try await worker.refresh()
+  var ids = [String]()
+  for index in 0..<3 { ids += try await worker.historyPage(index, in: inbox).map(\.message.id) }
+  #expect(ids == (1...205).reversed().map(String.init))
 }
