@@ -301,6 +301,13 @@ extension SessionVault {
   }
 
   private func publishEdits() async throws {
+    // Settle an unanswered creation before publishing any subsequent edits. Even
+    // a failed conditional write can deliver the original commit to mergeEdits.
+    for fields in try ProfileState(store.saved().profiles).definitions {
+      guard fields["pendingRemoval"] == nil, let sent = fields["firstWrite"] as? ProfileState.Fields
+      else { continue }
+      guard try await commitProfiles([(sent, fields)]) else { throw WriteFailure.changed }
+    }
     for (index, fields) in try ProfileState(store.saved().profiles).definitions.enumerated() {
       guard fields["pendingRemoval"] == nil,
         fields["pending"] != nil || fields["pendingStyle"] != nil else { continue }

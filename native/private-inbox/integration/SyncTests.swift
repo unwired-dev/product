@@ -165,7 +165,7 @@ import Testing
       let writes = try #require(args["writes"] as? [[String: Any]])
       let rows = try writes.map(row)
       if let conflict {
-        #expect(rows.count == 2)
+        #expect(rows.count == (conflict.payloadIdentifier.hasPrefix("profile.") ? 1 : 2))
         backend.records[account, default: [:]][conflict.payloadIdentifier] = conflict
         self.conflict = nil
         value = ["committed": false, "payloads": try object([conflict])] as [String: Any]
@@ -488,6 +488,11 @@ extension PrivateInboxTests {
     await #expect(throws: SessionFailure.offline) { try await a.publishProfiles() }
     fixture.loseProfileReply = false
     try a.saveProfile(editing: #require(a.profiles().first), name: "Work", color: "blue", icon: nil)
+    // The original write becomes visible only after the retry has refreshed.
+    let created = try #require(fixture.backend.records[account.id]?.keys.first { $0.hasPrefix("profile.") })
+    fixture.conflict = fixture.backend.records[account.id]?.removeValue(forKey: created)
+    await #expect(throws: SyncFailure.changed) { try await a.publishProfiles() }
+    #expect(try a.profiles().first?.color == "blue")
     try await a.publishProfiles()
     try await b.publishProfiles()
     let original = try #require(b.profiles().first)
