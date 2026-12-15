@@ -14,16 +14,71 @@ struct MailboxOwner: Codable, Equatable, Sendable {
   }
 }
 
+public struct GmailLabel: Codable, Equatable, Sendable {
+  public let id, name: String
+  static func valid(_ id: String) -> Bool { id.wholeMatch(of: #/[a-zA-Z0-9_]{1,100}/#) != nil }
+}
+
+public enum GmailAction: Sendable {
+  case read, unread, star, unstar, archive, trash, spam
+  case label(String), unlabel(String), move(to: String, from: String), restore(from: String)
+}
+
 struct Pending: Codable, Equatable, Sendable {
   struct Change: Codable, Equatable {
-    enum Kind: String, Codable { case archive, restore }
+    enum Kind: String, Codable { case read, unread, star, unstar, archive, trash, spam, label, unlabel, move, restore }
     let kind: Kind
     let add, remove: [String]
 
-    init(_ kind: Kind) {
+    init(kind: Kind, add: [String] = [], remove: [String] = []) {
       self.kind = kind
-      add = kind == .restore ? ["INBOX"] : []
-      remove = kind == .archive ? ["INBOX"] : []
+      self.add = add
+      self.remove = remove
+    }
+
+    init(_ action: GmailAction) {
+      switch action {
+      case .read: self.init(kind: .read, remove: ["UNREAD"])
+      case .unread: self.init(kind: .unread, add: ["UNREAD"])
+      case .star: self.init(kind: .star, add: ["STARRED"])
+      case .unstar: self.init(kind: .unstar, remove: ["STARRED"])
+      case .archive: self.init(kind: .archive, remove: ["INBOX"])
+      case .trash: self.init(kind: .trash, add: ["TRASH"], remove: ["INBOX"])
+      case .spam: self.init(kind: .spam, add: ["SPAM"], remove: ["INBOX"])
+      case .label(let id): self.init(kind: .label, add: [id])
+      case .unlabel(let id): self.init(kind: .unlabel, remove: [id])
+      case .move(let to, let from):
+        let source = ["ALL_MAIL", "SENT", "ARCHIVED"].contains(from) ? "INBOX" : from
+        self.init(kind: .move, add: [to], remove: to == from ? [] : [source])
+      case .restore(let from): self.init(kind: .restore, add: ["INBOX"], remove: [from])
+      }
+    }
+
+    var custom: Set<String> {
+      Set(add + remove).subtracting(["INBOX", "SPAM", "TRASH", "UNREAD", "STARRED"])
+    }
+
+    var valid: Bool {
+      guard (add + remove).allSatisfy(GmailLabel.valid), Set(add).isDisjoint(with: remove) else { return false }
+      switch kind {
+      case .label: return custom.count == 1 && add.count == 1 && remove.isEmpty
+      case .unlabel: return custom.count == 1 && remove.count == 1 && add.isEmpty
+      case .move:
+        return add.count == 1 && custom.contains(add[0]) && remove.count <= 1
+          && remove.allSatisfy { custom.contains($0) || $0 == "INBOX" }
+      case .restore:
+        return add == ["INBOX"] && remove.count <= 1
+          && remove.allSatisfy { custom.contains($0) || ["SPAM", "TRASH"].contains($0) }
+      default:
+        let fixed: [GmailAction] = [.read, .unread, .star, .unstar, .archive, .trash, .spam]
+        return fixed.contains { Change($0) == self }
+      }
+    }
+
+    func applied(to labels: [String]) -> [String] {
+      let kept = labels.filter { !remove.contains($0) }
+      let added = add.filter { !labels.contains($0) }
+      return kind == .restore ? added + kept : kept + added
     }
   }
 
@@ -37,38 +92,59 @@ struct Pending: Codable, Equatable, Sendable {
   var message: InboxMessage
   let action: Change
   var attempts: [Attempt] = []
+  var retryFrom: Int?
+  var refused: Bool?
+  var quiet: Bool?
+  var count: Int { attempts.count - (retryFrom ?? 0) }
 }
 
-// Only touch the Inbox and its pending changes. Preserve history, other views and
-// freshness fields owned by the maintained mailbox-document.ts codec.
 struct InboxState: Codable, Sendable {
-  let version: Int
-  var messages: [InboxMessage]
-  var pending: [Pending]?
-  var checkpoint: Checkpoint
-
-  struct Checkpoint: Codable {
-    let kind, historyId: String
+  struct Checkpoint: Codable, Equatable {
+    var kind = "current"
+    let historyId: String
+    var pageToken: String?
+    var seen: [String]?
   }
 
+  struct View: Codable {
+    let label: String
+    var messages: [InboxMessage]
+    struct Listing: Codable {
+      let historyId: String
+      var pageToken: String?
+      var seen: [String]
+    }
+    var listing: Listing?
+  }
+
+  var version = 1
+  var messages = [InboxMessage]()
+  var pending: [Pending]?
+  var checkpoint: Checkpoint
+  var notificationHistoryId, synchronizedAt: String?
+  var labels: [GmailLabel]?
+  var views: [View]?
+  var history: GmailHistory?
+
   static func decode(_ text: String?, owner: MailboxOwner) throws -> Self {
-    guard let text, let state = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)),
-      state.version == 1, state.checkpoint.kind == "current",
-      state.checkpoint.historyId.wholeMatch(of: #/[0-9]+/#) != nil,
+    guard let text else { return Self(checkpoint: Checkpoint(kind: "backfill", historyId: "0", seen: [])) }
+    guard let state = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)),
+      state.version == 1, UInt64(state.checkpoint.historyId) != nil,
+      UInt64(state.notificationHistoryId ?? "0") != nil, state.history?.valid != false,
+      (state.checkpoint.kind == "current" && state.checkpoint.seen == nil && state.checkpoint.pageToken == nil)
+        || (state.checkpoint.kind == "backfill" && state.checkpoint.seen != nil),
+      state.views?.allSatisfy({ UInt64($0.listing?.historyId ?? "0") != nil }) != false,
       Set(state.messages.map(\.id)).count == state.messages.count,
-      state.messages.allSatisfy({ $0.labels.contains("INBOX") }),
-      // Reject unsupported fields in the rows or queue instead of erasing them on write.
+      state.messages.allSatisfy({ $0.inView("INBOX") }),
       let original = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
       try NSDictionary(dictionary: state.fields()).isEqual(to: original.filter {
-        ["messages", "pending", "version", "checkpoint"].contains($0.key)
+        ["messages", "pending", "version", "checkpoint", "notificationHistoryId", "synchronizedAt", "labels", "views", "history"].contains($0.key)
       })
     else { throw MailboxFailure.unavailable }
     for item in state.pending ?? [] {
       guard item.owner.account == owner.account, item.owner.connection == owner.connection,
-        item.owner.epoch == owner.epoch, item.action == Pending.Change(item.action.kind)
-      else {
-        throw MailboxFailure.invalidated
-      }
+        item.owner.epoch == owner.epoch, item.action.valid, (0...item.attempts.count).contains(item.retryFrom ?? 0)
+      else { throw MailboxFailure.invalidated }
       try state.validate(item.message)
     }
     return state
@@ -80,8 +156,8 @@ struct InboxState: Codable, Sendable {
     return fields
   }
 
-  func encoded(over text: String) throws -> String {
-    guard var document = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+  func encoded(over text: String?) throws -> String {
+    guard var document = try JSONSerialization.jsonObject(with: Data((text ?? "{}").utf8)) as? [String: Any]
     else { throw MailboxFailure.unavailable }
     document.merge(try fields()) { _, next in next }
     return String(decoding: try JSONSerialization.data(withJSONObject: document), as: UTF8.self)
@@ -90,32 +166,67 @@ struct InboxState: Codable, Sendable {
   func validate(_ target: InboxMessage) throws {
     guard target.id.wholeMatch(of: #/[0-9A-Za-z]+/#) != nil,
       !target.threadId.isEmpty,
-      !messages.contains(where: {
-        $0.id == target.id && ($0.threadId != target.threadId || $0.receivedAt != target.receivedAt)
-      })
+      !messages.contains(where: { $0.id == target.id && !target.identifies($0) })
     else { throw MailboxFailure.invalidated }
   }
 
-  // The last Undo determines the visible row after Archive removes it from the cache.
-  mutating func preserveForUndo(_ row: InboxMessage) {
-    // Never rewrite the head while dispatch is validating it.
-    if let undo = pending?.dropFirst().lastIndex(where: {
-      $0.action.kind == .restore && $0.message.id == row.id
-    }) {
-      pending?[undo].message = row
+  mutating func replaceInbox(_ rows: [InboxMessage]) {
+    let listed = Set(rows.map(\.id))
+    for row in messages where !listed.contains(row.id) {
+      if let undo = pending?.dropFirst().lastIndex(where: {
+        $0.action.kind == .restore && $0.message.id == row.id
+      }) {
+        pending?[undo].message = row
+      }
+    }
+    messages = rows
+  }
+
+  mutating func apply(_ ids: Set<String>, rows: [InboxMessage]) {
+    func merge(_ before: [InboxMessage], view: String) -> [InboxMessage] {
+      let next = before.filter { !ids.contains($0.id) } + rows.filter { $0.inView(view) }
+      return Array(next.sorted(by: InboxMessage.newer).prefix(200))
+    }
+    let before = messages
+    replaceInbox(merge(before, view: "INBOX"))
+    if before.count == 200 && messages.count < 200 && checkpoint.kind == "current" {
+      checkpoint = Checkpoint(kind: "backfill", historyId: checkpoint.historyId, seen: [])
+    }
+    for index in views?.indices ?? 0..<0 {
+      guard var view = views?[index] else { continue }
+      let next = merge(view.messages, view: view.label)
+      if view.messages.count == 200 && next.count < 200 && view.listing == nil {
+        view.listing = .init(historyId: checkpoint.historyId, seen: [])
+      }
+      view.messages = next
+      views?[index] = view
+    }
+    history?.record(ids, rows: rows)
+  }
+
+  mutating func adopt(_ catalog: [GmailLabel]) {
+    labels = catalog
+    let offered = Set(catalog.map(\.id) + ["ALL_MAIL", "ARCHIVED", "SENT", "SPAM", "TRASH"])
+    views?.removeAll { !offered.contains($0.label) }
+  }
+
+  func project(_ row: InboxMessage) -> InboxMessage {
+    (pending ?? []).filter { $0.message.id == row.id }.reduce(row) { row, item in
+      row.withLabels(item.action.applied(to: row.labels))
     }
   }
 
   var projected: [InboxMessage] {
-    var rows = messages
-    for item in pending ?? [] {
-      if item.action.kind == .archive {
-        rows.removeAll { $0.id == item.message.id }
-      } else if !rows.contains(where: { $0.id == item.message.id }) {
-        rows.append(messages.first { $0.id == item.message.id } ?? item.message)
-      }
+    var rows = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
+    for item in (pending ?? []).reversed() where item.action.kind == .restore && rows[item.message.id] == nil {
+      rows[item.message.id] = item.message
     }
-    return rows.sorted { ($0.receivedAt, $0.id) > ($1.receivedAt, $1.id) }
+    for item in pending ?? [] {
+      guard let row = rows[item.message.id] else { continue }
+      rows[row.id] = row.withLabels(item.action.applied(to: row.labels))
+    }
+    let sorted = rows.values.filter { $0.inView("INBOX") }.sorted(by: InboxMessage.newer)
+    return Array(sorted.prefix(max(200, messages.count)))
   }
 }
 
@@ -125,7 +236,7 @@ actor ActionQueue {
   static let shared = ActionQueue()
   private var waiting: [[String]: [CheckedContinuation<Void, Never>]] = [:]
 
-  func drain(_ worker: MailboxWorker) async throws {
+  func drain(_ worker: MailboxWorker, recovery: (UUID, MailboxWorker.Recovery)? = nil) async throws {
     let key = [worker.scope.account.id, worker.scope.connection.id]
     if waiting[key] != nil {
       await withCheckedContinuation { waiting[key]?.append($0) }
@@ -136,6 +247,6 @@ actor ActionQueue {
       if waiting[key]?.isEmpty == true { waiting[key] = nil }
       else { waiting[key]?.removeFirst().resume() }
     }
-    try await worker.dispatch()
+    try await worker.dispatch(recovery)
   }
 }

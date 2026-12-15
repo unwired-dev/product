@@ -110,49 +110,78 @@ public struct MailboxSnapshot: Sendable {
     }
   }
 
-  public func commit(document: String, expectedRevision: Int, generation: String) async throws -> Int {
+  public func segment(_ name: String) async throws -> String {
+    try await perform(preflight: false) {
+      let value = try await store.openMailboxSegment(connection: connection, name: name, generation: generation)
+      guard let document = value["document"] as? String else { throw PrivateInboxError.unavailable }
+      return document
+    }
+  }
+
+  public func commit(
+    document: String, expectedRevision: Int, generation: String,
+    history: (segments: [String: String], keep: Set<String>)? = nil
+  ) async throws -> Int {
     guard generation == self.generation else { throw PrivateInboxError.mailboxInvalidated }
     return try await perform(preflight: true) {
       try await store.writeMailbox(
         connection: connection, address: owner.address, expectedRevision: expectedRevision,
-        document: document, generation: generation, history: nil, requireOwner: true).revision
+        document: document, generation: generation, history: history, requireOwner: true).revision
     }
   }
 
   public enum Request: Sendable {
-    case inbox(pageToken: String?)
+    case profile, labels
+    case history(after: String)
+    case list(label: String?, pageToken: String?)
     case metadata(message: String)
-    case archive(message: String)
-    case restore(message: String)
+    case modify(message: String, add: [String], remove: [String])
   }
 
   public func request(_ request: Request) async throws -> (status: Int, body: String) {
     try await perform(preflight: false) {
       let result: [String: Any]
-      switch request {
-      case .inbox(let token):
-        var query = [
-          URLQueryItem(name: "labelIds", value: "INBOX"), URLQueryItem(name: "maxResults", value: "50"),
-        ]
-        if let token { query.append(URLQueryItem(name: "pageToken", value: token)) }
-        result = try await store.gmail(
-          path: "messages", query: query, connection: connection, address: owner.address,
+      @MainActor func read(_ path: String, _ query: [URLQueryItem] = []) async throws -> [String: Any] {
+        try await store.gmail(
+          path: path, query: query, connection: connection, address: owner.address,
           generation: generation, gate: gate)
+      }
+      switch request {
+      case .profile: result = try await read("profile")
+      case .labels: result = try await read("labels")
+      case .history(let id):
+        guard id.wholeMatch(of: #/[0-9]+/#) != nil else { throw PrivateInboxError.unavailable }
+        result = try await read("history", [
+          URLQueryItem(name: "startHistoryId", value: id), URLQueryItem(name: "maxResults", value: "100"),
+        ])
+      case .list(let label, let token):
+        var query = [URLQueryItem]()
+        if let label { query.append(URLQueryItem(name: "labelIds", value: label)) }
+        query.append(URLQueryItem(name: "maxResults", value: label == nil ? "100" : "50"))
+        if label == "SPAM" || label == "TRASH" {
+          query.append(URLQueryItem(name: "includeSpamTrash", value: "true"))
+        }
+        if let token { query.append(URLQueryItem(name: "pageToken", value: token)) }
+        result = try await read("messages", query)
       case .metadata(let message):
         guard Self.validMessage(message) else { throw PrivateInboxError.unavailable }
-        result = try await store.gmail(
-          path: "messages/\(message)", query: [URLQueryItem(name: "format", value: "metadata")],
-          connection: connection, address: owner.address, generation: generation, gate: gate)
-      case .archive(let message), .restore(let message):
-        guard Self.validMessage(message) else { throw PrivateInboxError.unavailable }
-        let restore: Bool
-        if case .restore = request { restore = true } else { restore = false }
+        let headers = ["From", "Subject", "To", "Cc", "Bcc", "Content-Type", "List-Id"]
+        result = try await read("messages/\(message)", [URLQueryItem(name: "format", value: "metadata")]
+          + headers.map { URLQueryItem(name: "metadataHeaders", value: $0) })
+      case .modify(let message, let add, let remove):
         result = try await store.gmailModify(
-          message: message, add: restore ? ["INBOX"] : [], remove: restore ? [] : ["INBOX"],
+          message: message, add: add, remove: remove,
           connection: connection, address: owner.address, generation: generation)
       }
       guard let status = result["status"] as? Int, let body = result["body"] as? String else {
         throw PrivateInboxError.unavailable
+      }
+      if case .profile = request, status == 200 {
+        struct Profile: Decodable { let emailAddress: String }
+        let profile = try JSONDecoder().decode(Profile.self, from: Data(body.utf8))
+        guard profile.emailAddress.lowercased() == owner.address.lowercased() else {
+          throw PrivateInboxError.mailboxInvalidated
+        }
       }
       return (status, body)
     }

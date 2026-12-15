@@ -1,0 +1,267 @@
+import Foundation
+import MailDomain
+import MailEngine
+import Synchronization
+import Testing
+
+// Replay the page offsets and lost writes from gmail-history.test.ts. Only the
+// transport and disk are substituted. A new worker sees only committed bytes.
+private actor Gmail: GmailTransport, GmailHistoryStore {
+  let scope = MailboxScope(account: "test", connection: UUID().uuidString, epoch: "1", generation: "1")
+  private var document: String?
+  private var revision = 0
+  private var files = [String: String]()
+  private var labels = [String: [String]]()
+  private var destination = "Label_1"
+  private var head = 1
+  private var rejectCommit = false
+  private var rejectToken = false
+  private var failures = 0
+  private var lost = false
+  private var stopped: Int?
+  private var history = [Int: [String: Any]]()
+  private var expired = 0
+  private(set) var pages = [Int]()
+  private(set) var effects = 0
+  private(set) var requests = 0
+
+  init(count: Int) {
+    for index in 1...count { labels[String(index)] = ["INBOX", "UNREAD", "Label_2"] }
+  }
+
+  func worker() -> MailboxWorker { MailboxWorker(mailbox: self, profile: "personal") }
+
+  func read() -> MailboxDocument {
+    MailboxDocument(revision: .init(scope: scope, number: revision), document: document, cacheOnly: false)
+  }
+
+  func segment(_ name: String) throws(MailboxFailure) -> String {
+    guard let file = files[name] else { throw .unavailable }
+    return file
+  }
+
+  func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure) -> MailboxRevision {
+    guard expectedRevision == read().revision else { throw .conflict }
+    if rejectCommit {
+      rejectCommit = false
+      throw .unavailable
+    }
+    self.document = document
+    revision += 1
+    return read().revision
+  }
+
+  func commit(
+    document: String, expectedRevision: MailboxRevision, segments: [String: String], keep: Set<String>
+  ) throws(MailboxFailure) -> MailboxRevision {
+    let next = try commit(document: document, expectedRevision: expectedRevision)
+    files.merge(segments) { _, new in new }
+    files = files.filter { keep.contains($0.key) }
+    return next
+  }
+
+  func interrupt(at offset: Int) { stopped = offset }
+  func failCommit() { rejectCommit = true }
+  func expireToken() { rejectToken = true }
+  func failWrites(_ count: Int) { failures = count }
+  func loseReply() { lost = true }
+  func recreate() { destination = "Label_3" }
+  func expire() { expired = head; head += 1 }
+  func state(_ id: String) -> [String] { labels[id] ?? [] }
+  func change(_ ids: [String], to value: [String]?, event: String) {
+    head += 1
+    for id in ids { labels[id] = value }
+    history[head] = ["id": String(head), event: ids.map { ["message": ["id": $0]] }]
+  }
+
+  func request(_ request: GmailRequest) throws(MailboxFailure) -> GmailReply {
+    func json(_ data: [String: Any]) -> GmailReply {
+      GmailReply(status: 200, body: String(decoding: try! JSONSerialization.data(withJSONObject: data), as: UTF8.self))
+    }
+    func metadata(_ id: String) -> GmailReply {
+      guard let labels = labels[id] else { return GmailReply(status: 404, body: "") }
+      return json(["id": id, "threadId": id, "labelIds": labels,
+        "internalDate": String(1_797_242_400_000 + Int(id)! * 1000)])
+    }
+    switch request {
+    case .profile: return json(["historyId": String(head), "messagesTotal": labels.count])
+    case .labels:
+      return json(["labels": [["id": destination, "name": "Travel", "type": "user"],
+        ["id": "Label_2", "name": "Work", "type": "user"]]])
+    case .list(let label, let token):
+      let start = Int(token ?? "0")!
+      if label == nil { pages.append(start) }
+      if start == stopped { stopped = nil; throw .unavailable }
+      if token != nil && rejectToken { rejectToken = false; return GmailReply(status: 400, body: "") }
+      let ids = labels.filter { entry in label.map(entry.value.contains) ?? true }.keys
+        .compactMap(Int.init).sorted(by: >)
+      let page = ids.dropFirst(start).prefix(label == nil ? 100 : 50)
+      var result: [String: Any] = ["messages": page.map { ["id": String($0)] }]
+      if start + page.count < ids.count { result["nextPageToken"] = String(start + page.count) }
+      return json(result)
+    case .history(let id):
+      let start = Int(id)!
+      if start <= expired { return GmailReply(status: 404, body: "") }
+      var result: [String: Any] = ["historyId": String(head)]
+      if let next = history[start + 1] {
+        result["history"] = [next]
+        if start + 1 < head { result["nextPageToken"] = "more" }
+      }
+      return json(result)
+    case .metadata(let target): return metadata(target.id)
+    case .modify(let target, let add, let remove):
+      requests += 1
+      if failures > 0 { failures -= 1; throw .unavailable }
+      let old = state(target.id)
+      let new = old.filter { !remove.contains($0) } + add.filter { !old.contains($0) }
+      if old != new { effects += 1 }
+      labels[target.id] = new
+      if lost { lost = false; throw .unavailable }
+      return metadata(target.id)
+    }
+  }
+}
+
+private func snapshot(_ inbox: MailboxWorker.Inbox) async throws -> MailboxWorker.Snapshot {
+  var updates = inbox.snapshots.makeAsyncIterator()
+  return try #require(await updates.next())
+}
+
+@Test func expiredHistoryRetainsCacheAndCommitsArrivalsOnce() async throws {
+  let gmail = Gmail(count: 60)
+  let arrivals = Mutex([String]())
+  let worker = MailboxWorker(mailbox: gmail, profile: "personal", arrived: { rows in
+    arrivals.withLock { $0 += rows.map(\.id) }
+  })
+  let inbox = try await worker.open(profile: "personal")
+  await gmail.interrupt(at: 50)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.refresh(allowBackfill: { false }) }
+  #expect(try await snapshot(inbox).rows.count == 50)
+  #expect(try #require(await gmail.read().document).contains(#""pageToken":"50""#))
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await snapshot(inbox).rows.count == 60)
+  try await worker.backfillStep()
+  await gmail.change(["60"], to: nil, event: "messagesDeleted")
+  await gmail.change(["61"], to: ["INBOX", "UNREAD"], event: "messagesAdded")
+  await gmail.expire()
+  await gmail.interrupt(at: 50)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.refresh(allowBackfill: { false }) }
+  #expect(try await snapshot(inbox).rows.contains { $0.message.id == "1" })
+  #expect(try await worker.historyPage(0, in: inbox).count == 60)
+  try await worker.refresh(allowBackfill: { false })
+  let restored = try await snapshot(inbox)
+  #expect(restored.rows.count == 60)
+  #expect(!restored.rows.contains { $0.message.id == "60" })
+  #expect(restored.rows.first?.message.id == "61")
+  await gmail.change(["62", "62"], to: ["INBOX", "UNREAD"], event: "messagesAdded")
+  await gmail.change(["61"], to: ["INBOX"], event: "labelsRemoved")
+  await gmail.failCommit()
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.refresh(allowBackfill: { false }) }
+  #expect(arrivals.withLock { $0 }.isEmpty)
+  #expect(try #require(await gmail.read().document).contains(#""historyId":"4""#))
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.backfillStep()
+  let final = try await snapshot(inbox)
+  #expect(final.rows.count == 61 && final.rows[1].message.unread == false)
+  #expect(arrivals.withLock { $0 } == ["62"])
+  #expect(try #require(await gmail.read().document).contains(#""historyId":"6""#))
+  #expect(try await worker.historyPage(0, in: inbox).map(\.message) == final.rows.map(\.message))
+}
+
+@Test func interruptedBackfillReopensAtCommittedPageAndFoldsChanges() async throws {
+  let gmail = Gmail(count: 500)
+  let first = await gmail.worker()
+  try await first.refresh(allowBackfill: { false })
+  try await first.backfillStep()
+  try await first.backfillStep()
+  await gmail.failCommit()
+  await #expect(throws: MailboxFailure.unavailable) { try await first.backfillStep() }
+  let worker = await gmail.worker()
+  let inbox = try await worker.open(profile: "personal")
+  let paused = try await snapshot(inbox)
+  #expect(paused.downloaded == 200 && paused.rows.count == 200 && paused.total == 500)
+  while try await worker.backfillStep() {}
+  #expect(await gmail.pages == [0, 100, 200, 200, 300, 400])
+  var saved = [String]()
+  for index in 0..<5 { saved += try await worker.historyPage(index, in: inbox).map(\.message.id) }
+  #expect(saved == (1...500).reversed().map(String.init))
+  await gmail.change((1...200).map(String.init), to: ["INBOX"], event: "labelsRemoved")
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await !worker.backfillStep())
+  let last = try await worker.historyPage(4, in: inbox)
+  #expect(last.count == 100 && last.allSatisfy { !$0.message.unread })
+}
+
+@Test func lostMoveAndRecreatedLabelKeepLaterActions() async throws {
+  let gmail = Gmail(count: 400)
+  let first = await gmail.worker()
+  try await first.refresh(allowBackfill: { false })
+  for _ in 0..<3 { try await first.backfillStep() }
+  let inbox = try await first.open(profile: "personal")
+  let older = try await first.historyPage(2, in: inbox)
+  let target = older[50]
+  try await first.organize(.move(to: "Label_1", from: "Label_2"), target, in: inbox)
+  await gmail.loseReply()
+  await #expect(throws: MailboxFailure.unavailable) { try await first.reconnect() }
+  let worker = await gmail.worker()
+  try await worker.reconnect()
+  #expect(await gmail.requests == 1)
+  #expect(await gmail.state(target.message.id) == ["INBOX", "UNREAD", "Label_1"])
+  let window = try await worker.open(profile: "personal")
+  let row = try await worker.historyPage(2, in: window)[51]
+  try await worker.organize(.move(to: "Label_1", from: "INBOX"), row, in: window)
+  await gmail.failWrites(1)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  await gmail.recreate()
+  let next = try #require(try await snapshot(window).rows.first)
+  try await worker.organize(.read, next, in: window)
+  try await worker.reconnect()
+  try await worker.backfillStep()
+  let result = try await snapshot(window)
+  #expect(result.rejected != nil && result.pending == 0 && result.complete)
+  #expect(await gmail.effects == 2)
+  #expect(await gmail.state(row.message.id) == ["INBOX", "UNREAD", "Label_2"])
+  #expect(await gmail.state(next.message.id) == ["INBOX", "Label_2"])
+  #expect(try await worker.historyPage(2, in: window)[50].message.labels.contains("Label_1"))
+}
+
+@Test func expiredPageKeepsEarlierPassUntilReplacementFinishes() async throws {
+  let gmail = Gmail(count: 150)
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  try await worker.backfillStep()
+  await gmail.expireToken()
+  try await worker.backfillStep()
+  let reopened = await gmail.worker()
+  let window = try await reopened.open(profile: "personal")
+  #expect(try await reopened.historyPage(0, in: window).count == 100)
+  try await reopened.refresh()
+  #expect(await gmail.pages == [0, 100, 0, 100])
+  #expect(try await snapshot(window).downloaded == 150)
+}
+
+@Test(arguments: [MailboxWorker.Recovery.retry, .discard])
+func blockedActionResumesTheTailAfterRecovery(recovery: MailboxWorker.Recovery) async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await snapshot(inbox).rows.first)
+  try await worker.organize(.read, row, in: inbox)
+  try await worker.organize(.star, row, in: inbox)
+  await gmail.failWrites(5)
+  for _ in 0..<6 {
+    await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  }
+  let blocked = try await snapshot(inbox)
+  #expect(blocked.pending == 2 && blocked.rows.first?.message.unread == false)
+  #expect(await gmail.requests == 5)
+  let reopened = await gmail.worker()
+  try await reopened.recover(try #require(blocked.blocked), recovery)
+  let window = try await reopened.open(profile: "personal")
+  let settled = try await snapshot(window)
+  #expect(settled.pending == 0 && settled.rows.first?.message.labels.contains("STARRED") == true)
+  #expect(settled.rows.first?.message.unread == (recovery == .discard))
+  #expect(await gmail.effects == (recovery == .discard ? 1 : 2))
+}

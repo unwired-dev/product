@@ -8,6 +8,7 @@
     case authorizedRecovery, rotationRecovery, revokedRead, profileAssignment
     case identitySeparation, removalFence, redirectBinding
     case scopedCommit, lockedStore, restart, singleEffect, passiveDocument, plainFallback
+    case historyExpiry, backfillRestart, moveRecovery, blockedQueue, pageExpiry
     case labelRecovery, remoteConsent, sendAuthorization, noResubmission
     case syntheticHandoff, encryptedQueue, actionIsolation, pendingUndo, scopedSelection
   }
@@ -44,6 +45,7 @@
   private let bridge = "native/private-inbox/bridge"
   private let registration = "\(bridge)/UnwiredRegistration.swift"
   private let archive = "\(client)/Tests/MailClientTests/ArchiveTests.swift"
+  private let gmail = "\(client)/Tests/MailClientTests/GmailTests.swift"
   private let reader = "\(client)/Tests/MailClientTests/ReaderTests.swift"
 
   private func maintained(_ suite: String, _ name: String) -> Reference {
@@ -111,6 +113,28 @@
             "native/private-inbox/integration/MailboxAdapterTests.swift",
             "@Test @MainActor func swiftAndBridgeShareOneEncryptedMailbox("),
           covers: [.scopedCommit, .lockedStore])
+      ]),
+    Workflow(
+      inputs: [
+        Reference("\(core)/src/gmail-reader.ts", "function createGmailReader("),
+        Reference("\(core)/src/gmail-history.ts", "export const foldStep"),
+        Reference("\(core)/src/gmail-actions.ts", "export const gmailAction"),
+        maintained("gmail-inbox", "lists again after Gmail expires the history, keeping cached mail visible"),
+        maintained("gmail-history", "resumes an interrupted backfill after relaunch without rewinding or duplicating mail"),
+        maintained("gmail-history", "rejects a queued move of older mail when Gmail recreates the label under the same name"),
+      ],
+      owner: Reference("\(client)/Sources/MailEngine/GmailReader.swift", "struct GmailReader:"),
+      scenarios: [
+        Scenario(test: Reference(gmail, "func expiredHistoryRetainsCacheAndCommitsArrivalsOnce("),
+          covers: [.historyExpiry]),
+        Scenario(test: Reference(gmail, "func interruptedBackfillReopensAtCommittedPageAndFoldsChanges("),
+          covers: [.backfillRestart]),
+        Scenario(test: Reference(gmail, "func lostMoveAndRecreatedLabelKeepLaterActions("),
+          covers: [.moveRecovery]),
+        Scenario(test: Reference(gmail, "func blockedActionResumesTheTailAfterRecovery("),
+          covers: [.blockedQueue]),
+        Scenario(test: Reference(gmail, "func expiredPageKeepsEarlierPassUntilReplacementFinishes("),
+          covers: [.pageExpiry]),
       ]),
     Workflow(
       inputs: [

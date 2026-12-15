@@ -1,7 +1,7 @@
 import MailDomain
 import PrivateInbox
 
-public struct AppleMailbox: MailboxStore, GmailTransport {
+public struct AppleMailbox: GmailHistoryStore, GmailTransport {
   private let access: GmailMailboxAccess
   public let scope: MailboxScope
 
@@ -33,20 +33,37 @@ public struct AppleMailbox: MailboxStore, GmailTransport {
     } catch { throw failure(error) }
   }
 
+  public func segment(_ name: String) async throws(MailboxFailure) -> String {
+    do { return try await access.segment(name) }
+    catch { throw failure(error) }
+  }
+
+  public func commit(
+    document: String, expectedRevision: MailboxRevision,
+    segments: [String: String], keep: Set<String>
+  ) async throws(MailboxFailure) -> MailboxRevision {
+    guard expectedRevision.scope == scope else { throw .invalidated }
+    do {
+      let number = try await access.commit(
+        document: document, expectedRevision: expectedRevision.number,
+        generation: scope.generation, history: (segments, keep))
+      return MailboxRevision(scope: scope, number: number)
+    } catch { throw failure(error) }
+  }
+
   public func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
     let operation: GmailMailboxAccess.Request
     switch request {
-    case .inbox(let pageToken):
-      operation = .inbox(pageToken: pageToken)
+    case .profile: operation = .profile
+    case .labels: operation = .labels
+    case .history(let id): operation = .history(after: id)
+    case .list(let label, let token): operation = .list(label: label, pageToken: token)
     case .metadata(let message):
       guard message.scope == scope else { throw .invalidated }
       operation = .metadata(message: message.id)
-    case .archive(let message):
+    case .modify(let message, let add, let remove):
       guard message.scope == scope else { throw .invalidated }
-      operation = .archive(message: message.id)
-    case .restore(let message):
-      guard message.scope == scope else { throw .invalidated }
-      operation = .restore(message: message.id)
+      operation = .modify(message: message.id, add: add, remove: remove)
     }
     do {
       let reply = try await access.request(operation)
