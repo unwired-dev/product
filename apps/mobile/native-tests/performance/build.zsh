@@ -18,6 +18,8 @@ ruby apps/apple/create-project.rb --testing
 mkdir -p scratchpad
 mobile=$(mktemp -d "$PWD/scratchpad/mobile.XXXXXXXX")
 trap 'rm -rf -- "$mobile"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 rsync -a --exclude=/ios --exclude=/node_modules apps/mobile/ "$mobile/"
 ln -s "$PWD/apps/mobile/node_modules" "$mobile/node_modules"
 pnpm --dir "$mobile" native:generate --no-install
