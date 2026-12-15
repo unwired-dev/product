@@ -57,21 +57,20 @@ private struct ProfileState {
     return true
   }
 
-  // Keep the first divergent base locally across refreshes. An empty string represents
-  // a missing color or icon, since the wire format only permits nonempty style keys.
+  // Once contested, a field needs an explicit choice unless the two values converge.
   static func mergeEdits(_ known: Fields, into fields: inout Fields) {
     fields["pendingRemoval"] = known["pendingRemoval"]
-    let prior = known["conflictBase"] as? [String: String] ?? [:]
-    var conflicts = [String: String]()
+    let base = known["firstWrite"] as? Fields ?? known
+    let prior = known["conflicts"] as? [String] ?? []
+    var conflicts = [String]()
     var style = [String: String]()
     for key in ["name", "color", "icon"] {
-      let old = known[key] as? String
+      let old = base[key] as? String
       let incoming = fields[key] as? String
       let pending = key == "name" ? (known["pending"] as? String ?? old)
         : ((known["pendingStyle"] as? Fields) ?? known)[key] as? String
-      let base = prior[key] ?? old ?? ""
-      let edited = (pending ?? "") != base && pending != incoming
-      if edited, (incoming ?? "") != base { conflicts[key] = base }
+      let edited = pending != incoming && (prior.contains(key) || pending != old)
+      if edited, prior.contains(key) || incoming != old { conflicts.append(key) }
       if key == "name" {
         if edited { fields["pending"] = pending }
       } else {
@@ -81,7 +80,7 @@ private struct ProfileState {
     if style["color"] != fields["color"] as? String || style["icon"] != fields["icon"] as? String {
       fields["pendingStyle"] = style
     }
-    if !conflicts.isEmpty { fields["conflictBase"] = conflicts }
+    if !conflicts.isEmpty { fields["conflicts"] = conflicts }
   }
 
   // Merge against the latest registration after each network wait, including CAS replies.
@@ -257,7 +256,7 @@ extension SessionVault {
       guard let id = fields["id"] as? String, fields["pendingRemoval"] == nil,
         let name = (fields["pending"] ?? fields["name"]) as? String else { return nil }
       let style = fields["pendingStyle"] as? ProfileState.Fields ?? fields
-      let competing = fields["conflictBase"] == nil ? nil
+      let competing = fields["conflicts"] == nil ? nil
         : fields.filter { ["name", "color", "icon"].contains($0.key) }.compactMapValues { $0 as? String }
       return (id, name, style["color"] as? String, style["icon"] as? String,
         fields["pending"] != nil || fields["pendingStyle"] != nil, competing)
@@ -274,7 +273,7 @@ extension SessionVault {
     var fields = index.map { state.definitions[$0] } ?? ["id": id]
     guard fields["pendingRemoval"] == nil, fields["version"] == nil || fields["name"] != nil
     else { throw WriteFailure.changed }
-    fields["conflictBase"] = nil
+    fields["conflicts"] = nil
     fields["pending"] = fields["name"] as? String == name ? nil : name
     if fields["version"] == nil {
       fields["color"] = color
@@ -302,7 +301,7 @@ extension SessionVault {
   }
 
   private func publishEdits() async throws {
-    for fields in try ProfileState(store.saved().profiles).definitions {
+    for (index, fields) in try ProfileState(store.saved().profiles).definitions.enumerated() {
       guard fields["pendingRemoval"] == nil,
         fields["pending"] != nil || fields["pendingStyle"] != nil else { continue }
       let style = fields["pendingStyle"] as? ProfileState.Fields ?? fields
@@ -312,11 +311,21 @@ extension SessionVault {
       definition["color"] = style["color"]
       definition["icon"] = style["icon"]
       // Publish independent edits, leaving each contested field at the server value.
-      if let conflicts = fields["conflictBase"] as? [String: String] {
-        for key in conflicts.keys { definition[key] = fields[key] }
+      if let conflicts = fields["conflicts"] as? [String] {
+        for key in conflicts { definition[key] = fields[key] }
         if ["name", "color", "icon"].allSatisfy({ definition[$0] as? String == fields[$0] as? String }) {
           continue
         }
+      }
+      // If the creation reply is lost, the next edit is relative to what we sent.
+      if fields["version"] == nil {
+        var current = try ProfileState(store.saved().profiles)
+        guard current.definitions.indices.contains(index),
+          NSDictionary(dictionary: fields).isEqual(to: current.definitions[index])
+        else { throw WriteFailure.changed }
+        current.definitions[index]["firstWrite"] = definition
+        current.state["profiles"] = current.definitions
+        try store.recordProfiles(current.state)
       }
       guard try await commitProfiles([(definition, fields)]) else { throw WriteFailure.changed }
     }

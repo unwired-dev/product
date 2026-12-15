@@ -18,6 +18,7 @@ import Testing
   var proposal: String?
   var acknowledgements = Set<String>()
   var hideRotationOnce = false
+  var loseProfileReply = false
   var staleWrites = 0
   var conflict: StoredPayload?
   var services = [DeviceKeychain]()
@@ -175,6 +176,7 @@ import Testing
               == backend.records[account]?[row.payloadIdentifier]?.updatedAt)
           backend.records[account, default: [:]][row.payloadIdentifier] = row
         }
+        if loseProfileReply { throw URLError(.timedOut) }
         value = ["committed": true, "payloads": try object(rows)] as [String: Any]
       }
     default: return try backend.transport(request)
@@ -472,7 +474,7 @@ extension PrivateInboxTests {
     let a = PreferenceStore(adapter, account: account)
     let b = PreferenceStore(secondAdapter, account: account)
     fixture.backend.offline = true
-    let work = try a.saveProfile(name: " Work ", color: "blue", icon: nil)
+    let work = try a.saveProfile(name: " Work ", color: "green", icon: nil)
     defer { _ = try? a.badges(profile: work, setting: true) }
     #expect(try !a.badges(profile: work, setting: false))
     #expect(try a.badges(profile: "default"))
@@ -482,10 +484,14 @@ extension PrivateInboxTests {
     try await b.selection(.groupByThread, profile: "default", setting: .groupByThread(false))
     await #expect(throws: SessionFailure.unavailable) { try await a.synchronize(.inbox, profile: "default") }
     fixture.backend.offline = false
+    fixture.loseProfileReply = true
+    await #expect(throws: SessionFailure.unavailable) { try await a.publishProfiles() }
+    fixture.loseProfileReply = false
+    try a.saveProfile(editing: #require(a.profiles().first), name: "Work", color: "blue", icon: nil)
     try await a.publishProfiles()
     try await b.publishProfiles()
     let original = try #require(b.profiles().first)
-    #expect(original.name == "Work")
+    #expect(original.name == "Work" && original.color == "blue")
     try a.saveProfile(editing: #require(a.profiles().first), name: "Office", color: "red", icon: nil)
     try b.saveProfile(editing: original, name: "Team", color: "blue", icon: "star")
     try await b.publishProfiles()
@@ -497,7 +503,12 @@ extension PrivateInboxTests {
     try await b.publishProfiles()
     let merged = try #require(b.profiles().first)
     #expect(merged.name == "Team" && merged.color == "red" && merged.icon == "star")
-    try a.saveProfile(editing: competing, name: "Office", color: competing.color, icon: competing.icon)
+    try b.saveProfile(editing: merged, name: "Work", color: merged.color, icon: merged.icon)
+    try await b.publishProfiles()
+    try await a.publishProfiles()
+    let reverted = try #require(a.profiles().first)
+    #expect(reverted.name == "Office" && reverted.competing?["name"] == "Work")
+    try a.saveProfile(editing: reverted, name: "Office", color: reverted.color, icon: reverted.icon)
     try await a.publishProfiles()
     try await b.publishProfiles()
     #expect(try b.profiles().first?.name == "Office")
