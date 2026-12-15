@@ -323,20 +323,20 @@ private actor Transfer: RemoteImages {
   }
 }
 
-@Test func refusedSourcesCannotReturnAsImages() async throws {
-  actor Rejected: RemoteImages {
-    var count = 0
-    func image(_ url: URL) throws(MailboxFailure) -> Data? {
-      count += 1
-      return count == 1 ? Data([0]) : Data(base64Encoded: png)
-    }
-  }
-  let source = Source(try MIMEInput(message: id, bytes: Data(sourceText.utf8)))
-  let transport = Rejected()
+@Test(.timeLimit(.minutes(1))) func refusedSourcesCannotReturnAsImages() async throws {
+  let image = "<img src='https://images.example/photo'>"
+  let html = "Content-Type: text/html\n\n" + image + image
+  let source = Source(try MIMEInput(message: id, bytes: Data(html.utf8)))
+  let transport = Transfer()
   let reader = try await MessageReader.open(id, from: source, transfer: { transport })
   await reader.visibleImages([0])
   await reader.configure(device: .always)
-  #expect(try await reader.remoteImage(at: 0) == nil)
-  #expect(try await reader.remoteImage(at: 0) == nil)
+  var requests = transport.requests.stream.makeAsyncIterator()
+  let request = Task { try await reader.remoteImage(at: 0) }
+  _ = await requests.next()
+  await reader.visibleImages([1])
+  await transport.respond(Data([0]))
+  #expect(try await request.value == nil)
+  #expect(try await reader.remoteImage(at: 1) == nil)
   #expect(await transport.count == 1)
 }

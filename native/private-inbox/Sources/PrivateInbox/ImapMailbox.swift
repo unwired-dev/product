@@ -43,7 +43,7 @@ enum ImapFailure: Error, Equatable {
   case tooLarge
   // The server lacks the extension a request needs, such as MOVE or UIDPLUS.
   case unsupported
-  // The server refused a change to an identified message, such as a move to a removed folder.
+  // The server returned inconsistent message data or refused a change to an identified message.
   case rejected
   // The connection failed after a change was sent, so the server may have applied it.
   case interrupted
@@ -358,7 +358,12 @@ struct SwiftMailImap: ImapProvider {
     // UInt32.max is SwiftMail's wildcard. It must never select a different message.
     guard uid > 0, uid != UID.latest.value, limit > 0, limit <= RegistrationStore.imapMessageLimit
     else { throw ImapFailure.missing }
-    return try await session(account, password, literalLimit: limit) { server in
+    // SwiftMail bounds each FETCH group separately. A second matching group can be
+    // buffered until the tagged reply. Limit both buffers to a single range each.
+    let window = min(limit, 1024 * 1024)
+    return try await session(account, password, literalLimit: window) { server in
+      // Every range must belong to the same selection and UIDVALIDITY check.
+      await server.setReconnectsInsideCommands(false)
       let selection = try await Self.examine(server, folder: folder)
       guard selection.uidValidity.value == uidValidity else { throw ImapFailure.changed }
       guard
@@ -373,15 +378,23 @@ struct SwiftMailImap: ImapProvider {
       let whole = try JSONDecoder().decode(SwiftMail.Section.self, from: Data(#"{"numbers":[]}"#.utf8))
       guard whole.components.isEmpty else { throw ImapFailure.unsupported }
       do {
-        // Request one extra octet so a larger message cannot look complete at the cap.
-        let raw = try await server.fetchPart(section: whole, of: UID(uid), offset: 0, count: limit + 1)
-        guard raw.count <= limit else { throw ImapFailure.tooLarge }
-        guard raw.count == size else { throw ImapFailure.changed }
-        return raw
+        var raw = Data()
+        while true {
+          try Task.checkCancellation()
+          // Ask for one extra byte at the end, including when the last window was full.
+          let remaining = size - raw.count
+          let count = min(window, remaining + 1)
+          let part = try await server.fetchPart(
+            section: whole, of: UID(uid), offset: raw.count, count: count)
+          guard part.count <= limit - raw.count else { throw ImapFailure.tooLarge }
+          guard part.count == min(remaining, count) else { throw ImapFailure.rejected }
+          raw.append(part)
+          if part.count < count { return raw }
+        }
       } catch PartialFetchError.messageNotFound {
         throw ImapFailure.missing
       } catch PartialFetchError.invalidResponse {
-        throw ImapFailure.changed
+        throw ImapFailure.rejected
       }
     }
   }

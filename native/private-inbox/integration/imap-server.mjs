@@ -67,6 +67,8 @@ openssl(
   file('server.pem'),
 );
 
+const windowSize = 1024 * 1024;
+const messageLimit = 40 * windowSize;
 const raw = Buffer.from(
   'Subject: Controlled IMAP\r\nContent-Type: text/plain\r\n\r\nControlled body\r\n',
 );
@@ -101,10 +103,10 @@ const namedUid = (command) =>
   Number(/^UID FETCH (?<uid>1[256]) /u.exec(command)?.groups?.uid ?? 11);
 // The metadata a FETCH asks for, for the message it names.
 // fallow-ignore-next-line complexity -- Exercised by the hosted native TLS test; the static JS test graph cannot see its real SwiftMail callers.
-const metadataFields = (command, uid) => [
+const metadataFields = (command, uid, size = raw.length) => [
   `UID ${uid}`,
   ...(command.includes('FLAGS') ? [String.raw`FLAGS (\Flagged)`] : []),
-  ...(command.includes('RFC822.SIZE') ? [`RFC822.SIZE ${raw.length}`] : []),
+  ...(command.includes('RFC822.SIZE') ? [`RFC822.SIZE ${size}`] : []),
   ...(command.includes('INTERNALDATE')
     ? ['INTERNALDATE "11-Oct-2026 10:00:00 +0000"']
     : []),
@@ -460,7 +462,60 @@ const answerChange = (socket, session, { tag, command }) => {
   }
   return true;
 };
-const invalidBodies = new Map([
+const bodyReplies = new Map([
+  [
+    'full-size',
+    (socket, tag, command) => {
+      const match = /BODY\.PEEK\[\]<(?<offset>\d+)\.(?<count>\d+)>/u.exec(
+        command,
+      );
+      const offset = Number(match.groups.offset);
+      assert.ok(offset <= messageLimit && offset % windowSize === 0);
+      const remaining = messageLimit - offset;
+      assert.equal(
+        Number(match.groups.count),
+        Math.min(windowSize, remaining + 1),
+      );
+      const bytes = Buffer.alloc(
+        Math.min(windowSize, remaining),
+        offset / windowSize,
+      );
+      socket.write(`* 1 FETCH (UID 11 BODY[]<${offset}> {${bytes.length}}\r\n`);
+      socket.write(bytes);
+      socket.write(`)\r\n${tag} OK Read\r\n`);
+      if (remaining === 0) {
+        operations.add('source-full');
+      }
+    },
+  ],
+  [
+    'repeated-group',
+    (socket, tag) => {
+      operations.add('source-repeated');
+      const group = `* 1 FETCH (UID 11 BODY[]<0> {${raw.length}}\r\n${raw})\r\n`;
+      socket.write(`${group}${group}${tag} OK Read\r\n`);
+    },
+  ],
+  [
+    'oversized-group',
+    (socket) => {
+      // The first FETCH is complete. A second group must not buffer a full message.
+      operations.add('source-oversized-group');
+      socket.write(
+        `* 1 FETCH (UID 11 BODY[]<0> {${raw.length}}\r\n${raw})\r\n`,
+      );
+      socket.write(`* 1 FETCH (UID 11 BODY[]<0> {${messageLimit}}\r\n`);
+    },
+  ],
+  [
+    'short-source',
+    (socket, tag) => {
+      operations.add('source-short');
+      socket.write(
+        `* 1 FETCH (UID 11 BODY[]<0> {1}\r\na)\r\n${tag} OK Read\r\n`,
+      );
+    },
+  ],
   [
     'wrong-source',
     (socket, tag) => {
@@ -492,7 +547,7 @@ const invalidBodies = new Map([
       operations.add('source-split');
       socket.write(`* 1 FETCH (UID 11 BODY[]<0> {${raw.length}}\r\n`);
       socket.write(raw);
-      socket.write(` BODY[]<0> {${40 * 1024 * 1024}}\r\n`);
+      socket.write(` BODY[]<0> {${windowSize}}\r\n`);
     },
   ],
 ]);
@@ -543,20 +598,19 @@ const answerFetch = (socket, session, { tag, command }) => {
     );
   } else if (command.includes('BODY.PEEK[]')) {
     operations.add('body');
-    assert.ok(command.includes(`BODY.PEEK[]<0.${40 * 1024 * 1024 + 1}>`));
-    const invalid = invalidBodies.get(session.user);
+    const reply = bodyReplies.get(session.user);
     if (command.startsWith('UID FETCH 12 ')) {
       operations.add('oversized');
       // Send only the hostile declaration. The native parser must refuse before waiting
       // for or retaining payload; a timeout is a regression, not a passing refusal.
       socket.write(`* 1 FETCH (UID 12 BODY[]<0> {${40 * 1024 * 1024 + 1}}\r\n`);
-    } else if (invalid) {
-      invalid(socket, tag);
+    } else if (reply) {
+      reply(socket, tag, command);
     } else if (session.user === 'stalled-source') {
       // Sends the first bytes of a larger source, then nothing: the transfer ends early only
       // when the client cancels the read and closes its session.
-      socket.write(`* 1 FETCH (UID 11 BODY[]<0> {${1024 * 1024}}\r\n`);
-      socket.write(raw);
+      socket.write(`* 1 FETCH (UID 11 BODY[]<0> {${raw.length}}\r\n`);
+      socket.write(raw.subarray(0, 1));
       stalling = true;
       socket.once('close', () => {
         stalling = false;
@@ -597,6 +651,7 @@ const answerFetch = (socket, session, { tag, command }) => {
     const fields = metadataFields(
       command,
       session.large ? 511 : namedUid(command),
+      session.user === 'full-size' ? messageLimit : raw.length,
     );
     socket.write(
       `* ${session.large ? 500 : 1} FETCH (${fields.join(' ')})\r\n${tag} OK Completed\r\n`,
@@ -809,6 +864,10 @@ process.on('SIGTERM', () => {
       'shared-refused',
       'source-cancelled',
       'source-duplicate',
+      'source-full',
+      'source-oversized-group',
+      'source-repeated',
+      'source-short',
       'source-section',
       'source-split',
       'source-wrong',

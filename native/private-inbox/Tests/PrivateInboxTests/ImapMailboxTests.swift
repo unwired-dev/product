@@ -941,16 +941,15 @@ extension PrivateInboxTests {
     } catch {
       #expect(String(reflecting: Swift.type(of: error)).hasSuffix("IMAPDecoderError"))
     }
-    // The server sends a source's first bytes and then nothing. Cancelling the read closes its
-    // session at once, long before SwiftMail's command timeout; the fixture records the close.
     func fixtureAccount(_ user: String) throws -> ImapAccount {
       try JSONDecoder().decode(
         ImapAccount.self,
         from: Data(#"{"host":"localhost","port":\#(port),"username":"\#(user)"}"#.utf8))
     }
     for (user, failure) in [
-      ("wrong-source", ImapFailure.missing), ("wrong-section", .changed),
-      ("duplicate-source", .changed), ("split-source", .tooLarge),
+      ("wrong-source", ImapFailure.missing), ("wrong-section", .rejected),
+      ("duplicate-source", .rejected), ("split-source", .tooLarge),
+      ("repeated-group", .rejected), ("short-source", .rejected),
     ] {
       await #expect(throws: failure) {
         _ = try await provider.message(
@@ -958,6 +957,23 @@ extension PrivateInboxTests {
           uidValidity: 7, uid: 11, limit: RegistrationStore.imapMessageLimit)
       }
     }
+    do {
+      _ = try await provider.message(
+        try fixtureAccount("oversized-group"), password: "synthetic-password", folder: "INBOX",
+        uidValidity: 7, uid: 11, limit: RegistrationStore.imapMessageLimit)
+      Issue.record("Expected a second full-message declaration to fail before its payload")
+    } catch {
+      #expect(String(reflecting: Swift.type(of: error)).hasSuffix("IMAPDecoderError"))
+    }
+    let fullSource = try await provider.message(
+      try fixtureAccount("full-size"), password: "synthetic-password", folder: "INBOX",
+      uidValidity: 7, uid: 11, limit: RegistrationStore.imapMessageLimit)
+    try #require(fullSource.count == RegistrationStore.imapMessageLimit)
+    for window in 0..<40 {
+      #expect(fullSource[window * 1024 * 1024] == UInt8(window))
+    }
+    // The server sends a source's first bytes and then nothing. Cancelling the read closes its
+    // session at once, long before SwiftMail's command timeout; the fixture records the close.
     let read = Task {
       try await provider.message(
         try fixtureAccount("stalled-source"), password: "synthetic-password", folder: "INBOX",

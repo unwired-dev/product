@@ -505,12 +505,17 @@ error from the previous generation leaves the reopened Inbox unchanged.
 ## Reading
 
 Opening a message downloads its source (up to 40 MiB). After checking
-UIDVALIDITY, UID and advertised size, the vault requests the whole message from
-offset zero with a range one byte beyond the limit. The parser refuses a literal
-over the limit before buffering it. SwiftMail's ranged fetch checks the response
-UID, section and origin and refuses repeated body literals. Only a source matching
-the advertised length reaches MIME parsing. A server that omits the partial
-origin or returns inconsistent metadata leaves the message unavailable.
+UIDVALIDITY, UID and advertised size, the vault reads the whole-message section
+in ranges of at most 1 MiB. It checks each response UID, section and offset
+and probes one byte beyond the advertised end. Only a source matching the
+advertised length reaches MIME parsing. Inconsistent ranges leave the read
+unavailable without invalidating the folder.
+
+SwiftMail limits each FETCH group separately. The parser refuses declarations
+above 1 MiB before buffering them. The ranged fetch rejects duplicate literals
+in a matching group. Two separate matching groups can each buffer a range
+before SwiftMail rejects the command. Neither range enters the assembled
+message in that case.
 
 The reader retains the parsed readable body and admitted inline images in the Bounded
 Encrypted Body Cache for later opens without the server.

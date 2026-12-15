@@ -185,13 +185,15 @@ public actor MessageReader {
     }
     try await validate()
     try check()
-    guard !task.isCancelled, authorized, nearby.contains(index) else { return nil }
+    // Visibility cancels the transfer only when no occurrence of this URL is wanted.
+    // A refusal applies to every occurrence even if the initiating one scrolled away.
+    guard !task.isCancelled, authorized else { return nil }
     var validation = ImageBudget()
     guard let data, let image = validation.admit(data, remote: true) else {
       refused.insert(key)
       return nil
     }
-    guard budget.reserve(image) else { return nil }
+    guard nearby.contains(index), budget.reserve(image) else { return nil }
     displayed.insert(index)
     loaded[key] = image
     return image
