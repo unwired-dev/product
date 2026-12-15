@@ -14,7 +14,29 @@
     let rich: ReaderBody.Rich
     @Binding var fallback: Bool
 
+    // A Mac selection can take one fresh, fully loaded blank view. Never return a
+    // used view to the spare slot, even when two windows open messages together.
+    #if os(macOS)
+      private static var spare: (view: WKWebView, delegate: Coordinator)?
+    #endif
+
     final class Coordinator: NSObject, WKNavigationDelegate {
+      #if os(macOS)
+        var ready = false
+
+        func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+          if view === spare?.view {
+            ready = true
+          } else if spare == nil {
+            let blank = makeBlankView()
+            let delegate = Coordinator { spare = nil }
+            spare = (blank, delegate)
+            blank.navigationDelegate = delegate
+            blank.loadHTMLString("", baseURL: nil)
+          }
+        }
+      #endif
+
       let fail: () -> Void
       init(fail: @escaping () -> Void) { self.fail = fail }
 
@@ -41,13 +63,28 @@
 
     func makeCoordinator() -> Coordinator { Coordinator { fallback = true } }
 
-    private func makeView(_ context: Context) -> WKWebView {
+    private static func makeBlankView() -> WKWebView {
       let config = WKWebViewConfiguration()
       config.websiteDataStore = .nonPersistent()
       config.defaultWebpagePreferences.allowsContentJavaScript = false
       let view = WKWebView(frame: .zero, configuration: config)
-      view.navigationDelegate = context.coordinator
       view.allowsLinkPreview = false
+      return view
+    }
+
+    private func makeView(_ context: Context) -> WKWebView {
+      let view: WKWebView
+      #if os(macOS)
+        if let spare = Self.spare, spare.delegate.ready {
+          Self.spare = nil
+          view = spare.view
+        } else {
+          view = Self.makeBlankView()
+        }
+      #else
+        view = Self.makeBlankView()
+      #endif
+      view.navigationDelegate = context.coordinator
       view.loadHTMLString(rich.document, baseURL: nil)
       return view
     }

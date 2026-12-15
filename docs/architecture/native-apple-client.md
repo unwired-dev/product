@@ -10,9 +10,11 @@ product design. Start from the maintained clients, their tests and the current
 The [owner decision and parity ledger](https://github.com/unwired-dev/product/issues/4267#issuecomment-7694298598)
 authorize a three-week pilot against the maintained clients at
 [`420990da9`](https://github.com/unwired-dev/product/commit/420990da93c9261fb480783835b9135941f4dffc).
-Compare cached mailbox navigation on matched Release builds. Reference-device
-measurements remain deferred. Stop at [#4274](https://github.com/unwired-dev/product/issues/4274)
-for owner approval before a full migration. The pilot must demonstrate safe
+Compare cached mailbox navigation on matched Release builds. The [#4274 decision](https://github.com/unwired-dev/product/issues/4274)
+authorized only a bounded extension for synthetic Send, a matched Mac comparison
+and a [reader estimate](../research/native-message-processing.md#reader-parity-estimate).
+Physical-device measurements and owner approval remain with
+[#4318](https://github.com/unwired-dev/product/issues/4318). The pilot must demonstrate safe
 data access, a measurable benefit and a credible route to parity.
 
 ## Scope and approval
@@ -286,7 +288,7 @@ warm-cache launch at most 1 second p95, cached switches and opens at most 200 ms
 p95, empty composer at most 300 ms p95, next-frame editing feedback and no
 100 ms stalls. Test only implemented interactions at each stage; missing hardware
 or workflows remain deferred, never passing. Bring the evidence to
-[#4274](https://github.com/unwired-dev/product/issues/4274) for owner approval
+[#4318](https://github.com/unwired-dev/product/issues/4318) for owner approval
 before proceeding. Stop or narrow the rewrite if the benefit is immaterial,
 evidence is missing or the data and delivery checks fail.
 

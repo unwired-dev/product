@@ -46,7 +46,7 @@ in separate WebKit views outside the engine. Neither can call a provider.
 ## Build the pilot
 
 The [client package](../../native/mail-client/Package.swift) has five production
-library targets and one test-support target. Only `AppleAdapters` depends on the
+library targets and one test-support target. Among library targets only `AppleAdapters` depends on the
 existing [PrivateInbox package](../../native/private-inbox/Package.swift).
 The ordinary app builds have no admitted account. They have separate pilot identifiers
 (`dev.unwired.pilot.mobile` and `dev.unwired.pilot.mac`), no production service
@@ -142,6 +142,22 @@ belongs to [#4295](https://github.com/unwired-dev/product/issues/4295) after
 rollout and retirement approval. The worker owns Profile selection, document
 decoding, retry and reconciliation.
 
+### Synthetic Send
+
+The [replay](../../native/mail-client/Sources/MailEngine/PilotSend.swift) starts
+with one admitted synthetic Gmail message. The [package test](../../native/mail-client/Tests/MailClientTests/SendTests.swift)
+uses the vault's `DeliveryExecution` with a controlled clock and background grant.
+MailScenarios stands in for Convex, local storage and Gmail with disposable files.
+Only the opaque delivery and device IDs participate in the claim.
+
+The originating device keeps the original Undo deadline and saves its claim
+before handoff. Expiry after claiming leaves the message claimed. A permitted
+handoff records `unknown` before submission. With no affirmative answer or Sent
+evidence, restart preserves the complete entry and never submits it again.
+The positive control records `sent` after an acknowledgement. This harness
+has no live credentials or production storage. [#4281](https://github.com/unwired-dev/product/issues/4281)
+owns encrypted admission, real authorization, Gmail and Sent reconciliation.
+
 ### Pilot Inbox worker
 
 The account supplies one [MailboxWorker](../../native/mail-client/Sources/MailEngine/MailboxWorker.swift)
@@ -236,7 +252,11 @@ subscribes per window. It clears the selection when the message leaves the Inbox
 the subscription ends. The worker checks the subscription before and after the
 encrypted body read. Only [MailContent](../../native/mail-client/Sources/MailContent/MailContent.swift)
 output reaches the [nonpersistent reader host](../../apps/apple/Shared/IsolatedDocument.swift).
-Remote content and external navigation stay disabled.
+Remote content and external navigation stay disabled. On Mac, once a document
+loads, the pilot prepares one blank view with a fresh nonpersistent store.
+The next selection takes it only when ready. A view that displayed mail is
+never reused. The [Mac benchmark](../native-journeys.md#swift-mac-warm-cache-comparison)
+measures the cost across both connections.
 
 Run the [signed journey](../native-journeys.md#swift-inbox-pilot) separately from the
 package replay. The controlled session does not qualify live authorization, release
@@ -276,7 +296,7 @@ accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) 
 | Encrypted Inbox          | Both maintained Inbox stores and registration bridges                                                              | [AppleMailbox](#pilot-mailbox-access) shares the vault. The signed mailbox probe compares scope, revisions and locked storage. Keep the underlying vault.                                                                                            |
 | Offline Archive and Undo | Both Inbox stores and the maintained replay adapter using synthetic Gmail                                          | [MailEngine](#compare-archive-across-restarts) replays the same trace across restart and checks effective changes. Keep the trace for Swift and the separate Gmail backfill regression for lost label replies.                                       |
 | Cached reader            | Both message views use the sanitizer and remote consent policy. Both composers also import `react-native-webview`. | `MailContent.readerBody` and `ReaderTests` cover passive output and plain fallback. Keep consent tests and each host's WebView dependency through its last importer. The [signed pilot](#signed-inbox-pilot) exercises WebKit and the scoped reader. |
-| Lost Send reply          | Both maintained Outboxes                                                                                           | Retain mail-core authorization and recovery tests through Swift fault injection and delivery qualification. The pilot has no live Send authority.                                                                                                    |
+| Lost Send reply          | Both maintained Outboxes                                                                                           | [Synthetic Send](#synthetic-send) covers restart after a lost reply. Retain mail-core authorization and recovery tests through live delivery qualification.                                                                                          |
 | Comparison builds        | Expo and React Native macOS release and journey runners                                                            | Retain each host's `native:build` and the `open-read-relaunch` build and journey fixture. Keep synthetic selection outside distribution builds.                                                                                                      |
 
 ### Allowed direct imports
