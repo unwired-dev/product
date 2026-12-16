@@ -154,6 +154,21 @@ import Testing
   #expect(fixture.inputs.last == #"{"operation":"generate","prompt":"Lunch?"}"#)
 }
 
+@Test @MainActor func rewriteKeepsUnselectedParagraph() async throws {
+  let fixture = AssistanceFixture()
+  fixture.allowed = ["personal"]
+  fixture.answer = "Short"
+  let composer = fixture.settings.session(profile: "personal")
+  var draft = Draft.Sender(connection: "home", address: "me@example.org").message()
+  draft.body = Draft.paragraphs("One\nTwo\nKeep")
+  draft.body[1].kind = .numbered
+  composer.draft(draft, selection: 0..<8, action: .edit(.shorten))
+  await composer.task?.value
+  guard case .preview(let preview) = composer.state else { Issue.record("Missing rewrite"); return }
+  _ = try draft.apply(preview)
+  #expect(draft.body == Draft.paragraphs("Short\nKeep"))
+}
+
 #if os(macOS)
   import AppKit
 

@@ -53,7 +53,7 @@ extension Array where Element == Draft.Block {
       throw DraftFailure.invalid
     }
     let (first, left, start) = try split(range.lowerBound)
-    let (last, _, right) = try split(range.upperBound)
+    let (last, end, right) = try split(range.upperBound)
     var replacement = blocks
     var caret = range.lowerBound + blocks.text.utf16.count
     if mode == .assistance {
@@ -62,6 +62,9 @@ extension Array where Element == Draft.Block {
       let style = left.last ?? right.first
       let inside = left.last?.link == right.first?.link ? right.first?.link : nil
       let link = range.isEmpty ? inside : start.first?.link
+      // A trailing newline leaves the next block entirely outside the selection.
+      let atStart = last > first && end.isEmpty
+      let lastSelected = atStart ? last - 1 : last
       for index in replacement.indices {
         let spans = (replacement[index].spans ?? []).map { span in
           var run = span
@@ -72,12 +75,22 @@ extension Array where Element == Draft.Block {
           run.link = link
           return run
         }
-        if first + index <= last { replacement[index] = self[first + index] }
+        if index == replacement.count - 1, atStart || !right.isEmpty,
+          index > 0 || (atStart && left.isEmpty)
+        {
+          replacement[index] = self[last]
+        } else if first + index <= lastSelected {
+          replacement[index] = self[first + index]
+        } else {
+          replacement[index] = self[first]
+          let kind = self[lastSelected].kind
+          replacement[index].kind = [.bulleted, .numbered, .quote, .code].contains(kind) ? kind : .paragraph
+        }
         replacement[index].spans = spans
       }
     }
     if mode != .template || (blocks.count == 1 && blocks[0].kind == .paragraph && (!left.isEmpty || !right.isEmpty)) {
-      var line = self[first]
+      var line = mode == .assistance ? replacement[0] : self[first]
       line.spans = left + (replacement[0].spans ?? [])
       replacement[0] = line
       replacement[replacement.count - 1].spans?.append(contentsOf: right)
