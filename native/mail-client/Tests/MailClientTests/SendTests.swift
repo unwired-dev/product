@@ -44,7 +44,12 @@ import Testing
     return await submit(message, prepared: nil, from: mailbox, permitted: permitted)
   }
 
-  func imap(_ mailbox: DeliveryMailbox) throws -> any IMAPTransport { server }
+  var preflightDelay = 0.0
+  func imap(_ mailbox: DeliveryMailbox) throws -> any IMAPTransport {
+    time += preflightDelay
+    preflightDelay = 0
+    return server
+  }
 
   func append(_ message: FrozenMessage, folder: String, session: String, from mailbox: DeliveryMailbox,
     permitted: @escaping @MainActor () -> Bool) async throws

@@ -9,6 +9,12 @@ public struct ListRequest: Codable, Equatable, Sendable {
   var retries: [String]?
   var answered: Bool?
   public internal(set) var sentAt: Double?
+
+  func covers(_ source: InboxMessage) -> Bool {
+    guard let sentAt, message != source.id else { return true }
+    guard let received = try? Date.ISO8601FormatStyle().parse(source.receivedAt) else { return false }
+    return received.timeIntervalSince1970 * 1000 <= sentAt + 14 * 86400_000
+  }
 }
 
 public enum UnsubscribeResult: Sendable, Equatable {
@@ -96,9 +102,9 @@ extension OutboxProcessor {
     let connection = context.scope.connection.id
     let matches = try await list(profile: context.profile).filter {
       $0.draft.connection == connection && $0.epoch == (context.scope.connection.epoch ?? "legacy") &&
-        $0.unsubscribe?.answered == nil && $0.unsubscribe?.key(connection: connection) == request.key(connection: connection)
+        $0.unsubscribe?.answered == nil && $0.unsubscribe?.covers(message) == true && $0.unsubscribe?.key(connection: connection) == request.key(connection: connection)
     }
-    if let current = matches.last {
+    if let current = matches.last(where: { $0.unsubscribe?.message == message.id && $0.unsubscribe?.sentAt != nil }) ?? matches.last {
       if current.unsubscribe?.sentAt != nil { return .sent }
       guard current == retrying, current.state == .unknown || current.state == .failed,
         var original = current.unsubscribe, let to = current.draft.to.first else { return .waiting(current) }
@@ -135,23 +141,32 @@ extension OutboxProcessor {
       draft.subject = subject
       draft.body = Draft.paragraphs(body)
       let message = try await freezeMessage(draft, at: Date(timeIntervalSince1970: at / 1000), provider: sender.provider)
-      let entry = OutboxEntry(id: draft.id, draft: draft, message: message, sendAt: at + 10_000,
+      let entry = OutboxEntry(id: draft.id, draft: draft, message: message, sendAt: at,
         epoch: sender.epoch, state: .waiting, unsubscribe: request)
       return .waiting(try await admitRequest(entry, reader: reader, mailbox: sender, retrying: retrying))
     }
   }
 
   func admitRequest(_ entry: OutboxEntry, reader: MessageReader, mailbox: DeliveryMailbox,
-    retrying: OutboxEntry? = nil) async throws -> OutboxEntry {
+    retrying: OutboxEntry? = nil, status: InvitationStatus? = nil) async throws -> OutboxEntry {
     guard let context = reader.context, entry.validPurpose else { throw DraftFailure.invalid }
     if mailbox.provider == .imap {
       _ = try entry.envelope()
       try await requireSent(mailbox)
     }
+    if let status, try await invitationStatus(reader) != status { throw DraftFailure.stale }
     try await reader.requireCurrent()
     let (_, admitted) = try await repository.update { document in
       guard try sender(for: context) == mailbox, try !document.hasDelivery(entry.id) else { throw DraftFailure.stale }
-      let existing = try document.entries.last { $0.unsubscribe?.answered == nil && entry.sameRequest(as: $0) }
+      let entries = try document.entries
+      if let event = entry.invitation, entries.contains(where: {
+        $0.draft.connection == mailbox.connection && $0.epoch == mailbox.epoch && $0.state != .failed &&
+          $0.invitation?.uid == event.uid && $0.invitation?.recurrence == event.recurrence &&
+          ($0.invitation?.sequence ?? -1) > event.sequence
+      }) { throw DraftFailure.stale }
+      let existing = entries.last {
+        $0.unsubscribe?.answered == nil && $0.unsubscribe?.covers(context.row.message) != false && entry.sameRequest(as: $0)
+      }
       if entry.unsubscribe != nil, existing != retrying {
         if let existing { return existing }
         throw DraftFailure.stale
@@ -159,8 +174,10 @@ extension OutboxProcessor {
       if let existing, existing.state == .failed {
         try document.replace(existing, with: nil)
       } else if let existing, retrying == nil { return existing }
-      try document.replace(nil, with: entry)
-      return entry
+      var admitted = entry
+      admitted.sendAt = now().rounded(.down) + 10_000
+      try document.replace(nil, with: admitted)
+      return admitted
     }
     schedule(at: admitted.sendAt)
     return admitted

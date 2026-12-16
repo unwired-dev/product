@@ -50,9 +50,12 @@ extension MailboxStore {
   }
 
   // A stale answer cannot replace a newer choice. Unrelated mailbox commits can be retried.
-  func saveResponse(_ next: InvitationRecord?, replacing previous: InvitationRecord?, revision: InvitationRecord) async throws {
+  @discardableResult
+  func saveResponse(_ next: InvitationRecord?, replacing previous: InvitationRecord?, revision: InvitationRecord,
+    expected: Int? = nil) async throws -> (base: Int, saved: Int) {
     for attempt in 0...2 {
       let (base, records) = try await invitationHistory()
+      guard expected == nil || expected == base.revision.number else { throw MailboxFailure.invalidated }
       guard !base.cacheOnly, let text = base.document,
         var fields = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
       else { throw MailboxFailure.unavailable }
@@ -65,10 +68,11 @@ extension MailboxStore {
       fields["responses"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(updated))
       let value = String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
       do {
-        _ = try await commit(document: value, expectedRevision: base.revision)
-        return
+        let saved = try await commit(document: value, expectedRevision: base.revision)
+        return (base.revision.number, saved.number)
       } catch MailboxFailure.conflict where attempt < 2 { continue }
     }
+    throw MailboxFailure.conflict
   }
 }
 
@@ -95,9 +99,12 @@ extension OutboxProcessor {
     let latest = records.filter { $0.matches(event) }.max { $0.sequence < $1.sequence }
     if let latest, latest.sequence > event.sequence { return .older(latest) }
     if sender.provider == .imap {
-      let entries = try await list(profile: context.profile)
-      if let pending = entries.first(where: { $0.draft.connection == sender.connection && $0.epoch == sender.epoch &&
-        $0.invitation?.matches(event) == true && $0.invitation?.sequence == event.sequence }) {
+      let entries = try await list(profile: context.profile).filter {
+        $0.draft.connection == sender.connection && $0.epoch == sender.epoch && $0.invitation?.matches(event) == true
+      }
+      if let newer = entries.filter({ $0.state != .failed }).compactMap(\.invitation).max(by: { $0.sequence < $1.sequence }),
+        newer.sequence > event.sequence { return .older(newer) }
+      if let pending = entries.last(where: { $0.invitation?.sequence == event.sequence }) {
         return .pending(pending)
       }
     }
@@ -119,6 +126,17 @@ extension OutboxProcessor {
     switch status {
     case .unavailable, .receiveOnly, .older: return status
     case .pending(let entry) where entry.state != .failed: return status
+    case .pending(let failed):
+      let (_, history) = try await context.worker.mailbox.invitationHistory()
+      if let confirmed = history.first(where: { $0.matches(event) && $0.sequence == event.sequence &&
+        $0.at != nil && $0.choice == choice }) {
+        try await reader.requireCurrent()
+        _ = try await repository.update { document in
+          guard try self.sender(for: context).epoch == failed.epoch else { throw DraftFailure.stale }
+          try document.replace(failed, with: nil)
+        }
+        return .sent(confirmed)
+      }
     case .sent(let answer):
       guard answer.choice != choice else { return status }
       previous = answer
@@ -145,17 +163,15 @@ extension OutboxProcessor {
     try await reader.requireCurrent()
     guard try sender(for: context) == mailbox else { throw DraftFailure.stale }
     if mailbox.provider == .imap {
-      guard try await invitationStatus(reader) == status else { throw DraftFailure.stale }
       answer.summary = event.summary
-      let entry = OutboxEntry(id: draft.id, draft: draft, message: frozen, sendAt: at + 10_000,
+      let entry = OutboxEntry(id: draft.id, draft: draft, message: frozen, sendAt: at,
         epoch: mailbox.epoch, state: .waiting, invitation: answer)
-      return .pending(try await admitRequest(entry, reader: reader, mailbox: mailbox))
+      return .pending(try await admitRequest(entry, reader: reader, mailbox: mailbox, status: status))
     }
     guard mailbox.access == .verified else { throw DeliveryFailure.offline }
     answer.kind = "unknown"
     answer.boundary = "=_" + token + "_a"
-    let store = context.worker.mailbox
-    try await store.saveResponse(answer, replacing: previous, revision: answer)
+    try await reader.saveResponse(answer, replacing: previous, revision: answer)
     let permitted = { @MainActor [self] in !Task.isCancelled && (try? sender(for: context)) == mailbox }
     let result: Submission
     do {
@@ -163,17 +179,17 @@ extension OutboxProcessor {
       guard permitted() else { throw DraftFailure.stale }
       result = await vault.submit(frozen, prepared: nil, from: mailbox, permitted: permitted)
     } catch {
-      try await store.saveResponse(previous, replacing: answer, revision: answer)
+      try await reader.saveResponse(previous, replacing: answer, revision: answer)
       throw error
     }
     switch DeliveryAnswer(result, provider: mailbox.provider) {
     case .sent:
       let receipt = answer.confirmed(now().rounded(.down))
-      try await store.saveResponse(receipt, replacing: answer, revision: answer)
+      try await reader.saveResponse(receipt, replacing: answer, revision: answer)
       return .sent(receipt)
     case .unknown: return .unknown(answer)
     case .queued(let reason), .failed(let reason):
-      try await store.saveResponse(previous, replacing: answer, revision: answer)
+      try await reader.saveResponse(previous, replacing: answer, revision: answer)
       throw reason
     case .accepted: throw DraftFailure.invalid
     }
@@ -192,7 +208,7 @@ extension OutboxProcessor {
       from: mailbox, permitted: { [self] in (try? sender(for: context)) == mailbox })
     guard found != nil else { return status }
     let receipt = answer.confirmed(now().rounded(.down))
-    try await context.worker.mailbox.saveResponse(receipt, replacing: answer, revision: answer)
+    try await reader.saveResponse(receipt, replacing: answer, revision: answer)
     return .sent(receipt)
   }
 }

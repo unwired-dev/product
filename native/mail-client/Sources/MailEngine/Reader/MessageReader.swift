@@ -116,9 +116,23 @@ public actor MessageReader {
     guard !closed else { throw MailboxFailure.invalidated }
   }
 
+  // A Graph search is pinned to one mailbox revision. Advance only through
+  // this reader's own consecutive response writes, never an intervening sync.
+  private var responseRevision: Int?
+
+  func saveResponse(_ next: InvitationRecord?, replacing previous: InvitationRecord?, revision: InvitationRecord) async throws {
+    guard let context else { throw MailboxFailure.invalidated }
+    let expected = responseRevision ?? context.row.searchRevision
+    let write = try await context.worker.mailbox.saveResponse(next, replacing: previous, revision: revision,
+      expected: next == revision && next?.kind == "unknown" ? expected : nil)
+    if expected == write.base { responseRevision = write.saved }
+  }
+
   func requireCurrent() async throws {
     try check()
-    try await validate()
+    if let context, let responseRevision {
+      _ = try await context.worker.bodyAccess(context.row, in: context.inbox, acknowledged: responseRevision)
+    } else { try await validate() }
     try check()
   }
 

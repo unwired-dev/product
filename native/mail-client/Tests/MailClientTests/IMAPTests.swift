@@ -21,6 +21,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   private var mode = "MOVE"
   private var closed = 0
   nonisolated let idle = AsyncStream.makeStream(of: Void.self)
+  var invitationSequence = 1
+  func reviseInvitation() { invitationSequence += 1 }
   private var sent = 0
   private var ambiguous = false
   private var combined = false

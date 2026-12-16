@@ -41,6 +41,10 @@ private actor Letters: CachedBodyStore, RemoteImages {
       """
   }
 
+  func newerMessage() {
+    text = text.replacingOccurrences(of: "m1", with: "m2")
+      .replacingOccurrences(of: "1970-01-01", with: "1970-01-16")
+  }
   func replace() { replaced = true }
   func image(_ url: URL) async throws(MailboxFailure) -> Data? {
     Issue.record("Printing loaded a remote resource")
@@ -72,6 +76,19 @@ private actor Letters: CachedBodyStore, RemoteImages {
     var snapshots = inbox.snapshots.makeAsyncIterator()
     let row = try #require(await snapshots.next()?.rows.first)
     return try await worker.presentation(row, in: inbox) { self }
+  }
+}
+
+@Test func weeklyInvitationsSkipMissingLocalTimes() throws {
+  for (start, end, expected) in [
+    ("Europe/Prague:20270321T023000", "UNTIL=20270328T020000Z", ["2027-03-21T01:30:00Z"]),
+    ("Europe/Prague:20270321T023000", "COUNT=2", ["2027-03-21T01:30:00Z", "2027-04-04T00:30:00Z"]),
+    ("Pacific/Apia:20111223T140000", "COUNT=2", ["2011-12-24T00:00:00Z", "2012-01-06T00:00:00Z"])
+  ] {
+    let source = invitation.replacingOccurrences(of: "Pacific Standard Time:20261103T120000", with: start)
+      .replacingOccurrences(of: "DURATION:PT1H", with: "RRULE:FREQ=WEEKLY;" + end)
+    let times = try expected.map { try Date.ISO8601FormatStyle().parse($0).timeIntervalSince1970 * 1000 }
+    #expect(try Invitation(source).weeklyStarts == times)
   }
 }
 
@@ -175,6 +192,13 @@ func interruptedInvitationOnlyChecksSent(provider: DeliveryProvider) async throw
   vault.time += 10_000
   vault.refuseReceipt = true
   #expect(try await vault.run()?.unsubscribe?.sentAt == vault.time)
+  let later = Letters(header: mailto)
+  await later.newerMessage()
+  let fresh = try await outbox.unsubscribe(later.open()) { _, _ in true }
+  guard case .waiting(let next) = fresh else { Issue.record("Expired receipt hid another offer"); return }
+  #expect(next.unsubscribe?.message == "m2")
+  #expect(try await outbox.unsubscribe(reader) { _, _ in true } == .sent)
+  try await outbox.undoRequest(next, profile: "personal")
   vault.refuseReceipt = false
   #expect(try await vault.run() == nil)
   #expect(vault.claims.count == 1 && vault.submissions.count == 1)
@@ -198,13 +222,22 @@ func interruptedInvitationOnlyChecksSent(provider: DeliveryProvider) async throw
   #expect(retry.unsubscribe?.retries == [original.id] && retry.draft.to == original.draft.to)
   vault.evidence = [try #require(original.boundary)]
   vault.time = retry.sendAt
-  #expect(try await vault.run() == nil)
+  vault.interrupt = { $0.contains("sentAt") }
+  let processor = vault.reopen()
+  await processor.resume()
+  #expect(vault.submissions.count == 1 && vault.claims.count == 1)
+  vault.interrupt = nil
+  vault.evidence = []
+  await processor.resume()
+  processor.pause()
+  #expect(try await processor.list(profile: "personal").isEmpty)
   #expect(vault.submissions.count == 1 && vault.claims.count == 1)
 }
 
 extension IMAPFixture: CachedBodyStore {
   func body(id: String) throws -> String? {
-    let values = ["id": id, "version": 2, "text": "meeting", "calendar": invitation] as [String: Any]
+    let event = invitation.replacingOccurrences(of: "SEQUENCE:1", with: "SEQUENCE:\(invitationSequence)")
+    let values = ["id": id, "version": 2, "text": "meeting", "calendar": event] as [String: Any]
     return String(decoding: try JSONSerialization.data(withJSONObject: values), as: UTF8.self)
   }
 }
@@ -224,8 +257,10 @@ extension IMAPFixture: CachedBodyStore {
   vault.receiveOnly = true
   #expect(try await vault.reopen().respond(.accepted, to: reader) == .receiveOnly)
   vault.receiveOnly = false
+  vault.preflightDelay = 15_000
   let result = try await vault.reopen().respond(.accepted, to: reader)
   guard case .pending(let entry) = result else { Issue.record("No IMAP response"); return }
+  #expect(entry.sendAt == vault.time + 10_000)
   #expect(!entry.editable && entry.invitation?.summary == "Project review")
   try await vault.reopen().undoRequest(entry, profile: "personal")
   #expect(try await vault.reopen().repository.list(profile: "personal").isEmpty)
@@ -238,9 +273,26 @@ extension IMAPFixture: CachedBodyStore {
     Issue.record("Lost IMAP response after filing")
     return
   }
+  vault.answer = .response(.init(status: 400, body: ""))
+  _ = try await vault.reopen().respond(.declined, to: reader)
+  vault.time += 10_000
+  #expect(try await vault.run()?.state == .failed)
+  guard case .sent = try await vault.reopen().respond(.accepted, to: reader) else {
+    Issue.record("Requeued an already confirmed choice")
+    return
+  }
+  #expect(try await vault.run() == nil)
+  await vault.server.reviseInvitation()
+  let updated = try await worker.presentation(row, in: inbox) { Letters() }
+  guard case .pending(let newer) = try await vault.reopen().respond(.accepted, to: updated),
+    case .older = try await vault.reopen().respond(.declined, to: reader) else {
+    Issue.record("A newer queued response must block the earlier revision")
+    return
+  }
+  try await vault.reopen().undoRequest(newer, profile: "personal")
   await vault.server.duplicateRole()
   await #expect(throws: DeliveryFailure.sentFolder) { _ = try await vault.reopen().respond(.declined, to: reader) }
-  #expect(vault.claims.count == 1 && vault.submissions.count == 1 && vault.appended.count == 1)
+  #expect(vault.claims.count == 2 && vault.submissions.count == 2 && vault.appended.count == 1)
 }
 
 @Test @MainActor func readerActionsRejectReplacement() async throws {

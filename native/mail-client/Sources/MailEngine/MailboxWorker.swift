@@ -8,7 +8,7 @@ public actor MailboxWorker {
     public let message: InboxMessage
     fileprivate var imap: IMAPState.Message?
     fileprivate var folder: String?
-    fileprivate var searchRevision: Int?
+    fileprivate(set) var searchRevision: Int?
     fileprivate var source: (segment: String?, original: InboxMessage)?
 
     fileprivate func current(in state: InboxState) -> InboxMessage? {
@@ -289,10 +289,11 @@ public actor MailboxWorker {
     else { throw MailboxFailure.invalidated }
   }
 
-  func bodyAccess(_ row: Row, in inbox: Inbox) async throws -> (cacheOnly: Bool, admission: MailboxRevision?) {
+  func bodyAccess(_ row: Row, in inbox: Inbox, acknowledged: Int? = nil) async throws
+    -> (cacheOnly: Bool, admission: MailboxRevision?) {
     let (base, state) = try await read(displayOnly: true)
     try validate(row, in: inbox)
-    guard row.current(in: state) != nil, row.searchRevision == nil || row.searchRevision == base.revision.number
+    guard row.current(in: state) != nil, row.searchRevision == nil || (acknowledged ?? row.searchRevision) == base.revision.number
     else { throw MailboxFailure.invalidated }
     let retained = row.searchRevision == nil || state.messages.contains(where: row.message.identifies)
       || state.views?.contains { $0.messages.contains(where: row.message.identifies) } == true

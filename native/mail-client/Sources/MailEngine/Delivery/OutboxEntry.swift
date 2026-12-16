@@ -9,7 +9,7 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
   public let id: String
   public let draft: Draft
   let message: FrozenMessage
-  public let sendAt: Double
+  public internal(set) var sendAt: Double
   let epoch: String?
   public internal(set) var state: State
   public internal(set) var invitation: InvitationRecord?
@@ -118,6 +118,12 @@ extension DraftDocument {
     var values = try cleanup.filter { $0.id != id }
     if let intent { values.append(intent) }
     delivery["deliveryCleanup"] = values.isEmpty ? nil : try JSONSerialization.jsonObject(with: JSONEncoder().encode(values))
+  }
+
+  func confirmedRetrySource(_ entry: OutboxEntry) throws -> Bool {
+    guard let ids = entry.unsubscribe?.retries else { return false }
+    if try sent.contains(where: { ids.contains($0.id) }) { return true }
+    return try entries.contains { ids.contains($0.id) && $0.unsubscribe?.sentAt != nil }
   }
 
   private var sent: [SentReceipt] {

@@ -260,7 +260,15 @@ import MailDomain
     return mailbox
   }
 
+  private func knownSent(_ entry: OutboxEntry) -> Bool {
+    entry.unsubscribe?.retries?.contains { id in
+      if case .sent = answers[id]?.answer { return true }
+      return false
+    } == true
+  }
+
   private func deliver(_ initial: OutboxEntry, permitted: @escaping @MainActor () -> Bool) async throws {
+    guard !knownSent(initial) else { throw DraftFailure.busy }
     var entry = initial
     if entry.state == .waiting {
       entry = initial.moving(to: .queued)
@@ -378,7 +386,21 @@ import MailDomain
     }
     let envelope = mailbox.provider == .imap ? try entry.envelope() : nil
     let sending = entry.moving(to: .sending)
-    try await transition(entry, to: sending)
+    if entry.unsubscribe?.retries != nil {
+      let (_, proceed) = try await repository.update { document in
+        guard !knownSent(entry) else { throw DraftFailure.busy }
+        let confirmed = try document.confirmedRetrySource(entry)
+        try document.replace(entry, with: confirmed ? nil : sending)
+        return !confirmed
+      }
+      guard proceed else { return }
+      let document = try await repository.read().document
+      if try knownSent(entry) || document.confirmedRetrySource(entry) {
+        _ = try await repository.update { try $0.replace(sending, with: nil) }
+        return
+      }
+      guard try document.entries.contains(sending) else { throw DraftFailure.stale }
+    } else { try await transition(entry, to: sending) }
     let result: Submission
     if permitted(), (try? vault.sender(mailbox.connection)) == mailbox {
       let allowed = { @MainActor [vault] in permitted() && (try? vault.sender(mailbox.connection)) == mailbox }

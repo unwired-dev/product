@@ -8,7 +8,7 @@
   // Keep the maintained Graph fixture alive across worker restarts. Only
   // storage is substituted here. The hosted suite exercises the vault.
   private actor Outlook: GraphTransport, GmailHistoryStore, GraphBodyStore {
-    let scope = MailboxScope(account: "test", connection: UUID().uuidString, epoch: "1", generation: "1")
+    let scope = MailboxScope(account: "account", connection: UUID().uuidString, epoch: "original", generation: "session")
     let isMicrosoft = true
     let provider = Process()
     let input = Pipe(), output = Pipe()
@@ -66,6 +66,7 @@
                 'BEGIN:VCALENDAR','VERSION:2.0','METHOD:REQUEST','BEGIN:VEVENT','UID:project',
                 'DTSTART:20261103T120000Z','ORGANIZER:mailto:pat@example.org',
                 'ATTENDEE:mailto:from@example.org','END:VEVENT','END:VCALENDAR'].join('\\r\\n'),
+                attachments:[{name:'unrelated.ics',contentType:'application/ics',bytes:[1,2,3]}],
                 headers:[{name:'List-Id',value:'Team <team.example.org>'},
                  {name:'List-Unsubscribe',value:'<mailto:unsubscribe@example.org>'}]})
               graph.deliver({subject:'Transient',folder:'archive'})
@@ -298,6 +299,26 @@
 
   private struct NoImages: RemoteImages {
     func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor func graphSearchResponseAdvancesOnlyItsOwnRevision() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("bodies")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await worker.search("Meeting", in: inbox).first)
+    let reader = try await worker.presentation(row, in: inbox) { NoImages() }
+    let vault = DeliveryFixture()
+    vault.provider = .microsoft
+    let processor = vault.reopen()
+    let status = try await processor.respond(.accepted, to: reader)
+    guard case .sent = status else { Issue.record("Missing sent response"); return }
+    #expect(try await processor.invitationStatus(reader) == status)
+    try await worker.refresh(allowBackfill: { false })
+    await #expect(throws: MailboxFailure.invalidated) { _ = try await processor.respond(.declined, to: reader) }
+    #expect(vault.submissions.count == 1)
   }
 
   @Test(.timeLimit(.minutes(1))) func graphBodyCacheAndTransientSearch() async throws {

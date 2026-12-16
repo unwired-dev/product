@@ -10,10 +10,10 @@ public struct Invitation: Sendable {
   public let end: MeetingTime?
   public let recurrence: Double?
   public let timeZone: String?
-  public let weeklyCount: Int?
+  public let weeklyStarts: [Double]?
   public let attendees: [String]
   public let cancelled: Bool
-  public var ambiguous: Bool { weeklyCount != nil && recurrence != nil }
+  public var ambiguous: Bool { weeklyStarts != nil && recurrence != nil }
 
   private let organizerLine: Line
   private let title: Line?
@@ -159,7 +159,7 @@ public struct Invitation: Sendable {
       guard finish == nil || (finish?.allDay == start.allDay && (finish?.at ?? 0) > start.at) else { throw MIMEFailure.malformed }
       end = finish
     }
-    weeklyCount = try one("RRULE").map { try Self.weekly($0.value, start: start, zone: startLine.zone) }
+    weeklyStarts = try one("RRULE").map { try Self.weekly($0.value, start: start, line: startLine) }
   }
 
   private static func seconds(_ duration: String, day: Bool) throws -> Double {
@@ -173,28 +173,44 @@ public struct Invitation: Sendable {
     return seconds
   }
 
-  private static func weekly(_ raw: String, start: MeetingTime, zone: String?) throws -> Int {
+  private static func weekly(_ raw: String, start: MeetingTime, line: Line) throws -> [Double] {
     var rule = [String: String]()
     for item in raw.uppercased().split(separator: ";", omittingEmptySubsequences: false) {
       let pair = item.split(separator: "=", maxSplits: 1)
       guard pair.count == 2, rule.updateValue(String(pair[1]), forKey: String(pair[0])) == nil else { throw MIMEFailure.malformed }
     }
     var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = zone.flatMap(TimeZone.init(identifier:)) ?? .gmt
-    let first = Date(timeIntervalSince1970: start.at / 1000)
+    calendar.timeZone = line.zone.flatMap(TimeZone.init(identifier:)) ?? .gmt
+    var utc = Calendar(identifier: .gregorian)
+    utc.timeZone = .gmt
+    let wall = String(line.value.prefix(15))
+    guard let first = formatter(false).date(from: wall) else { throw MIMEFailure.malformed }
     let days = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"]
-    let weekday = days[calendar.component(.weekday, from: first) - 1]
+    let weekday = days[utc.component(.weekday, from: first) - 1]
     guard !start.allDay, rule.removeValue(forKey: "FREQ") == "WEEKLY",
       rule.removeValue(forKey: "INTERVAL") ?? "1" == "1",
       rule.removeValue(forKey: "BYDAY") ?? weekday == weekday,
       days.contains(rule.removeValue(forKey: "WKST") ?? "MO"), rule.count == 1
     else { throw MIMEFailure.malformed }
-    if let count = rule["COUNT"].flatMap(Int.init), (1...9999).contains(count) { return count }
-    guard let until = rule["UNTIL"], until.hasSuffix("Z") else { throw MIMEFailure.malformed }
-    let last = Date(timeIntervalSince1970: try Line(Substring("UNTIL:" + until)).time().at / 1000)
-    guard last >= first, let days = calendar.dateComponents([.day], from: first, to: last).day,
-      days / 7 < 9999 else { throw MIMEFailure.malformed }
-    return days / 7 + 1
+    let count = rule["COUNT"].flatMap(Int.init)
+    let until = try rule["UNTIL"].map { try Line(Substring("UNTIL:" + $0)).time().at }
+    guard count.map({ (1...9999).contains($0) }) ?? (until != nil && (until ?? 0) >= start.at)
+    else { throw MIMEFailure.malformed }
+    // Step through the declared wall time, so a gap skips one week without
+    // shifting the hour (or the weekday) of all subsequent occurrences.
+    let units: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
+    var starts = [start.at], candidate = first
+    while starts.count != count {
+      candidate.addTimeInterval(7 * 86400)
+      let components = utc.dateComponents(units, from: candidate)
+      guard let date = calendar.date(from: components) else { throw MIMEFailure.malformed }
+      if calendar.dateComponents(units, from: date) != components { continue }
+      let at = (date.timeIntervalSince1970 * 1000).rounded()
+      if let until, at > until { break }
+      guard starts.count < 9999 else { throw MIMEFailure.malformed }
+      starts.append(at)
+    }
+    return starts
   }
 
   package func reply(_ choice: InvitationChoice, from address: String, at date: Date) throws -> String {
