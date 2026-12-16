@@ -43,7 +43,7 @@ import SwiftUI
         connections.append(InboxConnection(
           address: fixture.address, worker: MailboxWorker(mailbox: store, profile: "personal")) {})
       }
-      return [InboxConnection(allInboxes: connections)] + connections
+      return [InboxConnection(readOnlyInboxes: connections)] + connections
     }
     guard let url = Bundle.main.url(forResource: "archive-v1", withExtension: "json")
     else { throw MailboxFailure.unavailable }

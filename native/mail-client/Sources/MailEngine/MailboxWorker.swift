@@ -169,6 +169,11 @@ public actor MailboxWorker {
       if coverage.dropped && base.document == nil { throw MailboxFailure.unavailable }
     }
     (coverage.canArchive, coverage.canTrash) = moves(state.imap)
+    if let folders = state.imap?.folders.resolving(choices) {
+      coverage.excludedFromTrash = Set(folders.filter {
+        $0.roles.contains("trash") || $0.roles.contains("junk")
+      }.map(\.name))
+    }
     return (base, state, coverage)
   }
 
@@ -187,6 +192,7 @@ public actor MailboxWorker {
     published = state
     let visible = state.projected
     let progress = state.graphHistory?.progress(limited: state.labelsLimited == true)
+    let inboxCovered = state.graphHistory?.folders.contains { $0.folder == "INBOX" } == true
     let folderState = state.imap
     let folders = folderState?.progress
     if let head = folderState?.pending?.first, head.blocked {
@@ -212,7 +218,7 @@ public actor MailboxWorker {
         canArchive: allowed.archive, canTrash: allowed.trash, failedFolders: failedFolders,
         downloaded: folders?.downloaded ?? progress?.downloaded ?? state.history?.current.segments.reduce(0) { $0 + $1.count } ?? 0,
         total: folders?.total ?? progress?.total ?? state.history?.total,
-        complete: folders?.complete ?? progress?.complete ?? (state.history?.current.complete == true),
+        complete: folders?.complete ?? progress.map { $0.complete && inboxCovered } ?? (state.history?.current.complete == true),
         paused: paused, cacheOnly: cacheOnly))
     }
   }

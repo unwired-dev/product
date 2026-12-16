@@ -11,13 +11,18 @@ public enum MailView: Sendable, Equatable {
 
 extension MailboxWorker.Row {
   // The maintained Pins record identifies IMAP by UIDVALIDITY, UID and folder.
-  var threadID: String { imap == nil && !message.threadId.isEmpty ? message.threadId : message.id }
+  var pinKey: String { imap == nil && !message.threadId.isEmpty ? message.threadId : message.id }
 }
 
 public struct MailboxProjection: Sendable {
   public struct ThreadID: Sendable, Hashable {
     public let scope: MailboxScope
     public let profile, thread: String
+  }
+
+  public struct PinID: Sendable, Hashable {
+    let scope: MailboxScope
+    let profile, key: String
   }
 
   public struct ID: Sendable, Hashable {
@@ -28,6 +33,7 @@ public struct MailboxProjection: Sendable {
   public struct Row: Identifiable, Sendable {
     public let id: ID
     public var message: InboxMessage { source.message }
+    public var pin: PinID { .init(scope: id.thread.scope, profile: id.thread.profile, key: source.pinKey) }
     public let savedBody: Bool?
     let source: MailboxWorker.Row
 
@@ -35,7 +41,7 @@ public struct MailboxProjection: Sendable {
       source = row
       self.savedBody = savedBody
       let message = row.message
-      id = ID(thread: ThreadID(scope: scope, profile: profile, thread: row.threadID),
+      id = ID(thread: ThreadID(scope: scope, profile: profile, thread: message.threadId.isEmpty ? message.id : message.threadId),
         message: message.id, receivedAt: message.receivedAt)
     }
 
@@ -68,6 +74,7 @@ public struct MailboxProjection: Sendable {
     public internal(set) var pending = 0
     var canArchive = false
     var canTrash = false
+    var excludedFromTrash = Set<String>()
   }
 
   public internal(set) var rows = [Row]()

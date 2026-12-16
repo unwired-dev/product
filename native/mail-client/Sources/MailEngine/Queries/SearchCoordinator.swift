@@ -13,6 +13,7 @@ public actor SearchCoordinator {
   private let profile: String
   private var request = UUID()
   private var closed = false
+  private var revoked = false
   private var sources = [MailboxScope: Source]()
   private var current = MailboxProjection()
   public private(set) var selection = Set<MailboxProjection.ID>()
@@ -40,7 +41,14 @@ public actor SearchCoordinator {
     for source in opened { await source.worker.close(source.inbox) }
   }
 
+  private func revoke() async -> MailboxFailure {
+    revoked = true
+    await close()
+    return .deviceRevoked
+  }
+
   private func check(_ token: UUID) throws {
+    if revoked { throw MailboxFailure.deviceRevoked }
     try Task.checkCancellation()
     guard request == token, !closed else { throw MailboxFailure.cancelled }
   }
@@ -55,7 +63,7 @@ public actor SearchCoordinator {
     return source
   }
 
-  public func project(_ search: SavedSearch, online: Bool, pins: Set<MailboxProjection.ThreadID> = [],
+  public func project(_ search: SavedSearch, online: Bool, pins: Set<MailboxProjection.PinID> = [],
     saved: @Sendable (MailboxProjection) -> Void = { _ in }) async throws -> MailboxProjection
   {
     guard search.account == account, search.profile == profile else { throw MailboxFailure.invalidated }
@@ -64,7 +72,7 @@ public actor SearchCoordinator {
 
   /// Publish saved matches before starting provider work. An older search never publishes over a newer one.
   public func project(_ view: MailView, query: String = "", online: Bool = false,
-    pins: Set<MailboxProjection.ThreadID> = [],
+    pins: Set<MailboxProjection.PinID> = [],
     saved: @Sendable (MailboxProjection) -> Void = { _ in }) async throws -> MailboxProjection
   {
     let token = UUID()
@@ -81,7 +89,7 @@ public actor SearchCoordinator {
       let scope = worker.scope
       do {
         let source = try await open(worker, token: token)
-        let threads = Set(pins.filter { $0.scope == scope && $0.profile == profile }.map(\.thread))
+        let threads = Set(pins.filter { $0.scope == scope && $0.profile == profile }.map(\.key))
         var local: MailboxProjection
         do {
           local = try await worker.saved(view, in: source.inbox, query: filter, pins: threads)
@@ -96,6 +104,8 @@ public actor SearchCoordinator {
         }
         result.rows += local.rows
         result.coverage.append(coverage)
+      } catch MailboxFailure.deviceRevoked {
+        throw await revoke()
       } catch {
         var coverage = MailboxProjection.Coverage(scope: scope)
         coverage.failure = error as? MailboxFailure ?? .unavailable
@@ -123,10 +133,15 @@ public actor SearchCoordinator {
       }
       var seen = Set(result.rows.map(\.id))
       for try await (scope, rows, status) in group {
+        if status == .failed(.deviceRevoked) {
+          group.cancelAll()
+          saved(MailboxProjection())
+          throw await revoke()
+        }
         try check(token)
         guard let index = result.coverage.firstIndex(where: { $0.scope == scope }) else { continue }
         result.coverage[index].server = status
-        if case .failed(let reason) = status, [.invalidated, .locked, .deviceRevoked].contains(reason) {
+        if case .failed(let reason) = status, [.invalidated, .locked].contains(reason) {
           result.rows.removeAll { $0.id.thread.scope == scope }
           result.coverage[index].failure = reason
           result.coverage[index].complete = false
@@ -147,9 +162,13 @@ public actor SearchCoordinator {
     let token = request
     guard let source = sources[id.thread.scope], let row = (current.rows + current.online).first(where: { $0.id == id })
     else { throw MailboxFailure.invalidated }
-    let body = try await source.worker.reader(row.source, in: source.inbox)
-    try check(token)
-    return body
+    do {
+      let body = try await source.worker.reader(row.source, in: source.inbox)
+      try check(token)
+      return body
+    } catch MailboxFailure.deviceRevoked {
+      throw await revoke()
+    }
   }
 
   public func select(_ ids: Set<MailboxProjection.ID>) throws {
@@ -181,7 +200,8 @@ public actor SearchCoordinator {
       guard let status = current.coverage.first(where: { $0.scope == row.id.thread.scope }),
         !status.cacheOnly, status.failure == nil, row.message.draft != true else { return nil }
       if action == .archive && (!status.canArchive || !row.message.inView("INBOX")) { return nil }
-      if action == .trash && (!status.canTrash || row.message.inView("TRASH")) { return nil }
+      if action == .trash && (!status.canTrash || row.message.inView("TRASH") || row.message.inView("SPAM")
+        || row.source.imap.map { status.excludedFromTrash.contains($0.folder) } == true) { return nil }
     }
     return (change, selected)
   }
@@ -196,7 +216,7 @@ public actor SearchCoordinator {
     receipts = [:]
     var outcome = Outcome()
     typealias Part = (MailboxScope, Int, MailboxWorker.Undo?, MailboxFailure?)
-    await withTaskGroup(of: Part.self) { group in
+    try await withThrowingTaskGroup(of: Part.self) { group in
       for (scope, rows) in Dictionary(grouping: selected, by: \.id.thread.scope) {
         guard let source = sources[scope] else { outcome.failures[scope] = .invalidated; continue }
         group.addTask {
@@ -206,7 +226,8 @@ public actor SearchCoordinator {
           } catch { return (scope, 0, nil, error as? MailboxFailure ?? .unavailable) }
         }
       }
-      for await (scope, count, undo, error) in group {
+      for try await (scope, count, undo, error) in group {
+        if error == .deviceRevoked { throw await revoke() }
         outcome.changed += count
         outcome.failures[scope] = error
         if !closed { receipts[scope] = undo }
@@ -220,8 +241,13 @@ public actor SearchCoordinator {
   public func canUndo() async -> Bool {
     guard !closed, !receipts.isEmpty else { return false }
     for (scope, undo) in receipts {
-      guard let source = sources[scope],
-        (try? await source.worker.permits(undo, in: source.inbox)) == true else { return false }
+      guard let source = sources[scope] else { return false }
+      do {
+        guard try await source.worker.permits(undo, in: source.inbox) else { return false }
+      } catch {
+        if error as? MailboxFailure == .deviceRevoked { _ = await revoke() }
+        return false
+      }
     }
     return !closed
   }
@@ -230,7 +256,7 @@ public actor SearchCoordinator {
     guard !changing, !closed, !receipts.isEmpty else { throw MailboxFailure.invalidated }
     changing = true
     defer { changing = false }
-    guard await canUndo() else { throw MailboxFailure.unavailable }
+    guard await canUndo() else { throw revoked ? MailboxFailure.deviceRevoked : .unavailable }
     var outcome = Outcome()
     for (scope, undo) in receipts {
       guard let source = sources[scope] else { throw MailboxFailure.invalidated }
@@ -238,6 +264,8 @@ public actor SearchCoordinator {
         try await source.worker.undo(undo, in: source.inbox)
         outcome.changed += undo.count
         receipts[scope] = nil
+      } catch MailboxFailure.deviceRevoked {
+        throw await revoke()
       } catch { outcome.failures[scope] = error as? MailboxFailure ?? .unavailable }
     }
     outcome.hasUndo = !receipts.isEmpty
@@ -253,7 +281,9 @@ extension SearchCoordinator {
     var streams = [MailboxWorker.Inbox]()
     for worker in workers {
       do { streams.append(try await open(worker, token: token).inbox) }
-      catch {
+      catch MailboxFailure.deviceRevoked {
+        throw await revoke()
+      } catch {
         var coverage = MailboxProjection.Coverage(scope: worker.scope)
         coverage.failure = error as? MailboxFailure ?? .unavailable
         failures.append(coverage)
@@ -280,7 +310,15 @@ extension SearchCoordinator {
     }
   }
 
-  package func reconnect() async throws {
-    for worker in workers { try await worker.reconnect() }
+  public func reconnect() async throws -> [MailboxScope: MailboxFailure] {
+    var failures = [MailboxScope: MailboxFailure]()
+    for worker in workers {
+      if revoked { throw MailboxFailure.deviceRevoked }
+      do { try await worker.reconnect() }
+      catch MailboxFailure.deviceRevoked {
+        throw await revoke()
+      } catch { failures[worker.scope] = error as? MailboxFailure ?? .unavailable }
+    }
+    return failures
   }
 }

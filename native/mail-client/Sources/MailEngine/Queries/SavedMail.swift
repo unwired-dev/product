@@ -49,6 +49,7 @@ extension MailboxWorker {
         candidates[message.id] = Row(window: inbox.id, message: message, folder: folder,
           searchRevision: base.revision.number)
       }
+      var changed = [String: Set<String>]()
       if scan {
         var histories: [(GmailHistory, String?)] = []
         if let history = state.history { histories.append((history, nil)) }
@@ -65,20 +66,26 @@ extension MailboxWorker {
               for row in try await segment.read(from: store) { saved[row.id] = row }
             } catch MailboxFailure.unavailable, is DecodingError { coverage.failedFolders.insert(folder ?? "ALL_MAIL") }
           }
+          changed[folder ?? "ALL_MAIL"] = Set(history.changes.map(\.id))
           for change in history.changes { saved[change.id] = change.message }
           for row in saved.values { include(state.project(row), folder: folder) }
         }
       }
-      for saved in state.views ?? [] where !state.isGraph || folders.contains(saved.label) {
-        for row in saved.messages { include(state.project(row), folder: saved.label) }
+      // A folder delta may reach the history before its cached window.
+      func includeCached(_ rows: [InboxMessage], folder: String) {
+        let overlaid = changed[state.isGraph ? folder : "ALL_MAIL"]
+        for row in rows where overlaid?.contains(row.id) != true { include(row, folder: folder) }
       }
-      for row in state.projected { include(row, folder: "INBOX") }
+      for saved in state.views ?? [] where !state.isGraph || folders.contains(saved.label) {
+        includeCached(saved.messages.map(state.project), folder: saved.label)
+      }
+      includeCached(state.projected, folder: "INBOX")
     }
 
     var result = MailboxProjection()
     for row in candidates.values {
       let message = row.message
-      if view == .pins && (!pins.contains(row.threadID) || message.draft == true || message.labels.contains("DRAFT")) {
+      if view == .pins && (!pins.contains(row.pinKey) || message.draft == true || message.labels.contains("DRAFT")) {
         continue
       }
       var available: Bool?
@@ -102,7 +109,7 @@ extension MailboxWorker {
       guard fresh.revision == base.revision, fresh.cacheOnly == base.cacheOnly else { throw MailboxFailure.conflict }
     }
     if !coverage.failedFolders.isEmpty || folders.isEmpty || coverage.dropped || state.labelsLimited == true
-      || state.isGraph && state.graphHistory?.folders.isEmpty == true
+      || state.isGraph && !Set(folders).isSubset(of: (state.graphHistory?.folders ?? []).map(\.folder))
       || graph == nil && imap == nil && (folders.contains("SPAM") || folders.contains("TRASH")) {
       coverage.complete = false
     }

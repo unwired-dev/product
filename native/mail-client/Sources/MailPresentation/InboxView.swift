@@ -38,6 +38,7 @@ struct MailColors {
 public struct InboxConnection {
   let address: String
   let workers: [MailboxWorker]
+  let readOnly: Bool
   let assistance: AssistanceSettings?
   let reconnect: () async -> Void
 
@@ -45,13 +46,15 @@ public struct InboxConnection {
     reconnect: @escaping () async -> Void) {
     self.address = address
     workers = [worker]
+    readOnly = false
     self.assistance = assistance
     self.reconnect = reconnect
   }
 
-  public init(allInboxes: [InboxConnection]) {
+  public init(readOnlyInboxes: [InboxConnection]) {
     address = "All Inboxes"
-    workers = allInboxes.flatMap(\.workers)
+    readOnly = true
+    workers = readOnlyInboxes.flatMap(\.workers)
     assistance = nil
     reconnect = {}
   }
@@ -72,7 +75,8 @@ public struct InboxView<Document: View>: View {
   public var body: some View {
     if connections.indices.contains(connection) {
       MailWindow(
-        model: InboxModel(workers: connections[connection].workers, assistance: connections[connection].assistance),
+        model: InboxModel(workers: connections[connection].workers, readOnly: connections[connection].readOnly,
+          assistance: connections[connection].assistance),
         connections: connections,
         connection: $connection, render: render
       )
@@ -245,7 +249,7 @@ private struct MailWindow<Document: View>: View {
             #endif
             Text(subtitle).font(scale == 1 ? .subheadline : .footnote).foregroundStyle(colors.secondary)
           }
-          if snapshot.cacheOnly {
+          if model.readOnly {
             Text("Read only until refreshed").font(.caption)
           }
           if model.actionFailed {

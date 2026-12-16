@@ -211,24 +211,24 @@ private func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
     _ = try await vault.save(.searches, document: encoded(doc), expected: revision)
   }
 
-  public func pinned() async throws -> Set<MailboxProjection.ThreadID> {
+  public func pinned() async throws -> Set<MailboxProjection.PinID> {
     guard let text = try await vault.open(.pins).document else { return [] }
     let doc = try decode(Pins.self, text)
     return Set(doc.pins.compactMap { pin in
       guard let scope = scopes.first(where: { $0.connection.id == pin.connection }) else { return nil }
-      return .init(scope: scope, profile: profile, thread: pin.thread)
+      return .init(scope: scope, profile: profile, key: pin.thread)
     })
   }
 
-  public func pin(_ thread: MailboxProjection.ThreadID, pinned: Bool) async throws {
-    guard scopes.contains(thread.scope), thread.profile == profile, !thread.thread.isEmpty else { throw SyncFailure.rejected }
+  public func pin(_ thread: MailboxProjection.PinID, pinned: Bool) async throws {
+    guard scopes.contains(thread.scope), thread.profile == profile, !thread.key.isEmpty else { throw SyncFailure.rejected }
     let connection = thread.scope.connection.id
     let stored = try await vault.open(.pins)
     var doc = try stored.document.map { try decode(Pins.self, $0) } ?? Pins()
-    let prior = doc.changes(connection).first { $0.thread == thread.thread }
+    let prior = doc.changes(connection).first { $0.thread == thread.key }
     if (prior?.pinned ?? false) == pinned { return }
     let at = max((Date().timeIntervalSince1970 * 1000).rounded(.down), (prior?.at ?? 0) + 1)
-    doc.merge(connection, [.init(thread: thread.thread, pinned: pinned, at: at)])
+    doc.merge(connection, [.init(thread: thread.key, pinned: pinned, at: at)])
     _ = try await vault.save(.pins, document: encoded(doc), expected: stored.revision)
   }
 }
@@ -282,7 +282,7 @@ extension MailCollections {
         remote = record.changes
       }
       doc.merge(id, remote)
-      let changes = doc.changes(id)
+      let changes = doc.changes(id).sorted { $0.thread < $1.thread }
       if changes != remote.sorted(by: { $0.thread < $1.thread }) {
         writes.append((.init(connection: id, changes: changes), row))
       }

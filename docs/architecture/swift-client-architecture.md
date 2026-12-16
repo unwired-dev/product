@@ -422,13 +422,16 @@ changing Profile or replacing the account. The pilot hosts bind their lists and
 reader to [MailboxProjection](../../native/mail-client/Sources/MailEngine/Queries/MailboxProjection.swift)
 row IDs. Two connections may use the same provider IDs. A row keeps the account,
 Profile, connection incarnation, generation, Thread and message identities.
-The synthetic All Inboxes comparison now uses the real workers too.
+The read-only All Inboxes comparison uses the real workers too. IMAP groups
+replies by their resolved conversation. Use the row's `pin` for storage so
+an existing UIDVALIDITY, UID and folder still identify the pinned message.
 
 Use `project` for All Inboxes, one connection's folder, a unified role or Pins.
 Read each connection's coverage alongside its rows. An empty folder list means
 the connection could not supply that role. A dropped folder returns to the Inbox
 for browsing and fails closed for a search. Keep an unreadable folder or a
-failed connection visible alongside the other results. Download progress describes
+failed connection visible alongside the other results. If the device is revoked,
+discard the whole account's results and close its windows. Download progress describes
 metadata. Checked and saved body counts describe the messages selected by the
 query's fields. A missing body, a prefetch exclusion and a failed read provide
 no body text. The last also sets `bodyFailure`. Readable metadata still matches.
@@ -454,7 +457,7 @@ Bulk selection uses scoped IDs. Apply Archive, Trash or the read toggle once
 per connection. Each worker saves its intents together before reporting success.
 Read the changed count and failures separately. The initiating window can undo
 removals from the Inbox while the receipts are current. Reconnect the affected
-workers to dispatch queued changes. [#4299](https://github.com/unwired-dev/product/issues/4299)
+workers to dispatch queued changes and report failures for each connection. [#4299](https://github.com/unwired-dev/product/issues/4299)
 owns pagination, progress and failure presentation across the replacement hosts.
 
 Run the 250-Thread workload separately from the other tests. It reads five

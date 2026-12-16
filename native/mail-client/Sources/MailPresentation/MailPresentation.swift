@@ -15,11 +15,14 @@ import Observation
   private(set) var readerFailed = false
   private(set) var actionFailed = false
   private var archived = false
+  private let comparison: Bool
+  var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
 
   private(set) var assistance: AssistanceSession?
 
-  init(workers: [MailboxWorker], assistance settings: AssistanceSettings? = nil) {
+  init(workers: [MailboxWorker], readOnly: Bool = false, assistance settings: AssistanceSettings? = nil) {
     self.workers = workers
+    comparison = readOnly
     if let settings, workers.count == 1, let worker = workers.first, let profile = worker.scope.profile {
       assistance = settings.session(profile: profile, mailbox: worker.scope) { [weak self] in
         self?.body != nil && self?.selected != nil
@@ -36,7 +39,7 @@ import Observation
   var unread: Int { snapshot?.unread ?? 0 }
   var canArchive: Bool { canChange && selected.map { snapshot?.canArchive($0.id) == true } == true }
   var canUndo: Bool { archived && canChange }
-  private var canChange: Bool { !saving && snapshot?.cacheOnly == false }
+  private var canChange: Bool { !saving && !readOnly }
 
   func observe(profile: String) async {
     unavailable = false
@@ -50,7 +53,7 @@ import Observation
         snapshot = value
         if subject != selected?.message.subject { assistance?.cancel() }
         if selection != nil && selected == nil { select(nil) }
-        actionFailed = value.coverage.contains { $0.failure != nil }
+        if value.coverage.contains(where: { $0.failure != nil }) { actionFailed = true }
       }
     } catch { unavailable = !Task.isCancelled }
     select(nil)
@@ -84,7 +87,8 @@ import Observation
 
   func reconnect() async {
     actionFailed = false
-    do { try await window?.reconnect() } catch { actionFailed = true }
+    do { actionFailed = try await window?.reconnect().isEmpty == false }
+    catch { actionFailed = true }
   }
 
   func archive() {
@@ -112,7 +116,8 @@ import Observation
           actionFailed = !outcome.failures.isEmpty
           archived = outcome.hasUndo
         }
-        try? await window.reconnect()
+        let failures = try await window.reconnect()
+        if self.window === window && !failures.isEmpty { actionFailed = true }
         let ready = await window.canUndo()
         if self.window === window { archived = ready }
       } catch { actionFailed = true }

@@ -6,10 +6,10 @@ import Testing
 // A partial replacement pass, a removal and one unreadable segment, like the paused history fixtures.
 private struct Offline: GmailHistoryStore, CachedBodyStore {
   let scope: MailboxScope
-  let locked: Bool
+  let failure: MailboxFailure?
 
-  init(_ connection: String, account: String = "test", locked: Bool = false) {
-    self.locked = locked
+  init(_ connection: String, account: String = "test", failure: MailboxFailure? = nil) {
+    self.failure = failure
     scope = .init(account: account, connection: connection, epoch: "1", generation: "session", profile: "personal")
   }
 
@@ -22,7 +22,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   }
 
   func read() throws(MailboxFailure) -> MailboxDocument {
-    if locked { throw .locked }
+    if let failure { throw failure }
     let history = GmailHistory(total: 100, current: .init(segments: [.init(name: "new", count: 1)]),
       previous: .init(segments: [.init(name: "old", count: 2), .init(name: "missing", count: 2)]),
       changes: [.init(id: "gone", message: nil), .init(id: "returned", message: row("returned"))])
@@ -52,7 +52,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
 
 @Test func partialHistoryKeepsMetadataAndDisclosesCoverage() async throws {
   let a = Offline("a"), b = Offline("b")
-  let workers = [a.worker(), b.worker(), Offline("a", account: "other").worker(), Offline("locked", locked: true).worker(),
+  let workers = [a.worker(), b.worker(), Offline("a", account: "other").worker(), Offline("locked", failure: .locked).worker(),
     MailboxWorker(mailbox: b, profile: "work")]
   let window = try SearchCoordinator(account: a.scope.account, profile: "personal", workers: workers)
   let result = try await window.project(.inboxes, query: "from:oliver subject:cafe is:unread has:attachment after:2026/10/09")
@@ -77,11 +77,25 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   await window.close()
 }
 
+@Test func revocationInvalidatesEveryConnection() async throws {
+  let first = Offline("a"), revoked = Offline("b", failure: .deviceRevoked)
+  let window = try SearchCoordinator(account: first.scope.account, profile: "personal",
+    workers: [first.worker(), revoked.worker()])
+  let inbox = MailView.folder(connection: "a", name: "INBOX")
+  let row = try #require(try await window.project(inbox).rows.first)
+  try await window.select([row.id])
+  await #expect(throws: MailboxFailure.deviceRevoked) { try await window.project(.inboxes) }
+  #expect(await window.selection.isEmpty)
+  await #expect(throws: MailboxFailure.invalidated) { try await window.reader(row.id) }
+  await #expect(throws: MailboxFailure.deviceRevoked) { try await window.project(inbox) }
+}
+
 @Test(arguments: [true, false]) func groupedUndoStaysInItsWindow(failSecond: Bool) async throws {
   let first = Gmail(count: 2), second = Gmail(count: 2)
   let workers = [await first.worker(), await second.worker()]
   for worker in workers { try await worker.refresh() }
-  let window = try SearchCoordinator(account: first.scope.account, profile: "personal", workers: workers)
+  let locked = Offline("locked", failure: .locked)
+  let window = try SearchCoordinator(account: first.scope.account, profile: "personal", workers: [locked.worker()] + workers)
   let other = try SearchCoordinator(account: first.scope.account, profile: "personal", workers: workers)
   let all = try await window.project(.inboxes)
   #expect(all.rows.count == 4 && all.threads.count == 4 && all.unread == 4)
@@ -98,7 +112,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   await #expect(throws: MailboxFailure.invalidated) { try await other.undo() }
   #expect(try await window.undo().changed == outcome.changed)
   await #expect(throws: MailboxFailure.invalidated) { try await window.undo() }
-  for worker in workers { try await worker.reconnect() }
+  #expect(try await window.reconnect() == [locked.scope: .locked])
   #expect(try await other.project(.inboxes).rows.count == 4)
   let inbox = try await workers[0].open(profile: "personal")
   let folder = try await workers[0].folder("Label_2", in: inbox)
@@ -110,7 +124,46 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   await other.close()
 }
 
+@Test func imapConversationKeepsIndividualPinsAndTrashRole() async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  _ = try await worker.folder("Bin", in: inbox)
+  await worker.close(inbox)
+  let window = try SearchCoordinator(account: store.scope.account, profile: "personal", workers: [worker])
+  let trash = try #require(try await window.project(.unified(.trash)).rows.first)
+  try await window.select([trash.id])
+  #expect(await !window.offers(.trash))
+  let reply = try #require(try await window.project(.inboxes).rows.first)
+  #expect(reply.pin != trash.pin)
+  let both = try await window.project(.pins, pins: [reply.pin, trash.pin])
+  #expect(both.threads.count == 1 && both.rows.count == 2)
+  #expect(try await window.project(.pins, pins: [reply.pin]).rows.map(\.id) == [reply.id])
+  await window.close()
+}
+
 #if os(macOS)
+  @Test func graphHistoryOverridesAnOlderWindow() async throws {
+    let store = try Outlook()
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let stale = InboxMessage(id: "gone", threadId: "trip", sender: "Pat", address: "pat@example.org",
+      subject: "Trip", preview: "", receivedAt: "2026-10-10T12:00:00Z", labels: ["INBOX"],
+      recipients: nil, attachment: nil, list: nil)
+    let history = GmailHistory(current: .init(complete: true), changes: [.init(id: stale.id, message: nil)])
+    let state = InboxState(messages: [stale], checkpoint: .init(kind: "graph-listing"),
+      views: [.init(label: "TRASH", messages: [])],
+      graphHistory: .init(folders: [.init(folder: "INBOX", history: history)]))
+    _ = try await store.commit(document: state.encoded(over: nil), expectedRevision: store.read().revision)
+    let window = try SearchCoordinator(account: store.scope.account, profile: "personal", workers: [worker])
+    let search = try await window.project(.inboxes, query: "Trip")
+    #expect(search.rows.isEmpty && search.coverage.first?.complete == true)
+    let trash = try await window.project(.unified(.trash))
+    #expect(trash.coverage.first?.folders == ["TRASH"] && trash.coverage.first?.complete == false)
+    await window.close()
+    await store.close()
+  }
+
   @Test(.timeLimit(.minutes(1))) func providerMatchesStaySeparateAndScoped() async throws {
     let store = try Outlook()
     let graph = MailboxWorker(mailbox: store, profile: "personal")
@@ -175,14 +228,14 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(try await work.searches().isEmpty)
   await #expect(throws: SyncFailure.changed) { try await work.remove(original) }
   let inbox = try await window.project(original, online: false)
-  let thread = try #require(inbox.rows.first?.id.thread)
-  try await local.pin(thread, pinned: true)
+  let row = try #require(inbox.rows.first)
+  try await local.pin(row.pin, pinned: true)
   try await local.synchronize()
   b.records = a.records
   try await remote.synchronize()
   let pins = try await window.project(.pins, pins: remote.pinned())
-  #expect(pins.rows.count == 3 && pins.threads.keys.first == thread)
-  try await remote.pin(thread, pinned: false)
+  #expect(pins.rows.count == 3 && pins.threads.keys.first == row.id.thread)
+  try await remote.pin(row.pin, pinned: false)
   try await remote.save(name: "Other", query: "flight", view: .inboxes, replacing: original)
   try await remote.synchronize()
   try await local.save(name: "Here", query: "train", view: view, replacing: original)
