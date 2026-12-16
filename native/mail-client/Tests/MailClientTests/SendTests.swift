@@ -31,10 +31,12 @@ import Testing
     return try await super.push(id: id, version: version, draft: draft, expected: expected)
   }
 
-  override func commit(_ text: String, expected: Int, keep: [String], consuming: String?) async throws -> Int {
+  override func commit(_ text: String, expected: Int, keep: [String], consuming: String?,
+    closingEmpty: EmptyDraftClose?) async throws -> Int {
     let stop = interrupt?(text) == true
     if stop && !lostWrite { throw DraftFailure.unavailable }
-    let revision = try await super.commit(text, expected: expected, keep: keep, consuming: consuming)
+    let revision = try await super.commit(text, expected: expected, keep: keep, consuming: consuming,
+      closingEmpty: closingEmpty)
     if stop { throw DraftFailure.unavailable }
     return revision
   }

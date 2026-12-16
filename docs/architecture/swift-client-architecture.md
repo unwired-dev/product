@@ -520,8 +520,9 @@ above size-dependent navigation and give it the reading column’s width.
 The opening size class determines sheet or overlay for the life of the editor.
 Mac expansion hands the saved revision to the window owner. Host exits use
 `perform(.close)` and wait for `closed`. Closing an empty composer leaves the
-stored Draft in place while another window needs it for recovery. The last
-editor retires the shared checkpoint only if its token still matches.
+stored Draft in place while another window needs it for recovery, even if the
+other window was torn down. The store checks checkpoint ownership under the
+same lock as deletion. The last editor retires only checkpoints it owns.
 Invalidate the model on account replacement.
 The [native control](../../native/mail-client/Sources/MailPresentation/BodyEditor.swift)
 accepts plain text. A pending input method composition or a missing control

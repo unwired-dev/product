@@ -30,12 +30,6 @@ import Testing
   }
   func commit(_ document: String, expected: Int, keep: [String], consuming: String?,
     closingEmpty: EmptyDraftClose?) async throws -> Int {
-    if let close = closingEmpty, let record = recovery[close.id], !close.tokens.contains(record.token) {
-      return expected
-    }
-    return try await commit(document, expected: expected, keep: keep, consuming: consuming)
-  }
-  func commit(_ document: String, expected: Int, keep: [String], consuming: String?) async throws -> Int {
     let hook = beforeCommit
     beforeCommit = nil
     try await hook?()
@@ -45,6 +39,9 @@ import Testing
       revision += 1
       self.document = self.document?.replacingOccurrences(of: "waiting", with: "queued")
       throw DraftFailure.stale
+    }
+    if let close = closingEmpty, let record = recovery[close.id], !close.tokens.contains(record.token) {
+      return expected
     }
     if let consuming { recovery = recovery.filter { $0.value.token != consuming } }
     self.document = document
