@@ -135,6 +135,7 @@ import Testing
   let unused = try #require(copy.value.attachments?.last?.digest)
   try await copy.close()
   let survivor = try await offline.open(id: original.id, profile: "default")
+  let rival = try await offline.open(id: original.id, profile: "default")
   var changed = survivor.value
   changed.subject = "Still here"
   try survivor.edit(changed)
@@ -143,6 +144,23 @@ import Testing
     try await reopened.draftAssetBytes(owner: account.id, id: abandoned.id, digest: unused)
   }
   #expect(try await survivor.bytes(for: complete) == bytes)
+
+  // The other window keeps the shared journal file through conflict Save.
+  // Reopen before last-window cleanup, on both sides of the durable commit.
+  var competing = rival.value
+  competing.subject = "Competing offline save"
+  try rival.edit(competing)
+  try await rival.checkpoint()
+  failing.withLock { $0 = "drafts.enc" }
+  await #expect(throws: SessionFailure.unavailable) { try await rival.save() }
+  let beforeSave = DraftRepository(try restarted.drafts(account: account))
+  #expect(try await beforeSave.recovered(profile: "default") == [competing])
+  let conflict = try await rival.save().draft
+  #expect(conflict.conflict == true && conflict.id != original.id)
+  let afterSave = DraftRepository(try restarted.drafts(account: account))
+  #expect(try await afterSave.recovered(profile: "default").isEmpty)
+  #expect(try await afterSave.list(profile: "default").contains { $0.draft == conflict })
+  try await rival.close()
 
   changed.subject = "Recover after mailbox removal"
   try survivor.edit(changed)

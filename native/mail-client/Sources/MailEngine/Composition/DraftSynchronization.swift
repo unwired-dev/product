@@ -106,7 +106,7 @@ extension DraftDocument {
     // untouched copy of the exact publication the tombstone replaced.
     // Untagged or ambiguous siblings stay available for explicit selection.
     var matches = [String: [(Draft, Draft)]]()
-    for record in bases.values where record.version == 1 && !skipped.contains(record.id) {
+    for record in bases.values where record.version == 1 {
       guard let copy = record.draft, copy.conflict == true, copy == listed[copy.id],
         let marker = copy.id.range(of: "-conflict-", options: .backwards),
         let source = removed[String(copy.id[..<marker.lowerBound])],
@@ -117,8 +117,10 @@ extension DraftDocument {
       rebound.conflict = true
       if rebound == copy { matches[source.draft.id, default: []].append((source.draft, copy)) }
     }
+    // A previously confirmed but now unreadable sibling still makes the
+    // choice ambiguous. Never follow a skipped record itself.
     for targets in matches.values where targets.count == 1 {
-      result.moved.append(contentsOf: targets)
+      if let target = targets.first, !skipped.contains(target.1.id) { result.moved.append(target) }
     }
 
     drafts = listed.values.sorted { $0.id < $1.id }

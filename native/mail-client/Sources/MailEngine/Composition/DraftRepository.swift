@@ -9,6 +9,8 @@ public struct DraftRevision: Sendable {
 struct Recovery: Codable {
   let version: Draft
   let base: Draft?
+  var token: String?
+  enum CodingKeys: CodingKey { case version, base }
 }
 
 // One repository per account, shared by every window and the Outbox processor.
@@ -32,7 +34,7 @@ struct Recovery: Codable {
   }
 
   // The closure may be replayed once, so it only changes the supplied document.
-  func update<T>(_ change: (inout DraftDocument) throws -> T) async throws -> (Int, T) {
+  func update<T>(consuming: String? = nil, _ change: (inout DraftDocument) throws -> T) async throws -> (Int, T) {
     for attempt in 0...1 {
       let opened = try await read()
       var document = opened.document
@@ -44,7 +46,8 @@ struct Recovery: Codable {
       // A synced deletion must not collect files still in an editor or its Undo history.
       let held = editors.compactMap(\.value).filter { !$0.closed }.flatMap(\.retainedAssets)
       do {
-        let revision = try await vault.commit(encoded.text, expected: opened.revision, keep: encoded.keep + held)
+        let revision = try await vault.commit(
+          encoded.text, expected: opened.revision, keep: encoded.keep + held, consuming: consuming)
         guard revision == opened.revision + 1 else { throw DraftFailure.invalid }
         return (revision, result)
       } catch DraftFailure.stale where attempt == 0 { continue }
@@ -69,13 +72,14 @@ struct Recovery: Codable {
       let data = Data(entry.document.utf8)
       let recovery = (try? decodeDraftValue(Recovery.self, data))
         ?? (try? decodeDraftValue(Draft.self, data)).map { Recovery(version: $0, base: nil) }
-      guard let recovery, recovery.version.id == entry.id,
+      guard var recovery, recovery.version.id == entry.id,
         recovery.base == nil || recovery.base?.id == entry.id
       else { continue }
       do {
         try recovery.version.validate()
         try recovery.base?.validate()
       } catch { continue }
+      recovery.token = entry.token
       records[entry.id] = recovery
     }
     previous = records
@@ -113,11 +117,13 @@ struct Recovery: Codable {
     let document = try await read().document
     let base: Draft
     let value: Draft
+    var token: String?
     if restoring {
       guard let recovery = previous?[id],
         let original = recoveryBase(recovery, in: document, profile: profile) else { throw DraftFailure.stale }
       base = original
       value = recovery.version
+      token = recovery.token
       previous?[id] = nil
     } else {
       guard let stored = document.drafts.first(where: { $0.id == id }),
@@ -130,7 +136,7 @@ struct Recovery: Codable {
       base = stored
       value = stored
     }
-    let editor = DraftSession(self, profile: profile, base: base, value: value)
+    let editor = DraftSession(self, profile: profile, base: base, value: value, token: token)
     editors.removeAll { $0.value == nil }
     editors.append(WeakEditor(value: editor))
     return editor
@@ -149,9 +155,9 @@ struct Recovery: Codable {
     return DraftRevision(number: revision, draft: draft)
   }
 
-  func save(_ edit: Draft, base: Draft, profile: String) async throws -> DraftRevision {
+  func save(_ edit: Draft, base: Draft, profile: String, consuming: String?) async throws -> DraftRevision {
     try edit.validate()
-    let (revision, saved) = try await update { document -> Draft in
+    let (revision, saved) = try await update(consuming: consuming) { document -> Draft in
       guard edit.id == base.id, try vault.profile(edit.connection) == profile,
         try vault.profile(base.connection) == profile else { throw DraftFailure.stale }
       if let index = document.drafts.firstIndex(where: { $0.id == edit.id }) {
@@ -180,11 +186,11 @@ struct Recovery: Codable {
     scheduleSync()
   }
 
-  func journal(_ edit: Draft, base: Draft, profile: String) async throws {
+  func journal(_ edit: Draft, base: Draft, profile: String) async throws -> String? {
     guard try vault.profile(edit.connection) == profile, try vault.profile(base.connection) == profile,
       previous?[edit.id] == nil else { throw DraftFailure.stale }
     let bytes = try JSONEncoder().encode(Recovery(version: edit, base: base))
-    try await vault.journal(
+    return try await vault.journal(
       id: edit.id, document: String(decoding: bytes, as: UTF8.self), assets: edit.assets.map(\.id))
   }
 
@@ -193,7 +199,7 @@ struct Recovery: Codable {
       guard let other = $0.value else { return false }
       return other !== editor && !other.closed && other.value.id == id
     }) else { return }
-    try await vault.journal(id: id, document: nil, assets: [])
+    _ = try await vault.journal(id: id, document: nil, assets: [])
   }
 
   public func discardRecovery(id: String, profile: String) async throws {

@@ -8,16 +8,25 @@ import Testing
 @MainActor private final class DraftFixture: DraftOperations {
   var revision = 4
   var document: String?
-  var recovery = [String: String]()
+  var recovery = [String: DraftJournal]()
   var cloud = [String: DraftRecordValue]()
   var refuseWrite = false
   var loseReply = false
   var stale = false
   var retained: [String] = []
+  var beforeRead: (() async throws -> Void)?
+  var unreadable: [String] = []
+  var stored = [String: Data]()
+  var failAfterImport = false
 
   func profile(_ connection: String) throws -> String { "personal" }
-  func read() async throws -> (revision: Int, document: String?) { (revision, document) }
-  func commit(_ document: String, expected: Int, keep: [String]) async throws -> Int {
+  func read() async throws -> (revision: Int, document: String?) {
+    let hook = beforeRead
+    beforeRead = nil
+    try await hook?()
+    return (revision, document)
+  }
+  func commit(_ document: String, expected: Int, keep: [String], consuming: String?) async throws -> Int {
     guard revision == expected else { throw DraftFailure.stale }
     if stale {
       stale = false
@@ -25,16 +34,24 @@ import Testing
       self.document = self.document?.replacingOccurrences(of: "waiting", with: "queued")
       throw DraftFailure.stale
     }
+    if let consuming { recovery = recovery.filter { $0.value.token != consuming } }
     self.document = document
     retained = keep
     revision += 1
     return revision
   }
 
-  func recoveries() async throws -> [DraftJournal] { recovery.map { ($0.key, $0.value) } }
-  func journal(id: String, document: String?, assets: [String]) async throws { recovery[id] = document }
+  func recoveries() async throws -> [DraftJournal] { Array(recovery.values) }
+  func journal(id: String, document: String?, assets: [String]) async throws -> String? {
+    if failAfterImport && !stored.isEmpty {
+      failAfterImport = false
+      throw DraftFailure.unavailable
+    }
+    recovery[id] = document.map { (id, $0, UUID().uuidString) }
+    return recovery[id]?.token
+  }
   func pull(known: [String]) async throws -> (records: [DraftRecordValue], unreadable: [String]) {
-    (Array(cloud.values), [])
+    (cloud.values.filter { !unreadable.contains($0.id) }, unreadable)
   }
   func push(id: String, version: Int, draft: String?, expected: Double?) async throws -> Double? {
     if refuseWrite { throw DraftFailure.unavailable }
@@ -48,8 +65,15 @@ import Testing
   }
   func upload(id: String, digest: String, size: Int) async throws { throw DraftFailure.missingAsset }
   func download(id: String, digest: String, size: Int) async throws -> Data { throw DraftFailure.missingAsset }
-  func bytes(id: String, digest: String) async throws -> Data { throw DraftFailure.missingAsset }
-  func store(id: String, bytes: Data) async throws -> String { throw DraftFailure.unavailable }
+  func bytes(id: String, digest: String) async throws -> Data {
+    guard let bytes = stored[id], retained.contains(id) || !recovery.isEmpty else { throw DraftFailure.missingAsset }
+    return bytes
+  }
+  func store(id: String, bytes: Data) async throws -> String {
+    guard stored[id] == nil else { throw DraftFailure.stale }
+    stored[id] = bytes
+    return String(repeating: "a", count: 64)
+  }
 }
 
 @Test @MainActor func semanticSaveRebasesOverDeliveryAndPreservesCompetingEditors() async throws {
@@ -177,7 +201,11 @@ import Testing
   try editor.edit(unsaved)
   try await editor.checkpoint()
   left.cloud = right.cloud
-  try await author.synchronize()
+  left.beforeRead = {
+    try await author.synchronize()
+    throw DraftFailure.unavailable
+  }
+  await #expect(throws: DraftFailure.unavailable) { try await editor.save() }
   #expect(editor.value.id == copy.id && copy.conflict == true)
   let interrupted = DraftFixture()
   interrupted.document = left.document
@@ -216,6 +244,7 @@ func ambiguousCopyCannotTakeOverTheDeletedDraft(tag: String, timestamps: [Double
     vault.cloud[sibling.id] = (sibling.id, 1, 1, text)
   }
   try await repo.synchronize()
+  if timestamps.count == 2 { vault.unreadable = [original.id + "-conflict-v1-0"] }
   vault.cloud[original.id] = (original.id, 2, 2, nil)
   try await repo.synchronize()
   #expect(editor.value.id == original.id)
@@ -249,4 +278,32 @@ func ambiguousCopyCannotTakeOverTheDeletedDraft(tag: String, timestamps: [Double
   _ = try await editor.save()
   await #expect(throws: DraftFailure.missingAsset) { try await repo.synchronize() }
   #expect(vault.cloud[draft.id]?.version == 2)
+}
+
+@Test @MainActor func retryImportAndRetainAdoptedAttachmentAfterPeerDeletion() async throws {
+  let vault = DraftFixture()
+  let repo = DraftRepository(vault)
+  var draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repo.create(draft, profile: "personal")
+  let owner = try await repo.open(id: draft.id, profile: "personal")
+  let reader = try await repo.open(id: draft.id, profile: "personal")
+  let file = DraftAsset(name: "report", type: "text/plain")
+  let data = Data("report".utf8)
+  draft.attachments = [file]
+  try owner.edit(draft)
+  vault.failAfterImport = true
+  await #expect(throws: DraftFailure.unavailable) { try await owner.complete(file, bytes: data) }
+  try await owner.complete(file, bytes: data)
+  #expect(try await DraftRepository(vault).recovered(profile: "personal") == [owner.value])
+  let saved = try await owner.save()
+  try await owner.close()
+  #expect(try await reader.save().draft == saved.draft)
+  let complete = try #require(reader.value.attachments?.first)
+  let text = String(decoding: try JSONEncoder().encode(saved.draft), as: UTF8.self)
+  vault.cloud[draft.id] = (draft.id, 1, 1, text)
+  try await repo.synchronize()
+  vault.cloud[draft.id] = (draft.id, 2, 2, nil)
+  try await repo.synchronize()
+  #expect(try await repo.list(profile: "personal").isEmpty)
+  #expect(try await reader.bytes(for: complete) == data)
 }

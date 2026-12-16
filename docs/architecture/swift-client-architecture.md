@@ -460,7 +460,11 @@ edit every two seconds in the encrypted local recovery journal. Call
 `checkpoint()` on foreground return to retry a refused write. Restore keeps the
 original editing base. Save returns the acknowledged file revision and the
 actual stored Draft, including its new identity on conflict. Close without
-saving removes the journal when the last editor closes. Explicit discard
+saving removes the journal when the last editor closes. A Save records the
+digest of the encrypted checkpoint it consumed in the local file revision.
+This keeps a committed conflict from resurfacing after a crash and leaves
+another window’s newer checkpoint alone. Retry an interrupted attachment
+completion with the same descriptor and bytes. Explicit discard
 removes only the unchanged stored version.
 
 The repository reads the [maintained v1 document](../../packages/mail-core/src/drafts.ts)

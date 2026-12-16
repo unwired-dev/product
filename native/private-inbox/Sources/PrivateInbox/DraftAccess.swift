@@ -58,24 +58,25 @@ import Foundation
     try await local { try $0.openDraftDocument(owner: $1) }
   }
 
-  public func commit(_ document: String, expected: Int, keep: [String]) async throws -> Int {
+  public func commit(_ document: String, expected: Int, keep: [String], consuming: String?) async throws -> Int {
     try await local {
-      try $0.commitDraftDocument(owner: $1, expectedRevision: expected, document: document, keep: keep)
+      try $0.commitDraftDocument(owner: $1, expectedRevision: expected, document: document, keep: keep, consuming: consuming)
     }
   }
 
-  public func recoveries() async throws -> [(id: String, document: String)] {
-    try await local { try $0.openComposerRecovery(owner: $1) }
+  public func recoveries() async throws -> [(id: String, document: String, token: String)] {
+    try await local { try $0.openCheckpoints(owner: $1) }
   }
 
-  public func journal(id: String, document: String?, assets: [String]) async throws {
+  public func journal(id: String, document: String?, assets: [String]) async throws -> String? {
     if let document {
-      try await local { try $0.writeComposerRecovery(owner: $1, id: id, document: document, assets: assets) }
+      return try await local { try $0.writeCheckpoint(owner: $1, id: id, document: document, assets: assets) }
     } else {
       try await gate.perform {
         try validate()
         try await store.removeComposerRecovery(id: id)
       }
+      return nil
     }
   }
 

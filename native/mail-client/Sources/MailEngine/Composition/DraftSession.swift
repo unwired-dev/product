@@ -12,14 +12,18 @@ import MailDomain
   private var timer: Task<Void, Never>?
   private var writing: Task<Void, Error>?
   private var busy = false
+  private var pendingMoves = [(Draft, Draft)]()
+  private var token: String?
+  private var staged = [String: DraftAsset]()
   private var oldJournals = Set<String>()
   private var imports = Set<String>()
   private(set) var retainedAssets: Set<String>
 
-  init(_ repository: DraftRepository, profile: String, base: Draft, value: Draft) {
+  init(_ repository: DraftRepository, profile: String, base: Draft, value: Draft, token: String?) {
     self.repository = repository
     self.profile = profile
     self.base = base
+    self.token = token
     self.value = value
     retainedAssets = Set((base.assets + value.assets).map(\.id))
   }
@@ -30,6 +34,7 @@ import MailDomain
     try draft.validate()
     retainedAssets.formUnion(draft.assets.map(\.id))
     value = draft
+    staged = staged.filter { draft.assets.contains($0.value) }
     guard timer == nil else { return }
     timer = Task { [weak self] in
       do {
@@ -51,7 +56,7 @@ import MailDomain
       if value.sameContent(as: base) {
         try await repository.forget(value.id, except: self)
       } else {
-        try await repository.journal(value, base: base, profile: profile)
+        token = try await repository.journal(value, base: base, profile: profile)
       }
       // A move during this write still needs the old record until its
       // replacement is durable. Only the current identity can retire it.
@@ -72,7 +77,12 @@ import MailDomain
   }
 
   func follow(_ original: Draft, to copy: Draft) {
-    guard !closed, !busy, base == original else { return }
+    guard !closed else { return }
+    if busy {
+      pendingMoves.append((original, copy))
+      return
+    }
+    guard base == original else { return }
     oldJournals.insert(base.id)
     base = copy
     value.id = copy.id
@@ -88,18 +98,29 @@ import MailDomain
     _ = await writing?.result
   }
 
+  private func unfreeze() {
+    busy = false
+    for (original, copy) in pendingMoves { follow(original, to: copy) }
+    pendingMoves.removeAll()
+  }
+
   public func save() async throws -> DraftRevision {
     try await freeze()
-    defer { busy = false }
+    defer { unfreeze() }
     let saved: DraftRevision
-    do { saved = try await repository.save(value, base: base, profile: profile) }
+    do { saved = try await repository.save(value, base: base, profile: profile, consuming: token) }
     catch {
-      try? await repository.journal(value, base: base, profile: profile)
+      if let written = try? await repository.journal(value, base: base, profile: profile) {
+        token = written
+      }
       throw error
     }
     oldJournals.insert(value.id)
+    token = nil
     base = saved.draft
     value = saved.draft
+    retainedAssets.formUnion(saved.draft.assets.map(\.id))
+    staged.removeAll()
     try await clearOldJournal()
     return saved
   }
@@ -108,7 +129,7 @@ import MailDomain
   // removes that version only if another writer hasn't replaced it.
   public func close(discard: Bool = false) async throws {
     try await freeze()
-    defer { busy = false }
+    defer { unfreeze() }
     if discard { try await repository.discard(base, profile: profile) }
     try await repository.forget(value.id, except: self)
     try await clearOldJournal()
@@ -118,11 +139,19 @@ import MailDomain
   // The host places an importing descriptor in the file list or an image span.
   // Persist that placeholder before copying. A failure remains visibly incomplete.
   public func complete(_ asset: DraftAsset, bytes: Data) async throws {
-    guard asset.state == .importing, value.assets.contains(asset), !busy, !closed else {
+    guard asset.state == .importing, !busy, !closed else {
       throw DraftFailure.stale
     }
     guard imports.insert(asset.id).inserted else { throw DraftFailure.busy }
     defer { imports.remove(asset.id) }
+    if let finished = staged[asset.id] {
+      guard finished.name == asset.name, finished.type == asset.type,
+        try await self.bytes(for: finished) == bytes else { throw DraftFailure.stale }
+      try await checkpoint()
+      staged[asset.id] = nil
+      return
+    }
+    guard value.assets.contains(asset) else { throw DraftFailure.stale }
     try await checkpoint()
     let digest = try await repository.vault.store(id: asset.id, bytes: bytes)
     guard !closed, !busy, value.assets.contains(asset) else { throw DraftFailure.stale }
@@ -146,7 +175,9 @@ import MailDomain
     next.body = completeImages(next.body)
     next.quoted = next.quoted.map(completeImages)
     try edit(next)
+    staged[asset.id] = finished
     try await checkpoint()
+    staged[asset.id] = nil
   }
 
   public func bytes(for asset: DraftAsset) async throws -> Data {
