@@ -26,8 +26,13 @@ import Testing
     return "from@example.org"
   }
   func requests() -> (revision: Int, document: String?) { (requestsRevision, requestsDocument) }
+  var beforeSaveRequests: (() -> Void)?
   func saveRequests(_ document: String, expected: Int) throws {
-    guard !refuseReceipt, requestsRevision == expected else { throw DraftFailure.unavailable }
+    let race = beforeSaveRequests
+    beforeSaveRequests = nil
+    race?()
+    guard !refuseReceipt else { throw DraftFailure.unavailable }
+    guard requestsRevision == expected else { throw DraftFailure.stale }
     requestsDocument = document
     requestsRevision += 1
   }

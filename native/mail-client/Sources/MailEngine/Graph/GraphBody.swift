@@ -97,6 +97,7 @@ extension GraphReader {
     }.mapValues { $0.map(\.value) })
     if let id = message.internetMessageId, id.utf8.count <= 998 { headers.messageId = id }
     var calendar: String?
+    var calendarFailed = false
     if failure == nil {
       do {
         let limit = 4 * 1024 * 1024
@@ -112,8 +113,8 @@ extension GraphReader {
           ?? metadata.first(where: { $0.contentType?.lowercased() == "application/ics" }), file.size <= 256 * 1024 {
           calendar = String(decoding: try await bytes(id, file: file, limit: 256 * 1024), as: UTF8.self)
         }
-      } catch MailboxFailure.unavailable { failure = .unavailable }
-      catch MailboxFailure.authorizationRequired { failure = .authorizationRequired }
+      } catch MailboxFailure.unavailable { calendarFailed = true }
+      catch MailboxFailure.authorizationRequired { calendarFailed = true }
     }
     let listed = failure == nil
     var images = [String: ReaderImage]()
@@ -145,9 +146,10 @@ extension GraphReader {
     guard !rendered.plainText.isEmpty || rendered.rich != nil || !attachments.isEmpty else {
       throw failure ?? MailboxFailure.unavailable
     }
-    if let admission, let store = transport as? any WritableBodyStore {
+    // Another window can finish at the same mailbox revision. Only publish complete reads.
+    if failure == nil, !calendarFailed, let admission, let store = transport as? any WritableBodyStore {
       let cached = CachedBody(version: 2, id: id, text: text, html: html, excluded: nil,
-        images: listed ? resolved : nil, attachments: listed ? attachments : nil, calendar: calendar, headers: headers)
+        images: resolved, attachments: attachments, calendar: calendar, headers: headers)
       try await admission.save(cached, in: store)
     }
     return (rendered, attachments, failure, calendar, headers)

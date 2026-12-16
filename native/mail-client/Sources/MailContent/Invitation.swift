@@ -175,7 +175,7 @@ public struct Invitation: Sendable {
   }
 
   private static func seconds(_ duration: String, day: Bool) throws -> Double {
-    if day, let days = duration.wholeMatch(of: #/\+?P([1-9][0-9]{0,5})([DW])/#), let count = Double(days.1) {
+    if day, let days = duration.wholeMatch(of: #/\+?P([0-9]{1,6})([DW])/#), let count = Double(days.1), count > 0 {
       return count * (days.2 == "W" ? 7 : 1) * 86400
     }
     guard !day, let time = duration.wholeMatch(of: #/\+?PT(?:([0-9]{1,6})H)?(?:([0-9]{1,6})M)?(?:([0-9]{1,6})S)?/#)

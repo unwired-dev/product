@@ -101,7 +101,7 @@ extension MailboxWorker {
     try validate(row, in: inbox)
     let id = row.message.id
     guard graph == nil || GraphReader.valid(id) else { throw MailboxFailure.invalidated }
-    if graph == nil, imap == nil, row.searchRevision != nil, !actions || !(mailbox is any GmailSource) {
+    func structuredGmailBody() async throws -> ReaderContent {
       let message = row.message
       let key = ReadScheduler.BodyKey.gmail(id: id, thread: message.threadId, receivedAt: message.receivedAt)
       let body = try await reads.body(key, scope: scope) { try await self.gmailBody(message) }
@@ -109,6 +109,9 @@ extension MailboxWorker {
       try validate(row, in: inbox)
       guard let body else { throw MailboxFailure.unavailable }
       return (body.presentation().body, body.attachments ?? [], nil, body.calendar, body.headers)
+    }
+    if graph == nil, imap == nil, row.searchRevision != nil, !actions || !(mailbox is any GmailSource) {
+      return try await structuredGmailBody()
     }
     let cached = try await cachedBody(id)
     try Task.checkCancellation()
@@ -143,10 +146,16 @@ extension MailboxWorker {
           _ = try await bodyAccess(row, in: inbox)
         }
         return (body, files, nil, calendar, mime.headers)
-      } catch let failure as MailboxFailure where failure == .unavailable || failure == .authorizationRequired {
-        guard let fallback else { throw failure }
-        _ = try await bodyAccess(row, in: inbox)
-        return fallback
+      } catch {
+        let failure = error as? MailboxFailure
+        guard error is MIMEFailure || failure == .unavailable || failure == .authorizationRequired else { throw error }
+        try Task.checkCancellation()
+        let current = try await bodyAccess(row, in: inbox)
+        if let fallback { return fallback }
+        guard row.searchRevision != nil, !current.cacheOnly, failure != .authorizationRequired else { throw error }
+        let result = try await structuredGmailBody()
+        guard try await !bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
+        return result
       }
     }
     let access = try await bodyAccess(row, in: inbox)

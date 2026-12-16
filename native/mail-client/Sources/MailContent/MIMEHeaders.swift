@@ -1,6 +1,6 @@
 import Foundation
 
-enum MIMEFailure: Error {
+package enum MIMEFailure: Error {
   case malformed, limit
 }
 

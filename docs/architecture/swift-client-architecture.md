@@ -770,6 +770,11 @@ IMAP needs SMTP and an unambiguous Sent folder. Its replies and
 use the existing Outbox claim, Undo window and recovery. Their rows are never
 editable Drafts. One-click requests use the vault's isolated
 [unsubscribe transport](../unsubscribe.md) only after confirmation.
+The Swift engine owns unsubscribe policy in the pilot. The maintained clients
+use [mail-core](../../packages/mail-core/src/unsubscribe.ts) on device.
+Under [ADR 0044](../adr/inbox.md#adr-0044-isolate-standards-based-unsubscribe-actions),
+the TypeScript backend never receives the unsubscribe URL, request body,
+recipient or provider request.
 
 [Swift replays](../../native/mail-client/Tests/MailClientTests/MessageActionTests.swift)
 exercise these operations with synthetic providers. Native panels, signed

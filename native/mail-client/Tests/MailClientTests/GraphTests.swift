@@ -60,13 +60,13 @@
                   '<span style="opacity:.0">Fraction</span><span style="opacity:-2%">Negative</span>' +
                   '<span style="opacity:+0e2!important">Exponent</span><span style="font-size:.0px">Zero</span>' +
                   '<p hidden>Secret</p><p style="display:none">Secret</p></body></html>'}})
-              graph.deliver({subject:'Photo',body:{contentType:'html',content:'<img src="cid:picture">'},
-                attachments:[{name:'photo.png',contentType:'image/png',isInline:true,contentId:'picture',
-                  bytes:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==','base64')}]})
               const event = [
                 'BEGIN:VCALENDAR','VERSION:2.0','METHOD:REQUEST','BEGIN:VEVENT','UID:project',
                 'DTSTART:20261103T120000Z','ORGANIZER:mailto:pat@example.org',
                 'ATTENDEE:mailto:from@example.org','END:VEVENT','END:VCALENDAR'].join('\\r\\n')
+              graph.deliver({subject:'Photo',calendar:event,body:{contentType:'html',content:'<img src="cid:picture">'},
+                attachments:[{name:'photo.png',contentType:'image/png',isInline:true,contentId:'picture',
+                  bytes:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==','base64')}]})
               graph.deliver({subject:'Oversized',calendar:event,
                 attachments:[{name:'other.ics',contentType:'application/ics',bytes:Buffer.from(event.replace('UID:project','UID:other'))},
                   {name:'large.pdf',contentType:'application/pdf',bytes:Buffer.alloc(5*1024*1024)}]})
@@ -375,6 +375,42 @@
     await #expect(throws: MailboxFailure.invalidated) { try await worker.reader(hit, in: inbox) }
     await store.offline()
     #expect(try await worker.reader(photo, in: inbox).rich?.inlineImages[0]?.source == online.source)
+  }
+
+  @Test(.timeLimit(.minutes(1))) func graphCalendarFailureKeepsInlineImageAndRetries() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("bodies")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Photo" })
+    await store.raceRead("/$value") { throw MailboxFailure.unavailable }
+    let partial = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(partial.body.rich?.inlineImages[0] != nil && partial.attachmentFailure == nil)
+    #expect(await store.body(id: row.message.id, readOnly: true) == nil)
+    let refreshed = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(refreshed.body.rich?.inlineImages[0] != nil && refreshed.invitation?.uid == "project")
+    #expect(await store.bodyReads == 2)
+  }
+
+  @Test(.timeLimit(.minutes(1))) func graphLatePartialReadPreservesCompleteCopy() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first)
+    await store.raceRead("/attachments?") {
+      let complete = try await worker.presentation(row, in: inbox) { NoImages() }
+      #expect(complete.attachments.count == 2)
+      throw MailboxFailure.unavailable
+    }
+    let partial = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(partial.attachmentFailure == .unavailable)
+    await store.offline()
+    let offline = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(offline.attachments.count == 2)
   }
 
   @Test(.timeLimit(.minutes(1))) func graphPartialActionRefreshPreservesCache() async throws {

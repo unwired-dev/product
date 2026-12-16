@@ -69,10 +69,14 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   private(set) var rawReads = 0
 
   func oldBody() { cached = #"{"version":2,"id":"m1","text":"old","attachments":[]}"# }
-  private var imageSource: Data?
+  func malformedBody() {
+    oldBody()
+    rawSource = Data("Content-Type: text/plain\r\nContent-Type: text/html\r\n\r\nbody".utf8)
+  }
+  private var rawSource: Data?
   func oldImageBody() {
     cached = #"{"version":2,"id":"m1","html":"<img src=\"cid:picture\"><img src=\"cid:missing\">","attachments":[]}"#
-    imageSource = Data("""
+    rawSource = Data("""
       Content-Type: multipart/related; boundary=r
 
       --r
@@ -90,7 +94,7 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   }
   func source(id: String) throws -> Data {
     rawReads += 1
-    if let imageSource { return imageSource }
+    if let rawSource { return rawSource }
     let field = header.map { "List-Unsubscribe: \($0)\r\n" } ?? ""
     return Data("From: Pat <pat@example.org>\r\n\(field)Content-Type: text/plain\r\n\r\nold".utf8)
   }
@@ -132,6 +136,32 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   #expect(await letters.rawReads == 1)
 }
 
+extension Gmail: GmailSource {
+  func source(id: String) throws -> Data { throw MailboxFailure.unavailable }
+  func save(name: String, bytes: Data, protecting: Set<String>) throws(MailboxFailure) -> String { throw .unavailable }
+  func discard(_ file: String) {}
+}
+
+@Test func gmailSearchFallsBackToStructuredText() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  await store.change(["2"], to: ["INBOX"], event: "messagesAdded")
+  let inbox = try await worker.open(profile: "personal")
+  let hit = try #require(try await worker.search("invoice", in: inbox).first { $0.message.id == "2" })
+  let reader = try await worker.presentation(hit, in: inbox) { Letters() }
+  #expect(reader.body.plainText == "Invoice 2" && reader.attachments.isEmpty)
+  #expect(await store.savedBodies.isEmpty)
+}
+
+@Test func gmailMalformedSourceKeepsCachedText() async throws {
+  let letters = Letters()
+  await letters.malformedBody()
+  let reader = try await letters.open()
+  #expect(reader.body.plainText == "old" && reader.unsubscribe == nil)
+  #expect(await letters.rawReads == 1)
+}
+
 @Test func gmailReopensIncompleteImageCache() async throws {
   let letters = Letters()
   await letters.oldImageBody()
@@ -144,6 +174,17 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
     #expect(reader.body.rich?.inlineImages.count == 1)
   }
   #expect(await letters.rawReads == 1)
+}
+
+@Test func allDayDurationAcceptsLeadingZeros() throws {
+  let day = invitation.replacingOccurrences(of: "DTSTART;TZID=Pacific Standard Time:20261103T120000",
+    with: "DTSTART;VALUE=DATE:20261103")
+  func event(_ duration: String) throws -> Invitation {
+    try Invitation(day.replacingOccurrences(of: "PT1H", with: duration))
+  }
+  #expect(try event("P01D").end?.at == event("P1D").end?.at)
+  #expect(try event("P01W").end?.at == event("P7D").end?.at)
+  #expect(throws: (any Error).self) { try event("P0D") }
 }
 
 @Test func invitationReplyPreservesCalendarIdentifiers() throws {
@@ -308,6 +349,47 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   #expect(vault.submissions.count == 1 && vault.requestsDocument != nil)
 }
 
+@Test(arguments: [false, true]) @MainActor func closingReaderDuringAdmissionStopsSend(onRetry: Bool) async throws {
+  let vault = DeliveryFixture()
+  let reader = try await Letters(header: mailto).open()
+  let processor = vault.reopen()
+  await #expect(throws: MailboxFailure.invalidated) {
+    _ = try await processor.unsubscribe(reader) { _, _ in
+      if onRetry {
+        vault.stale = true
+        vault.beforeCommit = { vault.beforeRead = { await reader.close() } }
+      } else {
+        vault.beforeRead = { await reader.close() }
+      }
+      return true
+    }
+  }
+  #expect(try await processor.list(profile: "personal").isEmpty)
+}
+
+@Test @MainActor func unreadableHistoryDoesNotBlockConfirmation() async throws {
+  let vault = DeliveryFixture()
+  vault.requestsDocument = "{"
+  let reader = try await Letters(header: "<https://list.example/leave>").open()
+  #expect(try await vault.reopen().unsubscribe(reader) { _, _ in true } == .sent)
+  #expect(vault.clicks.count == 1 && vault.requestsDocument == "{")
+}
+
+@Test @MainActor func concurrentReceiptSurvivesMailConfirmation() async throws {
+  let vault = DeliveryFixture()
+  let reader = try await Letters(header: mailto).open()
+  _ = try await vault.reopen().unsubscribe(reader) { _, _ in true }
+  vault.time = 10_000
+  vault.beforeSaveRequests = {
+    vault.requestsDocument = #"{"requests":[{"profile":"personal","identity":"other.example.org","list":"Other","sentAt":1}]}"#
+    vault.requestsRevision += 1
+  }
+  #expect(try await vault.run() == nil)
+  #expect(vault.requestsDocument?.contains("other.example.org") == true)
+  #expect(vault.requestsDocument?.contains("list.example.org") == true)
+  #expect(vault.requestsRevision == 2 && vault.submissions.count == 1)
+}
+
 @Test @MainActor func mailtoUndoAndReceiptDoNotCreateDrafts() async throws {
   let vault = DeliveryFixture()
   let reader = try await Letters(header: mailto).open()
@@ -381,6 +463,37 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   #expect(try await vault.run() == nil)
   #expect(vault.requestsDocument != nil && vault.submissions.count == submissions)
   #expect(try await vault.reopen().unsubscribe(fresh) { _, _ in false } == .cancelled)
+}
+
+@Test @MainActor func unknownRetryExpiresAfterOriginalLeavesSentHistory() async throws {
+  let vault = DeliveryFixture()
+  vault.answer = .unknown
+  let reader = try await Letters(header: mailto).open()
+  _ = try await vault.reopen().unsubscribe(reader) { _, _ in true }
+  vault.time += 10_000
+  let original = try #require(try await vault.run())
+  _ = try await vault.reopen().unsubscribe(reader, retrying: original) { _, _ in true }
+  vault.time += 10_000
+  _ = try await vault.run()
+  vault.evidence = [try #require(original.boundary)]
+  let retry = try #require(try await vault.run())
+  #expect(retry.state == .unknown && retry.id != original.id)
+  let processor = vault.reopen()
+  _ = try await processor.repository.update { document in
+    for i in 1...20 {
+      try document.replace(nil, with: nil, receipt: .init(id: "new-\(i)", message: nil, sentAt: vault.time + Double(i)))
+    }
+    #expect(try !document.sent.contains { $0.id == original.id })
+  }
+  let later = Letters(header: "<mailto:changed@example.org>")
+  await later.newerMessage()
+  guard case .waiting(let fresh) = try await processor.unsubscribe(later.open(), confirm: { _, _ in true }) else {
+    Issue.record("Missing fresh offer")
+    return
+  }
+  #expect(fresh.draft.to.first?.address == "changed@example.org" && fresh.unsubscribe?.retries == nil)
+  #expect(try await processor.list(profile: "personal").contains(retry))
+  #expect(vault.submissions.count == 2)
 }
 
 @Test @MainActor func confirmedOriginalCancelsUnsubscribeRetry() async throws {
