@@ -11,7 +11,7 @@
     case scopedCommit, lockedStore, restart, singleEffect, passiveDocument, plainFallback
     case graphCheckpoint, graphMove, graphSearch, graphFiles, graphBodyCache, graphHandoff, graphPreparation
     case historyExpiry, backfillRestart, moveRecovery, blockedQueue, pageExpiry
-    case labelRecovery, remoteConsent, sendAuthorization, noResubmission
+    case labelRecovery, remoteConsent, sendAuthorization, noResubmission, gmailDelivery
     case originalBytes, attachmentRead, repeatedHeaders, scopedCID, remoteWithdrawal
     case composeResponse, finalEdit, staleSend, editorUndo
     case draftRecovery, assetRecovery, draftConflict, deliveryRetention, draftReplay
@@ -52,6 +52,8 @@
   private let archive = "\(client)/Tests/MailClientTests/ArchiveTests.swift"
   private let mime = "\(client)/Tests/MailClientTests/MIMETests.swift"
   private let gmail = "\(client)/Tests/MailClientTests/GmailTests.swift"
+  private let gmailBeta = Reference("native/private-inbox/integration/GmailBetaTests.swift",
+    "func gmailFromRegistrationThroughDelivery(")
   private let composer = "\(client)/Tests/MailClientTests/ComposerTests.swift"
   private let drafts = "\(client)/Tests/MailClientTests/DraftTests.swift"
   private let reader = "\(client)/Tests/MailClientTests/ReaderTests.swift"
@@ -253,11 +255,7 @@
         Scenario(
           test: Reference(archive, "@Test func archiveAcrossRestart("),
           covers: [.restart, .singleEffect]),
-        Scenario(
-          test: Reference(
-            "native/private-inbox/integration/MailboxAdapterTests.swift",
-            "func offlineArchiveReopensTheEncryptedQueue("),
-          covers: [.encryptedQueue]),
+        Scenario(test: gmailBeta, covers: [.encryptedQueue]),
         Scenario(
           test: Reference(archive, "func recreatedTargetAndReplacementOwnersCannotConsumePendingWork("),
           covers: [.actionIsolation]),
@@ -358,6 +356,7 @@
           test: Reference("native/private-inbox/integration/DraftRepositoryTests.swift",
             "func encryptedOutboxFencesExpiryAndRevocationDuringRenewal("),
           covers: [.sendAuthorization]),
+        Scenario(test: gmailBeta, covers: [.gmailDelivery]),
         // Retained by both maintained hosts until Swift delivery and rollback are qualified.
         Scenario(
           test: maintained(

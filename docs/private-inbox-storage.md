@@ -721,6 +721,7 @@ qualification remains separate:
 
 ```sh
 mise exec -- zsh native/private-inbox/integration/test.zsh ios
+mise exec -- zsh native/private-inbox/integration/test.zsh ipad
 UNWIRED_SIGNING_IDENTITY='Apple Development' \
 UNWIRED_DEVELOPMENT_TEAM='<your team>' \
 mise exec -- zsh native/private-inbox/integration/test.zsh macos
@@ -734,11 +735,12 @@ exercise the same sandbox boundary as the Mac application. The probe host also
 holds network client and server entitlements for the loopback fixtures, and both
 probe hosts run the tests that require an entitled Keychain host.
 A plain `swift test` runner has no application Keychain entitlement; use the
-hosted suite. The iOS runner owns a fresh iOS 27 Simulator, retries recognized
+hosted suite. The runner owns a fresh iOS 27 Simulator for each mobile run
+(`ios` selects iPhone, `ipad` selects iPad), retries recognized
 infrastructure failure or zero-test success once, rejects test failures, and
 cleans up its Simulator and build directory. Results remain under
-`artifacts/private-inbox/`. The Mobile CI native job runs this suite and uploads
-its evidence.
+`artifacts/private-inbox/`. The Mobile CI native job runs the iPhone suite and
+uploads its evidence. Run all three hosts for [Swift Gmail qualification](architecture/swift-client-architecture.md#gmail-beta-qualification).
 
 The existing mobile XCTest journey now marks a message read, terminates the app,
 relaunches the packaged binary and verifies the restored read state on iPhone and
