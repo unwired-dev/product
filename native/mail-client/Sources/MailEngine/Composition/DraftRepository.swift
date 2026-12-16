@@ -210,9 +210,11 @@ struct Recovery: Codable {
     return DraftRevision(number: revision, draft: saved)
   }
 
-  func discard(_ base: Draft, profile: String) async throws {
+  func discard(_ base: Draft, profile: String, ifLastEditor editor: DraftSession?) async throws {
     _ = try await update { document in
       guard try vault.profile(base.connection) == profile else { throw DraftFailure.stale }
+      // An empty Close must leave the stored base available to recover another window's edits.
+      if let editor, readers[base.id] != nil || otherEditor(of: base.id, besides: editor) != nil { return }
       document.drafts.removeAll { $0.sameContent(as: base) }
     }
     scheduleSync()

@@ -159,20 +159,29 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
     let repository = DraftRepository(vault)
     let original = sender.message()
     _ = try await repository.create(original, profile: "personal")
-    let first = try await repository.open(id: original.id, profile: "personal")
-    let second = try await repository.open(id: original.id, profile: "personal")
+    func open() async throws -> ComposerModel {
+      let session = try await repository.open(id: original.id, profile: "personal")
+      let model = ComposerModel(session: session, senders: [sender]) { _ in Issue.record("Unexpected Send") }
+      model.editor.mount()
+      return model
+    }
+    let first = try await open()
+    let second = try await open()
     var correction = original
     correction.subject = "Keep this correction"
     for editor in [first, second] {
-      try editor.edit(correction)
-      try await editor.checkpoint()
+      try editor.session.edit(correction)
+      try await editor.session.checkpoint()
     }
-    try second.edit(original)
-    try await second.checkpoint()
-    try await second.close()
+    try second.session.edit(original)
+    try await second.session.checkpoint()
+    await second.perform(.close)
+    #expect(second.closed && !first.closed)
     #expect(try await DraftRepository(vault).recovered(profile: "personal") == [correction])
-    try await first.close()
-    #expect(try await DraftRepository(vault).recovered(profile: "personal").isEmpty)
+    try first.session.edit(original)
+    await first.perform(.close)
+    #expect(first.closed && vault.recovery.isEmpty)
+    #expect(try await repository.list(profile: "personal").isEmpty)
   }
 
   @Test @MainActor func unchangedSendCannotAdoptAnotherWindowsContent() async throws {

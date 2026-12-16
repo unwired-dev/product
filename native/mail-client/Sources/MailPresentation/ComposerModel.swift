@@ -197,7 +197,7 @@ import Observation
         let empty = draft.assets.isEmpty && draft.quoted == nil && draft.to.isEmpty && draft.cc.isEmpty
           && draft.bcc.isEmpty && draft.entries == nil && (draft.subject + body).allSatisfy(\.isWhitespace)
         if !empty && session.changed { question = true; return }
-        try await session.close(discard: empty)
+        try await session.close(empty ? .empty : .keep)
       case .discard:
         try await session.close(discard: true)
       case .save, .send, .expand:

@@ -137,9 +137,17 @@ import Observation
   // Close without saving leaves the listed version alone. Discard explicitly
   // removes that version only if another writer hasn't replaced it.
   public func close(discard: Bool = false) async throws {
+    try await close(discard ? .discard : .keep)
+  }
+
+  package enum Close { case keep, discard, empty }
+
+  package func close(_ action: Close) async throws {
     try await freeze()
     defer { unfreeze() }
-    if discard { try await repository.discard(base, profile: profile) }
+    if action != .keep {
+      try await repository.discard(base, profile: profile, ifLastEditor: action == .empty ? self : nil)
+    }
     try await clearCheckpoints()
     closed = true
   }

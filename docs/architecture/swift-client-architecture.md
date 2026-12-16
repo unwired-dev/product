@@ -500,8 +500,11 @@ Install [composer](../../native/mail-client/Sources/MailPresentation/Composer.sw
 above size-dependent navigation and give it the reading column’s width.
 The opening size class determines sheet or overlay for the life of the editor.
 Mac expansion hands the saved revision to the window owner. Host exits use
-`perform(.close)` and wait for `closed`. Invalidate the model on account
-replacement. The [native control](../../native/mail-client/Sources/MailPresentation/BodyEditor.swift)
+`perform(.close)` and wait for `closed`. Closing an empty composer leaves the
+stored Draft in place while another window needs it for recovery. The last
+editor retires the shared checkpoint only if its token still matches.
+Invalidate the model on account replacement.
+The [native control](../../native/mail-client/Sources/MailPresentation/BodyEditor.swift)
 accepts plain text. A pending input method composition or a missing control
 cannot acknowledge the body. Tables and inline images stay in the semantic
 document and require the maintained editor for body editing and sending.
