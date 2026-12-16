@@ -15,6 +15,7 @@ import Testing
   var claims = [String]()
   var claimedElsewhere = false
   var afterClaim: (() throws -> Void)?
+  var onRequest: (() -> Void)?
   var submissions = [FrozenMessage]()
   var answer = Submission.response(GmailReply(status: 200, body: #"{"id":"sent"}"#))
   var evidence = [String]()
@@ -48,6 +49,7 @@ import Testing
   {
     guard permitted() else { return .unavailable }
     submissions.append(message)
+    onRequest?()
     return answer
   }
 
@@ -58,6 +60,7 @@ import Testing
       return GmailReply(status: 200, body: String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self))
     }
     checks += 1
+    onRequest?()
     let ids = evidence.indices.map { ["id": String($0)] }
     return GmailReply(status: 200, body: String(decoding: try JSONEncoder().encode(["messages": ids]), as: UTF8.self))
   }
@@ -125,6 +128,58 @@ import Testing
   await processor.processDue()
   #expect(vault.submissions == [first.message, second.message, first.message])
   #expect(vault.checks == 1)
+}
+
+@Test(arguments: [true, false]) @MainActor
+func resumeBeforeClaimOrHandoffSettles(duringClaim: Bool) async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  vault.time = entry.sendAt
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  func interrupt() {
+    vault.afterClaim = nil
+    vault.interrupt = nil
+    processor.pause()
+    Task.immediate { await processor.resume() }
+  }
+  if duringClaim {
+    vault.afterClaim = { interrupt() }
+  } else {
+    vault.interrupt = { text in
+      if text.contains("\"sending\"") { interrupt() }
+      return false
+    }
+  }
+  await processor.resume()
+  #expect(vault.claims == [entry.id] && vault.submissions == [entry.message])
+  #expect(try await processor.list(profile: "personal").isEmpty)
+}
+
+@Test @MainActor func checkAgainDuringAnotherSubmissionRevisitsSkippedUnknown() async throws {
+  let vault = DeliveryFixture()
+  let first = try await vault.admit()
+  vault.time = first.sendAt
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  // Join the initial inconclusive lookup, then the second submission.
+  // The first trigger coalesces. The second needs a fresh Sent check.
+  let boundary = try #require(first.boundary)
+  vault.onRequest = {
+    guard vault.checks == 1 else { return }
+    if vault.submissions.count == 2 { vault.evidence = [boundary] }
+    Task.immediate { await processor.resume() }
+  }
+  defer { vault.onRequest = nil }
+  vault.answer = .unknown
+  await processor.resume()
+  #expect(vault.checks == 1)
+  let second = try await vault.admit()
+  vault.time = second.sendAt
+  vault.answer = .response(GmailReply(status: 200, body: "{}"))
+  await processor.processDue()
+  #expect(vault.submissions == [first.message, second.message] && vault.checks == 2)
+  #expect(try await processor.list(profile: "personal").isEmpty)
 }
 
 @Test @MainActor func atomicAdmissionAndUndoKeepTheVerifiedDraft() async throws {

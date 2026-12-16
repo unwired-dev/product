@@ -12,7 +12,7 @@ import MailDomain
   private var wake: Task<Void, Never>?
   private var nextWake: Double?
   private var retryAt = [String: Double]()
-  private var checkUnknown = false
+  private var needsPass = false
   private var active = false
   private var generation = 0
   private var answers = [String: (entry: OutboxEntry, answer: DeliveryAnswer)]()
@@ -89,7 +89,7 @@ import MailDomain
   public func resume() async {
     active = true
     retryAt.removeAll()
-    checkUnknown = true
+    needsPass = true
     await processDue()
   }
 
@@ -98,9 +98,9 @@ import MailDomain
     let task = Task {
       defer { running = nil }
       while active {
-        let start = generation
-        await pass(start)
-        if start == generation { break }
+        needsPass = false
+        await pass(generation)
+        if !needsPass { break }
       }
     }
     running = task
@@ -146,8 +146,6 @@ import MailDomain
     do {
       let entries = try await repository.read().document.entries
       guard permitted() else { return }
-      let activation = checkUnknown
-      checkUnknown = false
       let ids = Set(entries.map(\.id))
       retryAt = retryAt.filter { ids.contains($0.key) }
       answers = answers.filter { key, value in entries.contains { $0.id == key && $0.matches(value.entry) } }
@@ -159,8 +157,7 @@ import MailDomain
           schedule(at: date)
           continue
         }
-        let retry = retryAt.removeValue(forKey: entry.id)
-        if entry.state == .unknown && !activation && retry == nil && answers[entry.id] == nil { continue }
+        retryAt[entry.id] = nil
         do {
           if let known = answers[entry.id] {
             try await record(known.answer, for: known.entry, permitted: permitted)
@@ -171,7 +168,9 @@ import MailDomain
           } else if entry.state != .failed {
             try await deliver(entry, permitted: permitted)
           }
-        } catch { self.retry(entry.id) }
+        } catch {
+          if permitted() { retry(entry.id) }
+        }
       }
     } catch { schedule(at: now() + 30_000) }
   }
@@ -247,6 +246,10 @@ import MailDomain
     guard permitted() else { return }
     if let id = try await DeliveryReconciler(vault: vault).find(unknown, from: mailbox, permitted: permitted) {
       try await record(.sent(id), for: unknown, permitted: permitted)
+    } else if permitted() {
+      // An inconclusive lookup consumes checks that joined it. Only a
+      // subsequent activation or Check Again can make it eligible again.
+      retryAt[entry.id] = .infinity
     }
   }
 
@@ -268,7 +271,7 @@ import MailDomain
     }
     answers[entry.id] = nil
     guard recorded else { return }
-    if case .queued = answer { retry(entry.id) }
+    if case .queued = answer, permitted() { retry(entry.id) }
     if case .unknown = answer, permitted() {
       try await reconcile(entry.moving(to: .unknown), permitted: permitted)
     }
