@@ -218,7 +218,11 @@ TypeScript commits that continuation before requesting source deletion. In the n
 session, TypeScript checks the destination generation and copied UID, then the source
 generation and presence, and requests STORE Deleted and targeted UID EXPUNGE. Replays of this
 continuation never COPY again. An unavailable or invalid COPYUID prevents source
-deletion and automatic replay. MOVE partial-completion failures remain uncertain.
+deletion and automatic replay. If EXAMINE reports the folder unavailable,
+a fresh LIST must confirm its removal outside any skipped namespace. After
+a refusal with an undeleted source, an owner-bound queue can retain the
+receipt separately. A legacy queue without an owner keeps the continuation
+pending while the copy cannot be verified. MOVE partial-completion failures remain uncertain.
 Settled actions update cached and still-shown folder snapshots together.
 
 The existing #630 panel chose all selectable folders except Trash/Junk for online

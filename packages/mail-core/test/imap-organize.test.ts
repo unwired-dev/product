@@ -357,6 +357,12 @@ const action = (state: ImapInboxState, message: ImapMessage, name: string) => {
 };
 
 describe('organizing IMAP mail', () => {
+  const queueOwner = {
+    account: 'account',
+    connection: 'imap-connection',
+    profile: 'work',
+  };
+
   it('maps archive, Trash and Spam to declared folder roles and offers moves only when the server can move', async () => {
     expect.hasAssertions();
     const imap = organizedServer();
@@ -755,11 +761,6 @@ describe('organizing IMAP mail', () => {
       expect.hasAssertions();
       const imap = organizedServer();
       imap.deliver('INBOX', { subject: 'Hello' });
-      const queueOwner = {
-        account: 'account',
-        connection: 'imap-connection',
-        profile: 'work',
-      };
       const { native, paused, resume } = pauseBeforeMove(imap.native, step);
       const inbox = createImapInbox(native, { queueOwner });
       await inbox.load();
@@ -1204,18 +1205,13 @@ describe('organizing IMAP mail', () => {
     imap.deliver('INBOX', { subject: 'Hello' });
     imap.deliver('INBOX', { subject: 'Other' });
     const uid = imap.deliver('Archive', { subject: 'Hello' });
-    const owner = {
-      account: 'account',
-      connection: 'imap-connection',
-      profile: 'work',
-    };
     imap.cache.document = JSON.stringify({
       version: 1,
       folders: [],
       mailboxes: [],
       partialCopies: [
         {
-          owner,
+          owner: queueOwner,
           from: '7.1.INBOX',
           destination: 'Archive',
           copied: { uidValidity: 3, uid },
@@ -1223,7 +1219,7 @@ describe('organizing IMAP mail', () => {
       ],
     });
     const other = createImapInbox(imap.native, {
-      queueOwner: { ...owner, profile: 'personal' },
+      queueOwner: { ...queueOwner, profile: 'personal' },
     });
     await other.load();
     other.forget();
@@ -1232,7 +1228,7 @@ describe('organizing IMAP mail', () => {
     );
     const inbox = createImapInbox(
       { ...imap.native, imapExamine },
-      { queueOwner: owner },
+      { queueOwner },
     );
     await inbox.load();
     expect(imap.server.changes).toStrictEqual([]);
@@ -1273,14 +1269,9 @@ describe('organizing IMAP mail', () => {
     const imap = organizedServer();
     imap.server.copyOnly = true;
     imap.deliver('INBOX', { subject: 'Hello' });
-    const owner = {
-      account: 'account',
-      connection: 'imap-connection',
-      profile: 'work',
-    };
     const inbox = createImapInbox(
       { ...imap.native, imapExpunge: interruptDeletion(imap.native) },
-      { queueOwner: owner },
+      { queueOwner },
     );
     await inbox.load();
     const message = inboxMessage(inbox.getSnapshot(), 'Hello');
@@ -1299,7 +1290,7 @@ describe('organizing IMAP mail', () => {
       imapInbox(mailboxes).getSnapshot().kind,
       imap.cache.document,
     ]).toStrictEqual(['failed', saved]);
-    const reopened = createImapInbox(imap.native, { queueOwner: owner });
+    const reopened = createImapInbox(imap.native, { queueOwner });
     await reopened.load();
     await reopened.openFolder('Archive');
     expect(imap.server.changes).toStrictEqual([
@@ -1311,6 +1302,83 @@ describe('organizing IMAP mail', () => {
     });
     expect(ready(reopened.getSnapshot()).pending).toBe(0);
   });
+
+  it('keeps an ownerless COPYUID pending when its destination is renumbered', async () => {
+    expect.hasAssertions();
+    const imap = organizedServer();
+    imap.server.copyOnly = true;
+    imap.deliver('INBOX', { subject: 'Hello' });
+    const legacy = createImapInbox({
+      ...imap.native,
+      imapExpunge: interruptDeletion(imap.native),
+    });
+    await legacy.load();
+    await legacy.organize(inboxMessage(legacy.getSnapshot(), 'Hello'), {
+      kind: 'archive',
+      destination: 'Archive',
+    });
+    legacy.forget();
+    imap.setFlags('INBOX', 1, []);
+    imap.renumber('Archive');
+    const reopened = createImapInbox(imap.native, {
+      queueOwner,
+    });
+    await reopened.load();
+    expect(ready(reopened.getSnapshot()).pending).toBe(1);
+    expect(imap.server.changes).toStrictEqual(['copy INBOX 1 Archive']);
+    reopened.forget();
+  });
+
+  it.each(['Projects', 'Archive'])(
+    'drains the tail after a copied move loses folder %s',
+    async (removed) => {
+      expect.hasAssertions();
+      const imap = organizedServer();
+      imap.server.copyOnly = true;
+      imap.deliver('Projects', { subject: 'Move' });
+      imap.deliver('INBOX', { subject: 'Other' });
+      const inbox = createImapInbox(
+        {
+          ...imap.native,
+          imapExpunge: interruptDeletion(imap.native),
+        },
+        { queueOwner },
+      );
+      await inbox.load();
+      await inbox.openFolder('Projects');
+      await inbox.organize(first(folderMessages(inbox.folder('Projects'))), {
+        kind: 'archive',
+        destination: 'Archive',
+      });
+      imap.server.failure = 'offline';
+      await inbox.organize(inboxMessage(inbox.getSnapshot(), 'Other'), {
+        kind: 'read',
+      });
+      inbox.forget();
+      imap.server.failure = undefined;
+      imap.setFlags('Projects', 1, []);
+      imap.removeFolder(removed);
+      // A skipped namespace can hide a folder from LIST. Keep recovery until
+      // the listing that follows the EXAMINE failure covers that folder.
+      const listing = vi
+        .spyOn(imap.native, 'imapListFolders')
+        .mockResolvedValue({
+          folders: [{ name: 'INBOX', attributes: [] }],
+          skippable: ['*'],
+        });
+      const reopened = createImapInbox(imap.native, { queueOwner });
+      await reopened.load();
+      expect(ready(reopened.getSnapshot()).pending).toBe(2);
+      listing.mockRestore();
+      await reopened.load();
+      expect(ready(reopened.getSnapshot()).pending).toBe(0);
+      expect(imap.server.changes).toStrictEqual([
+        'copy Projects 1 Archive',
+        'read INBOX 1',
+      ]);
+      reopened.forget();
+    },
+  );
 
   it.each([
     {
@@ -1338,11 +1406,6 @@ describe('organizing IMAP mail', () => {
       const imap = organizedServer();
       imap.server.copyOnly = true;
       imap.deliver('INBOX', { subject: 'Hello' });
-      const queueOwner = {
-        account: 'account',
-        connection: 'imap-connection',
-        profile: 'work',
-      };
       const inbox = createImapInbox(
         {
           ...imap.native,

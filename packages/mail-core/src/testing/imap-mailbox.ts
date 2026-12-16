@@ -447,7 +447,11 @@ export function createSyntheticImap({
     },
     imapExamine: (_mailbox, { session, folder: name }) => {
       server.reads.push(`examine ${name}`);
-      const current = folder(name);
+      // A refused EXAMINE reaches the maintained bridge as unavailable.
+      const current = folders.get(name);
+      if (current === undefined) {
+        return inSession(session) ?? rejection('unavailable');
+      }
       examining.set(session, current);
       return (
         inSession(session) ??

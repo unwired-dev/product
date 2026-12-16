@@ -581,6 +581,23 @@ const listMatches = (pattern: string, text: string) => {
 // A search may compare each pattern character with each name character; past this many, a folder
 // stays as one a skipped LIST would match.
 const listMatchBudget = 2 ** 24;
+const skippedMatcher = (skippable: readonly string[]) => {
+  const patterns = skippable.map(folded);
+  let budget = listMatchBudget;
+  const retained = new Map<string, boolean>();
+  return (name: string) => {
+    let keep = retained.get(name);
+    if (keep === undefined) {
+      const text = folded(name);
+      keep = patterns.some((pattern) => {
+        budget -= (pattern.length + 1) * (text.length + 1);
+        return budget < 0 || listMatches(pattern, text);
+      });
+      retained.set(name, keep);
+    }
+    return keep;
+  };
+};
 const call = (operation: (signal: Readonly<AbortSignal>) => Promise<unknown>) =>
   Effect.tryPromise({
     try: operation,
@@ -728,10 +745,20 @@ const refused = (kind: ImapFailure['kind']) =>
   kind === 'rejected' ||
   kind === 'unsupported';
 
-const rejectCopy = (source: readonly string[], copyMissing = false) =>
-  source.some(deleted)
-    ? Effect.fail(refusal('interrupted', 'Source deletion outstanding'))
-    : Effect.succeed({ outcome: 'refused', copyMissing } as const);
+const rejectCopy = (
+  head: ImapPending,
+  source: readonly string[],
+  copyMissing = false,
+) => {
+  if (source.some(deleted)) {
+    return Effect.fail(refusal('interrupted', 'Source deletion outstanding'));
+  }
+  // An older queue cannot prove which Profile owns a separate receipt.
+  if (!copyMissing && head.owner === undefined) {
+    return Effect.fail(refusal('interrupted', 'Unbound copy receipt'));
+  }
+  return Effect.succeed({ outcome: 'refused', copyMissing } as const);
+};
 
 // Absence alone cannot prove a move: another client may have removed the source.
 const applied = (answer: Answer) =>
@@ -2367,21 +2394,7 @@ export function createImapInbox(
     const offered = new Set(
       folders.filter(({ selectable }) => selectable).map(({ name }) => name),
     );
-    const patterns = skippable.map(folded);
-    let budget = listMatchBudget;
-    const retained = new Map<string, boolean>();
-    const skippedMatch = (name: string) => {
-      let keep = retained.get(name);
-      if (keep === undefined) {
-        const text = folded(name);
-        keep = patterns.some((pattern) => {
-          budget -= (pattern.length + 1) * (text.length + 1);
-          return budget < 0 || listMatches(pattern, text);
-        });
-        retained.set(name, keep);
-      }
-      return keep;
-    };
+    const skippedMatch = skippedMatcher(skippable);
     const kept = (name: string) =>
       name === inboxFolder ||
       offered.has(name) ||
@@ -2950,6 +2963,37 @@ export function createImapInbox(
     }
   });
 
+  // The bridge reports a tagged EXAMINE refusal as unavailable. Only a
+  // fresh LIST that covers the folder can distinguish removal from a retry.
+  const examineCopyFolder = (
+    scope: Scope,
+    session: Readonly<{ session: string }>,
+    folder: string,
+  ) =>
+    decoded(
+      () => native.imapExamine(scope, { ...session, folder }),
+      decodeSelection,
+    ).pipe(
+      Effect.catchIf(
+        ({ cause }) => rejectionCode(cause) === 'unavailable',
+        (failure) =>
+          Effect.gen(function* () {
+            const listed = yield* decoded(
+              () => native.imapListFolders(scope, session),
+              decodeListedFolders,
+            );
+            if (
+              folder === inboxFolder ||
+              listed.folders.some(({ name }) => name === folder) ||
+              skippedMatcher(listed.skippable ?? [])(folder)
+            ) {
+              return yield* failure;
+            }
+            return yield* refusal('missing', 'Folder no longer listed');
+          }),
+      ),
+    );
+
   const flagsOf = Effect.fnUntraced(function* (
     scope: Scope,
     session: Readonly<{ session: string }>,
@@ -2980,12 +3024,13 @@ export function createImapInbox(
           uidValidity: number,
           read: boolean,
         ) {
-          const entered = yield* decoded(
-            () =>
-              read
-                ? native.imapExamine(scope, { ...session, folder })
-                : native.imapSelect(scope, { ...session, folder }),
-            read ? decodeSelection : decodeSelected,
+          const entered = yield* (
+            read
+              ? examineCopyFolder(scope, session, folder)
+              : decoded(
+                  () => native.imapSelect(scope, { ...session, folder }),
+                  decodeSelected,
+                )
           ).pipe(
             // A native selection failure can mean UIDVALIDITY was omitted.
             // Only a decoded mismatch proves that the saved UID is stale.
@@ -3103,7 +3148,7 @@ export function createImapInbox(
             : ({ outcome: 'moved', ...copied } as const);
         }
         if (copyProblem !== undefined) {
-          return yield* rejectCopy(source, copyProblem === 'missing');
+          return yield* rejectCopy(head, source, copyProblem === 'missing');
         }
         yield* requireCurrent(scope);
         if (!moves(action)) {
@@ -3123,13 +3168,14 @@ export function createImapInbox(
 
   // A refused destination check or EXPUNGE can leave a deleted source.
   // Read its exact generation and UID before retiring the continuation.
-  const refusedCopy = (scope: Scope, message: ImapMessage) =>
+  const refusedCopy = (scope: Scope, head: ImapPending) =>
     withSession(scope, (session) =>
       Effect.gen(function* () {
-        const selected = yield* decoded(
-          () =>
-            native.imapExamine(scope, { ...session, folder: message.folder }),
-          decodeSelection,
+        const { message } = head;
+        const selected = yield* examineCopyFolder(
+          scope,
+          session,
+          message.folder,
         ).pipe(
           Effect.catchIf(
             ({ kind }) => kind === 'missing',
@@ -3143,7 +3189,7 @@ export function createImapInbox(
         if (source === undefined) {
           return { outcome: 'absent' } as const;
         }
-        return yield* rejectCopy(source);
+        return yield* rejectCopy(head, source);
       }),
     );
 
@@ -3163,7 +3209,7 @@ export function createImapInbox(
           (): Effect.Effect<Answer, ImapFailure> =>
             head.copied === undefined
               ? Effect.succeed({ outcome: 'refused' })
-              : refusedCopy(scope, head.message).pipe(
+              : refusedCopy(scope, head).pipe(
                   Effect.tap((answer) =>
                     Effect.sync(() => {
                       confirm(head, answer);
