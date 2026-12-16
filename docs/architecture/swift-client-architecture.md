@@ -217,10 +217,13 @@ edits to the account that opened Settings. The
 protected registration for pending Profile names and styles, the maintained encrypted
 documents and the existing opaque Private Sync identifiers. Opening a destination
 reads locally. Foreground activation in the registration build retries publication.
+File transfers release the session gate during network waits and recheck the local
+revision before saving. A conflicting write defers that step while other files
+continue. Registration commands wait for restoration to finish.
 
 Different fields merge independently. Under [ADR 0022](../adr/product-sync.md#adr-0022-save-workflow-preferences-offline-with-explicit-conflicts),
-a divergent edit keeps both choices locally until a selection rebases it on the
-competing value. Only the chosen value and timestamp travel inside the encrypted
+a divergent edit keeps both choices locally. Resolving it requires the latest
+pair of choices, including for preview length. Only the chosen value and timestamp travel inside the encrypted
 record. A [Profile](../adr/profiles.md) name, color or icon can likewise conflict.
 Uncontested fields still publish. Resolving a conflict requires saving against the
 latest pair of choices. Hidden suggestions retain their timestamp rule. Sender and domain unblocks

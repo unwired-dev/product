@@ -86,15 +86,14 @@ import SwiftUI
       })
     private lazy var coordinator = adapter.map { SessionCoordinator($0) }
 
-    private var restoring = false
+    private var restoration: Task<Void, Never>?
     private var restorePending = false
 
     func activate() {
       Task { try? await reporting.flush() }
       restorePending = true
-      guard !restoring, window == nil, let coordinator else { return }
-      restoring = true
-      Task {
+      guard restoration == nil, window == nil, let coordinator else { return }
+      restoration = Task {
         while restorePending {
           restorePending = false
           // A locked Keychain can be retried on the next activation.
@@ -105,14 +104,16 @@ import SwiftUI
             try? await store.retryPending()
           }
         }
-        restoring = false
+        restoration = nil
       }
     }
 
     func perform(in anchor: ASPresentationAnchor,
       _ operation: (SessionCoordinator) async throws -> SessionState
     ) async throws -> SessionState {
-      guard !restoring, window == nil else { throw SessionFailure.busy }
+      while let restoration { await restoration.value }
+      try Task.checkCancellation()
+      guard window == nil else { throw SessionFailure.busy }
       guard let coordinator else { throw SessionFailure.unavailable }
       window = anchor
       defer {

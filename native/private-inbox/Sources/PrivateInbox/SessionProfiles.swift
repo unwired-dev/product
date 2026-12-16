@@ -60,17 +60,18 @@ private struct ProfileState {
   // Once contested, a field needs an explicit choice unless the two values converge.
   static func mergeEdits(_ known: Fields, into fields: inout Fields) {
     fields["pendingRemoval"] = known["pendingRemoval"]
-    let base = known["firstWrite"] as? Fields ?? known
+    let sent = known["sent"] as? Fields ?? known
     let prior = known["conflicts"] as? [String] ?? []
     var conflicts = [String]()
     var style = [String: String]()
     for key in ["name", "color", "icon"] {
-      let old = base[key] as? String
+      let attempted = sent[key] as? String
+      let old = known["version"] == nil ? attempted : known[key] as? String
       let incoming = fields[key] as? String
       let pending = key == "name" ? (known["pending"] as? String ?? old)
         : ((known["pendingStyle"] as? Fields) ?? known)[key] as? String
-      let edited = pending != incoming && (prior.contains(key) || pending != old)
-      if edited, prior.contains(key) || incoming != old { conflicts.append(key) }
+      let edited = pending != incoming && (prior.contains(key) || pending != old || pending != attempted)
+      if edited, prior.contains(key) || (incoming != old && incoming != attempted) { conflicts.append(key) }
       if key == "name" {
         if edited { fields["pending"] = pending }
       } else {
@@ -118,6 +119,9 @@ private struct ProfileState {
           continue
         }
         if definition, fields["name"] != nil {
+          // A refresh of the same revision cannot settle an unanswered write.
+          if known["sent"] != nil, version == known["version"] as? Int,
+            row.updatedAt == known["updatedAt"] as? Double { continue }
           Self.mergeEdits(known, into: &fields)
         }
         if NSDictionary(dictionary: known).isEqual(to: fields) { continue }
@@ -259,7 +263,7 @@ extension SessionVault {
       let competing = fields["conflicts"] == nil ? nil
         : fields.filter { ["name", "color", "icon"].contains($0.key) }.compactMapValues { $0 as? String }
       return (id, name, style["color"] as? String, style["icon"] as? String,
-        fields["pending"] != nil || fields["pendingStyle"] != nil, competing)
+        fields["pending"] != nil || fields["pendingStyle"] != nil || fields["sent"] != nil, competing)
     }
   }
 
@@ -276,6 +280,7 @@ extension SessionVault {
     fields["conflicts"] = nil
     fields["pending"] = fields["name"] as? String == name ? nil : name
     if fields["version"] == nil {
+      fields["pendingStyle"] = nil
       fields["color"] = color
       fields["icon"] = icon
     } else {
@@ -301,10 +306,10 @@ extension SessionVault {
   }
 
   private func publishEdits() async throws {
-    // Settle an unanswered creation before publishing any subsequent edits. Even
+    // Settle an unanswered write before publishing any subsequent edits. Even
     // a failed conditional write can deliver the original commit to mergeEdits.
     for fields in try ProfileState(store.saved().profiles).definitions {
-      guard fields["pendingRemoval"] == nil, let sent = fields["firstWrite"] as? ProfileState.Fields
+      guard fields["pendingRemoval"] == nil, let sent = fields["sent"] as? ProfileState.Fields
       else { continue }
       guard try await commitProfiles([(sent, fields)]) else { throw WriteFailure.changed }
     }
@@ -324,16 +329,14 @@ extension SessionVault {
           continue
         }
       }
-      // If the creation reply is lost, the next edit is relative to what we sent.
-      if fields["version"] == nil {
-        var current = try ProfileState(store.saved().profiles)
-        guard current.definitions.indices.contains(index),
-          NSDictionary(dictionary: fields).isEqual(to: current.definitions[index])
-        else { throw WriteFailure.changed }
-        current.definitions[index]["firstWrite"] = definition
-        current.state["profiles"] = current.definitions
-        try store.recordProfiles(current.state)
-      }
+      // Remember the outgoing values even if a later edit returns to the saved value.
+      var current = try ProfileState(store.saved().profiles)
+      guard current.definitions.indices.contains(index),
+        NSDictionary(dictionary: fields).isEqual(to: current.definitions[index])
+      else { throw WriteFailure.changed }
+      current.definitions[index]["sent"] = definition
+      current.state["profiles"] = current.definitions
+      try store.recordProfiles(current.state)
       guard try await commitProfiles([(definition, fields)]) else { throw WriteFailure.changed }
     }
   }

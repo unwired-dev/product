@@ -487,7 +487,14 @@ extension PrivateInboxTests {
     fixture.loseProfileReply = true
     await #expect(throws: SessionFailure.offline) { try await a.publishProfiles() }
     fixture.loseProfileReply = false
+    // A maintained host stores a draft style in both the definition and pendingStyle.
+    let data = try #require(store.saved().profiles)
+    let draft = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    var definitions = try #require(draft["profiles"] as? [[String: Any]])
+    definitions[0]["pendingStyle"] = ["color": "green"]
+    try store.recordProfiles(draft.merging(["profiles": definitions]) { _, updated in updated })
     try a.saveProfile(editing: #require(a.profiles().first), name: "Work", color: "blue", icon: nil)
+    #expect(try a.profiles().first?.color == "blue")
     // The original write becomes visible only after the retry has refreshed.
     let created = try #require(fixture.backend.records[account.id]?.keys.first { $0.hasPrefix("profile.") })
     fixture.conflict = fixture.backend.records[account.id]?.removeValue(forKey: created)
@@ -517,7 +524,22 @@ extension PrivateInboxTests {
     try await a.publishProfiles()
     try await b.publishProfiles()
     #expect(try b.profiles().first?.name == "Office")
+    try a.saveProfile(editing: #require(a.profiles().first), name: "Away", color: nil, icon: nil)
+    fixture.loseProfileReply = true
+    await #expect(throws: SessionFailure.offline) { try await a.publishProfiles() }
+    fixture.loseProfileReply = false
+    try a.saveProfile(editing: #require(a.profiles().first), name: "Office", color: "red", icon: "star")
+    try await a.publishProfiles()
+    try await b.publishProfiles()
+    let restoredProfile = try #require(b.profiles().first)
+    #expect(restoredProfile.name == "Office" && restoredProfile.color == "red" && restoredProfile.icon == "star")
+    fixture.backend.beforePut = { _, _ in
+      fixture.backend.beforePut = nil
+      let enabled = try a.badges(profile: work)
+      #expect(!enabled)
+    }
     try await a.synchronize(.inbox, profile: work)
+    #expect(fixture.backend.beforePut == nil)
     try await b.synchronize(.inbox, profile: work)
     #expect(try await b.selection(.density, profile: work).choice == .density(.compact))
     #expect(try await b.selection(.density, profile: "default").choice == .density(.comfortable))
@@ -528,7 +550,16 @@ extension PrivateInboxTests {
     let conflict = try await restored.selection(.previewLines, profile: "default")
     #expect(conflict.choice == .previewLines(1) && conflict.competing == .previewLines(3) && conflict.pending)
     #expect(try await restored.selection(.groupByThread, profile: "default").choice == .groupByThread(false))
-    try await a.selection(.previewLines, profile: "default", setting: .previewLines(1))
+    try await b.selection(.previewLines, profile: "default", setting: .previewLines(2))
+    try await b.synchronize(.inbox, profile: "default")
+    try await a.synchronize(.inbox, profile: "default")
+    await #expect(throws: SyncFailure.changed) {
+      try await a.selection(.previewLines, profile: "default", setting: .previewLines(1), resolving: conflict)
+    }
+    await #expect(throws: SyncFailure.changed) { try await a.setPreviewLines(1) }
+    let latest = try await a.selection(.previewLines, profile: "default")
+    #expect(latest.competing == .previewLines(2))
+    try await a.selection(.previewLines, profile: "default", setting: .previewLines(1), resolving: latest)
     try await a.synchronize(.inbox, profile: "default")
     try await b.synchronize(.inbox, profile: "default")
     #expect(try await b.selection(.previewLines, profile: "default").choice == .previewLines(1))
@@ -555,7 +586,9 @@ extension PrivateInboxTests {
     try await a.selection(.markRead, profile: work, setting: .markRead(.manually))
     let hidden = PreferenceStore.Field.hiddenSuggestion("A@Example.org")
     try await a.selection(hidden, profile: work, setting: .hidden(true))
-    try await a.retryPending()
+    fixture.backend.beforeList = { _, _ in throw SessionVault.WriteFailure.changed }
+    await #expect(throws: SyncFailure.changed) { try await a.retryPending() }
+    fixture.backend.beforeList = nil
     try await b.retryPending()
     #expect(try await b.selection(.markRead, profile: work).choice == .markRead(.manually))
     #expect(try await b.selection(hidden, profile: work).choice == .hidden(true))

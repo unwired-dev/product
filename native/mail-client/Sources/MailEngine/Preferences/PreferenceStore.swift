@@ -90,7 +90,9 @@ import MailDomain
     return vault.badges(profile: profile)
   }
 
-  @discardableResult public func selection(_ field: Field, profile: String, setting choice: Choice? = nil)
+  @discardableResult public func selection(
+    _ field: Field, profile: String, setting choice: Choice? = nil, resolving observed: Selection? = nil
+  )
     async throws -> Selection
   {
     try vault.beginPreferences(account: account, profile: profile)
@@ -99,6 +101,13 @@ import MailDomain
     var document = try WorkflowPreferences(local.document, profile: profile)
     if let choice {
       guard field.decode(choice.value) == choice else { throw SyncFailure.rejected }
+      let current = document.fields[field.key]
+      if current?["conflict"] != nil || observed != nil {
+        guard let observed, observed.competing != nil,
+          field.decode(current?["value"]) == observed.choice,
+          field.decode((current?["conflict"] as? Object)?["value"]) == observed.competing
+        else { throw SyncFailure.changed }
+      }
       document.choose(field.key, value: choice.value, at: now())
       try await vault.save(field.file, account: account, revision: local.revision, document: document.encoded())
     }
@@ -125,29 +134,31 @@ import MailDomain
     let local = try await vault.open(.inbox, account: account)
     var document = try WorkflowPreferences(local.document, profile: "default")
     let at = now()
-    document.choose(Field.previewLines.key, value: lines, at: at)
-    for profile in try profiles() {
-      try document.select(profile.id)
+    for profile in ["default"] + (try profiles().map(\.id)) {
+      if profile != "default" { try document.select(profile) }
+      guard document.fields[Field.previewLines.key]?["conflict"] == nil else { throw SyncFailure.changed }
       document.choose(Field.previewLines.key, value: lines, at: at)
     }
     try await vault.save(.inbox, account: account, revision: local.revision, document: document.encoded())
   }
 
   public func retryPending() async throws {
-    try await publishProfiles()
+    var changed = false
+    do { try await publishProfiles() } catch SyncFailure.changed { changed = true }
     for profile in ["default"] + (try profiles().map(\.id)) {
       for file in PreferenceFile.allCases {
-        try await synchronize(file, profile: profile)
+        do { try await synchronize(file, profile: profile) }
+        catch SyncFailure.changed { changed = true }
       }
     }
+    if changed { throw SyncFailure.changed }
   }
 
   public func synchronize(_ file: PreferenceFile, profile: String) async throws {
-    try vault.beginPreferences(account: account, profile: profile)
-    defer { vault.endPreferences() }
     for _ in 0..<5 {
       try Task.checkCancellation()
-      let local = try await vault.open(file, account: account)
+      // The session gate protects local access. Network waits must allow other commands.
+      let local = try await localPreferences(file, profile: profile)
       let remote = try await vault.pull(file, account: account, profile: profile)
       let next: String
       let publish: String?
@@ -163,11 +174,20 @@ import MailDomain
       if let publish, try await !vault.push(file, account: account, profile: profile,
         document: publish, over: remote) { continue }
       if next != local.document && (remote != nil || publish != nil) {
+        try vault.beginPreferences(account: account, profile: profile)
+        defer { vault.endPreferences() }
+        guard try await vault.open(file, account: account).revision == local.revision else { continue }
         try await vault.save(file, account: account, revision: local.revision, document: next)
       }
       return
     }
     throw SyncFailure.changed
+  }
+
+  private func localPreferences(_ file: PreferenceFile, profile: String) async throws -> StoredPreferences {
+    try vault.beginPreferences(account: account, profile: profile)
+    defer { vault.endPreferences() }
+    return try await vault.open(file, account: account)
   }
 }
 
