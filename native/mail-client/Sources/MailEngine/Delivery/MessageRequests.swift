@@ -243,6 +243,10 @@ extension OutboxProcessor {
             // Confirming either side of a retry chain must prevent a second delivery.
             for other in try document.entries where entry.sameRequest(as: other) && other.id != entry.id {
               if request.retries?.contains(other.id) == true && other.state == .unknown {
+                if let found = confirmedAt(other) {
+                  try document.replace(other, with: nil, receipt: .init(id: other.id, message: nil, sentAt: found))
+                  continue
+                }
                 var answered = other
                 answered.unsubscribe?.answered = true
                 try document.replace(other, with: answered)

@@ -242,6 +242,8 @@ func interruptedInvitationOnlyChecksSent(provider: DeliveryProvider) async throw
   if let originalBoundary { vault.evidence = [originalBoundary] }
   await outbox.resume()
   outbox.pause()
+  vault.evidence = []
+  #expect(try await vault.run() == nil)
   #expect(vault.requestsDocument != nil && vault.submissions.count == submissions)
   #expect(try await vault.reopen().unsubscribe(fresh) { _, _ in false } == .cancelled)
 }
