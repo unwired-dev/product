@@ -251,7 +251,9 @@ func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) asyn
   await reopened.resume()
   #expect(google.gmailRequests.isEmpty)
   let claims = try #require(fixture.backend.claims[account.id])
-  #expect(claims.count == 1 && claims.values.first == device && claims[entry.id] == nil)
+  let ring = try #require(store.loadVault(account.id)?.ring)
+  let claim = try ring.identifier("draft-delivery", entry.id)
+  #expect(claims == [claim: device] && claim != entry.id)
   #expect(try await reopened.list(profile: "default").first?.state == .queued)
 
   // Both provider waits must leave the registration gate available to
@@ -265,7 +267,10 @@ func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) asyn
     } catch { Issue.record("Registration gate held during Gmail transport") }
   }
   google.beforeRefresh = { checkGate() }
-  google.beforeGmail = { checkGate() }
+  google.beforeGmail = {
+    checkGate()
+    #expect(GmailTransport.submissionAllowed?() == true)
+  }
   google.gmailResponse = (429, Data())
   await reopened.resume()
   #expect(available == 2 && google.gmailRequests.count == 1)

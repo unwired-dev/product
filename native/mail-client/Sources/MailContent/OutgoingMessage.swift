@@ -22,16 +22,13 @@ private func words(_ text: String) -> [String] {
   return result
 }
 
-private func header(_ name: String, _ items: [String], separator: String = "") -> String {
+private func header(_ name: String, _ items: [String]) -> String {
   guard !items.isEmpty else { return "" }
   var result = "", line = name + ":"
-  for (index, item) in items.enumerated() {
-    if index > 0 {
-      line += separator
-      if line.utf8.count + 1 + item.utf8.count > 78 {
-        result += line + crlf
-        line = ""
-      }
+  for item in items {
+    if line.utf8.count + 1 + item.utf8.count > 76 {
+      result += line + crlf
+      line = ""
     }
     line += " " + item
   }
@@ -45,12 +42,17 @@ private func quoted(_ value: String) -> String? {
 }
 
 private func addresses(_ name: String, _ recipients: [Draft.Recipient]) -> String {
-  header(name, recipients.map { recipient in
+  var items = [String]()
+  for (index, recipient) in recipients.enumerated() {
     let label = clean(recipient.name ?? "")
-    guard !label.isEmpty else { return recipient.address }
-    let display = quoted(label) ?? words(label).joined(separator: crlf + " ")
-    return display + " <" + recipient.address + ">"
-  }, separator: ",")
+    if !label.isEmpty {
+      if let display = quoted(label), !label.contains("=?") { items.append(display) }
+      else { items += words(label) }
+    }
+    let address = label.isEmpty ? recipient.address : "<" + recipient.address + ">"
+    items.append(address + (index + 1 == recipients.count ? "" : ","))
+  }
+  return header(name, items)
 }
 
 private func parameter(_ key: String, _ name: String) -> String {
@@ -89,7 +91,7 @@ private func headers(_ draft: Draft, date: Date) throws -> String {
   formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
   let subject = clean(draft.subject)
   let tokens = subject.components(separatedBy: " ")
-  let simple = !subject.contains("  ") && tokens.allSatisfy { quoted($0) != nil }
+  let simple = !subject.contains("  ") && !subject.contains("=?") && tokens.allSatisfy { quoted($0) != nil }
   var result = "From: " + draft.from + crlf + addresses("To", draft.to)
   result += addresses("Cc", draft.cc) + addresses("Bcc", draft.bcc)
   result += header("Subject", simple ? tokens : words(subject)) + "Date: " + formatter.string(from: date) + crlf

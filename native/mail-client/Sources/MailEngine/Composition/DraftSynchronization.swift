@@ -196,7 +196,8 @@ extension DraftRepository {
     // and never advance the confirmed version floor on an uncertain reply.
     let (_, intent) = try await update { document -> DraftBase? in
       let index = document.synced.firstIndex { $0.id == write.id }
-      guard index.map({ document.synced[$0] }) == prior,
+      guard try !document.entries.contains(where: { $0.id == write.id && $0.state == .waiting }),
+        index.map({ document.synced[$0] }) == prior,
         document.drafts.first(where: { $0.id == write.id }) == write.local
       else { return nil }
       var intent = write.record(nil)

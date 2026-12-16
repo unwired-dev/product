@@ -69,6 +69,22 @@ private final class ControlledGmailHTTP: URLProtocol, @unchecked Sendable {
   override func stopLoading() {}
 }
 
+extension OutboxTests {
+  @Test @MainActor func expiredPermissionPreventsStartingTheUpload() async throws {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [ControlledGmailHTTP.self]
+    let session = URLSession(configuration: configuration)
+    defer { session.invalidateAndCancel() }
+    let url = try #require(URL(string: "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send"))
+    await #expect(throws: RegistrationError.unavailable) {
+      try await GmailTransport.$submissionAllowed.withValue({ false }) {
+        try await GmailTransport.send(token: nil, url: url, body: Data([1]), session: session)
+      }
+    }
+    #expect(!ControlledGmailHTTP.probe.requests().contains { $0.url == url })
+  }
+}
+
 extension PrivateInboxTests {
   @Test @MainActor func mailboxWorkersFenceRepliesAndSerializeCompetingCommits() async throws {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"

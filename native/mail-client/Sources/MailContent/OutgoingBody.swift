@@ -60,10 +60,11 @@ private func render(_ blocks: [Draft.Block]) -> (plain: String, markup: String) 
     let (text, inner) = render(block.spans ?? [])
     let style = block.align.map { " style=\"text-align:\($0.rawValue)\"" } ?? ""
     if block.kind == .bulleted || block.kind == .numbered {
-      let depth = block.indent ?? 0
+      // An indented first item or a skipped level has no parent to nest under.
+      let depth = min(block.indent ?? 0, lists.count)
       let tag = block.kind == .numbered ? "ol" : "ul"
       close(to: depth < lists.count && lists[depth].tag == tag ? depth + 1 : depth)
-      while lists.count <= depth {
+      if lists.count == depth {
         lists.append((tag, 0))
         markup += "<\(tag)>"
       }

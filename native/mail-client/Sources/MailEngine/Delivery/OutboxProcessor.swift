@@ -68,17 +68,27 @@ import MailDomain
   }
 
   public func undo(_ entry: OutboxEntry, profile: String, acknowledgingUnknown: Bool = false) async throws -> Draft {
-    let (_, restored) = try await repository.update { document -> Draft in
-      guard try vault.profile(entry.draft.connection) == profile, entry.state != .sending,
-        entry.state != .unknown || acknowledgingUnknown else { throw DraftFailure.stale }
-      try document.replace(entry, with: nil)
-      var draft = entry.draft
-      if entry.claim != nil || document.drafts.contains(where: { $0.id == draft.id }) {
-        draft.id = UUID().uuidString.lowercased()
+    var attempted: Draft?
+    do {
+      _ = try await repository.update { document in
+        attempted = nil
+        guard try vault.profile(entry.draft.connection) == profile, entry.state != .sending,
+          entry.state != .unknown || acknowledgingUnknown else { throw DraftFailure.stale }
+        try document.replace(entry, with: nil)
+        var restored = entry.draft
+        if entry.claim != nil || document.drafts.contains(where: { $0.id == restored.id }) {
+          restored.id = UUID().uuidString.lowercased()
+        }
+        document.drafts.append(restored)
+        attempted = restored
       }
-      document.drafts.append(draft)
-      return draft
+    } catch {
+      guard let restored = attempted, let document = try? await repository.read().document,
+        (try? vault.profile(restored.connection)) == profile,
+        (try? document.hasDelivery(entry.id)) == false, document.drafts.contains(restored)
+      else { throw error }
     }
+    guard let restored = attempted else { throw DraftFailure.stale }
     retryAt[entry.id] = nil
     repository.scheduleSync()
     return restored

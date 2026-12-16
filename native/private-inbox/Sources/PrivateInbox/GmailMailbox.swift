@@ -329,7 +329,7 @@ extension RegistrationStore {
     }
     // Still this connection, verified, at the generation this request started in. A purge or
     // removal changes the generation first, so it reads as invalidated rather than refused.
-    func current() -> Bool {
+    @MainActor func current() -> Bool {
       generation == mailboxGeneration(id) && verifiedMailboxes.contains(id)
         && (try? connectedMailbox(id))?.1.subject == mailbox.subject
     }
@@ -381,7 +381,16 @@ extension RegistrationStore {
             identity, url: url, body: body, contentType: contentType, method: method)
         }
       }
-      (status, data) = try await outside(gate, request)
+      if sending {
+        let allowed: @MainActor @Sendable () -> Bool = { [self] in
+          current() && permitted() && deliveryAllowed()
+        }
+        (status, data) = try await GmailTransport.$submissionAllowed.withValue(allowed) {
+          try await outside(gate, request)
+        }
+      } else {
+        (status, data) = try await outside(gate, request)
+      }
     } catch RegistrationError.unavailable where sending {
       // It never left this device, so it is safe to try again.
       throw RegistrationError.unavailable
@@ -770,6 +779,8 @@ extension PrivateInboxStore.BodyTier {
 
 // The production Gmail and Graph HTTP adapter. Its caller supplies only the native-held credential.
 enum GmailTransport {
+  // Only the upload inherits the originating execution and mailbox fences.
+  @TaskLocal static var submissionAllowed: (@MainActor @Sendable () -> Bool)?
   // Given while a provider read runs, receives how many bytes of its response have arrived.
   @TaskLocal static var progress: (@Sendable (Int) -> Void)?
 
@@ -789,7 +800,9 @@ enum GmailTransport {
     request.timeoutInterval = 30
     do {
       return try await BoundedResponse.data(
-        for: request, session: session, limit: limit, progress: Self.progress)
+        for: request, session: session, limit: limit, progress: Self.progress, permitted: submissionAllowed)
+    } catch is SubmissionDenied {
+      throw RegistrationError.unavailable
     } catch {
       throw failure(error)
     }
@@ -861,6 +874,7 @@ enum GmailTransport {
 
 // A Gmail request that failed after it may have reached Gmail.
 struct GmailRequestInterrupted: Error {}
+private struct SubmissionDenied: Error {}
 
 // One response's status and body, refused once it exceeds the limit, whether its length is
 // declared or streamed. `progress` hears a successful answer's bytes received so far, at most
@@ -883,15 +897,21 @@ final class BoundedResponse: NSObject, URLSessionDataDelegate, @unchecked Sendab
 
   // Sends `request` on `session`. Data arrives in URLSession's chunks, bounded as each one arrives,
   // so a large response never costs one async iteration per byte while the operation gate is held.
-  static func data(
+  @MainActor static func data(
     for request: URLRequest, session: URLSession, limit: Int,
-    progress: (@Sendable (Int) -> Void)? = nil
+    progress: (@Sendable (Int) -> Void)? = nil, permitted: (@MainActor @Sendable () -> Bool)? = nil
   ) async throws -> (Int, Data) {
     let receiver = BoundedResponse(limit: limit, progress: progress)
     let task = session.dataTask(with: request)
     task.delegate = receiver
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
+        // No suspension between checking permission and starting this task.
+        if permitted?() == false {
+          task.cancel()
+          continuation.resume(throwing: SubmissionDenied())
+          return
+        }
         receiver.start(continuation)
         task.resume()
       }
