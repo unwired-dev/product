@@ -22,10 +22,11 @@ import Testing
 
   func profile(_ connection: String) throws -> String { "personal" }
   func read() async throws -> (revision: Int, document: String?) {
+    let snapshot = (revision, document)
     let hook = beforeRead
     beforeRead = nil
     try await hook?()
-    return (revision, document)
+    return snapshot
   }
   func commit(_ document: String, expected: Int, keep: [String], consuming: String?) async throws -> Int {
     let hook = beforeCommit
@@ -317,4 +318,32 @@ func ambiguousCopyCannotTakeOverTheDeletedDraft(tag: String, timestamps: [Double
   #expect(try await reader.bytes(for: complete) == data)
   _ = try await repo.create(Draft(connection: "one", from: "a@example.org", updatedAt: 2), profile: "personal")
   #expect(try await reader.bytes(for: complete) == data)
+}
+
+@Test @MainActor func pendingDraftOpenKeepsBytesAcrossPeerDeletion() async throws {
+  let vault = DraftFixture()
+  let repo = DraftRepository(vault)
+  var file = DraftAsset(name: "report", type: "text/plain")
+  let bytes = Data("report".utf8)
+  file.digest = try await vault.store(id: file.id, bytes: bytes)
+  file.size = bytes.count
+  file.state = .complete
+  var draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  draft.attachments = [file]
+  let text = String(decoding: try JSONEncoder().encode(draft), as: UTF8.self)
+  vault.cloud[draft.id] = (draft.id, 1, 1, text)
+  try await repo.synchronize()
+  vault.cloud[draft.id] = (draft.id, 2, 2, nil)
+  // Suspend the first read after it sees the file. A second, failed open
+  // must not release the first reader's hold before the deletion commits.
+  vault.beforeRead = {
+    await #expect(throws: DraftFailure.stale) { try await repo.open(id: draft.id, profile: "other") }
+    try await repo.synchronize()
+  }
+  let reader = try await repo.open(id: draft.id, profile: "personal")
+  #expect(try await repo.list(profile: "personal").isEmpty)
+  #expect(try await reader.bytes(for: file) == bytes)
+  try await reader.close()
+  _ = try await repo.create(Draft(connection: "one", from: "a@example.org", updatedAt: 2), profile: "personal")
+  #expect(!vault.retained.contains(file.id))
 }
