@@ -2,10 +2,24 @@ import Foundation
 import MailContent
 import MailDomain
 
-// A missing or incomplete page is not evidence of non-delivery. Only a
-// unique top-level boundary in the newest 20 Sent messages confirms a send.
+// Gmail matches a unique boundary in the newest 20 Sent messages. Graph
+// filters Sent Items by frozen Message-ID and must return one complete result.
 @MainActor struct DeliveryReconciler {
   let vault: any DeliveryOperations
+
+  private struct GraphPage: Decodable {
+    let value: [GraphReader.ID]
+    enum CodingKeys: String, CodingKey {
+      case value
+      case next = "@odata.nextLink"
+    }
+
+    init(from decoder: Decoder) throws {
+      let fields = try decoder.container(keyedBy: CodingKeys.self)
+      guard !fields.contains(.next) else { throw DraftFailure.invalid }
+      value = try fields.decode([GraphReader.ID].self, forKey: .value)
+    }
+  }
 
   private struct ID: Decodable { let id: String }
   private struct Page: Decodable { let messages: [ID]? }
@@ -19,6 +33,16 @@ import MailDomain
   }
 
   func find(_ entry: OutboxEntry, from mailbox: DeliveryMailbox, permitted: () -> Bool) async throws -> String? {
+    if mailbox.provider == .microsoft {
+      guard let id = entry.messageId else { return nil }
+      let path = GraphReader.root + GraphReader.path("SENT") + "/messages"
+      let url = path + "?$filter=internetMessageId%20eq%20'%3C\(id)%3E'&$select=id&$top=2"
+      let reply = try await vault.graphSent(mailbox, url: url)
+      guard permitted(), try vault.sender(mailbox.connection) == mailbox, reply.status == 200,
+        let copies = try? JSONDecoder().decode(GraphPage.self, from: Data(reply.body.utf8)).value,
+        copies.count == 1, GraphReader.valid(copies[0].id) else { return nil }
+      return copies[0].id
+    }
     guard let boundary = entry.boundary else { return nil }
     let reply = try await vault.sent(mailbox, message: nil)
     guard reply.status == 200 else { return nil }
@@ -26,7 +50,7 @@ import MailDomain
     guard ids.count <= 20, Set(ids.map(\.id)).count == ids.count else { return nil }
     var match: String?
     for item in ids {
-      guard permitted(), try vault.gmail(mailbox.connection) == mailbox,
+      guard permitted(), try vault.sender(mailbox.connection) == mailbox,
         item.id.wholeMatch(of: #/[a-zA-Z0-9]{1,100}/#) != nil else { return nil }
       let evidence = try await vault.sent(mailbox, message: item.id)
       if evidence.status == 404 { continue }
@@ -40,7 +64,7 @@ import MailDomain
         match = item.id
       }
     }
-    guard try vault.gmail(mailbox.connection) == mailbox else { return nil }
+    guard try vault.sender(mailbox.connection) == mailbox else { return nil }
     return match
   }
 }
@@ -51,7 +75,7 @@ enum DeliveryAnswer {
   case queued(DeliveryFailure)
   case unknown
 
-  init(_ result: Submission) {
+  init(_ result: Submission, provider: ConsentProvider) {
     switch result {
     case .unavailable: self = .queued(.offline)
     case .authorization: self = .failed(.authorization)
@@ -65,7 +89,7 @@ enum DeliveryAnswer {
         let id = try? JSONDecoder().decode(Accepted.self, from: Data(reply.body.utf8)).id
         self = .sent(id == "" ? nil : id)
       case 429: self = .queued(.rateLimited)
-      case 403 where Self.rateLimited(reply.body): self = .queued(.rateLimited)
+      case 403 where provider == .gmail && Self.rateLimited(reply.body): self = .queued(.rateLimited)
       case 401, 403: self = .failed(.authorization)
       case 413: self = .failed(.tooLarge)
       case 400...499: self = .failed(.refused)

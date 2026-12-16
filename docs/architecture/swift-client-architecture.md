@@ -8,7 +8,7 @@ or cause another window to send it again.
 
 The [pilot build](#build-the-pilot) implements the target graph and entry
 points. The [mailbox adapter](#pilot-mailbox-access) implements the first vault
-operations and the [Inbox worker](#pilot-inbox-worker) uses them for Gmail synchronization and durable actions.
+operations and the [Inbox worker](#pilot-inbox-worker) uses them for Gmail and [Microsoft mail](#microsoft-mail) synchronization and durable actions.
 The [session coordinator](#product-sign-in-and-removal) runs registration and
 account removal. The [message reader](#bounded-message-reads) shares MIME and resource policy.
 The remaining runtime contracts and feature folders are proposals. The
@@ -241,7 +241,7 @@ parity and [#4292](https://github.com/unwired-dev/product/issues/4292) owns roll
 ### Pilot mailbox access
 
 The [Swift adapter](../../native/mail-client/Sources/AppleAdapters/AppleAdapters.swift)
-takes a [Gmail mailbox handle](../../native/private-inbox/Sources/PrivateInbox/GmailMailboxAccess.swift)
+takes a [provider-bound mailbox handle](../../native/private-inbox/Sources/PrivateInbox/GmailMailboxAccess.swift)
 issued inside the vault for an admitted Product Account and an authorized
 connection. The signed storage probe supplies the registration and controlled
 provider. The pilot apps have no production sign-in or second writer.
@@ -259,7 +259,7 @@ the vault’s account cleanup and a distinct device-revoked result.
 
 A changed registration, connection incarnation or saved Profile projection
 invalidates a handle. A cache-only connection can read but cannot commit or
-reach Gmail. The Swift pilot refuses another provider subject's or address's
+reach the provider. The Swift pilot refuses another provider subject's or address's
 cache even at the current revision. The maintained clients keep their existing
 replacement flow, which sees an empty document and can replace it. The
 [hosted test](../../native/private-inbox/integration/MailboxAdapterTests.swift)
@@ -270,6 +270,45 @@ The React entry points still serve Expo and React Native macOS. Their removal
 belongs to [#4295](https://github.com/unwired-dev/product/issues/4295) after
 rollout and retirement approval. The worker owns Profile selection, document
 decoding, retry and reconciliation.
+
+### Microsoft mail
+
+The same worker opens Microsoft connections through `AppleSession.mailbox`.
+The saved grant selects the provider. Only the [vault](../../native/private-inbox/Sources/PrivateInbox/GraphMailbox.swift)
+renews tokens and authenticates requests. The [Graph reader](../../native/mail-client/Sources/MailEngine/Graph/GraphReader.swift)
+maps folder IDs to roles, validates continuations and looks up the current placement
+of each changed immutable ID. A folder listing and its delta round share the
+[maintained document format](microsoft-mail.md#synchronization-and-identity).
+A losing revision discards the response. A rejected cursor restarts that folder.
+The [history pass](../../native/mail-client/Sources/MailEngine/Graph/GraphHistory.swift)
+uses the worker's encrypted segment writes and keeps the previous pass readable
+during replacement.
+
+Use the snapshot's `graphRoles` to offer available destinations and `labels`
+for custom folder paths. A folder in `failedFolders` keeps its cached rows
+while the worker refreshes other folders. The queue checks moves by destination
+and edits the message's latest categories. A refused mail grant leaves the
+intent pending. The separate Outlook category list requires mailbox settings
+permission. Its edits run in order and return Graph's saved value or deletion.
+Online search is transient. File downloads recheck the descriptor before saving through
+the same protected file boundary as IMAP. The [reader](#bounded-message-reads)
+sanitizes HTML before resolving inline images. For HTML-only messages with
+unsupported styling it can recover plain text without loading resources.
+Complete encrypted bodies reopen locally with admitted inline images and file
+descriptors. An incomplete read retries on the next online open. A search
+result outside the saved views cannot authorize a body write.
+
+The [Outbox](#gmail-outbox) also owns Microsoft delivery. It freezes a Message-ID
+and follows the [two request paths](microsoft-mail.md#sending-and-uncertain-outcomes).
+A preparation can be replaced before handoff. After handoff an inconclusive
+outcome permits only a Sent Items check. One complete match confirms delivery.
+The [shared Graph fixture](../../native/mail-client/Tests/MailClientTests/GraphTests.swift),
+[delivery tests](../../native/mail-client/Tests/MailClientTests/SendTests.swift)
+and [signed storage probe](../../native/private-inbox/integration/MailboxAdapterTests.swift)
+exercise these boundaries. The [8 December waiver](../microsoft-mail.md#certification-status)
+leaves the listed personal Outlook.com checks unrun, including live Message-ID
+preservation. Work and school tenants also lack live qualification. Neither Swift
+host adds a separate Graph client or changes release routing.
 
 ### Gmail Outbox
 
@@ -584,6 +623,7 @@ accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) 
 | MIME and reader resources | Both maintained Inbox stores still use mail-core MIME selection, attachments, remote settings and the native bridge. | [MessageReader](#bounded-message-reads) and [MIMETests](../../native/mail-client/Tests/MailClientTests/MIMETests.swift) cover bounded bytes, header conflicts, explicit downloads, CID scope, link inspection and withdrawal. Retain the vault, TLS fixtures and host recovery tests through rollout. |
 | Cached reader             | Both message views use the sanitizer and remote consent policy. Both composers also import `react-native-webview`.   | `MailContent.readerBody` and `ReaderTests` cover passive output and plain fallback. Keep consent tests and each host's WebView dependency through its last importer. The [signed pilot](#signed-inbox-pilot) exercises WebKit and the scoped reader.                                                  |
 | Lost Send reply           | Both maintained Outboxes                                                                                             | [Gmail Outbox](#gmail-outbox) covers admission, fencing and Sent reconciliation. Retain mail-core authorization and recovery tests through live delivery qualification.                                                                                                                               |
+| Microsoft mail            | Expo and React Native macOS Inbox, search, attachments and Outbox, plus the synthetic Graph provider                 | [Graph reader and shared worker](#microsoft-mail) cover expiry, moves and stale pages. Keep the provider, vault and delivery recovery tests through rollout and rollback qualification.                                                                                                               |
 | Comparison builds         | Expo and React Native macOS release and journey runners                                                              | Retain each host's `native:build` and the `open-read-relaunch` build and journey fixture. Keep synthetic selection outside distribution builds.                                                                                                                                                       |
 
 ### Allowed direct imports

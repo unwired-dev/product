@@ -34,27 +34,26 @@ public struct MIMEInput: Sendable, CustomStringConvertible, CustomReflectable {
   }
 }
 
-public protocol MessageSource: Sendable {
+public protocol MessageSource: AttachmentStore {
   var scope: MailboxScope { get }
   func validate() async throws(MailboxFailure)
   func read(_ message: IMAPMessageID) async throws(MailboxFailure) -> MIMEInput
-  func save(name: String, bytes: Data, protecting: Set<String>) async throws(MailboxFailure)
-    -> String
-  func discard(_ file: String) async throws(MailboxFailure)
 }
 
 public protocol RemoteImages: Sendable {
   func image(_ url: URL) async throws(MailboxFailure) -> Data?
 }
 
-public struct ReceivedAttachment: Equatable, Sendable {
+public struct ReceivedAttachment: Codable, Equatable, Sendable {
   package let locator: String
+  package let providerID: String?
   public let name, mimeType: String
   public let size: Int
   public var downloadable: Bool { (0...25 * 1024 * 1024).contains(size) }
 
-  package init(locator: String, name: String, mimeType: String, size: Int) {
+  package init(locator: String, providerID: String? = nil, name: String, mimeType: String, size: Int) {
     self.locator = locator
+    self.providerID = providerID
     self.name = name
     self.mimeType = mimeType
     self.size = size

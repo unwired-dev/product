@@ -33,7 +33,8 @@ import Testing
     }
   }
 
-  func device(reopening previous: RegistrationStore? = nil, cache: PrivateInboxStore? = nil) -> (
+  func device(reopening previous: RegistrationStore? = nil, cache: PrivateInboxStore? = nil,
+    microsoft: SyntheticMicrosoftMailProvider? = nil) -> (
     RegistrationStore, AppleSession, SessionCoordinator
   ) {
     let keys =
@@ -43,7 +44,7 @@ import Testing
     google.scopes = [RegistrationStore.gmailScope]
     let store = RegistrationStore(
       keys: keys, deployment: "https://synthetic.example.invalid", clientID: "synthetic-client",
-      provider: google, apple: apple, productSync: backend.backend,
+      provider: google, apple: apple, microsoft: microsoft, productSync: backend.backend,
       deviceRevoked: { [self] in backend.revoked.contains($0.trustedDeviceId) },
       transport: { [self] request in try await send(request, keys: keys) },
       mailCache: cache,

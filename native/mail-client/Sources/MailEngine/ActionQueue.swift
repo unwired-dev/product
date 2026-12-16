@@ -16,6 +16,8 @@ struct MailboxOwner: Codable, Equatable, Sendable {
 
 public struct GmailLabel: Codable, Equatable, Sendable {
   public let id, name: String
+  public internal(set) var path: [String]?
+  public internal(set) var inboxPath: Bool?
   static func valid(_ id: String) -> Bool { id.wholeMatch(of: #/[a-zA-Z0-9_]{1,100}/#) != nil }
 }
 
@@ -102,7 +104,9 @@ struct Pending: Codable, Equatable, Sendable {
 struct InboxState: Codable, Sendable {
   struct Checkpoint: Codable, Equatable {
     var kind = "current"
-    let historyId: String
+    var historyId: String?
+    var link, refillUntil: String?
+    var lists: Bool?
     var pageToken: String?
     var seen: [String]?
   }
@@ -116,6 +120,7 @@ struct InboxState: Codable, Sendable {
       var seen: [String]
     }
     var listing: Listing?
+    var checkpoint: Checkpoint?
   }
 
   var version = 1
@@ -126,25 +131,38 @@ struct InboxState: Codable, Sendable {
   var labels: [GmailLabel]?
   var views: [View]?
   var history: GmailHistory?
+  var labelsLimited: Bool?
+  var graphHistory: GraphHistory?
+  var isGraph: Bool { checkpoint.kind.hasPrefix("graph-") }
 
-  static func decode(_ text: String?, owner: MailboxOwner) throws -> Self {
+  private func validCheckpoint(graph: Bool) -> Bool {
+    if graph {
+      return history == nil && graphHistory?.valid != false && checkpoint.graphValid
+        && views?.allSatisfy { GraphReader.valid($0.label) && $0.listing == nil && $0.checkpoint?.graphValid != false } != false
+        && messages.allSatisfy { GraphReader.valid($0.id) }
+    }
+    return graphHistory == nil && UInt64(checkpoint.historyId ?? "") != nil && checkpoint.link == nil
+      && ((checkpoint.kind == "current" && checkpoint.seen == nil && checkpoint.pageToken == nil)
+        || (checkpoint.kind == "backfill" && checkpoint.seen != nil))
+  }
+
+  static func decode(_ text: String?, owner: MailboxOwner, graph: Bool) throws -> Self {
+    if graph && text == nil { return Self(checkpoint: Checkpoint(kind: "graph-listing")) }
     guard let text else { return Self(checkpoint: Checkpoint(kind: "backfill", historyId: "0", seen: [])) }
     guard let state = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)),
-      state.version == 1, UInt64(state.checkpoint.historyId) != nil,
+      state.version == 1, state.validCheckpoint(graph: graph),
       UInt64(state.notificationHistoryId ?? "0") != nil, state.history?.valid != false,
-      (state.checkpoint.kind == "current" && state.checkpoint.seen == nil && state.checkpoint.pageToken == nil)
-        || (state.checkpoint.kind == "backfill" && state.checkpoint.seen != nil),
       state.views?.allSatisfy({ UInt64($0.listing?.historyId ?? "0") != nil }) != false,
       Set(state.messages.map(\.id)).count == state.messages.count,
       state.messages.allSatisfy({ $0.inView("INBOX") }),
       let original = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
       try NSDictionary(dictionary: state.fields()).isEqual(to: original.filter {
-        ["messages", "pending", "version", "checkpoint", "notificationHistoryId", "synchronizedAt", "labels", "views", "history"].contains($0.key)
+        ["messages", "pending", "version", "checkpoint", "notificationHistoryId", "synchronizedAt", "labels", "views", "history", "graphHistory", "labelsLimited"].contains($0.key)
       })
     else { throw MailboxFailure.unavailable }
     for item in state.pending ?? [] {
       guard item.owner.account == owner.account, item.owner.connection == owner.connection,
-        item.owner.epoch == owner.epoch, item.action.valid, (0...item.attempts.count).contains(item.retryFrom ?? 0)
+        item.owner.epoch == owner.epoch, (graph ? item.action.graphValid : item.action.valid), (0...item.attempts.count).contains(item.retryFrom ?? 0)
       else { throw MailboxFailure.invalidated }
       try state.validate(item.message)
     }
@@ -160,12 +178,13 @@ struct InboxState: Codable, Sendable {
   func encoded(over text: String?) throws -> String {
     guard var document = try JSONSerialization.jsonObject(with: Data((text ?? "{}").utf8)) as? [String: Any]
     else { throw MailboxFailure.unavailable }
+    if isGraph { document["labelsLimited"] = nil }
     document.merge(try fields()) { _, next in next }
     return String(decoding: try JSONSerialization.data(withJSONObject: document), as: UTF8.self)
   }
 
   func validate(_ target: InboxMessage) throws {
-    guard target.id.wholeMatch(of: #/[0-9A-Za-z]+/#) != nil,
+    guard isGraph ? GraphReader.valid(target.id) : target.id.wholeMatch(of: #/[0-9A-Za-z]+/#) != nil,
       !target.threadId.isEmpty,
       !messages.contains(where: { $0.id == target.id && !target.identifies($0) })
     else { throw MailboxFailure.invalidated }
@@ -192,6 +211,7 @@ struct InboxState: Codable, Sendable {
       return (Array(next.sorted(by: InboxMessage.newer).prefix(200)), refill)
     }
     let inbox = merge(messages, view: "INBOX")
+    if inbox.refill && isGraph { checkpoint.refillUntil = messages.last?.receivedAt }
     replaceInbox(inbox.rows)
     if inbox.refill && checkpoint.kind == "current" {
       checkpoint = Checkpoint(kind: "backfill", historyId: checkpoint.historyId, seen: [])
@@ -199,13 +219,18 @@ struct InboxState: Codable, Sendable {
     for index in views?.indices ?? 0..<0 {
       guard var view = views?[index] else { continue }
       let next = merge(view.messages, view: view.label)
-      if next.refill && view.listing == nil {
-        view.listing = .init(historyId: checkpoint.historyId, seen: [])
+      if next.refill && isGraph { view.checkpoint?.refillUntil = view.messages.last?.receivedAt }
+      if next.refill && view.listing == nil, let historyId = checkpoint.historyId {
+        view.listing = .init(historyId: historyId, seen: [])
       }
       view.messages = next.rows
       views?[index] = view
     }
     history?.record(ids, rows: rows)
+    for index in graphHistory?.folders.indices ?? 0..<0 {
+      guard let view = graphHistory?.folders[index].folder else { continue }
+      graphHistory?.folders[index].history.record(ids, rows: rows.filter { $0.inView(view) })
+    }
   }
 
   mutating func adopt(_ catalog: [GmailLabel]) {
@@ -216,7 +241,7 @@ struct InboxState: Codable, Sendable {
 
   func project(_ row: InboxMessage) -> InboxMessage {
     (pending ?? []).filter { $0.message.id == row.id }.reduce(row) { row, item in
-      row.withLabels(item.action.applied(to: row.labels))
+      row.withLabels(isGraph ? item.action.graphApplied(to: row.labels) : item.action.applied(to: row.labels))
     }
   }
 
@@ -227,7 +252,7 @@ struct InboxState: Codable, Sendable {
     }
     for item in pending ?? [] {
       guard let row = rows[item.message.id] else { continue }
-      rows[row.id] = row.withLabels(item.action.applied(to: row.labels))
+      rows[row.id] = row.withLabels(isGraph ? item.action.graphApplied(to: row.labels) : item.action.applied(to: row.labels))
     }
     let sorted = rows.values.filter { $0.inView("INBOX") }.sorted(by: InboxMessage.newer)
     return Array(sorted.prefix(max(200, messages.count)))

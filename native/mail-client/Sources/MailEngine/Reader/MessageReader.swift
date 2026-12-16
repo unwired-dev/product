@@ -6,8 +6,14 @@ import MailDomain
 public actor MessageReader {
   public nonisolated let body: ReaderBody
   public nonisolated let attachments: [ReceivedAttachment]
+  /// A refused attachment grant still leaves the message text available.
+  public nonisolated let attachmentFailure: MailboxFailure?
   private let validate: @Sendable () async throws -> Void
-  private let original: (IMAPMessageID, any MessageSource)?
+  struct Downloads: Sendable {
+    let store: any AttachmentStore
+    let fetch: @Sendable (ReceivedAttachment) async throws -> Data
+  }
+  private let downloads: Downloads?
   private let sender: String?
   private var closed = false
   private var downloading: [String: Task<Data, any Error>] = [:]
@@ -27,14 +33,15 @@ public actor MessageReader {
 
   init(
     body: ReaderBody, sender: String?, attachments: [ReceivedAttachment] = [],
-    original: (IMAPMessageID, any MessageSource)? = nil,
+    attachmentFailure: MailboxFailure? = nil, downloads: Downloads? = nil,
     transfer: @escaping @Sendable () -> any RemoteImages,
     validate: @escaping @Sendable () async throws -> Void
   ) {
     self.body = body
     self.sender = sender
     self.attachments = attachments
-    self.original = original
+    self.attachmentFailure = attachmentFailure
+    self.downloads = downloads
     self.makeTransfer = transfer
     self.validate = validate
     budget = ImageBudget(inline: body.rich?.inlineImages ?? [:])
@@ -47,7 +54,10 @@ public actor MessageReader {
     let mime = try await read(message, from: source)
     let reader = try MessageReader(
       body: mime.presentation(), sender: mime.sender, attachments: mime.attachments(),
-      original: (message, source),
+      downloads: Downloads(store: source) { descriptor in
+        let mime = try await Self.read(message, from: source)
+        return try mime.download(descriptor)
+      },
       transfer: transfer, validate: { try await source.validate() })
     try await source.validate()
     try Task.checkCancellation()
@@ -81,17 +91,18 @@ public actor MessageReader {
 
   public func download(at index: Int, protecting files: Set<String> = []) async throws -> String {
     try check()
-    guard let (message, source) = original, attachments.indices.contains(index) else {
+    guard let downloads, attachments.indices.contains(index) else {
       throw MailboxFailure.unavailable
     }
     let descriptor = attachments[index]
     guard descriptor.downloadable, downloading[descriptor.locator] == nil else {
       throw MailboxFailure.unavailable
     }
+    let source = downloads.store
     let task = Task {
-      let mime = try await Self.read(message, from: source)
+      try await validate()
       try check()
-      return try mime.download(descriptor)
+      return try await downloads.fetch(descriptor)
     }
     downloading[descriptor.locator] = task
     defer { downloading[descriptor.locator] = nil }
@@ -100,6 +111,7 @@ public actor MessageReader {
     } onCancel: {
       task.cancel()
     }
+    try await validate()
     try check()
     let file = try await source.save(name: descriptor.name, bytes: bytes, protecting: files)
     do {

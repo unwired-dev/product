@@ -9,10 +9,20 @@ import Testing
   import AppKit
 #endif
 
-// Only storage, time, Convex and Gmail are synthetic. Each restart discards
+// Only storage, time, Convex and providers are synthetic. Each restart discards
 // every engine object. The provider accepts duplicates so the trace exposes them.
 @MainActor private final class DeliveryFixture: DraftFixture, DeliveryOperations {
   var time = 0.0
+  var provider = ConsentProvider.gmail
+  var graphPage = GmailReply(status: 200, body: #"{"value":[]}"#)
+  var graphQueries = [String]()
+  var preparations = [String]()
+  var files = [GraphDraftFile]()
+  var onPrepare: (() async -> Void)?
+  var preparation = Submission.response(GmailReply(status: 201, body: #"{"id":"outlook-draft="}"#))
+  var sentDrafts = [String]()
+  var discards = [String]()
+  var discarded = true
   var access = SessionMailbox.Access.verified
   var epoch = "original"
   var verifications = 0
@@ -45,9 +55,9 @@ import Testing
     return revision
   }
 
-  func gmail(_ connection: String) throws -> DeliveryMailbox? {
+  func sender(_ connection: String) throws -> DeliveryMailbox? {
     DeliveryMailbox(connection: connection, address: "from@example.org", epoch: epoch,
-      generation: "session", access: access)
+      generation: "session", provider: provider, access: access)
   }
 
   func verify(_ mailbox: DeliveryMailbox) async throws { verifications += 1 }
@@ -58,10 +68,32 @@ import Testing
     return !claimedElsewhere
   }
 
-  func submit(_ message: FrozenMessage, from mailbox: DeliveryMailbox,
+  func prepare(_ message: FrozenMessage, messageId: String, files: [GraphDraftFile],
+    from mailbox: DeliveryMailbox) async -> Submission
+  {
+    preparations.append(messageId)
+    self.files = files
+    let hook = onPrepare
+    onPrepare = nil
+    await hook?()
+    return preparation
+  }
+
+  func discard(_ messageId: String, from mailbox: DeliveryMailbox) async throws -> Bool {
+    discards.append(messageId)
+    return discarded
+  }
+
+  func graphSent(_ mailbox: DeliveryMailbox, url: String) async throws -> GmailReply {
+    graphQueries.append(url)
+    return graphPage
+  }
+
+  func submit(_ message: FrozenMessage, prepared: String?, from mailbox: DeliveryMailbox,
     permitted: @escaping @MainActor () -> Bool) async -> Submission
   {
     guard permitted() else { return .unavailable }
+    if let prepared { sentDrafts.append(prepared) }
     submissions.append(message)
     onRequest?()
     return answer
@@ -84,8 +116,21 @@ import Testing
   }
 
   func draft() throws -> Draft {
-    var draft = Draft(connection: "gmail", from: "from@example.org", updatedAt: 1)
+    var draft = Draft(connection: provider.rawValue, from: "from@example.org", updatedAt: 1)
     draft.to = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"to@example.org"}]"#.utf8))
+    return draft
+  }
+
+  func largeGraphDraft() throws -> Draft {
+    provider = .microsoft
+    var draft = try draft()
+    var file = DraftAsset(name: "plan.pdf", type: "application/pdf")
+    let bytes = Data(repeating: 42, count: 3_100_000)
+    stored[file.id] = bytes
+    file.digest = String(repeating: "a", count: 64)
+    file.size = bytes.count
+    file.state = .complete
+    draft.attachments = [file]
     return draft
   }
 
@@ -551,14 +596,99 @@ func knownAnswerRetriesOnlyStorage(status: Int) async throws {
   }
 }
 
+@Test @MainActor func graphLostReplyRequiresOneCompleteSentItemsMatch() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .microsoft
+  let entry = try await vault.admit()
+  let messageId = try #require(entry.messageId)
+  vault.time = entry.sendAt - 1
+  #expect(try await vault.run() == entry)
+  #expect(vault.claims.isEmpty)
+  vault.time = entry.sendAt
+  vault.answer = .unknown
+  #expect(try await vault.run()?.state == .unknown)
+  let query = try #require(vault.graphQueries.first)
+  let components = try #require(URLComponents(string: query))
+  #expect(components.path == "/v1.0/me/mailFolders/sentitems/messages")
+  #expect(components.queryItems?.first(where: { $0.name == "$filter" })?.value == "internetMessageId eq '<\(messageId)>'")
+  #expect(components.queryItems?.first(where: { $0.name == "$top" })?.value == "2")
+  for page in [
+    #"{"value":[{"id":"one"},{"id":"two"}]}"#,
+    #"{"value":[{"id":"one"}],"@odata.nextLink":"more"}"#,
+    #"{"value":[{"id":"bad/id"}]}"#,
+    #"{"value":[{}]}"#,
+  ] {
+    vault.graphPage = GmailReply(status: 200, body: page)
+    #expect(try await vault.run()?.state == .unknown)
+  }
+  vault.graphPage = GmailReply(status: 200, body: #"{"value":[{"id":"unique-copy="}]}"#)
+  #expect(try await vault.run() == nil)
+  #expect(vault.document?.contains("unique-copy=") == true)
+  #expect(vault.graphQueries.count == 6 && Set(vault.graphQueries) == [query])
+  #expect(vault.submissions == [entry.message] && vault.claims == [entry.id])
+  #expect(vault.preparations.isEmpty && vault.checks == 0)
+}
+
+@Test @MainActor func graphLargeAttachmentPreparesOnlyAfterDurableIntent() async throws {
+  let vault = DeliveryFixture()
+  let draft = try vault.largeGraphDraft()
+  let entry = try await vault.admit(draft)
+  let messageId = try #require(entry.messageId)
+  #expect(entry.message.size > 3_000_000 && entry.message.segments.count == 1)
+  #expect(entry.message.segments.first?.text?.contains("multipart/alternative") == true)
+  vault.time = entry.sendAt
+  vault.interrupt = { $0.contains("\"deliveryCleanup\"") }
+  #expect(try await vault.run()?.claim == .held)
+  #expect(vault.preparations.isEmpty && vault.submissions.isEmpty)
+  vault.interrupt = nil
+  vault.preparation = .response(GmailReply(status: 201, body: "{}"))
+  #expect(try await vault.run()?.state == .queued)
+  #expect(vault.submissions.isEmpty && vault.discards.isEmpty)
+  vault.preparation = .response(GmailReply(status: 201, body: #"{"id":"uploaded="}"#))
+  vault.answer = .response(GmailReply(status: 202, body: ""))
+  vault.onPrepare = {
+    // A competing account lifetime must not replace the winning provider draft.
+    #expect((try? await vault.run())?.state == .queued)
+  }
+  #expect(try await vault.run() == nil)
+  #expect(vault.document?.contains("deliveryCleanup") == false)
+  #expect(vault.preparations == [messageId, messageId] && vault.claims == [entry.id])
+  #expect(vault.files.map(\.id) == draft.assets.map(\.id))
+  #expect(vault.files.first?.digest == draft.attachments?.first?.digest)
+  #expect(vault.sentDrafts == ["uploaded="] && vault.submissions == [entry.message])
+  #expect(vault.discards.isEmpty && vault.graphQueries.isEmpty)
+}
+
+@Test(arguments: [true, false]) @MainActor
+func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit(vault.largeGraphDraft())
+  let messageId = try #require(entry.messageId)
+  vault.time = entry.sendAt
+  vault.discarded = false
+  if uncertain { vault.answer = .unknown }
+  else { vault.preparation = .response(GmailReply(status: 413, body: "")) }
+  let pending = try #require(try await vault.run())
+  #expect(pending.state == (uncertain ? .unknown : .failed))
+  #expect(vault.document?.contains("deliveryCleanup") == true)
+  #expect(vault.discards == (uncertain ? [] : [messageId]))
+  let restored = try await vault.reopen().undo(pending, profile: "personal", acknowledgingUnknown: uncertain)
+  #expect(restored.id != entry.id && restored.attachments == entry.draft.attachments)
+  vault.discarded = true
+  #expect(try await vault.run() == nil)
+  #expect(vault.discards == (uncertain ? [] : [messageId, messageId]))
+  #expect(vault.document?.contains("deliveryCleanup") == false)
+  #expect(vault.submissions.count == (uncertain ? 1 : 0))
+}
+
 #if os(macOS)
   // The rollback client must be able to read a Swift admission, including
   // its nested MIME and exact asset offsets, without rendering it again.
-  @Test @MainActor func maintainedClientReadsSwiftAdmission() async throws {
+  @Test(arguments: [true, false]) @MainActor func maintainedClientReadsSwiftAdmission(graph: Bool) async throws {
     let vault = DeliveryFixture()
     let repository = DraftRepository(vault)
     let outbox = OutboxProcessor(repository, delivery: vault, now: { 0 })
-    var draft = try vault.draft()
+    var draft = graph ? try vault.largeGraphDraft() : try vault.draft()
     let image = #"{"id":"inline01","name":"pic.png","type":"image/png","state":"complete","size":3,"digest":"\#(String(repeating: "a", count: 64))"}"#
     vault.stored["inline01"] = Data([1, 2, 3])
     vault.retained = ["inline01"]
@@ -571,7 +701,7 @@ func knownAnswerRetriesOnlyStorage(status: Int) async throws {
       """.utf8))
     draft.response = try JSONDecoder().decode(Draft.Response.self, from: Data("""
       {"kind":"reply","message":"original","inReplyTo":"<a@example.org>","references":["<a@example.org>"],
-      "thread":{"connection":"gmail","id":"thread7"}}
+      "thread":{"connection":"\(draft.connection)","id":"thread7"}}
       """.utf8))
     draft.quoted = try JSONDecoder().decode([Draft.Block].self, from: Data(#"[{"kind":"quote","spans":[{"text":"earlier"}]}]"#.utf8))
     let revision = try await repository.create(draft, profile: "personal")
@@ -586,10 +716,14 @@ func knownAnswerRetriesOnlyStorage(status: Int) async throws {
       import {deepStrictEqual} from 'node:assert'
       import * as Schema from 'effect/Schema'
       import {OutboxEntrySchema} from './src/draft-model.ts'
-      import {boundaryOf, outgoingMessage} from './src/outgoing-message.ts'
+      import {boundaryOf, messageIdOf, outgoingMessage} from './src/outgoing-message.ts'
       const entry = Schema.decodeUnknownSync(OutboxEntrySchema)(JSON.parse(readFileSync(0)).outbox[0])
       const boundary = boundaryOf(entry.message.segments).slice(2, -2)
-      const expected = outgoingMessage(entry.draft, {boundary, date: 0})
+      const options = {boundary, date: 0, messageId: messageIdOf(entry.message.segments)}
+      const whole = outgoingMessage(entry.draft, options)
+      const expected = whole.size <= 3_000_000 ? whole : {
+        ...outgoingMessage(entry.draft, {...options, withoutFiles: true}), size: whole.size
+      }
       deepStrictEqual(entry.message, {...expected, threadId: 'thread7'})
       """]
     let input = Pipe()
