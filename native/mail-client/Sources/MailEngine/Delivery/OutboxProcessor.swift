@@ -76,7 +76,10 @@ import MailDomain
           entry.state != .unknown || acknowledgingUnknown else { throw DraftFailure.stale }
         try document.replace(entry, with: nil)
         var restored = entry.draft
-        if entry.claim != nil || document.drafts.contains(where: { $0.id == restored.id }) {
+        // After the Undo window a sync may already have retired this ID,
+        // even while the deletion still looks unconfirmed on this device.
+        let retiring = entry.state != .waiting && document.synced.contains { $0.id == entry.id }
+        if retiring || entry.claim != nil || document.drafts.contains(where: { $0.id == restored.id }) {
           restored.id = UUID().uuidString.lowercased()
         }
         document.drafts.append(restored)

@@ -48,7 +48,7 @@ private func render(_ spans: [Draft.Span]) -> (plain: String, markup: String) {
 
 private func render(_ blocks: [Draft.Block]) -> (plain: String, markup: String) {
   var lines = [String](), markup = ""
-  var lists = [(tag: String, count: Int)]()
+  var lists = [(indent: Int, tag: String, count: Int)]()
   func close(to depth: Int) {
     while lists.count > depth {
       let list = lists.removeLast()
@@ -60,12 +60,15 @@ private func render(_ blocks: [Draft.Block]) -> (plain: String, markup: String) 
     let (text, inner) = render(block.spans ?? [])
     let style = block.align.map { " style=\"text-align:\($0.rawValue)\"" } ?? ""
     if block.kind == .bulleted || block.kind == .numbered {
-      // An indented first item or a skipped level has no parent to nest under.
-      let depth = min(block.indent ?? 0, lists.count)
+      // Only earlier, less indented items can be parents. Keep the source
+      // level so equally indented siblings stay together after a skipped level.
+      let indent = block.indent ?? 0
+      let depth = lists.prefix { $0.indent < indent }.count
       let tag = block.kind == .numbered ? "ol" : "ul"
-      close(to: depth < lists.count && lists[depth].tag == tag ? depth + 1 : depth)
+      let sibling = depth < lists.count && lists[depth].indent == indent && lists[depth].tag == tag
+      close(to: sibling ? depth + 1 : depth)
       if lists.count == depth {
-        lists.append((tag, 0))
+        lists.append((indent, tag, 0))
         markup += "<\(tag)>"
       }
       if lists[depth].count > 0 { markup += "</li>" }

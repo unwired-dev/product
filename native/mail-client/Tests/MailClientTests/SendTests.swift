@@ -196,14 +196,19 @@ func resumeBeforeClaimOrHandoffSettles(duringClaim: Bool) async throws {
   draft.subject = String(repeating: "é", count: 22) + "x"
   draft.to[0].name = draft.subject
   draft.body = try JSONDecoder().decode([Draft.Block].self, from: Data("""
-    [{"kind":"bulleted","indent":2,"spans":[{"text":"first"}]}]
+    [{"kind":"numbered","indent":1,"spans":[{"text":"first"}]},
+     {"kind":"numbered","indent":1,"spans":[{"text":"second"}]}]
     """.utf8))
   let entry = try await vault.admit(draft)
   let wire = try #require(entry.message.segments.first?.text)
   let lines = wire.components(separatedBy: "\r\n")
   #expect(lines.filter { $0.contains("=?UTF-8?B?") }.allSatisfy { $0.utf8.count <= 76 })
-  let html = try #require(lines.compactMap { Data(base64Encoded: $0) }.first { $0.starts(with: "<!DOCTYPE".utf8) })
-  #expect(String(decoding: html, as: UTF8.self).contains("<body><ul><li>first</li></ul>"))
+  let bodies = wire.components(separatedBy: "Content-Transfer-Encoding: base64\r\n\r\n").dropFirst()
+    .compactMap { $0.components(separatedBy: "\r\n--").first }
+    .compactMap { Data(base64Encoded: $0, options: .ignoreUnknownCharacters) }
+    .map { String(decoding: $0, as: UTF8.self) }
+  #expect(bodies.first == "1. first\r\n2. second")
+  #expect(bodies.last?.contains("<body><ol><li>first</li><li>second</li></ol>") == true)
   draft.subject = "=?UTF-8?B?SGVsbG8=?="
   draft.id = UUID().uuidString.lowercased()
   let literal = try await vault.admit(draft)
@@ -211,7 +216,8 @@ func resumeBeforeClaimOrHandoffSettles(duringClaim: Bool) async throws {
   #expect(literal.message.segments.first?.text?.contains("Subject: =?UTF-8?B?\(encoded)?=") == true)
 }
 
-@Test @MainActor func newUndoWindowSupersedesAnEarlierTombstone() async throws {
+@Test(arguments: [true, false]) @MainActor
+func lostTombstoneCannotDeleteARestoredDraft(readmitDuringPush: Bool) async throws {
   let vault = DeliveryFixture()
   let repository = DraftRepository(vault)
   let processor = OutboxProcessor(repository, delivery: vault, now: { vault.time })
@@ -225,15 +231,21 @@ func resumeBeforeClaimOrHandoffSettles(duringClaim: Bool) async throws {
   vault.access = .cached
   await processor.resume()
   let queued = try #require(try await processor.list(profile: "personal").first)
-  _ = try await repository.create(vault.draft(), profile: "personal")
-  vault.beforePush = {
-    _ = try await processor.undo(queued, profile: "personal")
-    let revisions = try await repository.list(profile: "personal")
-    let restored = try #require(revisions.first { $0.draft.id == original.id })
-    _ = try await processor.admit(restored, profile: "personal")
+  if readmitDuringPush {
+    vault.beforePush = {
+      _ = try await processor.undo(queued, profile: "personal")
+      let restored = try #require(try await repository.list(profile: "personal").first)
+      let waiting = try await processor.admit(restored, profile: "personal")
+      #expect(try await processor.undo(waiting, profile: "personal") == restored.draft)
+    }
   }
+  vault.loseReply = true
+  await #expect(throws: DraftFailure.unavailable) { try await repository.synchronize() }
+  if !readmitDuringPush { _ = try await processor.undo(queued, profile: "personal") }
+  let restored = try #require(try await repository.list(profile: "personal").first?.draft)
   try await repository.synchronize()
-  #expect(vault.cloud[original.id]?.version == 1)
+  #expect(try await repository.list(profile: "personal").map(\.draft) == [restored])
+  #expect(vault.cloud[original.id]?.draft == nil && vault.cloud[restored.id]?.draft != nil)
 }
 
 @Test @MainActor func atomicAdmissionAndUndoKeepTheVerifiedDraft() async throws {

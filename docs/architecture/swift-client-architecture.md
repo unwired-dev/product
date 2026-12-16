@@ -281,8 +281,9 @@ from another window, show the new version before accepting a new Send.
 renders the semantic Draft once. Admission exchanges the unchanged Draft for
 its MIME segments, verified asset references, connection epoch and ten-second
 Undo deadline in one encrypted revision. Undo restores that Draft. After a
-claim request, Edit restores it under a new ID. Editing an unknown outcome
-requires explicit acknowledgement.
+claim request or once sync may have retired the original Draft, Edit uses a
+fresh ID so a delayed deletion cannot remove the restored message. Editing
+an unknown outcome requires explicit acknowledgement.
 
 Call `resume()` on permitted execution, mailbox readiness or a retry opportunity
 and `pause()` on expiry. Keep this lifetime independent of window subscriptions.
