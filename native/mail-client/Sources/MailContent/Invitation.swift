@@ -59,8 +59,8 @@ public struct Invitation: Sendable {
 
     var address: String? {
       guard value.prefix(7).lowercased() == "mailto:" else { return nil }
-      let address = String(value.dropFirst(7))
-      return sendable(address) ? address : nil
+      guard let address = value.dropFirst(7).removingPercentEncoding, sendable(address) else { return nil }
+      return address
     }
 
     var zone: String? {
@@ -141,7 +141,7 @@ public struct Invitation: Sendable {
     let sequenceText = try one("SEQUENCE")?.value ?? "0"
     guard stack.isEmpty, event, version, method == "REQUEST" || method == "CANCEL",
       method == "CANCEL" ? status == nil || status == "CANCELLED" : status != "CANCELLED",
-      let uid = try one("UID")?.value.trimmingCharacters(in: .whitespaces), !uid.isEmpty,
+      let uid = try one("UID")?.value, !uid.trimmingCharacters(in: .whitespaces).isEmpty,
       sequenceText.wholeMatch(of: #/[0-9]+/#) != nil, let sequence = Int(sequenceText), sequence <= 9_007_199_254_740_991,
       let organizer = try one("ORGANIZER"), let address = organizer.address,
       let startLine = try one("DTSTART"), fields["RDATE"] == nil, fields["EXDATE"] == nil, fields["EXRULE"] == nil

@@ -118,7 +118,8 @@ extension MailboxWorker {
     guard let graph else {
       let fallback: ReaderContent? = saved.map { ($0.body, cached?.attachments ?? [], nil, cached?.calendar, cached?.headers) }
       if let fallback, !actions || cached?.headers != nil { return fallback }
-      guard imap == nil, let source = mailbox as? any GmailSource, try await !bodyAccess(row, in: inbox).cacheOnly else {
+      let access = try await bodyAccess(row, in: inbox)
+      guard imap == nil, let source = mailbox as? any GmailSource, !access.cacheOnly else {
         if let fallback { return fallback }
         throw MailboxFailure.unavailable
       }
@@ -127,7 +128,14 @@ extension MailboxWorker {
           try await MIMEMessage(bytes: source.source(id: id))
         }
         guard try await !bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
-        return try (mime.presentation(), mime.attachments(), nil, try? mime.calendar(), mime.headers)
+        let files = try mime.attachments(), calendar = try? mime.calendar()
+        if let cached, let admission = access.admission, let store = mailbox as? any WritableBodyStore {
+          let enriched = CachedBody(version: cached.version, id: id, text: cached.text, html: cached.html,
+            excluded: cached.excluded, images: cached.images, attachments: files, calendar: calendar, headers: mime.headers)
+          try await admission.save(enriched, in: store)
+          _ = try await bodyAccess(row, in: inbox)
+        }
+        return try (mime.presentation(), files, nil, calendar, mime.headers)
       } catch let failure as MailboxFailure where failure == .unavailable || failure == .authorizationRequired {
         guard let fallback else { throw failure }
         _ = try await bodyAccess(row, in: inbox)
@@ -141,7 +149,9 @@ extension MailboxWorker {
     let files = identified ? (cached?.attachments ?? []) : []
     let fallback = saved?.body
     let readable = fallback?.rich != nil || fallback?.plainText.isEmpty == false || !files.isEmpty
-    if let fallback, readable, access.cacheOnly || identified && saved?.complete == true { return (fallback, files, nil, cached?.calendar, cached?.headers) }
+    if let fallback, readable, access.cacheOnly || identified && saved?.complete == true && (!actions || cached?.headers != nil) {
+      return (fallback, files, nil, cached?.calendar, cached?.headers)
+    }
     guard !access.cacheOnly else { throw MailboxFailure.unavailable }
     do {
       let result = try await BodyReads.shared.load(scope) {

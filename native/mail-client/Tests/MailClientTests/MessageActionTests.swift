@@ -22,7 +22,7 @@ private let invitation = """
 
 private let mailto = "<mailto:leave@example.org?cc=other@example.org&subject=Stop%20mail&body=token==>"
 
-private actor Letters: CachedBodyStore, RemoteImages {
+private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   let scope: MailboxScope
   var text: String
   var revision = 1
@@ -63,7 +63,24 @@ private actor Letters: CachedBodyStore, RemoteImages {
     revision += 1
     return try read().revision
   }
+  private var cached: String?
+  private(set) var rawReads = 0
+
+  func oldBody() { cached = #"{"version":2,"id":"m1","text":"old","attachments":[]}"# }
+  func source(id: String) throws -> Data {
+    rawReads += 1
+    let field = header.map { "List-Unsubscribe: \($0)\r\n" } ?? ""
+    return Data("From: Pat <pat@example.org>\r\n\(field)Content-Type: text/plain\r\n\r\nold".utf8)
+  }
+  func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision) throws(MailboxFailure) {
+    guard revision == (try read()).revision else { throw .conflict }
+    cached = document
+  }
+  func save(name: String, bytes: Data, protecting: Set<String>) throws(MailboxFailure) -> String { throw .unavailable }
+  func discard(_ file: String) {}
+
   func body(id: String, readOnly: Bool) throws -> String? {
+    if let cached { return cached }
     var values: [String: Any] = ["version": 2, "id": id, "text": "body <script>", "attachments": []]
     values["calendar"] = calendar
     var headers = ["messageId": "<meeting@example.org>", "from": "Pat <pat@example.org>",
@@ -81,6 +98,27 @@ private actor Letters: CachedBodyStore, RemoteImages {
     let row = try #require(await snapshots.next()?.rows.first)
     return try await worker.presentation(row, in: inbox) { self }
   }
+}
+
+@Test(arguments: [true, false]) func gmailFillsOlderActionCacheOnce(offered: Bool) async throws {
+  let letters = Letters(header: offered ? mailto : nil)
+  await letters.oldBody()
+  for _ in 0..<2 {
+    let reader = try await letters.open()
+    #expect((reader.unsubscribe != nil) == offered)
+  }
+  #expect(await letters.rawReads == 1)
+}
+
+@Test func invitationReplyPreservesCalendarIdentifiers() throws {
+  let source = invitation.replacingOccurrences(of: "UID:event-1", with: "UID: event-1 ")
+    .replacingOccurrences(of: "from@", with: "from%2Btag@")
+    .replacingOccurrences(of: "pat@", with: "pat%2Bguest@")
+  let event = try Invitation(source)
+  #expect(event.uid == " event-1 " && event.organizer == "pat+guest@example.org")
+  let reply = try event.reply(.accepted, from: "from+tag@example.org", at: Date(timeIntervalSince1970: 0))
+  #expect(reply.contains("UID: event-1 \r\n") && reply.contains("mailto:from%2Btag@example.org"))
+  #expect(reply.contains("mailto:pat%2Bguest@example.org"))
 }
 
 @Test func weeklyInvitationsSkipMissingLocalTimes() throws {
@@ -101,6 +139,8 @@ private actor Letters: CachedBodyStore, RemoteImages {
   let vault = DeliveryFixture()
   let outbox = vault.reopen()
   for malformed in ["no calendar", invitation + "\nBEGIN:VEVENT",
+    invitation.replacingOccurrences(of: "REQUEST", with: "CANCEL")
+      .replacingOccurrences(of: "DTSTART;TZID=Pacific Standard Time:20261103T120000\n", with: ""),
     invitation.replacingOccurrences(of: "VERSION:2.0", with: "VERSION:1.0"),
     invitation.replacingOccurrences(of: "SEQUENCE:1", with: "SEQUENCE:1\nUID:other"),
     invitation.replacingOccurrences(of: "Pacific Standard Time", with: "Unknown/Zone"),
@@ -175,7 +215,11 @@ func interruptedInvitationOnlyChecksSent(provider: DeliveryProvider) async throw
   await #expect(throws: MailboxFailure.invalidated) {
     _ = try await other.reopen().unsubscribe(stale) { _, _ in await stale.close(); return true }
   }
-  #expect(other.clicks.isEmpty)
+  let changed = try await Letters(header: header).open()
+  await #expect(throws: DeliveryFailure.mailbox) {
+    _ = try await other.reopen().unsubscribe(changed) { _, _ in other.generation = "reconnected"; return true }
+  }
+  #expect(other.clicks.isEmpty && other.submissions.isEmpty)
 }
 
 @Test(arguments: [mailto, "<https://list.example/leave>"]) @MainActor
@@ -197,6 +241,35 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   vault.epoch = "replacement"
   let replacement = try await Letters(header: header, listID: "invalid", epoch: vault.epoch).open()
   #expect(try await outbox.unsubscribe(replacement) { _, _ in false } == .cancelled)
+}
+
+@Test @MainActor func pendingEmailWinsDuringOneClickConfirmation() async throws {
+  let vault = DeliveryFixture()
+  let outbox = vault.reopen()
+  let click = try await Letters(header: "<https://list.example/leave>").open()
+  let letters = Letters(header: mailto)
+  await letters.newerMessage()
+  let email = try await letters.open()
+  vault.lostWrite = true
+  vault.interrupt = { $0.contains("waiting") }
+  var queued: UnsubscribeResult?
+  let result = try await outbox.unsubscribe(click) { _, _ in
+    queued = try? await outbox.unsubscribe(email) { _, _ in true }
+    return true
+  }
+  guard case .waiting(let entry) = result else { Issue.record("Lost email admission"); return }
+  #expect(result == queued && vault.clicks.isEmpty)
+  vault.interrupt = nil
+  vault.beforeRead = { vault.time = entry.sendAt }
+  await #expect(throws: DraftFailure.stale) { try await outbox.undoRequest(entry, profile: "personal") }
+  // Another recovery pass can conservatively classify the in-flight delivery.
+  vault.onRequest = {
+    #expect(vault.document?.contains("sending") == true)
+    vault.document = vault.document?.replacingOccurrences(of: "sending", with: "unknown")
+    vault.revision += 1
+  }
+  #expect(try await vault.run() == nil)
+  #expect(vault.submissions.count == 1 && vault.requestsDocument != nil)
 }
 
 @Test @MainActor func mailtoUndoAndReceiptDoNotCreateDrafts() async throws {
@@ -241,7 +314,8 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   if retried {
     vault.answer = .unknown
     let original = try #require(try await vault.run())
-    originalBoundary = try #require(original.boundary)
+    let boundary = try #require(original.boundary)
+    originalBoundary = boundary
     _ = try await outbox.unsubscribe(reader, retrying: original) { _, _ in true }
     vault.answer = .response(.init(status: 200, body: #"{"id":"sent"}"#))
     vault.time += 10_000
@@ -308,6 +382,31 @@ extension IMAPFixture: CachedBodyStore {
     let values = ["id": id, "version": 2, "text": "meeting", "calendar": event] as [String: Any]
     return String(decoding: try JSONSerialization.data(withJSONObject: values), as: UTF8.self)
   }
+}
+
+@Test @MainActor func newerIMAPReplySupersedesAnOlderQueuedRevision() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var snapshots = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await snapshots.next()?.rows.first)
+  let reader = try await worker.presentation(row, in: inbox) { Letters() }
+  _ = try await vault.reopen().respond(.declined, to: reader)
+  vault.answer = .unavailable
+  vault.time += 10_000
+  #expect(try await vault.run()?.state == .queued)
+  await vault.server.reviseInvitation()
+  let updated = try await worker.presentation(row, in: inbox) { Letters() }
+  _ = try await vault.reopen().respond(.accepted, to: updated)
+  let entries = try await vault.reopen().list(profile: "personal")
+  #expect(entries.count == 1 && entries.first?.invitation?.sequence == 2)
+  vault.answer = .response(.init(status: 200, body: ""))
+  vault.time += 40_000
+  _ = try await vault.run()
+  #expect(try await vault.run() == nil)
+  #expect(vault.submissions.count == 2 && vault.appended.count == 1)
 }
 
 @Test @MainActor func imapResponseNeedsSendingAndSentFolder() async throws {

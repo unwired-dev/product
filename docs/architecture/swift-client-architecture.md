@@ -758,7 +758,11 @@ and releases the protected copy when the panel finishes or cancels. Print uses
 the passive reader document or escaped text without fetching resources.
 
 [Invitation responses](../../native/mail-client/Sources/MailEngine/Reader/InvitationResponses.swift)
-use the [maintained revision key](../invitation-responses.md). Gmail and Graph
+use the [maintained revision key](../invitation-responses.md). Swift preserves
+the original UID and decodes calendar addresses once for matching and delivery.
+As in the maintained reader, a cancellation without a meeting start falls back
+to the unreadable invitation state and offers no reply. A newer IMAP answer
+supersedes unsent older revisions of the same occurrence. Gmail and Graph
 save an unknown result before submitting the reply directly. Check Again
 looks for the frozen boundary in Gmail Sent or the Message-ID in Sent Items.
 IMAP needs SMTP and an unambiguous Sent folder. Its replies and

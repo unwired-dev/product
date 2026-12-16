@@ -12,13 +12,14 @@ import Testing
 // Only storage, time, Convex and providers are synthetic. Each restart discards
 // every engine object. The provider accepts duplicates so the trace exposes them.
 @MainActor final class DeliveryFixture: DraftFixture, SMTPDelivery, UnsubscribeOperations {
+  var generation = "session"
   var requestsDocument: String?
   var requestsRevision = 0
   var clicks = [URL]()
   var clickResult = UnsubscribeOutcome.sent
   var refuseReceipt = false
   func receivingAddress(_ scope: MailboxScope) throws -> String {
-    guard !removed, scope.connection.epoch == epoch else { throw DeliveryFailure.mailbox }
+    guard !removed, scope.connection.epoch == epoch, scope.generation == generation, scope.generation == generation else { throw DeliveryFailure.mailbox }
     return "from@example.org"
   }
   func requests() -> (revision: Int, document: String?) { (requestsRevision, requestsDocument) }
@@ -110,7 +111,7 @@ import Testing
   func sender(_ connection: String) throws -> DeliveryMailbox? {
     guard !removed, !receiveOnly else { return nil }
     return DeliveryMailbox(connection: connection, address: "from@example.org", epoch: epoch,
-      generation: "session", provider: provider, access: access)
+      generation: generation, provider: provider, access: access)
   }
 
   func verify(_ mailbox: DeliveryMailbox) async throws { verifications += 1 }
