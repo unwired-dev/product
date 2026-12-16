@@ -101,6 +101,17 @@ struct Reader<Document: View>: View {
     .padding(.top, topInset)
     .foregroundStyle(colors.primary)
     .background(colors.content.ignoresSafeArea())
+    #if os(iOS)
+      .background {
+        if let mobile, UIDevice.current.userInterfaceIdiom == .pad,
+          !mobile.palette, !mobile.account, !mobile.draftList, !mobile.searching, !mobile.failure,
+          mobile.composer == nil, mobile.connection.canSend, model.body != nil, !mobile.opening {
+          Button("Reply") { mobile.respond(.reply) }.keyboardShortcut("r", modifiers: []).hiddenShortcut()
+          Button("Reply All") { mobile.respond(.replyAll) }.keyboardShortcut("r", modifiers: .shift).hiddenShortcut()
+          Button("Forward") { mobile.respond(.forward) }.keyboardShortcut("f", modifiers: []).hiddenShortcut()
+        }
+      }
+    #endif
     .toolbar {
       #if os(iOS)
         if compact {
@@ -118,9 +129,9 @@ struct Reader<Document: View>: View {
           }
           ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
             Menu("Reply", systemImage: "arrowshape.turn.up.left") {
-              Button("Reply") { mobile.respond(.reply) }.keyboardShortcut("r")
-              Button("Reply All") { mobile.respond(.replyAll) }.keyboardShortcut("r", modifiers: [.command, .shift])
-              Button("Forward") { mobile.respond(.forward) }.keyboardShortcut("f", modifiers: [.command, .shift])
+              Button("Reply") { mobile.respond(.reply) }
+              Button("Reply All") { mobile.respond(.replyAll) }
+              Button("Forward") { mobile.respond(.forward) }
             }.disabled(!mobile.connection.canSend || model.body == nil || mobile.composer != nil || mobile.opening)
           }
           if let reader = model.presentation {

@@ -9,6 +9,8 @@ if registration
   abort 'Registration and synthetic sessions are mutually exclusive' if testing
   client = ENV.fetch('UNWIRED_GOOGLE_CLIENT_ID')
   abort 'Invalid Google client ID' unless client.match?(/\A[0-9A-Za-z-]+\.apps\.googleusercontent\.com\z/)
+  microsoft = ENV.fetch('UNWIRED_MICROSOFT_CLIENT_ID', '').downcase
+  abort 'Invalid Microsoft client ID' unless microsoft.empty? || microsoft.match?(/\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z/)
   topic = ENV.fetch('UNWIRED_GMAIL_PUBSUB_TOPIC', '')
   abort 'Invalid Gmail topic' unless topic.empty? || topic.match?(%r{\Aprojects/[a-z][a-z0-9-]{4,28}[a-z0-9]/topics/[A-Za-z][A-Za-z0-9._~%+-]{2,254}\z})
   deployment = ENV.fetch('UNWIRED_CONVEX_URL')
@@ -67,7 +69,13 @@ bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_pr
     end
     Xcodeproj::Plist.write_to_path(rights, entitlements)
     schemes = [client.downcase.split('.').reverse.join('.')]
-    schemes.concat(%w[mailto unwired-mail]) if platform == :ios
+    if platform == :ios
+      schemes.concat(%w[mailto unwired-mail])
+      unless microsoft.empty?
+        background['UnwiredMicrosoftClientID'] = microsoft
+        schemes << "msauth.#{identifier}"
+      end
+    end
     Xcodeproj::Plist.write_to_path({
       'GIDClientID' => client, 'UnwiredConvexURL' => deployment,
       'CFBundleURLTypes' => [{ 'CFBundleURLSchemes' => schemes }]

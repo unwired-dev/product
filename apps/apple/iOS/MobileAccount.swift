@@ -13,7 +13,9 @@
 
   struct MobileAccount: View {
     let state: SessionState?
+    let firstMailbox: (MailboxScope) -> Void
     let retry: () -> Void
+    private var microsoft: Bool { Bundle.main.object(forInfoDictionaryKey: "UnwiredMicrosoftClientID") != nil }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var size
@@ -181,7 +183,7 @@
         }
         Section(text("mailboxes.title")) {
           ForEach(account.mailboxes, id: \.id) { mailbox in
-            if mailbox.access == .authorizationRequired, let provider = mailbox.consent {
+            if mailbox.access == .authorizationRequired, let provider = mailbox.consent, provider != .microsoft || microsoft {
               let name = text("mailProviders." + provider.rawValue)
               let drafts = try? session.adapter?.drafts(account: account.account) as? any DeliveryOperations
               let address = try? drafts?.sender(mailbox.id)?.address
@@ -239,8 +241,7 @@
           }
           VStack(spacing: 0) {
             provider(.gmail)
-            Divider()
-            provider(.microsoft)
+            if microsoft { Divider(); provider(.microsoft) }
           }
           .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 20))
           .padding(.top, 16)
@@ -288,12 +289,20 @@
       Task {
         defer { busy = false }
         do {
-          _ = try await session.perform(in: window) { coordinator in
+          let result = try await session.perform(in: window) { coordinator in
             // Another window may have changed accounts while restoration was finishing.
             guard let current = try session.adapter?.state(), current == state else {
               throw SessionFailure.invalidIdentity
             }
             return try await operation(coordinator)
+          }
+          if case .account(let before) = state, before.mailboxes.isEmpty,
+            case .account(let after) = result, after.account == before.account,
+            after.mailboxes.count == 1, let mailbox = after.mailboxes.first,
+            mailbox.access != .authorizationRequired, let adapter = session.adapter,
+            let store = try? adapter.mailbox(account: after.account, connection: mailbox.id,
+              profile: adapter.assignedProfile(mailbox.id)) {
+            firstMailbox(store.scope)
           }
           retry()
         } catch SessionFailure.cancelled {

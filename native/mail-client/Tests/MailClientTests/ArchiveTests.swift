@@ -260,7 +260,8 @@
       let mailbox = Mailbox(scope: owner, provider: provider, url: url)
       return InboxConnection(address: id + "@example.org", worker: MailboxWorker(mailbox: mailbox, profile: "personal")) {}
     }
-    let drafts = DraftRepository(DraftFixture())
+    let vault = DraftFixture()
+    let drafts = DraftRepository(vault)
     func window() -> MobileScene {
       MobileScene(connections: connections, drafts: drafts, outbox: nil, catalog: InterfaceCatalog())
     }
@@ -294,13 +295,57 @@
     scene.compact.toggle()
     scene.checkpoint()
     #expect(editor.draft.body.text == "Last input")
+    editor.editor.unmount()
+    #expect(editor.editor.finalText == nil)
+    editor.editor.mount()
+    editor.editor.view.string = "Last input after unlock"
     scene.choose(0)
     while !editor.question { try await Task.sleep(for: .milliseconds(5)) }
     editor.keepEditing()
-    #expect(editor.draft.body.text == "Last input" && scene.composer === editor)
+    #expect(editor.draft.body.text == "Last input after unlock" && scene.composer === editor)
     await editor.perform(.save)
     scene.finishNavigation()
     #expect(editor.closed && scene.inbox === live && scene.connection.worker === connections[1].worker)
+
+    let id = editor.draft.id
+    let interrupted = try await drafts.open(id: id, profile: "personal")
+    var edit = interrupted.value
+    edit.subject = "Interrupted"
+    try interrupted.edit(edit)
+    try await interrupted.checkpoint()
+    let relaunched = MobileScene(connections: connections, drafts: DraftRepository(vault), outbox: nil,
+      catalog: InterfaceCatalog())
+    #expect(await relaunched.recovery(in: "personal")?.subject == "Interrupted")
+    relaunched.answerRecovery(id: id, profile: "work", restore: false)
+    #expect(await relaunched.recovery(in: "personal")?.id == id)
+    relaunched.answerRecovery(id: id, profile: "personal", restore: false)
+    while relaunched.opening { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(await relaunched.recovery(in: "personal") == nil)
+    #expect(try await relaunched.drafts.list(profile: "personal").first?.draft == editor.draft)
+  }
+
+  @Test @MainActor func targetedLinksResolveProfilesBeforeMailboxSelection() throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let connections = ["default", "work"].map { profile in
+      let owner = MailboxScope(account: "account", connection: profile, epoch: "1", generation: "g", profile: profile)
+      let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
+      let mailbox = Mailbox(scope: owner, provider: provider, url: url)
+      return InboxConnection(address: profile + "@example.org", worker: MailboxWorker(mailbox: mailbox, profile: profile)) {}
+    }
+    let scene = MobileScene(connections: connections, drafts: DraftRepository(DraftFixture()), outbox: nil,
+      catalog: InterfaceCatalog())
+    func link(_ parameters: String) throws {
+      scene.failure = false
+      scene.receive(.link(try #require(URL(string: "unwired-mail://message/132?" + parameters))))
+    }
+    try link("mailbox=work&profileId=work")
+    #expect(scene.index == 1 && !scene.failure)
+    try link("mailbox=work")
+    #expect(scene.failure)
+    try link("mailbox=default&profileId=default&profileId=default")
+    #expect(scene.index == 1 && scene.failure)
+    try link("mailbox=default")
+    #expect(scene.index == 0 && !scene.failure)
   }
 
   @Test @MainActor func incomingLinkCannotChooseSenderOrSend() async throws {

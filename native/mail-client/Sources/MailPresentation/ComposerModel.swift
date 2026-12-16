@@ -23,6 +23,8 @@ import Observation
   private(set) var problem: Problem?
   private(set) var notices: [Draft.Field: Draft.EntryNotice] = [:]
   private(set) var offered: Draft.Sender?
+  // A mobile window retains its editor while protected data hides the whole view hierarchy.
+  weak var mobileOwner: MobileScene?
   private var detached = false
   private var reading = Set<String>()
   @ObservationIgnored lazy var editor = BodyEditor(self)

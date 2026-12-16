@@ -128,7 +128,7 @@ extension InboxConnection {
   }
 
   func restore(mailbox: String?, message: String?) {
-    guard !routed, let mailbox, let target = connections.firstIndex(where: { $0.bookmark() == mailbox }) else { return }
+    guard !routed, composer == nil, !opening, let mailbox, let target = connections.firstIndex(where: { $0.bookmark() == mailbox }) else { return }
     switchTo(target)
     restored = message
   }
@@ -237,21 +237,24 @@ extension InboxConnection {
     loaded()
   }
 
-  // Expo Router's message and thread links. An unqualified link stays in the current Profile.
+  // Expo Router's message and thread links. Legacy links address the Default Profile.
   private func follow(_ url: URL) {
     guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
       parts.user == nil, parts.password == nil, parts.port == nil else { failure = true; return }
     if (parts.host ?? "").isEmpty && parts.path.isEmpty { show(.inbox); return }
     let items = parts.queryItems ?? []
     let path = parts.percentEncodedPath.split(separator: "/")
-    guard let kind = parts.host, ["message", "thread"].contains(kind),
+    let selectedProfile = items.first { $0.name == "profileId" }
+    let legacy = connection.worker.scope.profile == nil ? "personal" : "default"
+    let profile = selectedProfile == nil ? legacy : selectedProfile?.value
+    guard let profile, !profile.isEmpty, let kind = parts.host, ["message", "thread"].contains(kind),
       path.count == 1, let id = path[0].removingPercentEncoding, !id.isEmpty,
       Set(items.map(\.name)).count == items.count,
       let mailbox = items.first(where: { $0.name == "mailbox" })?.value,
-      items.allSatisfy({ $0.name == "mailbox" || ($0.name == "profileId" && $0.value == connection.profile)
+      items.allSatisfy({ $0.name == "mailbox" || ($0.name == "profileId" && $0.value == profile)
         || ($0.name == "folder" && $0.value == "INBOX") }),
       let target = connections.firstIndex(where: {
-        $0.profile == connection.profile && $0.worker.scope.connection.id == mailbox
+        $0.profile == profile && $0.worker.scope.connection.id == mailbox
       }) else { failure = true; return }
     reveal(target, id, thread: kind == "thread")
   }
@@ -272,12 +275,46 @@ extension InboxConnection {
 
   func respond(_ kind: Draft.Response.Kind) {
     guard let message = inbox.selected?.message, let body = inbox.body else { return }
-    open(new: connection.sender.response(kind, message: message.id, thread: message.threadId,
-      subject: message.subject, headers: ["from": message.address, "to": message.recipients?.joined(separator: ", ") ?? ""],
-      received: message.receivedAt, readable: body.plainText))
+    let reader = inbox.presentation
+    if kind == .forward, reader?.attachmentFailure != nil { failure = true; return }
+    // The search index may include Bcc. Only the opened body supplies correspondence headers.
+    var headers = reader?.correspondence ?? [:]
+    if headers["from"] == nil { headers["from"] = message.address }
+    let identities = connections.filter { $0.profile == connection.profile }.map(\.address)
+    let draft = connection.sender.response(kind, message: message.id, thread: message.threadId,
+      subject: message.subject, headers: headers, received: message.receivedAt, readable: body.plainText,
+      identities: identities, files: reader?.attachments ?? [])
+    open(new: draft, forwarding: kind == .forward ? reader : nil)
   }
 
-  func open(new: Draft? = nil, id: String? = nil, recovering: Bool = false, reminder: Bool = false) {
+  var recoveryProfile: String? {
+    guard !retired, !opening, composer == nil, !account, !draftList, !palette, !failure else { return nil }
+    return connection.profile
+  }
+
+  func recovery(in profile: String) async -> Draft? {
+    guard recoveryProfile == profile else { return nil }
+    do {
+      let records = try await drafts.recovered(profile: profile)
+      guard !Task.isCancelled, recoveryProfile == profile else { return nil }
+      return records.first
+    } catch { return nil }
+  }
+
+  func answerRecovery(id: String, profile: String, restore: Bool) {
+    guard recoveryProfile == profile else { return }
+    if restore { open(id: id, recovering: true); return }
+    opening = true
+    Task {
+      defer { opening = false }
+      guard !retired, connection.profile == profile, composer == nil else { return }
+      do { try await drafts.discardRecovery(id: id, profile: profile) }
+      catch { failure = true }
+    }
+  }
+
+  func open(new: Draft? = nil, id: String? = nil, recovering: Bool = false, reminder: Bool = false,
+    forwarding: MessageReader? = nil) {
     guard !retired, !opening, composer == nil, id != nil || connection.canSend else { return }
     opening = true
     Task { [self] in
@@ -309,7 +346,13 @@ extension InboxConnection {
             guard let self, !retired, let outbox else { throw DraftFailure.unavailable }
             undo = try await outbox.admit(revision, profile: profile)
           }
+        composer?.mobileOwner = self
         composer?.onKeepEditing = { [weak self] in self?.pending = nil }
+        if let forwarding, let composer, let assets = new?.attachments {
+          for (index, asset) in assets.enumerated() {
+            await composer.importForwardedFile(asset) { try await forwarding.attachmentBytes(at: index) }
+          }
+        }
       } catch { failure = true }
     }
   }

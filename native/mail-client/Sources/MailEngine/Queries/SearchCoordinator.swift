@@ -247,10 +247,13 @@ public actor SearchCoordinator {
       change = markRead ? .read : .unread
     }
     for row in selected {
+      if action == .trash {
+        guard current.canTrash(row) else { return nil }
+        continue
+      }
       guard let status = current.coverage.first(where: { $0.scope == row.id.thread.scope }),
         !status.cacheOnly, status.failure == nil, row.message.draft != true else { return nil }
       if action == .archive && (!status.canArchive || !row.message.inView("INBOX")) { return nil }
-      if action == .trash && !current.canTrash(row) { return nil }
     }
     return (change, selected)
   }

@@ -2,6 +2,7 @@
   import MailScenarios
 #endif
 #if REGISTRATION || PILOT_TESTING
+  import UserNotifications
   import AppleAdapters
   import MailDomain
   import MailEngine
@@ -73,6 +74,8 @@
       private var installation: MobileInstallation { session.mobile }
       @State private var identifier: String?
       @State private var repeatLink = false
+      @State private var offer: MailboxScope?
+      @State private var notificationFailed = false
     #else
       private static let drafts = DraftRepository(ScenarioDrafts())
     #endif
@@ -125,13 +128,37 @@
         .onChange(of: installation.revision) { route() }
         .onChange(of: installation.runtime.map(ObjectIdentifier.init), initial: true) { load() }
         .onChange(of: installation.ready) { route() }
+        .alert("Notify me about new mail?", isPresented: Binding(
+          get: { offer != nil && scene != nil && unlocked }, set: { if !$0 { offer = nil } }
+        ), presenting: offer) { scope in
+          Button("Allow") { Task { await enableNotifications(scope) } }
+          Button("Not Now", role: .cancel) {}
+        } message: { _ in Text("Turn on notifications for your first mailbox. You can change this in Settings.") }
+        .alert(session.catalog.text("notifications.changeFailed"), isPresented: $notificationFailed) { Button("OK") {} }
         .alert("Connect a mailbox, then open the link again.", isPresented: $repeatLink) { Button("OK") {} }
       #endif
     }
 
     #if REGISTRATION
+      private func enableNotifications(_ scope: MailboxScope) async {
+        do {
+          guard let runtime = installation.runtime, runtime.workers.contains(where: { $0.scope == scope }),
+            let adapter = session.adapter else { throw SessionFailure.unavailable }
+          let choice = try await adapter.notificationChoice(in: scope)
+          if !choice.enabled {
+            _ = try await adapter.notificationChoice(in: scope, change: (true, choice.version))
+          }
+          guard installation.runtime === runtime else { return }
+          let center = UNUserNotificationCenter.current()
+          if await center.notificationSettings().authorizationStatus == .notDetermined {
+            _ = try await center.requestAuthorization(options: [.alert, .sound, .badge])
+          }
+          await runtime.updateNotifications()
+        } catch { notificationFailed = true }
+      }
+
       private var account: some View {
-        MobileAccount(state: installation.state) {
+        MobileAccount(state: installation.state, firstMailbox: { offer = $0 }) {
           scene?.account = false
           session.activate()
         }

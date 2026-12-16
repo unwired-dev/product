@@ -43,6 +43,32 @@ private func mime(_ text: String) throws -> MIMEMessage {
   #expect(try parsed.download(descriptor) == binary)
 }
 
+@Test func responsesUseOnlyVisibleCorrespondenceFromTheBodyCache() throws {
+  let parsed = try mime("""
+    From: me@example.org
+    To: guest@example.org, alias@example.org
+    Reply-To: team@example.org
+    Cc: copy@example.org
+    Bcc: secret@example.org
+    Message-ID: <mail@example.org>
+    References: <parent@example.org>
+
+    Body
+    """)
+  let cached = try JSONEncoder().encode(parsed.headers)
+  let fields = try JSONDecoder().decode(ActionHeaders.self, from: cached).correspondence
+  #expect(!String(decoding: cached, as: UTF8.self).contains("secret"))
+  let sender = Draft.Sender(connection: "home", address: "me@example.org")
+  let reply = sender.response(.replyAll, message: "one", subject: "Plan", headers: fields,
+    received: "Sunday", readable: "Body", identities: ["alias@example.org"])
+  #expect(reply.to.map(\.address) == ["team@example.org", "guest@example.org"])
+  #expect(reply.cc.map(\.address) == ["copy@example.org"])
+  #expect(reply.response?.references == ["<parent@example.org>", "<mail@example.org>"])
+  let forward = sender.response(.forward, message: "one", subject: "Plan", headers: fields,
+    received: "Sunday", readable: "Body")
+  #expect(forward.quoted?.text.contains("secret") == false)
+}
+
 @Test func repeatedHeadersLegacyTextAndSelectiveCalendar() throws {
   for (charset, text) in [
     ("windows-1250", "P=F8=EDli=9A =9Elu=9Dou=E8k=FD"),

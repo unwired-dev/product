@@ -5,12 +5,25 @@ import MailDomain
 package struct ActionHeaders: Codable, Sendable {
   package var from, messageId, listId, listUnsubscribe, listUnsubscribePost: String?
 
+  private var replyTo, to, cc, date, inReplyTo, references: String?
+
+  package var correspondence: [String: String] {
+    ["from": from, "reply-to": replyTo, "to": to, "cc": cc, "date": date,
+      "message-id": messageId, "in-reply-to": inReplyTo, "references": references].compactMapValues { $0 }
+  }
+
   package init(_ fields: [String: [String]]) {
     func single(_ name: String) -> String? {
       guard let values = fields[name], values.count == 1, values[0].utf8.count <= 65536 else { return nil }
       return values[0]
     }
     from = single("from")
+    replyTo = single("reply-to")
+    to = single("to")
+    cc = single("cc")
+    date = single("date")
+    inReplyTo = single("in-reply-to")
+    references = single("references")
     messageId = single("message-id")
     listId = single("list-id")
     listUnsubscribe = single("list-unsubscribe")

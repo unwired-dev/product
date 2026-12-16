@@ -62,7 +62,7 @@ final class BodyEditor: NSObject {
   func mount() { mounted = true }
   func unmount() {
     mounted = false
-    model?.tearDown()
+    if model?.mobileOwner?.composer !== model { model?.tearDown() }
   }
   func lock(_ locked: Bool) { view.isEditable = !locked && model?.draft.body.supportsNativeEditing == true }
 

@@ -10,6 +10,10 @@
     @Environment(\.horizontalSizeClass) private var size
     @SceneStorage("mailbox") private var mailbox: String?
     @SceneStorage("reader") private var reader: String?
+    private struct Recovery: Identifiable {
+      let id, profile: String
+    }
+    @State private var recovery: Recovery?
     @State private var started = false
     @FocusState private var focused: Bool
     @AppStorage("dev.unwired.preference.command-palette-hint") private var hint = ""
@@ -88,6 +92,21 @@
         .onChange(of: scene.composer == nil) { if scene.composer == nil { scene.finishNavigation() } }
         .onChange(of: scene.palette) { if scene.palette { hint = "seen" } }
         .onChange(of: scene.composer?.question) { if scene.composer?.question == true { scene.palette = false } }
+        .task(id: scene.recoveryProfile) {
+          recovery = nil
+          if let profile = scene.recoveryProfile, let draft = await scene.recovery(in: profile) {
+            recovery = Recovery(id: draft.id, profile: profile)
+          }
+        }
+        .alert(item: $recovery) { offer in
+          Alert(title: Text(scene.catalog.text("drafts.recover.title")),
+            message: Text(scene.catalog.text("drafts.recover.detail")),
+            primaryButton: .default(Text(scene.catalog.text("drafts.recover.restore"))) {
+              scene.answerRecovery(id: offer.id, profile: offer.profile, restore: true)
+            }, secondaryButton: .destructive(Text(scene.catalog.text("drafts.recover.discard"))) {
+              scene.answerRecovery(id: offer.id, profile: offer.profile, restore: false)
+            })
+        }
         .alert("Couldn’t open mail", isPresented: $scene.failure) { Button("OK") {} }
         .commandsOverlay(scene, sheet: false)
         .environment(scene)
@@ -97,17 +116,18 @@
   private struct DraftList: View {
     let scene: MobileScene
     @State private var saved = [Draft]()
-    @State private var recovered = [Draft]()
     @State private var failed = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
       NavigationStack {
         List {
-          if !recovered.isEmpty {
-            Section("Recovered Drafts") { rows(recovered, restoring: true) }
+          ForEach(saved, id: \.id) { draft in
+            Button(draft.subject.isEmpty ? "New Message" : draft.subject) {
+              dismiss()
+              scene.open(id: draft.id)
+            }
           }
-          rows(saved, restoring: false)
           if failed { Text("Couldn’t load Drafts") }
         }
         .navigationTitle("Drafts")
@@ -115,22 +135,12 @@
         .task {
           let profile = scene.connection.profile
           do {
-            recovered = try await scene.drafts.recovered(profile: profile)
-            let ids = Set(recovered.map(\.id))
-            saved = try await scene.drafts.list(profile: profile).map(\.draft).filter { !ids.contains($0.id) }
+            saved = try await scene.drafts.list(profile: profile).map(\.draft)
           } catch { failed = true }
         }
       }
     }
 
-    private func rows(_ values: [Draft], restoring: Bool) -> some View {
-      ForEach(values, id: \.id) { draft in
-        Button(draft.subject.isEmpty ? "New Message" : draft.subject) {
-          dismiss()
-          scene.open(id: draft.id, recovering: restoring)
-        }
-      }
-    }
   }
 
   struct NewMessage: View {
