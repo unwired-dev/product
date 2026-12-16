@@ -3,13 +3,28 @@ import MailDomain
 
 /// One per window. Workers are shared. Results, subscriptions and receipts are not.
 public actor SearchCoordinator {
+  // A device removal purges the account, even in windows showing disjoint Profiles.
+  private actor Windows {
+    static let shared = Windows()
+    private let open = NSHashTable<SearchCoordinator>.weakObjects()
+
+    func add(_ window: SearchCoordinator) { open.add(window) }
+    func remove(_ window: SearchCoordinator) { open.remove(window) }
+
+    func revoke(_ account: MailboxScope.Account) async {
+      for window in open.allObjects where window.account == account {
+        await window.invalidate()
+      }
+    }
+  }
+
   private struct Source: Sendable {
     let worker: MailboxWorker
     let inbox: MailboxWorker.Inbox
   }
 
   private let workers: [MailboxWorker]
-  private let account: MailboxScope.Account
+  private nonisolated let account: MailboxScope.Account
   private let profile: String
   private var request = UUID()
   private var closed = false
@@ -38,12 +53,18 @@ public actor SearchCoordinator {
     receipts = [:]
     let opened = sources.values
     sources = [:]
+    await Windows.shared.remove(self)
     for source in opened { await source.worker.close(source.inbox) }
+  }
+
+  private func invalidate() async {
+    revoked = true
+    await close()
   }
 
   private func revoke() async -> MailboxFailure {
     revoked = true
-    await close()
+    await Windows.shared.revoke(account)
     return .deviceRevoked
   }
 
@@ -55,6 +76,10 @@ public actor SearchCoordinator {
 
   private func open(_ worker: MailboxWorker, token: UUID) async throws -> Source {
     if let source = sources[worker.scope] { return source }
+    if sources.isEmpty {
+      await Windows.shared.add(self)
+      try check(token)
+    }
     let inbox = try await worker.open(profile: profile)
     do { try check(token) }
     catch { await worker.close(inbox); throw error }
@@ -308,6 +333,7 @@ extension SearchCoordinator {
         await show(current)
       }
     }
+    try check(token)
   }
 
   public func reconnect() async throws -> [MailboxScope: MailboxFailure] {

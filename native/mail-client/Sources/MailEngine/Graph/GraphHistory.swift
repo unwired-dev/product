@@ -105,6 +105,34 @@ struct GraphHistory: Codable, Sendable {
   }
 }
 
+extension InboxState {
+  // A cached window can lag behind its folder delta. Preserve departures and returns
+  // when a fold or replacement pass consumes the last change for a cached row.
+  mutating func adopt(_ next: GraphHistory) {
+    let previous = graphHistory
+    func mark(_ rows: inout [InboxMessage], folder: String) {
+      guard !rows.isEmpty, let old = previous?.folders.first(where: { $0.folder == folder }) else { return }
+      let remaining = next.folders.first { $0.folder == folder }
+      let pending = Set(remaining?.history.changes.map(\.id) ?? [])
+      let prior = Dictionary(old.history.changes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+      for index in rows.indices {
+        let id = rows[index].id
+        if remaining == nil { rows[index].left = true }
+        else if !pending.contains(id), let change = prior[id] {
+          rows[index].left = change.message == nil ? true : nil
+        }
+      }
+    }
+    mark(&messages, folder: "INBOX")
+    for index in views?.indices ?? 0..<0 {
+      guard var view = views?[index] else { continue }
+      mark(&view.messages, folder: view.label)
+      views?[index] = view
+    }
+    graphHistory = next
+  }
+}
+
 extension GraphReader {
   struct HistoryRun: Sendable {
     var walked = false
@@ -173,7 +201,7 @@ extension GraphReader {
     }
     if walking || !added.isEmpty || count != saved.folders.count {
       saved.folders += added.map { .init(folder: $0) }
-      state.graphHistory = saved
+      state.adopt(saved)
       return [:]
     }
     let folders = saved.folders
@@ -230,7 +258,7 @@ extension GraphReader {
       saved.folders.remove(at: index)
       run.done.insert(view)
     }
-    state.graphHistory = saved
+    state.adopt(saved)
     return files
   }
 }

@@ -73,7 +73,9 @@ extension MailboxWorker {
       }
       // A folder delta may reach the history before its cached window.
       func includeCached(_ rows: [InboxMessage], folder: String) {
-        let overlaid = changed[state.isGraph ? folder : "ALL_MAIL"]
+        // Gmail records a move to Spam or Trash as a departure from All Mail.
+        let key = state.isGraph || folder == "TRASH" || folder == "SPAM" ? folder : "ALL_MAIL"
+        let overlaid = changed[key]
         for row in rows where overlaid?.contains(row.id) != true { include(row, folder: folder) }
       }
       for saved in state.views ?? [] where !state.isGraph || folders.contains(saved.label) {
