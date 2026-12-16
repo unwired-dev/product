@@ -188,7 +188,8 @@ extension IMAPReader {
             do {
               let target: Selected = try await session.read(.examine(destination))
               let current = target.uidValidity == copy.uidValidity ? try await flags(copy.uid) : nil
-              missingCopy = current == nil
+              // Renumbering invalidates the UID without proving the copy is gone.
+              missingCopy = target.uidValidity == copy.uidValidity && current == nil
               destinationValid = current?.contains { $0.lowercased() == "\\deleted" } == false
             } catch IMAPFailure.missingFolder { destinationValid = false }
           }

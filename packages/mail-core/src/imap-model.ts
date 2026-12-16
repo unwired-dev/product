@@ -185,7 +185,7 @@ const DocumentSchema = Schema.Struct({
   // What the server advertised at the last listing; absent before it was first read.
   capabilities: Schema.optionalKey(Capabilities),
   pending: Schema.optionalKey(Schema.Array(PendingSchema)),
-  // Swift retained a COPYUID after a definitive source deletion refusal.
+  // A refused move left a destination copy that an explicit retry must verify.
   partialCopies: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({

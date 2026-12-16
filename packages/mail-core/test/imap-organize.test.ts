@@ -1315,44 +1315,66 @@ describe('organizing IMAP mail', () => {
   it.each([
     {
       name: 'destination UIDVALIDITY changed',
+      afterRetry: ['copy INBOX 1 Archive'],
       corrupt: (imap: ReturnType<typeof organizedServer>) => {
         imap.renumber('Archive');
       },
     },
     {
       name: 'copied UID disappeared without renumbering',
+      afterRetry: [
+        'copy INBOX 1 Archive',
+        'copy INBOX 1 Archive',
+        'delete INBOX 1',
+      ],
       corrupt: (imap: ReturnType<typeof organizedServer>) => {
         imap.expunge('Archive', 1);
       },
     },
   ])(
     'preserves the source when resuming a copied move after $name',
-    async ({ corrupt }) => {
+    async ({ corrupt, afterRetry }) => {
       expect.hasAssertions();
       const imap = organizedServer();
       imap.server.copyOnly = true;
       imap.deliver('INBOX', { subject: 'Hello' });
-      const inbox = createImapInbox({
-        ...imap.native,
-        imapExpunge: interruptDeletion(imap.native),
-      });
+      const queueOwner = {
+        account: 'account',
+        connection: 'imap-connection',
+        profile: 'work',
+      };
+      const inbox = createImapInbox(
+        {
+          ...imap.native,
+          imapExpunge: interruptDeletion(imap.native),
+        },
+        { queueOwner },
+      );
       await inbox.load();
       await inbox.organize(inboxMessage(inbox.getSnapshot(), 'Hello'), {
         kind: 'archive',
         destination: 'Archive',
       });
-      expect(ready(inbox.getSnapshot()).pending).toBe(1);
       inbox.forget();
       corrupt(imap);
 
-      const reopened = createImapInbox(imap.native);
+      const reopened = createImapInbox(imap.native, { queueOwner });
+      await reopened.load();
+      // STORE succeeded before EXPUNGE was interrupted. Only a separate
+      // client can safely resolve its outstanding deletion flag.
+      expect(ready(reopened.getSnapshot()).pending).toBe(1);
+      imap.setFlags('INBOX', 1, []);
       await reopened.load();
       expect(ready(reopened.getSnapshot())).toMatchObject({
         pending: 0,
         notice: { kind: 'rejected' },
       });
-      expect(subjects(reopened.getSnapshot())).toStrictEqual(['Hello']);
       expect(imap.server.changes).toStrictEqual(['copy INBOX 1 Archive']);
+      await reopened.organize(inboxMessage(reopened.getSnapshot(), 'Hello'), {
+        kind: 'archive',
+        destination: 'Archive',
+      });
+      expect(imap.server.changes).toStrictEqual(afterRetry);
       expect(imap.server.sessions.size).toBe(0);
       reopened.forget();
     },

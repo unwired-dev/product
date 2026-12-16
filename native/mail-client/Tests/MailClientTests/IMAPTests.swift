@@ -17,6 +17,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   private var revision = 0
   private var files = [String: String]()
   private var validity = 7
+  private var archiveValidity = 9
   private var mode = "MOVE"
   private var closed = 0
   nonisolated let idle = AsyncStream.makeStream(of: Void.self)
@@ -43,6 +44,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   func allowMoves() { acceptsMoves = true }
   func interruptRefresh() { failRefresh = true }
   func reset() { validity += 1 }
+  func resetArchive() { archiveValidity += 1 }
   func useCopy() { mode = "UIDPLUS" }
   func copies(_ count: Int) { sent = count }
   func duplicateRole() { ambiguous = true }
@@ -113,7 +115,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       failRefresh = false
       throw MailboxFailure.unavailable
     case .examine(let name), .select(let name):
-      return try json(["uidValidity": name == "Saved" ? 9 : validity, "uidNext": next, "messages": 450])
+      return try json(["uidValidity": name == "Saved" ? archiveValidity : validity, "uidNext": next, "messages": 450])
     case .from:
       var arrival = row
       arrival["uid"] = acceptsMoves ? uid : next
@@ -125,14 +127,14 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       #expect(uids == [3])
       return try json(["messages": [row]])
     case .history(let folder, _, _, _):
-      return try json(["uidValidity": folder == "Saved" ? 9 : validity, "uidNext": 4, "total": 1,
+      return try json(["uidValidity": folder == "Saved" ? archiveValidity : validity, "uidNext": 4, "total": 1,
         "messages": [row], "below": 1, "present": []])
     case .search(let folder, let text, let fields):
       #expect(text == "status before:2026-02-30")
       #expect(fields.map(\.key) == ["from", "since"])
       #expect(fields.map(\.value) == ["pat", "2026-01-01"])
       #expect(["INBOX", "Filed", "Saved"].contains(folder))
-      return try json(["uidValidity": folder == "Saved" ? 9 : validity, "uids": [3], "total": 1])
+      return try json(["uidValidity": folder == "Saved" ? archiveValidity : validity, "uids": [3], "total": 1])
     case .sent(let folder, _):
       #expect(folder == "Filed")
       return try json(["uidValidity": 8, "uids": Array(0..<min(sent, 2)).map { $0 + 1 }, "total": sent])
@@ -148,14 +150,14 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       if acceptsMoves {
         uid += 1
         next = uid + 1
-        return try json(["uidValidity": destination == "Saved" ? 9 : validity, "uid": uid])
+        return try json(["uidValidity": destination == "Saved" ? archiveValidity : validity, "uid": uid])
       }
       if destination == imapChoices["junk"] { return try json([:]) }
       throw MailboxFailure.unavailable
     case .copy:
       changes.append("copy")
       if cancelReply { withUnsafeCurrentTask { $0?.cancel() } }
-      return try json(["uidValidity": 9, "uid": 20])
+      return try json(["uidValidity": archiveValidity, "uid": 20])
     case .mark(let uid, .deleted, _):
       changes.append("delete \(uid)")
       if rejectDeletion { throw IMAPFailure.rejected }
@@ -374,7 +376,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   #expect(state.names.subtracting(rebuilt.names) == [missing])
 }
 
-@Test func imapRejectedDeletionPublishesBeforeDrainingTheTail() async throws {
+@Test(arguments: [true, false]) func imapRejectedDeletionPublishesBeforeDrainingTheTail(reset: Bool) async throws {
   let store = IMAPFixture()
   await store.useCopy()
   await store.refuseDeletion(true)
@@ -394,13 +396,22 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   #expect(await updates.next()?.pending == 0)
 
   await store.refuseDeletion(false)
+  if reset { await store.resetArchive() }
   let reopened = MailboxWorker(mailbox: store, profile: "personal")
   let window = try await reopened.open(profile: "personal")
   var snapshots = window.snapshots.makeAsyncIterator()
   let retry = try #require(await snapshots.next()?.rows.first)
   _ = try await reopened.archive(retry, in: window)
   try await reopened.reconnect()
-  #expect(await store.changes == ["copy", "delete 3", "flag", "delete 3", "expunge 3"])
+  if reset {
+    // A changed generation cannot prove whether the destination copy survived.
+    _ = try await reopened.archive(retry, in: window)
+    try await reopened.reconnect()
+    #expect(await store.changes == ["copy", "delete 3", "flag"])
+    #expect(try IMAPState.decode(await store.read().document).partialCopies?.first?.copied.uidValidity == 9)
+  } else {
+    #expect(await store.changes == ["copy", "delete 3", "flag", "delete 3", "expunge 3"])
+  }
 }
 
 @Test(arguments: [true, false]) func imapInterruptedMove(copy: Bool) async throws {

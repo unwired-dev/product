@@ -350,7 +350,10 @@ If deletion is refused and the source is confirmed undeleted, later actions
 can proceed. The encrypted cache keeps the COPYUID separately. An explicit
 retry by the original Profile to the same folder rechecks the copy before
 resuming source deletion. Missing UIDVALIDITY during EXAMINE leaves the
-result uncertain.
+result uncertain. A change of destination UIDVALIDITY invalidates the UID
+without proving the copy is gone. Both clients keep the receipt in that
+case. With the source confirmed undeleted, only a missing UID in the
+original destination generation permits a fresh COPY on explicit retry.
 Folder refresh and queue settlement update affected history segments in
 the same commit as the cache. A refresh carries read, star and `\Draft` changes
 into history and retires confirmed departures. When a segment is unavailable,

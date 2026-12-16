@@ -721,12 +721,17 @@ type Answer =
   | Readonly<{ outcome: 'stored' | 'absent' }>
   | Readonly<{ outcome: 'copied'; uidValidity: number; uid: number }>
   | Readonly<{ outcome: 'moved'; uidValidity?: number; uid?: number }>
-  | Readonly<{ outcome: 'refused'; failure: Failure }>;
+  | Readonly<{ outcome: 'refused'; copyMissing?: boolean }>;
 const refused = (kind: ImapFailure['kind']) =>
   kind === 'changed' ||
   kind === 'missing' ||
   kind === 'rejected' ||
   kind === 'unsupported';
+
+const rejectCopy = (source: readonly string[], copyMissing = false) =>
+  source.some(deleted)
+    ? Effect.fail(refusal('interrupted', 'Source deletion outstanding'))
+    : Effect.succeed({ outcome: 'refused', copyMissing } as const);
 
 // Absence alone cannot prove a move: another client may have removed the source.
 const applied = (answer: Answer) =>
@@ -923,6 +928,47 @@ const settledMessages = (
           : item,
       );
 
+const sameOwner = (
+  owner: NonNullable<ImapPending['owner']>,
+  other: ImapPending['owner'],
+) =>
+  owner.account === other?.account &&
+  owner.connection === other.connection &&
+  owner.profile === other.profile &&
+  owner.epoch === other.epoch;
+
+// A refused move can release the queue without losing the destination
+// receipt. Only a missing UID in the recorded generation proves copy loss.
+const settledCopies = (
+  { partialCopies }: ImapDocument,
+  { message, action, copied, owner }: ImapPending,
+  answer: Answer,
+) => {
+  if (leftFolder(answer) && partialCopies) {
+    return {
+      partialCopies: partialCopies.filter(({ from }) => from !== message.id),
+    };
+  }
+  if (answer.outcome !== 'refused' || !copied || !owner || !moves(action)) {
+    return {};
+  }
+  const retained = (partialCopies ?? []).filter(
+    (entry) =>
+      entry.from !== message.id ||
+      entry.destination !== action.destination ||
+      !sameOwner(entry.owner, owner),
+  );
+  if (!answer.copyMissing) {
+    retained.push({
+      owner,
+      from: message.id,
+      destination: action.destination,
+      copied,
+    });
+  }
+  return { partialCopies: retained };
+};
+
 // The cache after the server answered the change: it leaves the queue, a moved or absent message
 // leaves its folder, and read state is kept. A refusal changes nothing until the next read.
 const settle = (
@@ -930,26 +976,11 @@ const settle = (
   change: ImapPending,
   answer: Answer,
 ): ImapDocument => {
-  const { message, action } = change;
-  const lostCopy =
-    answer.outcome === 'refused' &&
-    (answer.failure.kind === 'missing' || answer.failure.kind === 'changed') &&
-    change.copied !== undefined &&
-    moves(action)
-      ? action.destination
-      : undefined;
+  const { message } = change;
   return {
     ...current,
+    ...settledCopies(current, change, answer),
     pending: (current.pending ?? []).filter(({ id }) => id !== change.id),
-    ...(current.partialCopies && (leftFolder(answer) || lostCopy !== undefined)
-      ? {
-          partialCopies: current.partialCopies.filter(
-            ({ from, destination }) =>
-              from !== message.id ||
-              (lostCopy !== undefined && destination !== lostCopy),
-          ),
-        }
-      : {}),
     mailboxes: current.mailboxes.map((entry) =>
       entry.name === message.folder &&
       entry.cache.uidValidity === message.uidValidity
@@ -1238,12 +1269,7 @@ export function createImapInbox(
   let forgotten = false;
   let lifetime = 0;
   const binding = queueOwner === undefined ? {} : { owner: queueOwner };
-  const sameOwner = (owner: NonNullable<ImapPending['owner']>) =>
-    owner.account === queueOwner?.account &&
-    owner.connection === queueOwner.connection &&
-    owner.profile === queueOwner.profile &&
-    owner.epoch === queueOwner.epoch;
-  // An explicit retry by the same Profile can resume a copy left by Swift.
+  // An explicit retry by the same Profile can resume a partial copy.
   const initialAttempt = (source: string, action: ImapAction) => {
     if (!moves(action)) {
       return { attempts: 0 };
@@ -1252,7 +1278,7 @@ export function createImapInbox(
       ({ from, destination, owner }) =>
         from === source &&
         destination === action.destination &&
-        sameOwner(owner),
+        sameOwner(owner, queueOwner),
     );
     return receipt === undefined
       ? { attempts: 0 }
@@ -1262,7 +1288,7 @@ export function createImapInbox(
   // filtered queue could otherwise erase the other Profile's actions.
   const checkQueue = (stored: ImapDocument) =>
     stored.pending?.some(
-      ({ owner }) => owner !== undefined && !sameOwner(owner),
+      ({ owner }) => owner !== undefined && !sameOwner(owner, queueOwner),
     )
       ? Effect.fail(changedOwner)
       : Effect.void;
@@ -2924,6 +2950,18 @@ export function createImapInbox(
     }
   });
 
+  const flagsOf = Effect.fnUntraced(function* (
+    scope: Scope,
+    session: Readonly<{ session: string }>,
+    uid: number,
+  ) {
+    const { flags } = yield* decoded(
+      () => native.imapFlags(scope, { ...session, uids: [uid] }),
+      decodeFlags,
+    );
+    return flags.find((entry) => entry.uid === uid)?.flags;
+  });
+
   // Applies one saved change in a session of its own. A change command is sent only once SELECT
   // confirms the folder's UIDVALIDITY and the message is still there; a saved copy receipt
   // finishes its move by deleting only the source.
@@ -2959,13 +2997,6 @@ export function createImapInbox(
           if (entered.uidValidity !== uidValidity) {
             return yield* refusal('changed', 'Folder UIDVALIDITY changed');
           }
-        });
-        const flagsOf = Effect.fnUntraced(function* (uid: number) {
-          const { flags } = yield* decoded(
-            () => native.imapFlags(scope, { ...session, uids: [uid] }),
-            decodeFlags,
-          );
-          return flags.find((entry) => entry.uid === uid)?.flags;
         });
         const store = (flag: 'seen' | 'flagged' | 'deleted', set: boolean) =>
           decoded(
@@ -3053,28 +3084,26 @@ export function createImapInbox(
           } as const;
         });
 
-        let copyDeleted = false;
+        let copyProblem: 'missing' | 'deleted' | undefined = undefined;
         if (moves(action) && copied !== undefined) {
           yield* recheckCopyRole(scope, session, head);
           yield* enter(action.destination, copied.uidValidity, true);
-          const flags = yield* flagsOf(copied.uid);
+          const flags = yield* flagsOf(scope, session, copied.uid);
           if (flags === undefined) {
-            return yield* refusal('missing', 'Copied message is gone');
+            copyProblem = 'missing';
+          } else if (flags.some(deleted)) {
+            copyProblem = 'deleted';
           }
-          copyDeleted = flags.some(deleted);
         }
         yield* enter(message.folder, message.uidValidity, false);
-        const source = yield* flagsOf(message.uid);
+        const source = yield* flagsOf(scope, session, message.uid);
         if (source === undefined) {
-          return copied === undefined || copyDeleted
+          return copied === undefined || copyProblem !== undefined
             ? ({ outcome: 'absent' } as const)
             : ({ outcome: 'moved', ...copied } as const);
         }
-        if (copyDeleted) {
-          return yield* refusal(
-            source.some(deleted) ? 'interrupted' : 'rejected',
-            'Copied message marked for deletion',
-          );
+        if (copyProblem !== undefined) {
+          return yield* rejectCopy(source, copyProblem === 'missing');
         }
         yield* requireCurrent(scope);
         if (!moves(action)) {
@@ -3092,6 +3121,32 @@ export function createImapInbox(
       ),
     );
 
+  // A refused destination check or EXPUNGE can leave a deleted source.
+  // Read its exact generation and UID before retiring the continuation.
+  const refusedCopy = (scope: Scope, message: ImapMessage) =>
+    withSession(scope, (session) =>
+      Effect.gen(function* () {
+        const selected = yield* decoded(
+          () =>
+            native.imapExamine(scope, { ...session, folder: message.folder }),
+          decodeSelection,
+        ).pipe(
+          Effect.catchIf(
+            ({ kind }) => kind === 'missing',
+            () => Effect.undefined,
+          ),
+        );
+        if (selected?.uidValidity !== message.uidValidity) {
+          return { outcome: 'absent' } as const;
+        }
+        const source = yield* flagsOf(scope, session, message.uid);
+        if (source === undefined) {
+          return { outcome: 'absent' } as const;
+        }
+        return yield* rejectCopy(source);
+      }),
+    );
+
   // Sends one saved change; an unmapped move remains recorded if its result is uncertain. Resolves
   // undefined, sending nothing, for a change an Undo withdrew after it was chosen.
   const send = Effect.fnUntraced(
@@ -3105,11 +3160,16 @@ export function createImapInbox(
       return yield* apply(scope, head, rest).pipe(
         Effect.catchIf(
           ({ kind }) => refused(kind),
-          ({ kind, diagnostic }): Effect.Effect<Answer> =>
-            Effect.succeed({
-              outcome: 'refused',
-              failure: { kind, diagnostic },
-            }),
+          (): Effect.Effect<Answer, ImapFailure> =>
+            head.copied === undefined
+              ? Effect.succeed({ outcome: 'refused' })
+              : refusedCopy(scope, head.message).pipe(
+                  Effect.tap((answer) =>
+                    Effect.sync(() => {
+                      confirm(head, answer);
+                    }),
+                  ),
+                ),
         ),
         Effect.tapError(({ kind }) =>
           moves(action) &&
@@ -3313,10 +3373,7 @@ export function createImapInbox(
         target.destination;
     const answered = Effect.gen(function* () {
       const answer = remapped
-        ? ({
-            outcome: 'refused',
-            failure: { kind: 'rejected', diagnostic: 'Folder role changed' },
-          } as const)
+        ? ({ outcome: 'refused' } as const)
         : yield* send(scope, head, rest);
       // The server moved the message even when the Inbox closed meanwhile or saving that fails.
       if (answer !== undefined) {
