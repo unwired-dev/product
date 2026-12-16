@@ -34,7 +34,7 @@ extension Draft {
 
     public init(name: String, subject: String, body: [Block]) throws {
       guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-        !body.isEmpty, body.allSatisfy({ $0.kind != .table && $0.spans?.contains { $0.image != nil } == false })
+        !body.isEmpty, body.allSatisfy({ $0.valid(tables: false, images: false) })
       else { throw DraftFailure.invalid }
       self.name = name
       self.subject = subject

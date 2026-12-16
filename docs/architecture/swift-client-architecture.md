@@ -517,8 +517,9 @@ keeps its starting version. Continuous typing checkpoints the latest unsaved
 edit every two seconds in the encrypted local recovery journal. Call
 `checkpoint()` on foreground return to retry a refused write. Restore keeps the
 original editing base. Save returns the acknowledged file revision and the
-actual stored Draft, including its new identity on conflict. Close without
-saving removes the journal when the last editor closes. A Save records the
+actual stored Draft, including its new identity on conflict. On Undo or Close,
+only a window holding the same unsaved correction keeps its checkpoint.
+An unchanged window cannot keep an undone edit recoverable. A Save records the
 digest of the encrypted checkpoint it consumed in the local file revision.
 This keeps a committed conflict from resurfacing after a crash and leaves
 another window’s newer checkpoint alone. Retry an interrupted attachment

@@ -135,12 +135,14 @@ import Observation
 
   func insert(_ template: Draft.Template) {
     guard draft.body.supportsNativeEditing, let offset = editor.selectionEnd else { problem = .editor; return }
-    let old = draft
+    let cached = draft
+    var old = cached
     edit {
       $0.body = try $0.body.editing(editor.text)
+      old = $0
       try $0.insert(template, at: offset)
     }
-    guard draft != old else { return }
+    guard draft != cached else { return }
     editor.replace(from: old, caret: offset + draft.body.text.utf16.count - old.body.text.utf16.count)
   }
 

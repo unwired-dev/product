@@ -14,7 +14,7 @@ import Observation
   private var writing: Task<Void, Error>?
   private var busy = false
   private var pendingMoves = [(Draft, Draft)]()
-  private var checkpoints = [(id: String, token: String)]()
+  private var checkpoints = [(version: Draft, token: String)]()
   private var staged = [String: DraftAsset]()
   private var imports = Set<String>()
   private(set) var retainedAssets: Set<String>
@@ -25,7 +25,7 @@ import Observation
     self.base = base
     self.value = value
     retainedAssets = Set((base.assets + value.assets).map(\.id))
-    if let token { checkpoints.append((value.id, token)) }
+    if let token { checkpoints.append((value, token)) }
   }
 
   public func edit(_ draft: Draft) throws {
@@ -64,8 +64,8 @@ import Observation
     let changed = !edit.sameContent(as: base)
     if changed {
       let token = try await repository.journal(edit, base: base, profile: profile)
-      checkpoints.removeAll { $0.id == edit.id }
-      checkpoints.append((edit.id, token))
+      checkpoints.removeAll { $0.version.id == edit.id }
+      checkpoints.append((edit, token))
     }
     // A move during this write still needs the old record until its replacement is durable.
     guard value.id == edit.id else { return }
@@ -73,13 +73,19 @@ import Observation
     else { try await clearCheckpoints() }
   }
 
+  func needsCheckpoint(_ version: Draft) -> Bool {
+    // Typing can advance past a shared correction before the next write is durable.
+    changed && (value.sameContent(as: version) || version.sameContent(as: checkpoints.last?.version))
+  }
+
   private func clearCheckpoints(keeping current: String? = nil) async throws {
-    while let checkpoint = checkpoints.first(where: { $0.id != current }) {
-      if let peer = repository.otherEditor(of: checkpoint.id, besides: self) {
-        // The last editor to close retires the shared record. Keep the peer's own write last.
+    while let checkpoint = checkpoints.first(where: { $0.version.id != current }) {
+      let id = checkpoint.version.id
+      if let peer = repository.otherEditor(of: id, besides: self, holding: checkpoint.version) {
+        // Only a peer with this unsaved correction needs the record. Keep its own write last.
         peer.checkpoints.insert(checkpoint, at: 0)
       } else {
-        try await repository.vault.forget(id: checkpoint.id, token: checkpoint.token)
+        try await repository.vault.forget(id: id, token: checkpoint.token)
       }
       checkpoints.removeAll { $0.token == checkpoint.token }
     }
@@ -150,7 +156,7 @@ import Observation
   package enum Close { case keep, discard, empty, saved }
 
   var emptyClose: EmptyDraftClose {
-    (value.id, Set(checkpoints.filter { $0.id == value.id }.map(\.token)))
+    (value.id, Set(checkpoints.filter { $0.version.id == value.id }.map(\.token)))
   }
 
   package func close(_ action: Close) async throws {

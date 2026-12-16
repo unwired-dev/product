@@ -220,6 +220,7 @@ func retryAfterSyncCannotDuplicateDelivery(syncDuringAdmission: Bool) async thro
   }
   let model = composer(session)
   await model.perform(.send)
+  var movedPeer: ComposerModel?
   if !syncDuringAdmission {
     #expect(model.problem == .send)
     local.access = .verified
@@ -227,6 +228,7 @@ func retryAfterSyncCannotDuplicateDelivery(syncDuringAdmission: Bool) async thro
     try await repository.synchronize()
     await other.perform(.send)
     #expect(other.notice == .moved && !other.closed)
+    movedPeer = other
   }
   #expect(model.draft.id != draft.id && model.draft.conflict == true)
   #expect(model.notice == .moved && model.sendProblem == .moved)
@@ -240,6 +242,15 @@ func retryAfterSyncCannotDuplicateDelivery(syncDuringAdmission: Bool) async thro
   #expect(model.closed)
   let reopened = try await repository.open(id: model.draft.id, profile: "personal")
   #expect(reopened.value.subject == draft.subject && composer(reopened).sendProblem == nil)
+  if let movedPeer {
+    var updated = reopened.value
+    updated.subject = "Changed in another window"
+    try reopened.edit(updated)
+    _ = try await reopened.save()
+    await movedPeer.perform(.close)
+    #expect(movedPeer.closed && movedPeer.draft.subject == draft.subject)
+    #expect(try await repository.list(profile: "personal").first?.draft.subject == updated.subject)
+  }
 }
 
 @Test @MainActor func unchangedEditorCannotSendAnotherWindowsRecipients() async throws {

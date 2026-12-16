@@ -252,8 +252,11 @@ struct Recovery: Codable {
       id: edit.id, document: String(decoding: bytes, as: UTF8.self), assets: edit.assets.map(\.id))
   }
 
-  func otherEditor(of id: String, besides editor: DraftSession) -> DraftSession? {
-    editors.lazy.compactMap(\.value).first { $0 !== editor && !$0.closed && $0.value.id == id }
+  func otherEditor(of id: String, besides editor: DraftSession, holding correction: Draft? = nil) -> DraftSession? {
+    editors.lazy.compactMap(\.value).first {
+      $0 !== editor && !$0.closed && $0.value.id == id
+        && (correction.map($0.needsCheckpoint) ?? true)
+    }
   }
 
   public func discardRecovery(id: String, profile: String) async throws {

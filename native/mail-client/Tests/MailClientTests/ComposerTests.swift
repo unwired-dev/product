@@ -49,11 +49,15 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
   var body = Draft.paragraphs("Hi {First ")
   body[0].spans?[0].marks = [.bold]
   body[0].spans?.append(contentsOf: Draft.paragraphs("Name}\n! {{Full Name}}").flatMap { $0.spans ?? [] })
+  body += Draft.paragraphs("\nRegards")
   let template = try Draft.Template(name: "Intro", subject: "Hello", body: body)
   try forward.insert(template, at: 0)
   #expect(forward.subject == "Fwd: lunch")
   #expect(forward.body[0].spans?.map(\.text) == ["Hi Mara", "! {{Full Name}}"])
   #expect(forward.body[0].spans?.last?.marks == nil)
+  #expect(forward.body.text == "Hi Mara! {{Full Name}}\n\nRegards")
+  body[1].spans = nil
+  #expect(throws: DraftFailure.invalid) { try Draft.Template(name: "Malformed", subject: "", body: body) }
   let edit = try forward.body.editing("Hi Mara!\n👋")
   #expect(edit.first?.spans?.first?.marks == [.bold] && edit.text == "Hi Mara!\n👋")
 }
@@ -209,6 +213,7 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
       try editor.session.edit(correction)
       try await editor.session.checkpoint()
     }
+    first.edit { $0.subject += " and keep typing" }
     try second.session.edit(original)
     try await second.session.checkpoint()
     await second.perform(.close)
@@ -218,6 +223,23 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
     await first.perform(.close)
     #expect(first.closed && vault.recovery.isEmpty)
     #expect(try await repository.list(profile: "personal").isEmpty)
+  }
+
+  @Test @MainActor func undoRetiresCheckpointWhileUnchangedPeerStaysOpen() async throws {
+    let vault = DraftFixture()
+    let repository = DraftRepository(vault)
+    let original = sender.message()
+    _ = try await repository.create(original, profile: "personal")
+    let peer = try await repository.open(id: original.id, profile: "personal")
+    let editor = try await repository.open(id: original.id, profile: "personal")
+    var correction = original
+    correction.subject = "Undone"
+    try editor.edit(correction)
+    try await editor.checkpoint()
+    try editor.edit(original)
+    _ = try await editor.save()
+    #expect(try await DraftRepository(vault).recovered(profile: "personal").isEmpty)
+    #expect(!peer.closed)
   }
 
   @Test @MainActor func unchangedSendCannotAdoptAnotherWindowsContent() async throws {
@@ -253,6 +275,25 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
     #expect(!model.closed && model.editor.view.isEditable && model.draft.subject.isEmpty)
     let restored = try await DraftRepository(vault).open(id: draft.id, profile: "personal", restoring: true)
     #expect(restored.value == draft)
+  }
+
+  @Test @MainActor func templateInsertionUsesTheLatestNativeTextForCaretAndUndo() async throws {
+    var draft = sender.message()
+    draft.body = Draft.paragraphs("Details")
+    let model = try await openComposer(DraftFixture(), draft: draft)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 500),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let body = model.editor.view
+    window.contentView = body
+    // The control has already changed before its delegate delivers the edit.
+    body.string = "Hi 👋"
+    body.setSelectedRange(NSRange(location: 5, length: 0))
+    model.insert(try Draft.Template(name: "End", subject: "", body: Draft.paragraphs("...")))
+    #expect(body.string == "Hi 👋..." && body.selectedRange().location == 8)
+    body.undoManager?.undo()
+    #expect(body.string == "Hi 👋" && body.selectedRange().location == 5)
   }
 
   @Test @MainActor func nativeUndoAndPlainPasteStayWithTheFocusedComposer() async throws {
