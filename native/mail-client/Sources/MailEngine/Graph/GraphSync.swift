@@ -23,18 +23,26 @@ extension GraphReader {
     let page = initial || checkpoint == nil ? nil : try await delta(view, link: checkpoint?.link, roles: roles)
     var next = InboxState.Checkpoint(kind: "graph-listing")
     var rows = before, arrivals = [InboxMessage]()
+    var listed = [InboxMessage]()
     var done = false
     if let page, checkpoint?.kind == "graph-current" {
       let changed = try await changed(page.ids, view: view, roles: roles)
       let ids = Set(before.map(\.id))
       let merged = before.filter { !page.ids.contains($0.id) } + changed
       rows = Array(merged.sorted(by: InboxMessage.newer).prefix(200))
+      let edge = max(checkpoint?.refillUntil ?? "", before.count == 200 ? before.last?.receivedAt ?? "" : "")
       if view == "INBOX" {
-        arrivals = changed.filter { !ids.contains($0.id) && $0.receivedAt >= (state.synchronizedAt ?? "") }
+        arrivals = changed.filter { $0.unread && !ids.contains($0.id) && $0.receivedAt > edge }
       }
       state.graphHistory?.record(view, ids: page.ids, rows: changed)
-      if checkpoint?.refillUntil != nil || before.count == 200 && !ids.isSubset(of: merged.map(\.id)) {
-        rows = try await listing(view, roles: roles).rows
+      if !edge.isEmpty && merged.filter({ $0.receivedAt >= edge }).count < 200 {
+        // A newer arrival must wait for its own delta page, even after a restart.
+        let kept = Set(merged.map(\.id))
+        let top = 200 - merged.filter { $0.receivedAt > edge }.count
+        listed = try await listing(view, roles: roles, until: edge, top: top).rows.filter {
+          !kept.contains($0.id) && $0.receivedAt <= edge
+        }
+        rows = Array((merged + listed).sorted(by: InboxMessage.newer).prefix(200))
       }
       next = .init(kind: "graph-current", link: page.link, lists: checkpoint?.lists)
       done = page.ids.isEmpty && page.final
@@ -44,7 +52,14 @@ extension GraphReader {
       // On first use or expiry, list before and again after the full round.
       // Keep that round's final link to cover mail arriving during the relist.
       rows = try await listing(view, roles: roles).rows
+      listed = rows
       if let page { next = .init(kind: "graph-current", link: page.link, lists: view == "INBOX" ? true : nil) }
+    }
+    if !listed.isEmpty, let history = state.graphHistory?.folders.first(where: { $0.folder == view })?.history {
+      let cached = Set(rows.map(\.id))
+      let removed = Set(history.changes.filter { $0.message == nil }.map(\.id))
+      let restored = listed.filter { removed.contains($0.id) || !cached.contains($0.id) }
+      state.graphHistory?.record(view, ids: Set(restored.map(\.id)), rows: restored)
     }
     if view == "INBOX" {
       state.replaceInbox(rows)

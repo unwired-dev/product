@@ -34,7 +34,7 @@ extension MailboxWorker {
     try await content(row, in: inbox).0
   }
 
-  private func content(_ row: Row, in inbox: Inbox) async throws -> (ReaderBody, [ReceivedAttachment]) {
+  private func content(_ row: Row, in inbox: Inbox) async throws -> (ReaderBody, [ReceivedAttachment], MailboxFailure?) {
     try validate(row, in: inbox)
     if let graph {
       let base = try await mailbox.read()
@@ -60,18 +60,19 @@ extension MailboxWorker {
     try validate(row, in: inbox)
     let result = body.presentation()
     try Task.checkCancellation()
-    return (result, [])
+    return (result, [], nil)
   }
 
   public func presentation(
     _ row: Row, in inbox: Inbox, transfer: @escaping @Sendable () -> any RemoteImages
   ) async throws -> MessageReader {
-    let (body, files) = try await content(row, in: inbox)
+    let (body, files, failure) = try await content(row, in: inbox)
     try validate(row, in: inbox)
     let downloads = graph.map { graph in
       MessageReader.Downloads(store: graph.transport) { try await graph.download($0, message: row.message.id) }
     }
-    return MessageReader(body: body, sender: row.message.address, attachments: files, downloads: downloads, transfer: transfer) {
+    return MessageReader(body: body, sender: row.message.address, attachments: files,
+      attachmentFailure: failure, downloads: downloads, transfer: transfer) {
       try await self.validate(row, in: inbox)
     }
   }

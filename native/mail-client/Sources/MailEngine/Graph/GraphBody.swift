@@ -65,7 +65,7 @@ extension GraphReader {
     return try await bytes(message, file: file, limit: 25 * 1024 * 1024)
   }
 
-  func body(_ id: String, revision: MailboxRevision) async throws -> (ReaderBody, [ReceivedAttachment]) {
+  func body(_ id: String, revision: MailboxRevision) async throws -> (ReaderBody, [ReceivedAttachment], MailboxFailure?) {
     let url = Self.root + "messages/\(id)?$select=id,body,hasAttachments"
     let message: Body = try decode(await request(.read(url)))
     guard message.id == id, ["html", "text"].contains(message.body.contentType) else {
@@ -76,10 +76,11 @@ extension GraphReader {
     var references = [String]()
     let fallback = readerBody(html: html, text: text) { cid in references.append(cid); return nil }
     var metadata = [File]()
+    var failure: MailboxFailure?
     if message.hasAttachments == true || !references.isEmpty {
       do { metadata = try await files(id) }
-      catch MailboxFailure.unavailable { } // Optional metadata can be retried on the next open.
-      catch MailboxFailure.authorizationRequired { }
+      catch MailboxFailure.unavailable { failure = .unavailable }
+      catch MailboxFailure.authorizationRequired { failure = .authorizationRequired }
     }
     var images = [String: ReaderImage]()
     var budget = ImageBudget(), remaining = 20 * 1024 * 1024
@@ -92,7 +93,7 @@ extension GraphReader {
         remaining -= data.count
         images[cid] = budget.admit(data, declared: file.descriptor.mimeType)
       } catch MailboxFailure.unavailable { }
-      catch MailboxFailure.authorizationRequired { }
+      catch MailboxFailure.authorizationRequired { failure = .authorizationRequired }
     }
     let rendered = images.isEmpty ? fallback : readerBody(html: html, text: text) { images[$0] }
     let attachments = metadata.filter { $0.isInline != true }.map(\.descriptor)
@@ -101,6 +102,6 @@ extension GraphReader {
       let data = try JSONEncoder().encode(Cached(id: id, html: html, text: text))
       try await store.cache(String(decoding: data, as: UTF8.self), id: id, revision: revision)
     }
-    return (rendered, attachments)
+    return (rendered, attachments, failure)
   }
 }

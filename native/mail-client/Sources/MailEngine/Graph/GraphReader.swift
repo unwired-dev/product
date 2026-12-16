@@ -153,12 +153,13 @@ struct GraphReader: Sendable {
     }
   }
 
-  func listing(_ view: String, roles: Roles, until: String? = nil, scan: String? = nil, history: Bool = false)
+  func listing(_ view: String, roles: Roles, until: String? = nil, scan: String? = nil,
+    history: Bool = false, top: Int = 200)
     async throws -> (rows: [InboxMessage], next: String?)
   {
     let path = Self.path(view) + "/messages"
     let fields = Self.fields(view, history: history)
-    let limit = history ? 50 : 200
+    let limit = history ? 50 : top
     var url = scan ?? Self.root + path + "?$select=\(fields)&$orderby=receivedDateTime%20desc&$top=\(limit)"
       + (until.map { "&$filter=receivedDateTime%20le%20\($0)" } ?? "")
     var rows = [String: InboxMessage]()

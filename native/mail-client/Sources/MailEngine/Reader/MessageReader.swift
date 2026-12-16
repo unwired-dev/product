@@ -6,6 +6,8 @@ import MailDomain
 public actor MessageReader {
   public nonisolated let body: ReaderBody
   public nonisolated let attachments: [ReceivedAttachment]
+  /// A refused attachment grant still leaves the message text available.
+  public nonisolated let attachmentFailure: MailboxFailure?
   private let validate: @Sendable () async throws -> Void
   struct Downloads: Sendable {
     let store: any AttachmentStore
@@ -31,13 +33,14 @@ public actor MessageReader {
 
   init(
     body: ReaderBody, sender: String?, attachments: [ReceivedAttachment] = [],
-    downloads: Downloads? = nil,
+    attachmentFailure: MailboxFailure? = nil, downloads: Downloads? = nil,
     transfer: @escaping @Sendable () -> any RemoteImages,
     validate: @escaping @Sendable () async throws -> Void
   ) {
     self.body = body
     self.sender = sender
     self.attachments = attachments
+    self.attachmentFailure = attachmentFailure
     self.downloads = downloads
     self.makeTransfer = transfer
     self.validate = validate

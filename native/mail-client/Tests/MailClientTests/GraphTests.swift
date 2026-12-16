@@ -2,6 +2,7 @@
   import Foundation
   import MailDomain
   import MailEngine
+  import Synchronization
   import Testing
 
   // Keep the maintained Graph fixture alive across worker restarts. Only
@@ -19,7 +20,7 @@
     private(set) var writes = 0
     private(set) var bytes: Data?
 
-    init() throws {
+    init(messages: Int = 4, pageSize: Int = 2) throws {
       provider.executableURL = URL(filePath: "/usr/bin/env")
       provider.currentDirectoryURL = URL(filePath: #filePath).deletingLastPathComponent()
         .appending(path: "../../../../packages/mail-core").standardizedFileURL
@@ -28,11 +29,13 @@
         import {Effect} from 'effect'
         import {decodeDocument} from './src/mailbox-document.ts'
         import {createSyntheticGraph} from './src/testing/graph-mailbox.ts'
-        const graph = createSyntheticGraph({messages: 4, pageSize: 2, inboxName: 'Posteingang'})
+        const graph = createSyntheticGraph({messages: \(messages), pageSize: \(pageSize), inboxName: 'Posteingang'})
         graph.withoutFolder('junkemail')
         graph.createFolder('Travel', graph.createFolder('Work'))
         const item = graph.deliver({subject:'Itinerary', categories:['Work'],
           attachments:[{name:'plan.pdf', contentType:'application/pdf', bytes:[1,2,3]}]})
+        let refuseFiles = false
+        let deliverAfterDelta = false
         for await (const line of createInterface({input:process.stdin})) {
           const {url,change,command,document} = JSON.parse(line)
           try {
@@ -43,8 +46,20 @@
             if (command === 'lost') graph.failModify({lost:true})
             if (command === 'denied') graph.failModify({status:403})
             if (command === 'read') graph.markRead(item)
+            if (command === 'refill') {graph.remove(item); deliverAfterDelta = true}
+            if (command === 'denyFiles') refuseFiles = true
+            if (refuseFiles && url?.includes('/attachments?')) {
+              refuseFiles = false
+              console.log(JSON.stringify({status:403,body:''}))
+              continue
+            }
             const result = url ? await graph.native.graphRequest(url,{})
               : change ? await graph.native.graphModify(change,{}) : {status:200,body:''}
+            if (deliverAfterDelta && url?.includes('$deltatoken')) {
+              deliverAfterDelta = false
+              graph.deliver({subject:'New arrival'})
+              graph.deliver({subject:'Already read', isRead:true})
+            }
             console.log(JSON.stringify(result))
           } catch (error) {
             if (document) console.error(error)
@@ -183,6 +198,19 @@
     func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
   }
 
+  @Test(.timeLimit(.minutes(1))) func graphRefillLeavesArrivalsForTheirDeltaPage() async throws {
+    let store = try Outlook(messages: 200, pageSize: 50)
+    defer { Task { await store.close() } }
+    let arrivals = Mutex([String]())
+    let worker = MailboxWorker(mailbox: store, profile: "personal", arrived: { rows in
+      arrivals.withLock { $0 += rows.map(\.subject) }
+    })
+    try await worker.refresh(allowBackfill: { false })
+    try await store.command("refill")
+    try await worker.refresh(allowBackfill: { false })
+    #expect(arrivals.withLock { $0 } == ["New arrival"])
+  }
+
   @Test(.timeLimit(.minutes(1))) func graphLostMoveAndLateSearch() async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
@@ -190,6 +218,10 @@
     let inbox = try await worker.open(profile: "personal")
     try await worker.refresh(allowBackfill: { false })
     let row = try #require(try await snapshot(inbox).rows.first)
+    try await store.command("denyFiles")
+    let partial = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(partial.attachmentFailure == .authorizationRequired && partial.attachments.isEmpty)
+    #expect(partial.body.plainText.contains("Synthetic body."))
     let reader = try await worker.presentation(row, in: inbox) { NoImages() }
     #expect(reader.attachments.first?.name == "plan.pdf")
     #expect(try await reader.download(at: 0) == "plan.pdf")
