@@ -434,8 +434,10 @@ incarnation and use the worker's durable queue. Only locally owned reminders
 for listed Drafts enter the system schedule, at their saved instants. Locked
 stores leave the schedule and incomplete badge count alone.
 
-The Mac application owns execution through last-window close. On mobile,
-only activation and bounded delivery time resume the [Outbox](#gmail-outbox).
+The Mac application owns execution through last-window close. Its poll
+survives a locked Keychain and restores the account after unlock. Mobile
+drops the poll on suspension. Only activation and bounded delivery time
+resume the [Outbox](#gmail-outbox).
 Expiry pauses new handoffs before returning time. A push or Inbox task
 cannot start delivery. The host reuses the maintained
 [refresh](../../apps/mobile/src/freshness.ts) and [delivery](../../apps/mobile/src/delivery.ts)

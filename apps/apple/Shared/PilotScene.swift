@@ -110,6 +110,7 @@ import SwiftUI
 
     private var restoration: Task<Void, Never>?
     private var activation: Task<Void, Never>?
+    private var poller: Task<Void, Never>?
     private var active = false
     private(set) var refresh: RefreshCoordinator?
     private var token: Data?
@@ -172,26 +173,32 @@ import SwiftUI
       return refresh
     }
 
-    func activate(polling: Bool = false) {
+    func activate() {
       active = true
-      guard window == nil, activation == nil else { return }
-      if !polling { Task { try? await reporting.flush() } }
-      activation = Task { [self] in
+      if poller == nil {
+        poller = RefreshCoordinator.polling { [weak self] in self?.refreshForeground(restoring: false) }
+      }
+      refreshForeground(restoring: true)
+    }
+
+    private func refreshForeground(restoring: Bool) {
+      guard active, window == nil, activation == nil else { return }
+      if restoring { Task { try? await reporting.flush() } }
+      activation = Task {
         defer { if !Task.isCancelled { activation = nil } }
-        let previous = refresh
-        let current = await prepare(restoring: !polling)
+        let current = await prepare(restoring: restoring)
         refreshAssistance()
         guard active, !Task.isCancelled, let current, current === refresh else { return }
-        if !polling || current !== previous { await current.resumeDelivery(foreground: true) }
+        if restoring || !current.active { await current.resumeDelivery(foreground: true) }
         _ = await current.handleWake(.foreground)
-        if active && !Task.isCancelled && current === refresh {
-          current.observe { [weak self] in self?.activate(polling: true) }
-        }
+        if active && !Task.isCancelled && current === refresh { current.observe() }
       }
     }
 
     func suspend(locked: Bool = false) {
       active = false
+      poller?.cancel()
+      poller = nil
       activation?.cancel()
       activation = nil
       refresh?.suspend()

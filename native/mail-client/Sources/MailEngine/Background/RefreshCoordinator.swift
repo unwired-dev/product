@@ -28,10 +28,10 @@ import MailDomain
   private let route: (String) -> String?
   private let reconcile: ([(MailboxScope, Int?)]) async -> Void
   private var running = [String: Task<Result, Never>]()
-  private enum Observation: Hashable { case poll, idle(String), backfill(String) }
+  private enum Observation: Hashable { case idle(String), backfill(String) }
   private var observers = [Observation: Task<Void, Never>]()
   private var retired = false
-  private var active = false
+  public private(set) var active = false
   private var held = false
   private var spent = false
   private var revision = -1
@@ -179,15 +179,19 @@ import MailDomain
     }
   }
 
-  /// Mac retains these through last-window close. Mobile drops them on suspension.
-  public func observe(poll: @escaping @MainActor () -> Void) {
-    guard !retired else { return }
-    observe(.poll) {
+  /// The app keeps one timer across account retirement, including a locked Keychain.
+  public static func polling(_ poll: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+    Task {
       while !Task.isCancelled {
         do { try await Task.sleep(for: .seconds(300)) } catch { return }
         if !Task.isCancelled { poll() }
       }
     }
+  }
+
+  /// Mac retains these through last-window close. Mobile drops them on suspension.
+  public func observe() {
+    guard !retired else { return }
     for worker in workers {
       let id = worker.scope.connection.id
       if worker.imap != nil {
