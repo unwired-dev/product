@@ -12,7 +12,7 @@ final class UnwiredPrivateInbox: NSObject {
   ) {
     Task { @MainActor in
       do {
-        let storage = try PrivateInboxStore.applicationStore()
+        let storage = try await PrivateInboxStore.applicationStore()
         guard storage.isProtectedDataAvailable() else { throw PrivateInboxError.locked }
         let result: Result<String, any Error> = await withCheckedContinuation { continuation in
           PrivateInboxStore.queue.async {

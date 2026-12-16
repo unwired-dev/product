@@ -245,7 +245,7 @@ extension RegistrationStore {
 
   // Files the system pickers copied for this process; launch removes any left behind.
   nonisolated public static var pickedDraftFiles: URL {
-    FileManager.default.temporaryDirectory.appendingPathComponent("draft-picks", isDirectory: true)
+    PrivateInboxStore.Staging.application.pickedDraftFiles
   }
 
   // Only the picker owns immediate UUID subfolders of its root; a similar path is not ours.

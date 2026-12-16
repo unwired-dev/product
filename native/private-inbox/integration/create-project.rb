@@ -14,7 +14,9 @@ File.write('Host.swift', <<~SWIFT)
     var body: some Scene { WindowGroup { Text("Storage integration probe") } }
   }
 SWIFT
-host.add_file_references([project.main_group.new_file('Host.swift')])
+upgrade = ARGV[1] == 'upgrade'
+source = upgrade ? File.join(root, 'integration/UpgradeProbe.swift') : 'Host.swift'
+host.add_file_references([project.main_group.new_file(source)])
 tests = project.new_target(:unit_test_bundle, 'StorageProbe', platform, '27.0')
 tests.add_dependency(host)
 # Exercise the real adapter and its vault in one test bundle. Both use the same local
@@ -27,8 +29,9 @@ tests.add_dependency(host)
     product = project.new(Xcodeproj::Project::Object::XCSwiftPackageProductDependency)
     product.package = package
     product.product_name = name
-    tests.package_product_dependencies << product
-    tests.frameworks_build_phase.add_file_reference(nil).product_ref = product
+    consumer = upgrade ? host : tests
+    consumer.package_product_dependencies << product
+    consumer.frameworks_build_phase.add_file_reference(nil).product_ref = product
   end
 end
 FileUtils.mkdir_p('StorageProbe.xcodeproj/project.xcworkspace/xcshareddata/swiftpm')
@@ -81,6 +84,16 @@ tests.build_configurations.each do |config|
   executable = platform == :osx ? 'Contents/MacOS/StorageHost' : 'StorageHost'
   config.build_settings['TEST_HOST'] = "$(BUILT_PRODUCTS_DIR)/StorageHost.app/#{executable}"
   config.build_settings['BUNDLE_LOADER'] = '$(TEST_HOST)'
+end
+if upgrade
+  host.build_configurations.each do |config|
+    config.build_settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) $(PROBE_RUNTIME)'
+  end
+  project.save
+  scheme = Xcodeproj::XCScheme.new
+  scheme.add_build_target(host)
+  scheme.save_as(project.path, 'UpgradeProbe', true)
+  exit
 end
 project.save
 scheme = Xcodeproj::XCScheme.new

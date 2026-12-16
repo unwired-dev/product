@@ -75,14 +75,22 @@ import SwiftUI
     private var window: ASPresentationAnchor?
     let reporting = ReportingPolicy(AppleReporting())
     let catalog = InterfaceCatalog()
-    private lazy var adapter = try? AppleSession(
-      window: { [weak self] in self?.window },
-      withdrawNotifications: { [weak self] connection in
-        self?.refresh?.retire()
-        self?.refresh = nil
-        AppleSession.withdrawNotifications(connection)
-      })
-    private lazy var coordinator = adapter.map { SessionCoordinator($0) }
+    private var adapter: AppleSession?
+    private var coordinator: SessionCoordinator?
+
+    private func openInstallation() async {
+      guard adapter == nil else { return }
+      let opened = try? await AppleSession(
+        window: { [weak self] in self?.window },
+        withdrawNotifications: { [weak self] connection in
+          self?.refresh?.retire()
+          self?.refresh = nil
+          AppleSession.withdrawNotifications(connection)
+        })
+      guard adapter == nil, let opened else { return }
+      adapter = opened
+      coordinator = SessionCoordinator(opened)
+    }
 
     private(set) var assistance: AssistanceSettings?
 
@@ -124,6 +132,7 @@ import SwiftUI
     }
 
     private func prepare(routed: String? = nil, restoring: Bool = false) async -> RefreshCoordinator? {
+      await openInstallation()
       guard let adapter, let coordinator, window == nil else { return nil }
       while let restoration { await restoration.value }
       guard !Task.isCancelled, window == nil else { return nil }
@@ -203,6 +212,7 @@ import SwiftUI
     }
 
     func wake(route: String?) async -> RefreshCoordinator.Result {
+      await openInstallation()
       let id = route.flatMap { adapter?.pushRoute($0) }
       if route != nil && id == nil { return .ignored }
       guard let refresh = await prepare(routed: id) else { return .failed }
@@ -224,6 +234,7 @@ import SwiftUI
     func perform(in anchor: ASPresentationAnchor,
       _ operation: (SessionCoordinator) async throws -> SessionState
     ) async throws -> SessionState {
+      await openInstallation()
       while let restoration { await restoration.value }
       try Task.checkCancellation()
       guard window == nil else { throw SessionFailure.busy }

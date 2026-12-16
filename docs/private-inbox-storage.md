@@ -109,10 +109,12 @@ A key item that cannot be read reports Private Sync as unavailable without faili
 registration.
 
 A saved sign-in survives interruption before backend registration and resumes
-without replacing a committed Product Account or its encrypted Inbox. A record for
-another deployment or Google client is ignored. Purging attempts every account
-cache and key item and removes registration last; incomplete cleanup remains
-retryable after relaunch.
+without replacing a committed Product Account or its encrypted Inbox. At launch,
+an unsupported registration version or a different deployment or Google client
+blocks startup and preserves the record. Only a matching, acknowledged account
+removal permits cleanup of unreadable mailbox data without a database key.
+Purging attempts every account cache and key item and removes registration last.
+Incomplete cleanup remains retryable after relaunch.
 
 ## Mail Profiles
 

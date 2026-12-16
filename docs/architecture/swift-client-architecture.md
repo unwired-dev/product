@@ -861,6 +861,79 @@ commands, design comparison and assisted input journeys belong to
 composers, evaluation hosts, page assets and their tests for release, comparison
 and rollback through [retirement](https://github.com/unwired-dev/product/issues/4295).
 
+### Encrypted upgrades and rollback
+
+[Step 26](https://github.com/unwired-dev/product/issues/4292) protects both maintained
+hosts and the Swift registration builds. Start the selected binary only after
+stopping the previous app and its background triggers. Keep the bundle ID,
+signing team, sandbox, Keychain groups, Google client ID and Convex deployment
+unchanged. Use a bridge build with the ownership check for the reverse transition.
+Earlier builds that ignore the lock cannot participate.
+
+Both registration paths and the fixture bridge open
+[one installation](../../native/private-inbox/Sources/PrivateInbox/PrivateInboxStore.swift).
+The runtime is selected once per process across windows, account switches and
+background tasks. On Mac the first opener also takes a nonblocking exclusive
+lock on `writer.lock` in Application Support until exit. Never unlink the file
+to force a handoff. On iOS and iPadOS the OS runs one app process for its private
+container. The process retains the selection through suspension without holding
+an idle file lock. Moving this store to an App Group or adding an extension
+writer requires a new exclusion mechanism before sharing it. On all platforms
+`store.lock`, generation checks and expected revisions protect individual
+operations, including adoption of the old single mailbox.
+
+Once exclusive, the opener clears abandoned plaintext exports, picks and
+attachments even if startup subsequently fails. Registration checks the saved
+version, deployment and client. Only an acknowledged removal for that identity
+can resume keyless mailbox cleanup. The receipt stays until the remaining
+[account cleanup](../account-removal.md) succeeds. The opener checks the database
+key and authenticates the current Drafts and mailbox heads before publishing a
+writable store. A refusal starts no account worker. No copy or conversion is needed.
+
+| Durable state                                                        | Maintained readers and writers                                                       | Swift readers and writers                                                                                                                                     |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Registration v1, device proof, Private Sync and provider credentials | `UnwiredRegistration` and `RegistrationStore`                                        | `SessionVault` uses the same registration and device-only Keychain services.                                                                                  |
+| Mailbox v1, scoped actions, encrypted segments and cached bodies     | Gmail, Graph and IMAP stores through the registration bridge and legacy cache reader | `AppleMailbox` and `MailboxWorker` use the same connection IDs, epochs, revisions and authenticated contexts.                                                 |
+| Drafts v1, sync floors, tombstones, composer recovery and assets     | `createDrafts`, recovery reader and asset operations through the bridge              | `DraftRepository`, `DraftSession` and `DraftAccess` share the account document, checkpoints, asset IDs and digests.                                           |
+| Frozen sends, claims, cleanup and Sent receipts                      | Maintained Outbox and Drafts store                                                   | `OutboxProcessor` updates that same document. The original device retains delivery ownership. Convex claims and provider reconciliation remain authoritative. |
+
+Run the [signed transition](../../native/private-inbox/integration/upgrade.zsh)
+with the [Mac storage probe signing settings](../private-inbox-storage.md#native-wiring-and-signing).
+
+```sh
+mise exec -- zsh scripts/with-native-build-lock.zsh zsh native/private-inbox/integration/upgrade.zsh
+```
+
+The runner signs two test binaries as `dev.unwired.storage-probe.StorageHost`
+and compares entitlements. Each [journey](../../packages/mail-core/test/upgrade.mjs)
+uses a fresh sandbox subdirectory and Keychain services across launches.
+The bridge seeds synthetic Gmail and outgoing mail. Swift archives offline, edits
+the Draft and recovers an interrupted handoff as unknown. The maintained
+TypeScript stores reopen that revision and save a Draft edit and an uncertain
+Invitation Response. Swift then verifies the edit, attachment and pending action.
+Both binaries must reject overlap, a changed deployment, future mailbox or
+Draft versions and a missing database key. Refusals preserve ciphertext while
+clearing abandoned exports. A separate interruption after sign-out checks that
+only a matching, acknowledged removal can resume without the database key.
+The runner removes its fixtures and builds. Keep the build logs and `journey.log` in `artifacts/private-inbox/upgrade.*`.
+This exercises the two storage paths in signed Mac probes. It does not qualify
+distribution binaries, physical devices or live providers.
+
+**Recovery.** Pause rollout and stop writes, delivery and background triggers
+on a mismatch, lost state, unexpected traffic, isolation failure or duplicate
+submission. After unlock or a clean process exit, retry the same binary.
+For missing Private Sync keys use [trusted-device approval or recovery](../private-product-sync.md).
+Never replace a missing database key. Rehearse the exact pair on isolated
+synthetic installations with the command above and repeat the
+[hosted vault suites](../private-inbox-storage.md#native-wiring-and-signing).
+Only switch back if the fallback can read and update the latest durable state
+without losing any field. Keep uncertain sends in reconciliation. Never restore
+a backup queue or replay an external effect. If either check fails, keep writes
+paused and ship a forward repair. #4300 must retain the probe generator, signing
+setup, fixtures, compatibility readers and recovery commands. #4295 may remove
+the bridge and comparison builds only after #4294 accepts rollout, #4300 confirms
+the last consumer and equivalent recovery coverage is in place.
+
 ### Swift migration checklist
 
 For each port, extend the [baseline ledger](https://github.com/unwired-dev/product/issues/4267#issuecomment-7694298598)
@@ -895,6 +968,7 @@ accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) 
 | On-device assistance      | Both maintained readers, composers, Settings and the qualification runner                                            | [Shared session and Apple providers](#on-device-assistance-and-translation). Keep consent, stale result, input privacy, installed-language and Undo checks.                                                                                                                                           |
 | Settings and reporting    | Both maintained Settings hosts, localization bundle, reporting bootstrap and collector                               | [Shared owners and evidence](#settings-language-and-diagnostics). Keep native projection and cancellation checks.                                                                                                                                                                                     |
 | Private Sync and Profiles | Expo and React Native macOS registration, devices and Profile settings                                               | [Shared coordinators](#trusted-devices-private-sync-and-profile-assignment) and hosted Keychain scenarios cover admission, recovery, rotation, stale reads and ownership conflicts. Keep vault and older-ciphertext tests.                                                                            |
+| Installation handoff      | Expo and React Native macOS registration, Drafts and Outbox, plus Swift foreground and background activation         | [Signed transition](#encrypted-upgrades-and-rollback) checks single ownership and latest-state rollback. Keep the lock-aware fallback and probes through #4300 and #4295.                                                                                                                             |
 | Encrypted Inbox           | Both maintained Inbox stores and registration bridges                                                                | [AppleMailbox](#pilot-mailbox-access) shares the vault. The signed mailbox probe compares scope, revisions and locked storage. Keep the underlying vault.                                                                                                                                             |
 | Offline Archive and Undo  | Both Inbox stores and the maintained replay adapter using synthetic Gmail                                            | [MailEngine](#compare-archive-across-restarts) replays the same trace across restart and checks effective changes. Keep the trace for Swift and the separate Gmail backfill regression for lost label replies.                                                                                        |
 | MIME and reader resources | Both maintained Inbox stores still use mail-core MIME selection, attachments, remote settings and the native bridge. | [MessageReader](#bounded-message-reads) and [MIMETests](../../native/mail-client/Tests/MailClientTests/MIMETests.swift) cover bounded bytes, header conflicts, explicit downloads, CID scope, link inspection and withdrawal. Retain the vault, TLS fixtures and host recovery tests through rollout. |
