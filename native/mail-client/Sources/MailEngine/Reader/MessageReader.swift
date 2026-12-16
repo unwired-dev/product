@@ -51,6 +51,13 @@ public actor MessageReader {
     _ message: IMAPMessageID, from source: any MessageSource,
     transfer: @escaping @Sendable () -> any RemoteImages
   ) async throws -> MessageReader {
+    try await open(message, from: source, transfer: transfer, validate: {})
+  }
+
+  static func open(_ message: IMAPMessageID, from source: any MessageSource,
+    transfer: @escaping @Sendable () -> any RemoteImages,
+    validate: @escaping @Sendable () async throws -> Void) async throws -> MessageReader
+  {
     let mime = try await read(message, from: source)
     let reader = try MessageReader(
       body: mime.presentation(), sender: mime.sender, attachments: mime.attachments(),
@@ -58,13 +65,17 @@ public actor MessageReader {
         let mime = try await Self.read(message, from: source)
         return try mime.download(descriptor)
       },
-      transfer: transfer, validate: { try await source.validate() })
+      transfer: transfer, validate: {
+        try await validate()
+        try await source.validate()
+      })
+    try await validate()
     try await source.validate()
     try Task.checkCancellation()
     return reader
   }
 
-  private static func read(_ message: IMAPMessageID, from source: any MessageSource) async throws
+  static func read(_ message: IMAPMessageID, from source: any MessageSource) async throws
     -> MIMEMessage
   {
     try Task.checkCancellation()

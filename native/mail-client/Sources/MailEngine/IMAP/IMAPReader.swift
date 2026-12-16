@@ -1,0 +1,217 @@
+import Foundation
+import MailDomain
+
+struct IMAPReader: Sendable {
+  let transport: any IMAPTransport
+
+  struct Session: Sendable {
+    let transport: any IMAPTransport
+    let id: String
+
+    func read<T: Decodable>(_ request: IMAPRequest) async throws -> T {
+      try Task.checkCancellation()
+      let data = try await transport.imap(request, session: id)
+      try Task.checkCancellation()
+      guard let result = try? JSONDecoder().decode(T.self, from: data) else { throw MailboxFailure.unavailable }
+      return result
+    }
+
+    func listing() async throws -> Listing {
+      let raw: Listing.Response = try await read(.list)
+      return try Listing(raw)
+    }
+
+    func capabilities() async throws -> Set<String> {
+      struct Reply: Decodable { let capabilities: [String] }
+      let reply: Reply = try await read(.capabilities)
+      return Set(reply.capabilities.map { $0.uppercased() })
+    }
+  }
+
+  func session<T: Sendable>(isolation: isolated (any Actor)? = #isolation,
+    _ work: (Session) async throws -> T) async throws -> T
+  {
+    try Task.checkCancellation()
+    let opened = try await transport.imap(.open, session: "")
+    guard let id = (try? JSONDecoder().decode(Opened.self, from: opened))?.session, !id.isEmpty
+    else { throw MailboxFailure.unavailable }
+    do {
+      let value = try await work(Session(transport: transport, id: id))
+      await transport.closeIMAP(id)
+      return value
+    } catch {
+      await transport.closeIMAP(id)
+      throw error
+    }
+  }
+
+  private struct Opened: Decodable { let session: String }
+  struct Listing {
+    struct Response: Decodable {
+      struct Item: Decodable {
+        let name: String
+        let attributes: [String]
+        let delimiter: String?
+      }
+      let folders: [Item]
+      let skippable: [String]
+    }
+
+    let folders: [IMAPState.Folder]
+    let skippable: [String]
+
+    init(_ raw: Response) throws {
+      skippable = raw.skippable
+      folders = raw.folders.map { item in
+        let inbox = item.name.utf8.count == 5 && item.name.lowercased() == "inbox"
+        let attributes = Set(item.attributes.map { $0.lowercased() })
+        let roles = ["inbox", "archive", "drafts", "junk", "sent", "trash", "all", "flagged"].filter {
+          ($0 == "inbox" && inbox) || attributes.contains("\\" + $0)
+        }
+        return .init(name: inbox ? "INBOX" : item.name, roles: roles,
+          selectable: !attributes.contains("\\noselect"), delimiter: item.delimiter)
+      }
+      guard Set(folders.map(\.name)).count == folders.count,
+        folders.allSatisfy({ !$0.name.isEmpty && $0.delimiter != "" }) else { throw MailboxFailure.unavailable }
+    }
+
+    func retains(_ name: String) -> Bool {
+      if let folder = folders.first(where: { $0.name.utf8.elementsEqual(name.utf8) }) { return folder.selectable }
+      return skippable.contains { pattern in
+        pattern.hasSuffix("*") ? name.utf8.starts(with: pattern.utf8.dropLast()) : name.utf8.elementsEqual(pattern.utf8)
+      }
+    }
+  }
+
+  struct Matches: Decodable {
+    let uidValidity: UInt32
+    let uids: [UInt32]
+    let total: Int
+
+    func validate(limit: Int) throws {
+      guard uidValidity > 0, uids.count == min(total, limit), Set(uids).count == uids.count,
+        !uids.contains(0) else { throw MailboxFailure.unavailable }
+    }
+  }
+
+  struct Envelope: Decodable {
+    let uid: UInt32
+    let flags: [String]
+    let received: Double
+    let sent: Double?
+    let sender, address, subject: String
+    let recipients: [String]
+    let messageId, inReplyTo: String?
+    let references, contentTypes, listIds: [String]?
+  }
+
+  struct Flags: Decodable {
+    struct Entry: Decodable { let uid: UInt32; let flags: [String] }
+    let flags: [Entry]
+  }
+
+  struct Envelopes: Decodable { let messages: [Envelope] }
+  struct Selection: Decodable {
+    let uidValidity, uidNext: UInt32
+    let messages: Int
+  }
+
+  func synchronize(_ original: IMAPState, folder: String, started: String) async throws -> (IMAPState, [InboxMessage]) {
+    try await session { session in
+      let capabilities = try await session.capabilities()
+      let listing = try await session.listing()
+      guard listing.folders.contains(where: { $0.selectable && $0.name.utf8.elementsEqual(folder.utf8) })
+      else { throw MailboxFailure.unavailable }
+      var state = original
+      state.folders = listing.folders
+      state.capabilities = .init(moves: !capabilities.isDisjoint(with: ["MOVE", "UIDPLUS"]), idle: capabilities.contains("IDLE"))
+      state.mailboxes.removeAll { !listing.retains($0.name) }
+      state.history?.removeAll { !listing.retains($0.folder) }
+      let selected: Selection = try await session.read(.examine(folder))
+      guard selected.uidValidity > 0, selected.messages >= 0 else { throw MailboxFailure.unavailable }
+      let count = min(selected.messages, 200)
+      let previous = state.cache(folder)
+      let sent = listing.folders.unique("sent") == folder
+      var merged = [UInt32: IMAPState.Message]()
+      if let previous, previous.uidValidity == selected.uidValidity, previous.uidNext > 0,
+        previous.messages.allSatisfy({ ($0.recipients != nil) == sent }),
+        selected.uidNext >= previous.uidNext, selected.uidNext - previous.uidNext <= 200, count > 0 {
+        if !previous.messages.isEmpty {
+          let flags: Flags = try await session.read(.flags(previous.messages.map(\.uid)))
+          let known = Dictionary(uniqueKeysWithValues: previous.messages.map { ($0.uid, $0) })
+          for result in flags.flags {
+            guard var row = known[result.uid] else { continue }
+            let flags = Set(result.flags.map { $0.lowercased() })
+            row.unread = !flags.contains("\\seen")
+            row.flagged = flags.contains("\\flagged")
+            row.draft = flags.contains("\\draft") ? true : nil
+            merged[row.uid] = row
+          }
+        }
+        if selected.uidNext > previous.uidNext {
+          let arrivals: Envelopes = try await session.read(.from(previous.uidNext))
+          for row in try IMAPState.rows(arrivals.messages, folder: folder, validity: selected.uidValidity, limit: 200, sent: sent)
+            where row.uid >= previous.uidNext { merged[row.uid] = row }
+        }
+      }
+      if merged.count < count {
+        let newest: Envelopes = try await session.read(.newest(count: count, total: selected.messages))
+        for row in try IMAPState.rows(newest.messages, folder: folder, validity: selected.uidValidity, limit: count, sent: sent) {
+          merged[row.uid] = row
+        }
+      }
+      let messages = merged.values.sorted { $0.uid > $1.uid }.prefix(200).sorted { $0.receivedAt > $1.receivedAt }
+      state.mailboxes.removeAll { $0.name == folder }
+      state.history?.removeAll { $0.folder == folder && $0.uidValidity != selected.uidValidity }
+      let cache = IMAPState.Cache(uidValidity: selected.uidValidity, uidNext: selected.uidNext,
+        messages: messages, whole: messages.count == selected.messages ? true : nil, synchronizedAt: started)
+      state.mailboxes.insert(.init(name: folder, cache: cache), at: folder == "INBOX" || state.mailboxes.first?.name != "INBOX" ? 0 : 1)
+      if state.mailboxes.count > 9 { state.mailboxes.removeLast() }
+      guard folder == "INBOX", let previous, previous.uidValidity == cache.uidValidity,
+        previous.uidNext > 0, let since = previous.synchronizedAt else { return (state, []) }
+      guard let last = try? Date.ISO8601FormatStyle().parse(since) else { return (state, []) }
+      let cutoff = last.addingTimeInterval(-300).ISO8601Format(.init(includingFractionalSeconds: true))
+      let arrivals = messages.filter { $0.unread && $0.uid >= previous.uidNext && $0.receivedAt >= cutoff }
+      return (state, arrivals.map(\.row))
+    }
+  }
+
+  func search(_ text: String, in state: IMAPState) async throws -> (rows: [IMAPState.Message], limited: Bool) {
+    guard !text.isEmpty, text.count <= 200, text.rangeOfCharacter(from: .controlCharacters) == nil
+    else { throw MailboxFailure.invalidated }
+    return try await session { session in
+      let folders = state.folders.filter { $0.selectable && Set($0.roles).isDisjoint(with: ["junk", "trash"]) }
+        .sorted { $0.priority < $1.priority }
+      var rows = [IMAPState.Message]()
+      var limited = folders.count > 50
+      for folder in folders.prefix(50) {
+        let page: Matches
+        do { page = try await session.read(.search(folder.name, text: text)) }
+        catch IMAPFailure.missingFolder { limited = true; continue }
+        try page.validate(limit: 50)
+        if page.total > page.uids.count { limited = true }
+        guard !page.uids.isEmpty else { continue }
+        let envelopes: Envelopes = try await session.read(.envelopes(page.uids))
+        guard envelopes.messages.allSatisfy({ page.uids.contains($0.uid) }) else { throw MailboxFailure.unavailable }
+        rows += try IMAPState.rows(envelopes.messages, folder: folder.name, validity: page.uidValidity, limit: 50, sent: state.folders.unique("sent") == folder.name)
+      }
+      return (rows.sorted { $0.receivedAt > $1.receivedAt }, limited)
+    }
+  }
+
+  func wait(seconds: Int) async throws -> Bool {
+    try await session { session in
+      let end = ContinuousClock.now.advanced(by: .seconds(seconds))
+      while ContinuousClock.now < end {
+        let remaining = ContinuousClock.now.duration(to: end).components.seconds
+        let reply: Events = try await session.read(.idle("INBOX", seconds: min(seconds, Int(remaining) + 1)))
+        if !Set(reply.events).isDisjoint(with: ["exists", "expunge", "vanished", "fetch"]) { return true }
+        if reply.events.contains("bye") { throw MailboxFailure.unavailable }
+        if reply.events.isEmpty { return false }
+      }
+      return false
+    }
+  }
+
+  private struct Events: Decodable { let events: [String] }
+}

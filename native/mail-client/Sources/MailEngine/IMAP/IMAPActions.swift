@@ -1,0 +1,172 @@
+import Foundation
+import MailDomain
+
+extension IMAPState {
+  struct Copy: Codable, Equatable {
+    let uidValidity, uid: UInt32
+  }
+
+  struct Action: Codable, Equatable {
+    let kind: Pending.Change.Kind
+    let destination: String?
+
+    var role: String? {
+      switch kind {
+      case .archive: "archive"
+      case .trash: "trash"
+      case .spam: "junk"
+      default: nil
+      }
+    }
+
+    var flag: IMAPRequest.Flag? {
+      switch kind {
+      case .read, .unread: .seen
+      case .star, .unstar: .flagged
+      default: nil
+      }
+    }
+
+    var set: Bool { kind == .read || kind == .star }
+
+    func apply(to message: inout Message) {
+      if flag == .seen { message.unread = !set }
+      if flag == .flagged { message.flagged = set }
+    }
+  }
+
+  struct Intent: Codable, Equatable {
+    let id: String
+    let action: Action
+    let message: Message
+    var attempts: Int
+    var quiet, undoing: Bool?
+    var copied: Copy?
+    var owner: MailboxOwner?
+
+    var blocked: Bool { action.destination != nil && attempts > 0 && copied == nil }
+    var valid: Bool {
+      guard message.valid, !id.isEmpty, attempts >= 0 else { return false }
+      if action.flag != nil { return action.destination == nil && copied == nil }
+      guard action.role != nil || [.move, .restore].contains(action.kind),
+        let destination = action.destination, !destination.isEmpty, destination != message.folder else { return false }
+      return copied.map { $0.uid > 0 && $0.uidValidity > 0 && attempts > 0 } ?? true
+    }
+  }
+
+  mutating func enqueue(_ action: GmailAction, id: UUID, message: Message, owner: MailboxOwner) throws {
+    let kind = Pending.Change(action).kind
+    let role = Action(kind: kind, destination: nil).role
+    let destination: String?
+    switch action {
+    case .move(let to, let from):
+      guard from == message.folder else { throw MailboxFailure.invalidated }
+      destination = to
+    case .restore: destination = "INBOX"
+    default: destination = role.flatMap(folders.unique)
+    }
+    let item = Intent(id: id.uuidString, action: .init(kind: kind, destination: destination),
+      message: message, attempts: 0, owner: owner)
+    guard item.valid, pending?.contains(where: { $0.message.id == message.id && $0.action.destination != nil }) != true
+    else { throw MailboxFailure.invalidated }
+    if let destination {
+      guard capabilities?.moves == true, folders.contains(where: {
+        $0.selectable && $0.name.utf8.elementsEqual(destination.utf8)
+      }) else { throw MailboxFailure.unavailable }
+    }
+    pending = (pending ?? []) + [item]
+  }
+
+  mutating func finish(_ item: Intent, moved: Copy?, refused: Bool) {
+    pending?.removeFirst()
+    guard !refused else { return }
+    let id = item.message.id
+    if let folder = item.action.destination {
+      let target = moved.map { "\($0.uidValidity).\($0.uid).\(folder)" }
+      relocations = (relocations ?? []) + [.init(from: id, to: target)]
+    }
+    for i in mailboxes.indices {
+      guard let j = mailboxes[i].cache.messages.firstIndex(where: { $0.id == id }) else { continue }
+      if item.action.destination != nil { mailboxes[i].cache.messages.remove(at: j) }
+      else { item.action.apply(to: &mailboxes[i].cache.messages[j]) }
+    }
+  }
+}
+
+extension IMAPReader {
+  enum Outcome { case applied(IMAPState.Copy?), copied(IMAPState.Copy), refused }
+  private struct Selected: Decodable { let uidValidity: UInt32 }
+  private struct Receipt: Decodable {
+    let uid, uidValidity: UInt32?
+    var mapping: IMAPState.Copy? {
+      guard let uid, let uidValidity, uid > 0, uidValidity > 0 else { return nil }
+      return .init(uidValidity: uidValidity, uid: uid)
+    }
+  }
+  private struct Empty: Decodable {}
+
+  // Commit a move attempt only once SELECT and LIST have confirmed its target.
+  // Never replay it unless a durable COPYUID narrows the work to source deletion.
+  func apply(_ item: IMAPState.Intent, prepare: @Sendable () async throws -> Void) async throws -> Outcome {
+    guard !item.blocked else { throw MailboxFailure.unavailable }
+    return try await session { session in
+      let message = item.message
+      let capabilities = try await session.capabilities()
+      func flags(_ uid: UInt32) async throws -> [String]? {
+        let reply: Flags = try await session.read(.flags([uid]))
+        return reply.flags.first { $0.uid == uid }?.flags
+      }
+      if let destination = item.action.destination {
+        let listing = try await session.listing()
+        guard listing.folders.contains(where: { $0.selectable && $0.name.utf8.elementsEqual(destination.utf8) }),
+          item.action.role.map({ listing.folders.unique($0) == destination }) ?? true
+        else { return .refused }
+        if let copy = item.copied {
+          guard capabilities.contains("UIDPLUS") else { throw MailboxFailure.unavailable }
+          let target: Selected = try await session.read(.examine(destination))
+          guard target.uidValidity == copy.uidValidity, let current = try await flags(copy.uid),
+            !current.contains(where: { $0.lowercased() == "\\deleted" }) else { return .refused }
+        } else if capabilities.isDisjoint(with: ["MOVE", "UIDPLUS"]) { return .refused }
+      }
+      let selected: Selected = try await session.read(.select(message.folder))
+      guard selected.uidValidity == message.uidValidity else { return .refused }
+      guard try await flags(message.uid) != nil else {
+        return item.copied == nil ? .refused : .applied(item.copied)
+      }
+      if let flag = item.action.flag {
+        let _: Empty = try await session.read(.mark(message.uid, flag: flag, set: item.action.set))
+        return .applied(nil)
+      }
+      guard let destination = item.action.destination else { return .refused }
+      if let copy = item.copied {
+        let _: Empty = try await session.read(.mark(message.uid, flag: .deleted, set: true))
+        let _: Empty = try await session.read(.expunge(message.uid))
+        return .applied(copy)
+      }
+      try await prepare()
+      if capabilities.contains("MOVE") {
+        let reply: Receipt = try await session.read(.move(message.uid, to: destination))
+        return .applied(reply.mapping)
+      }
+      let reply: Receipt = try await session.read(.copy(message.uid, to: destination))
+      guard let copy = reply.mapping else { throw MailboxFailure.unavailable }
+      return .copied(copy)
+    }
+  }
+}
+
+extension IMAPState {
+  mutating func undo(_ id: UUID, original: InboxMessage, owner: MailboxOwner) throws {
+    if let index = pending?.firstIndex(where: { $0.id == id.uuidString && $0.attempts == 0 }) {
+      pending?.remove(at: index)
+      return
+    }
+    guard let target = relocations?.last(where: { $0.from == original.id })?.to else { throw MailboxFailure.invalidated }
+    let parts = target.split(separator: ".", maxSplits: 2)
+    guard parts.count == 3, let validity = UInt32(parts[0]), let uid = UInt32(parts[1]) else { throw MailboxFailure.invalidated }
+    let message = Message(id: target, folder: String(parts[2]), uidValidity: validity, uid: uid,
+      sender: original.sender, address: original.address, subject: original.subject, preview: original.preview,
+      receivedAt: original.receivedAt, unread: original.unread)
+    try enqueue(.restore(from: message.folder), id: UUID(), message: message, owner: owner)
+  }
+}

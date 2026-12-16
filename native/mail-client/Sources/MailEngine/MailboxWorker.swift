@@ -6,11 +6,17 @@ public actor MailboxWorker {
   public struct Row: Sendable {
     fileprivate let window: UUID
     public let message: InboxMessage
+    fileprivate var imap: IMAPState.Message?
     fileprivate var folder: String?
     fileprivate var searchRevision: Int?
     fileprivate var source: (segment: String?, original: InboxMessage)?
 
     fileprivate func current(in state: InboxState) -> InboxMessage? {
+      if let imap {
+        guard let state = state.imap, !state.visible([imap]).isEmpty else { return nil }
+        if searchRevision != nil { return message }
+        return state.cache(imap.folder)?.messages.first(where: { $0.id == message.id })?.row
+      }
       if let cached = state.projected.first(where: message.identifies) { return cached }
       if let folder, let view = state.views?.first(where: { $0.label == folder }),
         let row = view.messages.first(where: message.identifies) {
@@ -42,6 +48,8 @@ public actor MailboxWorker {
     public let labels: [GmailLabel]
     public let labelsLimited: Bool
     public let graphRoles: Set<String>
+    public let imapRoles: [String: String]
+    public let canMove: Bool
     public let failedFolders: Set<String>
     public let downloaded: Int
     public let total: Int?
@@ -64,6 +72,11 @@ public actor MailboxWorker {
   public nonisolated let scope: MailboxScope
   let mailbox: any MailboxStore
   let graph: GraphReader?
+  let imap: IMAPReader?
+  private var settled = Set<String>()
+  private var blockedMove: (id: String, token: UUID)?
+  private var watching = false
+  public private(set) var searchLimited = false
   private var roles: GraphReader.Roles = [:]
   private var failedFolders = Set<String>()
   private var categoryWaiters: [CheckedContinuation<Void, Never>]?
@@ -78,7 +91,7 @@ public actor MailboxWorker {
   let reads = ReadScheduler()
   private var gmail: GmailReader {
     get throws {
-      guard graph == nil, let transport = mailbox as? any GmailTransport else { throw MailboxFailure.invalidated }
+      guard graph == nil, imap == nil, let transport = mailbox as? any GmailTransport else { throw MailboxFailure.invalidated }
       return GmailReader(transport: transport, reads: reads)
     }
   }
@@ -95,6 +108,9 @@ public actor MailboxWorker {
     if let transport = mailbox as? any GraphTransport, transport.isMicrosoft {
       graph = GraphReader(transport: transport, reads: reads)
     } else { graph = nil }
+    if let transport = mailbox as? any IMAPTransport, transport.isIMAP {
+      imap = IMAPReader(transport: transport)
+    } else { imap = nil }
     scope = mailbox.scope
     owner = MailboxOwner(scope, profile: profile)
     self.now = now
@@ -127,15 +143,28 @@ public actor MailboxWorker {
     published = state
     let visible = state.projected
     let progress = state.graphHistory?.progress(limited: state.labelsLimited == true)
+    let folderState = state.imap
+    if let head = folderState?.pending?.first, head.blocked {
+      if blockedMove?.id != head.id { blockedMove = (head.id, UUID()) }
+    } else { blockedMove = nil }
+    var imapRoles = [String: String]()
+    for role in ["archive", "trash", "junk", "sent", "drafts"] {
+      imapRoles[role] = folderState?.folders.unique(role)
+    }
+    let inbox = folderState?.cache("INBOX")?.messages
     for (id, window) in windows {
       window.yield(Snapshot(
-        revision: revision, rows: visible.map { Row(window: id, message: $0) },
-        pending: state.pending?.count ?? 0,
-        blocked: state.pending?.first.flatMap { $0.count >= 5 ? $0.id : nil },
+        revision: revision, rows: visible.map { row in
+          Row(window: id, message: row, imap: inbox?.first { $0.id == row.id })
+        },
+        pending: folderState?.pending?.count ?? state.pending?.count ?? 0,
+        blocked: blockedMove?.token ?? state.pending?.first.flatMap { $0.count >= 5 ? $0.id : nil },
         rejected: rejected, labels: state.labels ?? [],
-        labelsLimited: state.labelsLimited == true, graphRoles: Set(roles.values), failedFolders: failedFolders,
-        downloaded: progress?.downloaded ?? state.history?.current.segments.reduce(0) { $0 + $1.count } ?? 0,
-        total: progress?.total ?? state.history?.total, complete: progress?.complete ?? (state.history?.current.complete == true),
+        labelsLimited: state.labelsLimited == true, graphRoles: Set(roles.values),
+        imapRoles: imapRoles, canMove: folderState?.capabilities?.moves ?? (imap == nil), failedFolders: failedFolders,
+        downloaded: folderState?.downloaded ?? progress?.downloaded ?? state.history?.current.segments.reduce(0) { $0 + $1.count } ?? 0,
+        total: folderState?.history?.reduce(0) { $0 + $1.total } ?? progress?.total ?? state.history?.total,
+        complete: folderState?.complete ?? progress?.complete ?? (state.history?.current.complete == true),
         paused: paused, cacheOnly: cacheOnly))
     }
   }
@@ -151,6 +180,15 @@ public actor MailboxWorker {
       if start != latest.publication, document.revision.number == latest.revision,
         document.cacheOnly != latest.cacheOnly { continue }
       guard document.document != nil || document.revision.number == 0 else { throw MailboxFailure.unavailable }
+      if imap != nil {
+        var state = try IMAPState.decode(document.document)
+        if state.pending?.contains(where: { $0.owner != nil && $0.owner != owner }) == true {
+          guard displayOnly, scope.profile == owner.profile else { throw MailboxFailure.invalidated }
+          state.pending = nil
+          return (MailboxDocument(revision: document.revision, document: nil, cacheOnly: true), state.snapshot())
+        }
+        return (document, state.snapshot())
+      }
       var state = try InboxState.decode(document.document, owner: owner, graph: graph != nil)
       if state.pending?.contains(where: { $0.owner != owner }) == true {
         // Another device moved this connection. The new Profile can read the Inbox,
@@ -169,10 +207,10 @@ public actor MailboxWorker {
   ) async throws {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     for item in state.pending ?? [] { try state.validate(item.message) }
-    let text = try state.encoded(over: base.document)
+    let text = try state.imap?.encoded(over: base.document) ?? state.encoded(over: base.document)
     let revision: MailboxRevision
     if let files {
-      guard let store = mailbox as? any GmailHistoryStore, let names = state.graphHistory?.names ?? state.history?.names else {
+      guard let store = mailbox as? any GmailHistoryStore, let names = state.imap?.names ?? state.graphHistory?.names ?? state.history?.names else {
         throw MailboxFailure.unavailable
       }
       revision = try await store.commit(
@@ -224,6 +262,16 @@ public actor MailboxWorker {
   @discardableResult
   public func organize(_ action: GmailAction, _ row: Row, in inbox: Inbox) async throws -> Undo? {
     try validate(row, in: inbox)
+    if let message = row.imap {
+      let id = UUID()
+      try await changeIMAP(expectedRevision: row.searchRevision) { state in
+        guard row.current(in: state.snapshot()) != nil else { throw MailboxFailure.invalidated }
+        try state.enqueue(action, id: id, message: message, owner: owner)
+      }
+      guard Pending.Change(action).remove.contains("INBOX"), message.folder == "INBOX" else { return nil }
+      undoable[inbox.id] = id
+      return Undo(id: id, message: row.message, change: .init(kind: .restore))
+    }
     let change = Pending.Change(action)
     let id = UUID()
     let message = try await update(expectedRevision: row.searchRevision) { state in
@@ -252,6 +300,13 @@ public actor MailboxWorker {
 
   public func undo(_ undo: Undo, in inbox: Inbox) async throws {
     guard undoable[inbox.id] == undo.id else { throw MailboxFailure.invalidated }
+    if imap != nil {
+      try await changeIMAP { state in
+        try state.undo(undo.id, original: undo.message, owner: owner)
+      }
+      undoable[inbox.id] = nil
+      return
+    }
     undoable[inbox.id] = nil
     do {
       try await update { state in
@@ -278,6 +333,7 @@ public actor MailboxWorker {
   }
 
   func dispatch(_ recovery: (UUID, Recovery)?) async throws {
+    if let imap { return try await dispatchIMAP(imap, recovery) }
     if let (id, action) = recovery {
       try await update { state in
         guard let head = state.pending?.first, head.id == id, head.count >= 5 else {
@@ -383,6 +439,11 @@ public actor MailboxWorker {
 
   private func synchronize() async throws {
     let started = Date(timeIntervalSince1970: Double(now()) / 1000).ISO8601Format(.init(includingFractionalSeconds: true))
+    if let imap {
+      settled.removeAll()
+      failedFolders.removeAll()
+      return try await synchronizeIMAP(imap, folder: "INBOX", started: started)
+    }
     if let graph {
       historyRun = .init()
       failedFolders.removeAll()
@@ -434,6 +495,21 @@ public actor MailboxWorker {
       do {
         var (base, state) = try await read()
         guard !base.cacheOnly else { throw MailboxFailure.unavailable }
+        if let imap, var current = state.imap {
+          guard let folder = current.folders.filter(\.selectable).sorted(by: { $0.priority < $1.priority })
+            .first(where: { !settled.contains($0.name) && !failedFolders.contains($0.name) }) else { return false }
+          let step: (files: [String: String], settled: Bool)
+          do { step = try await imap.backfill(&current, folder: folder.name, store: store) }
+          catch IMAPFailure.missingFolder {
+            failedFolders.insert(folder.name)
+            return true
+          }
+          try Task.checkCancellation()
+          paused = false
+          try await commit(current.snapshot(), over: base, files: step.files)
+          if step.settled { settled.insert(folder.name) }
+          return true
+        }
         if let graph {
           guard state.checkpoint.kind == "graph-current" else { return false }
           if roles.isEmpty { roles = try await graph.discover() }
@@ -479,6 +555,12 @@ public actor MailboxWorker {
       throw MailboxFailure.invalidated
     }
     let (base, state) = try await read(displayOnly: true)
+    if let current = state.imap {
+      guard let history = current.history?.first(where: { $0.folder.utf8.elementsEqual(folder.utf8) }) else { return [] }
+      let messages = try await history.page(index, from: store)
+      try await checkRevision()
+      return imapRows(messages, state: current, inbox: inbox, revision: base.revision.number)
+    }
     let pass = state.graphHistory?.folders.first { $0.folder == folder }?.history
     guard let history = pass ?? state.history else { return [] }
     func checkRevision() async throws {
@@ -675,6 +757,18 @@ extension MailboxWorker {
   }
 
   public func folder(_ label: String, in inbox: Inbox) async throws -> [Row] {
+    if let imap {
+      let (base, state) = try await read(displayOnly: true)
+      guard windows[inbox.id] != nil, state.imap?.folders.contains(where: {
+        $0.selectable && $0.name.utf8.elementsEqual(label.utf8)
+      }) == true else { throw MailboxFailure.invalidated }
+      if !base.cacheOnly {
+        try await synchronizeIMAP(imap, folder: label, started: Date().ISO8601Format(.init(includingFractionalSeconds: true)))
+      }
+      guard let current = try await read(displayOnly: true).1.imap, let cache = current.cache(label),
+        windows[inbox.id] != nil else { throw MailboxFailure.unavailable }
+      return imapRows(cache.messages, state: current, inbox: inbox)
+    }
     guard let graph, windows[inbox.id] != nil, GraphReader.valid(label), label != "INBOX",
       ["ARCHIVE", "TRASH", "SPAM", "SENT"].contains(label) || published?.labels?.contains(where: { $0.id == label }) == true
     else { throw MailboxFailure.invalidated }
@@ -689,11 +783,20 @@ extension MailboxWorker {
   }
 
   public func search(_ query: String, in inbox: Inbox) async throws -> [Row] {
-    guard let graph, windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
+    guard windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
     let token = UUID()
     searches[inbox.id] = token
-    let (base, _) = try await read()
+    let (base, original) = try await read()
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
+    if let imap, let state = original.imap {
+      let result = try await imap.search(query, in: state)
+      let (latest, _) = try await read()
+      guard searches[inbox.id] == token, latest.revision == base.revision, !latest.cacheOnly,
+        windows[inbox.id] != nil else { throw MailboxFailure.conflict }
+      searchLimited = result.limited
+      return imapRows(result.rows, state: state, inbox: inbox, revision: base.revision.number)
+    }
+    guard let graph else { throw MailboxFailure.invalidated }
     if roles.isEmpty { roles = try await graph.discover() }
     let results = try await graph.search(query, roles: roles)
     let (latest, state) = try await read()
@@ -758,5 +861,102 @@ extension MailboxWorker {
       guard try await categoryRequest(.deleteCategory(id: id), in: inbox).status == 204 else { throw MailboxFailure.unavailable }
       return nil
     }
+  }
+}
+
+extension MailboxWorker {
+  private func imapRows(_ rows: [IMAPState.Message], state: IMAPState, inbox: Inbox, revision: Int? = nil) -> [Row] {
+    rows.compactMap { original in
+      guard let message = state.visible([original]).first else { return nil }
+      return Row(window: inbox.id, message: message, imap: original, folder: original.folder, searchRevision: revision)
+    }
+  }
+
+  private func changeIMAP(expectedRevision: Int? = nil, _ operation: (inout IMAPState) throws -> Void) async throws {
+    try await update(expectedRevision: expectedRevision) { state in
+      guard var current = state.imap else { throw MailboxFailure.invalidated }
+      try operation(&current)
+      state = current.snapshot()
+    }
+  }
+
+  private func synchronizeIMAP(_ imap: IMAPReader, folder: String, started: String) async throws {
+    for attempt in 0...2 {
+      do {
+        let (base, state) = try await read()
+        guard let current = state.imap, !base.cacheOnly else { throw MailboxFailure.unavailable }
+        let (next, arrivals) = try await imap.synchronize(current, folder: folder, started: started)
+        try Task.checkCancellation()
+        try await commit(next.snapshot(), over: base, files: mailbox is any GmailHistoryStore ? [:] : nil)
+        if !arrivals.isEmpty { arrived(arrivals) }
+        return
+      } catch MailboxFailure.conflict where attempt < 2 { continue }
+    }
+  }
+
+  private func dispatchIMAP(_ imap: IMAPReader, _ recovery: (UUID, Recovery)?) async throws {
+    if let (token, recovery) = recovery {
+      guard let blockedMove, token == blockedMove.token, recovery == .discard else { throw MailboxFailure.invalidated }
+      try await changeIMAP { state in
+        guard state.pending?.first?.id == blockedMove.id, state.pending?.first?.blocked == true
+        else { throw MailboxFailure.invalidated }
+        state.pending?.removeFirst()
+      }
+    }
+    while true {
+      try Task.checkCancellation()
+      let (base, state) = try await read()
+      publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
+      guard !base.cacheOnly, let head = state.imap?.pending?.first else { return }
+      let outcome: IMAPReader.Outcome
+      do {
+        outcome = try await imap.apply(head) {
+          try await self.changeIMAP { current in
+            guard current.pending?.first == head else { throw MailboxFailure.conflict }
+            current.pending?[0].attempts = 1
+          }
+        }
+      } catch is IMAPFailure {
+        outcome = .refused
+      }
+      try await changeIMAP { current in
+        var expected = head
+        if head.action.destination != nil && current.pending?.first?.attempts == 1 { expected.attempts = 1 }
+        guard current.pending?.first == expected else { throw MailboxFailure.conflict }
+        switch outcome {
+        case .copied(let copy): current.pending?[0].copied = copy
+        case .applied(let copy): current.finish(head, moved: copy, refused: false)
+        case .refused:
+          if head.quiet != true { rejected = UUID(uuidString: head.id) ?? UUID() }
+          current.finish(head, moved: nil, refused: true)
+        }
+      }
+    }
+  }
+
+  /// One active connection watch. Its owner cancels this call on background or removal.
+  public func watchIMAP() async throws {
+    guard let imap, !watching else { throw MailboxFailure.invalidated }
+    watching = true
+    defer { watching = false }
+    var delay = 5
+    while true {
+      try Task.checkCancellation()
+      let (base, state) = try await read()
+      guard !base.cacheOnly, state.imap?.capabilities?.idle == true else { return }
+      do {
+        if try await imap.wait(seconds: 300) { try await refresh(allowBackfill: { false }) }
+        delay = 5
+      } catch MailboxFailure.unavailable {
+        try await Task.sleep(for: .seconds(delay))
+        delay = min(delay * 2, 300)
+      }
+    }
+  }
+
+  public func imapID(_ row: Row, in inbox: Inbox) throws -> IMAPMessageID {
+    try validate(row, in: inbox)
+    guard let item = row.imap else { throw MailboxFailure.invalidated }
+    return IMAPMessageID(scope: scope, folder: item.folder, uidValidity: item.uidValidity, uid: item.uid)
   }
 }

@@ -159,3 +159,14 @@ import PrivateInbox
     try await run { try await vault.purge(notice: notice) }
   }
 }
+
+extension AppleSession {
+  public func repairIMAP(account: MailboxScope.Account, connection: String, profile: String,
+    password: String, smtpPassword: String? = nil) async throws
+  {
+    try await run {
+      try await vault.repairIMAP(account: account.id, connection: connection, profile: profile,
+        password: password, smtpPassword: smtpPassword)
+    }
+  }
+}

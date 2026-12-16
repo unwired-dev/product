@@ -2,10 +2,10 @@ import Foundation
 import MailContent
 import MailDomain
 
-// The ordinary Gmail and Graph subset of draft-model.ts. Keep special
+// The ordinary delivery subset of draft-model.ts. Keep special
 // requests and newer shapes opaque to this processor and intact on every CAS.
 public struct OutboxEntry: Codable, Equatable, Sendable {
-  public enum State: String, Codable, Sendable { case waiting, queued, sending, unknown, failed }
+  public enum State: String, Codable, Sendable { case waiting, queued, sending, filing, unknown, failed }
   enum Claim: String, Codable { case requested, held }
   public let id: String
   public let draft: Draft
@@ -81,7 +81,7 @@ extension DraftDocument {
           entry.id == entry.draft.id, entry.sendAt.isFinite, entry.message.size >= 0,
           entry.boundary != nil || entry.messageId != nil,
           entry.state != .waiting || entry.claim == nil,
-          entry.state != .sending || entry.claim == .held else { return nil }
+          ![.sending, .filing].contains(entry.state) || entry.claim == .held else { return nil }
         try entry.draft.validate()
         return entry
       }
@@ -148,5 +148,26 @@ extension DraftDocument {
       latest.sort { $0.sentAt < $1.sentAt }
       delivery["sent"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(latest.suffix(20)))
     }
+  }
+}
+
+extension OutboxEntry {
+  // The writer puts the whole header block before the first asset. Strip
+  // Bcc including folded continuations only from the SMTP projection.
+  func envelope() throws -> (message: FrozenMessage, recipients: [String]) {
+    guard let first = message.segments.first?.text, let end = first.range(of: "\r\n\r\n"), messageId != nil
+    else { throw DraftFailure.invalid }
+    var hide = false
+    let visible = headers.filter { line in
+      if !line.hasPrefix(" ") && !line.hasPrefix("\t") {
+        hide = line.lowercased().hasPrefix("bcc:")
+      }
+      return !hide
+    }
+    let text = visible.joined(separator: "\r\n") + first[end.lowerBound...]
+    let size = message.size - (first.utf8.count - text.utf8.count)
+    let recipients = (draft.to + draft.cc + draft.bcc).map(\.address)
+    guard size > 0, (1...1000).contains(recipients.count) else { throw DraftFailure.invalid }
+    return (FrozenMessage(segments: [.init(text)] + message.segments.dropFirst(), size: size, threadId: nil), recipients)
   }
 }

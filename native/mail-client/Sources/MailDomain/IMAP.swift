@@ -1,0 +1,27 @@
+import Foundation
+
+// Requests are scoped to one registered mailbox. Only the vault sees the credentials.
+public enum IMAPRequest: Sendable {
+  case open, capabilities, list
+  case examine(String), select(String)
+  case newest(count: Int, total: Int), from(UInt32), envelopes([UInt32]), flags([UInt32])
+  case search(String, text: String), sent(String, messageID: String)
+  case idle(String, seconds: Int)
+  case mark(UInt32, flag: Flag, set: Bool)
+  case move(UInt32, to: String), copy(UInt32, to: String), expunge(UInt32)
+  case history(String, above: UInt32, below: UInt32?, known: [UInt32])
+
+  public enum Flag: String, Sendable { case seen, flagged, deleted }
+}
+
+public protocol IMAPTransport: MailboxStore {
+  var isIMAP: Bool { get }
+  func imap(_ request: IMAPRequest, session: String) async throws -> Data
+  func closeIMAP(_ session: String) async
+}
+
+public enum IMAPFailure: Error { case missingFolder, rejected }
+
+public protocol IMAPBodyStore: IMAPTransport {
+  func source() async throws -> any MessageSource
+}

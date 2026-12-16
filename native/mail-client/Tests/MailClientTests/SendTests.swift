@@ -7,9 +7,33 @@ import Testing
 
 // Only storage, time, Convex and providers are synthetic. Each restart discards
 // every engine object. The provider accepts duplicates so the trace exposes them.
-@MainActor private final class DeliveryFixture: DraftFixture, DeliveryOperations {
+@MainActor private final class DeliveryFixture: DraftFixture, SMTPDelivery {
+  let server = IMAPFixture()
+  var recipients = [String]()
+  var appended = [FrozenMessage]()
+
+  func smtp(_ message: FrozenMessage, recipients: [String], from mailbox: DeliveryMailbox,
+    permitted: @escaping @MainActor () -> Bool) async -> Submission
+  {
+    self.recipients = recipients
+    return await submit(message, prepared: nil, from: mailbox, permitted: permitted)
+  }
+
+  func imap(_ mailbox: DeliveryMailbox) throws -> any IMAPTransport { server }
+
+  func append(_ message: FrozenMessage, folder: String, session: String, from mailbox: DeliveryMailbox,
+    permitted: @escaping @MainActor () -> Bool) async throws
+  {
+    #expect(permitted() && folder == "Filed")
+    let state = try await reopen().list(profile: "personal").first?.state
+    #expect(state == .filing)
+    appended.append(message)
+    await server.copies(1)
+    throw MailboxFailure.unavailable
+  }
+
   var time = 0.0
-  var provider = ConsentProvider.gmail
+  var provider = DeliveryProvider.gmail
   var graphPage = GmailReply(status: 200, body: #"{"value":[]}"#)
   var graphQueries = [String]()
   var preparations = [String]()
@@ -636,3 +660,50 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
     #expect(process.terminationStatus == 0)
   }
 #endif
+
+@Test @MainActor func smtpLostAppendOnlyReconcilesFiling() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  var draft = try vault.draft()
+  draft.cc = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"cc@example.org"}]"#.utf8))
+  draft.bcc = try JSONDecoder().decode([Draft.Recipient].self, from: Data("""
+    [{"address":"hidden@example.org","name":"A very long recipient display name to fold this field"},
+     {"address":"second@example.org"}]
+    """.utf8))
+  let entry = try await vault.admit(draft)
+  vault.time = entry.sendAt
+  let filing = try #require(try await vault.run())
+  #expect(filing.state == .filing)
+  #expect(vault.recipients == ["to@example.org", "cc@example.org", "hidden@example.org", "second@example.org"])
+  let text = try #require(vault.submissions.first?.segments.first?.text)
+  #expect(!text.contains("Bcc:") && !text.contains("hidden@") && !text.contains("second@"))
+  #expect(vault.appended == [entry.message])
+  #expect(entry.message.segments.first?.text?.contains("Bcc:") == true)
+  await #expect(throws: DraftFailure.stale) { try await vault.reopen().undo(filing, profile: "personal") }
+  #expect(try await vault.run() == nil)
+  #expect(vault.submissions.count == 1 && vault.appended.count == 1)
+}
+
+@Test @MainActor func smtpUnknownRequiresOneCopy() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  vault.answer = .unknown
+  let entry = try await vault.admit()
+  vault.time = entry.sendAt
+  #expect(try await vault.run()?.state == .unknown)
+  await vault.server.copies(2)
+  #expect(try await vault.run()?.state == .unknown)
+  await vault.server.copies(1)
+  #expect(try await vault.run() == nil)
+  #expect(vault.submissions.count == 1 && vault.appended.isEmpty)
+}
+
+@Test @MainActor func smtpRequiresAnUnambiguousDestinationAtHandoff() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let entry = try await vault.admit()
+  vault.time = entry.sendAt
+  await vault.server.duplicateRole()
+  #expect(try await vault.run()?.problem == .sentFolder)
+  #expect(vault.submissions.isEmpty)
+}

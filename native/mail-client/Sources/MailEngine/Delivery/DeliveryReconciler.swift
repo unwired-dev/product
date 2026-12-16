@@ -21,6 +21,28 @@ import MailDomain
     }
   }
 
+  // SMTP ambiguity permits a lookup only. APPEND requires a durable acceptance.
+  func sentCopy(_ entry: OutboxEntry, from mailbox: DeliveryMailbox,
+    permitted: @escaping @MainActor () -> Bool) async throws -> String?
+  {
+    guard let smtp = vault as? any SMTPDelivery, let id = entry.messageId,
+      mailbox.provider == .imap else { throw DraftFailure.invalid }
+    let reader = IMAPReader(transport: try smtp.imap(mailbox))
+    return try await reader.session { session in
+      guard let folder = try await session.listing().folders.unique("sent") else { throw DeliveryFailure.sentFolder }
+      let matches: IMAPReader.Matches = try await session.read(.sent(folder, messageID: id))
+      try matches.validate(limit: 2)
+      guard permitted(), try vault.sender(mailbox.connection) == mailbox else { throw DraftFailure.stale }
+      if entry.state != .filing { return matches.total == 1 ? id : nil }
+      if matches.total == 0 {
+        try await smtp.append(entry.message, folder: folder, session: session.id, from: mailbox) {
+          permitted() && (try? vault.sender(mailbox.connection)) == mailbox
+        }
+      }
+      return id
+    }
+  }
+
   private struct ID: Decodable { let id: String }
   private struct Page: Decodable { let messages: [ID]? }
   private struct Metadata: Decodable {
@@ -32,7 +54,10 @@ import MailDomain
     let payload: Payload
   }
 
-  func find(_ entry: OutboxEntry, from mailbox: DeliveryMailbox, permitted: () -> Bool) async throws -> String? {
+  func find(_ entry: OutboxEntry, from mailbox: DeliveryMailbox, permitted: @escaping @MainActor () -> Bool) async throws -> String? {
+    if mailbox.provider == .imap {
+      return try await sentCopy(entry, from: mailbox, permitted: permitted)
+    }
     if mailbox.provider == .microsoft {
       guard let id = entry.messageId else { return nil }
       let path = GraphReader.root + GraphReader.path("SENT") + "/messages"
@@ -70,12 +95,13 @@ import MailDomain
 }
 
 enum DeliveryAnswer {
+  case accepted
   case sent(String?)
   case failed(DeliveryFailure)
   case queued(DeliveryFailure)
   case unknown
 
-  init(_ result: Submission, provider: ConsentProvider) {
+  init(_ result: Submission, provider: DeliveryProvider) {
     switch result {
     case .unavailable: self = .queued(.offline)
     case .authorization: self = .failed(.authorization)
@@ -87,7 +113,7 @@ enum DeliveryAnswer {
       case 200...299:
         struct Accepted: Decodable { let id: String }
         let id = try? JSONDecoder().decode(Accepted.self, from: Data(reply.body.utf8)).id
-        self = .sent(id == "" ? nil : id)
+        self = provider == .imap ? .accepted : .sent(id == "" ? nil : id)
       case 429: self = .queued(.rateLimited)
       case 403 where provider == .gmail && Self.rateLimited(reply.body): self = .queued(.rateLimited)
       case 401, 403: self = .failed(.authorization)

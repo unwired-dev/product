@@ -9,6 +9,7 @@
     case authorizedRecovery, rotationRecovery, revokedRead, profileAssignment
     case identitySeparation, removalFence, redirectBinding
     case scopedCommit, lockedStore, restart, singleEffect, passiveDocument, plainFallback
+    case imapReset, imapIdle, imapMove, passwordRepair, hiddenBcc, lostAppend, smtpEvidence
     case graphCheckpoint, graphMove, graphSearch, graphFiles, graphBodyCache, graphHandoff, graphPreparation
     case historyExpiry, backfillRestart, moveRecovery, blockedQueue, pageExpiry
     case labelRecovery, remoteConsent, sendAuthorization, noResubmission
@@ -63,7 +64,28 @@
   private let settings = "\(client)/Tests/MailClientTests/SettingsTests.swift"
   private let graph = "\(client)/Tests/MailClientTests/GraphTests.swift"
   private let send = "\(client)/Tests/MailClientTests/SendTests.swift"
+  private let imap = "\(client)/Tests/MailClientTests/IMAPTests.swift"
   private let pilot = [
+    Workflow(
+      inputs: [
+        Reference("\(core)/src/imap-inbox.ts", "function createImapInbox("),
+        Reference("\(core)/src/imap-history.ts", "function applyHistoryRead("),
+        Reference("\(core)/src/imap-actions.ts", "const imapRoleFolder ="),
+        maintained("imap-organize", "reuses a durable COPYUID after interrupted deletion instead of copying again"),
+        maintained("imap-history", "replaces a paused Archive page when a new UIDVALIDITY reuses its UIDs on relaunch"),
+        maintained("imap-send", "files the copy again after a lost answer or a relaunch, without a second copy or submission"),
+        Reference("native/private-inbox/Tests/PrivateInboxTests/ProviderMailboxTests.swift",
+          "func swiftMailUsesTheCertificationMailboxes("),
+      ],
+      owner: Reference("\(client)/Sources/MailEngine/IMAP/IMAPReader.swift", "struct IMAPReader"),
+      scenarios: [
+        Scenario(test: Reference(imap, "func imapResetSearchAndCancellation("), covers: [.imapReset, .imapIdle]),
+        Scenario(test: Reference(imap, "func imapInterruptedMove("), covers: [.imapMove]),
+        Scenario(test: Reference(send, "func smtpLostAppendOnlyReconcilesFiling("), covers: [.hiddenBcc, .lostAppend]),
+        Scenario(test: Reference(send, "func smtpUnknownRequiresOneCopy("), covers: [.smtpEvidence]),
+        Scenario(test: Reference("native/private-inbox/integration/MailboxAdapterTests.swift",
+          "func encryptedIMAPRepairAndSMTPFiling("), covers: [.passwordRepair, .hiddenBcc, .scopedCommit]),
+      ]),
     Workflow(
       inputs: [
         Reference("\(core)/src/graph-reader.ts", "function createGraphReader("),

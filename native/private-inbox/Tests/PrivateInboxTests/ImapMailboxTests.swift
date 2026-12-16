@@ -34,11 +34,12 @@ final class ControlledImap: ImapProvider, @unchecked Sendable {
   }
   // Sessions opened, in order; with `holdFolders`, a session's folder listing waits for its close.
   var holdFolders = false
+  var sentFolder = false
   private var opened: [ControlledImapSession] = []
   func sessions() -> [ControlledImapSession] { lock.withLock { opened } }
   func open(_ account: ImapAccount, password: String) async throws -> any ImapSession {
     try record("open", password)
-    let session = ControlledImapSession(hold: holdFolders)
+    let session = ControlledImapSession(hold: holdFolders, sentFolder: sentFolder)
     lock.withLock { opened.append(session) }
     return session
   }
@@ -77,7 +78,8 @@ final class ControlledImapSession: ImapSession, @unchecked Sendable {
   private var idling: CheckedContinuation<Void, Never>?
   private var ended = false
   private var issued: [String] = []
-  init(hold: Bool) { self.hold = hold }
+  private let sentFolder: Bool
+  init(hold: Bool, sentFolder: Bool = false) { self.hold = hold; self.sentFolder = sentFolder }
 
   var waiting: Bool { lock.withLock { held != nil || idling != nil } }
   var closed: Bool { lock.withLock { ended } }
@@ -116,7 +118,8 @@ final class ControlledImapSession: ImapSession, @unchecked Sendable {
       await withCheckedContinuation { continuation in lock.withLock { held = continuation } }
     }
     return ImapListing(
-      folders: [ImapListedFolder(name: "INBOX", attributes: ["\\HasNoChildren"], delimiter: "/")])
+      folders: [ImapListedFolder(name: "INBOX", attributes: ["\\HasNoChildren"], delimiter: "/")]
+        + (sentFolder ? [ImapListedFolder(name: "Filed", attributes: ["\\Sent"], delimiter: "/")] : []))
   }
   func select(_ folder: String) async throws -> UInt32 {
     command("select \(folder)")

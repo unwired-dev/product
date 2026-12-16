@@ -55,7 +55,7 @@ private struct AppleDrafts: DeliveryOperations {
 extension AppleDrafts {
   func sender(_ connection: String) throws -> DeliveryMailbox? {
     guard let sender = try session.read({ try access.sender(connection) }),
-      let provider = ConsentProvider(rawValue: sender.provider.rawValue) else { return nil }
+      let provider = DeliveryProvider(rawValue: sender.provider.rawValue) else { return nil }
     return DeliveryMailbox(connection: connection, address: sender.address,
       epoch: sender.epoch, generation: sender.generation, provider: provider,
       access: sender.refused ? .authorizationRequired : sender.verified ? .verified : .cached)
@@ -65,7 +65,7 @@ extension AppleDrafts {
     try session.beginCommand()
     defer { session.endCommand() }
     guard try sender(mailbox.connection) == mailbox else { throw DraftFailure.stale }
-    let target = SessionMailbox(id: mailbox.connection, consent: mailbox.provider, access: mailbox.access)
+    let target = SessionMailbox(id: mailbox.connection, consent: ConsentProvider(rawValue: mailbox.provider.rawValue), access: mailbox.access)
     do {
       try await session.checkRevocation()
       try await session.verify(target)
@@ -143,5 +143,30 @@ extension AppleDrafts {
       try await access.sent(connection: mailbox.connection, generation: mailbox.generation, message: message)
     }
     return GmailReply(status: reply.status, body: reply.body)
+  }
+}
+
+extension AppleDrafts: SMTPDelivery {
+  func imap(_ mailbox: DeliveryMailbox) throws -> any IMAPTransport {
+    AppleMailbox(try access.imap(connection: mailbox.connection, generation: mailbox.generation))
+  }
+
+  func smtp(_ message: FrozenMessage, recipients: [String], from mailbox: DeliveryMailbox,
+    permitted: @escaping @MainActor () -> Bool) async -> Submission
+  {
+    await submission {
+      do {
+        try await access.smtp(segments(message), recipients: recipients, connection: mailbox.connection,
+          generation: mailbox.generation, permitted: permitted)
+        return (200, "")
+      } catch DraftAccess.Refusal.rejected { return (400, "") }
+    }
+  }
+
+  func append(_ message: FrozenMessage, folder: String, session: String, from mailbox: DeliveryMailbox,
+    permitted: @escaping @MainActor () -> Bool) async throws
+  {
+    try await access.append(segments(message), folder: folder, session: session, connection: mailbox.connection,
+      generation: mailbox.generation, permitted: permitted)
   }
 }
