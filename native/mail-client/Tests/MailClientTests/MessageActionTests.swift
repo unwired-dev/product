@@ -68,7 +68,9 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   private var cached: String?
   private(set) var rawReads = 0
 
-  func oldBody() { cached = #"{"version":2,"id":"m1","text":"old","attachments":[]}"# }
+  func oldBody() {
+    cached = #"{"version":2,"id":"m1","text":"old","attachments":[],"headers":{"from":"pat@example.org"}}"#
+  }
   func malformedBody() {
     oldBody()
     rawSource = Data("Content-Type: text/plain\r\nContent-Type: text/html\r\n\r\nbody".utf8)
@@ -96,7 +98,7 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
     rawReads += 1
     if let rawSource { return rawSource }
     let field = header.map { "List-Unsubscribe: \($0)\r\n" } ?? ""
-    return Data("From: Pat <pat@example.org>\r\n\(field)Content-Type: text/plain\r\n\r\nold".utf8)
+    return Data("From: Pat <pat@example.org>\r\nReply-To: team@example.org\r\n\(field)Content-Type: text/plain\r\n\r\nold".utf8)
   }
   func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision) throws(MailboxFailure) {
     guard revision == (try read()).revision else { throw .conflict }
@@ -110,7 +112,7 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
     var values: [String: Any] = ["version": 2, "id": id, "text": "body <script>", "attachments": []]
     values["calendar"] = calendar
     var headers = ["messageId": "<meeting@example.org>", "from": "Pat <pat@example.org>",
-      "listUnsubscribePost": "List-Unsubscribe=One-Click"]
+      "to": "from@example.org", "listUnsubscribePost": "List-Unsubscribe=One-Click"]
     headers["listId"] = listID
     headers["listUnsubscribe"] = header
     values["headers"] = headers
@@ -132,6 +134,7 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   for _ in 0..<2 {
     let reader = try await letters.open()
     #expect((reader.unsubscribe != nil) == offered)
+    #expect(reader.correspondence?["reply-to"] == "team@example.org")
   }
   #expect(await letters.rawReads == 1)
 }

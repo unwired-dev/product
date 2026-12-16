@@ -120,7 +120,7 @@ extension MailboxWorker {
     try Task.checkCancellation()
     guard let graph else {
       let fallback: ReaderContent? = saved.map { ($0.body, cached?.attachments ?? [], nil, cached?.calendar, cached?.headers) }
-      if let fallback, !actions || (cached?.headers != nil && saved?.complete == true) { return fallback }
+      if let fallback, !actions || (cached?.headers?.correspondence != nil && saved?.complete == true) { return fallback }
       let access = try await bodyAccess(row, in: inbox)
       guard imap == nil, let source = mailbox as? any GmailSource, !access.cacheOnly else {
         if let fallback { return fallback }
@@ -166,7 +166,7 @@ extension MailboxWorker {
     let fallback = saved?.body
     let readable = fallback?.rich != nil || fallback?.plainText.isEmpty == false || !files.isEmpty
     let complete = readable && identified && saved?.complete == true
-    if let fallback, readable, access.cacheOnly || complete && (!actions || cached?.headers != nil) {
+    if let fallback, readable, access.cacheOnly || complete && (!actions || cached?.headers?.correspondence != nil) {
       return (fallback, files, nil, cached?.calendar, cached?.headers)
     }
     guard !access.cacheOnly else { throw MailboxFailure.unavailable }

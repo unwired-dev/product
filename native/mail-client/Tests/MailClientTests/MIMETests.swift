@@ -56,7 +56,7 @@ private func mime(_ text: String) throws -> MIMEMessage {
     Body
     """)
   let cached = try JSONEncoder().encode(parsed.headers)
-  let fields = try JSONDecoder().decode(ActionHeaders.self, from: cached).correspondence
+  let fields = try #require(JSONDecoder().decode(ActionHeaders.self, from: cached).correspondence)
   #expect(!String(decoding: cached, as: UTF8.self).contains("secret"))
   let sender = Draft.Sender(connection: "home", address: "me@example.org")
   let reply = sender.response(.replyAll, message: "one", subject: "Plan", headers: fields,
@@ -281,6 +281,7 @@ private actor Transfer: RemoteImages {
   await source.replace(input)
   #expect(try await reader.download(at: 0) == "file")
   #expect(await source.saved == Data([1, 0, 255]))
+  let forwarded = reader.forwardedFile(descriptor)
   await source.holdSave()
   let saving = Task { try await reader.download(at: 0) }
   var writes = source.writes.stream.makeAsyncIterator()
@@ -289,6 +290,10 @@ private actor Transfer: RemoteImages {
   await source.finishSave()
   await #expect(throws: MailboxFailure.invalidated) { _ = try await saving.value }
   #expect(await source.saved == nil)
+  #expect(try await forwarded() == Data([1, 0, 255]))
+  await source.replace(try MIMEInput(message: id, bytes: Data(other.utf8)))
+  await #expect(throws: (any Error).self) { _ = try await forwarded() }
+  await source.replace(input)
   let stale = IMAPMessageID(scope: scope, folder: "INBOX", uidValidity: 6, uid: 11)
   await #expect(throws: MailboxFailure.invalidated) {
     _ = try await MessageReader.open(stale, from: source, transfer: { Transfer() })

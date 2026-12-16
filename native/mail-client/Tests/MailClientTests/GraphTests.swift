@@ -339,13 +339,14 @@
     try await worker.refresh(allowBackfill: { false })
     let rows = try await snapshot(inbox).rows
     let meeting = try #require(rows.first { $0.message.subject == "Meeting" })
-    let old = #"{"version":2,"id":"\#(meeting.message.id)","text":"old","attachments":[]}"#
+    let old = #"{"version":2,"id":"\#(meeting.message.id)","text":"old","attachments":[],"headers":{"from":"old@example.org","messageId":"<old@example.org>"}}"#
     try await store.cache(old, id: meeting.message.id, protectedIDs: [], revision: store.read().revision)
     let reads = await store.bodyReads
     #expect(try await worker.reader(meeting, in: inbox).plainText == "old")
     #expect(await store.bodyReads == reads)
     let request = try await worker.presentation(meeting, in: inbox) { NoImages() }
     #expect(await store.bodyReads == reads + 1)
+    #expect(request.correspondence != nil)
     #expect(request.invitation?.uid == "project")
     #expect(request.unsubscribe?.identity == "team.example.org")
     let oversized = try #require(rows.first { $0.message.subject == "Oversized" })

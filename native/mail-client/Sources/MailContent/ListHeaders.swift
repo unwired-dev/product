@@ -7,8 +7,14 @@ package struct ActionHeaders: Codable, Sendable {
 
   private var replyTo, to, cc, date, inReplyTo, references: String?
 
-  package var correspondence: [String: String] {
-    ["from": from, "reply-to": replyTo, "to": to, "cc": cc, "date": date,
+  // Older Swift v2 entries retained From and Message-ID only. A complete parse
+  // can legitimately have no To, Cc or Reply-To, so record the distinction.
+  private var correspondenceRead: Bool?
+
+  package var correspondence: [String: String]? {
+    guard correspondenceRead == true || [replyTo, to, cc, date, inReplyTo, references].contains(where: { $0 != nil })
+    else { return nil }
+    return ["from": from, "reply-to": replyTo, "to": to, "cc": cc, "date": date,
       "message-id": messageId, "in-reply-to": inReplyTo, "references": references].compactMapValues { $0 }
   }
 
@@ -17,6 +23,7 @@ package struct ActionHeaders: Codable, Sendable {
       guard let values = fields[name], values.count == 1, values[0].utf8.count <= 65536 else { return nil }
       return values[0]
     }
+    correspondenceRead = true
     from = single("from")
     replyTo = single("reply-to")
     to = single("to")

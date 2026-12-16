@@ -80,6 +80,7 @@ extension InboxConnection {
   var readerWidth: CGFloat = 0
   var hasAccount: Bool { outbox != nil }
   var query = ""
+  var searchFocused = false
   var searching = false { didSet { if !searching { query = "" } } }
   var failure = false
   var undo: OutboxEntry?
@@ -273,8 +274,13 @@ extension InboxConnection {
     }
   }
 
+  var canRespond: Bool {
+    connection.canSend && inbox.body != nil && (!hasAccount || inbox.presentation?.correspondence != nil)
+      && !opening && composer == nil
+  }
+
   func respond(_ kind: Draft.Response.Kind) {
-    guard let message = inbox.selected?.message, let body = inbox.body else { return }
+    guard canRespond, let message = inbox.selected?.message, let body = inbox.body else { return }
     let reader = inbox.presentation
     if kind == .forward, reader?.attachmentFailure != nil { failure = true; return }
     // The search index may include Bcc. Only the opened body supplies correspondence headers.
@@ -284,7 +290,8 @@ extension InboxConnection {
     let draft = connection.sender.response(kind, message: message.id, thread: message.threadId,
       subject: message.subject, headers: headers, received: message.receivedAt, readable: body.plainText,
       identities: identities, files: reader?.attachments ?? [])
-    open(new: draft, forwarding: kind == .forward ? reader : nil)
+    let files = kind == .forward ? reader.map { $0.attachments.map($0.forwardedFile) } : nil
+    open(new: draft, forwarding: files)
   }
 
   var recoveryProfile: String? {
@@ -314,7 +321,7 @@ extension InboxConnection {
   }
 
   func open(new: Draft? = nil, id: String? = nil, recovering: Bool = false, reminder: Bool = false,
-    forwarding: MessageReader? = nil) {
+    forwarding: [@Sendable () async throws -> Data]? = nil) {
     guard !retired, !opening, composer == nil, id != nil || connection.canSend else { return }
     opening = true
     Task { [self] in
@@ -349,8 +356,8 @@ extension InboxConnection {
         composer?.mobileOwner = self
         composer?.onKeepEditing = { [weak self] in self?.pending = nil }
         if let forwarding, let composer, let assets = new?.attachments {
-          for (index, asset) in assets.enumerated() {
-            await composer.importForwardedFile(asset) { try await forwarding.attachmentBytes(at: index) }
+          for (asset, read) in zip(assets, forwarding) {
+            await composer.importForwardedFile(asset, read: read)
           }
         }
       } catch { failure = true }

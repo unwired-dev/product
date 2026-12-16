@@ -104,8 +104,8 @@ struct Reader<Document: View>: View {
     #if os(iOS)
       .background {
         if let mobile, UIDevice.current.userInterfaceIdiom == .pad,
-          !mobile.palette, !mobile.account, !mobile.draftList, !mobile.searching, !mobile.failure,
-          mobile.composer == nil, mobile.connection.canSend, model.body != nil, !mobile.opening {
+          !mobile.palette, !mobile.account, !mobile.draftList, !mobile.searchFocused, !mobile.failure,
+          mobile.canRespond {
           Button("Reply") { mobile.respond(.reply) }.keyboardShortcut("r", modifiers: []).hiddenShortcut()
           Button("Reply All") { mobile.respond(.replyAll) }.keyboardShortcut("r", modifiers: .shift).hiddenShortcut()
           Button("Forward") { mobile.respond(.forward) }.keyboardShortcut("f", modifiers: []).hiddenShortcut()
@@ -132,7 +132,7 @@ struct Reader<Document: View>: View {
               Button("Reply") { mobile.respond(.reply) }
               Button("Reply All") { mobile.respond(.replyAll) }
               Button("Forward") { mobile.respond(.forward) }
-            }.disabled(!mobile.connection.canSend || model.body == nil || mobile.composer != nil || mobile.opening)
+            }.disabled(!mobile.canRespond)
           }
           if let reader = model.presentation {
             ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
@@ -153,7 +153,7 @@ struct Reader<Document: View>: View {
   private var archive: some View {
     Button("Archive", systemImage: "archivebox") { model.archive() }
       #if os(iOS)
-        .disabled(mobile?.composer != nil || mobile?.searching == true || mobile?.palette == true)
+        .disabled(mobile?.composer != nil || mobile?.searchFocused == true || mobile?.palette == true)
       #endif
       .keyboardShortcut("e", modifiers: [])
       .disabled(!model.canArchive)

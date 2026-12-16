@@ -67,7 +67,10 @@
             .padding(.horizontal, 20).padding(.bottom, 4)
           }
         }
-        .onChange(of: focused) { if focused { scene.searching = true } }
+        .onChange(of: focused) {
+          scene.searchFocused = focused
+          if focused { scene.searching = true }
+        }
         .onChange(of: scene.searching) { focused = scene.searching }
         .onChange(of: size, initial: true) { scene.compact = size == .compact }
         .onAppear {
@@ -81,6 +84,7 @@
           reader = nil
         }
         .onChange(of: scene.inbox.selection) {
+          if scene.compact && scene.inbox.selection != nil { focused = false }
           mailbox = scene.connection.bookmark()
           reader = scene.inbox.selection.map { scene.connection.bookmark($0.message) }
         }
@@ -251,7 +255,7 @@
       if scene.composer == nil && !scene.account {
         let current = target != nil && inbox.selection == target
         let group = current ? "Selected Message · " + (inbox.selected?.message.subject ?? "") : "Selected Message"
-        let ready = scene.connection.canSend && current && inbox.body != nil && !scene.opening
+        let ready = current && scene.canRespond
         add(group, "Reply", "arrowshape.turn.up.left", enabled: ready) { scene.respond(.reply) }
         if ready { add(group, "Reply All", "arrowshape.turn.up.left.2") { scene.respond(.replyAll) } }
         add(group, "Forward", "arrowshape.turn.up.right", enabled: ready) { scene.respond(.forward) }
