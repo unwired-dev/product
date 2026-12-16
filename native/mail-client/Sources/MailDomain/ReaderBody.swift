@@ -45,7 +45,11 @@ public struct ReaderBody: Sendable {
 
 /// The encrypted v2 cache entry in packages/mail-core/src/body-document.ts.
 public protocol CachedBodyStore: MailboxStore {
-  func body(id: String) async throws -> String?
+  func body(id: String, readOnly: Bool) async throws -> String?
+}
+
+public protocol WritableBodyStore: CachedBodyStore {
+  func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision) async throws(MailboxFailure)
 }
 
 /// Local data for an app-issued placeholder. Never a sender-supplied URL.

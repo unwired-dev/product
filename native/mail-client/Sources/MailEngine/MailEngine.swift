@@ -22,6 +22,21 @@ struct CachedBody: Codable {
   var calendar: String?
   var headers: ActionHeaders?
 
+  static func read(_ mailbox: any MailboxStore, id: String, readOnly: Bool) async throws -> CachedBody? {
+    guard let store = mailbox as? any CachedBodyStore,
+      let source = try await store.body(id: id, readOnly: readOnly),
+      source.utf8.count <= 40 * 1024 * 1024,
+      let body = try? JSONDecoder().decode(CachedBody.self, from: Data(source.utf8)),
+      body.version == 2, body.id == id, body.excluded != true
+    else { return nil }
+    if let files = body.attachments {
+      guard files.count <= 500, files.allSatisfy({
+        $0.size >= 0 && $0.name == safeFilename($0.name) && $0.locator.wholeMatch(of: #/[0-9]+(\.[0-9]+)*/#) != nil
+      }) else { return nil }
+    }
+    return body
+  }
+
   func presentation() -> (body: ReaderBody, complete: Bool) {
     let admitted = images?.admitted ?? []
     var budget = ImageBudget()
@@ -40,6 +55,28 @@ struct CachedBody: Codable {
   }
 }
 
+struct BodyAdmission: Sendable {
+  let revision: MailboxRevision
+  let inbox: [InboxMessage]
+  let now: Int64
+
+  func save(_ body: CachedBody, in store: any WritableBodyStore) async throws {
+    // Match message-body.ts recentWorkingSet. The cached Inbox is capped at 200 rows.
+    let end = Date(timeIntervalSince1970: Double(now) / 1000)
+    let recent = end.addingTimeInterval(-30 * 86400)...end
+    let protectedIDs = inbox.prefix(200).compactMap { row -> String? in
+      guard let date = try? Date.ISO8601FormatStyle().parse(row.receivedAt), recent.contains(date) else { return nil }
+      return row.id
+    }
+    let data = try JSONEncoder().encode(body)
+    try Task.checkCancellation()
+    do {
+      try await store.cache(String(decoding: data, as: UTF8.self), id: body.id,
+        protectedIDs: protectedIDs, revision: revision)
+    } catch MailboxFailure.conflict { } // Each window revalidates the row before presentation.
+  }
+}
+
 extension MailboxWorker {
   public func reader(_ row: Row, in inbox: Inbox) async throws -> ReaderBody {
     if imap != nil, let store = mailbox as? any IMAPBodyStore, try await !bodyAccess(row, in: inbox).cacheOnly {
@@ -54,40 +91,48 @@ extension MailboxWorker {
     return try await content(row, in: inbox).0
   }
 
-  private func cachedBody(_ id: String) async throws -> CachedBody? {
-    guard let store = mailbox as? any CachedBodyStore,
-      let source = try await reads.body(store, id: id),
-      source.utf8.count <= 40 * 1024 * 1024,
-      let body = try? JSONDecoder().decode(CachedBody.self, from: Data(source.utf8)),
-      body.version == 2, body.id == id, body.excluded != true
-    else { return nil }
-    if let files = body.attachments {
-      guard files.count <= 500, files.allSatisfy({
-        $0.size >= 0 && $0.name == safeFilename($0.name) && $0.locator.wholeMatch(of: #/[0-9]+(\.[0-9]+)*/#) != nil
-      }) else { return nil }
+  func cachedBody(_ id: String, readOnly: Bool = false) async throws -> CachedBody? {
+    try await reads.body(.cache(id, readOnly: readOnly), scope: scope) { [mailbox] in
+      try await CachedBody.read(mailbox, id: id, readOnly: readOnly)
     }
-    return body
   }
 
-  private func content(_ row: Row, in inbox: Inbox) async throws -> ReaderContent {
+  private func content(_ row: Row, in inbox: Inbox, actions: Bool = false) async throws -> ReaderContent {
     try validate(row, in: inbox)
     let id = row.message.id
     guard graph == nil || GraphReader.valid(id) else { throw MailboxFailure.invalidated }
+    if graph == nil, imap == nil, row.searchRevision != nil, !actions || !(mailbox is any GmailSource) {
+      let message = row.message
+      let key = ReadScheduler.BodyKey.gmail(id: id, thread: message.threadId, receivedAt: message.receivedAt)
+      let body = try await reads.body(key, scope: scope) { try await self.gmailBody(message) }
+      try Task.checkCancellation()
+      try validate(row, in: inbox)
+      guard let body else { throw MailboxFailure.unavailable }
+      return (body.presentation().body, body.attachments ?? [], nil, body.calendar, body.headers)
+    }
     let cached = try await cachedBody(id)
     try Task.checkCancellation()
     try validate(row, in: inbox)
     let saved = cached?.presentation()
     try Task.checkCancellation()
     guard let graph else {
-      if let saved { return (saved.body, cached?.attachments ?? [], nil, cached?.calendar, cached?.headers) }
+      let fallback: ReaderContent? = saved.map { ($0.body, cached?.attachments ?? [], nil, cached?.calendar, cached?.headers) }
+      if let fallback, !actions || cached?.headers != nil { return fallback }
       guard imap == nil, let source = mailbox as? any GmailSource, try await !bodyAccess(row, in: inbox).cacheOnly else {
+        if let fallback { return fallback }
         throw MailboxFailure.unavailable
       }
-      let mime = try await BodyReads.shared.load(scope) {
-        try await MIMEMessage(bytes: source.source(id: id))
+      do {
+        let mime = try await BodyReads.shared.load(scope) {
+          try await MIMEMessage(bytes: source.source(id: id))
+        }
+        guard try await !bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
+        return try (mime.presentation(), mime.attachments(), nil, try? mime.calendar(), mime.headers)
+      } catch let failure as MailboxFailure where failure == .unavailable || failure == .authorizationRequired {
+        guard let fallback else { throw failure }
+        _ = try await bodyAccess(row, in: inbox)
+        return fallback
       }
-      guard try await !bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
-      return try (mime.presentation(), mime.attachments(), nil, try? mime.calendar(), mime.headers)
     }
     let access = try await bodyAccess(row, in: inbox)
     // Older v2 descriptors have only the MIME path. Refresh them before
@@ -100,7 +145,7 @@ extension MailboxWorker {
     guard !access.cacheOnly else { throw MailboxFailure.unavailable }
     do {
       let result = try await BodyReads.shared.load(scope) {
-        try await graph.body(id, revision: access.admission)
+        try await graph.body(id, admission: access.admission)
       }
       guard try await !bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
       return result
@@ -124,7 +169,7 @@ extension MailboxWorker {
         }
       }
     }
-    let (body, files, failure, calendar, headers) = try await content(row, in: inbox)
+    let (body, files, failure, calendar, headers) = try await content(row, in: inbox, actions: true)
     try validate(row, in: inbox)
     var downloads: MessageReader.Downloads?
     if let graph {

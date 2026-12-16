@@ -140,10 +140,11 @@ public struct MailboxSnapshot: Sendable {
   }
 
   public enum Request: Sendable {
-    case profile, labels
+    case profile, labels, search(String)
     case history(after: String)
     case list(label: String?, pageToken: String?)
     case metadata(message: String)
+    case body(message: String, part: String?)
     case modify(message: String, add: [String], remove: [String])
   }
 
@@ -164,6 +165,10 @@ public struct MailboxSnapshot: Sendable {
         result = try await read("history", [
           URLQueryItem(name: "startHistoryId", value: id), URLQueryItem(name: "maxResults", value: "100"),
         ])
+      case .search(let query):
+        result = try await read("messages", [
+          URLQueryItem(name: "q", value: query), URLQueryItem(name: "maxResults", value: "50"),
+        ])
       case .list(let label, let token):
         var query = [URLQueryItem]()
         if let label { query.append(URLQueryItem(name: "labelIds", value: label)) }
@@ -173,6 +178,14 @@ public struct MailboxSnapshot: Sendable {
         }
         if let token { query.append(URLQueryItem(name: "pageToken", value: token)) }
         result = try await read("messages", query)
+      case .body(let message, let part):
+        guard Self.validMessage(message) else { throw PrivateInboxError.unavailable }
+        if let part {
+          guard part.wholeMatch(of: #/[0-9A-Za-z_-]+/#) != nil else { throw PrivateInboxError.unavailable }
+          result = try await read("messages/\(message)/attachments/\(part)")
+        } else {
+          result = try await read("messages/\(message)", [URLQueryItem(name: "format", value: "full")])
+        }
       case .metadata(let message):
         guard Self.validMessage(message) else { throw PrivateInboxError.unavailable }
         let headers = ["From", "Subject", "To", "Cc", "Bcc", "Content-Type", "List-Id"]
@@ -282,19 +295,24 @@ extension GmailMailboxAccess {
 }
 
 extension GmailMailboxAccess {
-  public func body(id: String) async throws -> String? {
+  public func body(id: String, readOnly: Bool = false) async throws -> String? {
     try await perform(preflight: true) {
-      try await store.openMessageBody(connection: connection, address: owner.address,
+      if readOnly {
+        let reply = try await store.readMessageBodies(connection: connection, address: owner.address,
+          generation: generation, ids: [id])
+        return (reply["documents"] as? [Any])?.first as? String
+      }
+      return try await store.openMessageBody(connection: connection, address: owner.address,
         generation: generation, id: id)["document"] as? String
     }
   }
 
-  public func cache(_ document: String, id: String, revision: Int) async throws {
-    guard isMicrosoft else { throw PrivateInboxError.mailboxInvalidated }
+  public func cache(_ document: String, id: String, protectedIDs: [String], revision: Int) async throws {
+    guard isMicrosoft || provider == .gmail else { throw PrivateInboxError.mailboxInvalidated }
     try await perform(preflight: true) {
       _ = try await store.commitMessageBody(connection: connection, address: owner.address,
         generation: generation, id: id, admission: ["document": document, "tier": "opened",
-          "protectedIds": [String](), "expectedRevision": Double(revision)])
+          "protectedIds": protectedIDs, "expectedRevision": Double(revision)])
     }
   }
 }

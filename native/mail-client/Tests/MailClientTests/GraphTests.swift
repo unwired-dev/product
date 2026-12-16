@@ -7,8 +7,8 @@
 
   // Keep the maintained Graph fixture alive across worker restarts. Only
   // storage is substituted here. The hosted suite exercises the vault.
-  private actor Outlook: GraphTransport, GmailHistoryStore, GraphBodyStore {
-    let scope = MailboxScope(account: "account", connection: UUID().uuidString, epoch: "original", generation: "session")
+  actor Outlook: GraphTransport, GmailHistoryStore, WritableBodyStore {
+    let scope: MailboxScope
     let isMicrosoft = true
     let provider = Process()
     let input = Pipe(), output = Pipe()
@@ -26,7 +26,8 @@
     private(set) var writes = 0
     private(set) var bytes: Data?
 
-    init(messages: Int = 4, pageSize: Int = 2) throws {
+    init(messages: Int = 4, pageSize: Int = 2, scope: MailboxScope? = nil) throws {
+      self.scope = scope ?? MailboxScope(account: "test", connection: UUID().uuidString, epoch: "1", generation: "1")
       provider.executableURL = URL(filePath: "/usr/bin/env")
       provider.currentDirectoryURL = URL(filePath: #filePath).deletingLastPathComponent()
         .appending(path: "../../../../packages/mail-core").standardizedFileURL
@@ -182,9 +183,9 @@
     }
 
     func offline() { cacheOnly = true }
-    func body(id: String) -> String? { bodies[id] }
+    func body(id: String, readOnly: Bool) -> String? { bodies[id] }
 
-    func cache(_ document: String, id: String, revision: MailboxRevision) throws(MailboxFailure) {
+    func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision) throws(MailboxFailure) {
       guard revision.number == self.revision else { throw .conflict }
       guard try send(["cache": document]).status == 200 else { throw .unavailable }
       bodies[id] = document
@@ -302,7 +303,7 @@
   }
 
   @Test(.timeLimit(.minutes(1))) @MainActor func graphSearchResponseAdvancesOnlyItsOwnRevision() async throws {
-    let store = try Outlook()
+    let store = try Outlook(scope: .init(account: "account", connection: "graph", epoch: "original", generation: "session"))
     defer { Task { await store.close() } }
     try await store.command("bodies")
     let worker = MailboxWorker(mailbox: store, profile: "personal")
@@ -337,7 +338,7 @@
     #expect(try await worker.reader(styled, in: inbox).plainText == "Hello & welcome")
     let hit = try #require(try await worker.search("Transient", in: inbox).first)
     #expect(try await worker.reader(hit, in: inbox).plainText.contains("Synthetic body."))
-    #expect(await store.body(id: hit.message.id) == nil)
+    #expect(await store.body(id: hit.message.id, readOnly: true) == nil)
     let photo = try #require(rows.first { $0.message.subject == "Photo" })
     let online = try #require(try await worker.reader(photo, in: inbox).rich?.inlineImages[0])
     let count = await store.bodyReads
@@ -347,7 +348,7 @@
     // An older cached result needs completion, but its search revision loses
     // authority while the failed provider request is in flight.
     let id = hit.message.id
-    try await store.cache(#"{"version":2,"id":"\#(id)","text":"Earlier"}"#, id: id, revision: store.read().revision)
+    try await store.cache(#"{"version":2,"id":"\#(id)","text":"Earlier"}"#, id: id, protectedIDs: [], revision: store.read().revision)
     let competing = MailboxWorker(mailbox: store, profile: "personal")
     await store.raceRead("id,body") {
       try await competing.refresh(allowBackfill: { false })

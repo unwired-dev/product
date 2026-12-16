@@ -60,7 +60,7 @@ private actor Letters: CachedBodyStore, RemoteImages {
     revision += 1
     return try read().revision
   }
-  func body(id: String) throws -> String? {
+  func body(id: String, readOnly: Bool) throws -> String? {
     var values: [String: Any] = ["version": 2, "id": id, "text": "body <script>", "attachments": []]
     values["calendar"] = calendar
     var headers = ["messageId": "<meeting@example.org>", "listId": "News <List.Example.org>",
@@ -235,7 +235,7 @@ func interruptedInvitationOnlyChecksSent(provider: DeliveryProvider) async throw
 }
 
 extension IMAPFixture: CachedBodyStore {
-  func body(id: String) throws -> String? {
+  func body(id: String, readOnly: Bool) throws -> String? {
     let event = invitation.replacingOccurrences(of: "SEQUENCE:1", with: "SEQUENCE:\(invitationSequence)")
     let values = ["id": id, "version": 2, "text": "meeting", "calendar": event] as [String: Any]
     return String(decoding: try JSONSerialization.data(withJSONObject: values), as: UTF8.self)

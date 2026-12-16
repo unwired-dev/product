@@ -36,7 +36,7 @@
       }
       // A reopened action is readable before the synthetic grant is restored.
       cacheOnly = value.revision.number > 1
-      for (id, body) in bodies where try self.body(id: id) == nil {
+      for (id, body) in bodies where try self.body(id: id, readOnly: true) == nil {
         guard
           try store.commitMessageBody(
             connection: connection, address: address, subject: scope.account.id,
@@ -47,7 +47,7 @@
 
     public func reconnect() { cacheOnly = false }
 
-    public func body(id: String) throws -> String? {
+    public func body(id: String, readOnly: Bool) throws -> String? {
       try store.openMessageBody(
         connection: connection, address: address, subject: scope.account.id, id: id, readOnly: true)
     }

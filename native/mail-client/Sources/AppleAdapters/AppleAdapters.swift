@@ -61,10 +61,14 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
   public func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
     let operation: GmailMailboxAccess.Request
     switch request {
+    case .search(let query): operation = .search(query)
     case .profile: operation = .profile
     case .labels: operation = .labels
     case .history(let id): operation = .history(after: id)
     case .list(let label, let token): operation = .list(label: label, pageToken: token)
+    case .body(let message, let part):
+      guard message.scope == scope else { throw .invalidated }
+      operation = .body(message: message.id, part: part)
     case .metadata(let message):
       guard message.scope == scope else { throw .invalidated }
       operation = .metadata(message: message.id)
@@ -127,14 +131,14 @@ extension AppleMailbox: GmailSource, AttachmentExport {
   }
 }
 
-extension AppleMailbox: GraphBodyStore {
-  public func body(id: String) async throws(MailboxFailure) -> String? {
-    do { return try await access.body(id: id) } catch { throw failure(error) }
+extension AppleMailbox: WritableBodyStore {
+  public func body(id: String, readOnly: Bool) async throws(MailboxFailure) -> String? {
+    do { return try await access.body(id: id, readOnly: readOnly) } catch { throw failure(error) }
   }
 
-  public func cache(_ document: String, id: String, revision: MailboxRevision) async throws(MailboxFailure) {
+  public func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision) async throws(MailboxFailure) {
     guard revision.scope == scope else { throw .invalidated }
-    do { try await access.cache(document, id: id, revision: revision.number) } catch { throw failure(error) }
+    do { try await access.cache(document, id: id, protectedIDs: protectedIDs, revision: revision.number) } catch { throw failure(error) }
   }
 }
 

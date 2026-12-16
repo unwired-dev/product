@@ -40,44 +40,6 @@ private func json(_ value: [String: Any]) throws -> String {
   String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
 }
 
-/// An immutable comparison fixture. Aggregate both encrypted snapshots on each switch.
-public struct PerformanceUnion: CachedBodyStore, GmailTransport {
-  private let stores: [any CachedBodyStore]
-  public let scope = MailboxScope(account: "performance", connection: "all", epoch: nil, generation: "1")
-
-  public init(_ stores: [any CachedBodyStore]) { self.stores = stores }
-
-  public func read() async throws(MailboxFailure) -> MailboxDocument {
-    do {
-      var rows = [[String: Any]]()
-      for store in stores {
-        guard let text = try await store.read().document,
-          let value = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
-          let messages = value["messages"] as? [[String: Any]]
-        else { throw MailboxFailure.unavailable }
-        rows += messages
-      }
-      guard rows.count == 254 else { throw MailboxFailure.unavailable }
-      return MailboxDocument(
-        revision: MailboxRevision(scope: scope, number: 1),
-        document: try PerformanceInbox.document(rows), cacheOnly: true)
-    } catch { throw .unavailable }
-  }
-
-  public func body(id: String) async throws -> String? {
-    for store in stores where id.hasPrefix(store.scope.connection.id) {
-      return try await store.body(id: id)
-    }
-    return nil
-  }
-
-  public func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure)
-    -> MailboxRevision
-  { throw .unavailable }
-
-  public func request(_ request: GmailRequest) throws(MailboxFailure) -> GmailReply { throw .unavailable }
-}
-
 extension PerformanceInbox: GmailTransport {
   public var scope: MailboxScope {
     MailboxScope(account: "performance", connection: rawValue, epoch: "1", generation: "1")

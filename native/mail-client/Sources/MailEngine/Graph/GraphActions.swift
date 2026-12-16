@@ -142,8 +142,8 @@ extension GraphReader {
     return terms.joined(separator: " ")
   }
 
-  func search(_ query: String, roles: Roles) async throws -> [InboxMessage] {
-    guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+  func search(_ query: String, roles: Roles) async throws -> (rows: [InboxMessage], limited: Bool) {
+    guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return ([], false) }
     let escaped = Self.kql(query).replacingOccurrences(of: "\\", with: "\\\\")
       .replacingOccurrences(of: "\"", with: "\\\"")
     guard let term = "\"\(escaped)\"".addingPercentEncoding(withAllowedCharacters: .alphanumerics)
@@ -160,7 +160,7 @@ extension GraphReader {
         rows[item.id] = try item.row(roles[parent] ?? parent)
       }
       guard let next = page.next, rows.count < 1000 else {
-        return Array(rows.values.sorted(by: InboxMessage.newer).prefix(1000))
+        return (Array(rows.values.sorted(by: InboxMessage.newer).prefix(1000)), rows.count >= 1000)
       }
       url = next
     }

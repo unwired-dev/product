@@ -409,3 +409,46 @@ extension DraftAccess {
     }
   }
 }
+
+// These documents share Drafts' account, Profile-generation check and offline access rules.
+extension DraftAccess {
+  public enum Collection: Sendable { case searches, pins }
+
+  public func open(_ file: Collection) async throws -> (revision: Int, document: String?) {
+    try await local { cache, owner in
+      switch file {
+      case .searches: try cache.openSavedSearchDocument(owner: owner)
+      case .pins: try cache.openPinDocument(owner: owner)
+      }
+    }
+  }
+
+  public func save(_ file: Collection, document: String, expected: Int) async throws -> Int {
+    try await local { cache, owner in
+      switch file {
+      case .searches: try cache.commitSavedSearchDocument(owner: owner, expectedRevision: expected, document: document)
+      case .pins: try cache.commitPinDocument(owner: owner, expectedRevision: expected, document: document)
+      }
+    }
+  }
+
+  public func pull(_ file: Collection, known: [String]) async throws -> (records: [Record], unreadable: [String]) {
+    try await remote { sync in
+      switch file {
+      case .searches: try await sync.readRecords(SavedSearchRecord.self, known: known)
+      case .pins: try await sync.readRecords(PinsRecord.self, known: known)
+      }
+    }
+  }
+
+  public func push(_ file: Collection, id: String, version: Int, content: String, expected: Double?) async throws -> Double? {
+    try await remote { sync in
+      switch file {
+      case .searches:
+        try await sync.writeRecord(SavedSearchRecord(id: id, version: version, content: content), expected: expected)
+      case .pins:
+        try await sync.writeRecord(PinsRecord(id: id, version: version, content: content), expected: expected)
+      }
+    }
+  }
+}
