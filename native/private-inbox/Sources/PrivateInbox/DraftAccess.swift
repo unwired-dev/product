@@ -80,6 +80,10 @@ import Foundation
     }
   }
 
+  public func pickedBytes(_ url: URL) async throws -> Data {
+    try await local { _, _ in try RegistrationStore.pickedBytes(url) }
+  }
+
   public func store(id: String, bytes: Data) async throws -> String {
     // The session durably records the placeholder first. Journal and document
     // references already protect the bytes, including across relaunch.

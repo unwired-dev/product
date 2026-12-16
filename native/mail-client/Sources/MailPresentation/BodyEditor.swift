@@ -57,9 +57,23 @@ final class BodyEditor: NSObject {
   func lock(_ locked: Bool) { view.isEditable = !locked && model?.draft.body.supportsNativeEditing == true }
 
   func changed() {
-    guard mounted, selectionEnd != nil else { return }
-    model?.edit { $0.body = try $0.body.editing(text) }
+    guard mounted, selectionEnd != nil, let model else { return }
+    let undo = view.undoManager
+    if undo?.isUndoing != true && undo?.isRedoing != true {
+      let previous = model.draft.body
+      model.edit { $0.body = try $0.body.editing(text) }
+      if model.draft.body != previous { undoBody(previous) }
+    }
     view.invalidateIntrinsicContentSize()
+  }
+
+  // The text system reverses the characters. Pair it with the original semantic runs.
+  private func undoBody(_ previous: [Draft.Block]) {
+    view.undoManager?.registerUndo(withTarget: self) { editor in
+      guard let model = editor.model, editor.mounted else { return }
+      editor.undoBody(model.draft.body)
+      model.edit { $0.body = previous }
+    }
   }
 
   func replace(from old: Draft, caret: Int) {

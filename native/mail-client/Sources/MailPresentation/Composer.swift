@@ -187,7 +187,7 @@ private struct ComposeForm: View {
           }
           if let problem = model.problem {
             Text(reason(problem)).foregroundStyle(.secondary)
-            if problem == .save { Button(label("templates.tryAgain")) { perform(.save) } }
+            if case .save(let action) = problem { Button(label("templates.tryAgain")) { perform(action) } }
           }
           Divider()
           TextField(label("subject"), text: Binding(get: { draft.subject }, set: { text in
@@ -236,7 +236,7 @@ private struct ComposeForm: View {
       guard case .success(let url) = result else { return }
       let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
       Task {
-        await model.attach(DraftAsset(name: url.lastPathComponent, type: type)) { try await readFile(url) }
+        await model.attach(DraftAsset(name: url.lastPathComponent, type: type)) { try await model.session.pickedBytes(url) }
       }
     }
   }
@@ -263,7 +263,11 @@ private struct ComposeForm: View {
       ForEach(draft[keyPath: role.recipients], id: \.address) { person in
         Button(person.name ?? person.address, systemImage: "xmark.circle") {
           model.edit { $0[keyPath: role.recipients].removeAll { $0 == person } }
-        }.accessibilityHint(label("removeRecipient"))
+        }
+        .accessibilityLabel(catalog.text("drafts.recipientLabel", values: [
+          "field": name, "recipient": person.name.map { "\($0) <\(person.address)>" } ?? person.address,
+        ]))
+        .accessibilityHint(label("removeRecipient"))
       }
       HStack {
         Text(name).foregroundStyle(.secondary)
@@ -293,27 +297,22 @@ private struct ComposeForm: View {
   }
 
   private var send: some View {
-    Button(label("send"), systemImage: "arrow.up") { perform(.send) }
+    let refusal = model.sendProblem
+    return Button(label("send"), systemImage: "arrow.up") { perform(.send) }
       .keyboardShortcut(.return, modifiers: .command)
-      .buttonStyle(.borderedProminent).disabled(missing || !draft.body.supportsNativeEditing)
-      .accessibilityHint(missing ? label("recipient.required") : "")
+      .buttonStyle(.borderedProminent).disabled(refusal != nil || model.question)
+      .accessibilityHint(refusal.map(reason) ?? "")
   }
 
   private func reason(_ problem: ComposerModel.Problem) -> String {
     switch problem {
     case .recipient: label("invalidRecipients")
+    case .missing: label("recipient.required")
+    case .address: label("sendRefused.addresses")
     case .attachment: label("sendRefused.assets")
     case .sender: label("sendRefused.sender")
     case .editor, .save: label("save.failed")
     case .send: label("sendRefused.storage")
     }
   }
-}
-
-@concurrent private func readFile(_ url: URL) async throws -> Data {
-  let scoped = url.startAccessingSecurityScopedResource()
-  defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-  let handle = try FileHandle(forReadingFrom: url)
-  defer { try? handle.close() }
-  return try handle.read(upToCount: 25 * 1024 * 1024 + 1) ?? Data()
 }

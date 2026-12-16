@@ -31,6 +31,9 @@ private struct AppleDrafts: DraftOperations {
   func journal(id: String, document: String?, assets: [String]) async throws -> String? {
     try await run { try await access.journal(id: id, document: document, assets: assets) }
   }
+  func pickedBytes(_ url: URL) async throws -> Data {
+    try await run { try await access.pickedBytes(url) }
+  }
   func store(id: String, bytes: Data) async throws -> String {
     try await run { try await access.store(id: id, bytes: bytes) }
   }

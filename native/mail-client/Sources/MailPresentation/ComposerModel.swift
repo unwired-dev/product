@@ -7,7 +7,7 @@ import Observation
 @Observable public final class ComposerModel: Identifiable {
   public enum Placement { case sheet, card, dock, full, window }
   public enum Action { case close, discard, save, send, expand }
-  enum Problem { case recipient, attachment, sender, save, editor, send }
+  enum Problem: Equatable { case recipient, missing, address, attachment, sender, save(Action), editor, send }
 
   let session: DraftSession
   let senders: [Draft.Sender]
@@ -29,6 +29,17 @@ import Observation
   public var draft: Draft { session.value }
   public var sheet: Bool { opening == .sheet }
   var canExpand: Bool { expand != nil }
+
+  var sendProblem: Problem? {
+    var value = draft
+    do { try value.finishEntries() } catch { return .recipient }
+    let recipients = value.to + value.cc + value.bcc
+    if recipients.isEmpty { return .missing }
+    if !recipients.allSatisfy({ Draft.Recipient.sendable($0.address) }) { return .address }
+    if !senders.contains(where: { $0.connection == value.connection && $0.address == value.from }) { return .sender }
+    if !reading.isEmpty || value.assets.contains(where: { $0.state != .complete }) { return .attachment }
+    return value.body.supportsNativeEditing ? nil : .editor
+  }
 
   public init(session: DraftSession, senders: [Draft.Sender], templates: [Draft.Template] = [],
     compact: Bool = false, window: Bool = false, expand: ((DraftRevision) throws -> Void)? = nil,
@@ -74,14 +85,32 @@ import Observation
 
   func choose(_ sender: Draft.Sender) {
     guard draft.connection != sender.connection || draft.from != sender.address else { return }
+    let old = draft
+    let offer = offered
     edit { $0.changeSender(sender) }
     if draft.connection == sender.connection && draft.from == sender.address {
+      undoSender(old, offer: offer)
       offered = draft.signatureEdit != .kept && draft.signature != sender.signature ? sender : nil
+    }
+  }
+
+  private func undoSender(_ old: Draft, offer: Draft.Sender?) {
+    editor.view.undoManager?.registerUndo(withTarget: self) { model in
+      guard !model.busy, !model.closed, !model.detached else { return }
+      model.undoSender(model.draft, offer: model.offered)
+      model.edit {
+        $0.connection = old.connection
+        $0.from = old.from
+        $0.signature = old.signature
+        $0.signatureEdit = old.signatureEdit
+      }
+      model.offered = offer
     }
   }
 
   func answerSignature(replace: Bool) {
     guard let offered else { return }
+    undoSender(draft, offer: offered)
     edit {
       if replace { $0.signature = offered.signature }
       $0.signatureEdit = replace ? .unedited : .kept
@@ -161,7 +190,7 @@ import Observation
       var value = draft
       value.body = try value.body.editing(body)
       try apply(value)
-      failure = .save
+      failure = .save(action)
       switch action {
       case .close:
         let empty = draft.assets.isEmpty && draft.quoted == nil && draft.to.isEmpty && draft.cc.isEmpty
@@ -175,19 +204,12 @@ import Observation
         try value.finishEntries()
         try apply(value)
         notices.removeAll()
-        failure = .save
-        let saved = try await session.save(forSending: action == .send)
+        failure = .save(action)
+        let saved = try await session.save(requireCurrent: true)
         guard !detached, !Task.isCancelled, saved.draft == draft else { return }
         if action == .send {
-          failure = .editor
-          guard editor.finalText == body, saved.draft.body.supportsNativeEditing else { throw DraftFailure.stale }
-          failure = .recipient
-          guard !(draft.to + draft.cc + draft.bcc).isEmpty else { throw DraftFailure.invalid }
-          failure = .sender
-          guard senders.contains(where: { $0.connection == draft.connection && $0.address == draft.from })
-          else { throw DraftFailure.invalid }
-          failure = .attachment
-          guard draft.assets.allSatisfy({ $0.state == .complete }) else { throw DraftFailure.missingAsset }
+          guard editor.finalText == body else { problem = .editor; return }
+          if let reason = sendProblem { problem = reason; return }
           failure = .send
           try await admit(saved)
           // Admission is irreversible. A cleanup error must never make Send available again.

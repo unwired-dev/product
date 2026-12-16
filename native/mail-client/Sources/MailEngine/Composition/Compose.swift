@@ -121,7 +121,14 @@ extension Draft.Sender {
       }
     }
     func ids(_ key: String) -> [String] {
-      clean(key).matches(of: #/<[^<>@\s]+@[^<>@\s]+>/#).map { String($0.0) }.filter { $0.utf8.allSatisfy { (33...126).contains($0) } }
+      // Same dot-atoms and domain literals as mailbox-message.ts, within one header line.
+      clean(key).matches(of: #/<[^<>\s]+>/#).map { String($0.0) }.filter { id in
+        guard id.utf8.count <= 998 else { return false }
+        let atom = #"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"#
+        let dotAtom = #"\#(atom)(?:\.\#(atom))*"#
+        return id.range(of: #"^<\#(dotAtom)@(?:\#(dotAtom)|\[[!-Z^-~]*\])>$"#,
+          options: .regularExpression) != nil
+      }
     }
     let parent = ids("message-id").first
     var ancestry = ids("references")

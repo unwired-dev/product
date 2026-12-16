@@ -107,13 +107,13 @@ import Observation
 
   package var changed: Bool { !base.sameContent(as: value) }
 
-  public func save() async throws -> DraftRevision { try await save(forSending: false) }
+  public func save() async throws -> DraftRevision { try await save(requireCurrent: false) }
 
-  package func save(forSending: Bool) async throws -> DraftRevision {
+  package func save(requireCurrent: Bool) async throws -> DraftRevision {
     try await freeze()
     defer { unfreeze() }
     let saved: DraftRevision
-    do { saved = try await repository.save(value, base: base, profile: profile, consuming: token, forSending: forSending) }
+    do { saved = try await repository.save(value, base: base, profile: profile, consuming: token, requireCurrent: requireCurrent) }
     catch {
       if let written = try? await repository.journal(value, base: base, profile: profile) {
         token = written
@@ -139,6 +139,11 @@ import Observation
     try await repository.forget(value.id, except: self)
     try await clearOldJournal()
     closed = true
+  }
+
+  package func pickedBytes(_ url: URL) async throws -> Data {
+    guard !closed, !busy else { throw DraftFailure.stale }
+    return try await repository.vault.pickedBytes(url)
   }
 
   // The host places an importing descriptor in the file list or an image span.

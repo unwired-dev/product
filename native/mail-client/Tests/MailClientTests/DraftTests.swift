@@ -74,6 +74,7 @@ import Testing
     guard let bytes = stored[id], retained.contains(id) || !recovery.isEmpty else { throw DraftFailure.missingAsset }
     return bytes
   }
+  func pickedBytes(_ url: URL) async throws -> Data { throw DraftFailure.unavailable }
   func store(id: String, bytes: Data) async throws -> String {
     guard stored[id] == nil else { throw DraftFailure.stale }
     stored[id] = bytes

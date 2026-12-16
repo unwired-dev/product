@@ -179,7 +179,7 @@ struct Recovery: Codable {
     return DraftRevision(number: revision, draft: draft)
   }
 
-  func save(_ edit: Draft, base: Draft, profile: String, consuming: String?, forSending: Bool) async throws -> DraftRevision {
+  func save(_ edit: Draft, base: Draft, profile: String, consuming: String?, requireCurrent: Bool) async throws -> DraftRevision {
     try edit.validate()
     readers[edit.id, default: PendingReads()].count += 1
     defer { finishRead(edit.id) }
@@ -190,9 +190,9 @@ struct Recovery: Codable {
         let current = document.drafts[index]
         guard try vault.profile(current.connection) == profile else { throw DraftFailure.stale }
         if current.sameContent(as: edit) { return current }
-        // An unchanged Save may follow another window. Send must never adopt unseen edits.
+        // An unchanged Save may follow another window. The open composer must never adopt unseen edits.
         if base.sameContent(as: edit) {
-          guard !forSending else { throw DraftFailure.stale }
+          guard !requireCurrent else { throw DraftFailure.stale }
           return current
         }
         if current.sameContent(as: base) {

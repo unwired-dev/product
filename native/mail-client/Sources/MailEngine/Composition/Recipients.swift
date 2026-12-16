@@ -30,11 +30,12 @@ extension Draft.Recipient {
       address = match.3.trimmingCharacters(in: .whitespaces)
     }
     guard name.rangeOfCharacter(from: .controlCharacters) == nil,
-      valid(address) else { return nil }
+      address.wholeMatch(of: #/[^\s@<>()\[\]\\,;:"]+@(?:[a-zA-Z0-9-]+\.)+[a-zA-Z0-9-]{2,}/#) != nil
+    else { return nil }
     return Self(address, name: name.isEmpty ? nil : name)
   }
 
-  static func valid(_ address: String) -> Bool {
+  package static func sendable(_ address: String) -> Bool {
     address.utf8.count <= 320 &&
       address.wholeMatch(of: #/[a-zA-Z0-9!#$%&'*+\-\/=?^_`{|}~]+(?:\.[a-zA-Z0-9!#$%&'*+\-\/=?^_`{|}~]+)*@(?:[a-zA-Z0-9-]+\.)+[a-zA-Z0-9-]{2,}/#) != nil
   }
@@ -67,7 +68,7 @@ extension Draft {
 
   package mutating func finishEntries() throws {
     for field in Field.allCases { enter(self[entry: field], in: field, finish: true) }
-    guard entries == nil, (to + cc + bcc).allSatisfy({ Recipient.valid($0.address) }) else {
+    guard entries == nil else {
       throw DraftFailure.invalid
     }
   }

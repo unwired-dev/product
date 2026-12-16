@@ -267,13 +267,42 @@ extension RegistrationStore {
   nonisolated static func allowsDraftFile(_ file: URL) -> Bool {
     if isPickedDraftFile(file) { return true }
     #if os(macOS)
-      let resolved = { (url: URL) in url.standardizedFileURL.resolvingSymlinksInPath().path }
-      let container = resolved(URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
-      let path = resolved(file)
-      return file.isFileURL && path != container && !path.hasPrefix(container + "/")
+      return outsideContainer(file)
     #else
       return false
     #endif
+  }
+
+  nonisolated private static func outsideContainer(_ file: URL) -> Bool {
+    let resolved = { (url: URL) in url.standardizedFileURL.resolvingSymlinksInPath().path }
+    let container = resolved(URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
+    let path = resolved(file)
+    return file.isFileURL && path != container && !path.hasPrefix(container + "/")
+  }
+
+  // SwiftUI supplies a scoped document URL rather than the bridge picker's staged file.
+  nonisolated static func pickedBytes(_ url: URL) throws -> Data {
+    #if os(iOS)
+      guard url.startAccessingSecurityScopedResource() else { throw PrivateInboxError.unavailable }
+      defer { url.stopAccessingSecurityScopedResource() }
+      let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+      guard outsideContainer(url), values.isRegularFile == true, let size = values.fileSize
+      else { throw PrivateInboxError.unavailable }
+      guard size <= PrivateInboxStore.draftAssetLimit else { throw PrivateInboxError.tooLarge }
+      // Make the picker copy under complete protection. Never leave plaintext after import.
+      let folder = pickedDraftFiles.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+        attributes: [.posixPermissions: 0o700, .protectionKey: FileProtectionType.complete])
+      defer { try? FileManager.default.removeItem(at: folder) }
+      let file = folder.appendingPathComponent("selection")
+      try FileManager.default.copyItem(at: url, to: file)
+      try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)
+    #else
+      guard outsideContainer(url) else { throw PrivateInboxError.unavailable }
+      let file = url
+    #endif
+    guard allowsDraftFile(file) else { throw PrivateInboxError.unavailable }
+    return try draftFileBytes(file) { _ in }
   }
 
   // Copies an asset's bytes into Draft storage for `owner`: a picked or dropped file, pasted

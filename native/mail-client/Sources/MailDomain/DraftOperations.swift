@@ -10,6 +10,7 @@ public typealias DraftJournal = (id: String, document: String, token: String)
   func commit(_ document: String, expected: Int, keep: [String], consuming: String?) async throws -> Int
   func recoveries() async throws -> [DraftJournal]
   func journal(id: String, document: String?, assets: [String]) async throws -> String?
+  func pickedBytes(_ url: URL) async throws -> Data
   func store(id: String, bytes: Data) async throws -> String
   func bytes(id: String, digest: String) async throws -> Data
   func download(id: String, digest: String, size: Int) async throws -> Data
