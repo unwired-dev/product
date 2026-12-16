@@ -1,0 +1,101 @@
+import Foundation
+import MailDomain
+
+@MainActor public final class NotificationPolicy {
+  private let adapter: any NotificationOperations
+  private let account: MailboxScope.Account
+  private let drafts: DraftRepository
+  private let text: (String, [String: String]) -> String
+
+  public init(_ adapter: any NotificationOperations, account: MailboxScope.Account,
+    drafts: DraftRepository, text: @escaping (String, [String: String]) -> String)
+  {
+    self.adapter = adapter
+    self.account = account
+    self.drafts = drafts
+    self.text = text
+  }
+
+  // The committed provider checkpoint owns replay protection across batches and launches.
+  public func arrived(_ rows: [InboxMessage], in scope: MailboxScope) async {
+    guard !rows.isEmpty, scope.account == account, let profile = scope.profile,
+      scope.connection.epoch?.isEmpty == false else { return }
+    let settings = await adapter.notificationSettings()
+    guard settings.authorized, !Task.isCancelled else { return }
+    try? await adapter.post(in: scope, previews: settings.previews,
+      archive: text("contextMenu.archive", [:]), read: text("contextMenu.read", [:])
+    ) { rules in
+      guard rules.enabled, PreferenceStore.visible(rules, profile: profile, connection: scope.connection.id)
+      else { return [] }
+      var seen = Set<String>()
+      return rows.compactMap { row in
+        guard row.unread, row.inView("INBOX"), !row.id.isEmpty, seen.insert(row.id).inserted else { return nil }
+        guard settings.previews else { return (row.id, "", text("notifications.newMail", [:])) }
+        return (row.id, row.sender.isEmpty ? row.address : row.sender,
+          row.subject.isEmpty ? text("notifications.noSubject", [:]) : row.subject)
+      }
+    }
+  }
+
+  public func reconcile(unread: [(MailboxScope, Int?)]) async {
+    guard drafts.vault.accountID == account.id else { return }
+    let settings = await adapter.notificationSettings()
+    guard !Task.isCancelled else { return }
+    if let count = badge(unread, settings) { try? await adapter.setBadge(count, account: account.id) }
+    // A locked or malformed file is not an empty schedule.
+    do {
+      let stored = try await adapter.reminders(account: account.id)
+      let reminders = try stored.document.map { try JSONDecoder().decode(Reminders.self, from: Data($0.utf8)) }
+      let owned = Set(reminders?.notifies ?? [])
+      let listed = try await drafts.read()
+      let byID = Dictionary(uniqueKeysWithValues: listed.document.drafts.map { ($0.id, $0) })
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = .withoutEscapingSlashes
+      var alerts = [ReminderAlert]()
+      for reminder in reminders?.reminders ?? [] {
+        guard !reminder.profile.isEmpty, !reminder.draft.isEmpty,
+          TimeZone(identifier: reminder.timeZone) != nil else { return }
+        let key = String(decoding: try encoder.encode([reminder.profile, reminder.draft]), as: UTF8.self)
+        guard owned.contains(key), let draft = byID[reminder.draft] else { continue }
+        let (title, body) = content(draft, previews: settings.previews)
+        let prefix = settings.previews ? "send-reminder.preview." : "send-reminder."
+        alerts.append((prefix + "\(reminder.dueAt)." + key, reminder.profile, draft.id,
+          reminder.dueAt, title, body))
+      }
+      try Task.checkCancellation()
+      try await adapter.schedule(alerts, account: account.id, previews: settings.previews,
+        draftRevision: listed.revision, reminderRevision: stored.revision)
+    } catch { return }
+  }
+
+  private func badge(_ unread: [(MailboxScope, Int?)], _ settings: NotificationSettings) -> Int? {
+    guard settings.authorized && settings.badge else { return 0 }
+    var total = 0
+    for (scope, count) in unread {
+      guard scope.account == account, let profile = scope.profile else { return nil }
+      guard adapter.badges(profile: profile) else { continue }
+      guard let count else { return nil }
+      total += count
+    }
+    return total
+  }
+
+  private struct Reminders: Decodable {
+    struct Entry: Decodable {
+      let profile, draft, timeZone: String
+      let dueAt: Int
+    }
+    let reminders: [Entry]
+    let notifies: [String]?
+  }
+
+  private func content(_ draft: Draft, previews: Bool) -> (String, String) {
+    guard previews else { return ("", text("notifications.reminder", [:])) }
+    let title = draft.subject.isEmpty ? text("notifications.noSubject", [:]) : draft.subject
+    var names = (draft.to + draft.cc + draft.bcc).map { $0.name ?? $0.address }
+    guard let last = names.popLast() else { return (title, text("notifications.reminderOwn", [:])) }
+    let recipients = names.isEmpty ? last : text("notifications.reminderRecipients",
+      ["names": names.joined(separator: ", "), "last": last])
+    return (title, text("notifications.reminderTo", ["recipients": recipients]))
+  }
+}

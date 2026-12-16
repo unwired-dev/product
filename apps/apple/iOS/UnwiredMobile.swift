@@ -2,5 +2,79 @@ import SwiftUI
 
 @main
 struct UnwiredMobile: App {
-  var body: some Scene { PilotScene() }
+  #if REGISTRATION
+    @UIApplicationDelegateAdaptor(BackgroundEvents.self) private var events
+    @Environment(\.scenePhase) private var phase
+  #endif
+
+  var body: some Scene {
+    PilotScene()
+      #if REGISTRATION
+        .onChange(of: phase, initial: true) {
+          if phase == .active && UIApplication.shared.isProtectedDataAvailable { events.session.activate() }
+          else { events.session.suspend() }
+        }
+      #endif
+  }
 }
+
+#if REGISTRATION
+  import BackgroundTasks
+  import UserNotifications
+
+  extension BackgroundEvents: UIApplicationDelegate {
+    private static let refresh = "dev.unwired.mail.gmail-freshness"
+    private static let delivery = "dev.unwired.mail.outbox"
+
+    func application(_ application: UIApplication,
+      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool
+    {
+      UNUserNotificationCenter.current().delegate = self
+      if Bundle.main.object(forInfoDictionaryKey: "UnwiredGmailTopic") != nil {
+        application.registerForRemoteNotifications()
+      }
+      for id in [Self.refresh, Self.delivery] {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { task in
+          MainActor.assumeIsolated { self.run(task) }
+        }
+        schedule(id)
+      }
+      return true
+    }
+
+    private func schedule(_ id: String) {
+      let request = BGProcessingTaskRequest(identifier: id)
+      request.requiresNetworkConnectivity = true
+      request.earliestBeginDate = Date(timeIntervalSinceNow: 900)
+      try? BGTaskScheduler.shared.submit(request)
+    }
+
+    private func run(_ task: BGTask) {
+      schedule(task.identifier)
+      let delivery = task.identifier == Self.delivery
+      let opportunity = Opportunity.start {
+        if delivery { return await self.session.deliver() ? .synchronized : .failed }
+        return await self.session.wake(route: nil)
+      } complete: { result in
+        if delivery && result == .failed { self.session.refresh?.expire() }
+        task.setTaskCompleted(success: result != .failed)
+      }
+      task.expirationHandler = { Task { @MainActor in opportunity.finish(.failed) } }
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+      session.registered(token)
+    }
+
+    func application(_ application: UIApplication, didReceiveRemoteNotification payload: [AnyHashable: Any],
+      fetchCompletionHandler complete: @escaping (UIBackgroundFetchResult) -> Void)
+    {
+      push(payload) { complete($0 == .failed ? .failed : $0 == .ignored ? .noData : .newData) }
+    }
+
+    func applicationProtectedDataWillBecomeUnavailable(_ application: UIApplication) { session.suspend(locked: true) }
+    func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
+      if application.applicationState == .active { session.activate() }
+    }
+  }
+#endif

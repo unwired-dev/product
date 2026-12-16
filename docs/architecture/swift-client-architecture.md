@@ -414,6 +414,39 @@ exactly one match to confirm delivery. Keep the
 and [signed storage probe](../../native/private-inbox/integration/MailboxAdapterTests.swift)
 through rollback qualification.
 
+### Background execution and notifications
+
+The opt-in registration builds retain one [RefreshCoordinator](../../native/mail-client/Sources/MailEngine/Background/RefreshCoordinator.swift)
+for the current account and its workers. Activation, the five-minute poll,
+IMAP IDLE and system refreshes share work per connection. A Gmail push
+supplies only its opaque route. The coordinator resolves it again before
+refreshing and reads other saved Inboxes for the badge. Each connection's
+progress includes its scope, saved coverage, cache availability and failure
+for [shared status](https://github.com/unwired-dev/product/issues/4299).
+
+[NotificationPolicy](../../native/mail-client/Sources/MailEngine/Background/NotificationPolicy.swift)
+receives unread arrivals after each provider commit. The vault opens the
+connection rule and checks ownership against Private Sync. A hidden mailbox,
+unreadable policy or stale generation suppresses the alert. Show Sender and
+Subject follows [ADR 0077](../adr/0077-remove-friction-that-privacy-does-not-require.md).
+Archive and Mark as Read resolve the listed message in the current connection
+incarnation and use the worker's durable queue. Only locally owned reminders
+for listed Drafts enter the system schedule, at their saved instants. Locked
+stores leave the schedule and incomplete badge count alone.
+
+The Mac application owns execution through last-window close. On mobile,
+only activation and bounded delivery time resume the [Outbox](#gmail-outbox).
+Expiry pauses new handoffs before returning time. A push or Inbox task
+cannot start delivery. The host reuses the maintained
+[refresh](../../apps/mobile/src/freshness.ts) and [delivery](../../apps/mobile/src/delivery.ts)
+task identifiers. Set the existing `UNWIRED_GMAIL_PUBSUB_TOPIC` when generating
+a registration project with development push entitlements. Distribution
+signing and live APNs still need [qualification](https://github.com/unwired-dev/product/issues/4293).
+The ordinary pilot has no push entitlement. The platform steps
+[#4290](https://github.com/unwired-dev/product/issues/4290) and
+[#4291](https://github.com/unwired-dev/product/issues/4291) own permission UI,
+window navigation and composer interactions, including typed replies.
+
 ### Gmail Outbox
 
 Retain one [OutboxProcessor](../../native/mail-client/Sources/MailEngine/Delivery/OutboxProcessor.swift)
@@ -761,6 +794,7 @@ accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) 
 | Offline Archive and Undo  | Both Inbox stores and the maintained replay adapter using synthetic Gmail                                            | [MailEngine](#compare-archive-across-restarts) replays the same trace across restart and checks effective changes. Keep the trace for Swift and the separate Gmail backfill regression for lost label replies.                                                                                        |
 | MIME and reader resources | Both maintained Inbox stores still use mail-core MIME selection, attachments, remote settings and the native bridge. | [MessageReader](#bounded-message-reads) and [MIMETests](../../native/mail-client/Tests/MailClientTests/MIMETests.swift) cover bounded bytes, header conflicts, explicit downloads, CID scope, link inspection and withdrawal. Retain the vault, TLS fixtures and host recovery tests through rollout. |
 | Cached reader             | Both message views use the sanitizer and remote consent policy. Both composers also import `react-native-webview`.   | `MailContent.readerBody` and `ReaderTests` cover passive output and plain fallback. Keep consent tests and each host's WebView dependency through its last importer. The [signed pilot](#signed-inbox-pilot) exercises WebKit and the scoped reader.                                                  |
+| Background execution      | Both maintained hosts, freshness.ts, notifications.ts, send-reminders.ts and their native bridges                    | [Shared scheduling and policy](#background-execution-and-notifications) cover coalescing, expiry, action isolation, alert privacy and device-owned reminders. Keep both hosts and rollback fixtures until #4295 after #4292–#4294 and #4300.                                                          |
 | Gmail beta                | Both maintained registration bridges, Inbox stores, composers and Outboxes                                           | [Hosted journey](#gmail-beta-qualification) joins SessionCoordinator, MailboxWorker, ComposerModel and OutboxProcessor. Retain the signed pilot, warm-cache comparison and maintained authorization and recovery tests through qualification and rollback.                                            |
 | IMAP and SMTP             | Expo and React Native macOS IMAP Inbox, history, actions, Outbox and the controlled and certification servers        | [IMAP and SMTP](#imap-and-smtp) keep UID identity, IDLE cancellation, move recovery, envelope privacy and separate Sent filing. Retain the shared SwiftMail engine.                                                                                                                                   |
 | Microsoft mail            | Expo and React Native macOS Inbox, search, attachments and Outbox, plus the synthetic Graph provider                 | [Graph reader and shared worker](#microsoft-mail) cover expiry, moves and stale pages. Keep the provider, vault and delivery recovery tests through rollout and rollback qualification.                                                                                                               |

@@ -7,7 +7,7 @@ import Testing
 // Replay the page offsets and lost writes from gmail-history.test.ts. Only the
 // transport and disk are substituted. A new worker sees only committed bytes.
 private actor Gmail: GmailTransport, GmailHistoryStore {
-  let scope = MailboxScope(account: "test", connection: UUID().uuidString, epoch: "1", generation: "1")
+  let scope = MailboxScope(account: "account", connection: UUID().uuidString, epoch: "1", generation: "1")
   private var document: String?
   private var revision = 0
   private var files = [String: String]()
@@ -21,6 +21,7 @@ private actor Gmail: GmailTransport, GmailHistoryStore {
   private var stopped: Int?
   private var history = [Int: [String: Any]]()
   private var expired = 0
+  private(set) var histories = 0
   private(set) var pages = [Int]()
   private(set) var effects = 0
   private(set) var requests = 0
@@ -31,8 +32,12 @@ private actor Gmail: GmailTransport, GmailHistoryStore {
 
   func worker() -> MailboxWorker { MailboxWorker(mailbox: self, profile: "personal") }
 
-  func read() -> MailboxDocument {
-    MailboxDocument(revision: .init(scope: scope, number: revision), document: document, cacheOnly: false)
+  private var locked = false
+  func lock(_ value: Bool) { locked = value }
+
+  func read() throws(MailboxFailure) -> MailboxDocument {
+    guard !locked else { throw .locked }
+    return MailboxDocument(revision: .init(scope: scope, number: revision), document: document, cacheOnly: false)
   }
 
   func segment(_ name: String) throws(MailboxFailure) -> String {
@@ -41,14 +46,14 @@ private actor Gmail: GmailTransport, GmailHistoryStore {
   }
 
   func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure) -> MailboxRevision {
-    guard expectedRevision == read().revision else { throw .conflict }
+    guard try expectedRevision == read().revision else { throw .conflict }
     if rejectCommit {
       rejectCommit = false
       throw .unavailable
     }
     self.document = document
     revision += 1
-    return read().revision
+    return try read().revision
   }
 
   func commit(
@@ -114,6 +119,7 @@ private actor Gmail: GmailTransport, GmailHistoryStore {
       if start + page.count < ids.count { result["nextPageToken"] = String(start + page.count) }
       return json(result)
     case .history(let id):
+      histories += 1
       let start = Int(id)!
       if start <= expired { return GmailReply(status: 404, body: "") }
       var result: [String: Any] = ["historyId": String(head)]
@@ -158,7 +164,7 @@ private func snapshot(_ inbox: MailboxWorker.Inbox) async throws -> MailboxWorke
   await gmail.interrupt(at: 50)
   await #expect(throws: MailboxFailure.unavailable) { try await worker.refresh(allowBackfill: { false }) }
   #expect(try await snapshot(inbox).rows.count == 50)
-  #expect(try #require(await gmail.read().document).contains(#""pageToken":"50""#))
+  #expect(try #require(try await gmail.read().document).contains(#""pageToken":"50""#))
   try await worker.refresh(allowBackfill: { false })
   #expect(try await snapshot(inbox).rows.count == 60)
   try await worker.backfillStep()
@@ -179,14 +185,14 @@ private func snapshot(_ inbox: MailboxWorker.Inbox) async throws -> MailboxWorke
   await gmail.failCommit()
   await #expect(throws: MailboxFailure.unavailable) { try await worker.refresh(allowBackfill: { false }) }
   #expect(arrivals.withLock { $0 }.isEmpty)
-  #expect(try #require(await gmail.read().document).contains(#""historyId":"4""#))
+  #expect(try #require(try await gmail.read().document).contains(#""historyId":"4""#))
   try await worker.refresh(allowBackfill: { false })
   try await worker.refresh(allowBackfill: { false })
   try await worker.backfillStep()
   let final = try await snapshot(inbox)
   #expect(final.rows.count == 61 && final.rows[1].message.unread == false)
   #expect(arrivals.withLock { $0 } == ["62"])
-  #expect(try #require(await gmail.read().document).contains(#""historyId":"6""#))
+  #expect(try #require(try await gmail.read().document).contains(#""historyId":"6""#))
   #expect(try await worker.historyPage(0, in: inbox).map(\.message) == final.rows.map(\.message))
 }
 
@@ -400,4 +406,65 @@ func deletedDuringWriteStaysDeleted(afterMutation: Bool) async throws {
   try await worker.organize(.restore(from: "ARCHIVED"), row, in: inbox)
   try await worker.reconnect()
   #expect(await gmail.state("1") == ["INBOX"])
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func concurrentWakesAndActionsAfterLastWindowCloses() async throws {
+  let gmail = Gmail(count: 2)
+  let other = Gmail(count: 1)
+  let id = gmail.scope.connection.id
+  let arrivals = Mutex([String]())
+  let (posted, post) = AsyncStream.makeStream(of: Void.self)
+  let (permission, release) = AsyncStream.makeStream(of: Void.self)
+  let worker = MailboxWorker(mailbox: gmail, profile: "personal", arrived: { rows in
+    arrivals.withLock { $0 += rows.map(\.id) }
+    post.yield()
+    for await _ in permission { break }
+  })
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  var counts = [Int?]()
+  let runtime = RefreshCoordinator(outbox: vault.reopen(), workers: [worker, await other.worker()],
+    hold: { _ in false }, release: {}, route: { $0 == "route" ? id : nil },
+    reconcile: { counts = $0.map(\.1) })
+  defer { runtime.retire() }
+  let window = try await worker.open(profile: "personal")
+  await runtime.resumeDelivery(foreground: true)
+  #expect(await runtime.handleWake(.foreground) == .synchronized)
+  await worker.close(window)
+  #expect(await runtime.handleWake(.push("obsolete")) == .ignored)
+  let before = await gmail.histories
+  let unrelated = await other.histories
+  await gmail.change(["3", "3"], to: ["INBOX", "UNREAD"], event: "messagesAdded")
+  let push = Task { await runtime.handleWake(.push("route")) }
+  for await _ in posted { break }
+  #expect(await other.histories == unrelated)
+  let background = Task { await runtime.handleWake(.background) }
+  while await other.histories == unrelated { await Task.yield() }
+  release.finish()
+  #expect(await push.value == .synchronized)
+  #expect(await background.value == .synchronized)
+  #expect(await gmail.histories == before + 1)
+  #expect(arrivals.withLock { $0 } == ["3"] && counts == [3, 1])
+  #expect(runtime.progress[id]?.scope == gmail.scope)
+  await other.lock(true)
+  #expect(await runtime.handleWake(.background) == .failed)
+  #expect(runtime.progress[other.scope.connection.id]?.failure == .locked)
+  #expect(counts == [3, nil])
+  await other.lock(false)
+  #expect(await runtime.handleWake(.background) == .synchronized)
+  #expect(runtime.progress[other.scope.connection.id]?.failure == nil)
+  #expect(arrivals.withLock { $0 } == ["3"])
+  for (account, epoch, message) in [("old", "1", "3"), ("account", "0", "3"), ("account", "1", "gone")] {
+    await #expect(throws: MailboxFailure.invalidated) {
+      try await runtime.perform(.archive, account: account, connection: id, epoch: epoch, message: message)
+    }
+  }
+  #expect(await gmail.requests == 0)
+  try await runtime.perform(.read, account: "account", connection: id, epoch: "1", message: "3")
+  #expect(counts == [2, 1])
+  try await worker.reconnect()
+  #expect(await gmail.effects == 1)
+  vault.time = entry.sendAt
+  await runtime.resumeDelivery(foreground: true)
+  #expect(vault.submissions.count == 1)
 }
