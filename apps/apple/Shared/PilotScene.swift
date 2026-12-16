@@ -145,10 +145,7 @@ import SwiftUI
         }
         do {
           let account = session.account
-          if restoring {
-            await adapter.registerPush(token)
-            try? await PreferenceStore(adapter, account: account).retryPending()
-          }
+          if restoring { try? await PreferenceStore(adapter, account: account).retryPending() }
           let stores = try stores(session, adapter)
           if refresh?.matches(account: account, scopes: stores.map(\.scope)) == true { return }
           let drafts = DraftRepository(try adapter.drafts(account: account))
@@ -191,7 +188,10 @@ import SwiftUI
         guard active, !Task.isCancelled, let current, current === refresh else { return }
         if restoring || !current.active { await current.resumeDelivery(foreground: true) }
         _ = await current.handleWake(.foreground)
-        if active && !Task.isCancelled && current === refresh { current.observe() }
+        guard active, !Task.isCancelled, current === refresh else { return }
+        current.observe()
+        // The vault renews only watches due for refresh, including on the warm poll path.
+        await adapter?.registerPush(token)
       }
     }
 

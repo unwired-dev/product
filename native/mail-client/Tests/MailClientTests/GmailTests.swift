@@ -465,6 +465,19 @@ func deletedDuringWriteStaysDeleted(afterMutation: Bool) async throws {
   try await worker.reconnect()
   #expect(await gmail.effects == 1)
   await gmail.change(["4"], to: ["INBOX", "UNREAD"], event: "messagesAdded")
+  let first = Task { await runtime.handleWake(.push("route")) }
+  for await _ in posted { break }
+  let committed = await gmail.histories
+  await gmail.change(["5"], to: ["INBOX", "UNREAD"], event: "messagesAdded")
+  let newer = Task.immediate { await runtime.handleWake(.push("route")) }
+  let duplicate = Task.immediate { await runtime.handleWake(.push("route")) }
+  release.yield()
+  for await _ in posted { break }
+  release.yield()
+  for task in [first, newer, duplicate] { #expect(await task.value == .synchronized) }
+  #expect(await gmail.histories == committed + 1)
+  #expect(arrivals.withLock { $0 } == ["3", "4", "5"])
+  await gmail.change(["6"], to: ["INBOX", "UNREAD"], event: "messagesAdded")
   let expired = Task { await runtime.handleWake(.push("route")) }
   for await _ in posted { break }
   expired.cancel()

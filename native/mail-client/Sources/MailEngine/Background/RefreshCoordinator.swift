@@ -28,6 +28,8 @@ import MailDomain
   private let route: (String) -> String?
   private let reconcile: ([(MailboxScope, Int?)]) async -> Void
   private var running = [String: Task<Result, Never>]()
+  private enum Signal { case push(String), idle }
+  private var pendingSignal = [String: Signal]()
   private enum Observation: Hashable { case idle(String), backfill(String) }
   private var observers = [Observation: Task<Void, Never>]()
   private var retired = false
@@ -123,14 +125,13 @@ import MailDomain
 
   public func handleWake(_ wake: Wake) async -> Result {
     guard !retired, !Task.isCancelled else { return .ignored }
-    let selected: [MailboxWorker]
+    let tasks: [Task<Result, Never>]
     if case .push(let hint) = wake {
       guard !hint.isEmpty, let id = route(hint),
         let worker = workers.first(where: { $0.scope.connection.id == id })
       else { return .ignored }
-      selected = [worker]
-    } else { selected = workers }
-    let tasks = selected.map { refresh($0, wake: wake) }
+      tasks = [refresh(worker, signal: .push(hint))]
+    } else { tasks = workers.map { refresh($0) } }
     var result = Result.synchronized
     for task in tasks {
       let outcome = await task.value
@@ -141,28 +142,35 @@ import MailDomain
     return result
   }
 
-  private func refresh(_ worker: MailboxWorker, wake: Wake) -> Task<Result, Never> {
+  private func refresh(_ worker: MailboxWorker, signal: Signal? = nil) -> Task<Result, Never> {
     let scope = worker.scope
     let id = scope.connection.id
+    // A provider signal can follow the last committed page. Polls just join the pass.
+    if let signal { pendingSignal[id] = signal }
     if let task = running[id] { return task }
     let task = Task<Result, Never> {
       defer {
         running[id] = nil
+        pendingSignal[id] = nil
         progress[id]?.refreshing = false
       }
-      if case .push(let hint) = wake, route(hint) != id { return .ignored }
-      guard !retired else { return .ignored }
-      progress[id] = Progress(scope: scope, coverage: progress[id]?.coverage, refreshing: true, failure: nil)
-      do {
-        try await worker.refresh(allowBackfill: { false })
-        try Task.checkCancellation()
-        try await worker.reconnect()
-        return .synchronized
-      } catch {
-        progress[id] = Progress(scope: scope, coverage: nil, refreshing: false,
-          failure: error as? MailboxFailure ?? .unavailable)
-        return .failed
-      }
+      repeat {
+        guard !retired else { return .ignored }
+        if case .push(let hint) = pendingSignal.removeValue(forKey: id), route(hint) != id { return .ignored }
+        progress[id] = Progress(scope: scope, coverage: progress[id]?.coverage, refreshing: true, failure: nil)
+        do {
+          try await worker.refresh(allowBackfill: { false })
+          try Task.checkCancellation()
+          try await worker.reconnect()
+        } catch {
+          if pendingSignal[id] == nil {
+            progress[id] = Progress(scope: scope, coverage: nil, refreshing: false,
+              failure: error as? MailboxFailure ?? .unavailable)
+            return .failed
+          }
+        }
+      } while pendingSignal[id] != nil
+      return .synchronized
     }
     running[id] = task
     return task
@@ -198,7 +206,7 @@ import MailDomain
         observe(.idle(id)) { [weak self] in
           try? await worker.watchIMAP { [weak self] in
             guard let self else { throw MailboxFailure.cancelled }
-            _ = await self.refresh(worker, wake: .foreground).value
+            _ = await self.refresh(worker, signal: .idle).value
             await self.updateNotifications()
           }
         }
@@ -225,12 +233,10 @@ import MailDomain
     else { throw MailboxFailure.invalidated }
     try await worker.notification(action, message: message)
     await updateNotifications()
-    if !retired {
-      Task {
-        do { try await worker.reconnect() }
-        catch { await updateNotifications() }
-      }
-    }
+    guard !retired else { return }
+    // A normal drain can also restore a refused optimistic action.
+    try? await worker.reconnect()
+    await updateNotifications()
   }
 
   // A push reads all other saved listings locally. Never publish a partial badge.
