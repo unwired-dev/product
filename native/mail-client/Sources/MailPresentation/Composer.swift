@@ -185,16 +185,14 @@ private struct ComposeForm: View {
               }.labelStyle(.iconOnly)
             }
           }
-          if let problem = model.problem {
+          if let problem = model.notice {
             Text(reason(problem)).foregroundStyle(.secondary)
-            if case .save(let action) = problem {
-              switch action {
-              case .discard:
-                Button(label("templates.tryAgain") + " — " + label("discardDraft"), role: .destructive) { perform(.discard) }
-              case .save: Button(label("saveDraft")) { perform(.save) }
-              case .close: Button(label("close")) { perform(.close) }
-              case .send, .expand: EmptyView() // The toolbar already offers these actions.
-              }
+            switch problem {
+            case .save(.discard):
+              Button(label("templates.tryAgain") + " — " + label("discardDraft"), role: .destructive) { perform(.discard) }
+            case .save(.save), .moved: Button(label("saveDraft")) { perform(.save) }
+            case .save(.close): Button(label("close")) { perform(.close) }
+            default: EmptyView()
             }
           }
           Divider()
@@ -321,6 +319,7 @@ private struct ComposeForm: View {
     case .sender: label("sendRefused.sender")
     case .editor: label("save.failed")
     case .save(.discard): label("discardBlocked")
+    case .moved: label("sendRefused.conflict")
     case .send, .save(.send): label("sendRefused.storage")
     case .save: label("saveBlocked")
     }

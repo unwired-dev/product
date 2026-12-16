@@ -137,6 +137,59 @@ import Testing
   #expect(model.closed && model.draft.conflict == true && model.draft.id != draft.id)
 }
 
+@Test(arguments: [true, false]) @MainActor
+func retryAfterSyncCannotDuplicateDelivery(syncDuringAdmission: Bool) async throws {
+  #if os(macOS)
+    _ = NSApplication.shared
+  #endif
+  let remote = DeliveryFixture()
+  let author = DraftRepository(remote)
+  let local = DeliveryFixture()
+  let repository = DraftRepository(local)
+  let processor = OutboxProcessor(repository, delivery: local, now: { local.time })
+  var draft = try remote.draft()
+  _ = try await author.create(draft, profile: "personal")
+  try await author.synchronize()
+  local.cloud = remote.cloud
+  try await repository.synchronize()
+  let session = try await repository.open(id: draft.id, profile: "personal")
+  let peer = try await author.open(id: draft.id, profile: "personal")
+  draft.subject = "Same correction"
+  try peer.edit(draft)
+  try session.edit(draft)
+  let outbox = OutboxProcessor(author, delivery: remote, now: { remote.time })
+  let entry = try await outbox.admit(peer.save(), profile: "personal")
+  remote.time = entry.sendAt
+  _ = try await remote.run()
+  try await author.synchronize()
+  local.cloud = remote.cloud
+  if !syncDuringAdmission { local.access = .authorizationRequired }
+  let sender = Draft.Sender(connection: draft.connection, address: draft.from)
+  let model = ComposerModel(session: session, senders: [sender]) { revision in
+    if syncDuringAdmission { try await repository.synchronize() }
+    _ = try await processor.admit(revision, profile: "personal")
+  }
+  model.editor.mount()
+  await model.perform(.send)
+  if !syncDuringAdmission {
+    #expect(model.problem == .send)
+    local.access = .verified
+    try await repository.synchronize()
+  }
+  #expect(model.draft.id != draft.id && model.draft.conflict == true)
+  #expect(model.notice == .moved && model.sendProblem == .moved)
+  await model.perform(.send)
+  local.time = entry.sendAt
+  _ = try await local.run()
+  #expect(remote.claims + local.claims == [draft.id])
+  #expect(remote.submissions.count + local.submissions.count == 1)
+  #expect(!model.closed)
+  await model.perform(.save)
+  #expect(model.closed)
+  let reopened = try await repository.open(id: model.draft.id, profile: "personal")
+  #expect(reopened.value.subject == draft.subject)
+}
+
 @Test @MainActor func unchangedEditorCannotSendAnotherWindowsRecipients() async throws {
   let vault = DeliveryFixture()
   let repository = DraftRepository(vault)
