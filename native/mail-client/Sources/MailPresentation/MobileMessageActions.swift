@@ -18,7 +18,9 @@
           Button(scene.inbox.selected?.message.unread == true ? "Mark as Read" : "Mark as Unread") {
             scene.inbox.change(.toggleRead, id)
           }
-          Button("Delete", systemImage: "trash", role: .destructive) { scene.inbox.change(.trash, id) }
+          if let row = scene.inbox.selected, scene.inbox.snapshot?.canTrash(row) == true {
+            Button("Delete", systemImage: "trash", role: .destructive) { scene.inbox.change(.trash, id) }
+          }
         }
         if reader.unsubscribe != nil {
           Button("Unsubscribe…") { confirm = true }

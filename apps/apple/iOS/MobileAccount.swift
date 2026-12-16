@@ -212,6 +212,7 @@
       .navigationTitle(text("inbox.account"))
       .toolbar {
         if !scopes.isEmpty {
+          ToolbarItem(placement: .principal) { MobileAccountTitle(text("inbox.account")) }
           ToolbarItem(placement: .confirmationAction) { Button(text("common.done")) { dismiss() } }
         }
       }

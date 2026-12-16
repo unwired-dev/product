@@ -127,13 +127,18 @@ struct MailWindow<Document: View>: View {
             .toolbar {
               ToolbarItem(placement: .navigation) { accounts }
               ToolbarItem(placement: .principal) {
-                VStack(spacing: 0) {
-                  Text("Inbox").font(.headline).foregroundStyle(colors.primary)
-                  Text(subtitle).font(.caption).foregroundStyle(colors.secondary)
-                }
-                .lineLimit(1)
                 #if os(iOS)
-                  .commandHeader(mobile)
+                  if let mobile, UIDevice.current.userInterfaceIdiom == .pad {
+                    CommandInput(scene: mobile)
+                  } else {
+                    VStack(spacing: 0) {
+                      Text("Inbox").font(.headline).foregroundStyle(colors.primary)
+                      Text(subtitle).font(.caption).foregroundStyle(colors.secondary)
+                    }
+                    .lineLimit(1).frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .combine)
+                    .commandHeader(mobile)
+                  }
                 #endif
               }
             }

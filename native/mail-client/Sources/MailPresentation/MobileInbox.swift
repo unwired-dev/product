@@ -80,11 +80,14 @@
           mailbox = scene.connection.bookmark()
           reader = scene.inbox.selection.map { scene.connection.bookmark($0.message) }
         }
-        .sheet(isPresented: $scene.account, content: account)
+        .sheet(isPresented: $scene.account) {
+          account().commandsOverlay(scene, sheet: true)
+        }
         .sheet(isPresented: $scene.draftList) { DraftList(scene: scene) }
         .composer($scene.composer, readerWidth: scene.readerWidth, catalog: scene.catalog)
         .onChange(of: scene.composer == nil) { if scene.composer == nil { scene.finishNavigation() } }
         .onChange(of: scene.palette) { if scene.palette { hint = "seen" } }
+        .onChange(of: scene.composer?.question) { if scene.composer?.question == true { scene.palette = false } }
         .alert("Couldn’t open mail", isPresented: $scene.failure) { Button("OK") {} }
         .commandsOverlay(scene, sheet: false)
         .environment(scene)
@@ -140,14 +143,33 @@
     }
   }
 
+  /// Account lives in the application target and presents over the same window's Inbox.
+  public struct MobileAccountTitle: View {
+    @Environment(MobileScene.self) private var scene: MobileScene?
+    let title: String
+
+    public init(_ title: String) { self.title = title }
+
+    public var body: some View {
+      if let scene, UIDevice.current.userInterfaceIdiom == .pad {
+        CommandInput(scene: scene)
+      } else {
+        Text(title).font(.headline).accessibilityAddTraits(.isHeader).commandHeader(scene)
+      }
+    }
+  }
+
   struct CommandInput: View {
     let scene: MobileScene
 
     var body: some View {
       Button { scene.palette = true } label: {
         Label("Commands", systemImage: "command").labelStyle(.iconOnly)
-        ViewThatFits { Text("Commands"); EmptyView() }
-        Text("⌘K").font(.caption).foregroundStyle(.secondary)
+        if scene.compact {
+          Text("⌘K").font(.caption).foregroundStyle(.secondary)
+        } else {
+          Text("Commands")
+        }
       }
       .buttonStyle(.glass).frame(minHeight: 44).accessibilityLabel("Open Command Palette")
     }
@@ -155,14 +177,18 @@
 
   extension View {
     func commandHeader(_ scene: MobileScene?) -> some View {
-      simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
-        if value.translation.height > abs(value.translation.width) { scene?.palette = true }
-      })
-      .accessibilityAction(named: "Open Command Palette") { scene?.palette = true }
+      frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .simultaneousGesture(DragGesture(minimumDistance: 16, coordinateSpace: .global).onChanged { value in
+          if value.translation.height >= 24, value.translation.height > abs(value.translation.width) {
+            scene?.palette = true
+          }
+        })
+        .accessibilityAction(named: "Open Command Palette") { scene?.palette = true }
     }
 
     func commandsOverlay(_ scene: MobileScene, sheet: Bool) -> some View {
-      let active = (scene.composer?.sheet == true) == sheet
+      let active = (scene.composer?.sheet == true || scene.account) == sheet
       return self
         .accessibilityHidden(scene.palette && active)
         .background {
@@ -212,7 +238,7 @@
       func add(_ group: String, _ title: String, _ symbol: String, enabled: Bool = true, run: @escaping () -> Void) {
         rows.append(Command(group: group, title: title, symbol: symbol, action: enabled ? run : nil))
       }
-      if scene.composer == nil {
+      if scene.composer == nil && !scene.account {
         let current = target != nil && inbox.selection == target
         let group = current ? "Selected Message · " + (inbox.selected?.message.subject ?? "") : "Selected Message"
         let ready = scene.connection.canSend && current && inbox.body != nil && !scene.opening
@@ -235,7 +261,7 @@
       }
       add("Go To", "Inbox", "tray") { scene.navigate(.inbox) }
       add("Go To", "Drafts", "doc") { scene.navigate(.drafts) }
-      if scene.hasAccount { add("Go To", "Account", "person.crop.circle") { scene.navigate(.account) } }
+      if scene.hasAccount && !scene.account { add("Go To", "Account", "person.crop.circle") { scene.navigate(.account) } }
       return rows.filter { $0.matches(query) }
     }
 
