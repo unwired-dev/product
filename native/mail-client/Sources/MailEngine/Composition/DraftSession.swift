@@ -72,9 +72,14 @@ import Observation
   }
 
   private func clearCheckpoints(keeping current: String? = nil) async throws {
-    for (id, token) in checkpoints where id != current {
-      try await repository.vault.forget(id: id, token: token)
-      checkpoints.removeAll { $0.id == id }
+    while let checkpoint = checkpoints.first(where: { $0.id != current }) {
+      if let peer = repository.otherEditor(of: checkpoint.id, besides: self) {
+        // The last editor to close retires the shared record. Keep the peer's own write last.
+        peer.checkpoints.insert(checkpoint, at: 0)
+      } else {
+        try await repository.vault.forget(id: checkpoint.id, token: checkpoint.token)
+      }
+      checkpoints.removeAll { $0.token == checkpoint.token }
     }
   }
 

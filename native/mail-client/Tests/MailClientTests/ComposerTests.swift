@@ -154,6 +154,27 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
     #expect(!other.editor.view.isEditable)
   }
 
+  @Test @MainActor func sharedCorrectionSurvivesUndoUntilTheLastEditorCloses() async throws {
+    let vault = DraftFixture()
+    let repository = DraftRepository(vault)
+    let original = sender.message()
+    _ = try await repository.create(original, profile: "personal")
+    let first = try await repository.open(id: original.id, profile: "personal")
+    let second = try await repository.open(id: original.id, profile: "personal")
+    var correction = original
+    correction.subject = "Keep this correction"
+    for editor in [first, second] {
+      try editor.edit(correction)
+      try await editor.checkpoint()
+    }
+    try second.edit(original)
+    try await second.checkpoint()
+    try await second.close()
+    #expect(try await DraftRepository(vault).recovered(profile: "personal") == [correction])
+    try await first.close()
+    #expect(try await DraftRepository(vault).recovered(profile: "personal").isEmpty)
+  }
+
   @Test @MainActor func unchangedSendCannotAdoptAnotherWindowsContent() async throws {
     let vault = DraftFixture()
     let repository = DraftRepository(vault)
