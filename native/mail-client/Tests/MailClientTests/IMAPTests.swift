@@ -80,7 +80,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
     case .history(let folder, _, _, _):
       return try json(["uidValidity": folder == "Saved" ? 9 : validity, "uidNext": 4, "total": 1,
         "messages": [row], "below": 1, "present": []])
-    case .search(let folder, _):
+    case .search(let folder, let text, let fields):
+      #expect(text == "status before:2026-02-30")
+      #expect(fields.map(\.key) == ["from", "since"])
+      #expect(fields.map(\.value) == ["pat", "2026-01-01"])
       #expect(["INBOX", "Filed", "Saved"].contains(folder))
       return try json(["uidValidity": folder == "Saved" ? 9 : validity, "uids": [3], "total": 1])
     case .sent(let folder, _):
@@ -118,7 +121,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   #expect(snapshot.imapRoles["sent"] == "Filed")
   #expect(snapshot.downloaded == 4 && snapshot.complete)
   #expect(try await worker.historyPage(0, in: inbox).first?.message.id == "7.3.INBOX")
-  #expect(try await worker.search("status", in: inbox).count == 3)
+  #expect(try await worker.search("from:pat after:2026/01/01 status before:2026-02-30", in: inbox).count == 3)
   let before = await store.closes()
   let watch = Task { try await worker.watchIMAP() }
   while await !store.waiting() { await Task.yield() }

@@ -280,7 +280,7 @@ extension GmailMailboxAccess {
     case open, capabilities, list
     case examine(String), select(String)
     case newest(Int, Int), from(UInt32), envelopes([UInt32]), flags([UInt32])
-    case search(String, String), sent(String, String), idle(String, Int)
+    case search(String, String, [(key: String, value: String)]), sent(String, String), idle(String, Int)
     case mark(UInt32, String, Bool)
     case move(UInt32, String), copy(UInt32, String), expunge(UInt32)
     case history(String, UInt32, UInt32?, [UInt32])
@@ -345,9 +345,13 @@ extension GmailMailboxAccess {
       return try await store.imapEnvelopes(connection: connection, address: address, generation: generation, session: session, read: .uids(uids))
     case .flags(let uids):
       return try await store.imapFlags(connection: connection, address: address, generation: generation, session: session, uids: uids)
-    case .search(let folder, let text):
+    case .search(let folder, let text, let fields):
+      let keys = try fields.map { key, value in
+        guard let field = ImapSearchField(field: key, value: value) else { throw RegistrationError.unavailable }
+        return field
+      }
       return try await store.imapSearch(connection: connection, address: address, generation: generation,
-        session: session, folder: folder, for: .text(text), newest: 50)
+        session: session, folder: folder, for: .text(text, fields: keys), newest: 50)
     case .sent(let folder, let id):
       return try await store.imapSearch(connection: connection, address: address, generation: generation,
         session: session, folder: folder, for: .messageId(id), newest: 2)

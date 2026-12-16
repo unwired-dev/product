@@ -176,9 +176,39 @@ struct IMAPReader: Sendable {
     }
   }
 
+  private struct Query {
+    var words = [String]()
+    var fields = [(key: String, value: String)]()
+    var attachment = false
+
+    init(_ text: String) {
+      for word in text.split(whereSeparator: \.isWhitespace) {
+        let parts = word.split(separator: ":", maxSplits: 1)
+        if parts.count == 2 {
+          let key = parts[0].lowercased(), value = String(parts[1])
+          if key == "from" { fields.append((key, value)); continue }
+          if key == "has", value.lowercased() == "attachment" { attachment = true; continue }
+          if key == "after" || key == "before" {
+            let day = value.replacingOccurrences(of: "/", with: "-")
+            let format = Date.ISO8601FormatStyle().year().month().day()
+            if let year = Int(day.prefix(4)), (1900...2500).contains(year),
+              let date = try? format.parse(day), format.format(date) == day {
+              fields.append((key == "after" ? "since" : key, day))
+              continue
+            }
+          }
+        }
+        words.append(String(word))
+      }
+    }
+  }
+
   func search(_ text: String, in state: IMAPState) async throws -> (rows: [IMAPState.Message], limited: Bool) {
     guard !text.isEmpty, text.count <= 200, text.rangeOfCharacter(from: .controlCharacters) == nil
     else { throw MailboxFailure.invalidated }
+    let query = Query(text)
+    let remainder = query.words.joined(separator: " ")
+    guard query.attachment || !query.fields.isEmpty || !remainder.isEmpty else { throw MailboxFailure.invalidated }
     return try await session { session in
       let folders = state.folders.filter { $0.selectable && Set($0.roles).isDisjoint(with: ["junk", "trash"]) }
         .sorted { $0.priority < $1.priority }
@@ -186,14 +216,16 @@ struct IMAPReader: Sendable {
       var limited = folders.count > 50
       for folder in folders.prefix(50) {
         let page: Matches
-        do { page = try await session.read(.search(folder.name, text: text)) }
+        do { page = try await session.read(.search(folder.name, text: remainder, fields: query.fields)) }
         catch IMAPFailure.missingFolder { limited = true; continue }
         try page.validate(limit: 50)
         if page.total > page.uids.count { limited = true }
         guard !page.uids.isEmpty else { continue }
         let envelopes: Envelopes = try await session.read(.envelopes(page.uids))
         guard envelopes.messages.allSatisfy({ page.uids.contains($0.uid) }) else { throw MailboxFailure.unavailable }
-        rows += try IMAPState.rows(envelopes.messages, folder: folder.name, validity: page.uidValidity, limit: 50, sent: state.folders.unique("sent") == folder.name)
+        let matches = try IMAPState.rows(envelopes.messages, folder: folder.name, validity: page.uidValidity,
+          limit: 50, sent: state.folders.unique("sent") == folder.name)
+        rows += matches.filter { !query.attachment || $0.attachment == true }
       }
       return (rows.sorted { $0.receivedAt > $1.receivedAt }, limited)
     }

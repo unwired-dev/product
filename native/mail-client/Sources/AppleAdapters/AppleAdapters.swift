@@ -142,7 +142,7 @@ extension AppleMailbox: IMAPTransport {
     case .newest(let count, let total): .newest(count, total)
     case .envelopes(let uids): .envelopes(uids)
     case .flags(let uids): .flags(uids)
-    case .search(let folder, let text): .search(folder, text)
+    case .search(let folder, let text, let fields): .search(folder, text, fields)
     case .sent(let folder, let id): .sent(folder, id)
     case .idle(let folder, let seconds): .idle(folder, seconds)
     case .mark(let uid, let flag, let set): .mark(uid, flag.rawValue, set)
