@@ -206,7 +206,7 @@ import Observation
         try apply(value)
         notices.removeAll()
         failure = .save(action)
-        let saved = try await session.save(requireCurrent: true)
+        let saved = try await session.save(action == .send ? .send : .displayed)
         guard !detached, !Task.isCancelled, saved.draft == draft else { return }
         if action == .send {
           guard editor.finalText == body else { problem = .editor; return }

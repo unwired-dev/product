@@ -2,8 +2,12 @@ import Foundation
 import MailContent
 import MailDomain
 @testable import MailEngine
+@testable import MailPresentation
 @testable import PrivateInbox
 import Testing
+#if os(macOS)
+  import AppKit
+#endif
 
 // Only storage, time, Convex and Gmail are synthetic. Each restart discards
 // every engine object. The provider accepts duplicates so the trace exposes them.
@@ -98,6 +102,39 @@ import Testing
     processor.pause()
     return try await processor.list(profile: "personal").first
   }
+}
+
+@Test @MainActor func retryAfterPeerAdmissionCannotSendAConflictCopy() async throws {
+  #if os(macOS)
+    _ = NSApplication.shared
+  #endif
+  let vault = DeliveryFixture()
+  let repository = DraftRepository(vault)
+  let processor = OutboxProcessor(repository, delivery: vault, now: { vault.time })
+  let draft = try vault.draft()
+  _ = try await repository.create(draft, profile: "personal")
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  let peer = try await repository.open(id: draft.id, profile: "personal")
+  let sender = Draft.Sender(connection: draft.connection, address: draft.from)
+  let model = ComposerModel(session: first, senders: [sender]) { revision in
+    _ = try await processor.admit(revision, profile: "personal")
+  }
+  model.editor.mount()
+  model.edit { $0.subject = "Same correction" }
+  try await first.checkpoint()
+  try peer.edit(first.value)
+  let saved = try await peer.save()
+  vault.beforeRead = { _ = try await processor.admit(saved, profile: "personal") }
+  await model.perform(.send)
+  await model.perform(.send)
+  vault.time = 10_000
+  _ = try await vault.run()
+  #expect(vault.claims == [draft.id])
+  #expect(vault.submissions.count == 1)
+  await model.perform(.send)
+  #expect(!model.closed && model.draft.id == draft.id)
+  await model.perform(.save)
+  #expect(model.closed && model.draft.conflict == true && model.draft.id != draft.id)
 }
 
 @Test @MainActor func unchangedEditorCannotSendAnotherWindowsRecipients() async throws {

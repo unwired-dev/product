@@ -114,9 +114,11 @@ import Observation
 
   package var changed: Bool { !base.sameContent(as: value) }
 
-  public func save() async throws -> DraftRevision { try await save(requireCurrent: false) }
+  package enum SavePolicy { case allowAdoption, displayed, send }
 
-  package func save(requireCurrent: Bool) async throws -> DraftRevision {
+  public func save() async throws -> DraftRevision { try await save(.allowAdoption) }
+
+  package func save(_ policy: SavePolicy) async throws -> DraftRevision {
     try await freeze()
     defer { unfreeze() }
     // Undo back to the stored version has no commit that could consume the old checkpoint.
@@ -124,7 +126,7 @@ import Observation
     let saved: DraftRevision
     do {
       saved = try await repository.save(value, base: base, profile: profile,
-        consuming: checkpoints.last?.token, requireCurrent: requireCurrent)
+        consuming: checkpoints.last?.token, policy: policy)
     } catch {
       // freeze cancelled the pending checkpoint, including one that would retire an undone edit.
       try? await writeCheckpoint(value, base: base)

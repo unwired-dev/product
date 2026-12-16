@@ -202,7 +202,8 @@ struct Recovery: Codable {
     return DraftRevision(source: source, matchesEdit: true, number: revision, draft: draft)
   }
 
-  func save(_ edit: Draft, base: Draft, profile: String, consuming: String?, requireCurrent: Bool) async throws -> DraftRevision {
+  func save(_ edit: Draft, base: Draft, profile: String, consuming: String?,
+    policy: DraftSession.SavePolicy) async throws -> DraftRevision {
     try edit.validate()
     readers[edit.id, default: PendingReads()].count += 1
     defer { finishRead(edit.id) }
@@ -215,7 +216,7 @@ struct Recovery: Codable {
         if current.sameContent(as: edit) { return current }
         // An unchanged Save may follow another window. The open composer must never adopt unseen edits.
         if base.sameContent(as: edit) {
-          guard !requireCurrent else { throw DraftFailure.stale }
+          guard policy == .allowAdoption else { throw DraftFailure.stale }
           return current
         }
         if current.sameContent(as: base) {
@@ -223,7 +224,8 @@ struct Recovery: Codable {
           return edit
         }
       }
-      guard !base.sameContent(as: edit) else { throw DraftFailure.stale }
+      // A peer may already have admitted this Draft. A new ID would bypass its delivery claim.
+      guard policy != .send, !base.sameContent(as: edit) else { throw DraftFailure.stale }
       let copy = edit.copyForConflict()
       document.drafts.append(copy)
       return copy
