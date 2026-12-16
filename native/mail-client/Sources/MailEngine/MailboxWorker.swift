@@ -75,6 +75,7 @@ public actor MailboxWorker {
   let imap: IMAPReader?
   private var settled = Set<String>()
   private var blockedMove: (id: String, token: UUID)?
+  private var movedInto = Set<String>()
   private var watching = false
   public private(set) var searchLimited = false
   private var roles: GraphReader.Roles = [:]
@@ -899,9 +900,13 @@ extension MailboxWorker {
       do {
         let (base, state) = try await read()
         guard let current = state.imap, !base.cacheOnly else { throw MailboxFailure.unavailable }
-        let (next, arrivals) = try await imap.synchronize(current, folder: folder, started: started)
+        var (next, arrivals, changes) = try await imap.synchronize(current, folder: folder, started: started)
+        var files: [String: String]?
+        if let store = mailbox as? any GmailHistoryStore, let cache = next.cache(folder) {
+          files = try await next.reviseHistory(folder, validity: cache.uidValidity, changes: changes, store: store)
+        }
         try Task.checkCancellation()
-        try await commit(next.snapshot(), over: base, files: mailbox is any GmailHistoryStore ? [:] : nil)
+        try await commit(next.snapshot(), over: base, files: files)
         if !arrivals.isEmpty { arrived(arrivals) }
         return
       } catch MailboxFailure.conflict where attempt < 2 { continue }
@@ -921,7 +926,17 @@ extension MailboxWorker {
       try Task.checkCancellation()
       let (base, state) = try await read()
       publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
-      guard !base.cacheOnly, let head = state.imap?.pending?.first else { return }
+      guard !base.cacheOnly else { return }
+      guard let head = state.imap?.pending?.first else {
+        // A failed destination read retries on reconnect without replaying the move.
+        for folder in movedInto {
+          if state.imap?.cache(folder) != nil {
+            try await synchronizeIMAP(imap, folder: folder, started: Date().ISO8601Format(.init(includingFractionalSeconds: true)))
+          }
+          movedInto.remove(folder)
+        }
+        return
+      }
       let outcome: IMAPReader.Outcome
       do {
         outcome = try await imap.apply(head) {
@@ -949,6 +964,9 @@ extension MailboxWorker {
         if let settling { current.finish(settling) }
         else { current.pending?.removeFirst() }
         if settling?.absent != false, head.quiet != true { rejected = UUID(uuidString: head.id) ?? UUID() }
+      }
+      if settling?.absent == false, let destination = head.action.destination {
+        movedInto.insert(destination)
       }
     }
   }

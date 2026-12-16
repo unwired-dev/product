@@ -119,7 +119,7 @@ struct IMAPState: Codable, Sendable {
       guard item.uid > 0, (0...253402300799999).contains(item.received) else { throw MailboxFailure.unavailable }
       let flags = Set(item.flags.map { $0.lowercased() })
       let ids = (item.references ?? []) + [item.inReplyTo, item.messageId].compactMap { $0 }
-      let thread = ids.first { $0.utf8.count <= 998 && $0.wholeMatch(of: #/<[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*@[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*>/#) != nil }
+      let thread = ids.first(where: isMessageID)
       let mixed = item.contentTypes?.contains {
         $0.split(separator: ";", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces).lowercased() == "multipart/mixed"
       } == true

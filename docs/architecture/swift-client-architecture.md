@@ -338,7 +338,11 @@ checks the current destination role and the source generation and UID.
 A dispatched MOVE or COPY with no saved mapping needs explicit discard.
 With UIDPLUS the worker saves COPYUID before checking the destination and
 deleting just the source UID. Reopening this step cannot repeat COPY.
-Queue settlement updates the affected history segment in the same commit.
+Folder refresh and queue settlement update affected history segments in
+the same commit as the cache. A refresh carries changes to the `\Draft`
+flag into history and retires confirmed departures. After a move the worker
+rereads cached destinations so Undo shows the new UID. A failed read can
+retry on reconnect without repeating the move.
 Swift and the maintained client preserve each action’s Profile and connection
 binding. Swift permits cached display only for a queue with missing or
 mismatched ownership. The maintained worker reopens on Profile changes

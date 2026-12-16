@@ -26,8 +26,15 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   private var skipped = false
   private var absent = false
   private var next = 4
+  private var flags = [String]()
+  private var uid = 3
+  private var acceptsMoves = false
+  private var failRefresh = false
   private(set) var changes = [String]()
 
+  func draft(_ set: Bool) { flags = set ? ["\\Draft"] : [] }
+  func allowMoves() { acceptsMoves = true }
+  func interruptRefresh() { failRefresh = true }
   func reset() { validity += 1 }
   func useCopy() { mode = "UIDPLUS" }
   func copies(_ count: Int) { sent = count }
@@ -69,7 +76,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
 
   func imap(_ request: IMAPRequest, session: String) async throws -> Data {
     func json(_ value: [String: Any]) throws -> Data { try JSONSerialization.data(withJSONObject: value) }
-    let row: [String: Any] = ["uid": 3, "flags": [], "received": 2000, "sender": "Pat", "address": "pat@example.org",
+    let row: [String: Any] = ["uid": uid, "flags": flags, "received": 2000,
+      "references": ["<bad..id@invalid>", "<root+tag=42@[127.0.0.1]>"], "messageId": "<reply@example.org>",
+      "sender": "Pat", "address": "pat@example.org",
       "subject": "status", "recipients": ["sam@example.org"]]
     switch request {
     case .open: return try json(["session": "live"])
@@ -87,15 +96,18 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
         return try json(["folders": folders, "skippable": ["s%v*D"]])
       }
       return try json(["folders": folders, "skippable": []])
+    case .examine where failRefresh:
+      failRefresh = false
+      throw MailboxFailure.unavailable
     case .examine(let name), .select(let name):
       return try json(["uidValidity": name == "Saved" ? 9 : validity, "uidNext": next, "messages": 450])
     case .from:
       var arrival = row
-      arrival["uid"] = next
+      arrival["uid"] = acceptsMoves ? uid : next
       return try json(["messages": [arrival]])
     case .newest(let count, _):
       #expect(count == 200)
-      return try json(["messages": [row]])
+      return try json(["messages": absent ? [] : [row]])
     case .envelopes(let uids):
       #expect(uids == [3])
       return try json(["messages": [row]])
@@ -115,9 +127,14 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       idle = true
       try await Task.sleep(for: .seconds(600))
       throw MailboxFailure.unavailable
-    case .flags(let uids): return try json(["flags": absent ? [] : [["uid": uids[0], "flags": []]]])
+    case .flags(let uids): return try json(["flags": absent ? [] : [["uid": uids[0], "flags": flags]]])
     case .move(_, let destination):
       changes.append("move")
+      if acceptsMoves {
+        uid += 1
+        next = uid + 1
+        return try json(["uidValidity": destination == "Saved" ? 9 : validity, "uid": uid])
+      }
       if destination == imapChoices["junk"] { return try json([:]) }
       throw MailboxFailure.unavailable
     case .copy:
@@ -131,6 +148,43 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
     }
     return try json([:])
   }
+}
+
+@Test func imapRefreshRevisesDownloadedSent() async throws {
+  let store = IMAPFixture()
+  await store.draft(true)
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let initial = try #require(try await worker.folder("Filed", in: inbox).first)
+  #expect(initial.message.draft == true)
+  #expect(initial.message.threadId == "<root+tag=42@[127.0.0.1]>")
+  await store.draft(false)
+  _ = try await worker.folder("Filed", in: inbox)
+  let updated = try #require(try await worker.historyPage(0, in: inbox, folder: "Filed").first)
+  #expect(updated.message.draft != true)
+  await store.expungeSource()
+  _ = try await worker.folder("Filed", in: inbox)
+  #expect(try await worker.historyPage(0, in: inbox, folder: "Filed").isEmpty)
+}
+
+@Test func imapUndoRefreshesInboxAfterConfirmedMove() async throws {
+  let store = IMAPFixture()
+  await store.allowMoves()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  let undo = try await worker.archive(row, in: inbox)
+  try await worker.reconnect()
+  try await worker.undo(undo, in: inbox)
+  await store.interruptRefresh()
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+  try await worker.reconnect()
+  #expect(await updates.next()?.rows.first?.message.id == "7.5.INBOX")
+  #expect(await store.changes == ["move", "move"])
 }
 
 @Test func imapHistorySettlementAndChosenSpam() async throws {

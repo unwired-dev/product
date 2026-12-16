@@ -134,7 +134,9 @@ struct IMAPReader: Sendable {
     let messages: Int
   }
 
-  func synchronize(_ original: IMAPState, folder: String, started: String) async throws -> (IMAPState, [InboxMessage]) {
+  func synchronize(_ original: IMAPState, folder: String, started: String)
+    async throws -> (IMAPState, [InboxMessage], [UInt32: IMAPState.Revision])
+  {
     try await session { session in
       let capabilities = try await session.capabilities()
       let listing = try await session.listing()
@@ -152,11 +154,11 @@ struct IMAPReader: Sendable {
       let previous = state.cache(folder)
       let sent = listing.folders.retainsRecipients(in: folder)
       var merged = [UInt32: IMAPState.Message]()
-      if let previous, previous.uidValidity == selected.uidValidity,
-        let start = UInt32(exactly: previous.uidNext), start > 0,
-        previous.messages.allSatisfy({ ($0.recipients != nil) == sent }),
-        selected.uidNext >= start, selected.uidNext - start <= 200, count > 0 {
-        if !previous.messages.isEmpty {
+      var observed = [UInt32: IMAPState.Message]()
+      if let previous, previous.uidValidity == selected.uidValidity {
+        // Only a missing UID in the flag read proves departure. Falling outside
+        // the latest 200 messages must never remove a downloaded row.
+        if count > 0 && !previous.messages.isEmpty {
           let flags: Flags = try await session.read(.flags(previous.messages.map(\.uid)))
           let known = Dictionary(uniqueKeysWithValues: previous.messages.map { ($0.uid, $0) })
           for result in flags.flags {
@@ -165,19 +167,31 @@ struct IMAPReader: Sendable {
             row.unread = !flags.contains("\\seen")
             row.flagged = flags.contains("\\flagged")
             row.draft = flags.contains("\\draft") ? true : nil
-            merged[row.uid] = row
+            observed[row.uid] = row
           }
         }
-        if selected.uidNext > start {
-          let arrivals: Envelopes = try await session.read(.from(start))
-          for row in try IMAPState.rows(arrivals.messages, folder: folder, validity: selected.uidValidity, limit: 200, sent: sent)
-            where row.uid >= previous.uidNext { merged[row.uid] = row }
+        if let start = UInt32(exactly: previous.uidNext), start > 0,
+          previous.messages.allSatisfy({ ($0.recipients != nil) == sent }),
+          selected.uidNext >= start, selected.uidNext - start <= 200, count > 0 {
+          merged = observed
+          if selected.uidNext > start {
+            let arrivals: Envelopes = try await session.read(.from(start))
+            for row in try IMAPState.rows(arrivals.messages, folder: folder, validity: selected.uidValidity, limit: 200, sent: sent)
+              where row.uid >= previous.uidNext { merged[row.uid] = row }
+          }
         }
       }
       if merged.count < count {
         let newest: Envelopes = try await session.read(.newest(count: count, total: selected.messages))
         for row in try IMAPState.rows(newest.messages, folder: folder, validity: selected.uidValidity, limit: count, sent: sent) {
           merged[row.uid] = row
+        }
+      }
+      var changes = [UInt32: IMAPState.Revision]()
+      if let previous, previous.uidValidity == selected.uidValidity {
+        for old in previous.messages {
+          guard let row = merged[old.uid] ?? observed[old.uid] else { changes[old.uid] = .departed; continue }
+          if row.draft != old.draft { changes[old.uid] = .flags(row) }
         }
       }
       let messages = merged.values.sorted { $0.uid > $1.uid }.prefix(200).sorted { $0.receivedAt > $1.receivedAt }
@@ -191,11 +205,11 @@ struct IMAPReader: Sendable {
       state.mailboxes.insert(.init(name: folder, cache: cache), at: folder == "INBOX" || state.mailboxes.first?.name != "INBOX" ? 0 : 1)
       if state.mailboxes.count > 9 { state.mailboxes.removeLast() }
       guard folder == "INBOX", let previous, previous.uidValidity == cache.uidValidity,
-        previous.uidNext > 0, let since = previous.synchronizedAt else { return (state, []) }
-      guard let last = try? Date.ISO8601FormatStyle().parse(since) else { return (state, []) }
+        previous.uidNext > 0, let since = previous.synchronizedAt else { return (state, [], changes) }
+      guard let last = try? Date.ISO8601FormatStyle().parse(since) else { return (state, [], changes) }
       let cutoff = last.addingTimeInterval(-300).ISO8601Format(.init(includingFractionalSeconds: true))
       let arrivals = messages.filter { $0.unread && $0.uid >= previous.uidNext && $0.receivedAt >= cutoff }
-      return (state, arrivals.map(\.row))
+      return (state, arrivals.map(\.row), changes)
     }
   }
 

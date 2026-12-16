@@ -37,29 +37,47 @@ extension IMAPState {
 
   var names: Set<String> { Set((history ?? []).flatMap { $0.segments.map(\.name) }) }
 
-  // Rewrite only the page containing this UID. Queue settlement publishes
-  // the new segment and retires its predecessor in the same revision.
+  enum Revision {
+    case departed, action(Action), flags(Message)
+  }
+
   mutating func settleHistory(_ settlement: Settlement, store: any GmailHistoryStore) async throws -> [String: String] {
-    let item = settlement.item
-    let message = item.message
-    guard let index = history?.firstIndex(where: {
-      $0.uidValidity == message.uidValidity && $0.folder.utf8.elementsEqual(message.folder.utf8)
-    }), var pass = history?[index], message.uid < pass.top else { return [:] }
-    if settlement.departed { pass.bodies?.removeAll { $0 == message.id } }
+    let message = settlement.item.message
+    let revision: Revision = settlement.departed ? .departed : .action(settlement.item.action)
+    return try await reviseHistory(message.folder, validity: message.uidValidity, changes: [message.uid: revision], store: store)
+  }
+
+  // Refresh and queue settlement publish changed pages with the same revision as the window.
+  mutating func reviseHistory(_ folder: String, validity: UInt32, changes: [UInt32: Revision],
+    store: any GmailHistoryStore) async throws -> [String: String] {
+    guard !changes.isEmpty, let index = history?.firstIndex(where: {
+      $0.uidValidity == validity && $0.folder.utf8.elementsEqual(folder.utf8)
+    }), var pass = history?[index] else { return [:] }
+    var remaining = changes.filter { $0.key < pass.top }
+    for (uid, change) in remaining {
+      if case .departed = change { pass.bodies?.removeAll { $0 == "\(validity).\(uid).\(folder)" } }
+    }
     var files = [String: String]()
     for page in pass.segments.indices {
+      if remaining.isEmpty { break }
       var rows: [Message]
       do { rows = try await pass.page(page, from: store) }
       catch MailboxFailure.unavailable, is DecodingError { continue }
-      guard let row = rows.firstIndex(where: { $0.uid == message.uid }) else { continue }
-      if settlement.departed {
-        rows[row].left = true
-        rows[row].recipients = []
-      } else {
-        item.action.apply(to: &rows[row])
+      let before = remaining.count
+      for row in rows.indices {
+        guard let change = remaining.removeValue(forKey: rows[row].uid) else { continue }
+        switch change {
+        case .departed:
+          rows[row].left = true
+          rows[row].recipients = []
+        case .action(let action): action.apply(to: &rows[row])
+        case .flags(let fresh):
+          rows[row].unread = fresh.unread
+          rows[row].flagged = fresh.flagged
+          rows[row].draft = fresh.draft
+        }
       }
-      pass.segments[page] = try History.segment(rows, files: &files)
-      break
+      if remaining.count < before { pass.segments[page] = try History.segment(rows, files: &files) }
     }
     history?[index] = pass
     return files
