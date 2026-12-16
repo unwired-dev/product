@@ -75,7 +75,7 @@ extension AppleDrafts {
     } catch SessionFailure.deleted {
       try await session.purge(.deletion)
       throw SessionFailure.deleted
-    } catch SessionFailure.mailboxUnavailable { try session.mark(target, offline: false) }
+    } catch SessionFailure.mailboxUnavailable, SessionFailure.imapRefused { try session.mark(target, offline: false) }
   }
 
   func claim(_ id: String, from mailbox: DeliveryMailbox) async throws -> Bool {
