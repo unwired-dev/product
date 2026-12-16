@@ -1245,6 +1245,21 @@ export function createImapInbox(
     owner.connection === queueOwner.connection &&
     owner.profile === queueOwner.profile &&
     owner.epoch === queueOwner.epoch;
+  // An explicit retry by the same Profile can resume a copy left by Swift.
+  const initialAttempt = (source: string, action: ImapAction) => {
+    if (!moves(action)) {
+      return { attempts: 0 };
+    }
+    const receipt = document?.partialCopies?.find(
+      ({ from, destination, owner }) =>
+        from === source &&
+        destination === action.destination &&
+        sameOwner(owner),
+    );
+    return receipt === undefined
+      ? { attempts: 0 }
+      : { attempts: 1, copied: receipt.copied };
+  };
   // Reject the whole revision before projection, dispatch or discard. A
   // filtered queue could otherwise erase the other Profile's actions.
   const checkQueue = (stored: ImapDocument) =>
@@ -3349,14 +3364,6 @@ export function createImapInbox(
         }
         const entries = [];
         for (const { message, action } of made) {
-          const copied = moves(action)
-            ? document.partialCopies?.find(
-                (receipt) =>
-                  receipt.from === message.id &&
-                  receipt.destination === action.destination &&
-                  sameOwner(receipt.owner),
-              )?.copied
-            : undefined;
           const id = `${yield* Random.nextInt}:${yield* Random.nextInt}`;
           entries.push({ id, original: message });
           queued = [
@@ -3365,9 +3372,7 @@ export function createImapInbox(
               id,
               action,
               message,
-              ...(copied === undefined
-                ? { attempts: 0 }
-                : { attempts: 1, copied }),
+              ...initialAttempt(message.id, action),
               ...binding,
               ...(quiet ? { quiet: true as const } : {}),
               ...undo,

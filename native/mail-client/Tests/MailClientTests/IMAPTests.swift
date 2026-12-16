@@ -287,7 +287,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
 
 @Test(.timeLimit(.minutes(1))) func imapResetSearchAndCancellation() async throws {
   let store = IMAPFixture()
-  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 1_000 })
   try await worker.refresh()
   let inbox = try await worker.open(profile: "personal")
   var updates = inbox.snapshots.makeAsyncIterator()
@@ -308,9 +308,18 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   watch.cancel()
   await #expect(throws: CancellationError.self) { try await watch.value }
   #expect(await store.closes() == before + 1)
+  // Retrying an older refresh over a newer commit preserves the notification
+  // cutoff only within the same UIDVALIDITY.
+  let newer = MailboxWorker(mailbox: store, profile: "personal", now: { 2_000 })
+  try await newer.refresh(allowBackfill: { false })
+  try await worker.refresh(allowBackfill: { false })
+  let beforeReset = try IMAPState.decode(await store.read().document)
+  #expect(beforeReset.cache("INBOX")?.synchronizedAt == "1970-01-01T00:00:02.000Z")
   try await worker.organize(.read, row, in: inbox)
   await store.reset()
   try await worker.refresh(allowBackfill: { false })
+  let afterReset = try IMAPState.decode(await store.read().document)
+  #expect(afterReset.cache("INBOX")?.synchronizedAt == "1970-01-01T00:00:01.000Z")
   #expect(try await worker.historyPage(0, in: inbox).isEmpty)
   await #expect(throws: MailboxFailure.invalidated) { try await worker.imapID(row, in: inbox) }
   try await worker.reconnect()
