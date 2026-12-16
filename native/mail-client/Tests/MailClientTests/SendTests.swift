@@ -18,8 +18,11 @@ import Testing
   var clicks = [URL]()
   var clickResult = UnsubscribeOutcome.sent
   var refuseReceipt = false
+  private func current(_ scope: MailboxScope) -> Bool {
+    !removed && scope.connection.epoch == epoch && scope.generation == generation
+  }
   func receivingAddress(_ scope: MailboxScope) throws -> String {
-    guard !removed, scope.connection.epoch == epoch, scope.generation == generation, scope.generation == generation else { throw DeliveryFailure.mailbox }
+    guard current(scope) else { throw DeliveryFailure.mailbox }
     return "from@example.org"
   }
   func requests() -> (revision: Int, document: String?) { (requestsRevision, requestsDocument) }
@@ -29,7 +32,7 @@ import Testing
     requestsRevision += 1
   }
   func oneClick(_ url: URL, scope: MailboxScope) async -> UnsubscribeOutcome {
-    guard !removed, scope.connection.epoch == epoch else { return .failed }
+    guard current(scope) else { return .failed }
     clicks.append(url)
     return clickResult
   }
