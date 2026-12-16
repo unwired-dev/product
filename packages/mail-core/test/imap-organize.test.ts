@@ -1329,9 +1329,14 @@ describe('organizing IMAP mail', () => {
     reopened.forget();
   });
 
-  it.each(['Projects', 'Archive'])(
-    'drains the tail after a copied move loses folder %s',
-    async (removed) => {
+  it.each([
+    ['Projects', false],
+    ['Archive', false],
+    ['Projects', true],
+    ['Archive', true],
+  ] as const)(
+    'drains the tail after a copied move loses %s (container retained: %s)',
+    async (removed, keepContainer) => {
       expect.hasAssertions();
       const imap = organizedServer();
       imap.server.copyOnly = true;
@@ -1357,7 +1362,7 @@ describe('organizing IMAP mail', () => {
       inbox.forget();
       imap.server.failure = undefined;
       imap.setFlags('Projects', 1, []);
-      imap.removeFolder(removed);
+      imap.removeFolder(removed, keepContainer);
       // A skipped namespace can hide a folder from LIST. Keep recovery until
       // the listing that follows the EXAMINE failure covers that folder.
       const listing = vi

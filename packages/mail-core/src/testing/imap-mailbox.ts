@@ -449,7 +449,7 @@ export function createSyntheticImap({
       server.reads.push(`examine ${name}`);
       // A refused EXAMINE reaches the maintained bridge as unavailable.
       const current = folders.get(name);
-      if (current === undefined) {
+      if (!current?.selectable) {
         return inSession(session) ?? rejection('unavailable');
       }
       examining.set(session, current);
@@ -480,7 +480,7 @@ export function createSyntheticImap({
         return failed;
       }
       const current = folders.get(name);
-      if (current === undefined) {
+      if (!current?.selectable) {
         return rejection('imap-missing');
       }
       examining.set(session, current);
@@ -785,8 +785,12 @@ export function createSyntheticImap({
       });
     },
     // Deletes a folder, as another client removing or renaming it would.
-    removeFolder: (name: string) => {
-      folders.delete(name);
+    removeFolder: (name: string, keepContainer = false) => {
+      if (keepContainer) {
+        folder(name).selectable = false;
+      } else {
+        folders.delete(name);
+      }
     },
     setFlags: (name: string, uid: number, flags: string[]) => {
       const message = folder(name).messages.find((item) => item.uid === uid);

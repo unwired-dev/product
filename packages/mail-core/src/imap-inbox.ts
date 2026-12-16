@@ -598,6 +598,22 @@ const skippedMatcher = (skippable: readonly string[]) => {
     return keep;
   };
 };
+// A removed mailbox can remain listed as a nonselectable parent. Only
+// an omitted name can still belong to a skipped namespace.
+const retainedFolders = (
+  folders: readonly ImapFolder[],
+  skippable: readonly string[],
+) => {
+  const listed = new Set(folders.map(({ name }) => name));
+  const offered = new Set(
+    folders.filter(({ selectable }) => selectable).map(({ name }) => name),
+  );
+  const skippedMatch = skippedMatcher(skippable);
+  return (name: string) =>
+    name === inboxFolder ||
+    offered.has(name) ||
+    (!listed.has(name) && skippedMatch(name));
+};
 const call = (operation: (signal: Readonly<AbortSignal>) => Promise<unknown>) =>
   Effect.tryPromise({
     try: operation,
@@ -2390,15 +2406,7 @@ export function createImapInbox(
       } & ImapCapabilities
     >,
   ) {
-    const listed = new Set(folders.map(({ name }) => name));
-    const offered = new Set(
-      folders.filter(({ selectable }) => selectable).map(({ name }) => name),
-    );
-    const skippedMatch = skippedMatcher(skippable);
-    const kept = (name: string) =>
-      name === inboxFolder ||
-      offered.has(name) ||
-      (!listed.has(name) && skippedMatch(name));
+    const kept = retainedFolders(folders, skippable);
     const next: ImapDocument = {
       ...current,
       folders,
@@ -2982,14 +2990,11 @@ export function createImapInbox(
               () => native.imapListFolders(scope, session),
               decodeListedFolders,
             );
-            if (
-              folder === inboxFolder ||
-              listed.folders.some(({ name }) => name === folder) ||
-              skippedMatcher(listed.skippable ?? [])(folder)
-            ) {
+            const { folders } = folderListing(listed.folders, []);
+            if (retainedFolders(folders, listed.skippable ?? [])(folder)) {
               return yield* failure;
             }
-            return yield* refusal('missing', 'Folder no longer listed');
+            return yield* refusal('missing', 'Folder no longer selectable');
           }),
       ),
     );
