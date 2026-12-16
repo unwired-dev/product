@@ -351,11 +351,15 @@ extension PrivateInboxTests {
   await outbox.resume()
   outbox.pause()
   #expect(try await outbox.list(profile: "default").isEmpty)
-  let submission = try #require(smtp.submissions().first)
+  let submissions = smtp.submissions()
+  #expect(submissions.count == 1)
+  let submission = try #require(submissions.first)
   #expect(submission.from == "alex@example.invalid")
   #expect(submission.to == ["to@example.invalid", "hidden@example.invalid"])
   #expect(submission.message.range(of: Data("hidden@example.invalid".utf8)) == nil)
-  let filed = try #require(imap.sessions().last?.appended().first)
+  let appended = imap.sessions().flatMap { $0.appended() }
+  #expect(appended.count == 1)
+  let filed = try #require(appended.first)
   #expect(filed.range(of: Data("Bcc: hidden@example.invalid".utf8)) != nil)
 
   // The server answers after a remote Profile reassignment invalidates this handle.

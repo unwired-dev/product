@@ -114,6 +114,8 @@ const PendingSchema = Schema.Struct({
   undoing: Schema.optionalKey(Schema.Literal(true)),
   // COPYUID is committed before the fallback may delete its source. Recovery finishes this copy.
   copied: Schema.optionalKey(CopyUid),
+  // An unbound legacy receipt cannot become a Profile's partial copy.
+  discardOnly: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ImapPending = typeof PendingSchema.Type;
 

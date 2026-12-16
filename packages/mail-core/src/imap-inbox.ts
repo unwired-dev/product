@@ -761,17 +761,9 @@ const refused = (kind: ImapFailure['kind']) =>
   kind === 'rejected' ||
   kind === 'unsupported';
 
-const rejectCopy = (
-  head: ImapPending,
-  source: readonly string[],
-  copyMissing = false,
-) => {
+const rejectCopy = (source: readonly string[], copyMissing = false) => {
   if (source.some(deleted)) {
     return Effect.fail(refusal('interrupted', 'Source deletion outstanding'));
-  }
-  // An older queue cannot prove which Profile owns a separate receipt.
-  if (!copyMissing && head.owner === undefined) {
-    return Effect.fail(refusal('interrupted', 'Unbound copy receipt'));
   }
   return Effect.succeed({ outcome: 'refused', copyMissing } as const);
 };
@@ -1900,7 +1892,7 @@ export function createImapInbox(
     return head !== undefined &&
       moves(head.action) &&
       head.attempts > 0 &&
-      head.copied === undefined &&
+      (head.copied === undefined || head.discardOnly === true) &&
       head.id !== sending
       ? head
       : undefined;
@@ -2962,13 +2954,14 @@ export function createImapInbox(
       () => native.imapListFolders(scope, session),
       decodeListedFolders,
     );
-    const folders = withChosenRoles(
-      folderListing(listed.folders, []).folders,
-      chosen,
-    );
-    if (imapRoleFolder(folders, target.role) !== target.destination) {
+    const { folders } = folderListing(listed.folders, []);
+    const matches = () =>
+      imapRoleFolder(withChosenRoles(folders, chosen), target.role) ===
+      target.destination;
+    if (!matches()) {
       return yield* refusal('rejected', 'Folder role changed');
     }
+    return matches;
   });
 
   // The bridge reports a tagged EXAMINE refusal as unavailable. Only a
@@ -3061,7 +3054,10 @@ export function createImapInbox(
           );
 
         // Moves the message, or copies it and later deletes the source, as the server allows.
-        const relocate = Effect.fnUntraced(function* (destination: string) {
+        const relocate = Effect.fnUntraced(function* (
+          destination: string,
+          matchesRole?: () => boolean,
+        ) {
           const { capabilities } = yield* decoded(
             () => native.imapCapabilities(scope, session),
             decodeCapabilities,
@@ -3081,13 +3077,22 @@ export function createImapInbox(
             );
           }
           if (copied !== undefined) {
+            // The chosen Spam or Trash folder can change during SELECT or FLAGS.
+            if (matchesRole && !matchesRole()) {
+              return yield* refusal('rejected', 'Folder role changed');
+            }
             yield* store('deleted', true);
             yield* requireCurrent(scope);
             yield* decoded(
               () => native.imapExpunge(scope, { ...session, uid: message.uid }),
               decodeEmpty,
             );
-            return { outcome: 'moved', ...copied } as const;
+            // UID EXPUNGE can succeed without removing the message when
+            // another client cleared its deletion flag after STORE.
+            const remaining = yield* flagsOf(scope, session, message.uid);
+            return remaining === undefined
+              ? ({ outcome: 'moved', ...copied } as const)
+              : yield* rejectCopy(remaining);
           }
           // A Profile change during preflight leaves a retryable intent. Only
           // persist the no-replay marker when the move is ready to dispatch.
@@ -3135,8 +3140,9 @@ export function createImapInbox(
         });
 
         let copyProblem: 'missing' | 'deleted' | undefined = undefined;
+        let matchesRole: (() => boolean) | undefined = undefined;
         if (moves(action) && copied !== undefined) {
-          yield* recheckCopyRole(scope, session, head);
+          matchesRole = yield* recheckCopyRole(scope, session, head);
           yield* enter(action.destination, copied.uidValidity, true);
           const flags = yield* flagsOf(scope, session, copied.uid);
           if (flags === undefined) {
@@ -3153,7 +3159,7 @@ export function createImapInbox(
             : ({ outcome: 'moved', ...copied } as const);
         }
         if (copyProblem !== undefined) {
-          return yield* rejectCopy(head, source, copyProblem === 'missing');
+          return yield* rejectCopy(source, copyProblem === 'missing');
         }
         yield* requireCurrent(scope);
         if (!moves(action)) {
@@ -3161,7 +3167,7 @@ export function createImapInbox(
           yield* store(flag, set);
           return { outcome: 'stored' } as const;
         }
-        return yield* relocate(action.destination);
+        return yield* relocate(action.destination, matchesRole);
       }).pipe(
         Effect.tap((answer) =>
           Effect.sync(() => {
@@ -3194,7 +3200,7 @@ export function createImapInbox(
         if (source === undefined) {
           return { outcome: 'absent' } as const;
         }
-        return yield* rejectCopy(head, source);
+        return yield* rejectCopy(source);
       }),
     );
 
@@ -3381,6 +3387,20 @@ export function createImapInbox(
         ],
       });
       return {};
+    }
+    if (
+      answer.outcome === 'refused' &&
+      !answer.copyMissing &&
+      head.copied !== undefined &&
+      head.owner === undefined
+    ) {
+      // Keep the receipt on its original intent. No Profile can adopt it.
+      yield* commit({
+        ...document,
+        pending: [{ ...head, discardOnly: true }, ...rest],
+      });
+      render();
+      return undefined;
     }
     const delivered = deliveredTo(head, answer);
     if (delivered !== undefined) {
@@ -3636,10 +3656,19 @@ export function createImapInbox(
     runLogged(
       foreground.withPermit(
         Effect.gen(function* () {
-          yield* open;
+          const verified = yield* open;
           const head = blockedChange();
           if (head === undefined || head.id !== id || document === undefined) {
             return;
+          }
+          if (head.copied !== undefined) {
+            // A deletion flag may have appeared since the refusal.
+            const scope = opened;
+            if (!verified || scope === undefined) {
+              return;
+            }
+            yield* refusedCopy(scope, head);
+            yield* requireCurrent(scope);
           }
           yield* commit({
             ...document,

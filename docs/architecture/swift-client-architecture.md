@@ -336,13 +336,15 @@ when the server lacks IDLE.
 
 The [action queue](../../native/mail-client/Sources/MailEngine/IMAP/IMAPActions.swift)
 checks the current destination role and the source generation and UID.
-A dispatched MOVE or COPY with no saved mapping needs explicit discard.
+Only a MOVE or COPY whose outcome remains unknown after the receipt
+lookup needs explicit discard.
 The vault keeps the connection generation's latest move reply in memory
 so the originating Profile can settle it after a handle change. A confirmed
 MOVE without a mapping ends Undo. Only an unattempted move or a known
 destination UID permits Undo.
 With UIDPLUS the worker saves COPYUID before checking the destination and
-deleting just the source UID. Reopening this step cannot repeat COPY.
+deleting just the source UID. It verifies the source is gone after UID
+EXPUNGE before recording a move. Reopening this step cannot repeat COPY.
 If the destination disappears and the source still has `\Deleted`, the
 worker keeps the receipt pending. It cannot safely clear another client's
 flag or expunge the source without proof of a surviving copy.

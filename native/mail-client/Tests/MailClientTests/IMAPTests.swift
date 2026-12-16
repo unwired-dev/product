@@ -28,6 +28,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   private var absent = false
   private var next = 4
   private var flags = [String]()
+  private var selected = [String: String]()
+  private var overrides = [String: [String]]()
+  private var expunged = Set<String>()
+  private var clearBeforeExpunge = false
   private var uid = 3
   private var acceptsMoves = false
   private var failRefresh = false
@@ -41,6 +45,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
 
   func cancelOnReply() { cancelReply = true }
   func setFlags(_ values: [String]) { flags = values }
+  func setFlags(_ values: [String], in folder: String, uid: UInt32) { overrides["\(uid).\(folder)"] = values }
+  func undeleteBeforeExpunge() { clearBeforeExpunge = true }
   func allowMoves() { acceptsMoves = true }
   func interruptRefresh() { failRefresh = true }
   func reset() { validity += 1 }
@@ -49,7 +55,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   func copies(_ count: Int) { sent = count }
   func duplicateRole() { ambiguous = true }
   func combineSentAndAll(_ value: Bool) { combined = value }
-  func skipShared() { skipped = true }
+  func skipShared(_ value: Bool = true) { skipped = value }
   func expungeSource() { absent = true }
   func loseSegments() { files.removeAll() }
   func reportNext(_ uid: Int) { next = uid }
@@ -87,7 +93,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
     return next
   }
 
-  func closeIMAP(_ session: String) { closed += 1 }
+  func closeIMAP(_ session: String) {
+    selected[session] = nil
+    closed += 1
+  }
 
   func imap(_ request: IMAPRequest, session: String) async throws -> Data {
     func json(_ value: [String: Any]) throws -> Data { try JSONSerialization.data(withJSONObject: value) }
@@ -96,7 +105,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       "sender": "Pat", "address": "pat@example.org",
       "subject": "status", "recipients": ["sam@example.org"]]
     switch request {
-    case .open: return try json(["session": "live"])
+    case .open: return try json(["session": UUID().uuidString])
     case .capabilities: return try json(["capabilities": [mode, "idle"]])
     case .list:
       var folders: [[String: Any]] = [
@@ -115,6 +124,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       failRefresh = false
       throw MailboxFailure.unavailable
     case .examine(let name), .select(let name):
+      selected[session] = name
       return try json(["uidValidity": name == "Saved" ? archiveValidity : validity, "uidNext": next, "messages": 450])
     case .from:
       var arrival = row
@@ -142,7 +152,14 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       idle.continuation.yield(())
       try await Task.sleep(for: .seconds(600))
       throw MailboxFailure.unavailable
-    case .flags(let uids): return try json(["flags": absent ? [] : [["uid": uids[0], "flags": flags]]])
+    case .flags(let uids):
+      let folder = try #require(selected[session])
+      let current = uids.compactMap { uid -> [String: Any]? in
+        let key = "\(uid).\(folder)"
+        guard !absent, !expunged.contains(key) else { return nil }
+        return ["uid": uid, "flags": overrides[key] ?? flags]
+      }
+      return try json(["flags": current])
     case .receipt: return try json([:])
     case .move(_, let destination, _):
       changes.append("move")
@@ -162,8 +179,14 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       changes.append("delete \(uid)")
       if rejectDeletion { throw IMAPFailure.rejected }
       if changes.count == 2 { throw MailboxFailure.unavailable }
+      setFlags(["\\Deleted"], in: try #require(selected[session]), uid: uid)
     case .mark: changes.append("flag")
-    case .expunge(let uid): changes.append("expunge \(uid)")
+    case .expunge(let uid):
+      changes.append("expunge \(uid)")
+      let folder = try #require(selected[session])
+      let key = "\(uid).\(folder)"
+      if clearBeforeExpunge { overrides[key] = [] }
+      if overrides[key]?.contains("\\Deleted") == true { expunged.insert(key) }
     }
     return try json([:])
   }
@@ -414,6 +437,24 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   }
 }
 
+@Test func imapExpungeCanSucceedWithoutRemovingTheSource() async throws {
+  let store = IMAPFixture()
+  await store.useCopy()
+  await store.undeleteBeforeExpunge()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  _ = try await worker.archive(row, in: inbox)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  try await worker.reconnect()
+  let state = try IMAPState.decode(await store.read().document)
+  #expect(state.partialCopies?.first?.copied.uid == 20)
+  #expect(state.relocations?.first == nil)
+  #expect(state.cache("INBOX")?.messages.first?.id == row.message.id)
+}
+
 @Test(arguments: [true, false]) func imapInterruptedMove(copy: Bool) async throws {
   let store = IMAPFixture()
   if copy { await store.useCopy() }
@@ -430,10 +471,12 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   if copy {
     // Deletion may have reached the server. Missing destination proof must
     // preserve the recorded copy while the source still carries the flag.
-    await store.setFlags(["\\Deleted"])
+    await store.setFlags(["\\Deleted"], in: "INBOX", uid: 3)
+    await store.skipShared()
     await #expect(throws: MailboxFailure.unavailable) { try await restarted.reconnect() }
     #expect(try IMAPState.decode(await store.read().document).pending?.first?.copied?.uid == 20)
-    await store.setFlags([])
+    // A verified, live destination lets recovery finish the marked source.
+    await store.skipShared(false)
     try await restarted.reconnect()
     #expect(await store.changes == ["copy", "delete 3", "delete 3", "expunge 3"])
     #expect(await results.next()?.pending == 0)

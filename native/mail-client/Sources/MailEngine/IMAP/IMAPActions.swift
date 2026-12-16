@@ -214,7 +214,10 @@ extension IMAPReader {
       if let copy = item.copied {
         let _: Empty = try await session.read(.mark(message.uid, flag: .deleted, set: true))
         let _: Empty = try await session.read(.expunge(message.uid))
-        return .applied(copy)
+        // UID EXPUNGE can succeed after another client cleared the flag.
+        guard let remaining = try await flags(message.uid) else { return .applied(copy) }
+        if remaining.contains(where: { $0.lowercased() == "\\deleted" }) { throw MailboxFailure.unavailable }
+        return .partial
       }
       try await prepare()
       if capabilities.contains("MOVE") {
