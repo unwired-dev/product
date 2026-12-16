@@ -9,7 +9,7 @@
     case authorizedRecovery, rotationRecovery, revokedRead, profileAssignment
     case identitySeparation, removalFence, redirectBinding
     case scopedCommit, lockedStore, restart, singleEffect, passiveDocument, plainFallback
-    case graphCheckpoint, graphMove, graphSearch, graphFiles, graphHandoff, graphPreparation
+    case graphCheckpoint, graphMove, graphSearch, graphFiles, graphBodyCache, graphHandoff, graphPreparation
     case historyExpiry, backfillRestart, moveRecovery, blockedQueue, pageExpiry
     case labelRecovery, remoteConsent, sendAuthorization, noResubmission
     case originalBytes, attachmentRead, repeatedHeaders, scopedCID, remoteWithdrawal
@@ -77,6 +77,7 @@
       scenarios: [
         Scenario(test: Reference(graph, "func graphDeltaExpiryAndStalePages("), covers: [.graphCheckpoint]),
         Scenario(test: Reference(graph, "func graphLostMoveAndLateSearch("), covers: [.graphMove, .graphSearch, .graphFiles]),
+        Scenario(test: Reference(graph, "func graphBodyCacheAndTransientSearch("), covers: [.graphBodyCache]),
         Scenario(test: Reference(send, "func graphLostReplyRequiresOneCompleteSentItemsMatch("), covers: [.graphHandoff]),
         Scenario(test: Reference(send, "func graphLargeAttachmentPreparesOnlyAfterDurableIntent("), covers: [.graphPreparation]),
         Scenario(test: Reference("native/private-inbox/integration/MailboxAdapterTests.swift",

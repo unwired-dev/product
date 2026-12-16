@@ -20,6 +20,9 @@
     private var settings = [GmailReply]()
     private var beforeRead: (@Sendable () async -> Void)?
     private(set) var fileReads = 0
+    private(set) var bodyReads = 0
+    private var cacheOnly = false
+    private var bodies = [String: String]()
     private(set) var writes = 0
     private(set) var bytes: Data?
 
@@ -31,6 +34,7 @@
         import {createInterface} from 'node:readline'
         import {Effect} from 'effect'
         import {decodeDocument} from './src/mailbox-document.ts'
+        import {decodeBodyDocument} from './src/body-document.ts'
         import {createSyntheticGraph} from './src/testing/graph-mailbox.ts'
         const graph = createSyntheticGraph({messages: \(messages), pageSize: \(pageSize), inboxName: 'Posteingang'})
         graph.withoutFolder('junkemail')
@@ -43,9 +47,18 @@
         let refuseFiles = false
         let deliverAfterDelta = false
         for await (const line of createInterface({input:process.stdin})) {
-          const {url,change,command,document} = JSON.parse(line)
+          const {url,change,command,document,cache} = JSON.parse(line)
           try {
             if (document) await Effect.runPromise(decodeDocument(document))
+            if (cache && decodeBodyDocument(cache)._tag !== 'Some') throw Error('Invalid body cache')
+            if (command === 'bodies') {
+              graph.deliver({subject:'Styled',body:{contentType:'html',
+                content:'<p style="color:red">Hello &amp; welcome</p><p hidden>Secret</p>'}})
+              graph.deliver({subject:'Photo',body:{contentType:'html',content:'<img src="cid:picture">'},
+                attachments:[{name:'photo.png',contentType:'image/png',isInline:true,contentId:'picture',
+                  bytes:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==','base64')}]})
+              graph.deliver({subject:'Transient',folder:'archive'})
+            }
             if (command === 'expire') {graph.expireDelta(); graph.deliver({subject:'Arrival'})}
             if (command === 'folder') graph.deliver({subject:'New plan', folder:graph.createFolder('Projects')})
             if (command === 'failArchive') failingArchive = true
@@ -123,6 +136,7 @@
       let change: [String: Any]
       switch request {
       case .read(let url):
+        if url.contains("id,body") { bodyReads += 1 }
         if url.hasSuffix("/masterCategories") { return try settingsReply() }
         if url.contains("/attachments/") { fileReads += 1 }
         let reply = try send(["url": url])
@@ -146,13 +160,16 @@
       let work = beforeRead
       beforeRead = nil
       await work?()
-      return .init(revision: .init(scope: scope, number: revision), document: document, cacheOnly: false)
+      return .init(revision: .init(scope: scope, number: revision), document: document, cacheOnly: cacheOnly)
     }
 
-    func body(id: String) -> String? { nil }
+    func offline() { cacheOnly = true }
+    func body(id: String) -> String? { bodies[id] }
 
     func cache(_ document: String, id: String, revision: MailboxRevision) throws(MailboxFailure) {
       guard revision.number == self.revision else { throw .conflict }
+      guard try send(["cache": document]).status == 200 else { throw .unavailable }
+      bodies[id] = document
     }
 
     func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure) -> MailboxRevision {
@@ -266,6 +283,29 @@
     func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
   }
 
+  @Test(.timeLimit(.minutes(1))) func graphBodyCacheAndTransientSearch() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("bodies")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let rows = try await snapshot(inbox).rows
+    let styled = try #require(rows.first { $0.message.subject == "Styled" })
+    #expect(try await worker.reader(styled, in: inbox).plainText == "Hello & welcome")
+    let hit = try #require(try await worker.search("Transient", in: inbox).first)
+    #expect(try await worker.reader(hit, in: inbox).plainText.contains("Synthetic body."))
+    #expect(await store.body(id: hit.message.id) == nil)
+    let photo = try #require(rows.first { $0.message.subject == "Photo" })
+    let online = try #require(try await worker.reader(photo, in: inbox).rich?.inlineImages[0])
+    let count = await store.bodyReads
+    #expect(try await worker.reader(photo, in: inbox).rich?.inlineImages[0]?.source == online.source)
+    #expect(await store.bodyReads == count)
+    #expect(await store.fileReads == 1)
+    await store.offline()
+    #expect(try await worker.reader(photo, in: inbox).rich?.inlineImages[0]?.source == online.source)
+  }
+
   @Test(.timeLimit(.minutes(1))) func graphOpenSurvivesUnrelatedHistoryCommit() async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
@@ -316,6 +356,9 @@
     #expect(partial.body.plainText.contains("Synthetic body."))
     let reader = try await worker.presentation(row, in: inbox) { NoImages() }
     #expect(reader.attachments.map(\.name) == ["plan.pdf", "ordinary.png"])
+    let reopenedReader = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(reopenedReader.attachments == reader.attachments)
+    #expect(await store.bodyReads == 2)
     #expect(await store.fileReads == 0)
     #expect(try await reader.download(at: 1) == "ordinary.png")
     #expect(await store.fileReads == 1)

@@ -2,6 +2,32 @@ import CryptoKit
 import Foundation
 import MailDomain
 
+/// Graph can supply only HTML. Keep ordinary styled text when rich rendering
+/// refuses it, without admitting links, images or markup from that alternative.
+package func plainHTMLText(_ html: String) -> String? {
+  guard let nodes = try? HTML.parse(html, textOnly: true) else { return nil }
+  var reader = Reader()
+  func visit(_ nodes: [HTML]) {
+    for node in nodes {
+      switch node {
+      case .text(let value): reader.appendText(value)
+      case .element(let tag, let attributes, let children):
+        guard attributes["hidden"] == nil else { continue }
+        if let style = attributes["style"], !style.lowercased().split(separator: ";").allSatisfy({
+          $0.prefixMatch(of: #/\s*(color|background-color|font-family|font-weight|font-style|text-align|text-decoration)\s*:/#) != nil
+        }) { continue }
+        let block = ["br", "hr", "p", "div", "li", "tr", "td", "blockquote", "h1", "h2", "h3"].contains(tag)
+        if block { reader.appendBreak() }
+        visit(children)
+        if block { reader.appendBreak() }
+      }
+    }
+  }
+  visit(nodes)
+  let text = reader.text.trimmingCharacters(in: .whitespacesAndNewlines)
+  return hasVisibleText(text) ? text : nil
+}
+
 /// Only references surviving the entire sanitizer may resolve an image.
 package func readerBody(
   html: String?, text: String?, inline: (String) -> ReaderImage? = { _ in nil }

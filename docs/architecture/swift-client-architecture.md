@@ -292,7 +292,11 @@ intent pending. The separate Outlook category list requires mailbox settings
 permission. Its edits run in order and return Graph's saved value or deletion.
 Online search is transient. File downloads recheck the descriptor before saving through
 the same protected file boundary as IMAP. The [reader](#bounded-message-reads)
-sanitizes HTML before resolving inline images.
+sanitizes HTML before resolving inline images. For HTML-only messages with
+unsupported styling it can recover plain text without loading resources.
+Complete encrypted bodies reopen locally with admitted inline images and file
+descriptors. An incomplete read retries on the next online open. A search
+result outside the saved views cannot authorize a body write.
 
 The [Outbox](#gmail-outbox) also owns Microsoft delivery. It freezes a Message-ID
 and follows the [two request paths](microsoft-mail.md#sending-and-uncertain-outcomes).

@@ -19,9 +19,9 @@ extension GraphReader {
       case id, type = "@odata.type", name, contentType, contentId, isInline, size
     }
 
-    var descriptor: ReceivedAttachment {
+    func descriptor(_ index: Int) -> ReceivedAttachment {
       let mime = contentType?.lowercased().prefixMatch(of: #/[\w.+-]+\/[\w.+-]+/#)
-      return ReceivedAttachment(locator: id, name: safeFilename(name ?? ""),
+      return ReceivedAttachment(locator: "0.\(index + 1)", name: safeFilename(name ?? ""),
         mimeType: mime.map { String($0.output) } ?? "application/octet-stream", size: size)
     }
   }
@@ -59,22 +59,26 @@ extension GraphReader {
   }
 
   func download(_ descriptor: ReceivedAttachment, message: String) async throws -> Data {
-    let files = try await files(message)
-    guard let file = files.first(where: { $0.descriptor == descriptor && $0.isInline != true }),
+    // Match graphPayload's mixed-part path. Resolve the current provider ID
+    // only after rechecking the file at that position on explicit download.
+    let files = try await files(message).filter { $0.isInline != true }
+    guard let index = files.indices.first(where: { files[$0].descriptor($0) == descriptor }),
       descriptor.downloadable else { throw MailboxFailure.invalidated }
+    let file = files[index]
     return try await bytes(message, file: file, limit: 25 * 1024 * 1024)
   }
 
-  func body(_ id: String, revision: MailboxRevision) async throws -> (ReaderBody, [ReceivedAttachment], MailboxFailure?) {
+  func body(_ id: String, revision: MailboxRevision?) async throws -> (ReaderBody, [ReceivedAttachment], MailboxFailure?) {
     let url = Self.root + "messages/\(id)?$select=id,body,hasAttachments"
     let message: Body = try decode(await request(.read(url)))
     guard message.id == id, ["html", "text"].contains(message.body.contentType) else {
       throw MailboxFailure.unavailable
     }
     let html = message.body.contentType == "html" ? message.body.content : nil
-    let text = html == nil ? message.body.content : nil
+    var text = html == nil ? message.body.content : nil
     var references = [String]()
     let fallback = readerBody(html: html, text: text) { cid in references.append(cid); return nil }
+    if let html, references.isEmpty, fallback.rich == nil { text = plainHTMLText(html) }
     var metadata = [File]()
     var failure: MailboxFailure?
     if message.hasAttachments == true || !references.isEmpty {
@@ -82,25 +86,38 @@ extension GraphReader {
       catch MailboxFailure.unavailable { failure = .unavailable }
       catch MailboxFailure.authorizationRequired { failure = .authorizationRequired }
     }
+    let listed = failure == nil
     var images = [String: ReaderImage]()
+    var resolved = CachedBody.Images()
     var budget = ImageBudget(), remaining = 20 * 1024 * 1024
-    for cid in references {
+    for cid in references where listed {
       let matches = metadata.filter { $0.contentId == cid }
       guard matches.count == 1, let file = matches.first, file.isInline == true,
         file.size <= min(remaining, 5 * 1024 * 1024),
-        file.descriptor.mimeType.hasPrefix("image/") else { continue }
+        let mime = file.contentType?.lowercased(), mime.hasPrefix("image/") else {
+        resolved.refused.append(cid)
+        continue
+      }
       do {
         let data = try await bytes(id, file: file, limit: min(remaining, 5 * 1024 * 1024))
         remaining -= data.count
-        images[cid] = budget.admit(data, declared: file.descriptor.mimeType)
-      } catch MailboxFailure.unavailable { }
+        guard let image = budget.admit(data, declared: mime) else { resolved.refused.append(cid); continue }
+        images[cid] = image
+        resolved.admitted.append(.init(contentId: cid, mimeType: mime, data: data.base64EncodedString(),
+          width: image.width, height: image.height))
+      } catch MailboxFailure.unavailable { failure = failure ?? .unavailable }
       catch MailboxFailure.authorizationRequired { failure = .authorizationRequired }
     }
-    let rendered = images.isEmpty ? fallback : readerBody(html: html, text: text) { images[$0] }
-    let attachments = metadata.filter { $0.isInline != true }.map(\.descriptor)
-    if let store = transport as? any GraphBodyStore, !rendered.plainText.isEmpty || rendered.rich != nil {
-      struct Cached: Encodable { let version = 2; let id: String; let html, text: String? }
-      let data = try JSONEncoder().encode(Cached(id: id, html: html, text: text))
+    let rendered = images.isEmpty && (html == nil || text == nil)
+      ? fallback : readerBody(html: html, text: text) { images[$0] }
+    let attachments = metadata.filter { $0.isInline != true }.enumerated().map { $1.descriptor($0) }
+    guard !rendered.plainText.isEmpty || rendered.rich != nil || !attachments.isEmpty else {
+      throw failure ?? MailboxFailure.unavailable
+    }
+    if let revision, let store = transport as? any GraphBodyStore {
+      let cached = CachedBody(version: 2, id: id, text: text, html: html, excluded: nil,
+        images: listed ? resolved : nil, attachments: listed ? attachments : nil)
+      let data = try JSONEncoder().encode(cached)
       do { try await store.cache(String(decoding: data, as: UTF8.self), id: id, revision: revision) }
       catch MailboxFailure.conflict { } // The worker revalidates the row before presenting these bytes.
     }

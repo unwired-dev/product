@@ -263,7 +263,7 @@ extension PrivateInboxTests {
   await #expect(throws: MailboxFailure.invalidated) { try await mailbox.request(.profile) }
   let root = "https://graph.microsoft.com/v1.0/me/"
   let link = root + "mailFolders/inbox/messages/delta?$deltatoken=private"
-  var submissions = 0, checks = 0
+  var submissions = 0, checks = 0, bodyReads = 0
   var messageID: String?
   microsoft.graphReply = { method, url, bytes in
     let body: String
@@ -274,6 +274,8 @@ extension PrivateInboxTests {
     case "/v1.0/me/mailFolders/inbox/messages/delta":
       body = #"{"value":[],"@odata.deltaLink":"\#(link)"}"#
     case "/v1.0/me/messages/Msg-1=":
+      bodyReads += 1
+      if bodyReads > 1 { return (403, Data()) }
       body = #"{"id":"Msg-1=","body":{"contentType":"text","content":"Private itinerary"}}"#
     case "/v1.0/me/sendMail":
       submissions += 1
@@ -300,6 +302,12 @@ extension PrivateInboxTests {
   var stream = inbox.snapshots.makeAsyncIterator()
   let row = try #require(await stream.next()?.rows.first)
   #expect(try await worker.reader(row, in: inbox).plainText == "Private itinerary")
+  let reopened = MailboxWorker(mailbox: mailbox, profile: "default")
+  let window = try await reopened.open(profile: "default")
+  var updates = window.snapshots.makeAsyncIterator()
+  let cached = try #require(await updates.next()?.rows.first)
+  #expect(try await reopened.reader(cached, in: window).plainText == "Private itinerary")
+  #expect(bodyReads == 1)
   let encrypted = try Data(contentsOf: folder.appendingPathComponent("mailboxes/\(connection)/mailbox.enc"))
   #expect(encrypted.range(of: Data("Private trip".utf8)) == nil && encrypted.range(of: Data(link.utf8)) == nil)
   let stored = try await mailbox.read()

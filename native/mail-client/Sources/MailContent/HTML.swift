@@ -5,7 +5,7 @@ enum HTML {
   case text(String)
   case element(String, [String: String], [HTML])
 
-  static func parse(_ source: String) throws -> [HTML] {
+  static func parse(_ source: String, textOnly: Bool = false) throws -> [HTML] {
     guard !source.isEmpty, source.utf8.count <= 256 * 1024, !source.utf8.contains(0),
       let context = htmlNewParserCtxt()
     else { throw Refused() }
@@ -34,6 +34,9 @@ enum HTML {
         case XML_TEXT_NODE:
           if let content = node.content { result.append(.text(String(cString: content))) }
         case XML_ELEMENT_NODE:
+          let tag = String(cString: node.name)
+          if textOnly && ["head", "script", "style", "title", "iframe", "object", "form", "template",
+            "svg", "math", "img"].contains(tag) { continue }
           var attributes: [String: String] = [:]
           var attribute = node.properties
           while let property = attribute?.pointee {
@@ -43,9 +46,7 @@ enum HTML {
             attributes[name] = value?.content.map { String(cString: $0) } ?? ""
             attribute = property.next
           }
-          result.append(
-            .element(
-              String(cString: node.name), attributes, try copy(node.children, depth: depth + 1)))
+          result.append(.element(tag, attributes, try copy(node.children, depth: depth + 1)))
         case XML_COMMENT_NODE, XML_DTD_NODE:
           continue
         default:

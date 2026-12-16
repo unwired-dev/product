@@ -205,12 +205,14 @@ public actor MailboxWorker {
     else { throw MailboxFailure.invalidated }
   }
 
-  func bodyAccess(_ row: Row, in inbox: Inbox) async throws -> MailboxDocument {
+  func bodyAccess(_ row: Row, in inbox: Inbox) async throws -> (cacheOnly: Bool, admission: MailboxRevision?) {
     let (base, state) = try await read(displayOnly: true)
     try validate(row, in: inbox)
     guard row.current(in: state) != nil, row.searchRevision == nil || row.searchRevision == base.revision.number
     else { throw MailboxFailure.invalidated }
-    return base
+    let retained = row.searchRevision == nil || state.messages.contains(where: row.message.identifies)
+      || state.views?.contains { $0.messages.contains(where: row.message.identifies) } == true
+    return (base.cacheOnly, retained ? base.revision : nil)
   }
 
   public func archive(_ row: Row, in inbox: Inbox) async throws -> Undo {
