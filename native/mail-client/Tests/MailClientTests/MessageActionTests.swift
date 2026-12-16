@@ -28,10 +28,13 @@ private actor Letters: CachedBodyStore, RemoteImages {
   var revision = 1
   var calendar: String?
   var header: String?
+  let listID: String?
   var replaced = false
 
-  init(_ provider: DeliveryProvider = .gmail, calendar: String? = nil, header: String? = nil) {
-    scope = .init(account: "account", connection: provider.rawValue, epoch: "original", generation: "session", profile: "personal")
+  init(_ provider: DeliveryProvider = .gmail, calendar: String? = nil, header: String? = nil,
+    listID: String? = "News <List.Example.org>", epoch: String = "original") {
+    self.listID = listID
+    scope = .init(account: "account", connection: provider.rawValue, epoch: epoch, generation: "session", profile: "personal")
     self.calendar = calendar
     self.header = header
     text = """
@@ -63,8 +66,9 @@ private actor Letters: CachedBodyStore, RemoteImages {
   func body(id: String, readOnly: Bool) throws -> String? {
     var values: [String: Any] = ["version": 2, "id": id, "text": "body <script>", "attachments": []]
     values["calendar"] = calendar
-    var headers = ["messageId": "<meeting@example.org>", "listId": "News <List.Example.org>",
+    var headers = ["messageId": "<meeting@example.org>", "from": "Pat <pat@example.org>",
       "listUnsubscribePost": "List-Unsubscribe=One-Click"]
+    headers["listId"] = listID
     headers["listUnsubscribe"] = header
     values["headers"] = headers
     return String(decoding: try JSONSerialization.data(withJSONObject: values), as: UTF8.self)
@@ -172,6 +176,27 @@ func interruptedInvitationOnlyChecksSent(provider: DeliveryProvider) async throw
     _ = try await other.reopen().unsubscribe(stale) { _, _ in await stale.close(); return true }
   }
   #expect(other.clicks.isEmpty)
+}
+
+@Test(arguments: [mailto, "<https://list.example/leave>"]) @MainActor
+func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async throws {
+  let vault = DeliveryFixture()
+  let outbox = vault.reopen()
+  let letters = Letters(header: header, listID: nil)
+  let reader = try await letters.open()
+  _ = try await outbox.unsubscribe(reader) { _, _ in true }
+  vault.time += 10_000
+  await outbox.resume()
+  outbox.pause()
+  #expect(try await outbox.list(profile: "personal").isEmpty)
+  #expect(try await outbox.unsubscribe(letters.open()) { _, _ in Issue.record("Asked twice"); return true } == .sent)
+  #expect(vault.submissions.count + vault.clicks.count == 1 && vault.requestsDocument == nil)
+  #expect(try await vault.reopen().unsubscribe(reader) { _, _ in false } == .cancelled)
+  await letters.newerMessage()
+  #expect(try await outbox.unsubscribe(letters.open()) { _, _ in false } == .cancelled)
+  vault.epoch = "replacement"
+  let replacement = try await Letters(header: header, listID: "invalid", epoch: vault.epoch).open()
+  #expect(try await outbox.unsubscribe(replacement) { _, _ in false } == .cancelled)
 }
 
 @Test @MainActor func mailtoUndoAndReceiptDoNotCreateDrafts() async throws {

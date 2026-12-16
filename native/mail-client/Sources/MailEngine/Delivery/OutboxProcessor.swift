@@ -15,6 +15,7 @@ import MailDomain
   let vault: any DeliveryOperations
   let now: () -> Double
   var confirming = Set<[String]>()
+  var confirmedMessages = Set<[String]>()
   var responding = Set<[String]>()
   private var running: Task<Void, Never>?
   private var wake: Task<Void, Never>?

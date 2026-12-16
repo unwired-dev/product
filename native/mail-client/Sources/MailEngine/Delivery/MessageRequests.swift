@@ -121,14 +121,16 @@ extension OutboxProcessor {
     let message = context.row.message
     var request = ListRequest(account: vault.accountID, profile: context.profile, list: offer.list,
       message: message.id, identity: offer.identity)
+    let connection = context.scope.connection.id
+    let messageKey = request.messageKey(connection: connection, epoch: context.scope.connection.epoch)
     func alreadySent() async throws -> Bool {
+      if confirmedMessages.contains(messageKey) { return true }
       guard request.identity != nil, let receipt = try await Requests(storage.requests().document).latest(request)
       else { return false }
       guard let received = try? Date.ISO8601FormatStyle().parse(message.receivedAt) else { return true }
       return received.timeIntervalSince1970 * 1000 <= receipt.sentAt + 14 * 86400_000
     }
     if try await alreadySent() { return .sent }
-    let connection = context.scope.connection.id
     if let match = try await pendingRequest(request, in: repository.read().document, context: context) {
       if match.sent { return .sent }
       let current = match.entry
@@ -143,6 +145,7 @@ extension OutboxProcessor {
     try await reader.requireCurrent()
     let recipient = try storage.receivingAddress(context.scope)
     if case .mail = offer.method, try vault.sender(connection) == nil { return .receiveOnly }
+    if confirmedMessages.contains(messageKey) { return .sent }
     guard await confirm(offer, recipient) else { return .cancelled }
     let key = request.key(connection: context.scope.connection.id)
     guard confirming.insert(key).inserted else { throw DraftFailure.busy }
@@ -150,10 +153,12 @@ extension OutboxProcessor {
     if try await alreadySent() { return .sent }
     try await reader.requireCurrent()
     guard try storage.receivingAddress(context.scope) == recipient else { throw DraftFailure.stale }
+    if confirmedMessages.contains(messageKey) { return .sent }
     switch offer.method {
     case .oneClick(let url):
       switch await storage.oneClick(url, scope: context.scope) {
       case .sent:
+        confirmedMessages.insert(messageKey)
         try? await remember(request, at: now().rounded(.down), recipient: nil)
         return .sent
       case .failed: return .failed
@@ -193,6 +198,7 @@ extension OutboxProcessor {
       }) { throw DraftFailure.stale }
       let existing: OutboxEntry?
       if let request = entry.unsubscribe {
+        if confirmedMessages.contains(request.messageKey(connection: mailbox.connection, epoch: mailbox.epoch)) { return nil }
         let match = try pendingRequest(request, in: document, context: context)
         if match?.sent == true { return nil }
         existing = match?.entry
@@ -230,6 +236,7 @@ extension OutboxProcessor {
   func completeRequest(_ entry: OutboxEntry, at: Double) async throws {
     var current = entry
     if let request = entry.unsubscribe {
+      confirmedMessages.insert(request.messageKey(connection: entry.draft.connection, epoch: entry.epoch))
       if request.answered == nil {
         if request.sentAt == nil {
           current.unsubscribe?.sentAt = at
@@ -273,6 +280,11 @@ extension OutboxProcessor {
 }
 
 extension ListRequest {
+  // A session receipt stays with its source even when there is no list identity to persist.
+  func messageKey(connection: String, epoch: String?) -> [String] {
+    [account, profile, connection, epoch ?? "legacy", message]
+  }
+
   func key(connection: String) -> [String] {
     [account, profile, connection, identity == nil ? "message" : "list", identity ?? message]
   }
