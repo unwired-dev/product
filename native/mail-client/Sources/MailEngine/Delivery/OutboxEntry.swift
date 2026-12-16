@@ -2,7 +2,7 @@ import Foundation
 import MailContent
 import MailDomain
 
-// The ordinary Gmail subset of draft-model.ts. Keep other providers, special
+// The ordinary Gmail and Graph subset of draft-model.ts. Keep special
 // requests and newer shapes opaque to this processor and intact on every CAS.
 public struct OutboxEntry: Codable, Equatable, Sendable {
   public enum State: String, Codable, Sendable { case waiting, queued, sending, unknown, failed }
@@ -27,12 +27,22 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
     return next
   }
 
+  private var headers: [String] {
+    guard let first = message.segments.first?.text, let end = first.range(of: "\r\n\r\n") else { return [] }
+    return first[..<end.lowerBound].components(separatedBy: "\r\n")
+  }
+
+  var messageId: String? {
+    let ids = headers.filter { $0.hasPrefix("Message-ID:") }
+    guard ids.count == 1, let match = ids[0].wholeMatch(of: #/Message-ID: <([a-zA-Z0-9_.-]{1,200}@[a-zA-Z0-9_.-]{1,200})>/#)
+    else { return nil }
+    return String(match.1)
+  }
+
   var boundary: String? {
-    guard let first = message.segments.first?.text,
-      let end = first.range(of: "\r\n\r\n"),
-      // The maintained SMTP and Graph renderers always supply Message-ID.
-      !first[..<end.lowerBound].contains("\r\nMessage-ID: "),
-      let type = first[..<end.lowerBound].components(separatedBy: "\r\n").first(where: { $0.hasPrefix("Content-Type: ") })
+    let lines = headers
+    guard !lines.contains(where: { $0.hasPrefix("Message-ID:") }),
+      let type = lines.first(where: { $0.hasPrefix("Content-Type: ") })
     else { return nil }
     return try? multipartBoundary(String(type.dropFirst("Content-Type: ".count)))
   }
@@ -42,6 +52,10 @@ struct SentReceipt: Codable {
   let id: String
   let message: String?
   let sentAt: Double
+}
+
+struct DeliveryCleanup: Codable, Equatable {
+  let id, connection, address, messageId: String
 }
 
 extension DraftDocument {
@@ -64,13 +78,43 @@ extension DraftDocument {
       try rows.compactMap { row in
         let data = try JSONSerialization.data(withJSONObject: row)
         guard let entry = try? decodeDraftValue(OutboxEntry.self, data),
-          entry.id == entry.draft.id, entry.sendAt.isFinite, entry.boundary != nil,
+          entry.id == entry.draft.id, entry.sendAt.isFinite, entry.message.size >= 0,
+          entry.boundary != nil || entry.messageId != nil,
           entry.state != .waiting || entry.claim == nil,
           entry.state != .sending || entry.claim == .held else { return nil }
         try entry.draft.validate()
         return entry
       }
     }
+  }
+
+  private var cleanup: [DeliveryCleanup] {
+    get throws {
+      guard let values = delivery["deliveryCleanup"] else { return [] }
+      return try decodeDraftValue([DeliveryCleanup].self, JSONSerialization.data(withJSONObject: values))
+    }
+  }
+
+  // A queued retry replaces its own preparation. An opaque, in-flight or
+  // uncertain send may still need its provider draft, even after relaunch.
+  var abandoned: [DeliveryCleanup] {
+    get throws {
+      let intents = try cleanup
+      guard !intents.isEmpty else { return [] }
+      let outbox = try rows
+      return intents.filter { intent in
+        if let row = outbox.first(where: { $0["id"] as? String == intent.id }) {
+          return row["state"] as? String == "failed"
+        }
+        return true
+      }
+    }
+  }
+
+  mutating func setCleanup(_ intent: DeliveryCleanup?, for id: String) throws {
+    var values = try cleanup.filter { $0.id != id }
+    if let intent { values.append(intent) }
+    delivery["deliveryCleanup"] = values.isEmpty ? nil : try JSONSerialization.jsonObject(with: JSONEncoder().encode(values))
   }
 
   private var sent: [SentReceipt] {
@@ -95,6 +139,9 @@ extension DraftDocument {
       values.insert(value, at: position)
     }
     delivery["outbox"] = values.isEmpty ? nil : values
+    if let prior, next == nil, prior.messageId != nil, receipt != nil || prior.state == .unknown {
+      try setCleanup(nil, for: prior.id)
+    }
     if let receipt {
       var latest = try sent.filter { $0.id != receipt.id }
       latest.append(receipt)

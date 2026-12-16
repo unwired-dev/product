@@ -19,6 +19,8 @@ public struct FrozenMessage: Codable, Equatable, Sendable {
     }
   }
 
+  package static let graphMessageLimit = 3_000_000
+
   public let segments: [Segment]
   public let size: Int
   public let threadId: String?
@@ -30,11 +32,29 @@ public struct FrozenMessage: Codable, Equatable, Sendable {
   }
 }
 
+// Descriptors only. Graph attaches verified bytes inside the vault.
+public struct GraphDraftFile: Sendable {
+  package let id, digest, name, type: String
+  package let contentId: String?
+
+  package init(id: String, digest: String, name: String, type: String, contentId: String?) {
+    self.id = id
+    self.digest = digest
+    self.name = name
+    self.type = type
+    self.contentId = contentId
+  }
+}
+
 public struct DeliveryMailbox: Equatable, Sendable {
   public let connection, address, epoch, generation: String
+  public let provider: ConsentProvider
   public let access: SessionMailbox.Access
 
-  package init(connection: String, address: String, epoch: String, generation: String, access: SessionMailbox.Access) {
+  package init(connection: String, address: String, epoch: String, generation: String,
+    provider: ConsentProvider, access: SessionMailbox.Access)
+  {
+    self.provider = provider
     self.connection = connection
     self.address = address
     self.epoch = epoch
@@ -51,11 +71,15 @@ public enum Submission: Sendable {
 // Scoped to the same account and originating device as the encrypted Draft document.
 // No Scheduled Send credentials, transferable claims or provider schedules here.
 @MainActor public protocol DeliveryOperations: DraftOperations {
-  func gmail(_ connection: String) throws -> DeliveryMailbox?
+  func sender(_ connection: String) throws -> DeliveryMailbox?
   func verify(_ mailbox: DeliveryMailbox) async throws
   func claim(_ id: String, from mailbox: DeliveryMailbox) async throws -> Bool
-  func submit(_ message: FrozenMessage, from mailbox: DeliveryMailbox,
+  func prepare(_ message: FrozenMessage, messageId: String, files: [GraphDraftFile],
+    from mailbox: DeliveryMailbox) async -> Submission
+  func discard(_ messageId: String, from mailbox: DeliveryMailbox) async throws -> Bool
+  func submit(_ message: FrozenMessage, prepared: String?, from mailbox: DeliveryMailbox,
     permitted: @escaping @MainActor () -> Bool) async -> Submission
+  func graphSent(_ mailbox: DeliveryMailbox, url: String) async throws -> GmailReply
   func sent(_ mailbox: DeliveryMailbox, message: String?) async throws -> GmailReply
 }
 

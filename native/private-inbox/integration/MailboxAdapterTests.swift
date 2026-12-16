@@ -234,3 +234,99 @@ extension PrivateInboxTests {
     #expect(result.pending == 0 && result.rows.isEmpty)
   }
 }
+
+@Test @MainActor func encryptedGraphMailboxAndInterruptedSend() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let service = "dev.unwired.graph.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let microsoft = SyntheticMicrosoftMailProvider()
+  microsoft.scopes = ["Mail.ReadWrite", "Mail.Send", "User.Read"]
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(directory: folder, service: service, protectedDataAvailable: { true }),
+    microsoft: microsoft)
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  _ = try await session.authorize(.microsoft)
+  let connection = try #require(adapter.localMailboxes().connections.first).id
+  let mailbox = try adapter.mailbox(account: account, connection: connection, profile: "default")
+  #expect(mailbox.isMicrosoft)
+  await #expect(throws: MailboxFailure.invalidated) { try await mailbox.request(.profile) }
+  let root = "https://graph.microsoft.com/v1.0/me/"
+  let link = root + "mailFolders/inbox/messages/delta?$deltatoken=private"
+  var submissions = 0, checks = 0
+  var messageID: String?
+  microsoft.graphReply = { method, url, bytes in
+    let body: String
+    switch url.path {
+    case "/v1.0/me/mailFolders": body = #"{"value":[]}"#
+    case "/v1.0/me/mailFolders/inbox/messages":
+      body = #"{"value":[{"id":"Msg-1=","subject":"Private trip","receivedDateTime":"2026-12-01T00:00:00Z"}]}"#
+    case "/v1.0/me/mailFolders/inbox/messages/delta":
+      body = #"{"value":[],"@odata.deltaLink":"\#(link)"}"#
+    case "/v1.0/me/messages/Msg-1=":
+      body = #"{"id":"Msg-1=","body":{"contentType":"text","content":"Private itinerary"}}"#
+    case "/v1.0/me/sendMail":
+      submissions += 1
+      #expect(GmailTransport.submissionAllowed?() == true)
+      #expect(method == "POST")
+      let data = try #require(bytes.flatMap { Data(base64Encoded: $0) })
+      messageID = String(decoding: data, as: UTF8.self).firstMatch(of: #/Message-ID: (<[^>]+>)/#).map { String($0.1) }
+      throw URLError(.networkConnectionLost)
+    case "/v1.0/me/mailFolders/sentitems/messages":
+      checks += 1
+      let filter = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "$filter" }
+      let expected = try #require(messageID)
+      #expect(filter?.value == "internetMessageId eq '\(expected)'")
+      body = checks == 1 ? #"{"value":[]}"# : #"{"value":[{"id":"Sent-1="}]}"#
+    default:
+      guard url.path.hasPrefix("/v1.0/me/mailFolders/") else { throw RegistrationError.unavailable }
+      body = #"{"id":"Folder-\#(url.lastPathComponent)"}"#
+    }
+    return (200, Data(body.utf8))
+  }
+  let worker = MailboxWorker(mailbox: mailbox, profile: "default")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "default")
+  var stream = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await stream.next()?.rows.first)
+  #expect(try await worker.reader(row, in: inbox).plainText == "Private itinerary")
+  let encrypted = try Data(contentsOf: folder.appendingPathComponent("mailboxes/\(connection)/mailbox.enc"))
+  #expect(encrypted.range(of: Data("Private trip".utf8)) == nil && encrypted.range(of: Data(link.utf8)) == nil)
+  let stored = try await mailbox.read()
+  #expect(try await store.openMailbox(connection)["document"] as? String == stored.document)
+
+  let access = try adapter.drafts(account: account)
+  let repository = DraftRepository(access)
+  let outbox = try repository.outbox()
+  var draft = Draft(connection: connection, from: microsoft.address, updatedAt: 1)
+  draft.to = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  let revision = try await repository.create(draft, profile: "default")
+  _ = try await outbox.admit(revision, profile: "default")
+  let saved = try await access.read()
+  let text = try #require(saved.document)
+  var fields = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+  var rows = try #require(fields["outbox"] as? [[String: Any]])
+  rows[0]["sendAt"] = 1
+  fields["outbox"] = rows
+  _ = try await access.commit(String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
+    expected: saved.revision, keep: [], consuming: nil)
+  store.deliveryAllowed = { true }
+  await outbox.resume()
+  outbox.pause()
+  #expect(try await outbox.list(profile: "default").first?.state == .unknown)
+  let restarted = try DraftRepository(adapter.drafts(account: account)).outbox()
+  await restarted.resume()
+  restarted.pause()
+  #expect(try await restarted.list(profile: "default").isEmpty)
+  #expect(submissions == 1 && checks == 2)
+}

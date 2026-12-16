@@ -80,7 +80,7 @@ private func sendable(_ address: String) -> Bool {
   }
 }
 
-private func headers(_ draft: Draft, date: Date) throws -> String {
+private func headers(_ draft: Draft, date: Date, messageId: String?) throws -> String {
   let recipients = draft.to + draft.cc + draft.bcc
   guard !recipients.isEmpty, sendable(draft.from), recipients.allSatisfy({ sendable($0.address) }),
     draft.entries?.to == nil, draft.entries?.cc == nil, draft.entries?.bcc == nil
@@ -95,6 +95,7 @@ private func headers(_ draft: Draft, date: Date) throws -> String {
   var result = "From: " + draft.from + crlf + addresses("To", draft.to)
   result += addresses("Cc", draft.cc) + addresses("Bcc", draft.bcc)
   result += header("Subject", simple ? tokens : words(subject)) + "Date: " + formatter.string(from: date) + crlf
+  if let messageId { result += "Message-ID: <\(messageId)>" + crlf }
   if let reply = draft.response, reply.kind != .forward {
     func ids(_ values: [String]) -> [String] {
       values.map(clean).filter { !$0.isEmpty && $0.utf8.allSatisfy { (33...126).contains($0) } }
@@ -103,6 +104,26 @@ private func headers(_ draft: Draft, date: Date) throws -> String {
     result += header("References", ids(reply.references ?? []))
   }
   return result + "MIME-Version: 1.0" + crlf
+}
+
+private func contentType(_ asset: DraftAsset) -> String {
+  let valid = asset.type.wholeMatch(of: #/[A-Za-z0-9_.+\-]+\/[A-Za-z0-9_.+\-]+/#) != nil
+  return valid ? asset.type.lowercased() : "application/octet-stream"
+}
+
+private func inlineImages(_ draft: Draft) -> [DraftAsset] {
+  var seen = Set<String>()
+  return draft.assets.dropFirst(draft.attachments?.count ?? 0).filter { seen.insert($0.id).inserted }
+}
+
+package func graphFiles(_ draft: Draft) throws -> [GraphDraftFile] {
+  func file(_ asset: DraftAsset, inline: Bool) throws -> GraphDraftFile {
+    guard asset.state == .complete, let digest = asset.digest else { throw DraftFailure.missingAsset }
+    return GraphDraftFile(id: asset.id, digest: digest, name: clean(asset.name), type: contentType(asset),
+      contentId: inline ? asset.id + "@unwired.invalid" : nil)
+  }
+  return try inlineImages(draft).map { try file($0, inline: true) }
+    + (draft.attachments ?? []).map { try file($0, inline: false) }
 }
 
 private struct Writer {
@@ -125,8 +146,7 @@ private struct Writer {
     guard asset.state == .complete, let digest = asset.digest, let bytes = asset.size else {
       throw DraftFailure.missingAsset
     }
-    let valid = asset.type.wholeMatch(of: #/[A-Za-z0-9_.+\-]+\/[A-Za-z0-9_.+\-]+/#) != nil
-    let type = valid ? asset.type.lowercased() : "application/octet-stream"
+    let type = contentType(asset)
     literal += "Content-Type: \(type); " + parameter("name", asset.name) + crlf
     literal += "Content-Disposition: " + (inline ? "inline" : "attachment") + "; " + parameter("filename", asset.name) + crlf
     if inline { literal += "Content-ID: <\(asset.id)@unwired.invalid>" + crlf }
@@ -138,26 +158,37 @@ private struct Writer {
   }
 }
 
-@concurrent package func freezeGmail(_ draft: Draft, at date: Date) async throws -> FrozenMessage {
+@concurrent package func freezeMessage(_ draft: Draft, at date: Date, provider: ConsentProvider) async throws -> FrozenMessage {
   try draft.validate()
-  var writer = Writer()
-  writer.literal = try headers(draft, date: date)
+  let boundary = UUID().uuidString.lowercased()
+  var messageId: String?
+  if provider == .microsoft {
+    guard let domain = draft.from.split(separator: "@").last,
+      domain.wholeMatch(of: #/[a-zA-Z0-9_.-]{1,200}/#) != nil else { throw DraftFailure.invalid }
+    messageId = boundary + "@" + domain
+  }
+  let head = try headers(draft, date: date, messageId: messageId)
   let files = draft.attachments ?? []
-  var seen = Set<String>()
-  let images = draft.assets.dropFirst(files.count).filter { seen.insert($0.id).inserted }
-  let prefix = "=_" + UUID().uuidString.lowercased()
+  let images = inlineImages(draft)
+  let prefix = "=_" + boundary
   let mixed = prefix + "_m", related = prefix + "_r", alternative = prefix + "_a"
   func begin(_ type: String, _ boundary: String) -> String {
     "Content-Type: multipart/\(type); boundary=\"\(boundary)\"\r\n\r\n--\(boundary)\r\n"
   }
-  if !files.isEmpty { writer.literal += begin("mixed", mixed) }
-  if !images.isEmpty { writer.literal += begin("related", related) }
+  var writer = Writer()
   let body = outgoingBody(draft)
   writer.literal += begin("alternative", alternative)
   writer.text("plain", body.plain)
   writer.literal += "\r\n--\(alternative)\r\n"
   writer.text("html", "<!DOCTYPE html><html><body>\(body.markup)</body></html>")
   writer.literal += "\r\n--\(alternative)--"
+  // Graph keeps this exact alternative (including cid: references) when
+  // its request limit requires attaching the files to an Outlook draft.
+  let alternativePart = writer.literal
+  var outer = head
+  if !files.isEmpty { outer += begin("mixed", mixed) }
+  if !images.isEmpty { outer += begin("related", related) }
+  writer.literal = outer + alternativePart
   for image in images {
     writer.literal += "\r\n--\(related)\r\n"
     try writer.file(image, inline: true)
@@ -169,10 +200,14 @@ private struct Writer {
   }
   if !files.isEmpty { writer.literal += "\r\n--\(mixed)--" }
   writer.flush()
-  guard writer.size <= 35 * 1024 * 1024 else { throw DeliveryFailure.tooLarge }
+  if provider == .microsoft && writer.size > FrozenMessage.graphMessageLimit {
+    guard writer.size <= 150 * 1024 * 1024, head.utf8.count + alternativePart.utf8.count <= FrozenMessage.graphMessageLimit,
+      !images.isEmpty || !files.isEmpty else { throw DeliveryFailure.tooLarge }
+    writer.segments = [.init(head + alternativePart)]
+  } else if writer.size > 35 * 1024 * 1024 { throw DeliveryFailure.tooLarge }
   let thread = draft.response?.thread
   let id = thread?.connection == draft.connection ? thread?.id : nil
-  guard id == nil || id?.wholeMatch(of: #/[0-9A-Za-z]{1,100}/#) != nil else { throw DraftFailure.invalid }
+  guard provider == .microsoft || id == nil || id?.wholeMatch(of: #/[0-9A-Za-z]{1,100}/#) != nil else { throw DraftFailure.invalid }
   return FrozenMessage(segments: writer.segments, size: writer.size, threadId: id)
 }
 

@@ -9,6 +9,7 @@
     case authorizedRecovery, rotationRecovery, revokedRead, profileAssignment
     case identitySeparation, removalFence, redirectBinding
     case scopedCommit, lockedStore, restart, singleEffect, passiveDocument, plainFallback
+    case graphCheckpoint, graphMove, graphSearch, graphFiles, graphHandoff, graphPreparation
     case historyExpiry, backfillRestart, moveRecovery, blockedQueue, pageExpiry
     case labelRecovery, remoteConsent, sendAuthorization, noResubmission
     case originalBytes, attachmentRead, repeatedHeaders, scopedCID, remoteWithdrawal
@@ -60,7 +61,27 @@
   private let sessions = "native/private-inbox/integration/SessionTests.swift"
   private let sync = "native/private-inbox/integration/SyncTests.swift"
   private let settings = "\(client)/Tests/MailClientTests/SettingsTests.swift"
+  private let graph = "\(client)/Tests/MailClientTests/GraphTests.swift"
+  private let send = "\(client)/Tests/MailClientTests/SendTests.swift"
   private let pilot = [
+    Workflow(
+      inputs: [
+        Reference("\(core)/src/graph-reader.ts", "function createGraphReader("),
+        Reference("\(core)/src/microsoft-graph.ts", "const graphDelta ="),
+        Reference("\(core)/src/graph-history.ts", "const reconciledFolder ="),
+        maintained("microsoft-history", "keeps a completed Inbox download when another store saves a late history page"),
+        maintained("microsoft-organize", "archives once after a lost reply, without moving the message twice"),
+        maintained("microsoft-send", "never sends a lost answer again and confirms it only once Sent Items holds its copy"),
+      ],
+      owner: Reference("\(client)/Sources/MailEngine/Graph/GraphReader.swift", "struct GraphReader"),
+      scenarios: [
+        Scenario(test: Reference(graph, "func graphDeltaExpiryAndStalePages("), covers: [.graphCheckpoint]),
+        Scenario(test: Reference(graph, "func graphLostMoveAndLateSearch("), covers: [.graphMove, .graphSearch, .graphFiles]),
+        Scenario(test: Reference(send, "func graphLostReplyRequiresOneCompleteSentItemsMatch("), covers: [.graphHandoff]),
+        Scenario(test: Reference(send, "func graphLargeAttachmentPreparesOnlyAfterDurableIntent("), covers: [.graphPreparation]),
+        Scenario(test: Reference("native/private-inbox/integration/MailboxAdapterTests.swift",
+          "func encryptedGraphMailboxAndInterruptedSend("), covers: [.graphHandoff, .scopedCommit]),
+      ]),
     Workflow(
       inputs: [
         maintained("inbox-preferences", "carries a density to another device in the same Profile only"),
@@ -291,7 +312,7 @@
       inputs: [
         Reference("\(core)/src/outbox.ts", "function createOutbox("),
         Reference("\(core)/src/outgoing-message.ts", "function outgoingMessage("),
-        Reference("\(client)/Sources/MailContent/OutgoingMessage.swift", "func freezeGmail("),
+        Reference("\(client)/Sources/MailContent/OutgoingMessage.swift", "func freezeMessage("),
         Reference("\(client)/Sources/MailEngine/Delivery/DeliveryReconciler.swift", "struct DeliveryReconciler"),
         Reference("native/private-inbox/Sources/PrivateInbox/DeliveryExecution.swift", "class DeliveryExecution"),
         maintained(

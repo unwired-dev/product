@@ -54,7 +54,10 @@ import Foundation
   }
 
   public func mailbox(account: String, connection: String, profile: String) throws -> GmailMailboxAccess {
-    let access = try GmailMailboxAccess(store: store, gate: gate, account: account, connection: connection)
+    guard let provider = try store.load()?.connection(connection)?.receipt.mailProvider,
+      provider != .imap else { throw PrivateInboxError.mailboxInvalidated }
+    let access = try GmailMailboxAccess(store: store, gate: gate, account: account, connection: connection,
+      provider: provider)
     guard access.profile == profile else { throw PrivateInboxError.mailboxInvalidated }
     return access
   }

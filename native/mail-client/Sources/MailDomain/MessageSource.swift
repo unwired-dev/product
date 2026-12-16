@@ -34,13 +34,10 @@ public struct MIMEInput: Sendable, CustomStringConvertible, CustomReflectable {
   }
 }
 
-public protocol MessageSource: Sendable {
+public protocol MessageSource: AttachmentStore {
   var scope: MailboxScope { get }
   func validate() async throws(MailboxFailure)
   func read(_ message: IMAPMessageID) async throws(MailboxFailure) -> MIMEInput
-  func save(name: String, bytes: Data, protecting: Set<String>) async throws(MailboxFailure)
-    -> String
-  func discard(_ file: String) async throws(MailboxFailure)
 }
 
 public protocol RemoteImages: Sendable {

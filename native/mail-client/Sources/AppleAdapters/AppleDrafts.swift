@@ -53,18 +53,19 @@ private struct AppleDrafts: DeliveryOperations {
 }
 
 extension AppleDrafts {
-  func gmail(_ connection: String) throws -> DeliveryMailbox? {
-    guard let sender = try session.read({ try access.sender(connection) }) else { return nil }
+  func sender(_ connection: String) throws -> DeliveryMailbox? {
+    guard let sender = try session.read({ try access.sender(connection) }),
+      let provider = ConsentProvider(rawValue: sender.provider.rawValue) else { return nil }
     return DeliveryMailbox(connection: connection, address: sender.address,
-      epoch: sender.epoch, generation: sender.generation,
+      epoch: sender.epoch, generation: sender.generation, provider: provider,
       access: sender.refused ? .authorizationRequired : sender.verified ? .verified : .cached)
   }
 
   func verify(_ mailbox: DeliveryMailbox) async throws {
     try session.beginCommand()
     defer { session.endCommand() }
-    guard try gmail(mailbox.connection) == mailbox else { throw DraftFailure.stale }
-    let target = SessionMailbox(id: mailbox.connection, consent: .gmail, access: mailbox.access)
+    guard try sender(mailbox.connection) == mailbox else { throw DraftFailure.stale }
+    let target = SessionMailbox(id: mailbox.connection, consent: mailbox.provider, access: mailbox.access)
     do {
       try await session.checkRevocation()
       try await session.verify(target)
@@ -81,24 +82,60 @@ extension AppleDrafts {
     try await run { try await access.claim(id, connection: mailbox.connection, generation: mailbox.generation) }
   }
 
-  func submit(_ message: FrozenMessage, from mailbox: DeliveryMailbox,
-    permitted: @escaping @MainActor () -> Bool) async -> Submission
-  {
-    do {
-      let segments: [DraftAccess.Segment] = try message.segments.map { item in
-        switch (item.text, item.asset) {
-        case (let text?, nil): return .text(text)
-        case (nil, let file?): return .asset(id: file.id, digest: file.digest)
-        default: throw DraftFailure.invalid
-        }
+  private func segments(_ message: FrozenMessage) throws -> [DraftAccess.Segment] {
+    try message.segments.map { item in
+      switch (item.text, item.asset) {
+      case (let text?, nil): return .text(text)
+      case (nil, let file?): return .asset(id: file.id, digest: file.digest)
+      default: throw DraftFailure.invalid
       }
-      let reply = try await access.submit(segments, thread: message.threadId,
-        connection: mailbox.connection, generation: mailbox.generation, permitted: permitted)
+    }
+  }
+
+  private func submission(_ request: () async throws -> (status: Int, body: String)) async -> Submission {
+    do {
+      let reply = try await request()
       return .response(GmailReply(status: reply.status, body: reply.body))
     } catch PrivateInboxError.deliveryUnknown { return .unknown }
     catch PrivateInboxError.attachmentMissing { return .assets }
     catch PrivateInboxError.tooLarge { return .tooLarge }
     catch { return SessionVault.failureCode(error) == "gmail-unavailable" ? .authorization : .unavailable }
+  }
+
+  func prepare(_ message: FrozenMessage, messageId: String, files: [GraphDraftFile],
+    from mailbox: DeliveryMailbox) async -> Submission
+  {
+    await submission {
+      let files = files.map { (id: $0.id, digest: $0.digest, name: $0.name, type: $0.type, contentId: $0.contentId) }
+      return try await access.graph(.prepare(segments(message), messageId, files),
+        connection: mailbox.connection, generation: mailbox.generation)
+    }
+  }
+
+  func discard(_ messageId: String, from mailbox: DeliveryMailbox) async throws -> Bool {
+    try await run {
+      try await access.graph(.discard(messageId), connection: mailbox.connection, generation: mailbox.generation).status == 204
+    }
+  }
+
+  func submit(_ message: FrozenMessage, prepared: String?, from mailbox: DeliveryMailbox,
+    permitted: @escaping @MainActor () -> Bool) async -> Submission
+  {
+    await submission {
+      if mailbox.provider == .microsoft {
+        return try await access.graph(.send(segments(message), prepared: prepared),
+          connection: mailbox.connection, generation: mailbox.generation, permitted: permitted)
+      }
+      return try await access.submit(segments(message), thread: message.threadId,
+        connection: mailbox.connection, generation: mailbox.generation, permitted: permitted)
+    }
+  }
+
+  func graphSent(_ mailbox: DeliveryMailbox, url: String) async throws -> GmailReply {
+    let reply = try await run {
+      try await access.graph(.sent(url), connection: mailbox.connection, generation: mailbox.generation)
+    }
+    return GmailReply(status: reply.status, body: reply.body)
   }
 
   func sent(_ mailbox: DeliveryMailbox, message: String?) async throws -> GmailReply {

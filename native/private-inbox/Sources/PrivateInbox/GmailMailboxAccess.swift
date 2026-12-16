@@ -33,6 +33,7 @@ public struct MailboxSnapshot: Sendable {
   public var epoch: String? { owner.epoch }
   public var generation: String { owner.generation }
   private let owner: Owner
+  public let isMicrosoft: Bool
 
   // Keep the Profile projection inside the vault. If it changes, the worker must obtain a
   // new handle after resolving the assignment, even when the connection itself survived.
@@ -68,17 +69,19 @@ public struct MailboxSnapshot: Sendable {
     }
   }
 
-  init(store: RegistrationStore, gate: RegistrationOperationGate, account: String, connection: String)
-    throws
+  init(store: RegistrationStore, gate: RegistrationOperationGate, account: String, connection: String,
+    provider: MailProvider = .gmail) throws
   {
     self.store = store
     self.gate = gate
     self.connection = connection
-    owner = try Owner(store, account: account, connection: connection)
+    isMicrosoft = provider == .microsoftGraph
+    owner = try Owner(store, account: account, connection: connection, provider: provider)
   }
 
   private func validate() throws {
-    _ = try Owner(store, account: account, connection: connection, matching: owner)
+    _ = try Owner(store, account: account, connection: connection,
+      provider: isMicrosoft ? .microsoftGraph : .gmail, matching: owner)
   }
 
   private func perform<Value>(
@@ -140,7 +143,8 @@ public struct MailboxSnapshot: Sendable {
   }
 
   public func request(_ request: Request) async throws -> (status: Int, body: String) {
-    try await perform(preflight: false) {
+    guard !isMicrosoft else { throw PrivateInboxError.mailboxInvalidated }
+    return try await perform(preflight: false) {
       let result: [String: Any]
       @MainActor func read(_ path: String, _ query: [URLQueryItem] = []) async throws -> [String: Any] {
         try await store.gmail(
@@ -190,5 +194,79 @@ public struct MailboxSnapshot: Sendable {
 
   private static func validMessage(_ id: String) -> Bool {
     id.wholeMatch(of: #/[0-9A-Za-z]+/#) != nil
+  }
+}
+
+extension GmailMailboxAccess {
+  public enum GraphRequest: Sendable {
+    case read(String)
+    case modify(String, read: Bool? = nil, folder: String? = nil, categories: [String]? = nil)
+    case category([String: String])
+  }
+
+  public func graph(_ request: GraphRequest) async throws -> (status: Int, body: String) {
+    guard isMicrosoft else { throw PrivateInboxError.mailboxInvalidated }
+    return try await perform(preflight: false) {
+      let result: [String: Any]
+      switch request {
+      case .read(let url):
+        result = try await store.graph(url: url, connection: connection, address: owner.address,
+          generation: generation, gate: gate)
+      case .modify(let id, let read, let folder, let categories):
+        result = try await store.graphModify(message: id, read: read, folder: folder, categories: categories,
+          connection: connection, address: owner.address, generation: generation)
+      case .category(let change):
+        result = try await store.graphChangeCategory(change: change, connection: connection,
+          address: owner.address, generation: generation)
+      }
+      guard let status = result["status"] as? Int, let body = result["body"] as? String else {
+        throw PrivateInboxError.unavailable
+      }
+      return (status, body)
+    }
+  }
+
+  public func save(name: String, bytes: Data, protecting files: Set<String>) async throws -> String {
+    guard isMicrosoft else { throw PrivateInboxError.mailboxInvalidated }
+    var saved: String?
+    do {
+      return try await perform(preflight: false) {
+        let connection = self.connection
+        let file = try await store.bodyWork(
+          connection: connection, address: owner.address, generation: generation, verified: true,
+          discard: { try $0.discardAttachment(connection: connection, file: $1) }
+        ) { cache, _ in
+          try cache.saveAttachment(connection: connection, name: name, bytes: bytes, protectedFiles: files)
+        }
+        saved = file
+        try Task.checkCancellation()
+        return file
+      }
+    } catch {
+      if let saved { try await discard(saved) }
+      throw error
+    }
+  }
+
+  public func discard(_ file: String) async throws {
+    try await store.discardAttachment(connection: connection, file: file)
+  }
+}
+
+extension GmailMailboxAccess {
+  public func body(id: String) async throws -> String? {
+    try await perform(preflight: true) {
+      try await store.openMessageBody(connection: connection, address: owner.address,
+        generation: generation, id: id)["document"] as? String
+    }
+  }
+
+  public func cache(_ document: String, id: String, revision: Int) async throws {
+    guard isMicrosoft else { throw PrivateInboxError.mailboxInvalidated }
+    try await perform(preflight: true) {
+      _ = try await store.commitMessageBody(connection: connection, address: owner.address,
+        generation: generation, id: id, admission: ["document": document, "tier": "opened",
+          "protectedIds": [String](), "expectedRevision": Double(revision)])
+    }
   }
 }

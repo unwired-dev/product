@@ -31,7 +31,25 @@ private struct CachedBody: Decodable {
 
 extension MailboxWorker {
   public func reader(_ row: Row, in inbox: Inbox) async throws -> ReaderBody {
+    try await content(row, in: inbox).0
+  }
+
+  private func content(_ row: Row, in inbox: Inbox) async throws -> (ReaderBody, [ReceivedAttachment]) {
     try validate(row, in: inbox)
+    if let graph {
+      let base = try await mailbox.read()
+      try validate(row, in: inbox)
+      guard GraphReader.valid(row.message.id), base.revision.scope == scope,
+        row.searchRevision == nil || row.searchRevision == base.revision.number else { throw MailboxFailure.invalidated }
+      if !base.cacheOnly {
+        do {
+          let result = try await graph.body(row.message.id, revision: base.revision)
+          guard try await mailbox.read().revision == base.revision else { throw MailboxFailure.conflict }
+          try validate(row, in: inbox)
+          return result
+        } catch MailboxFailure.unavailable { }
+      }
+    }
     guard let store = mailbox as? any CachedBodyStore,
       let source = try await reads.body(store, id: row.message.id),
       source.utf8.count <= 40 * 1024 * 1024,
@@ -42,15 +60,18 @@ extension MailboxWorker {
     try validate(row, in: inbox)
     let result = body.presentation()
     try Task.checkCancellation()
-    return result
+    return (result, [])
   }
 
   public func presentation(
     _ row: Row, in inbox: Inbox, transfer: @escaping @Sendable () -> any RemoteImages
   ) async throws -> MessageReader {
-    let body = try await reader(row, in: inbox)
+    let (body, files) = try await content(row, in: inbox)
     try validate(row, in: inbox)
-    return MessageReader(body: body, sender: row.message.address, transfer: transfer) {
+    let downloads = graph.map { graph in
+      MessageReader.Downloads(store: graph.transport) { try await graph.download($0, message: row.message.id) }
+    }
+    return MessageReader(body: body, sender: row.message.address, attachments: files, downloads: downloads, transfer: transfer) {
       try await self.validate(row, in: inbox)
     }
   }

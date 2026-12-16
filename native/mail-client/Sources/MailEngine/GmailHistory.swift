@@ -127,19 +127,30 @@ struct GmailHistory: Codable, Sendable {
     let changed = page.ids.intersection(changes.map(\.id)).union(overlap.map(\.id))
     record(changed, rows: rows.filter { changed.contains($0.id) })
     current.segments += try write(Array(rows.dropFirst(overlap.count)), into: &files)
-    current.pageToken = page.next
+    advance(ids: ids, token: page.next)
+    return files
+  }
+
+  mutating func appendGraph(_ rows: [InboxMessage], token: String?, complete: Bool) throws -> [String: String] {
+    var files = [String: String]()
+    current.segments += try write(rows, into: &files)
+    if complete || token != nil { advance(ids: Set(rows.map(\.id)), token: token) }
+    return files
+  }
+
+  private mutating func advance(ids: Set<String>, token: String?) {
+    current.pageToken = token
     if let waiting = reconciling {
       bodies = (bodies ?? []) + waiting.filter(ids.contains)
       reconciling = waiting.filter { !ids.contains($0) }
     }
-    if page.next == nil {
+    if token == nil {
       current.complete = true
       previous = nil
       changes.removeFirst(reconcilingThrough ?? 0)
       reconcilingThrough = nil
       reconciling = nil
     }
-    return files
   }
 
   // Freeze the overlay prefix while replacing up to twenty segments per commit.
