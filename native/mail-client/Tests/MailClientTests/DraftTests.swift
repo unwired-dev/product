@@ -15,6 +15,7 @@ import Testing
   var stale = false
   var retained: [String] = []
   var beforeRead: (() async throws -> Void)?
+  var beforeCommit: (() async throws -> Void)?
   var unreadable: [String] = []
   var stored = [String: Data]()
   var failAfterImport = false
@@ -27,6 +28,9 @@ import Testing
     return (revision, document)
   }
   func commit(_ document: String, expected: Int, keep: [String], consuming: String?) async throws -> Int {
+    let hook = beforeCommit
+    beforeCommit = nil
+    try await hook?()
     guard revision == expected else { throw DraftFailure.stale }
     if stale {
       stale = false
@@ -297,13 +301,20 @@ func ambiguousCopyCannotTakeOverTheDeletedDraft(tag: String, timestamps: [Double
   #expect(try await DraftRepository(vault).recovered(profile: "personal") == [owner.value])
   let saved = try await owner.save()
   try await owner.close()
-  #expect(try await reader.save().draft == saved.draft)
-  let complete = try #require(reader.value.attachments?.first)
   let text = String(decoding: try JSONEncoder().encode(saved.draft), as: UTF8.self)
   vault.cloud[draft.id] = (draft.id, 1, 1, text)
   try await repo.synchronize()
   vault.cloud[draft.id] = (draft.id, 2, 2, nil)
+  // Adoption is a no-op Save. It can finish after the deletion takes its
+  // retention snapshot without changing the file revision.
+  vault.beforeCommit = {
+    let adopted = try await reader.save()
+    #expect(adopted.draft == saved.draft)
+  }
   try await repo.synchronize()
   #expect(try await repo.list(profile: "personal").isEmpty)
+  let complete = try #require(reader.value.attachments?.first)
+  #expect(try await reader.bytes(for: complete) == data)
+  _ = try await repo.create(Draft(connection: "one", from: "a@example.org", updatedAt: 2), profile: "personal")
   #expect(try await reader.bytes(for: complete) == data)
 }

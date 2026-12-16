@@ -43,8 +43,14 @@ struct Recovery: Codable {
         && NSDictionary(dictionary: document.delivery).isEqual(to: opened.document.delivery)
       { return (opened.revision, result) }
       let encoded = try document.encode()
-      // A synced deletion must not collect files still in an editor or its Undo history.
-      let held = editors.compactMap(\.value).filter { !$0.closed }.flatMap(\.retainedAssets)
+      // A no-op Save can adopt the stored version while this commit waits
+      // without changing its revision. Protect that version as well as Undo.
+      let active = editors.compactMap(\.value).filter { !$0.closed }
+      let openIDs = Set(active.map { $0.value.id })
+      var held = Set(active.flatMap(\.retainedAssets))
+      for draft in opened.document.drafts where openIDs.contains(draft.id) {
+        held.formUnion(draft.assets.map(\.id))
+      }
       do {
         let revision = try await vault.commit(
           encoded.text, expected: opened.revision, keep: encoded.keep + held, consuming: consuming)
