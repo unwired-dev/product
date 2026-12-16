@@ -68,6 +68,7 @@ import Testing
   var gmailBodies: [Data?] = []
   var gmailContentTypes: [String] = []
   var gmailMethods: [String] = []
+  var gmailReply: ((URL, Data?) throws -> (Int, Data))?
   var gmailResponse: (Int, Data) = (200, Data(#"{"historyId":"7"}"#.utf8))
   var gmailFailure: (any Error)?
   func gmail(
@@ -82,7 +83,7 @@ import Testing
     beforeGmail = nil
     await pause?()
     if let gmailFailure { throw gmailFailure }
-    return gmailResponse
+    return try gmailReply?(url, body) ?? gmailResponse
   }
   func store(keys: DeviceKeychain, mailCache: PrivateInboxStore? = nil,
     deviceRevoked: ((ProductRegistrationReceipt) async throws -> Bool)? = nil

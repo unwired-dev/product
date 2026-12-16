@@ -19,7 +19,7 @@ tests = project.new_target(:unit_test_bundle, 'StorageProbe', platform, '27.0')
 tests.add_dependency(host)
 # Exercise the real adapter and its vault in one test bundle. Both use the same local
 # PrivateInbox package, including its pinned dependencies and internal test support.
-{ root => %w[PrivateInbox], File.expand_path('../mail-client', root) => %w[MailDomain AppleAdapters MailEngine] }.each do |path, names|
+{ root => %w[PrivateInbox], File.expand_path('../mail-client', root) => %w[MailDomain AppleAdapters MailEngine MailPresentation] }.each do |path, names|
   package = project.new(Xcodeproj::Project::Object::XCLocalSwiftPackageReference)
   package.relative_path = Pathname.new(path).relative_path_from(Pathname.new(output)).to_s
   project.root_object.package_references << package
@@ -36,10 +36,9 @@ FileUtils.cp(File.join(root, 'Package.resolved'), 'StorageProbe.xcodeproj/projec
 Dir.glob(File.join(root, 'Tests/PrivateInboxTests/*.swift')).each do |file|
   tests.add_file_references([project.main_group.new_file(file)])
 end
-tests.add_file_references([project.main_group.new_file(File.join(root, 'integration/MailboxAdapterTests.swift'))])
-tests.add_file_references([project.main_group.new_file(File.join(root, 'integration/SessionTests.swift'))])
-tests.add_file_references([project.main_group.new_file(File.join(root, 'integration/SyncTests.swift'))])
-tests.add_file_references([project.main_group.new_file(File.join(root, 'integration/DraftRepositoryTests.swift'))])
+%w[MailboxAdapterTests SessionTests SyncTests DraftRepositoryTests GmailBetaTests].each do |name|
+  tests.add_file_references([project.main_group.new_file(File.join(root, "integration/#{name}.swift"))])
+end
 [host, tests].each do |target|
   target.build_configurations.each do |config|
     config.build_settings.merge!({
