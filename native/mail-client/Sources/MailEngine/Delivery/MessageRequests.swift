@@ -8,6 +8,9 @@ public struct ListRequest: Codable, Equatable, Sendable {
   public let identity: String?
   var retries: [String]?
   var answered: Bool?
+  // A predecessor confirmed in Sent can expire this retry for later list
+  // messages. The retry itself still needs Check Again.
+  var predecessorSentAt: Double?
   public internal(set) var sentAt: Double?
 
   func covers(_ source: InboxMessage, confirmedAt sentAt: Double?) -> Bool {
@@ -74,6 +77,7 @@ extension DraftDocument {
     var expected = entry
     expected.unsubscribe?.sentAt = stored.unsubscribe?.sentAt
     expected.unsubscribe?.answered = stored.unsubscribe?.answered
+    expected.unsubscribe?.predecessorSentAt = stored.unsubscribe?.predecessorSentAt
     guard stored.matches(expected) else { throw DraftFailure.stale }
     return stored
   }
@@ -100,7 +104,7 @@ extension OutboxProcessor {
   // Evaluate the whole chain before applying the 14-day window. A confirmed
   // retry answers its predecessors even if the write marking them failed.
   private func pendingRequest(_ request: ListRequest, in document: DraftDocument,
-    context: MessageReader.Context, expired: (at: Double, to: String)?) throws -> (entry: OutboxEntry, sent: Bool)? {
+    context: MessageReader.Context) throws -> (entry: OutboxEntry, sent: Bool)? {
     let connection = context.scope.connection.id
     let matches = try document.entries.filter {
       $0.draft.connection == connection && $0.epoch == (context.scope.connection.epoch ?? "legacy") &&
@@ -118,12 +122,9 @@ extension OutboxProcessor {
     var newest: (OutboxEntry, Bool)?
     for entry in matches.reversed() {
       guard let held = entry.unsubscribe, held.answered == nil, !answered.contains(entry.id) else { continue }
-      let at = times[entry.id] ?? held.retries?.compactMap { times[$0] }.max()
-      // The list receipt outlives the last 20 Sent entries. It can expire an
-      // unknown retry for a later message, never confirm the retry itself.
-      if at == nil, entry.state == .unknown, held.retries?.isEmpty == false,
-        held.message != context.row.message.id, let expired, expired.at >= entry.draft.updatedAt,
-        expired.to == entry.draft.to.first?.address { continue }
+      var confirmations = held.retries?.compactMap { times[$0] } ?? []
+      if let at = held.predecessorSentAt { confirmations.append(at) }
+      let at = times[entry.id] ?? confirmations.max()
       guard held.covers(context.row.message, confirmedAt: at) else { continue }
       if held.message == context.row.message.id && times[entry.id] != nil { return (entry, true) }
       if newest == nil { newest = (entry, at != nil) }
@@ -143,20 +144,16 @@ extension OutboxProcessor {
       message: message.id, identity: offer.identity)
     let connection = context.scope.connection.id
     let messageKey = request.messageKey(connection: connection, epoch: context.scope.connection.epoch)
-    var expired: (at: Double, to: String)?
     func alreadySent() async throws -> Bool {
-      expired = nil
       if confirmedMessages.contains(messageKey) { return true }
       guard request.identity != nil else { return false }
       let history = try await storage.requests()
       guard let receipt = try? Requests(history.document).latest(request) else { return false }
       guard let received = try? Date.ISO8601FormatStyle().parse(message.receivedAt) else { return true }
-      if received.timeIntervalSince1970 * 1000 <= receipt.sentAt + 14 * 86400_000 { return true }
-      if let to = receipt.to { expired = (receipt.sentAt, to) }
-      return false
+      return received.timeIntervalSince1970 * 1000 <= receipt.sentAt + 14 * 86400_000
     }
     if try await alreadySent() { return .sent }
-    if let match = try await pendingRequest(request, in: repository.read().document, context: context, expired: expired) {
+    if let match = try await pendingRequest(request, in: repository.read().document, context: context) {
       if match.sent { return .sent }
       let current = match.entry
       guard current == retrying, current.state == .unknown || current.state == .failed,
@@ -177,7 +174,7 @@ extension OutboxProcessor {
     defer { confirming.remove(key) }
     // A second window can queue mail while the native confirmation is open.
     if case .oneClick = offer.method,
-      let match = try await pendingRequest(request, in: repository.read().document, context: context, expired: expired) {
+      let match = try await pendingRequest(request, in: repository.read().document, context: context) {
       return match.sent ? .sent : .waiting(match.entry)
     }
     if try await alreadySent() { return .sent }
@@ -204,14 +201,13 @@ extension OutboxProcessor {
       let message = try await freezeMessage(draft, at: Date(timeIntervalSince1970: at / 1000), provider: sender.provider)
       let entry = OutboxEntry(id: draft.id, draft: draft, message: message, sendAt: at,
         epoch: sender.epoch, state: .waiting, unsubscribe: request)
-      let admitted = try await admitRequest(entry, reader: reader, mailbox: sender, retrying: retrying, expired: expired)
+      let admitted = try await admitRequest(entry, reader: reader, mailbox: sender, retrying: retrying)
       return admitted.map(UnsubscribeResult.waiting) ?? .sent
     }
   }
 
   func admitRequest(_ entry: OutboxEntry, reader: MessageReader, mailbox: DeliveryMailbox,
-    retrying: OutboxEntry? = nil, expired: (at: Double, to: String)? = nil,
-    status: InvitationStatus? = nil) async throws -> OutboxEntry? {
+    retrying: OutboxEntry? = nil, status: InvitationStatus? = nil) async throws -> OutboxEntry? {
     guard let context = reader.context, entry.validPurpose else { throw DraftFailure.invalid }
     if mailbox.provider == .imap {
       _ = try entry.envelope()
@@ -239,7 +235,7 @@ extension OutboxProcessor {
         let existing: OutboxEntry?
         if let request = entry.unsubscribe {
           if confirmedMessages.contains(request.messageKey(connection: mailbox.connection, epoch: mailbox.epoch)) { return nil }
-          let match = try pendingRequest(request, in: document, context: context, expired: expired)
+          let match = try pendingRequest(request, in: document, context: context)
           if match?.sent == true { return nil }
           existing = match?.entry
           if existing != retrying {
@@ -307,9 +303,14 @@ extension OutboxProcessor {
                 var answered = other
                 answered.unsubscribe?.answered = true
                 try document.replace(other, with: answered)
-              } else if other.unsubscribe?.retries?.contains(entry.id) == true,
-                [.waiting, .queued, .failed].contains(other.state) {
-                try document.replace(other, with: nil)
+              } else if other.unsubscribe?.retries?.contains(entry.id) == true {
+                if other.state == .unknown {
+                  var retry = other
+                  retry.unsubscribe?.predecessorSentAt = max(other.unsubscribe?.predecessorSentAt ?? at, at)
+                  try document.replace(other, with: retry)
+                } else if [.waiting, .queued, .failed].contains(other.state) {
+                  try document.replace(other, with: nil)
+                }
               }
             }
             return stamped

@@ -465,6 +465,31 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   #expect(try await vault.reopen().unsubscribe(fresh) { _, _ in false } == .cancelled)
 }
 
+@Test @MainActor func anotherMailboxReceiptCannotExpireAnUnconfirmedRetry() async throws {
+  let vault = DeliveryFixture()
+  let reader = try await Letters(header: mailto).open()
+  vault.answer = .response(.init(status: 400, body: "{}"))
+  _ = try await vault.reopen().unsubscribe(reader) { _, _ in true }
+  vault.time += 10_000
+  let refused = try #require(try await vault.run())
+  #expect(refused.state == .failed)
+  vault.answer = .unknown
+  _ = try await vault.reopen().unsubscribe(reader, retrying: refused) { _, _ in true }
+  vault.time += 10_000
+  let retry = try #require(try await vault.run())
+  #expect(retry.state == .unknown)
+  let other = try await Letters(.microsoft, header: mailto).open()
+  vault.answer = .response(.init(status: 200, body: #"{"id":"sent"}"#))
+  _ = try await vault.reopen().unsubscribe(other) { _, _ in true }
+  vault.time += 10_000
+  _ = try await vault.run()
+  #expect(vault.requestsDocument != nil)
+  let later = Letters(header: "<mailto:changed@example.org>")
+  await later.newerMessage()
+  let result = try await vault.reopen().unsubscribe(later.open()) { _, _ in true }
+  #expect(result == .waiting(retry))
+}
+
 @Test @MainActor func unknownRetryExpiresAfterOriginalLeavesSentHistory() async throws {
   let vault = DeliveryFixture()
   vault.answer = .unknown
@@ -493,6 +518,9 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   }
   #expect(fresh.draft.to.first?.address == "changed@example.org" && fresh.unsubscribe?.retries == nil)
   #expect(try await processor.list(profile: "personal").contains(retry))
+  try await processor.undoRequest(fresh, profile: "personal")
+  vault.evidence = [try #require(retry.boundary)]
+  #expect(try await vault.run() == nil)
   #expect(vault.submissions.count == 2)
 }
 

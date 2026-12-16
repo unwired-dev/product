@@ -196,6 +196,8 @@ export const OutboxEntrySchema = Schema.Struct({
       message: Schema.String,
       retries: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
       answered: Schema.optionalKey(Schema.Literal(true)),
+      // Swift retains the latest confirmation in this retry's chain beyond the Sent history.
+      predecessorSentAt: Schema.optionalKey(Schema.Finite),
       sentAt: Schema.optionalKey(Schema.Finite),
     }),
   ),

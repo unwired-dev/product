@@ -775,6 +775,10 @@ use [mail-core](../../packages/mail-core/src/unsubscribe.ts) on device.
 Under [ADR 0044](../adr/inbox.md#adr-0044-isolate-standards-based-unsubscribe-actions),
 the TypeScript backend never receives the unsubscribe URL, request body,
 recipient or provider request.
+When Sent confirms an earlier request, Swift saves its time on that chain's
+unknown retry as optional `predecessorSentAt`. Both runtimes use it for the
+14-day window after the original leaves Sent history. The retry stays available
+for Check Again.
 
 [Swift replays](../../native/mail-client/Tests/MailClientTests/MessageActionTests.swift)
 exercise these operations with synthetic providers. Native panels, signed
