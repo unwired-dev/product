@@ -1,0 +1,62 @@
+import Foundation
+
+public struct IMAPMessageID: Sendable, Equatable {
+  public let scope: MailboxScope
+  public let folder: String
+  public let uidValidity, uid: UInt32
+
+  public init(scope: MailboxScope, folder: String, uidValidity: UInt32, uid: UInt32) {
+    self.scope = scope
+    self.folder = folder
+    self.uidValidity = uidValidity
+    self.uid = uid
+  }
+
+  public static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.scope == rhs.scope && lhs.folder.utf8.elementsEqual(rhs.folder.utf8)
+      && lhs.uidValidity == rhs.uidValidity && lhs.uid == rhs.uid
+  }
+}
+
+/// Transient input only. Never serialize this into a body, editor state or diagnostic.
+public struct MIMEInput: Sendable, CustomStringConvertible, CustomReflectable {
+  public let message: IMAPMessageID
+  package let bytes: Data
+  public var description: String { "MIMEInput(redacted)" }
+  public var customMirror: Mirror { Mirror(self, children: [:]) }
+
+  package init(message: IMAPMessageID, bytes: Data) throws {
+    guard message.uidValidity > 0, message.uid > 0, !message.folder.isEmpty,
+      bytes.count <= 40 * 1024 * 1024
+    else { throw MailboxFailure.unavailable }
+    self.message = message
+    self.bytes = bytes
+  }
+}
+
+public protocol MessageSource: Sendable {
+  var scope: MailboxScope { get }
+  func validate() async throws(MailboxFailure)
+  func read(_ message: IMAPMessageID) async throws(MailboxFailure) -> MIMEInput
+  func save(name: String, bytes: Data, protecting: Set<String>) async throws(MailboxFailure)
+    -> String
+  func discard(_ file: String) async throws(MailboxFailure)
+}
+
+public protocol RemoteImages: Sendable {
+  func image(_ url: URL) async throws(MailboxFailure) -> Data?
+}
+
+public struct ReceivedAttachment: Equatable, Sendable {
+  package let locator: String
+  public let name, mimeType: String
+  public let size: Int
+  public var downloadable: Bool { (0...25 * 1024 * 1024).contains(size) }
+
+  package init(locator: String, name: String, mimeType: String, size: Int) {
+    self.locator = locator
+    self.name = name
+    self.mimeType = mimeType
+    self.size = size
+  }
+}

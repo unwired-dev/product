@@ -11,6 +11,7 @@
     case scopedCommit, lockedStore, restart, singleEffect, passiveDocument, plainFallback
     case historyExpiry, backfillRestart, moveRecovery, blockedQueue, pageExpiry
     case labelRecovery, remoteConsent, sendAuthorization, noResubmission
+    case originalBytes, attachmentRead, repeatedHeaders, scopedCID, remoteWithdrawal
     case syntheticHandoff, encryptedQueue, actionIsolation, pendingUndo, scopedSelection
   }
 
@@ -46,6 +47,7 @@
   private let bridge = "native/private-inbox/bridge"
   private let registration = "\(bridge)/UnwiredRegistration.swift"
   private let archive = "\(client)/Tests/MailClientTests/ArchiveTests.swift"
+  private let mime = "\(client)/Tests/MailClientTests/MIMETests.swift"
   private let gmail = "\(client)/Tests/MailClientTests/GmailTests.swift"
   private let reader = "\(client)/Tests/MailClientTests/ReaderTests.swift"
 
@@ -220,6 +222,27 @@
           test: Reference(
             archive, "@Test(.timeLimit(.minutes(1))) @MainActor\n  func windowsShareMailButNotSelection("),
           covers: [.scopedSelection])
+      ]),
+    Workflow(
+      inputs: [
+        Reference("\(core)/src/mime.ts", "function parseMime("),
+        Reference("\(core)/src/message-body.ts", "function inlineImageParts("),
+        Reference("\(core)/src/inline-images.ts", "const inlineImageLimits"),
+        Reference("\(core)/src/attachment-downloads.ts", "function createAttachmentDownloads"),
+        Reference(registration, "func imapMessage("), Reference(registration, "func saveAttachment("),
+        Reference(registration, "func fetchRemoteContent("),
+        maintained("mime", "keeps every leaf byte through the one-byte-per-character view"),
+      ],
+      owner: Reference("\(client)/Sources/MailEngine/Reader/MessageReader.swift", "actor MessageReader"),
+      scenarios: [
+        Scenario(test: Reference(mime, "func originalBytesAndMIMELimits("), covers: [.originalBytes]),
+        Scenario(test: Reference(mime, "func repeatedHeadersLegacyTextAndSelectiveCalendar("),
+          covers: [.repeatedHeaders]),
+        Scenario(test: Reference(mime, "func inlineImagesFollowOnlyTheSelectedBranch("), covers: [.scopedCID]),
+        Scenario(test: Reference(mime, "func explicitDownloadRechecksSourceAndNeverPublishesRawMIME("),
+          covers: [.attachmentRead]),
+        Scenario(test: Reference(mime, "func consentAndCancellationBelongToOneOpenMessage("),
+          covers: [.remoteConsent, .remoteWithdrawal]),
       ]),
     Workflow(
       inputs: [

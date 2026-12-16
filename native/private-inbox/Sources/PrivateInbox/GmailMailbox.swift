@@ -502,7 +502,7 @@ extension RegistrationStore {
     return mailbox.subject
   }
 
-  private func bodyWork<Value: Sendable>(
+  func bodyWork<Value: Sendable>(
     connection: String, address: String, generation: String, verified: Bool,
     discard: @escaping @Sendable (PrivateInboxStore, Value) throws -> Void = { _, _ in },
     _ work: @escaping @Sendable (PrivateInboxStore, String) throws -> Value

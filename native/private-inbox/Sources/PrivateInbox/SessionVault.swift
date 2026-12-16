@@ -55,6 +55,12 @@ import Foundation
     return access
   }
 
+  public func imapMailbox(account: String, connection: String, profile: String) throws -> IMAPMailboxAccess {
+    let access = try IMAPMailboxAccess(store: store, gate: gate, account: account, connection: connection)
+    guard access.profile == profile else { throw PrivateInboxError.mailboxInvalidated }
+    return access
+  }
+
   public func state() throws -> State {
     if let failure = store.pushRegistrationFailure { throw failure }
     guard let saved = try store.load() else { return .absent }
