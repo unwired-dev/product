@@ -301,6 +301,8 @@ func ambiguousCopyCannotTakeOverTheDeletedDraft(tag: String, timestamps: [Double
   let repo = DraftRepository(vault)
   var draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
   _ = try await repo.create(draft, profile: "personal")
+  // Settle the initial publication so a slow run cannot reuse version 1 for the attachment.
+  try await repo.synchronize()
   let owner = try await repo.open(id: draft.id, profile: "personal")
   let reader = try await repo.open(id: draft.id, profile: "personal")
   let file = DraftAsset(name: "report", type: "text/plain")
@@ -314,9 +316,9 @@ func ambiguousCopyCannotTakeOverTheDeletedDraft(tag: String, timestamps: [Double
   let saved = try await owner.save()
   try await owner.close()
   let text = String(decoding: try JSONEncoder().encode(saved.draft), as: UTF8.self)
-  vault.cloud[draft.id] = (draft.id, 1, 1, text)
+  vault.cloud[draft.id] = (draft.id, 2, 2, text)
   try await repo.synchronize()
-  vault.cloud[draft.id] = (draft.id, 2, 2, nil)
+  vault.cloud[draft.id] = (draft.id, 3, 3, nil)
   // Adoption is a no-op Save. It can finish after the deletion takes its
   // retention snapshot without changing the file revision.
   vault.beforeCommit = {
