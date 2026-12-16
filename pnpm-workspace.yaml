@@ -57,7 +57,7 @@ catalog:
   vitest: ^5.1.2
 
 patchedDependencies:
-  '@expo/ui@58.1.2': patches/@expo__ui@58.1.2.patch
+  '@expo/ui@58.2.0': patches/@expo__ui@58.2.0.patch
   expo-dev-launcher@58.1.1: patches/expo-dev-launcher@58.1.1.patch
   expo-glass-effect@58.0.6: patches/expo-glass-effect@58.0.6.patch
   react-native-keyboard-controller@1.22.7: patches/react-native-keyboard-controller@1.22.7.patch
@@ -83,10 +83,11 @@ minimumReleaseAgeExclude:
   # then the 2026-11-17 expo 58.0.26 patches (#2284), then the 2026-11-26 expo 58.1.0 releases (#3007),
   # then the 2026-12-02 expo 58.1.1 and @expo/ui 58.1.0 releases (#3319), then the 2026-12-08
   # expo 58.1.2 and @expo/ui 58.1.1 releases (#3752), then the 2026-12-12 expo 58.1.3,
-  # @expo/ui 58.1.2 and expo-router 58.1.0 releases (#3988).
+  # @expo/ui 58.1.2 and expo-router 58.1.0 releases (#3988), then the 2026-12-16 expo 58.1.4,
+  # @expo/ui 58.2.0 and expo-router 58.1.1 releases (#4342).
   # List one version per package: pnpm 11.5.2 applies only the first entry for a name.
   # Include their new transitive patches so the release-age delay cannot block installation.
-  - '@expo/cli@58.1.25'
+  - '@expo/cli@58.1.26'
   - '@expo/config-plugins@58.0.14'
   - '@expo/config@58.0.13'
   - '@expo/env@2.6.0'
@@ -95,25 +96,25 @@ minimumReleaseAgeExclude:
   - '@expo/inline-modules@0.2.11'
   - '@expo/local-build-cache-provider@58.0.13'
   - '@expo/log-box@58.0.16'
-  - '@expo/metro-config@58.0.27'
+  - '@expo/metro-config@58.0.28'
   - '@expo/metro-file-map@58.0.10'
   - '@expo/metro-runtime@58.0.19'
   - '@expo/plist@0.10.2'
   - '@expo/prebuild-config@58.0.21'
   - '@expo/require-utils@58.0.6'
-  - '@expo/router-server@58.0.27'
-  - '@expo/ui@58.1.2'
-  - '@noxcturnal/noxcturnal-darwin-arm64@0.2.2'
-  - '@noxcturnal/noxcturnal-darwin-x64@0.2.2'
-  - '@noxcturnal/noxcturnal-linux-arm64-gnu@0.2.2'
-  - '@noxcturnal/noxcturnal-linux-arm64-musl@0.2.2'
-  - '@noxcturnal/noxcturnal-linux-x64-gnu@0.2.2'
-  - '@noxcturnal/noxcturnal-linux-x64-musl@0.2.2'
-  - '@noxcturnal/noxcturnal-win32-arm64-msvc@0.2.2'
-  - '@noxcturnal/noxcturnal-win32-x64-msvc@0.2.2'
-  - babel-preset-expo@58.0.30
+  - '@expo/router-server@58.0.28'
+  - '@expo/ui@58.2.0'
+  - '@noxcturnal/noxcturnal-darwin-arm64@0.2.3'
+  - '@noxcturnal/noxcturnal-darwin-x64@0.2.3'
+  - '@noxcturnal/noxcturnal-linux-arm64-gnu@0.2.3'
+  - '@noxcturnal/noxcturnal-linux-arm64-musl@0.2.3'
+  - '@noxcturnal/noxcturnal-linux-x64-gnu@0.2.3'
+  - '@noxcturnal/noxcturnal-linux-x64-musl@0.2.3'
+  - '@noxcturnal/noxcturnal-win32-arm64-msvc@0.2.3'
+  - '@noxcturnal/noxcturnal-win32-x64-msvc@0.2.3'
+  - babel-preset-expo@58.0.31
   - expo-asset@58.0.21
-  - expo-background-task@58.0.14
+  - expo-background-task@58.0.15
   - expo-constants@58.0.16
   - expo-contacts@58.0.12
   - expo-dev-client@58.0.23
@@ -127,15 +128,16 @@ minimumReleaseAgeExclude:
   - expo-linking@58.0.17
   - expo-modules-autolinking@58.1.0
   - expo-modules-cli@0.5.0
-  - expo-modules-core@58.2.2
+  - expo-modules-core@58.2.3
   - expo-modules-jsi@58.0.24
-  - expo-router@58.1.0
-  - expo-server@58.1.1
+  - expo-router@58.1.1
+  - expo-server@58.1.2
   - expo-status-bar@58.0.6
-  - expo-task-manager@58.0.15
-  - expo@58.1.3
-  - jest-expo@58.0.16
-  - noxcturnal@0.2.2
+  - expo-task-manager@58.0.16
+  - expo@58.1.4
+  - jest-expo@58.0.17
+  - noxcturnal@0.2.3
+  - react-native-worklets@0.13.3
   # @effect/tsgo 0.76.2 (2026-12-09) is the first release whose Oxlint patch supports tsrs 7.1.0-rc.2
   # and Oxlint 1.97.0; it was newer than the release-age delay when the 2026-12-10 refresh adopted
   # it. Drop these once they are older.
@@ -151,16 +153,16 @@ minimumReleaseAgeExclude:
 catalogs:
   mobile:
     '@expo/log-box': '58.0.16'
-    '@expo/ui': '58.1.2'
+    '@expo/ui': '58.2.0'
     '@expo/metro-runtime': '58.0.19'
     '@react-native/jest-preset': '0.88.2'
     '@react-native/metro-config': '0.88.2'
     '@testing-library/react-native': '14.1.1'
     '@types/jest': '30.0.0'
     '@types/react': '19.3.0'
-    'babel-preset-expo': '58.0.30'
-    'expo': '58.1.3'
-    'expo-background-task': '58.0.14'
+    'babel-preset-expo': '58.0.31'
+    'expo': '58.1.4'
+    'expo-background-task': '58.0.15'
     'expo-build-properties': '58.0.12'
     'expo-clipboard': '58.0.4'
     'expo-constants': '58.0.16'
@@ -169,11 +171,11 @@ catalogs:
     'expo-glass-effect': '58.0.6'
     'expo-linking': '58.0.17'
     'expo-print': '58.0.9'
-    'expo-router': '58.1.0'
+    'expo-router': '58.1.1'
     'expo-status-bar': '58.0.6'
-    'expo-task-manager': '58.0.15'
+    'expo-task-manager': '58.0.16'
     'jest': '30.5.2'
-    'jest-expo': '58.0.16'
+    'jest-expo': '58.0.17'
     'react': '19.3.0'
     'react-dom': '19.3.0'
     'react-native': '0.88.2'
@@ -183,7 +185,7 @@ catalogs:
     'react-native-safe-area-context': '5.11.1'
     'react-native-screens': '4.31.0'
     'react-native-webview': '14.0.1'
-    'react-native-worklets': '0.13.0'
+    'react-native-worklets': '0.13.3'
     'test-renderer': '1.3.0'
   macos:
     '@react-native-clipboard/clipboard': '1.16.3'
