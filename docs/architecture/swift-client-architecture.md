@@ -343,7 +343,40 @@ compare provider effects with controlled storage, claims and Gmail. The
 [hosted test](../../native/private-inbox/integration/DraftRepositoryTests.swift)
 exercises encrypted storage, credential renewal, expiry and device revocation.
 The [maintained Outboxes](../outbox.md) still serve release and rollback.
-Signed host and live Gmail qualification belongs to [#4282](https://github.com/unwired-dev/product/issues/4282).
+
+### Gmail beta qualification
+
+For [#4282](https://github.com/unwired-dev/product/issues/4282), record each
+host, build revision, OS, toolchain, date and result separately for these checks.
+Keep failures and skipped steps visible. A safety failure blocks sign-off.
+
+1. Run the [package tests](#build-the-pilot) for deterministic Archive replay,
+   interrupted claims, lost replies and conflicting Sent matches.
+2. Run the [hosted storage suite](../private-inbox-storage.md#verification)
+   on iPhone and iPad Simulators and a development-signed Mac. Verify
+   [gmailFromRegistrationThroughDelivery](../../native/private-inbox/integration/GmailBetaTests.swift)
+   ran on each. It uses the Keychain, encrypted files and native text control.
+   Google, Convex and Gmail replies are synthetic. A history arrival opens
+   from a seeded body. Reopening the stores recovers one offline Archive.
+   Undo restores the Draft. After the claim service recovers, one MIME upload
+   carries To, Cc, Bcc, the final edit and attachment bytes. A lost reply
+   stays unknown until a second reopen finds the uploaded boundary in Sent.
+3. Keep the [signed Inbox journey](../native-journeys.md#swift-inbox-pilot)
+   for visible WebKit and process relaunch checks. The storage test rebuilds
+   the session in process. The registration build only handles callbacks and
+   restoration, and the pilot selects synthetic mail. Neither currently routes
+   a person through sign-in, a [fresh Gmail body fetch](https://github.com/unwired-dev/product/issues/4335) and Send.
+4. On integrated signed builds, an authorized operator runs
+   [protected OAuth](../google-registration.md#protected-real-oauth-qualification)
+   and [Gmail checks](../gmail-inbox.md#protected-gmail-qualification) with the
+   [dedicated accounts](../gmail-provider-test-tenant.md). On each host verify
+   later-device lockout before recovery, offline Archive across quit, and
+   [delivery](../outbox.md#verification) across termination during autosave,
+   claim and handoff. Confirm Undo delivers nothing, revocation after claim
+   prevents submission, and a lost answer causes no resend. Check actual
+   recipients, Bcc privacy, MIME alternatives, attachment bytes and one Sent
+   copy. If the boundary cannot be verified, the outcome must stay unknown.
+   Return only [redacted evidence](../adr/testing.md#adr-0041-broker-provider-compatibility-through-protected-workflows).
 
 ### Pilot Inbox worker
 
@@ -412,7 +445,7 @@ actions and attempt times, action revisions, mutation requests and effective
 changes. A revision counts a commit that changes the queue, excluding unrelated
 history and freshness writes. At restart the Swift test rebuilds the worker
 and reopens a temporary file containing only synthetic data. The separate
-[hosted test](../../native/private-inbox/integration/MailboxAdapterTests.swift)
+[hosted test](../../native/private-inbox/integration/GmailBetaTests.swift)
 reopens a queued Archive through the encrypted vault with controlled Gmail
 replies. Neither test qualifies live Gmail or the signed device workload.
 
@@ -623,7 +656,7 @@ accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) 
 | Offline Archive and Undo  | Both Inbox stores and the maintained replay adapter using synthetic Gmail                                            | [MailEngine](#compare-archive-across-restarts) replays the same trace across restart and checks effective changes. Keep the trace for Swift and the separate Gmail backfill regression for lost label replies.                                                                                        |
 | MIME and reader resources | Both maintained Inbox stores still use mail-core MIME selection, attachments, remote settings and the native bridge. | [MessageReader](#bounded-message-reads) and [MIMETests](../../native/mail-client/Tests/MailClientTests/MIMETests.swift) cover bounded bytes, header conflicts, explicit downloads, CID scope, link inspection and withdrawal. Retain the vault, TLS fixtures and host recovery tests through rollout. |
 | Cached reader             | Both message views use the sanitizer and remote consent policy. Both composers also import `react-native-webview`.   | `MailContent.readerBody` and `ReaderTests` cover passive output and plain fallback. Keep consent tests and each host's WebView dependency through its last importer. The [signed pilot](#signed-inbox-pilot) exercises WebKit and the scoped reader.                                                  |
-| Lost Send reply           | Both maintained Outboxes                                                                                             | [Gmail Outbox](#gmail-outbox) covers admission, fencing and Sent reconciliation. Retain mail-core authorization and recovery tests through live delivery qualification.                                                                                                                               |
+| Gmail beta                | Both maintained registration bridges, Inbox stores, composers and Outboxes                                           | [Hosted journey](#gmail-beta-qualification) joins SessionCoordinator, MailboxWorker, ComposerModel and OutboxProcessor. Retain the signed pilot, warm-cache comparison and maintained authorization and recovery tests through qualification and rollback.                                            |
 | Microsoft mail            | Expo and React Native macOS Inbox, search, attachments and Outbox, plus the synthetic Graph provider                 | [Graph reader and shared worker](#microsoft-mail) cover expiry, moves and stale pages. Keep the provider, vault and delivery recovery tests through rollout and rollback qualification.                                                                                                               |
 | Comparison builds         | Expo and React Native macOS release and journey runners                                                              | Retain each host's `native:build` and the `open-read-relaunch` build and journey fixture. Keep synthetic selection outside distribution builds.                                                                                                                                                       |
 

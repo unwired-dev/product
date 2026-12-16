@@ -2,7 +2,12 @@
 set -euo pipefail
 root=${0:A:h:h:h:h}
 platform=${1:-ios}
-[[ "$platform" == ios || "$platform" == macos ]] || { print -u2 'Expected ios or macos'; exit 2; }
+case "$platform" in
+  ios) device_type=iPhone-18-Pro ;;
+  ipad) device_type=iPad-Pro-11-inch-M5-12GB ;;
+  macos) ;;
+  *) print -u2 'Expected ios, ipad or macos'; exit 2 ;;
+esac
 # TEST_RUNNER_ variables a caller forwards, such as credentials, reach only xcodebuild.
 forwarded=(${(k)parameters[(I)TEST_RUNNER_*]})
 for name in $forwarded; do typeset +x $name; done
@@ -36,7 +41,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-if [[ "$platform" == ios ]]; then
+if [[ "$platform" != macos ]]; then
   mkdir "$UNWIRED_STORAGE_PROBE/imap"
   node "$root/native/private-inbox/integration/imap-server.mjs" "$UNWIRED_STORAGE_PROBE/imap" \
     > "$UNWIRED_STORAGE_PROBE/imap/server.log" 2>&1 &
@@ -65,7 +70,7 @@ for attempt in 1 2; do
   if [[ "$platform" == macos ]]; then
     destination='platform=macOS'
   else
-    owned_device=$(xcrun simctl create "Private Inbox ${UNWIRED_STORAGE_PROBE:t}" com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro com.apple.CoreSimulator.SimRuntime.iOS-27-0)
+    owned_device=$(xcrun simctl create "Private Inbox ${UNWIRED_STORAGE_PROBE:t}" "com.apple.CoreSimulator.SimDeviceType.$device_type" com.apple.CoreSimulator.SimRuntime.iOS-27-0)
     xcrun simctl boot "$owned_device"
     xcrun simctl bootstatus "$owned_device" -b
     # Only this run's disposable simulator trusts the generated synthetic CA.
@@ -98,7 +103,7 @@ for attempt in 1 2; do
     print "Private Inbox integration evidence: $UNWIRED_STORAGE_PROBE"
     exit 0
   fi
-  if [[ "$platform" == ios && "$attempt" == 1 ]] &&
+  if [[ "$platform" != macos && "$attempt" == 1 ]] &&
     ! grep -Eq 'Expectation failed|Caught error:|Test run .* failed' "$log" && {
       (( result == 0 )) || grep -Eqi 'testmanagerd.*(socket.*(missing|not found|failed|unavailable)|failed to (connect|establish)|connection.*(invalid|interrupted|lost))|CoreSimulator.*(disconnected|connection.*invalid|service.*invalid)' "$log"
     }; then
