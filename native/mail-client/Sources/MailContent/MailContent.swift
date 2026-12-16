@@ -51,7 +51,7 @@ package func readerBody(
   )
 }
 
-private func escaped(_ text: String) -> String {
+func escaped(_ text: String) -> String {
   text.replacingOccurrences(of: "&", with: "&amp;", options: .literal)
     .replacingOccurrences(of: "<", with: "&lt;", options: .literal)
     .replacingOccurrences(of: ">", with: "&gt;", options: .literal)

@@ -1,0 +1,89 @@
+import Foundation
+import MailContent
+import MailDomain
+
+// A missing or incomplete page is not evidence of non-delivery. Only a
+// unique top-level boundary in the newest 20 Sent messages confirms a send.
+@MainActor struct DeliveryReconciler {
+  let vault: any DeliveryOperations
+
+  private struct ID: Decodable { let id: String }
+  private struct Page: Decodable { let messages: [ID]? }
+  private struct Metadata: Decodable {
+    struct Payload: Decodable {
+      struct Header: Decodable { let name, value: String }
+      let headers: [Header]?
+    }
+    let id: String
+    let payload: Payload
+  }
+
+  func find(_ entry: OutboxEntry, from mailbox: DeliveryMailbox, permitted: () -> Bool) async throws -> String? {
+    guard let boundary = entry.boundary else { return nil }
+    let reply = try await vault.sent(mailbox, message: nil)
+    guard reply.status == 200 else { return nil }
+    let ids = try JSONDecoder().decode(Page.self, from: Data(reply.body.utf8)).messages ?? []
+    guard ids.count <= 20, Set(ids.map(\.id)).count == ids.count else { return nil }
+    var match: String?
+    for item in ids {
+      guard permitted(), try vault.gmail(mailbox.connection) == mailbox,
+        item.id.wholeMatch(of: #/[a-zA-Z0-9]{1,100}/#) != nil else { return nil }
+      let evidence = try await vault.sent(mailbox, message: item.id)
+      if evidence.status == 404 { continue }
+      guard evidence.status == 200 else { return nil }
+      let message = try JSONDecoder().decode(Metadata.self, from: Data(evidence.body.utf8))
+      guard message.id == item.id else { return nil }
+      let types = (message.payload.headers ?? []).filter { $0.name.lowercased() == "content-type" }
+      guard types.count <= 1 else { return nil }
+      if let type = types.first, try multipartBoundary(type.value) == boundary {
+        guard match == nil else { return nil }
+        match = item.id
+      }
+    }
+    guard try vault.gmail(mailbox.connection) == mailbox else { return nil }
+    return match
+  }
+}
+
+enum DeliveryAnswer {
+  case sent(String?)
+  case failed(DeliveryFailure)
+  case queued(DeliveryFailure)
+  case unknown
+
+  init(_ result: Submission) {
+    switch result {
+    case .unavailable: self = .queued(.offline)
+    case .authorization: self = .failed(.authorization)
+    case .assets: self = .failed(.assets)
+    case .tooLarge: self = .failed(.tooLarge)
+    case .unknown: self = .unknown
+    case .response(let reply):
+      switch reply.status {
+      case 200...299:
+        struct Accepted: Decodable { let id: String }
+        let id = try? JSONDecoder().decode(Accepted.self, from: Data(reply.body.utf8)).id
+        self = .sent(id == "" ? nil : id)
+      case 429: self = .queued(.rateLimited)
+      case 403 where Self.rateLimited(reply.body): self = .queued(.rateLimited)
+      case 401, 403: self = .failed(.authorization)
+      case 413: self = .failed(.tooLarge)
+      case 400...499: self = .failed(.refused)
+      default: self = .unknown
+      }
+    }
+  }
+
+  private static func rateLimited(_ body: String) -> Bool {
+    struct Response: Decodable {
+      struct Failure: Decodable {
+        struct Item: Decodable { let reason: String }
+        let errors: [Item]
+      }
+      let error: Failure
+    }
+    guard let errors = try? JSONDecoder().decode(Response.self, from: Data(body.utf8)).error.errors,
+      !errors.isEmpty else { return false }
+    return errors.allSatisfy { ["dailyLimitExceeded", "rateLimitExceeded", "userRateLimitExceeded"].contains($0.reason) }
+  }
+}

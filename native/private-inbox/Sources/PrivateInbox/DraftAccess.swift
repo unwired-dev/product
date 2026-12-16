@@ -94,10 +94,10 @@ import Foundation
 
   // Never hold registration across transport. Recheck the initiating device before
   // accepting a reply or processing a revocation, including for a lazy download.
-  private func remote<T>(_ work: (DraftSync) async throws -> T) async throws -> T {
+  private func remote<T>(signedIn: Bool = true, _ work: (DraftSync) async throws -> T) async throws -> T {
     try await gate.perform {
       try validate()
-      let sync = try store.draftSync(owner: account)
+      let sync = try store.draftSync(owner: account, signedIn: signedIn)
       do {
         let result = try await gate.released {
           try await store.requireNotRevoked(sync.product)
@@ -140,6 +140,83 @@ import Foundation
   public func push(id: String, version: Int, draft: String?, expected: Double?) async throws -> Double? {
     try await remote {
       try await $0.writeRecord(DraftRecord(id: id, version: version, draft: draft), expected: expected)
+    }
+  }
+}
+
+extension DraftAccess {
+  public func sender(_ id: String) throws -> (
+    address: String, epoch: String, generation: String, verified: Bool, refused: Bool
+  )? {
+    try validate()
+    guard let mailbox = try store.saved().connection(id) else { return nil }
+    guard mailbox.receipt.mailProvider == .gmail else { throw PrivateInboxError.mailboxInvalidated }
+    return (mailbox.receipt.address, mailbox.epoch ?? "legacy", store.mailboxGeneration(id).uuidString,
+      store.verifiedMailboxes.contains(id), mailbox.authorizationNeeded == true)
+  }
+
+  private func verified(_ connection: String, generation: String) throws -> String {
+    guard let sender = try sender(connection), sender.generation == generation, sender.verified, !sender.refused
+    else { throw PrivateInboxError.mailboxInvalidated }
+    return sender.address
+  }
+
+  public func claim(_ id: String, connection: String, generation: String) async throws -> Bool {
+    try await remote(signedIn: false) { sync in
+      _ = try verified(connection, generation: generation)
+      let reply = try await sync.claimDelivery(draft: id)
+      guard reply["owner"] as? String == account, let claimed = reply["claimed"] as? Bool
+      else { throw RegistrationError.unavailable }
+      return claimed
+    }
+  }
+
+  public enum Segment {
+    case text(String)
+    case asset(id: String, digest: String)
+  }
+
+  public func submit(
+    _ segments: [Segment], thread: String?, connection: String, generation: String,
+    permitted: @escaping @MainActor () -> Bool
+  ) async throws -> (status: Int, body: String) {
+    try await gate.perform {
+      let address = try verified(connection, generation: generation)
+      guard permitted() else { throw RegistrationError.unavailable }
+      let values: [Any] = segments.map { segment in
+        switch segment {
+        case .text(let text): return ["text": text]
+        case .asset(let id, let digest): return ["asset": ["id": id, "digest": digest]]
+        }
+      }
+      // gmailSend checks trust before and after renewal and permission at the
+      // request boundary. Preserve an answer even if the scope has since closed.
+      let reply = try await store.gmailSend(segments: values, threadId: thread,
+        connection: connection, address: address, generation: generation, permitted: permitted)
+      guard let status = reply["status"] as? Int, let body = reply["body"] as? String
+      else { throw PrivateInboxError.deliveryUnknown }
+      return (status, body)
+    }
+  }
+
+  public func sent(connection: String, generation: String, message: String?) async throws -> (status: Int, body: String) {
+    try await gate.perform {
+      let address = try verified(connection, generation: generation)
+      let path: String, query: [URLQueryItem]
+      if let message {
+        guard message.wholeMatch(of: #/[a-zA-Z0-9]{1,100}/#) != nil else { throw PrivateInboxError.invalidStore }
+        path = "messages/" + message
+        query = [URLQueryItem(name: "format", value: "metadata"), URLQueryItem(name: "metadataHeaders", value: "Content-Type")]
+      } else {
+        path = "messages"
+        query = [URLQueryItem(name: "labelIds", value: "SENT"), URLQueryItem(name: "maxResults", value: "20")]
+      }
+      let reply = try await store.gmail(path: path, query: query, connection: connection,
+        address: address, generation: generation, gate: gate)
+      _ = try verified(connection, generation: generation)
+      guard let status = reply["status"] as? Int, let body = reply["body"] as? String
+      else { throw RegistrationError.unavailable }
+      return (status, body)
     }
   }
 }

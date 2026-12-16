@@ -32,6 +32,10 @@ cleanup on this device, including offline and across relaunch. Cleanup retries
 with current authorization without sending anything. A draft whose send outcome
 is unknown remains untouched because Microsoft may still be sending it.
 
+The [Swift Gmail Outbox](architecture/swift-client-architecture.md#gmail-outbox)
+uses the same local document, claim and Gmail upload during migration. The
+application and UI behavior below describes the maintained clients.
+
 ## Application execution
 
 The application owns Outbox processing independently of any Inbox screen or Mac

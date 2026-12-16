@@ -272,7 +272,8 @@ extension RegistrationStore {
   // The one Gmail send. Any failure once the request starts may follow Gmail accepting the
   // message: deliveryUnknown.
   func gmailSend(
-    segments: [Any], threadId: String?, connection: String, address: String, generation: String
+    segments: [Any], threadId: String?, connection: String, address: String, generation: String,
+    permitted: @escaping @MainActor () -> Bool = { true }
   ) async throws -> [String: Any] {
     let owner = try mailboxAccount(connection).productAccountId
     guard
@@ -297,7 +298,7 @@ extension RegistrationStore {
     else { throw RegistrationError.unavailable }
     return try await gmail(
       url: url, body: body, contentType: "multipart/related; boundary=" + boundary,
-      connection: connection, address: address, generation: generation, sending: true)
+      connection: connection, address: address, generation: generation, sending: true, permitted: permitted)
   }
 
   // Resolves the HTTP status and body. A grant Google refuses to renew is gmailUnavailable, which
@@ -307,7 +308,8 @@ extension RegistrationStore {
   private func gmail(
     url: URL, body: Data?, contentType: String = "application/json", method: String = "POST",
     connection id: String, address: String, generation expectedGeneration: String,
-    sending: Bool = false, gate: RegistrationOperationGate? = nil,
+    sending: Bool = false, permitted: @escaping @MainActor () -> Bool = { true },
+    gate: RegistrationOperationGate? = nil,
     progress: (@Sendable (Int) -> Void)? = nil
   ) async throws -> [String: Any] {
     let generation = mailboxGeneration(id)
@@ -369,7 +371,7 @@ extension RegistrationStore {
       try await requireTrustedDevice(product)
       _ = try mailboxAccount(id)
       guard current() else { throw PrivateInboxError.mailboxInvalidated }
-      guard deliveryAllowed() else { throw RegistrationError.unavailable }
+      guard permitted(), deliveryAllowed() else { throw RegistrationError.unavailable }
     }
     do {
       let request = {
