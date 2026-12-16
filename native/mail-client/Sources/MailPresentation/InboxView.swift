@@ -38,11 +38,14 @@ struct MailColors {
 public struct InboxConnection {
   let address: String
   let worker: MailboxWorker
+  let assistance: AssistanceSettings?
   let reconnect: () async -> Void
 
-  public init(address: String, worker: MailboxWorker, reconnect: @escaping () async -> Void) {
+  public init(address: String, worker: MailboxWorker, assistance: AssistanceSettings? = nil,
+    reconnect: @escaping () async -> Void) {
     self.address = address
     self.worker = worker
+    self.assistance = assistance
     self.reconnect = reconnect
   }
 }
@@ -62,10 +65,11 @@ public struct InboxView<Document: View>: View {
   public var body: some View {
     if connections.indices.contains(connection) {
       MailWindow(
-        model: InboxModel(worker: connections[connection].worker), connections: connections,
+        model: InboxModel(worker: connections[connection].worker, assistance: connections[connection].assistance),
+        connections: connections,
         connection: $connection, render: render
       )
-      .id(connection)
+      .id(ObjectIdentifier(connections[connection].worker))
     }
   }
 }
@@ -137,7 +141,7 @@ private struct MailWindow<Document: View>: View {
       }
     }
     .tint(colors.primary)
-    .task(id: attempt) { await model.observe(profile: "personal") }
+    .task(id: attempt) { await model.observe(profile: connections[connection].worker.scope.profile ?? "personal") }
   }
 
   private var columns: some View {

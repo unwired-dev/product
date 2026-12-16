@@ -294,6 +294,31 @@ extension DraftAccess {
 }
 
 extension DraftAccess {
+  // Reuse the local account handle so device, assignment and connection changes retire consent reads.
+  public func assistanceEnabled(profile: String, connection: String?, generation: String?) throws -> Bool {
+    try validate()
+    if let connection {
+      guard try store.saved().connection(connection) != nil,
+        store.mailboxGeneration(connection).uuidString == generation,
+        try self.profile(connection) == profile else { throw PrivateInboxError.mailboxInvalidated }
+    }
+    let choice = try store.mailAssistance()
+    return choice["owner"] as? String == account && (choice["profiles"] as? [String])?.contains(profile) == true
+  }
+
+  public func saveAssistance(enabling profile: String?, withdrawing: Set<String>) throws {
+    try validate()
+    let choice = try store.mailAssistance()
+    guard choice["owner"] as? String == account, var profiles = choice["profiles"] as? [String],
+      var cloud = choice["privateCloud"] as? [String] else { throw PrivateInboxError.mailboxInvalidated }
+    profiles.removeAll { withdrawing.contains($0) }
+    cloud.removeAll { withdrawing.contains($0) }
+    if let profile, !profiles.contains(profile) { profiles.append(profile) }
+    _ = try store.setMailAssistance(owner: account, profiles: profiles, privateCloud: cloud)
+  }
+}
+
+extension DraftAccess {
   public func imap(connection: String, generation: String) throws -> GmailMailboxAccess {
     _ = try verified(connection, generation: generation, provider: .imap)
     return try GmailMailboxAccess(store: store, gate: gate, account: account, connection: connection, provider: .imap)

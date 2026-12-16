@@ -1,7 +1,7 @@
 #if os(macOS)
   import Foundation
   import MailDomain
-  import MailEngine
+  @testable import MailEngine
   @testable import MailPresentation
   import MailScenarios
   import Synchronization
@@ -245,6 +245,44 @@
     await #expect(throws: MailboxFailure.invalidated) { try await worker.reader(remaining, in: observing) }
     try await worker.reconnect()
     #expect(await provider.effects == 1)
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func assistanceStaysInTheOpenReader() async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    try seed(url, target: "132", count: 2)
+    let owner = MailboxScope(account: "account", connection: "home", epoch: "1", generation: "g", profile: "personal")
+    let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
+    let mailbox = Mailbox(scope: owner, provider: provider, url: url)
+    let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
+    let fixture = AssistanceFixture()
+    fixture.allowed = ["personal"]
+    fixture.holdResponse = true
+    let model = InboxModel(worker: worker, assistance: fixture.settings)
+    let session = try #require(model.assistance)
+    let observing = Task { await model.observe(profile: "personal") }
+    defer { observing.cancel() }
+    while model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    model.select("132")
+    while model.body == nil { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(fixture.inputs.isEmpty)
+    model.assist(message: "132")
+    let old = session.task
+    while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
+    model.select("m1")
+    #expect(session.state == .idle)
+    while model.body == nil { try await Task.sleep(for: .milliseconds(5)) }
+    model.assist(message: "m1", translateTo: "de")
+    await session.task?.value
+    fixture.resume()
+    await old?.value
+    guard case .preview(let preview) = session.state else { Issue.record("Lost translation"); return }
+    #expect(fixture.cancelled && preview.text == "Hallo")
+    #expect(fixture.translations == ["Letter m1"] && model.body?.plainText == "Letter m1")
+    #expect(await provider.requests == 0)
+    model.select(nil)
+    #expect(session.state == .idle)
   }
 
   @Test func signedTraceKeepsUnreadThroughLostRepliesAndRestart() async throws {

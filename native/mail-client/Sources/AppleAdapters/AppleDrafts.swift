@@ -4,11 +4,12 @@ import PrivateInbox
 
 extension AppleSession {
   public func drafts(account: MailboxScope.Account) throws -> some DraftOperations {
-    try read { AppleDrafts(session: self, access: try vault.drafts(account: account.id)) }
+    try read { AppleDrafts(accountID: account.id, session: self, access: try vault.drafts(account: account.id)) }
   }
 }
 
 private struct AppleDrafts: DeliveryOperations {
+  let accountID: String
   let session: AppleSession
   let access: DraftAccess
 

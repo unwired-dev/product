@@ -6,6 +6,7 @@ import Testing
 // Exercise the maintained v1 document through the editor and a shared revision.
 // The hosted suite covers the real registration, Keychain and encrypted storage.
 @MainActor class DraftFixture: DraftOperations {
+  let accountID = "account"
   var revision = 4
   var document: String?
   var recovery = [String: DraftJournal]()

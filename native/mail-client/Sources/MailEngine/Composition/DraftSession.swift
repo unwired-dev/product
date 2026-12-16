@@ -5,7 +5,20 @@ import Observation
 // One open composer. Only explicit Save commits the authored version. The first
 // edit starts the journal deadline, so continuous typing cannot postpone it.
 @Observable @MainActor public final class DraftSession {
-  public private(set) var value: Draft
+  public private(set) var value: Draft {
+    didSet { assistance?.cancel() }
+  }
+  public private(set) var assistance: AssistanceSession?
+
+  package func connect(_ settings: AssistanceSettings, current: @escaping @MainActor () -> Bool) {
+    assistance?.cancel()
+    guard repository.vault.accountID == settings.accountID else { assistance = nil; return }
+    assistance = settings.session(profile: profile) { [weak self] in
+      guard let self, !closed, !busy, current() else { return false }
+      return (try? repository.vault.profile(value.connection)) == profile
+    }
+  }
+
   public private(set) var closed = false
   private let repository: DraftRepository
   private let profile: String
@@ -106,6 +119,7 @@ import Observation
 
   private func freeze() async throws {
     guard !closed, !busy, imports.isEmpty else { throw DraftFailure.busy }
+    assistance?.cancel()
     busy = true
     timer?.cancel()
     timer = nil

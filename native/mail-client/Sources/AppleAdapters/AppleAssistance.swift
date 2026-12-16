@@ -1,0 +1,52 @@
+import Foundation
+import MailDomain
+import PrivateInbox
+
+extension AppleSession {
+  public func assistance(account: MailboxScope.Account) throws -> some AssistanceStore {
+    try read { AppleConsent(accountID: account.id, access: try vault.drafts(account: account.id)) }
+  }
+}
+
+private struct AppleConsent: AssistanceStore {
+  let accountID: String
+  let access: DraftAccess
+
+  func enabled(profile: String, mailbox: MailboxScope?) throws -> Bool {
+    try access.assistanceEnabled(profile: profile, connection: mailbox?.connection.id,
+      generation: mailbox?.generation)
+  }
+
+  func saveAssistance(enabling profile: String?, withdrawing: Set<String>) throws {
+    try access.saveAssistance(enabling: profile, withdrawing: withdrawing)
+  }
+}
+
+public struct AppleAssistance: MailAssistanceEngine, MailTranslation {
+  public init() {}
+
+  public func checkAvailability() async throws {
+    if let reason = LocalMailModels.unavailable() {
+      throw AssistanceFailure(rawValue: reason) ?? .unavailable
+    }
+  }
+
+  public func generate(_ input: String) async throws -> String {
+    guard let fields = try? JSONDecoder().decode([String: String].self, from: Data(input.utf8)),
+      let name = fields["operation"], let operation = LocalMailModels.Operation(rawValue: name)
+    else { throw AssistanceFailure.unavailable }
+    try Task.checkCancellation()
+    do { return try await LocalMailModels.generate(operation, input) }
+    catch { throw AssistanceFailure(rawValue: LocalMailModels.code(error)) ?? .unavailable }
+  }
+
+  public func languages() async -> [TranslationLanguage] {
+    await LocalMailModels.languages().map { TranslationLanguage(code: $0.code, name: $0.name) }
+  }
+
+  public func translate(_ text: String, to target: String) async throws -> (source: String, text: String) {
+    try Task.checkCancellation()
+    do { return try await LocalMailModels.translation(text, to: Locale.Language(identifier: target)) }
+    catch { throw AssistanceFailure(rawValue: LocalMailModels.translationCode(error)) ?? .unavailable }
+  }
+}

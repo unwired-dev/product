@@ -20,6 +20,16 @@ final class BodyEditor: NSObject {
     var text: String { view.text }
     var selectionEnd: Int? { view.markedTextRange == nil ? NSMaxRange(view.selectedRange) : nil }
   #endif
+  var selection: Range<Int>? {
+    guard mounted, selectionEnd != nil else { return nil }
+    #if os(macOS)
+      let range = view.selectedRange()
+    #else
+      let range = view.selectedRange
+    #endif
+    guard range.location != NSNotFound else { return nil }
+    return range.location..<NSMaxRange(range)
+  }
   private(set) var mounted = false
   var finalText: String? { mounted && selectionEnd != nil ? text : nil }
 
@@ -57,6 +67,7 @@ final class BodyEditor: NSObject {
   func lock(_ locked: Bool) { view.isEditable = !locked && model?.draft.body.supportsNativeEditing == true }
 
   func changed() {
+    model?.assistance?.cancel()
     guard mounted, selectionEnd != nil, let model else { return }
     let undo = view.undoManager
     if undo?.isUndoing != true && undo?.isRedoing != true {
@@ -76,14 +87,17 @@ final class BodyEditor: NSObject {
     }
   }
 
-  func replace(from old: Draft, caret: Int) {
+  func replace(body: [Draft.Block], subject: String? = nil, caret: Int) {
     guard let model else { return }
     let previous = selectionEnd ?? 0
     view.undoManager?.registerUndo(withTarget: self) { editor in
       guard let model = editor.model, !model.busy, !model.closed, editor.mounted else { return }
       let current = model.draft
-      model.edit { $0.body = old.body; $0.subject = old.subject }
-      editor.replace(from: current, caret: previous)
+      model.edit {
+        $0.body = body
+        if let subject { $0.subject = subject }
+      }
+      editor.replace(body: current.body, subject: subject == nil ? nil : current.subject, caret: previous)
     }
     let range = NSRange(location: caret, length: 0)
     #if os(macOS)

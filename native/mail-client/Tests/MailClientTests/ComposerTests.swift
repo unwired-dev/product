@@ -1,6 +1,6 @@
 import Foundation
 import MailDomain
-import MailEngine
+@testable import MailEngine
 @testable import MailPresentation
 import Testing
 
@@ -82,16 +82,36 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
   }
 
   @MainActor private func openComposer(_ vault: DraftFixture, draft: Draft = sender.message(),
-    senders: [Draft.Sender] = [sender],
+    senders: [Draft.Sender] = [sender], assistance: AssistanceSettings? = nil,
     admit: @escaping (DraftRevision) async throws -> Void = { _ in Issue.record("Unexpected Send") }
   ) async throws -> ComposerModel {
     _ = NSApplication.shared
     let repository = DraftRepository(vault)
     _ = try await repository.create(draft, profile: "personal")
     let session = try await repository.open(id: draft.id, profile: "personal")
-    let model = ComposerModel(session: session, senders: senders, admit: admit)
+    let model = ComposerModel(session: session, senders: senders, assistance: assistance, admit: admit)
     model.editor.mount()
     return model
+  }
+
+  @Test @MainActor func assistanceCannotInsertBeforeReadOnlyTable() async throws {
+    let fixture = AssistanceFixture()
+    fixture.allowed = ["personal"]
+    var draft = sender.message()
+    draft.body = Draft.paragraphs("Intro")
+    let table = #"{"kind":"table","rows":[[{"blocks":[{"kind":"paragraph","spans":[]}]}]]}"#
+    draft.body.append(try JSONDecoder().decode(Draft.Block.self, from: Data(table.utf8)))
+    let model = try await openComposer(DraftFixture(), draft: draft, assistance: fixture.settings)
+    let session = try #require(model.assistance)
+    #expect(!model.editor.view.isEditable)
+    model.editor.view.setSelectedRange(NSRange(location: 0, length: 0))
+    model.assist(.generate("Greeting"))
+    await session.task?.value
+    if case .preview(let preview) = session.state { model.accept(preview) }
+    #expect(!session.enabled)
+    #expect(fixture.inputs.isEmpty)
+    #expect(model.draft == draft)
+    model.tearDown()
   }
 
   @Test @MainActor func immediateCloseThenSaveReadsNativeInputAndRefusalKeepsEditing() async throws {
