@@ -12,6 +12,10 @@ No categorization runs: #652 adds Category eligibility and #853 adds quiet hours
 sender or rule filtering. [#908](https://github.com/unwired-dev/product/issues/908)
 matches content, grouping and actions to the design.
 
+The [Swift registration builds](architecture/swift-client-architecture.md#background-execution-and-notifications)
+share the arrival, badge, Archive, Mark as Read and reminder rules. The
+settings and navigation below describe the maintained release clients.
+
 ## Settings
 
 **Settings › Notifications**, in the Automation group, has two parts.

@@ -11,7 +11,7 @@ import MailDomain
   // Keep a second account lifetime from replacing a prepared Outlook
   // draft between the native upload and the durable handoff.
   private static var preparing = Set<String>()
-  private let repository: DraftRepository
+  let repository: DraftRepository
   private let vault: any DeliveryOperations
   private let now: () -> Double
   private var running: Task<Void, Never>?
@@ -115,7 +115,10 @@ import MailDomain
 
   // An activation, mailbox-ready signal or explicit check joins the same pass.
   // Expiry fences even a pause/resume during a claim, disk write or token refresh.
-  public func resume() async {
+  public func resume() async { await resume(coalescing: false) }
+
+  func resume(coalescing: Bool) async {
+    if coalescing, active, let running { return await running.value }
     active = true
     retryAt.removeAll()
     needsPass = true

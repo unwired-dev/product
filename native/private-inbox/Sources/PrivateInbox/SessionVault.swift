@@ -38,6 +38,8 @@ import Foundation
     return RegistrationStore.rejectionCode(error)
   }
 
+  public func beginRestoration() async { await gate.acquire() }
+
   public func beginCommand() throws {
     guard gate.tryAcquire() else { throw RegistrationError.unavailable }
   }

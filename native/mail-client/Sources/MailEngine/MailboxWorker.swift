@@ -115,11 +115,11 @@ public actor MailboxWorker {
     }
   }
   private var paused = false
-  private let arrived: @Sendable ([InboxMessage]) -> Void
+  private let arrived: @Sendable ([InboxMessage]) async -> Void
 
   public init(
     mailbox: some MailboxStore, profile: String,
-    arrived: @escaping @Sendable ([InboxMessage]) -> Void = { _ in },
+    arrived: @escaping @Sendable ([InboxMessage]) async -> Void = { _ in },
     now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
   ) {
     self.mailbox = mailbox
@@ -145,6 +145,40 @@ public actor MailboxWorker {
     continuation.onTermination = { [weak self] _ in Task { await self?.close(id) } }
     publish(state, revision: document.revision, cacheOnly: document.cacheOnly)
     return Inbox(id: id, snapshots: stream)
+  }
+
+  public struct Coverage: Sendable {
+    public let downloaded: Int
+    public let total: Int?
+    public let complete, paused, cacheOnly: Bool
+    public let failedFolders: Set<String>
+  }
+
+  private func coverage(_ state: InboxState, cacheOnly: Bool) -> Coverage {
+    let history = state.imap?.progress ?? state.graphHistory?.progress(limited: state.labelsLimited == true)
+    let inboxCovered = state.graphHistory?.folders.contains { $0.folder == "INBOX" } ?? true
+    return Coverage(
+      downloaded: history?.downloaded ?? state.history?.current.segments.reduce(0) { $0 + $1.count } ?? 0,
+      total: history?.total ?? state.history?.total,
+      complete: inboxCovered && (history?.complete ?? (state.history?.current.complete == true)),
+      paused: paused, cacheOnly: cacheOnly, failedFolders: failedFolders)
+  }
+
+  func savedInbox() async throws -> (coverage: Coverage, unread: Int) {
+    let (base, state) = try await read(displayOnly: true)
+    return (coverage(state, cacheOnly: base.cacheOnly), state.projected.count { $0.unread })
+  }
+
+  func notification(_ action: RefreshCoordinator.Action, message: String) async throws {
+    if let graph, roles.isEmpty, action == .archive { roles = try await graph.discover() }
+    let inbox = try await open(profile: owner.profile)
+    defer { close(inbox) }
+    var iterator = inbox.snapshots.makeAsyncIterator()
+    guard let snapshot = await iterator.next(), !snapshot.cacheOnly,
+      let row = snapshot.rows.first(where: { $0.message.id == message })
+    else { throw MailboxFailure.invalidated }
+    try Task.checkCancellation()
+    try await organize(action == .archive ? .archive : .read, row, in: inbox)
   }
 
   public func close(_ inbox: Inbox) { close(inbox.id) }
@@ -195,10 +229,8 @@ public actor MailboxWorker {
     latest = (revision.number, cacheOnly, latest.publication + 1)
     published = state
     let visible = state.projected
-    let progress = state.graphHistory?.progress(limited: state.labelsLimited == true)
-    let inboxCovered = state.graphHistory?.folders.contains { $0.folder == "INBOX" } == true
+    let progress = coverage(state, cacheOnly: cacheOnly)
     let folderState = state.imap
-    let folders = folderState?.progress
     if let head = folderState?.pending?.first, head.blocked {
       if blockedMove?.id != head.id { blockedMove = (head.id, UUID()) }
     } else { blockedMove = nil }
@@ -220,9 +252,7 @@ public actor MailboxWorker {
         labelsLimited: state.labelsLimited == true, graphRoles: Set(roles.values),
         imapRoles: imapRoles, imap: folderState, canMove: folderState?.capabilities?.moves ?? (imap == nil),
         canArchive: allowed.archive, canTrash: allowed.trash, failedFolders: failedFolders,
-        downloaded: folders?.downloaded ?? progress?.downloaded ?? state.history?.current.segments.reduce(0) { $0 + $1.count } ?? 0,
-        total: folders?.total ?? progress?.total ?? state.history?.total,
-        complete: folders?.complete ?? progress.map { $0.complete && inboxCovered } ?? (state.history?.current.complete == true),
+        downloaded: progress.downloaded, total: progress.total, complete: progress.complete,
         paused: paused, cacheOnly: cacheOnly))
     }
   }
@@ -549,7 +579,7 @@ public actor MailboxWorker {
           }
           if step.done { state.synchronizedAt = max(started, state.synchronizedAt ?? "") }
           try await commit(state, over: base)
-          if !step.arrivals.isEmpty { arrived(step.arrivals) }
+          if !step.arrivals.isEmpty { await arrived(step.arrivals) }
           if step.done { return }
           break
         } catch MailboxFailure.conflict where attempt < 2 { catalog = nil }
@@ -834,7 +864,7 @@ extension MailboxWorker {
         failedFolders.remove(view)
         try await commit(state, over: base)
         discover = false
-        if !step.arrivals.isEmpty { arrived(step.arrivals) }
+        if !step.arrivals.isEmpty { await arrived(step.arrivals) }
         if step.done { views.removeFirst() }
         if views.isEmpty { return }
         conflicts = 0
@@ -1018,7 +1048,7 @@ extension MailboxWorker {
         }
         try Task.checkCancellation()
         try await commit(next.snapshot(), over: base, files: files)
-        if !arrivals.isEmpty { arrived(arrivals) }
+        if !arrivals.isEmpty { await arrived(arrivals) }
         return
       } catch MailboxFailure.conflict where attempt < 2 { continue }
     }
@@ -1107,7 +1137,7 @@ extension MailboxWorker {
   }
 
   /// One active connection watch. Its owner cancels this call on background or removal.
-  public func watchIMAP() async throws {
+  public func watchIMAP(onChange: (@Sendable () async throws -> Void)? = nil) async throws {
     guard let imap, !watching else { throw MailboxFailure.invalidated }
     watching = true
     defer { watching = false }
@@ -1117,7 +1147,11 @@ extension MailboxWorker {
       let (base, state) = try await read()
       guard !base.cacheOnly, state.imap?.capabilities?.idle == true else { return }
       do {
-        if try await imap.wait(seconds: 300) { try await refresh(allowBackfill: { false }) }
+        if try await imap.wait(seconds: 300) {
+          try Task.checkCancellation()
+          if let onChange { try await onChange() }
+          else { try await refresh(allowBackfill: { false }) }
+        }
         delay = 5
       } catch MailboxFailure.unavailable {
         try await Task.sleep(for: .seconds(delay))

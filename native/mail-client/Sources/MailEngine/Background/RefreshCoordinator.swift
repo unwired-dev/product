@@ -1,0 +1,270 @@
+import Foundation
+import MailDomain
+
+/// Retained by the account, never by a scene. A wake is permission to refresh
+/// metadata only. The Outbox owns the sole delivery timer and durable deadlines.
+@MainActor public final class RefreshCoordinator {
+  public enum Wake: Sendable { case foreground, background, push(String) }
+  public enum Result: Sendable { case synchronized, ignored, failed }
+  public enum Action: Sendable { case archive, read }
+  public struct Progress: Sendable {
+    public let scope: MailboxScope
+    public let coverage: MailboxWorker.Coverage?
+    public fileprivate(set) var refreshing: Bool
+    public let failure: MailboxFailure?
+  }
+
+  public let outbox: OutboxProcessor
+  public let workers: [MailboxWorker]
+  public var drafts: DraftRepository { outbox.repository }
+
+  public func matches(account: MailboxScope.Account, scopes: [MailboxScope]) -> Bool {
+    guard !retired, drafts.vault.accountID == account.id, workers.map(\.scope) == scopes,
+      let first = scopes.first else { return false }
+    // Draft access also checks the Trusted Device and the full Profile projection.
+    return (try? drafts.vault.profile(first.connection.id)) == first.profile
+  }
+
+  private let route: (String) -> String?
+  private let reconcile: ([(MailboxScope, Int?)]) async -> Void
+  private var running = [String: Task<Result, Never>]()
+  private enum Signal { case push(String), idle }
+  private var pendingSignal = [String: Signal]()
+  private enum Observation: Hashable { case idle(String), backfill(String) }
+  private var observers = [Observation: Task<Void, Never>]()
+  private var retired = false
+  public private(set) var active = false
+  private var held = false
+  private var spent = false
+  private var revision = -1
+  private let hold: (@escaping @MainActor () -> Void) -> Bool
+  private let release: () -> Void
+  private var resuming = 0
+  private var reconciling: Task<Void, Never>?
+  private var dirty = false
+  public private(set) var progress = [String: Progress]()
+
+  public init(outbox: OutboxProcessor, workers: [MailboxWorker],
+    hold: @escaping (@escaping @MainActor () -> Void) -> Bool,
+    release: @escaping () -> Void, route: @escaping (String) -> String?,
+    reconcile: @escaping ([(MailboxScope, Int?)]) async -> Void)
+  {
+    self.outbox = outbox
+    self.workers = workers.filter { $0.scope.account.id == outbox.repository.vault.accountID }
+    self.hold = hold
+    self.release = release
+    self.route = route
+    self.reconcile = reconcile
+    outbox.activeMailbox = { [workers = self.workers] scope in workers.first { $0.scope == scope } }
+    outbox.repository.committed = { [weak self] revision, document, draftsChanged in
+      self?.pending(revision, document)
+      if draftsChanged { Task { await self?.updateNotifications() } }
+    }
+  }
+
+  public func retire() {
+    retired = true
+    suspend()
+    expire()
+    for task in running.values { task.cancel() }
+    reconciling?.cancel()
+  }
+
+  private func pending(_ number: Int, _ document: DraftDocument) {
+    guard !retired, number >= revision, let entries = try? document.entries else { return }
+    revision = number
+    if entries.contains(where: { $0.state != .failed && $0.state != .unknown }) {
+      if active && !held && !spent { acquire() }
+    } else if held && resuming == 0 { finishHold() }
+  }
+
+  private func acquire() {
+    held = hold { [weak self] in self?.expire() }
+    spent = !held
+  }
+
+  /// Called synchronously before returning background time to the OS.
+  public func expire() {
+    spent = true
+    finishHold()
+  }
+
+  private func finishHold() {
+    let ending = held
+    held = false
+    if !active { outbox.pause() }
+    if ending { release() }
+  }
+
+  // Neither APNs nor background Inbox refresh calls this entry point.
+  @discardableResult public func resumeDelivery(foreground: Bool) async -> Bool {
+    guard !retired, !Task.isCancelled else { return false }
+    if foreground {
+      active = true
+      spent = false
+    } else {
+      guard !active, !held else { return true }
+      acquire()
+      guard held else { return false }
+    }
+    resuming += 1
+    await outbox.resume(coalescing: true)
+    let saved = try? await outbox.repository.read()
+    resuming -= 1
+    if let saved { pending(saved.revision, saved.document) }
+    else if !active && resuming == 0 { expire() }
+    return saved != nil && !retired && (active || !spent)
+  }
+
+  public func suspend() {
+    active = false
+    if !held { outbox.pause() }
+    for observer in observers.values { observer.cancel() }
+    observers.removeAll()
+  }
+
+  public func handleWake(_ wake: Wake) async -> Result {
+    guard !retired, !Task.isCancelled else { return .ignored }
+    let tasks: [Task<Result, Never>]
+    if case .push(let hint) = wake {
+      guard !hint.isEmpty, let id = route(hint),
+        let worker = workers.first(where: { $0.scope.connection.id == id })
+      else { return .ignored }
+      tasks = [refresh(worker, signal: .push(hint))]
+    } else { tasks = workers.map { refresh($0) } }
+    var result = Result.synchronized
+    for task in tasks {
+      let outcome = await task.value
+      if outcome != .synchronized { result = outcome }
+    }
+    guard !retired, !Task.isCancelled else { return .failed }
+    await updateNotifications()
+    return result
+  }
+
+  private func refresh(_ worker: MailboxWorker, signal: Signal? = nil) -> Task<Result, Never> {
+    let scope = worker.scope
+    let id = scope.connection.id
+    // A provider signal can follow the last committed page. Polls just join the pass.
+    if let signal { pendingSignal[id] = signal }
+    if let task = running[id] { return task }
+    let task = Task<Result, Never> {
+      defer {
+        running[id] = nil
+        pendingSignal[id] = nil
+        progress[id]?.refreshing = false
+      }
+      repeat {
+        guard !retired else { return .ignored }
+        if case .push(let hint) = pendingSignal.removeValue(forKey: id), route(hint) != id { return .ignored }
+        progress[id] = Progress(scope: scope, coverage: progress[id]?.coverage, refreshing: true, failure: nil)
+        do {
+          try await worker.refresh(allowBackfill: { false })
+          try Task.checkCancellation()
+          try await worker.reconnect()
+        } catch {
+          if pendingSignal[id] == nil {
+            progress[id] = Progress(scope: scope, coverage: nil, refreshing: false,
+              failure: error as? MailboxFailure ?? .unavailable)
+            return .failed
+          }
+        }
+      } while pendingSignal[id] != nil
+      return .synchronized
+    }
+    running[id] = task
+    return task
+  }
+
+  // A cache-only start can end IDLE or backfill. The next poll restarts only finished work.
+  private func observe(_ key: Observation, priority: TaskPriority? = nil,
+    _ work: @escaping @MainActor () async -> Void)
+  {
+    guard observers[key] == nil else { return }
+    observers[key] = Task(priority: priority) { [weak self] in
+      await work()
+      if !Task.isCancelled { self?.observers[key] = nil }
+    }
+  }
+
+  /// The app keeps one timer across account retirement, including a locked Keychain.
+  public static func polling(_ poll: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+    Task {
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .seconds(300)) } catch { return }
+        if !Task.isCancelled { poll() }
+      }
+    }
+  }
+
+  /// Mac retains these through last-window close. Mobile drops them on suspension.
+  public func observe() {
+    guard !retired else { return }
+    for worker in workers {
+      let id = worker.scope.connection.id
+      if worker.imap != nil {
+        observe(.idle(id)) { [weak self] in
+          try? await worker.watchIMAP { [weak self] in
+            guard let self else { throw MailboxFailure.cancelled }
+            _ = await self.refresh(worker, signal: .idle).value
+            await self.updateNotifications()
+          }
+        }
+      }
+      observe(.backfill(id), priority: .utility) { [weak self] in
+        while !Task.isCancelled {
+          guard (try? await worker.backfillStep()) == true else { break }
+          await Task.yield()
+        }
+        if !Task.isCancelled { await self?.updateNotifications() }
+      }
+    }
+  }
+
+  /// Only the opaque identifiers in the delivered notification are authoritative.
+  /// The worker resolves the current row and revalidates it inside queue intake.
+  public func perform(_ action: Action, account: String, connection: String, epoch: String,
+    message: String) async throws
+  {
+    guard !retired, !epoch.isEmpty, !message.isEmpty,
+      let worker = workers.first(where: {
+        $0.scope.account.id == account && $0.scope.connection.id == connection && $0.scope.connection.epoch == epoch
+      })
+    else { throw MailboxFailure.invalidated }
+    try await worker.notification(action, message: message)
+    await updateNotifications()
+    guard !retired else { return }
+    // A normal drain can also restore a refused optimistic action.
+    try? await worker.reconnect()
+    await updateNotifications()
+  }
+
+  // A push reads all other saved listings locally. Never publish a partial badge.
+  public func updateNotifications() async {
+    guard !retired else { return }
+    dirty = true
+    if let reconciling { return await reconciling.value }
+    let task = Task {
+      defer { reconciling = nil }
+      while dirty && !retired {
+        dirty = false
+        var unread = [(MailboxScope, Int?)]()
+        for worker in workers {
+          let scope = worker.scope
+          let id = scope.connection.id
+          let saved: (coverage: MailboxWorker.Coverage, unread: Int)?
+          var failure: MailboxFailure?
+          do { saved = try await worker.savedInbox() }
+          catch { saved = nil; failure = error as? MailboxFailure ?? .unavailable }
+          guard !retired else { return }
+          progress[id] = Progress(scope: scope, coverage: saved?.coverage, refreshing: running[id] != nil,
+            failure: failure ?? progress[id]?.failure)
+          unread.append((scope, saved?.unread))
+        }
+        if !dirty { await reconcile(unread) }
+      }
+    }
+    reconciling = task
+    await task.value
+  }
+}

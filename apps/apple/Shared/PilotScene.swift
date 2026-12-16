@@ -67,7 +67,6 @@ import SwiftUI
 
 #if REGISTRATION
   import AuthenticationServices
-  import UserNotifications
 
   // Keep the initiating window stable between the two link prompts. All windows share
   // one coordinator and one registration, even when the first scene closes.
@@ -78,8 +77,10 @@ import SwiftUI
     let catalog = InterfaceCatalog()
     private lazy var adapter = try? AppleSession(
       window: { [weak self] in self?.window },
-      withdrawNotifications: { _ in
-        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+      withdrawNotifications: { [weak self] connection in
+        self?.refresh?.retire()
+        self?.refresh = nil
+        AppleSession.withdrawNotifications(connection)
       })
     private lazy var coordinator = adapter.map { SessionCoordinator($0) }
 
@@ -105,26 +106,119 @@ import SwiftUI
     }
 
     private var restoration: Task<Void, Never>?
-    private var restorePending = false
+    private var activation: Task<Void, Never>?
+    private var poller: Task<Void, Never>?
+    private var active = false
+    private(set) var refresh: RefreshCoordinator?
+    private var token: Data?
+
+    func registered(_ token: Data) {
+      self.token = token
+      if refresh != nil { Task { await adapter?.registerPush(token) } }
+    }
+
+    private func stores(_ session: AccountSession, _ adapter: AppleSession) throws -> [AppleMailbox] {
+      try session.mailboxes.filter { $0.access != .authorizationRequired }.map {
+        try adapter.mailbox(account: session.account, connection: $0.id, profile: adapter.assignedProfile($0.id))
+      }
+    }
+
+    private func prepare(routed: String? = nil, restoring: Bool = false) async -> RefreshCoordinator? {
+      guard let adapter, let coordinator, window == nil else { return nil }
+      while let restoration { await restoration.value }
+      guard !Task.isCancelled, window == nil else { return nil }
+      if !restoring, let refresh, case .account(let session) = try? adapter.state(),
+        !session.pendingDevice, session.mailboxes.allSatisfy({
+          (routed != nil && routed != $0.id) || $0.access == .verified || $0.access == .authorizationRequired
+        }), let stores = try? stores(session, adapter),
+        refresh.matches(account: session.account, scopes: stores.map(\.scope)) { return refresh }
+      restoration = Task {
+        defer { restoration = nil }
+        guard case .account(let session) = try? await coordinator.restore(routed: routed, resuming: refresh != nil),
+          !session.pendingDevice else {
+          refresh?.retire()
+          refresh = nil
+          return
+        }
+        do {
+          let account = session.account
+          if restoring { try? await PreferenceStore(adapter, account: account).retryPending() }
+          let stores = try stores(session, adapter)
+          if refresh?.matches(account: account, scopes: stores.map(\.scope)) == true { return }
+          let drafts = DraftRepository(try adapter.drafts(account: account))
+          let policy = NotificationPolicy(adapter, account: account, drafts: drafts) { [catalog] in
+            catalog.text($0, values: $1)
+          }
+          let workers = stores.map { store in
+            MailboxWorker(mailbox: store, profile: store.scope.profile ?? "default", arrived: {
+              await policy.arrived($0, in: store.scope)
+            })
+          }
+          let outbox = try drafts.outbox()
+          refresh?.retire()
+          refresh = RefreshCoordinator(outbox: outbox, workers: workers, hold: adapter.holdDelivery,
+            release: adapter.releaseDelivery, route: adapter.pushRoute, reconcile: policy.reconcile)
+        } catch {
+          refresh?.retire()
+          refresh = nil
+        }
+      }
+      await restoration?.value
+      return refresh
+    }
 
     func activate() {
-      Task { try? await reporting.flush() }
-      restorePending = true
-      guard restoration == nil, window == nil, let coordinator else { return }
-      restoration = Task {
-        while restorePending {
-          restorePending = false
-          // A locked Keychain can be retried on the next activation.
-          if case .account(let session) = try? await coordinator.restore(), !session.pendingDevice,
-            let adapter
-          {
-            let store = PreferenceStore(adapter, account: session.account)
-            try? await store.retryPending()
-          }
-          refreshAssistance()
-        }
-        restoration = nil
+      active = true
+      if poller == nil {
+        poller = RefreshCoordinator.polling { [weak self] in self?.refreshForeground(restoring: false) }
       }
+      refreshForeground(restoring: true)
+    }
+
+    private func refreshForeground(restoring: Bool) {
+      guard active, window == nil, activation == nil else { return }
+      if restoring { Task { try? await reporting.flush() } }
+      activation = Task {
+        defer { if !Task.isCancelled { activation = nil } }
+        let current = await prepare(restoring: restoring)
+        refreshAssistance()
+        guard active, !Task.isCancelled, let current, current === refresh else { return }
+        if restoring || !current.active { await current.resumeDelivery(foreground: true) }
+        _ = await current.handleWake(.foreground)
+        guard active, !Task.isCancelled, current === refresh else { return }
+        current.observe()
+        // The vault renews only watches due for refresh, including on the warm poll path.
+        await adapter?.registerPush(token)
+      }
+    }
+
+    func suspend(locked: Bool = false) {
+      active = false
+      poller?.cancel()
+      poller = nil
+      activation?.cancel()
+      activation = nil
+      refresh?.suspend()
+      if locked { refresh?.expire() }
+    }
+
+    func wake(route: String?) async -> RefreshCoordinator.Result {
+      let id = route.flatMap { adapter?.pushRoute($0) }
+      if route != nil && id == nil { return .ignored }
+      guard let refresh = await prepare(routed: id) else { return .failed }
+      return await refresh.handleWake(route.map(RefreshCoordinator.Wake.push) ?? .background)
+    }
+
+    func deliver() async -> Bool {
+      guard !active, let refresh = await prepare(), !Task.isCancelled, !active else { return false }
+      return await refresh.resumeDelivery(foreground: false)
+    }
+
+    func perform(_ action: RefreshCoordinator.Action, account: String, connection: String,
+      epoch: String, message: String) async
+    {
+      guard let refresh = await prepare(routed: connection), !Task.isCancelled else { return }
+      try? await refresh.perform(action, account: account, connection: connection, epoch: epoch, message: message)
     }
 
     func perform(in anchor: ASPresentationAnchor,
@@ -138,7 +232,7 @@ import SwiftUI
       defer {
         refreshAssistance()
         window = nil
-        if restorePending { activate() }
+        if active { activate() }
       }
       return try await operation(coordinator)
     }
@@ -146,10 +240,6 @@ import SwiftUI
 #endif
 
 struct PilotScene: Scene {
-  #if REGISTRATION
-    @Environment(\.scenePhase) private var phase
-  #endif
-
   var body: some Scene {
     WindowGroup {
       #if PILOT_TESTING
@@ -157,9 +247,6 @@ struct PilotScene: Scene {
       #elseif REGISTRATION
         Color.clear
           .onOpenURL { _ = AppleSession.handleRedirect($0) }
-          .onChange(of: phase, initial: true) {
-            if phase == .active { ApplicationSession.shared.activate() }
-          }
       #else
         // No production account is admitted during the pilot.
         EmptyView()

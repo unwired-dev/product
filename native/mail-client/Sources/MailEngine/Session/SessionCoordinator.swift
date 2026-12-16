@@ -8,9 +8,10 @@ import MailDomain
   public init(_ vault: any SessionOperations) { self.vault = vault }
 
   private func perform(
-    removing: Removal? = nil, _ operation: (SessionState) async throws -> SessionState
+    restoring: Bool = false, removing: Removal? = nil, _ operation: (SessionState) async throws -> SessionState
   ) async throws -> SessionState {
-    try vault.beginCommand()
+    // Activation may arrive during a cache write. Only interactive commands compete for a prompt.
+    if restoring { await vault.beginRestoration() } else { try vault.beginCommand() }
     defer { vault.endCommand() }
     do {
       try Task.checkCancellation()
@@ -37,9 +38,9 @@ import MailDomain
     return .signedOut(operation)
   }
 
-  public func restore() async throws -> SessionState {
-    try await perform { state in
-      try vault.forgetAccess()
+  public func restore(routed: String? = nil, resuming: Bool = false) async throws -> SessionState {
+    try await perform(restoring: true) { state in
+      if !resuming { try vault.forgetAccess() }
       switch state {
       case .signedOut, .interrupted(.apple): return .signedOut(nil)
       case .interrupted(.google):
@@ -58,12 +59,13 @@ import MailDomain
         } catch let failure as SessionFailure
           where [.offline, .unavailable, .invalidIdentity].contains(failure)
         {
+          try vault.forgetAccess()
           try vault.pauseSetup("unavailable")
           return try vault.state()
         }
       case .removing: return state
       }
-      return try await verifyMailboxes()
+      return try await verifyMailboxes(routed: routed)
     }
   }
 
@@ -118,10 +120,14 @@ import MailDomain
     }
   }
 
-  private func verifyMailboxes() async throws -> SessionState {
+  private func verifyMailboxes(routed: String? = nil) async throws -> SessionState {
     let state = try await synchronizeIfAvailable()
     guard case .account(let account) = state, !account.pendingDevice else { return state }
     for mailbox in account.mailboxes {
+      if let routed, mailbox.id != routed {
+        if mailbox.access == .unverified { try vault.mark(mailbox, offline: true) }
+        continue
+      }
       do {
         try await vault.verify(mailbox)
       } catch let failure as SessionFailure {

@@ -1,0 +1,18 @@
+public typealias NotificationSettings = (authorized: Bool, previews: Bool, badge: Bool)
+public typealias NotificationRules = (enabled: Bool, local: String?, published: String?)
+public typealias MailAlert = (message: String, title: String, body: String)
+public typealias ReminderAlert = (
+  id: String, profile: String, draft: String, dueAt: Int, title: String, body: String
+)
+
+@MainActor public protocol NotificationOperations: AnyObject {
+  func notificationSettings() async -> NotificationSettings
+  func badges(profile: String) -> Bool
+  func setBadge(_ count: Int, account: String) async throws
+  // Evaluate the final snapshot within the same registration gate as posting.
+  func post(in scope: MailboxScope, previews: Bool, archive: String, read: String,
+    alerts: (NotificationRules) -> [MailAlert]) async throws
+  func reminders(account: String) async throws -> StoredPreferences
+  func schedule(_ alerts: [ReminderAlert], account: String, previews: Bool,
+    draftRevision: Int, reminderRevision: Int) async throws
+}

@@ -379,6 +379,48 @@ extension PrivateInboxTests {
     #expect(try await moved.read().document == queued.document)
   }
 
+  @Test @MainActor func encryptedNotificationRuleFollowsTheLiveMailbox() async throws {
+    let fixture = SyncFixture()
+    defer { fixture.cleanup() }
+    let (store, adapter, session) = fixture.device()
+    _ = try await session.signIn(.google)
+    _ = try await session.authorize(.gmail)
+    let local = try #require(adapter.localMailboxes().connections.first)
+    let epoch = try #require(local.epoch)
+    let vault = SessionVault(store)
+    let access = try vault.drafts(account: fixture.account)
+    let generation = try vault.mailbox(account: fixture.account, connection: local.id, profile: "default").generation
+    func enabled() async throws -> Bool {
+      try await access.notificationRules(connection: local.id, epoch: epoch,
+        generation: generation, profile: "default").enabled
+    }
+    #expect(try await !enabled())
+    let rule = try fixture.row(store.sealProfileRecord([
+      "kind": "notifications", "record": local.record, "epoch": epoch, "version": 1, "enabled": true,
+    ]))
+    fixture.backend.records[fixture.account, default: [:]][rule.payloadIdentifier] = rule
+    #expect(try await enabled())
+    let original = try #require(fixture.backend.records[fixture.account]?[local.record])
+    for (removed, incarnation) in [(true, epoch), (false, "replacement")] {
+      let payload = try store.sealMailboxDescriptor(local.record, [
+        "address": "same@example.invalid", "provider": "gmail", "epoch": incarnation, "removed": removed,
+      ])
+      fixture.backend.records[fixture.account]?[local.record] = try fixture.row([
+        "payloadIdentifier": local.record, "encryptedPayload": payload,
+      ])
+      #expect(try await !enabled())
+    }
+    fixture.backend.records[fixture.account]?[local.record] = original
+    #expect(try await enabled())
+    let move = try fixture.row(store.sealProfileRecord([
+      "kind": "mailbox", "record": local.record, "epoch": epoch, "version": 1, "profile": "work",
+    ]))
+    fixture.backend.records[fixture.account]?[move.payloadIdentifier] = move
+    #expect(try await !enabled())
+    store.forgetMailboxAccess()
+    await #expect(throws: PrivateInboxError.mailboxInvalidated) { try await enabled() }
+  }
+
   @Test @MainActor func losingAssignmentInvalidatesOldMailAndKeepsWinner() async throws {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }

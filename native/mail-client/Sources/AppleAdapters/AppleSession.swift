@@ -84,6 +84,7 @@ import PrivateInbox
     }
   }
 
+  public func beginRestoration() async { await vault.beginRestoration() }
   public func beginCommand() throws {
     do { try vault.beginCommand() } catch { throw SessionFailure.busy }
   }

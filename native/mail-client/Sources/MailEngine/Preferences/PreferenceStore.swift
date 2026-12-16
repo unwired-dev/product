@@ -58,6 +58,23 @@ import MailDomain
     self.now = now
   }
 
+  // Either copy can contain a hide the other device has not seen yet.
+  static func visible(_ rules: NotificationRules, profile: String, connection: String) -> Bool {
+    func shown(_ fields: Fields) -> Bool {
+      guard let section = fields["sectionShown:" + connection] else { return true }
+      guard let value = section["value"] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID()
+      else { return false }
+      return value.boolValue && section["conflict"] == nil
+    }
+    do {
+      guard try shown(WorkflowPreferences(rules.local, profile: profile).fields) else { return false }
+      guard let published = rules.published else { return true }
+      let record = try WorkflowPreferences.object(published)
+      guard record["profile"] as? String == profile else { return false }
+      return try shown(WorkflowPreferences.checked(record))
+    } catch { return false }
+  }
+
   public func profiles() throws -> [ProfileDetails] { try vault.profiles(account: account) }
 
   @discardableResult public func saveProfile(

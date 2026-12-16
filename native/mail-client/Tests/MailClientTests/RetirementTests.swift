@@ -6,6 +6,7 @@
   // of the evidence list so deleting the last scenario cannot also erase the obligation.
   private enum Outcome: String, CaseIterable {
     case scopedSearch, partialCoverage, groupedUndo, savedConflicts, pinnedHistory
+    case combinedWake, staleNotification, executionExpiry, alertPrivacy, badgeCoverage, reminderOwnership
     case offlineConflict, profileSettings, blockedSender, languageFallback, withdrawal, redaction
     case authorizedRecovery, rotationRecovery, revokedRead, profileAssignment
     case identitySeparation, removalFence, redirectBinding
@@ -72,6 +73,7 @@
   private let send = "\(client)/Tests/MailClientTests/SendTests.swift"
   private let imap = "\(client)/Tests/MailClientTests/IMAPTests.swift"
   private let assistance = "\(client)/Tests/MailClientTests/AssistanceTests.swift"
+  private let alerts = "\(client)/Tests/MailClientTests/NotificationPolicyTests.swift"
   private let queries = "\(client)/Tests/MailClientTests/QueryTests.swift"
   private let pilot = [
     Workflow(
@@ -90,6 +92,32 @@
         Scenario(test: Reference(queries, "func providerMatchesStaySeparateAndScoped("), covers: [.scopedSearch]),
         Scenario(test: Reference(queries, "func groupedUndoStaysInItsWindow("), covers: [.groupedUndo]),
         Scenario(test: Reference(queries, "func savedSearchConflictsAndPinsStayScoped("), covers: [.savedConflicts, .pinnedHistory]),
+      ]),
+    Workflow(
+      inputs: [
+        Reference("\(core)/src/freshness.ts", "function createFreshness("),
+        Reference("apps/mobile/src/delivery.ts", "hold(true)"),
+        Reference("apps/macos/src/freshness.ts", "freshness.keepAlive("),
+        Reference("\(bridge)/UnwiredPushWakes.swift", "PushWakes.shared"),
+      ],
+      owner: Reference("\(client)/Sources/MailEngine/Background/RefreshCoordinator.swift", "class RefreshCoordinator"),
+      scenarios: [
+        Scenario(test: Reference(gmail, "func concurrentWakesAndActionsAfterLastWindowCloses("),
+          covers: [.combinedWake, .staleNotification]),
+        Scenario(test: Reference(send, "func mobileExpiryKeepsTheOriginalDeadlineAndClaim("), covers: [.executionExpiry]),
+      ]),
+    Workflow(
+      inputs: [
+        Reference("\(core)/src/notifications.ts", "function createNotifications("),
+        Reference("\(core)/src/send-reminders.ts", "function followReminderNotifications("),
+        Reference("\(bridge)/UnwiredNotifications.swift", "func scheduleReminderNotifications("),
+      ],
+      owner: Reference("\(client)/Sources/MailEngine/Background/NotificationPolicy.swift", "class NotificationPolicy"),
+      scenarios: [
+        Scenario(test: Reference(sync, "func encryptedNotificationRuleFollowsTheLiveMailbox("), covers: [.alertPrivacy]),
+        Scenario(test: Reference(alerts, "func onlyVisibleUnreadArrivalsExposeOptedInContent("), covers: [.alertPrivacy]),
+        Scenario(test: Reference(alerts, "func badgeWaitsForCountedProfilesAndClearsWhenDisabled("), covers: [.badgeCoverage]),
+        Scenario(test: Reference(alerts, "func reminderOwnershipDeadlinesAndLockedDrafts("), covers: [.reminderOwnership]),
       ]),
     Workflow(
       inputs: [

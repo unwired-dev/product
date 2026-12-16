@@ -109,7 +109,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let first = Gmail(count: 2), second = Gmail(count: 2)
   let workers = [await first.worker(), await second.worker()]
   for worker in workers { try await worker.refresh() }
-  let locked = Offline("locked", failure: .locked)
+  let locked = Offline("locked", account: "account", failure: .locked)
   let window = try SearchCoordinator(account: first.scope.account, profile: "personal", workers: [locked.worker()] + workers)
   let other = try SearchCoordinator(account: first.scope.account, profile: "personal", workers: workers)
   let all = try await window.project(.inboxes)
@@ -117,12 +117,12 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   try await window.select(Set(all.rows.map(\.id)))
   #expect(await window.offers(.archive))
   #expect(await other.selection.isEmpty)
-  let revision = await first.read().revision.number
+  let revision = try await first.read().revision.number
   if failSecond { await second.failCommit() }
   let outcome = try await window.apply(.archive)
   #expect(outcome.changed == (failSecond ? 2 : 4))
   #expect(outcome.failures[second.scope] == (failSecond ? .unavailable : nil))
-  #expect(await first.read().revision.number == revision + 1)
+  #expect(try await first.read().revision.number == revision + 1)
   #expect(try await other.project(.inboxes).rows.count == (failSecond ? 2 : 0))
   await #expect(throws: MailboxFailure.invalidated) { try await other.undo() }
   #expect(try await window.undo().changed == outcome.changed)
@@ -199,12 +199,13 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let a = Gmail(count: 1), b = Gmail(count: 1)
   let workers = [await a.worker(), await b.worker()]
   for worker in workers { try await worker.refresh() }
-  await b.interruptRead()
+  await b.lock(true)
   let model = InboxModel(workers: workers)
   let initial = Task { await model.observe(profile: "personal") }
   defer { initial.cancel() }
   try await waitFor { model.snapshot != nil }
   #expect(model.actionFailed && model.snapshot?.rows.count == 1)
+  await b.lock(false)
   await model.reconnect()
   try await waitFor { model.snapshot?.rows.count == 2 }
   #expect(!model.actionFailed)
@@ -313,7 +314,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   @Test(.timeLimit(.minutes(1))) func providerMatchesStaySeparateAndScoped() async throws {
     let store = try Outlook()
     let graph = MailboxWorker(mailbox: store, profile: "personal")
-    let gmail = Gmail(count: 1)
+    let gmail = Gmail(count: 1, account: "test")
     let imap = MailboxWorker(mailbox: IMAPFixture(account: "test"), profile: "personal")
     let workers = [graph, await gmail.worker(), imap]
     for worker in workers { try await worker.refresh() }

@@ -62,6 +62,7 @@ public enum SessionState: Sendable, Equatable {
 @MainActor public protocol SessionOperations: PrivateSyncOperations {
   func state() throws -> SessionState
   func checkRevocation() async throws
+  func beginRestoration() async
   func beginCommand() throws
   func endCommand()
   func forgetAccess() throws
