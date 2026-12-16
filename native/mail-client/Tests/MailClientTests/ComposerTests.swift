@@ -165,18 +165,20 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
     model.editor.mount()
     model.edit { $0.subject = "Temporarily edited" }
     try await session.checkpoint()
-    var peer: DraftSession? = try await repository.open(id: draft.id, profile: "personal")
-    draft.subject = "Changed by another window"
-    draft.body = Draft.paragraphs("Private")
-    draft.to = []
-    draft.enter("two@example.org", in: .to, finish: true)
-    try peer?.edit(draft)
-    _ = try await peer?.save()
-    draft.subject = "Newer unsaved edits"
-    try peer?.edit(draft)
-    try await peer?.checkpoint()
-    weak var released = peer
-    peer = nil
+    weak var released: DraftSession?
+    do {
+      let peer = try await repository.open(id: draft.id, profile: "personal")
+      released = peer
+      draft.subject = "Changed by another window"
+      draft.body = Draft.paragraphs("Private")
+      draft.to = []
+      draft.enter("two@example.org", in: .to, finish: true)
+      try peer.edit(draft)
+      _ = try await peer.save()
+      draft.subject = "Newer unsaved edits"
+      try peer.edit(draft)
+      try await peer.checkpoint()
+    }
     #expect(released == nil)
     model.edit { $0.subject = "" }
     await model.perform(.expand)
