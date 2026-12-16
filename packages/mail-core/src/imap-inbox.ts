@@ -2863,7 +2863,11 @@ export function createImapInbox(
   // Applies one saved change in a session of its own. A change command is sent only once SELECT
   // confirms the folder's UIDVALIDITY and the message is still there; a saved copy receipt
   // finishes its move by deleting only the source.
-  const apply = (scope: Scope, head: ImapPending) =>
+  const apply = (
+    scope: Scope,
+    head: ImapPending,
+    rest: readonly ImapPending[],
+  ) =>
     withSession(scope, (session) =>
       Effect.gen(function* () {
         const { message, action, copied } = head;
@@ -2940,10 +2944,7 @@ export function createImapInbox(
           }
           yield* commit({
             ...document,
-            pending: [
-              { ...head, attempts: 1 },
-              ...(document.pending ?? []).slice(1),
-            ],
+            pending: [{ ...head, attempts: 1 }, ...rest],
           });
           yield* requireCurrent(scope);
           const request = {
@@ -3011,7 +3012,7 @@ export function createImapInbox(
         return undefined;
       }
       render();
-      return yield* apply(scope, head).pipe(
+      return yield* apply(scope, head, rest).pipe(
         Effect.catchIf(
           ({ kind }) => refused(kind),
           ({ kind, diagnostic }): Effect.Effect<Answer> =>
