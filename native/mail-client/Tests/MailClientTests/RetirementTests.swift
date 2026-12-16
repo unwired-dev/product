@@ -5,6 +5,7 @@
   // Executable references for the #4267 ledger. Keep the protected outcomes independent
   // of the evidence list so deleting the last scenario cannot also erase the obligation.
   private enum Outcome: String, CaseIterable {
+    case writerExclusion, latestRollback, incompatibleUpgrade
     case scopedSearch, partialCoverage, groupedUndo, savedConflicts, pinnedHistory
     case combinedWake, staleNotification, executionExpiry, alertPrivacy, badgeCoverage, reminderOwnership
     case offlineConflict, profileSettings, blockedSender, languageFallback, withdrawal, redaction
@@ -76,6 +77,21 @@
   private let alerts = "\(client)/Tests/MailClientTests/NotificationPolicyTests.swift"
   private let queries = "\(client)/Tests/MailClientTests/QueryTests.swift"
   private let pilot = [
+    Workflow(
+      inputs: [
+        Reference(registration, "func launchMailCache("),
+        Reference("\(core)/src/drafts.ts", "function createDrafts("),
+        Reference("native/private-inbox/Sources/PrivateInbox/RegistrationProviders.swift", "applicationStore(runtime: .swift)"),
+        Reference("native/private-inbox/integration/upgrade.zsh", "test/upgrade.mjs"),
+      ],
+      owner: Reference("native/private-inbox/Sources/PrivateInbox/PrivateInboxStore.swift", "func takeOwnership("),
+      scenarios: [
+        Scenario(test: Reference("native/private-inbox/integration/UpgradeProbe.swift", "Second writer admitted"),
+          covers: [.writerExclusion]),
+        Scenario(test: Reference("\(core)/test/upgrade.mjs", "async function journey("), covers: [.latestRollback]),
+        Scenario(test: Reference("native/private-inbox/integration/UpgradeProbe.swift", "Incompatible installation admitted"),
+          covers: [.incompatibleUpgrade]),
+      ]),
     Workflow(
       inputs: [
         Reference("apps/mobile/src/mailbox-folders.tsx", "function useSearchedHistory("),

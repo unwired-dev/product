@@ -95,15 +95,81 @@ public final class PrivateInboxStore: @unchecked Sendable {
   // remove them, so a save racing an import cannot delete its bytes. A relaunch forgets them.
   private static let importedAssets = ImportedAssets()
 
-  // Registration clears this store's mailbox cache when the account or mailbox goes.
-  static func applicationStore() throws -> PrivateInboxStore {
-    guard let identifier = Bundle.main.bundleIdentifier else { throw PrivateInboxError.unavailable }
-    let base = try FileManager.default.url(
-      for: .applicationSupportDirectory, in: .userDomainMask,
-      appropriateFor: nil, create: true)
-    return PrivateInboxStore(
-      directory: base.appendingPathComponent(identifier).appendingPathComponent("PrivateInbox"),
-      service: identifier + ".private-inbox")
+  enum Runtime { case bridge, swift }
+
+  // The installation belongs to one process until exit, including while suspended.
+  // Never unlock on a window close, account switch or background task expiration.
+  @MainActor private static var installation: (runtime: Runtime, store: PrivateInboxStore, lock: FileHandle)?
+  @MainActor private static var opening: Task<PrivateInboxStore, Error>?
+
+  @MainActor static func applicationStore(runtime: Runtime = .bridge) async throws -> PrivateInboxStore {
+    try await acquire(runtime) {
+      guard let identifier = Bundle.main.bundleIdentifier else { throw PrivateInboxError.unavailable }
+      let base = try FileManager.default.url(
+        for: .applicationSupportDirectory, in: .userDomainMask,
+        appropriateFor: nil, create: true)
+      return PrivateInboxStore(
+        directory: base.appendingPathComponent(identifier).appendingPathComponent("PrivateInbox"),
+        service: identifier + ".private-inbox")
+    }
+  }
+
+  @MainActor static func acquire(_ runtime: Runtime, create: () throws -> PrivateInboxStore)
+    async throws -> PrivateInboxStore
+  {
+    if let opening { _ = try await opening.value }
+    if let installation {
+      guard installation.runtime == runtime else { throw PrivateInboxError.unavailable }
+      return installation.store
+    }
+    let store = try create()
+    try store.requireProtectedData()
+    let task = Task {
+      defer { opening = nil }
+      let lock = try await store.perform { try $0.takeOwnership() }
+      try store.requireProtectedData()
+      installation = (runtime, store, lock)
+      return store
+    }
+    opening = task
+    return try await task.value
+  }
+
+  private func takeOwnership() throws -> FileHandle {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
+    let descriptor = Darwin.open(directory.appendingPathComponent("writer.lock").path,
+      O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+    guard descriptor >= 0 else { throw PrivateInboxError.unavailable }
+    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { throw PrivateInboxError.unavailable }
+    try checkCompatibility()
+    return handle
+  }
+
+  // Inspect the durable heads without invoking legacy adoption, cleanup or key creation.
+  // Domain readers still validate their payloads before applying edits.
+  private func checkCompatibility() throws {
+    struct Header: Decodable { let version: Int }
+    func check(_ text: String?) throws {
+      guard let text else { return }
+      guard try JSONDecoder().decode(Header.self, from: Data(text.utf8)).version == 1
+      else { throw PrivateInboxError.invalidStore }
+    }
+    try transaction {
+      if let key = try keychain.read("encryption-key") {
+        guard key.count == 32 else { throw PrivateInboxError.unavailable }
+      } else {
+        try requireEmptyStore()
+        return
+      }
+      try check(readOwned("drafts.enc", authenticating: draftsAssociatedData)?.document)
+      try check(readMailbox(file: "mailbox.enc", authenticating: mailboxAssociatedData)?.document)
+      for connection in try files(in: "mailboxes") {
+        try check(readMailbox(file: connectionPath(connection.id, "mailbox.enc"),
+          authenticating: mailboxAssociatedData)?.document)
+      }
+    }
   }
 
   public convenience init(directory: URL, service: String, attachments: URL? = nil) {
@@ -360,6 +426,13 @@ public final class PrivateInboxStore: @unchecked Sendable {
   private func writingKey(replacing: Bool) throws -> Data {
     if replacing { return try existingKey() }
     if let existing = try keychain.read("encryption-key") { return existing }
+    try requireEmptyStore()
+    let key = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+    try keychain.insert(key, account: "encryption-key")
+    return key
+  }
+
+  private func requireEmptyStore() throws {
     for name in [
       "inbox.enc", "drafts.enc", "draft-assets", "composer-recovery", "mail-templates.enc",
       "send-reminders.enc", "blocked-senders.enc", "inbox-preferences.enc",
@@ -370,9 +443,6 @@ public final class PrivateInboxStore: @unchecked Sendable {
       guard !FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path)
       else { throw PrivateInboxError.unavailable }
     }
-    let key = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
-    try keychain.insert(key, account: "encryption-key")
-    return key
   }
 
   // The Product Account's Drafts, sealed to the account that wrote them. Another account's

@@ -111,18 +111,6 @@ final class UnwiredRegistration: RCTEventEmitter {
   // Whether JavaScript listens for events; read and written on `queue`.
   private var listening = false
 
-  override init() {
-    super.init()
-    try? FileManager.default.removeItem(at: Self.recoveryKeyExports)
-    try? FileManager.default.removeItem(at: Self.messagePDFExports)
-    #if os(iOS)
-      // expo-print's rendered PDFs, which Export as PDF… alone makes and removes once staged.
-      try? FileManager.default.removeItem(
-        at: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-          .appendingPathComponent("Print", isDirectory: true))
-    #endif
-  }
-
   @MainActor private func store() async throws -> RegistrationStore {
     if let store = Self.sharedStore { return store }
     #if UNWIRED_REGISTRATION_MOCK
@@ -140,11 +128,17 @@ final class UnwiredRegistration: RCTEventEmitter {
 
   // The mailbox cache for this process. Downloaded Attachments from an earlier process have no
   // reader left, so they are removed before any Inbox opens.
-  @MainActor private static func launchMailCache() async throws -> PrivateInboxStore? {
-    let cache = try? PrivateInboxStore.applicationStore()
-    if let cache {
-      try await cache.perform { try $0.removeAttachments() }
-    }
+  @MainActor private static func launchMailCache() async throws -> PrivateInboxStore {
+    let cache = try await PrivateInboxStore.applicationStore()
+    try await cache.perform { try $0.removeAttachments() }
+    try? FileManager.default.removeItem(at: Self.recoveryKeyExports)
+    try? FileManager.default.removeItem(at: Self.messagePDFExports)
+    #if os(iOS)
+      // expo-print's rendered PDFs, which Export as PDF… alone makes and removes once staged.
+      try? FileManager.default.removeItem(
+        at: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+          .appendingPathComponent("Print", isDirectory: true))
+    #endif
     // Picked files an earlier process did not import have no Draft left to add them to.
     try? FileManager.default.removeItem(at: RegistrationStore.pickedDraftFiles)
     return cache

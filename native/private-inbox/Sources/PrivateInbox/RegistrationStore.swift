@@ -457,11 +457,12 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
     self.connect = connect
   }
 
-  func load() throws -> SavedRegistration? {
+  func load(requireCompatible: Bool = false) throws -> SavedRegistration? {
     guard let data = try keys.read("registration") else { return nil }
     let saved = try JSONDecoder().decode(SavedRegistration.self, from: data)
     // A record from another deployment or client cannot be resumed here; start a new sign-in.
     guard saved.version == 1, saved.deployment == deployment, saved.clientID == clientID else {
+      if requireCompatible { throw RegistrationError.unavailable }
       return nil
     }
     return saved

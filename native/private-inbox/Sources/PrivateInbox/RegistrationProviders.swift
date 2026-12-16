@@ -18,18 +18,23 @@ extension SessionVault {
     }()
   #endif
 
+  private static var shared: SessionVault?
+
   public static func application(
     window: @escaping @MainActor () -> ASPresentationAnchor?,
     withdrawNotifications: @escaping @MainActor (String?) -> Void
-  ) throws -> SessionVault {
+  ) async throws -> SessionVault {
+    let cache = try await PrivateInboxStore.applicationStore(runtime: .swift)
+    if let shared { return shared }
+    let store = try RegistrationStore.application(mailCache: cache, presentation: window)
     #if os(iOS)
       _ = clearAbandonedPicks
     #endif
-    let store = try RegistrationStore.application(
-      mailCache: PrivateInboxStore.applicationStore(), presentation: window)
     store.stopErrorReporting = { try ErrorReportingRuntime.shared.disableForAccountRemoval() }
     store.withdrawNotifications = withdrawNotifications
-    return SessionVault(store)
+    let vault = SessionVault(store)
+    shared = vault
+    return vault
   }
 
   public static func handleGoogleRedirect(_ url: URL) -> Bool {
@@ -73,7 +78,7 @@ extension RegistrationStore {
     let microsoftClientID =
       Bundle.main.object(forInfoDictionaryKey: "UnwiredMicrosoftClientID") as? String ?? ""
     let authentication = MicrosoftAuthentication(presentation: presentation)
-    return RegistrationStore(
+    let store = RegistrationStore(
       keys: DeviceKeychain(service: bundle + ".google-registration"),
       deployment: deployment, clientID: clientID,
       provider: NativeGoogleRegistrationProvider(clientID: clientID, presentation: presentation),
@@ -100,6 +105,9 @@ extension RegistrationStore {
           base: base, identity: identity, deviceIdentifier: deviceIdentifier,
           previous: previous)
       })
+    // A deployment change or newer receipt cannot be treated as a first sign-in.
+    _ = try store.load(requireCompatible: true)
+    return store
   }
 }
 
