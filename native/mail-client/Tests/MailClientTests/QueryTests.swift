@@ -139,7 +139,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   await other.close()
 }
 
-@Test func gmailOpensServerMatchesAndCachesOnlyListedBodies() async throws {
+@Test(.timeLimit(.minutes(1))) func gmailOpensServerMatchesAndCachesOnlyListedBodies() async throws {
   let store = Gmail(count: 1)
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 1_797_242_410_000 })
   try await worker.refresh()
@@ -153,12 +153,28 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let listed = try #require(try await other.project(.inboxes).rows.first?.id)
   let transient = try #require(result.online.first?.id)
   #expect(try await window.reader(transient).plainText == "Invoice 2")
-  async let a = window.reader(listed)
-  async let b = other.reader(listed)
-  let bodies = try await [a, b]
-  #expect(bodies.map(\.plainText) == ["Invoice 1", "Invoice 1"])
+  let (pending, started) = AsyncStream.makeStream(of: Void.self)
+  let (gate, release) = AsyncStream.makeStream(of: Void.self)
+  defer { release.finish() }
+  await store.beforeReply {
+    started.yield()
+    for await _ in gate { break }
+  }
+  let first = Task { try await window.reader(listed) }
+  for await _ in pending { break }
+  try await worker.refresh(allowBackfill: { false })
+  let refreshed = try await other.project(.inboxes)
+  try #require(refreshed.rows.contains { $0.id == listed })
+  async let second = other.reader(listed)
+  release.finish()
+  await #expect(throws: MailboxFailure.invalidated) { try await first.value }
+  let opened = try await second
+  #expect(opened.plainText == "Invoice 1")
+  let reads = await store.mailboxReads
+  #expect(try await other.reader(listed).plainText == "Invoice 1")
+  #expect(await store.mailboxReads == reads)
   #expect(await store.bodyRequests == 4)
-  #expect(await store.admissions == [["1"]])
+  #expect(await store.admissions == [["2", "1"]])
   #expect(await Array(store.savedBodies.keys) == ["1"])
   await other.close()
   #expect(try await window.project(.inboxes, query: "invoice").rows.map(\.id.message) == ["1"])

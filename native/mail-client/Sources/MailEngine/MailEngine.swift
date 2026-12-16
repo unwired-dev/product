@@ -97,25 +97,13 @@ extension MailboxWorker {
     try validate(row, in: inbox)
     let id = row.message.id
     guard graph == nil || GraphReader.valid(id) else { throw MailboxFailure.invalidated }
-    if graph == nil, imap == nil, let revision = row.searchRevision {
-      let access = try await bodyAccess(row, in: inbox)
+    if graph == nil, imap == nil, row.searchRevision != nil {
       let message = row.message
-      let key = ReadScheduler.BodyKey.gmail(id: id, thread: message.threadId,
-        receivedAt: message.receivedAt, revision: revision, cacheOnly: access.cacheOnly)
-      // No window owns the shared task. Each subscriber validates its own handle on return.
-      let body = try await reads.body(key, scope: scope) { [mailbox, reads] in
-        if let cached = try await CachedBody.read(mailbox, id: id, readOnly: false) { return cached }
-        try Task.checkCancellation()
-        guard !access.cacheOnly, let transport = mailbox as? any GmailTransport else { throw MailboxFailure.unavailable }
-        let body = try await GmailReader(transport: transport, reads: reads).body(message)
-        if let admission = access.admission, let store = mailbox as? any WritableBodyStore {
-          try await admission.save(body, in: store)
-        }
-        return body
-      }
+      let key = ReadScheduler.BodyKey.gmail(id: id, thread: message.threadId, receivedAt: message.receivedAt)
+      let body = try await reads.body(key, scope: scope) { try await self.gmailBody(message) }
       try Task.checkCancellation()
-      guard let body, try await bodyAccess(row, in: inbox).cacheOnly == access.cacheOnly
-      else { throw MailboxFailure.invalidated }
+      try validate(row, in: inbox)
+      guard let body else { throw MailboxFailure.unavailable }
       return (body.presentation().body, [], nil)
     }
     let cached = try await cachedBody(id)

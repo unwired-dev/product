@@ -25,6 +25,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   private(set) var pages = [Int]()
   private(set) var effects = 0
   private(set) var requests = 0
+  private(set) var mailboxReads = 0
   private(set) var bodyRequests = 0
   private(set) var admissions = [[String]]()
   private(set) var savedBodies = [String: String]()
@@ -47,6 +48,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   func lock(_ value: Bool) { locked = value }
 
   func read() throws(MailboxFailure) -> MailboxDocument {
+    mailboxReads += 1
     guard !locked else { throw .locked }
     return MailboxDocument(revision: .init(scope: scope, number: revision), document: document, cacheOnly: false)
   }
@@ -124,6 +126,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
     case .body(let message, let part):
       guard message.scope == scope else { throw .invalidated }
       bodyRequests += 1
+      let delayed = onReply
+      onReply = nil
+      await delayed?()
       let bytes = Data("Invoice \(message.id)".utf8)
       if let part {
         guard part == "text" else { throw .invalidated }

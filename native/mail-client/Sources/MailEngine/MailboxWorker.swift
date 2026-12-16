@@ -343,10 +343,34 @@ public actor MailboxWorker {
     try validate(row, in: inbox)
     guard row.current(in: state) != nil, row.searchRevision == nil || row.searchRevision == base.revision.number
     else { throw MailboxFailure.invalidated }
-    let retained = row.searchRevision == nil || state.messages.contains(where: row.message.identifies)
-      || state.views?.contains { $0.messages.contains(where: row.message.identifies) } == true
-    let admission = retained ? BodyAdmission(revision: base.revision, inbox: state.projected, now: now()) : nil
-    return (base.cacheOnly, admission)
+    return (base.cacheOnly, admission(for: row.searchRevision == nil ? nil : row.message, in: state, revision: base.revision))
+  }
+
+  private func admission(for match: InboxMessage?, in state: InboxState, revision: MailboxRevision) -> BodyAdmission? {
+    if let match, !state.messages.contains(where: match.identifies),
+      state.views?.contains(where: { $0.messages.contains(where: match.identifies) }) != true { return nil }
+    return BodyAdmission(revision: revision, inbox: state.projected, now: now())
+  }
+
+  // The request belongs to this connection. A refresh may replace one subscriber's
+  // row while another window is opening the same immutable Gmail message.
+  func gmailBody(_ message: InboxMessage) async throws -> CachedBody {
+    if let cached = try await CachedBody.read(mailbox, id: message.id, readOnly: false) { return cached }
+    try Task.checkCancellation()
+    guard mailbox is any GmailTransport, !latest.cacheOnly, try await !read(displayOnly: true).0.cacheOnly
+    else { throw MailboxFailure.unavailable }
+    let body = try await gmail.body(message)
+    try Task.checkCancellation()
+    let (base, state) = try await read(displayOnly: true)
+    guard !base.cacheOnly, !latest.cacheOnly, base.revision.number == latest.revision else {
+      throw MailboxFailure.invalidated
+    }
+    if let store = mailbox as? any WritableBodyStore,
+      let current = admission(for: message, in: state, revision: base.revision) {
+      try await current.save(body, in: store)
+      guard !latest.cacheOnly else { throw MailboxFailure.invalidated }
+    }
+    return body
   }
 
   public func archive(_ row: Row, in inbox: Inbox) async throws -> Undo {
@@ -783,7 +807,7 @@ actor ReadScheduler {
   }
   enum BodyKey: Hashable {
     case cache(String, readOnly: Bool)
-    case gmail(id: String, thread: String, receivedAt: String, revision: Int, cacheOnly: Bool)
+    case gmail(id: String, thread: String, receivedAt: String)
   }
   private var bodies = [BodyKey: BodyLoad]()
 
