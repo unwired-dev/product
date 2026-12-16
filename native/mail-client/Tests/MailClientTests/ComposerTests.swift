@@ -6,6 +6,16 @@ import Testing
 
 private let sender = Draft.Sender(connection: "home", address: "me@example.org", signature: Draft.paragraphs("Me"))
 
+@Test func replyKeepsAnotherIdentityInTheSameProfile() {
+  let headers = ["from": "other@example.org", "to": "me@example.org, guest@example.org"]
+  func addresses(_ kind: Draft.Response.Kind) -> [String] {
+    sender.response(kind, message: "one", subject: "lunch", headers: headers, received: "Sunday",
+      readable: "When?", identities: ["OTHER@example.org"]).to.map(\.address)
+  }
+  #expect(addresses(.reply) == ["other@example.org"])
+  #expect(addresses(.replyAll) == ["guest@example.org"])
+}
+
 @Test func replyAllAndForwardKeepTheReceivingMailboxAndSeparateCorrespondence() throws {
   let headers = ["from": "List <list@example.org>", "reply-to": "\"Novak, Mara\" <mara@example.org>",
     "to": "Me <me@example.org>, group: Ana <ana@example.org>;", "cc": "ANA@example.org, b@example.net",

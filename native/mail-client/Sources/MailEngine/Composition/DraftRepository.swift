@@ -70,7 +70,8 @@ struct Recovery: Codable {
       let opened = try await read()
       var document = opened.document
       let result = try change(&document)
-      if document.drafts == opened.document.drafts && document.synced == opened.document.synced
+      // An identical peer Save can still leave this editor's older checkpoint to consume.
+      if consuming == nil && document.drafts == opened.document.drafts && document.synced == opened.document.synced
         && NSDictionary(dictionary: document.delivery).isEqual(to: opened.document.delivery)
       { return (opened.revision, result) }
       let encoded = try document.encode()

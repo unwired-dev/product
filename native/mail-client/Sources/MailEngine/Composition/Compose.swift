@@ -133,8 +133,9 @@ extension Draft.Sender {
       let direct = sent && !original.isEmpty ? original : target
       let to = kind == .replyAll ? direct + original : direct
       let cc = kind == .replyAll ? recipients("cc") : []
-      var seen = Set((identities + [address]).map { $0.lowercased() })
-      if (to + cc).allSatisfy({ $0.address.lowercased() == me }) { seen.remove(me) }
+      let excluded = kind == .replyAll ? identities : []
+      var seen = Set((excluded + [address]).map { $0.lowercased() })
+      if !direct.isEmpty && (to + cc).allSatisfy({ $0.address.lowercased() == me }) { seen.remove(me) }
       draft.to = to.filter { seen.insert($0.address.lowercased()).inserted }
       draft.cc = cc.filter { seen.insert($0.address.lowercased()).inserted }
       if !draft.cc.isEmpty { draft.copies = true }
