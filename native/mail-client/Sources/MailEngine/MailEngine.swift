@@ -50,7 +50,7 @@ extension MailboxWorker {
     return try await content(row, in: inbox).0
   }
 
-  private func cachedBody(_ id: String) async throws -> CachedBody? {
+  func cachedBody(_ id: String) async throws -> CachedBody? {
     guard let store = mailbox as? any CachedBodyStore,
       let source = try await reads.body(store, id: id),
       source.utf8.count <= 40 * 1024 * 1024,

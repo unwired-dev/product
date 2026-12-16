@@ -232,6 +232,11 @@ extension IMAPReader {
 }
 
 extension IMAPState {
+  func permits(_ id: UUID, original: InboxMessage) -> Bool {
+    pending?.contains { $0.id == id.uuidString && $0.attempts == 0 } == true
+      || relocations?.last { $0.from == original.id }?.to != nil
+  }
+
   mutating func undo(_ id: UUID, original: InboxMessage, owner: MailboxOwner) throws {
     if let index = pending?.firstIndex(where: { $0.id == id.uuidString && $0.attempts == 0 }) {
       pending?.remove(at: index)

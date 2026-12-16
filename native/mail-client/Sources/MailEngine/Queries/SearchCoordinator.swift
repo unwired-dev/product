@@ -1,0 +1,250 @@
+import Foundation
+import MailDomain
+
+/// One per window. Workers are shared. Results, subscriptions and receipts are not.
+public actor SearchCoordinator {
+  typealias ID = MailboxProjection.ID
+  struct Source: Sendable {
+    let worker: MailboxWorker
+    let inbox: MailboxWorker.Inbox
+  }
+
+  private let workers: [MailboxWorker]
+  private let profile: String
+  private var request = UUID()
+  private var closed = false
+  private var sources = [MailboxScope: Source]()
+  private var current = MailboxProjection()
+  public private(set) var selection = Set<MailboxProjection.ID>()
+  private var receipts = [MailboxScope: MailboxWorker.Undo]()
+  private var changing = false
+
+  public init(account: MailboxScope.Account, profile: String, workers: [MailboxWorker]) throws {
+    self.profile = profile
+    self.workers = workers.filter {
+      $0.scope.account == account && $0.owner.profile == profile && ($0.scope.profile ?? profile) == profile
+    }
+    guard !profile.isEmpty, Set(self.workers.map { $0.scope.connection.id }).count == self.workers.count
+    else { throw MailboxFailure.invalidated }
+  }
+
+  public func close() async {
+    closed = true
+    request = UUID()
+    current = MailboxProjection()
+    selection = []
+    receipts = [:]
+    let opened = sources.values
+    sources = [:]
+    for source in opened { await source.worker.close(source.inbox) }
+  }
+
+  private func check(_ token: UUID) throws {
+    try Task.checkCancellation()
+    guard request == token, !closed else { throw MailboxFailure.cancelled }
+  }
+
+  private func open(_ worker: MailboxWorker, token: UUID) async throws -> Source {
+    if let source = sources[worker.scope] { return source }
+    let inbox = try await worker.open(profile: profile)
+    do { try check(token) }
+    catch { await worker.close(inbox); throw error }
+    let source = Source(worker: worker, inbox: inbox)
+    sources[worker.scope] = source
+    return source
+  }
+
+  /// Publish saved matches before starting provider work. An older search never publishes over a newer one.
+  public func project(_ view: MailView, query: String = "", online: Bool = false,
+    pins: Set<MailboxProjection.ThreadID> = [],
+    saved: @Sendable (MailboxProjection) -> Void = { _ in }) async throws -> MailboxProjection
+  {
+    let token = UUID()
+    request = token
+    try check(token)
+    selection = []
+    current = MailboxProjection()
+    let filter = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : SavedQuery(query)
+    var result = MailboxProjection()
+    var remote = [Source]()
+    let start = ContinuousClock.now
+    for worker in workers {
+      if case .folder(let connection, _) = view, connection != worker.scope.connection.id { continue }
+      let scope = worker.scope
+      do {
+        let source = try await open(worker, token: token)
+        let threads = Set(pins.filter { $0.scope == scope && $0.profile == profile }.map(\.thread))
+        var local: MailboxProjection
+        do {
+          local = try await worker.saved(view, in: source.inbox, query: filter, pins: threads)
+        } catch MailboxFailure.conflict {
+          try check(token)
+          local = try await worker.saved(view, in: source.inbox, query: filter, pins: threads)
+        }
+        guard var coverage = local.coverage.first else { throw MailboxFailure.unavailable }
+        if coverage.dropped && filter != nil { throw MailboxFailure.invalidated }
+        if online, filter != nil, !coverage.cacheOnly, !coverage.folders.isEmpty, view != .pins {
+          coverage.server = .searching
+          remote.append(source)
+        }
+        result.rows += local.rows
+        result.coverage.append(coverage)
+      } catch {
+        var coverage = MailboxProjection.Coverage(scope: scope)
+        coverage.failure = error as? MailboxFailure ?? .unavailable
+        result.coverage.append(coverage)
+      }
+      try check(token)
+    }
+    if case .folder = view, result.coverage.isEmpty { throw MailboxFailure.invalidated }
+    result.rows.sort(by: MailboxProjection.Row.newer)
+    current = result
+    guard !remote.isEmpty else { return result }
+    saved(result)
+    try await Task.sleep(until: start.advanced(by: .milliseconds(500)), clock: .continuous)
+    try check(token)
+    typealias Reply = (MailboxScope, [MailboxWorker.Row], MailboxProjection.Server)
+    try await withThrowingTaskGroup(of: Reply.self) { group in
+      for source in remote {
+        group.addTask {
+          let scope = source.worker.scope
+          do {
+            let page = try await source.worker.providerSearch(query, in: source.inbox)
+            return (scope, page.rows, page.limited ? .limited : .complete)
+          } catch { return (scope, [], .failed(error as? MailboxFailure ?? .unavailable)) }
+        }
+      }
+      var seen = Set(result.rows.map(\.id))
+      for try await (scope, rows, status) in group {
+        try check(token)
+        guard let index = result.coverage.firstIndex(where: { $0.scope == scope }) else { continue }
+        result.coverage[index].server = status
+        for row in rows {
+          let entry = MailboxProjection.Row(row, scope: scope, profile: profile)
+          if seen.insert(entry.id).inserted { result.online.append(entry) }
+        }
+      }
+    }
+    try check(token)
+    result.online.sort(by: MailboxProjection.Row.newer)
+    current = result
+    return result
+  }
+
+  public func reader(_ id: MailboxProjection.ID) async throws -> ReaderBody {
+    let token = request
+    guard let source = sources[id.thread.scope], let row = (current.rows + current.online).first(where: { $0.id == id })
+    else { throw MailboxFailure.invalidated }
+    let body = try await source.worker.reader(row.source, in: source.inbox)
+    try check(token)
+    return body
+  }
+
+  public func select(_ ids: Set<MailboxProjection.ID>) throws {
+    guard !changing, ids.isSubset(of: current.rows.map(\.id)) else { throw MailboxFailure.invalidated }
+    selection = ids
+  }
+
+  public enum Action: Sendable { case archive, trash, toggleRead }
+  public struct Outcome: Sendable {
+    public internal(set) var changed = 0
+    public internal(set) var failures = [MailboxScope: MailboxFailure]()
+  }
+
+  public func apply(_ action: Action) async throws -> Outcome {
+    guard !changing, !closed, !selection.isEmpty else { throw MailboxFailure.invalidated }
+    var selected = current.rows.filter { selection.contains($0.id) }
+    let change: GmailAction
+    switch action {
+    case .archive: change = .archive
+    case .trash: change = .trash
+    case .toggleRead:
+      let markRead = selected.contains { $0.message.unread }
+      if markRead { selected.removeAll { !$0.message.unread } }
+      change = markRead ? .read : .unread
+    }
+    changing = true
+    defer { changing = false }
+    selection = []
+    receipts = [:]
+    var outcome = Outcome()
+    typealias Part = (MailboxScope, Int, MailboxWorker.Undo?, MailboxFailure?)
+    await withTaskGroup(of: Part.self) { group in
+      for (scope, rows) in Dictionary(grouping: selected, by: \.id.thread.scope) {
+        guard let source = sources[scope] else { outcome.failures[scope] = .invalidated; continue }
+        group.addTask {
+          do {
+            let undo = try await source.worker.organize(change, rows: rows.map(\.source), in: source.inbox)
+            return (scope, rows.count, undo, nil)
+          } catch { return (scope, 0, nil, error as? MailboxFailure ?? .unavailable) }
+        }
+      }
+      for await (scope, count, undo, error) in group {
+        outcome.changed += count
+        outcome.failures[scope] = error
+        if !closed { receipts[scope] = undo }
+      }
+    }
+    return outcome
+  }
+
+  public func undo() async throws -> Outcome {
+    guard !changing, !closed, !receipts.isEmpty else { throw MailboxFailure.invalidated }
+    changing = true
+    defer { changing = false }
+    for (scope, undo) in receipts {
+      guard let source = sources[scope], try await source.worker.permits(undo, in: source.inbox)
+      else { throw MailboxFailure.unavailable }
+    }
+    var outcome = Outcome()
+    for (scope, undo) in receipts {
+      guard let source = sources[scope] else { throw MailboxFailure.invalidated }
+      do {
+        try await source.worker.undo(undo, in: source.inbox)
+        outcome.changed += undo.count
+        receipts[scope] = nil
+      } catch { outcome.failures[scope] = error as? MailboxFailure ?? .unavailable }
+    }
+    return outcome
+  }
+}
+
+extension SearchCoordinator {
+  /// Live Inbox subscriptions for both pilot hosts. Keep accepting commits from the other windows.
+  package func observeInboxes(_ show: @MainActor @Sendable (MailboxProjection) -> Void) async throws {
+    let token = request
+    var failures = [MailboxProjection.Coverage]()
+    var streams = [MailboxWorker.Inbox]()
+    for worker in workers {
+      do { streams.append(try await open(worker, token: token).inbox) }
+      catch {
+        var coverage = MailboxProjection.Coverage(scope: worker.scope)
+        coverage.failure = error as? MailboxFailure ?? .unavailable
+        failures.append(coverage)
+      }
+    }
+    guard !streams.isEmpty else { throw MailboxFailure.unavailable }
+    try await withThrowingTaskGroup(of: Void.self) { group in
+      let (updates, sink) = AsyncStream.makeStream(of: MailboxWorker.Snapshot.self)
+      for inbox in streams {
+        group.addTask {
+          for await snapshot in inbox.snapshots { sink.yield(snapshot) }
+          sink.finish()
+        }
+      }
+      defer { group.cancelAll() }
+      var latest = [MailboxScope: MailboxWorker.Snapshot]()
+      for await snapshot in updates {
+        try check(token)
+        latest[snapshot.revision.scope] = snapshot
+        guard latest.count == streams.count else { continue }
+        current = MailboxProjection(inboxes: Array(latest.values), profile: profile, failures: failures)
+        await show(current)
+      }
+    }
+  }
+
+  package func reconnect() async throws {
+    for worker in workers { try await worker.reconnect() }
+  }
+}

@@ -140,7 +140,7 @@ public struct MailboxSnapshot: Sendable {
   }
 
   public enum Request: Sendable {
-    case profile, labels
+    case profile, labels, search(String)
     case history(after: String)
     case list(label: String?, pageToken: String?)
     case metadata(message: String)
@@ -163,6 +163,10 @@ public struct MailboxSnapshot: Sendable {
         guard id.wholeMatch(of: #/[0-9]+/#) != nil else { throw PrivateInboxError.unavailable }
         result = try await read("history", [
           URLQueryItem(name: "startHistoryId", value: id), URLQueryItem(name: "maxResults", value: "100"),
+        ])
+      case .search(let query):
+        result = try await read("messages", [
+          URLQueryItem(name: "q", value: query), URLQueryItem(name: "maxResults", value: "50"),
         ])
       case .list(let label, let token):
         var query = [URLQueryItem]()

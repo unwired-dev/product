@@ -213,14 +213,14 @@
     let provider = ArchiveTranscript(scope: owner, target: "132", replies: [.offline, .ok])
     let mailbox = Mailbox(scope: owner, provider: provider, url: url)
     let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
-    let first = InboxModel(worker: worker)
-    let second = InboxModel(worker: worker)
+    let first = InboxModel(workers: [worker])
+    let second = InboxModel(workers: [worker])
     let a = Task { await first.observe(profile: "personal") }
     let b = Task { await second.observe(profile: "personal") }
     defer { a.cancel(); b.cancel() }
     while first.snapshot == nil || second.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
-    first.select("132")
-    second.select("m1")
+    first.select(first.snapshot?.rows.first { $0.message.id == "132" }?.id)
+    second.select(second.snapshot?.rows.first { $0.message.id == "m1" }?.id)
     while first.body == nil || second.body == nil { try await Task.sleep(for: .milliseconds(5)) }
     #expect(first.body?.plainText == "Letter 132")
     #expect(second.body?.rich?.document.contains("Letter m1") == true)
@@ -232,7 +232,7 @@
       try await Task.sleep(for: .milliseconds(5))
     }
     #expect(first.selection == nil && first.body == nil)
-    #expect(second.selection == "m1" && !second.canUndo)
+    #expect(second.selection?.message == "m1" && !second.canUndo)
     #expect(second.snapshot?.rows.map(\.message.id) == ["m1"])
     second.select(nil)
     #expect(second.body == nil && !second.canArchive)

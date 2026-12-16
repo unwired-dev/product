@@ -1,0 +1,198 @@
+import Foundation
+import MailDomain
+@testable import MailEngine
+import Testing
+
+// A partial replacement pass, a removal and one unreadable segment, like the paused history fixtures.
+private struct Offline: GmailHistoryStore, CachedBodyStore {
+  let scope: MailboxScope
+  let locked: Bool
+
+  init(_ connection: String, account: String = "test", locked: Bool = false) {
+    self.locked = locked
+    scope = .init(account: account, connection: connection, epoch: "1", generation: "session", profile: "personal")
+  }
+
+  func worker() -> MailboxWorker { MailboxWorker(mailbox: self, profile: "personal") }
+
+  private func row(_ id: String) -> InboxMessage {
+    InboxMessage(id: id, threadId: "shared", sender: "Óliver", address: "oliver@example.org",
+      subject: "Café \(id)", preview: "", receivedAt: "2026-10-10T12:00:00Z",
+      labels: ["INBOX", "UNREAD"], recipients: nil, attachment: true, list: nil)
+  }
+
+  func read() throws(MailboxFailure) -> MailboxDocument {
+    if locked { throw .locked }
+    let history = GmailHistory(total: 100, current: .init(segments: [.init(name: "new", count: 1)]),
+      previous: .init(segments: [.init(name: "old", count: 2), .init(name: "missing", count: 2)]),
+      changes: [.init(id: "gone", message: nil), .init(id: "returned", message: row("returned"))])
+    let state = InboxState(messages: [row("new")], checkpoint: .init(historyId: "1"), history: history)
+    guard let text = try? state.encoded(over: nil) else { throw .unavailable }
+    return MailboxDocument(revision: .init(scope: scope, number: 1), document: text, cacheOnly: true)
+  }
+
+  func segment(_ name: String) throws(MailboxFailure) -> String {
+    guard name != "missing", let data = try? JSONEncoder().encode(name == "old" ? [row("old"), row("gone")] : [row("new")])
+    else { throw .unavailable }
+    return String(decoding: data, as: UTF8.self)
+  }
+
+  func body(id: String) throws -> String? {
+    if id == "old" { throw MailboxFailure.unavailable }
+    if id == "new" { return #"{"version":2,"id":"new","excluded":true,"text":"invoice"}"# }
+    return #"{"version":2,"id":"returned","text":"plain","html":"<p>Invoice</p><p hidden>private</p>"}"#
+  }
+
+  func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure) -> MailboxRevision {
+    throw .unavailable
+  }
+  func commit(document: String, expectedRevision: MailboxRevision, segments: [String: String], keep: Set<String>)
+    throws(MailboxFailure) -> MailboxRevision { throw .unavailable }
+}
+
+@Test func partialHistoryKeepsMetadataAndDisclosesCoverage() async throws {
+  let a = Offline("a"), b = Offline("b")
+  let workers = [a.worker(), b.worker(), Offline("a", account: "other").worker(), Offline("locked", locked: true).worker(),
+    MailboxWorker(mailbox: b, profile: "work")]
+  let window = try SearchCoordinator(account: a.scope.account, profile: "personal", workers: workers)
+  let result = try await window.project(.inboxes, query: "from:oliver subject:cafe is:unread has:attachment after:2026/10/09")
+  #expect(result.coverage.count == 3)
+  #expect(result.coverage.last?.failure == .locked)
+  #expect(result.threads.count == 2 && result.rows.count == 6)
+  #expect(Set(result.rows.map(\.message.id)) == ["old", "new", "returned"])
+  let coverage = try #require(result.coverage.first)
+  #expect(!coverage.complete && coverage.total == 100 && coverage.downloaded == 1)
+  #expect(coverage.bodyFailure && coverage.failedFolders == ["ALL_MAIL"] && coverage.savedBodies == 1)
+  let match = try await window.project(.folder(connection: "a", name: "INBOX"), query: "from:oliver invoice", online: true)
+  #expect(match.rows.map(\.message.id) == ["returned"])
+  #expect(match.rows.first?.savedBody == true && match.coverage.first?.server == .offline)
+  #expect(try await window.project(.inboxes, query: "private").rows.isEmpty)
+  #expect(try await window.project(.inboxes, query: "before:2026-02-30").rows.isEmpty)
+  let dropped = try await window.project(.folder(connection: "a", name: "removed"))
+  #expect(dropped.coverage.first?.dropped == true && dropped.coverage.first?.folders == ["INBOX"])
+  let invalid = try await window.project(.folder(connection: "a", name: "removed"), query: "cafe")
+  #expect(invalid.rows.isEmpty && invalid.coverage.first?.failure == .invalidated)
+  await window.close()
+}
+
+@Test(arguments: [true, false]) func groupedUndoStaysInItsWindow(failSecond: Bool) async throws {
+  let first = Gmail(count: 2), second = Gmail(count: 2)
+  let workers = [await first.worker(), await second.worker()]
+  for worker in workers { try await worker.refresh() }
+  let window = try SearchCoordinator(account: first.scope.account, profile: "personal", workers: workers)
+  let other = try SearchCoordinator(account: first.scope.account, profile: "personal", workers: workers)
+  let all = try await window.project(.inboxes)
+  #expect(all.rows.count == 4 && all.threads.count == 4 && all.unread == 4)
+  try await window.select(Set(all.rows.map(\.id)))
+  #expect(await other.selection.isEmpty)
+  let revision = await first.read().revision.number
+  if failSecond { await second.failCommit() }
+  let outcome = try await window.apply(.archive)
+  #expect(outcome.changed == (failSecond ? 2 : 4))
+  #expect(outcome.failures[second.scope] == (failSecond ? .unavailable : nil))
+  #expect(await first.read().revision.number == revision + 1)
+  #expect(try await other.project(.inboxes).rows.count == (failSecond ? 2 : 0))
+  await #expect(throws: MailboxFailure.invalidated) { try await other.undo() }
+  #expect(try await window.undo().changed == outcome.changed)
+  await #expect(throws: MailboxFailure.invalidated) { try await window.undo() }
+  for worker in workers { try await worker.reconnect() }
+  #expect(try await other.project(.inboxes).rows.count == 4)
+  #expect(await first.effects == 4)
+  #expect(await second.effects == (failSecond ? 0 : 4))
+  await window.close()
+  await other.close()
+}
+
+#if os(macOS)
+  @Test(.timeLimit(.minutes(1))) func providerMatchesStaySeparateAndScoped() async throws {
+    let store = try Outlook()
+    let graph = MailboxWorker(mailbox: store, profile: "personal")
+    let gmail = Gmail(count: 1)
+    let imap = MailboxWorker(mailbox: IMAPFixture(account: "test"), profile: "personal")
+    let workers = [graph, await gmail.worker(), imap]
+    for worker in workers { try await worker.refresh() }
+    let window = try SearchCoordinator(account: store.scope.account, profile: "personal", workers: workers)
+    let all = try await window.project(.inboxes)
+    #expect(Set(all.rows.map(\.id.thread.scope)).count == 3)
+    let unified = try await window.project(.unified(.sent), query: "status")
+    #expect(unified.coverage.last?.folders == ["Filed"])
+    let online = try await window.project(.inboxes, query: "invoice", online: true) { local in
+      #expect(local.online.isEmpty)
+      #expect(local.coverage.allSatisfy { $0.server == .searching })
+    }
+    #expect(online.coverage[1].server == .limited)
+    #expect(online.coverage[2].server == .failed(.unavailable))
+    #expect(online.online.contains { $0.id.thread.scope == gmail.scope && $0.message.id == "1" })
+    #expect(try await window.project(.inboxes, query: "invoice").online.isEmpty)
+    await window.close()
+    await store.close()
+  }
+#endif
+
+// Simulate two installations. The v1 bytes and record versions survive reopening either store.
+@MainActor private final class Collections: CollectionOperations {
+  let account: MailboxScope.Account
+  var files = [MailCollection: StoredPreferences]()
+  var records = [MailCollection: [CollectionRecord]]()
+  init(_ scope: MailboxScope) { account = scope.account }
+
+  func open(_ file: MailCollection) -> StoredPreferences { files[file] ?? (0, nil) }
+  func save(_ file: MailCollection, document: String, expected: Int) throws -> Int {
+    guard open(file).revision == expected else { throw SyncFailure.changed }
+    files[file] = (expected + 1, document)
+    return expected + 1
+  }
+  func pull(_ file: MailCollection, known: [String]) -> (records: [CollectionRecord], unreadable: [String]) {
+    (records[file] ?? [], [])
+  }
+  func push(_ file: MailCollection, id: String, version: Int, content: String, expected: Double?) throws -> Double? {
+    guard records[file]?.first(where: { $0.id == id })?.updatedAt == expected else { return nil }
+    records[file, default: []].removeAll { $0.id == id }
+    records[file, default: []].append((id, version, Double(version), content))
+    return Double(version)
+  }
+}
+
+@Test @MainActor func savedSearchConflictsAndPinsStayScoped() async throws {
+  let first = Offline("one"), second = Offline("two")
+  let workers = [first.worker(), second.worker()]
+  let window = try SearchCoordinator(account: first.scope.account, profile: "personal", workers: workers)
+  let a = Collections(first.scope), b = Collections(first.scope)
+  let local = MailCollections(a, profile: "personal", workers: workers)
+  let remote = MailCollections(b, profile: "personal", workers: workers)
+  let work = MailCollections(a, profile: "work", workers: workers)
+  let view = MailView.folder(connection: "one", name: "INBOX")
+  try await local.save(name: "Travel", query: " Café ", view: view)
+  let original = try #require(try await local.searches().first)
+  #expect(original.pending && original.query == " Café " && original.view == view)
+  #expect(try await work.searches().isEmpty)
+  await #expect(throws: SyncFailure.changed) { try await work.remove(original) }
+  let inbox = try await window.project(original.view, query: original.query)
+  let thread = try #require(inbox.rows.first?.id.thread)
+  try await local.pin(thread, pinned: true)
+  try await local.synchronize()
+  b.records = a.records
+  try await remote.synchronize()
+  let pins = try await window.project(.pins, pins: remote.pinned())
+  #expect(pins.rows.count == 3 && pins.threads.keys.first == thread)
+  try await remote.pin(thread, pinned: false)
+  try await remote.save(name: "Other", query: "flight", view: .inboxes, replacing: original)
+  try await remote.synchronize()
+  try await local.save(name: "Here", query: "train", view: view, replacing: original)
+  a.records = b.records
+  try await local.synchronize()
+  let saved = try await local.searches()
+  #expect(saved.first { $0.id == original.id }?.name == "Other")
+  #expect(saved.first { $0.conflict }?.name == "Here")
+  #expect(try await local.pinned().isEmpty)
+  await #expect(throws: SyncFailure.changed) { try await local.remove(original) }
+  let winner = try #require(saved.first { $0.id == original.id })
+  try await local.remove(winner)
+  try await local.synchronize()
+  b.records = a.records
+  try await remote.synchronize()
+  #expect(try await remote.searches().map(\.name) == ["Here"])
+  a.files[.searches] = (1, #"{"searches":[{"id":"s","profile":"personal","name":"Travel","query":"q","view":{"unknown":"one"}}]}"#)
+  await #expect(throws: SyncFailure.rejected) { try await local.searches() }
+  await window.close()
+}

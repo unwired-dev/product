@@ -37,13 +37,19 @@ struct MailColors {
 
 public struct InboxConnection {
   let address: String
-  let worker: MailboxWorker
+  let workers: [MailboxWorker]
   let reconnect: () async -> Void
 
   public init(address: String, worker: MailboxWorker, reconnect: @escaping () async -> Void) {
     self.address = address
-    self.worker = worker
+    workers = [worker]
     self.reconnect = reconnect
+  }
+
+  public init(allInboxes: [InboxConnection]) {
+    address = "All Inboxes"
+    workers = allInboxes.flatMap(\.workers)
+    reconnect = {}
   }
 }
 
@@ -62,7 +68,7 @@ public struct InboxView<Document: View>: View {
   public var body: some View {
     if connections.indices.contains(connection) {
       MailWindow(
-        model: InboxModel(worker: connections[connection].worker), connections: connections,
+        model: InboxModel(workers: connections[connection].workers), connections: connections,
         connection: $connection, render: render
       )
       .id(connection)
@@ -212,7 +218,7 @@ private struct MailWindow<Document: View>: View {
   @ViewBuilder private func detail(narrow: Bool = false) -> some View {
     if let message = model.selected?.message {
       Reader(render: render, model: model, message: message, compact: compact, narrow: narrow)
-        .id(message.id)
+        .id(model.selection)
     } else {
       Text("No Thread Selected").font(scale == 1 ? .title3 : .body).foregroundStyle(colors.secondary)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -251,7 +257,7 @@ private struct MailWindow<Document: View>: View {
         .padding(.bottom, 10).padding(.horizontal, 14 * scale)
         ScrollView {
           LazyVStack(spacing: 0) {
-            ForEach(snapshot.rows.enumerated(), id: \.element.message.id) { index, row in
+            ForEach(snapshot.rows.enumerated(), id: \.element.id) { index, row in
               let day = row.message.day
               if index == 0 || day != snapshot.rows[index - 1].message.day {
                 HStack(spacing: 10) {
@@ -265,7 +271,7 @@ private struct MailWindow<Document: View>: View {
                 .padding(.horizontal, compact ? 4 : 10 * scale)
               }
               let next = snapshot.rows.indices.contains(index + 1) ? snapshot.rows[index + 1].message : nil
-              messageRow(row.message, separator: next?.day == day)
+              messageRow(row, separator: next?.day == day)
             }
           }.padding(.horizontal, compact ? 16 : 6 * scale)
         }
@@ -308,12 +314,13 @@ private struct MailWindow<Document: View>: View {
     }
   }
 
-  private func messageRow(_ message: InboxMessage, separator: Bool) -> some View {
-    let selected = !compact && model.selection == message.id
+  private func messageRow(_ row: MailboxProjection.Row, separator: Bool) -> some View {
+    let message = row.message
+    let selected = !compact && model.selection == row.id
     let dot: CGFloat = compact ? 9 : 8 * scale
     let rowHeight: CGFloat = scale > 1 && !selected && separator ? 69 : 68
     return Button {
-      model.select(message.id)
+      model.select(row.id)
     } label: {
       HStack(alignment: .top, spacing: compact ? 7 : 6) {
         Circle().fill(selected ? .white : colors.unread)

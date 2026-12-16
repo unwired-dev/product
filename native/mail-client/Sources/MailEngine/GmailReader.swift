@@ -168,6 +168,14 @@ struct GmailReader: Sendable {
     }
   }
 
+  func search(_ query: String) async throws -> (rows: [InboxMessage], limited: Bool) {
+    let listing: Listing = try decode(await transport.request(.search(query)))
+    let ids = listing.messages ?? []
+    guard ids.count <= 50 else { throw MailboxFailure.unavailable }
+    let rows = try await fetch(Set(ids.map(\.id)))
+    return (rows.filter { $0.inView("ALL_MAIL") }, listing.nextPageToken != nil)
+  }
+
   // A nil page rejects only a saved continuation. Other failures preserve it.
   func page(label: String?, token: String?) async throws -> Page? {
     let reply = try await transport.request(.list(label: label, pageToken: token))

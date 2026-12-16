@@ -61,6 +61,7 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
   public func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
     let operation: GmailMailboxAccess.Request
     switch request {
+    case .search(let query): operation = .search(query)
     case .profile: operation = .profile
     case .labels: operation = .labels
     case .history(let id): operation = .history(after: id)

@@ -7,7 +7,7 @@
 
   // Keep the maintained Graph fixture alive across worker restarts. Only
   // storage is substituted here. The hosted suite exercises the vault.
-  private actor Outlook: GraphTransport, GmailHistoryStore, GraphBodyStore {
+  actor Outlook: GraphTransport, GmailHistoryStore, GraphBodyStore {
     let scope = MailboxScope(account: "test", connection: UUID().uuidString, epoch: "1", generation: "1")
     let isMicrosoft = true
     let provider = Process()

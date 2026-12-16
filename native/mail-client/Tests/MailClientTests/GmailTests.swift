@@ -6,7 +6,7 @@ import Testing
 
 // Replay the page offsets and lost writes from gmail-history.test.ts. Only the
 // transport and disk are substituted. A new worker sees only committed bytes.
-private actor Gmail: GmailTransport, GmailHistoryStore {
+actor Gmail: GmailTransport, GmailHistoryStore {
   let scope = MailboxScope(account: "test", connection: UUID().uuidString, epoch: "1", generation: "1")
   private var document: String?
   private var revision = 0
@@ -98,6 +98,9 @@ private actor Gmail: GmailTransport, GmailHistoryStore {
         "internalDate": String(1_797_242_400_000 + (tied[id] ?? Int(id)!) * 1000)])
     }
     switch request {
+    case .search(let text):
+      guard text == "invoice" else { throw .invalidated }
+      return json(["messages": [["id": "1"]], "nextPageToken": "more"])
     case .profile: return json(["historyId": String(head), "messagesTotal": labels.count])
     case .labels:
       return json(["labels": [["id": destination, "name": "Travel", "type": "user"],

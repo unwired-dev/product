@@ -384,6 +384,60 @@ exactly one match to confirm delivery. Keep the
 and [signed storage probe](../../native/private-inbox/integration/MailboxAdapterTests.swift)
 through rollback qualification.
 
+### Scoped mail and search
+
+Create a [SearchCoordinator](../../native/mail-client/Sources/MailEngine/Queries/SearchCoordinator.swift)
+for each window with the account, active Profile and shared workers. Close it before
+changing Profile or replacing the account. The pilot hosts bind their lists and
+reader to [MailboxProjection](../../native/mail-client/Sources/MailEngine/Queries/MailboxProjection.swift)
+row IDs. Two connections may use the same provider IDs. A row keeps the account,
+Profile, connection incarnation, generation, Thread and message identities.
+The synthetic All Inboxes comparison now uses the real workers too.
+
+Use `project` for All Inboxes, one connection's folder, a unified role or Pins.
+Read each connection's coverage alongside its rows. An empty folder list means
+the connection could not supply that role. A dropped folder returns to the Inbox
+for browsing and fails closed for a search. Keep an unreadable folder or a
+failed connection visible alongside the other results. Download progress describes
+metadata. Checked and saved body counts describe the messages selected by the
+query's fields. A missing body, a prefetch exclusion and a failed read provide
+no body text. The last also sets `bodyFailure`. Readable metadata still matches.
+
+[Saved mail](../../native/mail-client/Sources/MailEngine/Queries/SavedMail.swift)
+checks cached views, downloaded segments, the replacement pass and pending
+changes without fetching bodies. It searches readable text from both alternatives
+in memory. Pass connectivity with the query. Online, the saved callback precedes
+the separate provider results. Another request supersedes the earlier one.
+Gmail sends the original query as the existing messages.list
+[`q` parameter](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list)
+and marks a continuation after the first 50 results as limited. Graph and IMAP
+use their existing readers. Pins list saved mail only.
+
+[MailCollections](../../native/mail-client/Sources/MailEngine/Queries/MailCollections.swift)
+opens the maintained [Saved Searches](../../packages/mail-core/src/saved-searches.ts)
+and [Pins](../../packages/mail-core/src/pins.ts) through the account's encrypted
+vault. Commit locally first. Run `synchronize()` after edits, on activation
+and on reconnect. A conflicting rename keeps a copy, a stale deletion fails
+and an Unpin wins a timestamp tie. No search index or result is synchronized.
+
+Bulk selection uses scoped IDs. Apply Archive, Trash or the read toggle once
+per connection. Each worker saves its intents together before reporting success.
+Read the changed count and failures separately. The initiating window can undo
+removals from the Inbox while the receipts are current. Reconnect the affected
+workers to dispatch queued changes. [#4299](https://github.com/unwired-dev/product/issues/4299)
+owns pagination, progress and failure presentation across the replacement hosts.
+
+Run the 250-Thread workload separately from the other tests. It reads five
+warm encrypted files with 50 messages each across Gmail, Graph and IMAP,
+including repeated IDs. Release reports 50 samples of aggregation and Thread
+labelling plus the longest interval between main actor probes. Compare with
+the [local budgets](../agents/native-validation.md#performance-qualification).
+This does not measure rendered interaction or qualify a physical device.
+
+```sh
+zsh scripts/with-native-build-lock.zsh swift test --package-path native/mail-client --force-resolved-versions -c release --filter unifiedInbox250Threads
+```
+
 ### Gmail Outbox
 
 Retain one [OutboxProcessor](../../native/mail-client/Sources/MailEngine/Delivery/OutboxProcessor.swift)
@@ -733,6 +787,7 @@ accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) 
 | Gmail beta                | Both maintained registration bridges, Inbox stores, composers and Outboxes                                           | [Hosted journey](#gmail-beta-qualification) joins SessionCoordinator, MailboxWorker, ComposerModel and OutboxProcessor. Retain the signed pilot, warm-cache comparison and maintained authorization and recovery tests through qualification and rollback.                                            |
 | IMAP and SMTP             | Expo and React Native macOS IMAP Inbox, history, actions, Outbox and the controlled and certification servers        | [IMAP and SMTP](#imap-and-smtp) keep UID identity, IDLE cancellation, move recovery, envelope privacy and separate Sent filing. Retain the shared SwiftMail engine.                                                                                                                                   |
 | Microsoft mail            | Expo and React Native macOS Inbox, search, attachments and Outbox, plus the synthetic Graph provider                 | [Graph reader and shared worker](#microsoft-mail) cover expiry, moves and stale pages. Keep the provider, vault and delivery recovery tests through rollout and rollback qualification.                                                                                                               |
+| Unified mail and search   | Both maintained mailbox-folders hooks, mailbox-views, saved-body-search, Saved Searches, Pins and bulk selection     | [Scoped mail and search](#scoped-mail-and-search) owns cross-connection identity, coverage and grouped Undo. Keep maintained readers, vault bridges and tests for rollback through #4294 and the #4300 audit before #4295.                                                                            |
 | Comparison builds         | Expo and React Native macOS release and journey runners                                                              | Retain each host's `native:build` and the `open-read-relaunch` build and journey fixture. Keep synthetic selection outside distribution builds.                                                                                                                                                       |
 
 ### Allowed direct imports

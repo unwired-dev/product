@@ -1,7 +1,7 @@
 // Each capability belongs to a single registration and connection incarnation.
-public struct MailboxScope: Sendable, Equatable {
-  public struct Account: Sendable, Equatable { public let id: String }
-  public struct Connection: Sendable, Equatable {
+public struct MailboxScope: Sendable, Hashable {
+  public struct Account: Sendable, Hashable { public let id: String }
+  public struct Connection: Sendable, Hashable {
     public let id: String
     public let epoch: String?
   }
@@ -74,7 +74,7 @@ public protocol GmailHistoryStore: MailboxStore {
 }
 
 public enum GmailRequest: Sendable {
-  case profile, labels
+  case profile, labels, search(String)
   case history(after: String)
   case list(label: String?, pageToken: String?)
   case metadata(GmailMessageID)
