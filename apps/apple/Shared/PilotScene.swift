@@ -33,7 +33,6 @@ import SwiftUI
     let directory = URL.applicationSupportDirectory.appending(path: identifier)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     if ProcessInfo.processInfo.environment["UNWIRED_LIFECYCLE_PATH"] != nil {
-      var stores = [PilotMailbox]()
       var connections = [InboxConnection]()
       for (index, fixture) in PerformanceInbox.allCases.enumerated() {
         let store = PilotMailbox(provider: fixture, directory: directory, identifier: identifier, slot: index)
@@ -41,12 +40,10 @@ import SwiftUI
           let seed = try fixture.seed()
           try await store.prepare(seed: seed.document, bodies: seed.bodies)
         }
-        stores.append(store)
         connections.append(InboxConnection(
           address: fixture.address, worker: MailboxWorker(mailbox: store, profile: "personal")) {})
       }
-      let all = MailboxWorker(mailbox: PerformanceUnion(stores), profile: "personal")
-      return [InboxConnection(address: "All Inboxes", worker: all) {}] + connections
+      return [InboxConnection(readOnlyInboxes: connections)] + connections
     }
     guard let url = Bundle.main.url(forResource: "archive-v1", withExtension: "json")
     else { throw MailboxFailure.unavailable }

@@ -5,6 +5,7 @@
   // Executable references for the #4267 ledger. Keep the protected outcomes independent
   // of the evidence list so deleting the last scenario cannot also erase the obligation.
   private enum Outcome: String, CaseIterable {
+    case scopedSearch, partialCoverage, groupedUndo, savedConflicts, pinnedHistory
     case combinedWake, staleNotification, executionExpiry, alertPrivacy, badgeCoverage, reminderOwnership
     case offlineConflict, profileSettings, blockedSender, languageFallback, withdrawal, redaction
     case authorizedRecovery, rotationRecovery, revokedRead, profileAssignment
@@ -73,7 +74,25 @@
   private let imap = "\(client)/Tests/MailClientTests/IMAPTests.swift"
   private let assistance = "\(client)/Tests/MailClientTests/AssistanceTests.swift"
   private let alerts = "\(client)/Tests/MailClientTests/NotificationPolicyTests.swift"
+  private let queries = "\(client)/Tests/MailClientTests/QueryTests.swift"
   private let pilot = [
+    Workflow(
+      inputs: [
+        Reference("apps/mobile/src/mailbox-folders.tsx", "function useSearchedHistory("),
+        Reference("apps/macos/src/mailbox-folders.tsx", "function useSearchedHistory("),
+        Reference("\(core)/src/mailbox-views.ts", "const unifiedFolders ="),
+        Reference("\(core)/src/saved-body-search.ts", "function savedBodyTexts"),
+        Reference("\(client)/Sources/MailEngine/Queries/MailboxProjection.swift", "struct MailboxProjection"),
+        maintained("bulk-selection", "reports one outcome, whose one Undo returns every message and ends it"),
+        maintained("saved-body-search", "finds Gmail messages by the words of their saved bodies, in list order, until the Inbox closes"),
+      ],
+      owner: Reference("\(client)/Sources/MailEngine/Queries/SearchCoordinator.swift", "actor SearchCoordinator"),
+      scenarios: [
+        Scenario(test: Reference(queries, "func partialHistoryKeepsMetadataAndDisclosesCoverage("), covers: [.partialCoverage]),
+        Scenario(test: Reference(queries, "func providerMatchesStaySeparateAndScoped("), covers: [.scopedSearch]),
+        Scenario(test: Reference(queries, "func groupedUndoStaysInItsWindow("), covers: [.groupedUndo]),
+        Scenario(test: Reference(queries, "func savedSearchConflictsAndPinsStayScoped("), covers: [.savedConflicts, .pinnedHistory]),
+      ]),
     Workflow(
       inputs: [
         Reference("\(core)/src/freshness.ts", "function createFreshness("),

@@ -82,7 +82,7 @@ struct Reader<Document: View>: View {
           }
         }
       } else if model.readerFailed {
-        Button("Try Again") { model.select(message.id) }
+        Button("Try Again") { model.select(model.selection) }
       } else {
         ProgressView()
       }

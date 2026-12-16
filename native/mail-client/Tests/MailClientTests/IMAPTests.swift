@@ -9,9 +9,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   nonisolated let scope: MailboxScope
   nonisolated let isIMAP = true
   nonisolated let imapChoices: [String: String]
-  init(choices: [String: String] = [:], profile: String = "personal") {
+  init(choices: [String: String] = [:], profile: String = "personal", account: String = "a") {
     imapChoices = choices
-    scope = MailboxScope(account: "a", connection: "imap", epoch: "original", generation: "session", profile: profile)
+    scope = MailboxScope(account: account, connection: "imap", epoch: "original", generation: "session", profile: profile)
   }
   private var document: String?
   private var revision = 0
@@ -52,6 +52,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   func reset() { validity += 1 }
   func resetArchive() { archiveValidity += 1 }
   func useCopy() { mode = "UIDPLUS" }
+  func moves(_ enabled: Bool) { mode = enabled ? "MOVE" : "IDLE" }
   func copies(_ count: Int) { sent = count }
   func duplicateRole() { ambiguous = true }
   func combineSentAndAll(_ value: Bool) { combined = value }
@@ -140,6 +141,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       return try json(["uidValidity": folder == "Saved" ? archiveValidity : validity, "uidNext": 4, "total": 1,
         "messages": [row], "below": 1, "present": []])
     case .search(let folder, let text, let fields):
+      if text == "invoice" { throw MailboxFailure.unavailable }
       #expect(text == "status before:2026-02-30")
       #expect(fields.map(\.key) == ["from", "since"])
       #expect(fields.map(\.value) == ["pat", "2026-01-01"])
@@ -233,6 +235,12 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   try await worker.reconnect()
   #expect(await updates.next()?.permits(undo) == mapped)
   guard mapped else { return }
+  await store.moves(false)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await !worker.permits(undo, in: inbox))
+  await store.moves(true)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await worker.permits(undo, in: inbox))
   try await worker.undo(undo, in: inbox)
   await store.interruptRefresh()
   await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }

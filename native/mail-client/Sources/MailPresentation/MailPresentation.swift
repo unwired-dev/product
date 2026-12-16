@@ -4,23 +4,27 @@ import Observation
 
 /// Create one per scene. A selection never crosses a subscription boundary.
 @Observable final class InboxModel {
-  private let worker: MailboxWorker
-  private var inbox: MailboxWorker.Inbox?
-  private var undo: MailboxWorker.Undo?
+  private let workers: [MailboxWorker]
+  private var window: SearchCoordinator?
   private var reader: Task<Void, Never>?
-  private(set) var snapshot: MailboxWorker.Snapshot?
-  private(set) var selection: String?
+  private(set) var snapshot: MailboxProjection?
+  private(set) var selection: MailboxProjection.ID?
   private(set) var body: ReaderBody?
   private(set) var unavailable = false
   private(set) var saving = false
   private(set) var readerFailed = false
-  private(set) var actionFailed = false
+  private var failed = false
+  var actionFailed: Bool { failed || snapshot?.coverage.contains { $0.failure != nil } == true }
+  private var archived = false
+  private let comparison: Bool
+  var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
 
   private(set) var assistance: AssistanceSession?
 
-  init(worker: MailboxWorker, assistance settings: AssistanceSettings? = nil) {
-    self.worker = worker
-    if let settings, let profile = worker.scope.profile {
+  init(workers: [MailboxWorker], readOnly: Bool = false, assistance settings: AssistanceSettings? = nil) {
+    self.workers = workers
+    comparison = readOnly
+    if let settings, workers.count == 1, let worker = workers.first, let profile = worker.scope.profile {
       assistance = settings.session(profile: profile, mailbox: worker.scope) { [weak self] in
         self?.body != nil && self?.selected != nil
       }
@@ -32,57 +36,61 @@ import Observation
     assistance?.message(subject: row.message.subject, body: body, translateTo: target)
   }
 
-  var selected: MailboxWorker.Row? {
-    snapshot?.rows.first { $0.message.id == selection }
-  }
-  var unread: Int { snapshot?.rows.filter { $0.message.unread }.count ?? 0 }
-  var canArchive: Bool { selected != nil && canChange }
-  var canUndo: Bool { canChange && undo.map { snapshot?.permits($0) == true } == true }
-  private var canChange: Bool { !saving && snapshot?.cacheOnly == false }
+  var selected: MailboxProjection.Row? { snapshot?.rows.first { $0.id == selection } }
+  var unread: Int { snapshot?.unread ?? 0 }
+  var canArchive: Bool { canChange && selected.map { snapshot?.canArchive($0.id) == true } == true }
+  var canUndo: Bool { archived && canChange }
+  private var canChange: Bool { !saving && !readOnly }
 
   func observe(profile: String) async {
-    unavailable = false
+    let coordinator: SearchCoordinator
     do {
-      let subscription = try await worker.open(profile: profile)
-      inbox = subscription
-      for await value in subscription.snapshots {
-        if Task.isCancelled { break }
-        if let message = selected?.message {
-          if let updated = value.rows.first(where: { message.identifies($0.message) }) {
-            if updated.message.subject != message.subject { assistance?.cancel() }
-          } else { select(nil) }
-        }
+      guard let account = workers.first?.scope.account else { throw MailboxFailure.unavailable }
+      coordinator = try SearchCoordinator(account: account, profile: profile, workers: workers)
+    } catch { unavailable = true; return }
+    let previous = window
+    reset()
+    window = coordinator
+    unavailable = false
+    await previous?.close()
+    do {
+      try await coordinator.observeInboxes { [weak self] value, ready in
+        guard let self, window === coordinator else { return }
+        let subject = selected?.message.subject
         snapshot = value
+        if !saving { archived = ready }
+        if subject != selected?.message.subject { assistance?.cancel() }
+        if selection != nil && selected == nil { select(nil) }
       }
-      clear()
-      await worker.close(subscription)
     } catch {
-      clear()
-      unavailable = !Task.isCancelled
+      if window === coordinator { unavailable = !Task.isCancelled }
     }
+    if window === coordinator { reset() }
+    await coordinator.close()
   }
 
-  private func clear() {
+  private func reset() {
     select(nil)
-    inbox = nil
+    window = nil
     snapshot = nil
-    undo = nil
-    actionFailed = false
+    saving = false
+    archived = false
+    failed = false
   }
 
-  func select(_ id: String?) {
+  func select(_ id: MailboxProjection.ID?) {
     assistance?.cancel()
     readerFailed = false
     reader?.cancel()
     body = nil
     selection = id
-    guard let inbox, let row = selected else {
+    guard let window, let id, selected != nil else {
       selection = nil
       return
     }
-    reader = Task { [weak self, worker] in
+    reader = Task { [weak self] in
       do {
-        let result = try await worker.reader(row, in: inbox)
+        let result = try await window.reader(id)
         if !Task.isCancelled { self?.body = result }
       } catch {
         if !Task.isCancelled { self?.readerFailed = true }
@@ -91,34 +99,52 @@ import Observation
   }
 
   func reconnect() async {
-    actionFailed = false
-    do { try await worker.reconnect() } catch { actionFailed = true }
+    guard let window else { return }
+    failed = false
+    await refresh(window)
+  }
+
+  private func refresh(_ window: SearchCoordinator) async {
+    do {
+      let failures = try await window.reconnect()
+      if self.window === window && !failures.isEmpty { failed = true }
+    } catch {
+      if self.window === window { failed = true }
+    }
+    let ready = await window.canUndo()
+    if self.window === window { archived = ready }
   }
 
   func archive() {
-    guard canArchive, let inbox, let row = selected else { return }
-    apply { [worker] in try await worker.archive(row, in: inbox) }
-  }
-
-  func restore() {
-    guard canUndo, let inbox, let undo else { return }
-    apply { [worker] in
-      try await worker.undo(undo, in: inbox)
-      return nil
+    guard canArchive, let selection else { return }
+    apply { window in
+      try await window.select([selection])
+      return try await window.apply(.archive)
     }
   }
 
-  private func apply(_ change: @escaping () async throws -> MailboxWorker.Undo?) {
+  func restore() {
+    guard canUndo else { return }
+    apply { try await $0.undo() }
+  }
+
+  private func apply(_ change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome) {
+    guard let window else { return }
     saving = true
-    actionFailed = false
+    failed = false
     Task {
-      defer { saving = false }
+      defer { if self.window === window { saving = false } }
       do {
-        let receipt = try await change()
-        if inbox != nil { undo = receipt }
-        // Dispatch belongs to the account even if the initiating scene has closed.
-        try? await worker.reconnect()
-      } catch { actionFailed = true }
+        let outcome = try await change(window)
+        guard self.window === window else { return }
+        failed = !outcome.failures.isEmpty
+        await refresh(window)
+      } catch {
+        guard self.window === window else { return }
+        failed = true
+        let ready = await window.canUndo()
+        if self.window === window { archived = ready }
+      }
     }
   }
 }

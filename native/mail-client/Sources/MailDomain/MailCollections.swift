@@ -1,0 +1,11 @@
+public enum MailCollection: Sendable { case searches, pins }
+public typealias CollectionRecord = (id: String, version: Int, updatedAt: Double, content: String?)
+
+/// A single account's encrypted Saved Searches and Pins, using their existing v1 records.
+@MainActor public protocol CollectionOperations: Sendable {
+  var account: MailboxScope.Account { get }
+  func open(_ file: MailCollection) async throws -> StoredPreferences
+  func save(_ file: MailCollection, document: String, expected: Int) async throws -> Int
+  func pull(_ file: MailCollection, known: [String]) async throws -> (records: [CollectionRecord], unreadable: [String])
+  func push(_ file: MailCollection, id: String, version: Int, content: String, expected: Double?) async throws -> Double?
+}

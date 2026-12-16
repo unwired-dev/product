@@ -7,7 +7,7 @@
 
   // Keep the maintained Graph fixture alive across worker restarts. Only
   // storage is substituted here. The hosted suite exercises the vault.
-  private actor Outlook: GraphTransport, GmailHistoryStore, GraphBodyStore {
+  actor Outlook: GraphTransport, GmailHistoryStore, WritableBodyStore {
     let scope = MailboxScope(account: "test", connection: UUID().uuidString, epoch: "1", generation: "1")
     let isMicrosoft = true
     let provider = Process()
@@ -175,9 +175,9 @@
     }
 
     func offline() { cacheOnly = true }
-    func body(id: String) -> String? { bodies[id] }
+    func body(id: String, readOnly: Bool) -> String? { bodies[id] }
 
-    func cache(_ document: String, id: String, revision: MailboxRevision) throws(MailboxFailure) {
+    func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision) throws(MailboxFailure) {
       guard revision.number == self.revision else { throw .conflict }
       guard try send(["cache": document]).status == 200 else { throw .unavailable }
       bodies[id] = document
@@ -306,7 +306,7 @@
     #expect(try await worker.reader(styled, in: inbox).plainText == "Hello & welcome")
     let hit = try #require(try await worker.search("Transient", in: inbox).first)
     #expect(try await worker.reader(hit, in: inbox).plainText.contains("Synthetic body."))
-    #expect(await store.body(id: hit.message.id) == nil)
+    #expect(await store.body(id: hit.message.id, readOnly: true) == nil)
     let photo = try #require(rows.first { $0.message.subject == "Photo" })
     let online = try #require(try await worker.reader(photo, in: inbox).rich?.inlineImages[0])
     let count = await store.bodyReads
@@ -316,7 +316,7 @@
     // An older cached result needs completion, but its search revision loses
     // authority while the failed provider request is in flight.
     let id = hit.message.id
-    try await store.cache(#"{"version":2,"id":"\#(id)","text":"Earlier"}"#, id: id, revision: store.read().revision)
+    try await store.cache(#"{"version":2,"id":"\#(id)","text":"Earlier"}"#, id: id, protectedIDs: [], revision: store.read().revision)
     let competing = MailboxWorker(mailbox: store, profile: "personal")
     await store.raceRead("id,body") {
       try await competing.refresh(allowBackfill: { false })

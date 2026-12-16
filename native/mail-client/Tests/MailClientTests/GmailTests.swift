@@ -6,8 +6,8 @@ import Testing
 
 // Replay the page offsets and lost writes from gmail-history.test.ts. Only the
 // transport and disk are substituted. A new worker sees only committed bytes.
-private actor Gmail: GmailTransport, GmailHistoryStore {
-  let scope = MailboxScope(account: "account", connection: UUID().uuidString, epoch: "1", generation: "1")
+actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
+  let scope: MailboxScope
   private var document: String?
   private var revision = 0
   private var files = [String: String]()
@@ -25,8 +25,20 @@ private actor Gmail: GmailTransport, GmailHistoryStore {
   private(set) var pages = [Int]()
   private(set) var effects = 0
   private(set) var requests = 0
+  private(set) var mailboxReads = 0
+  private(set) var bodyRequests = 0
+  private(set) var admissions = [[String]]()
+  private(set) var savedBodies = [String: String]()
 
-  init(count: Int) {
+  func body(id: String, readOnly: Bool) -> String? { savedBodies[id] }
+  func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision) throws(MailboxFailure) {
+    guard try revision == read().revision else { throw .conflict }
+    admissions.append(protectedIDs)
+    savedBodies[id] = document
+  }
+
+  init(count: Int, account: String = "account") {
+    scope = MailboxScope(account: account, connection: UUID().uuidString, epoch: "1", generation: "1")
     for index in 1...count { labels[String(index)] = ["INBOX", "UNREAD", "Label_2"] }
   }
 
@@ -36,6 +48,7 @@ private actor Gmail: GmailTransport, GmailHistoryStore {
   func lock(_ value: Bool) { locked = value }
 
   func read() throws(MailboxFailure) -> MailboxDocument {
+    mailboxReads += 1
     guard !locked else { throw .locked }
     return MailboxDocument(revision: .init(scope: scope, number: revision), document: document, cacheOnly: false)
   }
@@ -87,6 +100,9 @@ private actor Gmail: GmailTransport, GmailHistoryStore {
   private var tied: [String: Int] = [:]
   func received(_ id: String, at time: Int) { tied[id] = time }
 
+  private var onSearch: (@Sendable () async -> Void)?
+  func beforeSearchReply(_ action: @Sendable @escaping () async -> Void) { onSearch = action }
+
   private var onReply: (@Sendable () async -> Void)?
   func beforeReply(_ action: @Sendable @escaping () async -> Void) { onReply = action }
 
@@ -103,6 +119,30 @@ private actor Gmail: GmailTransport, GmailHistoryStore {
         "internalDate": String(1_797_242_400_000 + (tied[id] ?? Int(id)!) * 1000)])
     }
     switch request {
+    case .search(let text):
+      guard text == "invoice" || text == "is:unread" else { throw .invalidated }
+      await onSearch?()
+      return json(["messages": labels.keys.map { ["id": $0] }, "nextPageToken": "more"])
+    case .body(let message, let part):
+      guard message.scope == scope else { throw .invalidated }
+      bodyRequests += 1
+      let delayed = onReply
+      onReply = nil
+      await delayed?()
+      let bytes = Data("Invoice \(message.id)".utf8)
+      if let part {
+        guard part == "text" else { throw .invalidated }
+        return json(["size": bytes.count, "data": bytes.base64EncodedString()])
+      }
+      let payload: [String: Any] = [
+        "mimeType": "multipart/mixed",
+        "headers": [["name": "Content-Type", "value": "multipart/mixed; boundary=example"]],
+        "parts": [
+          ["mimeType": "text/plain", "filename": "attached.txt", "body": ["attachmentId": "file", "size": 20]],
+          ["mimeType": "text/plain", "body": ["attachmentId": "text", "size": bytes.count]],
+        ],
+      ]
+      return json(["id": message.id, "threadId": message.threadId, "payload": payload])
     case .profile: return json(["historyId": String(head), "messagesTotal": labels.count])
     case .labels:
       return json(["labels": [["id": destination, "name": "Travel", "type": "user"],

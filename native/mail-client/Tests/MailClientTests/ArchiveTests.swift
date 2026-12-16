@@ -89,7 +89,7 @@
       self.url = url
     }
 
-    func body(id: String) -> String? {
+    func body(id: String, readOnly: Bool) -> String? {
       #"{"version":2,"id":"\#(id)","html":"<p onclick='hidden()'>Letter \#(id)</p>"}"#
     }
 
@@ -213,14 +213,14 @@
     let provider = ArchiveTranscript(scope: owner, target: "132", replies: [.offline, .ok])
     let mailbox = Mailbox(scope: owner, provider: provider, url: url)
     let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
-    let first = InboxModel(worker: worker)
-    let second = InboxModel(worker: worker)
+    let first = InboxModel(workers: [worker])
+    let second = InboxModel(workers: [worker])
     let a = Task { await first.observe(profile: "personal") }
     let b = Task { await second.observe(profile: "personal") }
     defer { a.cancel(); b.cancel() }
     while first.snapshot == nil || second.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
-    first.select("132")
-    second.select("m1")
+    first.select(first.snapshot?.rows.first { $0.message.id == "132" }?.id)
+    second.select(second.snapshot?.rows.first { $0.message.id == "m1" }?.id)
     while first.body == nil || second.body == nil { try await Task.sleep(for: .milliseconds(5)) }
     #expect(first.body?.plainText == "Letter 132")
     #expect(second.body?.rich?.document.contains("Letter m1") == true)
@@ -232,7 +232,7 @@
       try await Task.sleep(for: .milliseconds(5))
     }
     #expect(first.selection == nil && first.body == nil)
-    #expect(second.selection == "m1" && !second.canUndo)
+    #expect(second.selection?.message == "m1" && !second.canUndo)
     #expect(second.snapshot?.rows.map(\.message.id) == ["m1"])
     second.select(nil)
     #expect(second.body == nil && !second.canArchive)
@@ -259,18 +259,18 @@
     let fixture = AssistanceFixture()
     fixture.allowed = ["personal"]
     fixture.holdResponse = true
-    let model = InboxModel(worker: worker, assistance: fixture.settings)
+    let model = InboxModel(workers: [worker], assistance: fixture.settings)
     let session = try #require(model.assistance)
     let observing = Task { await model.observe(profile: "personal") }
     defer { observing.cancel() }
     while model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
-    model.select("132")
+    model.select(model.snapshot?.rows.first { $0.message.id == "132" }?.id)
     while model.body == nil { try await Task.sleep(for: .milliseconds(5)) }
     #expect(fixture.inputs.isEmpty)
     model.assist(message: "132")
     let old = session.task
     while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
-    model.select("m1")
+    model.select(model.snapshot?.rows.first { $0.message.id == "m1" }?.id)
     #expect(session.state == .idle)
     while model.body == nil { try await Task.sleep(for: .milliseconds(5)) }
     model.assist(message: "m1", translateTo: "de")

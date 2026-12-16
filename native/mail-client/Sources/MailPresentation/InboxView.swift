@@ -37,16 +37,26 @@ struct MailColors {
 
 public struct InboxConnection {
   let address: String
-  let worker: MailboxWorker
+  let workers: [MailboxWorker]
+  let readOnly: Bool
   let assistance: AssistanceSettings?
   let reconnect: () async -> Void
 
   public init(address: String, worker: MailboxWorker, assistance: AssistanceSettings? = nil,
     reconnect: @escaping () async -> Void) {
     self.address = address
-    self.worker = worker
+    workers = [worker]
+    readOnly = false
     self.assistance = assistance
     self.reconnect = reconnect
+  }
+
+  public init(readOnlyInboxes: [InboxConnection]) {
+    address = "All Inboxes"
+    readOnly = true
+    workers = readOnlyInboxes.flatMap(\.workers)
+    assistance = nil
+    reconnect = {}
   }
 }
 
@@ -65,11 +75,13 @@ public struct InboxView<Document: View>: View {
   public var body: some View {
     if connections.indices.contains(connection) {
       MailWindow(
-        model: InboxModel(worker: connections[connection].worker, assistance: connections[connection].assistance),
+        model: InboxModel(workers: connections[connection].workers, readOnly: connections[connection].readOnly,
+          assistance: connections[connection].assistance),
         connections: connections,
         connection: $connection, render: render
       )
-      .id(ObjectIdentifier(connections[connection].worker))
+      .id(connections[connection].workers.map(ObjectIdentifier.init))
+      .id(connections[connection].readOnly)
     }
   }
 }
@@ -141,7 +153,7 @@ private struct MailWindow<Document: View>: View {
       }
     }
     .tint(colors.primary)
-    .task(id: attempt) { await model.observe(profile: connections[connection].worker.scope.profile ?? "personal") }
+    .task(id: attempt) { await model.observe(profile: connections[connection].workers.first?.scope.profile ?? "personal") }
   }
 
   private var columns: some View {
@@ -216,7 +228,7 @@ private struct MailWindow<Document: View>: View {
   @ViewBuilder private func detail(narrow: Bool = false) -> some View {
     if let message = model.selected?.message {
       Reader(render: render, model: model, message: message, compact: compact, narrow: narrow)
-        .id(message.id)
+        .id(model.selection)
     } else {
       Text("No Thread Selected").font(scale == 1 ? .title3 : .body).foregroundStyle(colors.secondary)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -238,7 +250,7 @@ private struct MailWindow<Document: View>: View {
             #endif
             Text(subtitle).font(scale == 1 ? .subheadline : .footnote).foregroundStyle(colors.secondary)
           }
-          if snapshot.cacheOnly {
+          if model.readOnly {
             Text("Read only until refreshed").font(.caption)
           }
           if model.actionFailed {
@@ -255,7 +267,7 @@ private struct MailWindow<Document: View>: View {
         .padding(.bottom, 10).padding(.horizontal, 14 * scale)
         ScrollView {
           LazyVStack(spacing: 0) {
-            ForEach(snapshot.rows.enumerated(), id: \.element.message.id) { index, row in
+            ForEach(snapshot.rows.enumerated(), id: \.element.id) { index, row in
               let day = row.message.day
               if index == 0 || day != snapshot.rows[index - 1].message.day {
                 HStack(spacing: 10) {
@@ -269,7 +281,7 @@ private struct MailWindow<Document: View>: View {
                 .padding(.horizontal, compact ? 4 : 10 * scale)
               }
               let next = snapshot.rows.indices.contains(index + 1) ? snapshot.rows[index + 1].message : nil
-              messageRow(row.message, separator: next?.day == day)
+              messageRow(row, separator: next?.day == day)
             }
           }.padding(.horizontal, compact ? 16 : 6 * scale)
         }
@@ -312,12 +324,13 @@ private struct MailWindow<Document: View>: View {
     }
   }
 
-  private func messageRow(_ message: InboxMessage, separator: Bool) -> some View {
-    let selected = !compact && model.selection == message.id
+  private func messageRow(_ row: MailboxProjection.Row, separator: Bool) -> some View {
+    let message = row.message
+    let selected = !compact && model.selection == row.id
     let dot: CGFloat = compact ? 9 : 8 * scale
     let rowHeight: CGFloat = scale > 1 && !selected && separator ? 69 : 68
     return Button {
-      model.select(message.id)
+      model.select(row.id)
     } label: {
       HStack(alignment: .top, spacing: compact ? 7 : 6) {
         Circle().fill(selected ? .white : colors.unread)

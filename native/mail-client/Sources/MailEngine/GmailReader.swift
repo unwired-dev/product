@@ -1,4 +1,5 @@
 import Foundation
+import MailContent
 import MailDomain
 
 extension InboxMessage {
@@ -123,6 +124,23 @@ struct GmailReader: Sendable {
     return value
   }
 
+  func body(_ message: InboxMessage) async throws -> CachedBody {
+    struct Full: Decodable {
+      let id, threadId: String
+      let payload: GmailPart
+    }
+    let target = GmailMessageID(scope: transport.scope, id: message.id, threadId: message.threadId)
+    let full: Full = try decode(await transport.request(.body(target, part: nil)))
+    guard full.id == target.id, full.threadId == target.threadId else { throw MailboxFailure.invalidated }
+    @Sendable func fetch(_ part: String) async throws -> GmailPart.Body {
+      try decode(await transport.request(.body(target, part: part)))
+    }
+    let html = try await full.payload.text("text/html", fetch: fetch)
+    let text = try await full.payload.text("text/plain", fetch: fetch)
+    guard html != nil || text != nil else { throw MailboxFailure.unavailable }
+    return CachedBody(version: 2, id: target.id, text: text, html: html, excluded: nil, images: nil, attachments: nil)
+  }
+
   func profile() async throws -> Profile {
     let profile: Profile = try decode(await transport.request(.profile))
     guard UInt64(profile.historyId) != nil, (profile.messagesTotal ?? 0) >= 0 else {
@@ -166,6 +184,14 @@ struct GmailReader: Sendable {
       }
       return rows.sorted(by: InboxMessage.newer)
     }
+  }
+
+  func search(_ query: String) async throws -> (rows: [InboxMessage], limited: Bool) {
+    let listing: Listing = try decode(await transport.request(.search(query)))
+    let ids = listing.messages ?? []
+    guard ids.count <= 50 else { throw MailboxFailure.unavailable }
+    let rows = try await fetch(Set(ids.map(\.id)))
+    return (rows.filter { $0.inView("ALL_MAIL") }, listing.nextPageToken != nil)
   }
 
   // A nil page rejects only a saved continuation. Other failures preserve it.
