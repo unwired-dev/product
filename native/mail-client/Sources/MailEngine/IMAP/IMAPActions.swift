@@ -65,6 +65,10 @@ extension IMAPState {
     }
   }
 
+  private func canMove(to destination: String) -> Bool {
+    capabilities?.moves == true && folders.contains { $0.selectable && $0.name.utf8.elementsEqual(destination.utf8) }
+  }
+
   mutating func enqueue(_ action: GmailAction, id: UUID, message: Message, owner: MailboxOwner,
     choices: [String: String] = [:]) throws {
     let kind = Pending.Change(action).kind
@@ -82,9 +86,7 @@ extension IMAPState {
     guard item.valid, pending?.contains(where: { $0.message.id == message.id && $0.action.destination != nil }) != true
     else { throw MailboxFailure.invalidated }
     if let destination {
-      guard capabilities?.moves == true, folders.contains(where: {
-        $0.selectable && $0.name.utf8.elementsEqual(destination.utf8)
-      }) else { throw MailboxFailure.unavailable }
+      guard canMove(to: destination) else { throw MailboxFailure.unavailable }
       if let partial = partialCopies?.first(where: {
         $0.matches(owner, source: message.id, target: destination)
       }) {
@@ -233,8 +235,10 @@ extension IMAPReader {
 
 extension IMAPState {
   func permits(_ id: UUID, original: InboxMessage) -> Bool {
-    pending?.contains { $0.id == id.uuidString && $0.attempts == 0 } == true
-      || relocations?.last { $0.from == original.id }?.to != nil
+    if pending?.contains(where: { $0.id == id.uuidString && $0.attempts == 0 }) == true { return true }
+    guard canMove(to: "INBOX"), let target = try? restoreTarget(original) else { return false }
+    return target.valid && target.folder != "INBOX"
+      && pending?.contains { $0.message.id == target.id && $0.action.destination != nil } != true
   }
 
   mutating func undo(_ id: UUID, original: InboxMessage, owner: MailboxOwner) throws {
@@ -242,12 +246,16 @@ extension IMAPState {
       pending?.remove(at: index)
       return
     }
+    let message = try restoreTarget(original)
+    try enqueue(.restore(from: message.folder), id: UUID(), message: message, owner: owner)
+  }
+
+  private func restoreTarget(_ original: InboxMessage) throws -> Message {
     guard let target = relocations?.last(where: { $0.from == original.id })?.to else { throw MailboxFailure.invalidated }
     let parts = target.split(separator: ".", maxSplits: 2)
     guard parts.count == 3, let validity = UInt32(parts[0]), let uid = UInt32(parts[1]) else { throw MailboxFailure.invalidated }
-    let message = Message(id: target, folder: String(parts[2]), uidValidity: validity, uid: uid,
+    return Message(id: target, folder: String(parts[2]), uidValidity: validity, uid: uid,
       sender: original.sender, address: original.address, subject: original.subject, preview: original.preview,
       receivedAt: original.receivedAt, unread: original.unread)
-    try enqueue(.restore(from: message.folder), id: UUID(), message: message, owner: owner)
   }
 }

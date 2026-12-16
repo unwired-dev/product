@@ -78,6 +78,7 @@ public enum GmailRequest: Sendable {
   case history(after: String)
   case list(label: String?, pageToken: String?)
   case metadata(GmailMessageID)
+  case body(GmailMessageID, part: String?)
   case modify(GmailMessageID, add: [String], remove: [String])
 }
 

@@ -23,6 +23,12 @@ public actor SearchCoordinator {
     let inbox: MailboxWorker.Inbox
   }
 
+  private enum Update: Sendable {
+    case subscribe(MailboxWorker.Inbox)
+    case snapshot(MailboxWorker.Snapshot)
+  }
+
+  private var observer: AsyncStream<Update>.Continuation?
   private let workers: [MailboxWorker]
   private nonisolated let account: MailboxScope.Account
   private let profile: String
@@ -47,6 +53,7 @@ public actor SearchCoordinator {
 
   public func close() async {
     closed = true
+    observer?.finish()
     request = UUID()
     current = MailboxProjection()
     selection = []
@@ -83,6 +90,11 @@ public actor SearchCoordinator {
     let inbox = try await worker.open(profile: profile)
     do { try check(token) }
     catch { await worker.close(inbox); throw error }
+    if let existing = sources[worker.scope] {
+      await worker.close(inbox)
+      try check(token)
+      return existing
+    }
     let source = Source(worker: worker, inbox: inbox)
     sources[worker.scope] = source
     return source
@@ -100,6 +112,7 @@ public actor SearchCoordinator {
     pins: Set<MailboxProjection.PinID> = [],
     saved: @Sendable (MailboxProjection) -> Void = { _ in }) async throws -> MailboxProjection
   {
+    guard observer == nil, !changing else { throw MailboxFailure.conflict }
     let token = UUID()
     request = token
     try check(token)
@@ -236,6 +249,7 @@ public actor SearchCoordinator {
   public func apply(_ action: Action) async throws -> Outcome {
     guard let (change, selected) = plan(action) else { throw MailboxFailure.invalidated }
     changing = true
+    if observer == nil { request = UUID() }
     defer { changing = false }
     selection = []
     receipts = [:]
@@ -265,7 +279,8 @@ public actor SearchCoordinator {
 
   public func canUndo() async -> Bool {
     guard !closed, !receipts.isEmpty else { return false }
-    for (scope, undo) in receipts {
+    let checking = receipts
+    for (scope, undo) in checking {
       guard let source = sources[scope] else { return false }
       do {
         guard try await source.worker.permits(undo, in: source.inbox) else { return false }
@@ -274,12 +289,13 @@ public actor SearchCoordinator {
         return false
       }
     }
-    return !closed
+    return !closed && checking.mapValues(\.id) == receipts.mapValues(\.id)
   }
 
   public func undo() async throws -> Outcome {
     guard !changing, !closed, !receipts.isEmpty else { throw MailboxFailure.invalidated }
     changing = true
+    if observer == nil { request = UUID() }
     defer { changing = false }
     guard await canUndo() else { throw revoked ? MailboxFailure.deviceRevoked : .unavailable }
     var outcome = Outcome()
@@ -300,37 +316,53 @@ public actor SearchCoordinator {
 
 extension SearchCoordinator {
   /// Live Inbox subscriptions for both pilot hosts. Keep accepting commits from the other windows.
-  package func observeInboxes(_ show: @MainActor @Sendable (MailboxProjection) -> Void) async throws {
-    let token = request
-    var failures = [MailboxProjection.Coverage]()
-    var streams = [MailboxWorker.Inbox]()
+  package func observeInboxes(_ show: @MainActor @Sendable (MailboxProjection, Bool) -> Void) async throws {
+    guard observer == nil else { throw MailboxFailure.conflict }
+    let token = UUID()
+    request = token
+    try check(token)
+    let (updates, sink) = AsyncStream.makeStream(of: Update.self)
+    observer = sink
+    defer {
+      observer = nil
+      sink.finish()
+    }
+    var failures = [MailboxScope: MailboxProjection.Coverage]()
     for worker in workers {
-      do { streams.append(try await open(worker, token: token).inbox) }
+      do { sink.yield(.subscribe(try await open(worker, token: token).inbox)) }
       catch MailboxFailure.deviceRevoked {
         throw await revoke()
       } catch {
         var coverage = MailboxProjection.Coverage(scope: worker.scope)
         coverage.failure = error as? MailboxFailure ?? .unavailable
-        failures.append(coverage)
+        failures[worker.scope] = coverage
       }
     }
-    guard !streams.isEmpty else { throw MailboxFailure.unavailable }
+    try check(token)
+    guard !sources.isEmpty else { throw MailboxFailure.unavailable }
     try await withThrowingTaskGroup(of: Void.self) { group in
-      let (updates, sink) = AsyncStream.makeStream(of: MailboxWorker.Snapshot.self)
-      for inbox in streams {
-        group.addTask {
-          for await snapshot in inbox.snapshots { sink.yield(snapshot) }
-          sink.finish()
-        }
-      }
       defer { group.cancelAll() }
+      var subscribed = Set<UUID>()
       var latest = [MailboxScope: MailboxWorker.Snapshot]()
-      for await snapshot in updates {
+      for await update in updates {
         try check(token)
-        latest[snapshot.revision.scope] = snapshot
-        guard latest.count == streams.count else { continue }
-        current = MailboxProjection(inboxes: Array(latest.values), profile: profile, failures: failures)
-        await show(current)
+        switch update {
+        case .subscribe(let inbox):
+          guard subscribed.insert(inbox.id).inserted else { continue }
+          group.addTask {
+            for await snapshot in inbox.snapshots { sink.yield(.snapshot(snapshot)) }
+            sink.finish()
+          }
+        case .snapshot(let snapshot):
+          let scope = snapshot.revision.scope
+          latest[scope] = snapshot
+          failures[scope] = nil
+          guard latest.count + failures.count == workers.count else { continue }
+          current = MailboxProjection(inboxes: Array(latest.values), profile: profile, failures: Array(failures.values))
+          let ready = await canUndo()
+          try check(token)
+          await show(current, ready)
+        }
       }
     }
     try check(token)
@@ -339,9 +371,14 @@ extension SearchCoordinator {
   public func reconnect() async throws -> [MailboxScope: MailboxFailure] {
     var failures = [MailboxScope: MailboxFailure]()
     for worker in workers {
-      if revoked { throw MailboxFailure.deviceRevoked }
-      do { try await worker.reconnect() }
-      catch MailboxFailure.deviceRevoked {
+      try check(request)
+      do {
+        try await worker.reconnect()
+        if let observer, sources[worker.scope] == nil {
+          let source = try await open(worker, token: request)
+          observer.yield(.subscribe(source.inbox))
+        }
+      } catch MailboxFailure.deviceRevoked {
         throw await revoke()
       } catch { failures[worker.scope] = error as? MailboxFailure ?? .unavailable }
     }

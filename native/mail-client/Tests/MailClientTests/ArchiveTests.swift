@@ -89,7 +89,7 @@
       self.url = url
     }
 
-    func body(id: String) -> String? {
+    func body(id: String, readOnly: Bool) -> String? {
       #"{"version":2,"id":"\#(id)","html":"<p onclick='hidden()'>Letter \#(id)</p>"}"#
     }
 

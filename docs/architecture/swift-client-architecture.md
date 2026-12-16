@@ -276,11 +276,11 @@ issued inside the vault for an admitted Product Account and an authorized
 connection. The signed storage probe supplies the registration and controlled
 provider. The pilot apps have no production sign-in or second writer.
 
-| Maintained entry point                                | Swift capability                 | Shared implementation                                                                                                                                                               |
-| ----------------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `UnwiredPrivateInbox` store setup                     | The registration's mail cache    | `PrivateInboxStore.applicationStore()` owns the host directory and Keychain service. The probe substitutes a disposable namespace.                                                  |
-| `UnwiredRegistration.openMailbox` and `commitMailbox` | `MailboxStore.read` and `commit` | `RegistrationStore` checks revocation, generation and access. `PrivateInboxStore` checks the revision under the file lock and seals the same document.                              |
-| `UnwiredRegistration.gmailRequest` and `gmailModify`  | `GmailTransport.request`         | The vault calls `gmail` for profile, labels, listings, history and metadata and `gmailModify` for label changes. The adapter exposes no URL, headers, arbitrary body or credential. |
+| Maintained entry point                                | Swift capability                 | Shared implementation                                                                                                                                                              |
+| ----------------------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UnwiredPrivateInbox` store setup                     | The registration's mail cache    | `PrivateInboxStore.applicationStore()` owns the host directory and Keychain service. The probe substitutes a disposable namespace.                                                 |
+| `UnwiredRegistration.openMailbox` and `commitMailbox` | `MailboxStore.read` and `commit` | `RegistrationStore` checks revocation, generation and access. `PrivateInboxStore` checks the revision under the file lock and seals the same document.                             |
+| `UnwiredRegistration.gmailRequest` and `gmailModify`  | `GmailTransport.request`         | The vault calls `gmail` for profile, labels, listings, history, metadata and body parts, and `gmailModify` for label changes. The adapter accepts no arbitrary URL or credentials. |
 
 Each revision carries the account, connection, epoch and generation it was
 read from. A commit to a different scope fails before file access. A refused
@@ -420,8 +420,12 @@ Create a [SearchCoordinator](../../native/mail-client/Sources/MailEngine/Queries
 for each window with the account, active Profile and shared workers. Close it before
 changing Profile or replacing the account. The pilot hosts bind their lists and
 reader to [MailboxProjection](../../native/mail-client/Sources/MailEngine/Queries/MailboxProjection.swift)
-row IDs. Two connections may use the same provider IDs. A row keeps the account,
-Profile, connection incarnation, generation, Thread and message identities.
+row IDs. The Swift engine owns row identity and coverage for both Apple pilots.
+The maintained clients keep their TypeScript policy under
+[ADR 0082](../adr/platform.md#adr-0082-separate-swift-mail-policy-from-vault-operations).
+A row combines the account, Profile, [Mailbox Connection](../domain/mailboxes.md)
+ID and epoch, registration generation, Thread, message ID and receipt time.
+The epoch distinguishes a recreated connection that reuses the same ID.
 The read-only All Inboxes comparison uses the real workers too. IMAP groups
 replies by their resolved conversation. Use the row's `pin` for storage so
 an existing UIDVALIDITY, UID and folder still identify the pinned message.
@@ -438,13 +442,18 @@ no body text. The last also sets `bodyFailure`. Readable metadata still matches.
 
 [Saved mail](../../native/mail-client/Sources/MailEngine/Queries/SavedMail.swift)
 checks cached views, downloaded segments, the replacement pass and pending
-changes without fetching bodies. It searches readable text from both alternatives
-in memory. Pass connectivity with the query. Online, the saved callback precedes
-the separate provider results. Another request supersedes the earlier one.
+changes without fetching bodies or changing cache eviction order. It searches
+readable text from both alternatives in memory. Pass connectivity with the query.
+Online, the saved callback precedes the separate provider results. Another request supersedes the earlier one.
 Gmail sends the original query as the existing messages.list
 [`q` parameter](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list)
-and marks a continuation after the first 50 results as limited. Graph and IMAP
-use their existing readers. Pins list saved mail only.
+and marks a continuation after the first 50 results as limited. Opening an
+uncached Gmail match requests the [full message](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/get)
+and any separately stored [text part](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages.attachments/get).
+Only messages retained in a cached view can enter the encrypted body cache.
+This covers text in search results. The [Gmail reader follow-up](https://github.com/unwired-dev/product/issues/4335)
+owns fresh Inbox arrivals and attachment descriptors.
+Graph reports the 1,000-result ceiling as limited. Pins list saved mail only.
 
 [MailCollections](../../native/mail-client/Sources/MailEngine/Queries/MailCollections.swift)
 opens the maintained [Saved Searches](../../packages/mail-core/src/saved-searches.ts)

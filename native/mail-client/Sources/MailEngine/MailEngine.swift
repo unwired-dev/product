@@ -50,9 +50,9 @@ extension MailboxWorker {
     return try await content(row, in: inbox).0
   }
 
-  func cachedBody(_ id: String) async throws -> CachedBody? {
+  func cachedBody(_ id: String, readOnly: Bool = false) async throws -> CachedBody? {
     guard let store = mailbox as? any CachedBodyStore,
-      let source = try await reads.body(store, id: id),
+      let source = try await reads.body(store, id: id, readOnly: readOnly),
       source.utf8.count <= 40 * 1024 * 1024,
       let body = try? JSONDecoder().decode(CachedBody.self, from: Data(source.utf8)),
       body.version == 2, body.id == id, body.excluded != true
@@ -75,8 +75,22 @@ extension MailboxWorker {
     let saved = cached?.presentation()
     try Task.checkCancellation()
     guard let graph else {
-      guard let saved else { throw MailboxFailure.unavailable }
-      return (saved.body, [], nil)
+      if let saved { return (saved.body, [], nil) }
+      guard imap == nil, row.searchRevision != nil else { throw MailboxFailure.unavailable }
+      let access = try await bodyAccess(row, in: inbox)
+      guard !access.cacheOnly else { throw MailboxFailure.unavailable }
+      let reader = try gmail
+      let body = try await BodyReads.shared.load(scope) { try await reader.body(row.message) }
+      try Task.checkCancellation()
+      let current = try await bodyAccess(row, in: inbox)
+      guard !current.cacheOnly else { throw MailboxFailure.invalidated }
+      if let revision = access.admission, revision == current.admission, let store = mailbox as? any WritableBodyStore {
+        let data = try JSONEncoder().encode(body)
+        do { try await store.cache(String(decoding: data, as: UTF8.self), id: id, revision: revision) }
+        catch MailboxFailure.conflict { }
+        guard try await !bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
+      }
+      return (body.presentation().body, [], nil)
     }
     let access = try await bodyAccess(row, in: inbox)
     // Older v2 descriptors have only the MIME path. Refresh them before

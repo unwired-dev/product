@@ -87,6 +87,7 @@
         }
         return longest
       }
+      defer { probe.cancel() }
       var samples = [Duration]()
       for _ in 0..<50 {
         let start = ContinuousClock.now

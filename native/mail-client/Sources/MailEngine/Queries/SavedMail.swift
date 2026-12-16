@@ -96,7 +96,7 @@ extension MailboxWorker {
         guard query.selects(message) else { continue }
         var body: String?
         do {
-          body = try await cachedBody(message.id)?.searchable
+          body = try await cachedBody(message.id, readOnly: true)?.searchable
           available = body != nil
           coverage.checkedBodies += 1
           if body != nil { coverage.savedBodies += 1 }

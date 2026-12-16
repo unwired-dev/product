@@ -81,6 +81,7 @@ public struct InboxView<Document: View>: View {
         connection: $connection, render: render
       )
       .id(connections[connection].workers.map(ObjectIdentifier.init))
+      .id(connections[connection].readOnly)
     }
   }
 }

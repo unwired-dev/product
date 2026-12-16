@@ -113,6 +113,10 @@ extension PrivateInboxTests {
     #expect(google.gmailRequests.last?.absoluteString.hasSuffix("labelIds=INBOX&maxResults=50&pageToken=a%2Bb") == true)
     _ = try await adapter.request(.metadata(message))
     #expect(google.gmailRequests.last?.absoluteString.contains("/messages/101?format=metadata&metadataHeaders=From") == true)
+    _ = try await adapter.request(.body(message, part: nil))
+    #expect(google.gmailRequests.last?.absoluteString.hasSuffix("/messages/101?format=full") == true)
+    _ = try await adapter.request(.body(message, part: "part_1"))
+    #expect(google.gmailRequests.last?.path.hasSuffix("/messages/101/attachments/part_1") == true)
     _ = try await adapter.request(.history(after: "123"))
     #expect(google.gmailRequests.last?.absoluteString.hasSuffix("/history?startHistoryId=123&maxResults=100") == true)
     _ = try await adapter.request(.list(label: nil, pageToken: "a+b"))
@@ -173,7 +177,7 @@ extension PrivateInboxTests {
     revoked = true
     await #expect(throws: MailboxFailure.deviceRevoked) { try await other.read() }
     #expect(try store.load() == nil)
-    #expect(google.gmailRequests.count == 7)
+    #expect(google.gmailRequests.count == 9)
   }
 }
 
@@ -249,12 +253,23 @@ extension PrivateInboxTests {
   var updates = window.snapshots.makeAsyncIterator()
   let cached = try #require(await updates.next()?.rows.first)
   #expect(try await reopened.reader(cached, in: window).plainText == "Private itinerary")
+  let directory = folder.appendingPathComponent("mailboxes/\(connection)/bodies")
+  let file = try #require(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first)
+  func modified() throws -> Date? {
+    try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date
+  }
+  let old = Date(timeIntervalSince1970: 1234567890)
+  try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: file.path)
+  try #require(try modified() == old)
   let files = try adapter.collections(account: account)
   let collections = MailCollections(files, profile: "default", workers: [reopened])
   try await collections.save(name: "Trips", query: "itinerary", view: .inboxes)
   let search = try #require(try await collections.searches().first)
   let coordinator = try SearchCoordinator(account: account, profile: "default", workers: [reopened])
   let match = try #require(try await coordinator.project(search, online: false).rows.first)
+  #expect(try modified() == old)
+  #expect(try await coordinator.reader(match.id).plainText == "Private itinerary")
+  #expect(try modified() != old)
   try await collections.pin(match.pin, pinned: true)
   let pins = try await coordinator.project(.pins, pins: collections.pinned())
   #expect(pins.rows.map(\.id) == [match.id])

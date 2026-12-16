@@ -114,7 +114,7 @@ extension GraphReader {
     guard !rendered.plainText.isEmpty || rendered.rich != nil || !attachments.isEmpty else {
       throw failure ?? MailboxFailure.unavailable
     }
-    if let revision, let store = transport as? any GraphBodyStore {
+    if let revision, let store = transport as? any WritableBodyStore {
       let cached = CachedBody(version: 2, id: id, text: text, html: html, excluded: nil,
         images: listed ? resolved : nil, attachments: listed ? attachments : nil)
       let data = try JSONEncoder().encode(cached)

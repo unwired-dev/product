@@ -1,4 +1,5 @@
 import Foundation
+import MailContent
 import MailDomain
 
 extension InboxMessage {
@@ -121,6 +122,23 @@ struct GmailReader: Sendable {
       let value = try? JSONDecoder().decode(T.self, from: Data(reply.body.utf8))
     else { throw MailboxFailure.unavailable }
     return value
+  }
+
+  func body(_ message: InboxMessage) async throws -> CachedBody {
+    struct Full: Decodable {
+      let id, threadId: String
+      let payload: GmailPart
+    }
+    let target = GmailMessageID(scope: transport.scope, id: message.id, threadId: message.threadId)
+    let full: Full = try decode(await transport.request(.body(target, part: nil)))
+    guard full.id == target.id, full.threadId == target.threadId else { throw MailboxFailure.invalidated }
+    @Sendable func fetch(_ part: String) async throws -> GmailPart.Body {
+      try decode(await transport.request(.body(target, part: part)))
+    }
+    let html = try await full.payload.text("text/html", fetch: fetch)
+    let text = try await full.payload.text("text/plain", fetch: fetch)
+    guard html != nil || text != nil else { throw MailboxFailure.unavailable }
+    return CachedBody(version: 2, id: target.id, text: text, html: html, excluded: nil, images: nil, attachments: nil)
   }
 
   func profile() async throws -> Profile {

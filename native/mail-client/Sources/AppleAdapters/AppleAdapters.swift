@@ -66,6 +66,9 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
     case .labels: operation = .labels
     case .history(let id): operation = .history(after: id)
     case .list(let label, let token): operation = .list(label: label, pageToken: token)
+    case .body(let message, let part):
+      guard message.scope == scope else { throw .invalidated }
+      operation = .body(message: message.id, part: part)
     case .metadata(let message):
       guard message.scope == scope else { throw .invalidated }
       operation = .metadata(message: message.id)
@@ -120,9 +123,9 @@ extension AppleMailbox {
   }
 }
 
-extension AppleMailbox: GraphBodyStore {
-  public func body(id: String) async throws(MailboxFailure) -> String? {
-    do { return try await access.body(id: id) } catch { throw failure(error) }
+extension AppleMailbox: WritableBodyStore {
+  public func body(id: String, readOnly: Bool) async throws(MailboxFailure) -> String? {
+    do { return try await access.body(id: id, readOnly: readOnly) } catch { throw failure(error) }
   }
 
   public func cache(_ document: String, id: String, revision: MailboxRevision) async throws(MailboxFailure) {

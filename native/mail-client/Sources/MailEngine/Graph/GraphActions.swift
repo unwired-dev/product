@@ -160,7 +160,7 @@ extension GraphReader {
         rows[item.id] = try item.row(roles[parent] ?? parent)
       }
       guard let next = page.next, rows.count < 1000 else {
-        return (Array(rows.values.sorted(by: InboxMessage.newer).prefix(1000)), page.next != nil || rows.count > 1000)
+        return (Array(rows.values.sorted(by: InboxMessage.newer).prefix(1000)), rows.count >= 1000)
       }
       url = next
     }

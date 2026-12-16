@@ -6,7 +6,7 @@ import Testing
 
 // Replay the page offsets and lost writes from gmail-history.test.ts. Only the
 // transport and disk are substituted. A new worker sees only committed bytes.
-actor Gmail: GmailTransport, GmailHistoryStore {
+actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   let scope = MailboxScope(account: "test", connection: UUID().uuidString, epoch: "1", generation: "1")
   private var document: String?
   private var revision = 0
@@ -15,6 +15,8 @@ actor Gmail: GmailTransport, GmailHistoryStore {
   private var destination = "Label_1"
   private var head = 1
   private var rejectCommit = false
+  private var unreadable = false
+  func interruptRead() { unreadable = true }
   private var rejectToken = false
   private var failures = 0
   private var lost = false
@@ -24,6 +26,13 @@ actor Gmail: GmailTransport, GmailHistoryStore {
   private(set) var pages = [Int]()
   private(set) var effects = 0
   private(set) var requests = 0
+  private(set) var savedBodies = [String: String]()
+
+  func body(id: String, readOnly: Bool) -> String? { savedBodies[id] }
+  func cache(_ document: String, id: String, revision: MailboxRevision) throws(MailboxFailure) {
+    guard revision == read().revision else { throw .conflict }
+    savedBodies[id] = document
+  }
 
   init(count: Int) {
     for index in 1...count { labels[String(index)] = ["INBOX", "UNREAD", "Label_2"] }
@@ -32,7 +41,8 @@ actor Gmail: GmailTransport, GmailHistoryStore {
   func worker() -> MailboxWorker { MailboxWorker(mailbox: self, profile: "personal") }
 
   func read() -> MailboxDocument {
-    MailboxDocument(revision: .init(scope: scope, number: revision), document: document, cacheOnly: false)
+    defer { unreadable = false }
+    return MailboxDocument(revision: .init(scope: scope, number: revision), document: unreadable ? nil : document, cacheOnly: false)
   }
 
   func segment(_ name: String) throws(MailboxFailure) -> String {
@@ -100,7 +110,23 @@ actor Gmail: GmailTransport, GmailHistoryStore {
     switch request {
     case .search(let text):
       guard text == "invoice" else { throw .invalidated }
-      return json(["messages": [["id": "1"]], "nextPageToken": "more"])
+      return json(["messages": labels.keys.map { ["id": $0] }, "nextPageToken": "more"])
+    case .body(let message, let part):
+      guard message.scope == scope else { throw .invalidated }
+      let bytes = Data("Invoice \(message.id)".utf8)
+      if let part {
+        guard part == "text" else { throw .invalidated }
+        return json(["size": bytes.count, "data": bytes.base64EncodedString()])
+      }
+      let payload: [String: Any] = [
+        "mimeType": "multipart/mixed",
+        "headers": [["name": "Content-Type", "value": "multipart/mixed; boundary=example"]],
+        "parts": [
+          ["mimeType": "text/plain", "filename": "attached.txt", "body": ["attachmentId": "file", "size": 20]],
+          ["mimeType": "text/plain", "body": ["attachmentId": "text", "size": bytes.count]],
+        ],
+      ]
+      return json(["id": message.id, "threadId": message.threadId, "payload": payload])
     case .profile: return json(["historyId": String(head), "messagesTotal": labels.count])
     case .labels:
       return json(["labels": [["id": destination, "name": "Travel", "type": "user"],

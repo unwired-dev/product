@@ -13,7 +13,8 @@ import Observation
   private(set) var unavailable = false
   private(set) var saving = false
   private(set) var readerFailed = false
-  private(set) var actionFailed = false
+  private var failed = false
+  var actionFailed: Bool { failed || snapshot?.coverage.contains { $0.failure != nil } == true }
   private var archived = false
   private let comparison: Bool
   var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
@@ -42,27 +43,39 @@ import Observation
   private var canChange: Bool { !saving && !readOnly }
 
   func observe(profile: String) async {
-    unavailable = false
+    let coordinator: SearchCoordinator
     do {
       guard let account = workers.first?.scope.account else { throw MailboxFailure.unavailable }
-      let coordinator = try SearchCoordinator(account: account, profile: profile, workers: workers)
-      window = coordinator
-      try await coordinator.observeInboxes { [weak self] value in
+      coordinator = try SearchCoordinator(account: account, profile: profile, workers: workers)
+    } catch { unavailable = true; return }
+    let previous = window
+    reset()
+    window = coordinator
+    unavailable = false
+    await previous?.close()
+    do {
+      try await coordinator.observeInboxes { [weak self] value, ready in
         guard let self, window === coordinator else { return }
         let subject = selected?.message.subject
         snapshot = value
+        if !saving { archived = ready }
         if subject != selected?.message.subject { assistance?.cancel() }
         if selection != nil && selected == nil { select(nil) }
-        if value.coverage.contains(where: { $0.failure != nil }) { actionFailed = true }
       }
-    } catch { unavailable = !Task.isCancelled }
+    } catch {
+      if window === coordinator { unavailable = !Task.isCancelled }
+    }
+    if window === coordinator { reset() }
+    await coordinator.close()
+  }
+
+  private func reset() {
     select(nil)
-    let previous = window
     window = nil
     snapshot = nil
+    saving = false
     archived = false
-    actionFailed = false
-    await previous?.close()
+    failed = false
   }
 
   func select(_ id: MailboxProjection.ID?) {
@@ -86,9 +99,20 @@ import Observation
   }
 
   func reconnect() async {
-    actionFailed = false
-    do { actionFailed = try await window?.reconnect().isEmpty == false }
-    catch { actionFailed = true }
+    guard let window else { return }
+    failed = false
+    await refresh(window)
+  }
+
+  private func refresh(_ window: SearchCoordinator) async {
+    do {
+      let failures = try await window.reconnect()
+      if self.window === window && !failures.isEmpty { failed = true }
+    } catch {
+      if self.window === window { failed = true }
+    }
+    let ready = await window.canUndo()
+    if self.window === window { archived = ready }
   }
 
   func archive() {
@@ -107,20 +131,20 @@ import Observation
   private func apply(_ change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome) {
     guard let window else { return }
     saving = true
-    actionFailed = false
+    failed = false
     Task {
-      defer { saving = false }
+      defer { if self.window === window { saving = false } }
       do {
         let outcome = try await change(window)
-        if self.window === window {
-          actionFailed = !outcome.failures.isEmpty
-          archived = outcome.hasUndo
-        }
-        let failures = try await window.reconnect()
-        if self.window === window && !failures.isEmpty { actionFailed = true }
+        guard self.window === window else { return }
+        failed = !outcome.failures.isEmpty
+        await refresh(window)
+      } catch {
+        guard self.window === window else { return }
+        failed = true
         let ready = await window.canUndo()
         if self.window === window { archived = ready }
-      } catch { actionFailed = true }
+      }
     }
   }
 }

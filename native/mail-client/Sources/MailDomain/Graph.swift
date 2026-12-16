@@ -19,7 +19,3 @@ public protocol GraphTransport: MailboxStore, AttachmentStore {
   var isMicrosoft: Bool { get }
   func graph(_ request: GraphRequest) async throws(MailboxFailure) -> GmailReply
 }
-
-public protocol GraphBodyStore: CachedBodyStore {
-  func cache(_ document: String, id: String, revision: MailboxRevision) async throws(MailboxFailure)
-}

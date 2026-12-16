@@ -7,7 +7,7 @@
 
   // Keep the maintained Graph fixture alive across worker restarts. Only
   // storage is substituted here. The hosted suite exercises the vault.
-  actor Outlook: GraphTransport, GmailHistoryStore, GraphBodyStore {
+  actor Outlook: GraphTransport, GmailHistoryStore, WritableBodyStore {
     let scope = MailboxScope(account: "test", connection: UUID().uuidString, epoch: "1", generation: "1")
     let isMicrosoft = true
     let provider = Process()
@@ -175,7 +175,7 @@
     }
 
     func offline() { cacheOnly = true }
-    func body(id: String) -> String? { bodies[id] }
+    func body(id: String, readOnly: Bool) -> String? { bodies[id] }
 
     func cache(_ document: String, id: String, revision: MailboxRevision) throws(MailboxFailure) {
       guard revision.number == self.revision else { throw .conflict }
@@ -306,7 +306,7 @@
     #expect(try await worker.reader(styled, in: inbox).plainText == "Hello & welcome")
     let hit = try #require(try await worker.search("Transient", in: inbox).first)
     #expect(try await worker.reader(hit, in: inbox).plainText.contains("Synthetic body."))
-    #expect(await store.body(id: hit.message.id) == nil)
+    #expect(await store.body(id: hit.message.id, readOnly: true) == nil)
     let photo = try #require(rows.first { $0.message.subject == "Photo" })
     let online = try #require(try await worker.reader(photo, in: inbox).rich?.inlineImages[0])
     let count = await store.bodyReads

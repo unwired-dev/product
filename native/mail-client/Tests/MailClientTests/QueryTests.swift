@@ -1,5 +1,6 @@
 import Foundation
 import MailDomain
+import Observation
 @testable import MailEngine
 @testable import MailPresentation
 import Testing
@@ -18,7 +19,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
 
   private func row(_ id: String) -> InboxMessage {
     InboxMessage(id: id, threadId: "shared", sender: "Óliver", address: "oliver@example.org",
-      subject: "Café \(id)", preview: "", receivedAt: "2026-10-10T12:00:00Z",
+      subject: "Café \(id)", preview: "", receivedAt: "2026-10-10T12:00:00.123Z",
       labels: ["INBOX", "UNREAD"], recipients: nil, attachment: true, list: nil)
   }
 
@@ -38,7 +39,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
     return String(decoding: data, as: UTF8.self)
   }
 
-  func body(id: String) throws -> String? {
+  func body(id: String, readOnly: Bool) throws -> String? {
     if id == "old" { throw MailboxFailure.unavailable }
     if id == "new" { return #"{"version":2,"id":"new","excluded":true,"text":"invoice"}"# }
     return #"{"version":2,"id":"returned","text":"plain","html":"<p>Invoice</p><p hidden>private</p>"}"#
@@ -56,7 +57,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let workers = [a.worker(), b.worker(), Offline("a", account: "other").worker(), Offline("locked", failure: .locked).worker(),
     MailboxWorker(mailbox: b, profile: "work")]
   let window = try SearchCoordinator(account: a.scope.account, profile: "personal", workers: workers)
-  let result = try await window.project(.inboxes, query: "from:oliver subject:cafe is:unread has:attachment after:2026/10/09")
+  let result = try await window.project(.inboxes, query: "from:oliver subject:cafe is:unread has:attachment after:2026/10/09 before:2026/10/12")
   #expect(result.coverage.count == 3)
   #expect(result.coverage.last?.failure == .locked)
   #expect(result.threads.count == 2 && result.rows.count == 6)
@@ -78,14 +79,19 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   await window.close()
 }
 
+@MainActor private func waitFor(_ ready: @escaping @MainActor @Sendable () -> Bool) async throws {
+  for await value in Observations(ready) where value { return }
+  throw CancellationError()
+}
+
 @Test(.timeLimit(.minutes(1))) @MainActor func revocationInvalidatesEveryConnection() async throws {
   let first = Offline("a", account: "revoked"), revoked = Offline("b", account: "revoked", failure: .deviceRevoked)
   let worker = first.worker()
   let other = InboxModel(workers: [worker])
   async let observing: Void = other.observe(profile: "personal")
-  while other.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+  try await waitFor { other.snapshot != nil }
   other.select(try #require(other.snapshot?.rows.first { $0.message.id == "returned" }?.id))
-  while other.body == nil { try await Task.sleep(for: .milliseconds(5)) }
+  try await waitFor { other.body != nil }
   let window = try SearchCoordinator(account: first.scope.account, profile: "personal",
     workers: [worker, revoked.worker()])
   let inbox = MailView.folder(connection: "a", name: "INBOX")
@@ -133,6 +139,103 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   await other.close()
 }
 
+@Test func gmailOpensServerMatchesAndCachesOnlyListedBodies() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  await store.change(["2"], to: ["INBOX"], event: "messagesAdded")
+  await store.change(["3"], to: ["TRASH"], event: "messagesAdded")
+  await store.change(["4"], to: ["SPAM"], event: "messagesAdded")
+  let window = try SearchCoordinator(account: store.scope.account, profile: "personal", workers: [worker])
+  let result = try await window.project(.inboxes, query: "invoice", online: true)
+  #expect(result.online.map(\.id.message) == ["2", "1"])
+  for row in result.online {
+    #expect(try await window.reader(row.id).plainText == "Invoice \(row.id.message)")
+  }
+  #expect(await Array(store.savedBodies.keys) == ["1"])
+  #expect(try await window.project(.inboxes, query: "invoice").rows.map(\.id.message) == ["1"])
+  await store.change((5...51).map(String.init), to: ["INBOX"], event: "messagesAdded")
+  let inbox = try await worker.open(profile: "personal")
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.search("invoice", in: inbox) }
+  await worker.close(inbox)
+  await window.close()
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func windowsCanUndoSeparateArchives() async throws {
+  let store = Gmail(count: 2)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let first = InboxModel(workers: [worker]), second = InboxModel(workers: [worker])
+  let a = Task { await first.observe(profile: "personal") }
+  let b = Task { await second.observe(profile: "personal") }
+  defer { a.cancel(); b.cancel() }
+  try await waitFor { first.snapshot != nil && second.snapshot != nil }
+  first.select(first.snapshot?.rows.first?.id)
+  first.archive()
+  try await waitFor { !first.saving && second.snapshot?.rows.count == 1 }
+  #expect(first.canUndo && !second.canUndo)
+  second.select(second.snapshot?.rows.first?.id)
+  second.archive()
+  try await waitFor { !second.saving && first.snapshot?.rows.isEmpty == true }
+  try #require(first.canUndo && second.canUndo)
+  first.restore()
+  try await waitFor { !first.saving && first.snapshot?.rows.count == 1 && second.snapshot?.rows.count == 1 }
+  #expect(second.snapshot?.rows.first?.message.id == "2")
+  #expect(!first.canUndo && second.canUndo)
+
+  // A rejection reported by the other window's Refresh only withdraws the affected receipt.
+  await store.failWrites(1)
+  first.select(first.snapshot?.rows.first?.id)
+  first.archive()
+  try await waitFor { !first.saving }
+  try #require(first.canUndo && first.actionFailed)
+  await store.change(["2"], to: nil, event: "messagesDeleted")
+  await second.reconnect()
+  try await waitFor { !first.canUndo }
+  #expect(second.canUndo)
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func refreshJoinsRecoveredMailbox() async throws {
+  let a = Gmail(count: 1), b = Gmail(count: 1)
+  let workers = [await a.worker(), await b.worker()]
+  for worker in workers { try await worker.refresh() }
+  await b.interruptRead()
+  let model = InboxModel(workers: workers)
+  let initial = Task { await model.observe(profile: "personal") }
+  defer { initial.cancel() }
+  try await waitFor { model.snapshot != nil }
+  #expect(model.actionFailed && model.snapshot?.rows.count == 1)
+  await model.reconnect()
+  try await waitFor { model.snapshot?.rows.count == 2 }
+  #expect(!model.actionFailed)
+  await b.change(["1"], to: ["INBOX"], event: "labelsRemoved")
+  try await workers[1].refresh()
+  try await waitFor { model.unread == 1 }
+  let replacement = Task { await model.observe(profile: "personal") }
+  defer { replacement.cancel() }
+  await initial.value
+  try await waitFor { model.snapshot != nil }
+  #expect(!model.unavailable && model.snapshot?.rows.count == 2)
+}
+
+@Test(.timeLimit(.minutes(1))) func actionSupersedesPendingProviderSearch() async throws {
+  let store = Gmail(count: 1)
+  let worker = await store.worker()
+  try await worker.refresh()
+  let window = try SearchCoordinator(account: store.scope.account, profile: "personal", workers: [worker])
+  let (saved, sink) = AsyncStream.makeStream(of: MailboxProjection.self)
+  let online = Task {
+    try await window.project(.inboxes, query: "is:unread", online: true) { sink.yield($0) }
+  }
+  var updates = saved.makeAsyncIterator()
+  let id = try #require(await updates.next()?.rows.first?.id)
+  try await window.select([id])
+  #expect(try await window.apply(.toggleRead).changed == 1)
+  await #expect(throws: MailboxFailure.cancelled) { try await online.value }
+  #expect(try await window.project(.inboxes, query: "is:unread").rows.isEmpty)
+  await window.close()
+}
+
 @Test(arguments: ["TRASH", "SPAM"]) func gmailSearchAfterLeavingAllMail(folder: String) async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
@@ -169,6 +272,18 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
 }
 
 #if os(macOS)
+  @Test func graphSearchDisclosesTerminalLimit() async throws {
+    let store = try Outlook(messages: 1000, pageSize: 50)
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    let capped = try await worker.providerSearch("Synthetic message", in: inbox)
+    #expect(capped.rows.count == 1000 && capped.limited)
+    let below = try await worker.providerSearch("Itinerary", in: inbox)
+    #expect(below.rows.count == 1 && !below.limited)
+    await worker.close(inbox)
+    await store.close()
+  }
+
   @Test func graphHistoryOverridesAnOlderWindow() async throws {
     let store = try Outlook()
     let worker = MailboxWorker(mailbox: store, profile: "personal")

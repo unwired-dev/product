@@ -52,6 +52,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   func reset() { validity += 1 }
   func resetArchive() { archiveValidity += 1 }
   func useCopy() { mode = "UIDPLUS" }
+  func moves(_ enabled: Bool) { mode = enabled ? "MOVE" : "IDLE" }
   func copies(_ count: Int) { sent = count }
   func duplicateRole() { ambiguous = true }
   func combineSentAndAll(_ value: Bool) { combined = value }
@@ -234,6 +235,12 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   try await worker.reconnect()
   #expect(await updates.next()?.permits(undo) == mapped)
   guard mapped else { return }
+  await store.moves(false)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await !worker.permits(undo, in: inbox))
+  await store.moves(true)
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await worker.permits(undo, in: inbox))
   try await worker.undo(undo, in: inbox)
   await store.interruptRefresh()
   await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }

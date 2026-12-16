@@ -74,7 +74,7 @@ public actor MailboxWorker {
       let message: InboxMessage
       let change: Pending.Change
     }
-    fileprivate let id = UUID()
+    let id = UUID()
     fileprivate let items: [Item]
     var count: Int { items.count }
   }
@@ -96,19 +96,23 @@ public actor MailboxWorker {
   private let now: @Sendable () -> Int64
   private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
   private var searches = [UUID: UUID]()
-  private var undoable: [UUID: UUID] = [:]
-  private var undoInFlight: UUID?
+  private var undoable = [UUID: Undo]()
+  private var undoInFlight = Set<UUID>()
   private var published: InboxState?
   private var latest = (revision: -1, cacheOnly: false, publication: 0)
   let reads = ReadScheduler()
-  private var gmail: GmailReader {
+  var gmail: GmailReader {
     get throws {
       guard graph == nil, imap == nil, let transport = mailbox as? any GmailTransport else { throw MailboxFailure.invalidated }
       return GmailReader(transport: transport, reads: reads)
     }
   }
   private var rejected: UUID? {
-    didSet { if rejected != oldValue { invalidateUndo() } }
+    didSet {
+      if let rejected {
+        undoable = undoable.filter { !$0.value.items.contains { $0.id == rejected } }
+      }
+    }
   }
   private var paused = false
   private let arrived: @Sendable ([InboxMessage]) -> Void
@@ -314,11 +318,6 @@ public actor MailboxWorker {
     return (base.cacheOnly, retained ? base.revision : nil)
   }
 
-  private func invalidateUndo() {
-    undoable.removeAll()
-    undoInFlight = nil
-  }
-
   public func archive(_ row: Row, in inbox: Inbox) async throws -> Undo {
     guard row.message.inView("INBOX"), let undo = try await organize(.archive, row, in: inbox)
     else { throw MailboxFailure.invalidated }
@@ -369,43 +368,39 @@ public actor MailboxWorker {
       if let folderState { state = folderState.snapshot() } else { state.pending = pending }
       return items
     }
-    invalidateUndo()
+    undoable[inbox.id] = nil
     guard items.count == rows.count, windows[inbox.id] != nil else { return nil }
     let receipt = Undo(items: items)
-    undoable[inbox.id] = receipt.id
+    undoable[inbox.id] = receipt
     return receipt
   }
 
   func permits(_ undo: Undo, in inbox: Inbox) async throws -> Bool {
     let (base, state) = try await read()
-    guard !base.cacheOnly, undoable[inbox.id] == undo.id else { return false }
+    guard !base.cacheOnly, undoable[inbox.id]?.id == undo.id, !undoInFlight.contains(undo.id) else { return false }
     return undo.items.allSatisfy { state.imap?.permits($0.id, original: $0.message) != false }
   }
 
   public func undo(_ undo: Undo, in inbox: Inbox) async throws {
-    guard undoable[inbox.id] == undo.id else { throw MailboxFailure.invalidated }
-    undoable[inbox.id] = nil
-    undoInFlight = undo.id
-    defer { if undoInFlight == undo.id { undoInFlight = nil } }
-    do {
-      try await update { state in
-        guard undoInFlight == undo.id else { throw MailboxFailure.invalidated }
-        if var current = state.imap {
-          for item in undo.items { try current.undo(item.id, original: item.message, owner: owner) }
-          state = current.snapshot()
-        } else {
-          var pending = state.pending ?? []
-          for item in undo.items {
-            try state.validate(item.message)
-            pending.append(Pending(id: UUID(), owner: owner, message: item.message, action: item.change))
-          }
-          state.pending = pending
-        }
-      }
-    } catch {
-      if windows[inbox.id] != nil, undoInFlight == undo.id { undoable[inbox.id] = undo.id }
-      throw error
+    guard undoable[inbox.id]?.id == undo.id, undoInFlight.insert(undo.id).inserted else {
+      throw MailboxFailure.invalidated
     }
+    defer { undoInFlight.remove(undo.id) }
+    try await update { state in
+      guard undoable[inbox.id]?.id == undo.id else { throw MailboxFailure.invalidated }
+      if var current = state.imap {
+        for item in undo.items { try current.undo(item.id, original: item.message, owner: owner) }
+        state = current.snapshot()
+      } else {
+        var pending = state.pending ?? []
+        for item in undo.items {
+          try state.validate(item.message)
+          pending.append(Pending(id: UUID(), owner: owner, message: item.message, action: item.change))
+        }
+        state.pending = pending
+      }
+    }
+    if undoable[inbox.id]?.id == undo.id { undoable[inbox.id] = nil }
   }
 
   public enum Recovery: Sendable { case retry, discard }
@@ -743,13 +738,18 @@ actor ReadScheduler {
     let task: Task<String?, Error>
     var readers = Set<UUID>()
   }
-  private var bodies = [String: BodyLoad]()
+  private struct BodyKey: Hashable {
+    let message: String
+    let readOnly: Bool
+  }
+  private var bodies = [BodyKey: BodyLoad]()
 
-  func body(_ store: any CachedBodyStore, id: String) async throws -> String? {
+  func body(_ store: any CachedBodyStore, id message: String, readOnly: Bool) async throws -> String? {
+    let id = BodyKey(message: message, readOnly: readOnly)
     try Task.checkCancellation()
     let reader = UUID()
     var load = bodies[id] ?? BodyLoad(task: Task {
-      try await BodyReads.shared.load(store.scope) { try await store.body(id: id) }
+      try await BodyReads.shared.load(store.scope) { try await store.body(id: message, readOnly: readOnly) }
     })
     load.readers.insert(reader)
     bodies[id] = load
@@ -761,7 +761,7 @@ actor ReadScheduler {
     }
   }
 
-  private func release(_ id: String, _ reader: UUID) {
+  private func release(_ id: BodyKey, _ reader: UUID) {
     guard bodies[id]?.readers.remove(reader) != nil, bodies[id]?.readers.isEmpty == true else { return }
     bodies.removeValue(forKey: id)?.task.cancel()
   }
