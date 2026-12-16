@@ -26,7 +26,7 @@ import Foundation
   // Each account's Draft delivery claims and the Trusted Device holding each.
   var claims: [String: [String: String]] = [:]
   // Runs before each record write, as another device's write that lands first.
-  var beforePut: ((String, String) throws -> Void)?
+  var beforePut: (@MainActor (String, String) async throws -> Void)?
   // Controls read-back independently of the CAS response.
   var beforeList: ((String, String) throws -> Void)?
   // Pending Devices by id; each ends with its request unless it is renewed or approved.
@@ -199,7 +199,7 @@ import Foundation
       },
       put: { [self] _, product, identifier, payload, expected in
         try trusted(product)
-        try beforePut?(product.productAccountId, identifier)
+        try await beforePut?(product.productAccountId, identifier)
         guard payload.keyVersion == epoch(product.productAccountId) else {
           throw ProductSyncWriteFailure.keyRotationRequired
         }

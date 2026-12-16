@@ -5,6 +5,7 @@
   // Executable references for the #4267 ledger. Keep the protected outcomes independent
   // of the evidence list so deleting the last scenario cannot also erase the obligation.
   private enum Outcome: String, CaseIterable {
+    case offlineConflict, profileSettings, blockedSender, languageFallback, withdrawal, redaction
     case authorizedRecovery, rotationRecovery, revokedRead, profileAssignment
     case identitySeparation, removalFence, redirectBinding
     case scopedCommit, lockedStore, restart, singleEffect, passiveDocument, plainFallback
@@ -58,7 +59,43 @@
 
   private let sessions = "native/private-inbox/integration/SessionTests.swift"
   private let sync = "native/private-inbox/integration/SyncTests.swift"
+  private let settings = "\(client)/Tests/MailClientTests/SettingsTests.swift"
   private let pilot = [
+    Workflow(
+      inputs: [
+        maintained("inbox-preferences", "carries a density to another device in the same Profile only"),
+        maintained("blocked-senders", "carries a block and its unblock to another device in the same Profile only"),
+      ] + ["mobile", "macos"].flatMap { host in
+        [
+          Reference("apps/\(host)/src/account-settings.tsx", "function AccountSettings("),
+          Reference("apps/\(host)/src/profile-settings.tsx", "function MailProfilesSettings("),
+        ]
+      },
+      owner: Reference("\(client)/Sources/MailEngine/Preferences/PreferenceStore.swift", "struct PreferenceStore"),
+      scenarios: [
+        Scenario(test: Reference(sync, "func offlineSettingsKeepBothChoicesAndIsolateProfiles("),
+          covers: [.offlineConflict, .profileSettings, .blockedSender])
+      ]),
+    Workflow(
+      inputs: [
+        Reference("packages/localization/catalogs.bundle/en.json", "updatedMinutes_other"),
+        Reference("native/localization/UnwiredLanguagePreferences.m", "interfaceLanguage"),
+      ],
+      owner: Reference("\(client)/Sources/MailPresentation/InterfaceCatalog.swift", "class InterfaceCatalog"),
+      scenarios: [
+        Scenario(test: Reference(settings, "func shippedCatalogAndRegionalFallback("), covers: [.languageFallback])
+      ]),
+    Workflow(
+      inputs: [
+        Reference("\(core)/src/error-reporting.ts", "function createErrorReporting("),
+        maintained("error-reporting", "revokes immediately while a capture is in flight and rejects late work across relaunch"),
+      ],
+      owner: Reference("\(client)/Sources/MailEngine/Preferences/ReportingPolicy.swift", "class ReportingPolicy"),
+      scenarios: [
+        Scenario(test: Reference(settings, "func withdrawalCancelsAndPurgesBeforeReopening("), covers: [.withdrawal]),
+        Scenario(test: Reference("native/private-inbox/Tests/PrivateInboxTests/ErrorReportingTests.swift",
+          "func publicNativeProjectionExcludesArbitraryMessagesPathsAndImageNames("), covers: [.redaction]),
+      ]),
     Workflow(
       inputs: [
         Reference("\(core)/src/product-sync-devices.ts", "function createDeviceTrustProgram("),

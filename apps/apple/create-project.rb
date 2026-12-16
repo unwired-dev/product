@@ -17,6 +17,7 @@ package = project.new(Xcodeproj::Project::Object::XCLocalSwiftPackageReference)
 package.relative_path = '../../native/mail-client'
 project.root_object.package_references << package
 
+catalogs = project.main_group.new_file('../../packages/localization/catalogs.bundle')
 shared = project.main_group.new_group('Shared', 'Shared')
 bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_prefix('Shared/')) }
 [
@@ -27,6 +28,7 @@ bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_pr
   group = project.main_group.new_group(folder, folder)
   sources = Dir["#{folder}/**/*.swift"].map { |file| group.new_file(file.delete_prefix("#{folder}/")) }
   target.add_file_references(bootstrap + sources)
+  target.resources_build_phase.add_file_reference(catalogs)
 
   products = %w[MailDomain MailEngine AppleAdapters MailPresentation]
   if testing
