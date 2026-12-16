@@ -2,6 +2,9 @@ import SwiftUI
 
 @main
 struct UnwiredMac: App {
+  #if REGISTRATION
+    @NSApplicationDelegateAdaptor(BackgroundEvents.self) private var events
+  #endif
   #if PILOT_TESTING
     init() { PerformanceProbe.start() }
   #endif
@@ -44,5 +47,28 @@ struct UnwiredMac: App {
     }
 
     nonisolated static func now() -> Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6 }
+  }
+#endif
+
+#if REGISTRATION
+  import UserNotifications
+
+  extension BackgroundEvents: NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+      UNUserNotificationCenter.current().delegate = self
+      if Bundle.main.object(forInfoDictionaryKey: "UnwiredGmailTopic") != nil {
+        NSApp.registerForRemoteNotifications()
+      }
+      session.activate()
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) { session.activate() }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+      session.registered(token)
+    }
+    func application(_ application: NSApplication, didReceiveRemoteNotification payload: [String: Any]) {
+      push(payload) { _ in }
+    }
   }
 #endif

@@ -24,6 +24,7 @@ struct Recovery: Codable {
   let source = UUID()
   let vault: any DraftOperations
   private weak var processor: OutboxProcessor?
+  var committed: ((Int, DraftDocument, Bool) -> Void)?
 
   // The account retains this processor across window and foreground changes.
   public func outbox() throws -> OutboxProcessor {
@@ -92,6 +93,7 @@ struct Recovery: Codable {
           consuming: consuming, closingEmpty: closingEmpty)
         if closingEmpty != nil, revision == opened.revision { return (revision, result) }
         guard revision == opened.revision + 1 else { throw DraftFailure.invalid }
+        committed?(revision, document, document.drafts != opened.document.drafts)
         return (revision, result)
       } catch DraftFailure.stale where attempt == 0 { continue }
     }

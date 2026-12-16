@@ -58,6 +58,33 @@ import Foundation
     try await local { try $0.openDraftDocument(owner: $1) }
   }
 
+  public func reminders() async throws -> (revision: Int, document: String?) {
+    try await local { try $0.openSendReminderDocument(owner: $1) }
+  }
+
+  public func notificationRules(connection: String, epoch: String, generation: String, profile: String)
+    async throws -> (enabled: Bool, published: String?)
+  {
+    try validate()
+    let saved = try store.saved()
+    guard let mailbox = saved.connection(connection), mailbox.epoch == epoch,
+      store.mailboxGeneration(connection).uuidString == generation,
+      try store.profile(of: mailbox, saved: saved) == profile
+    else { throw PrivateInboxError.mailboxInvalidated }
+    return try await remote {
+      try await $0.notificationRules(mailbox: mailbox, epoch: epoch, profile: profile, saved: saved.profiles)
+    }
+  }
+
+  public func withNotificationAccess(_ work: () async throws -> Void) async throws {
+    try await gate.perform {
+      try validate()
+      guard try store.draftOwner().0.isProtectedDataAvailable() else { throw PrivateInboxError.locked }
+      try Task.checkCancellation()
+      try await work()
+    }
+  }
+
   public func commit(_ document: String, expected: Int, keep: [String], consuming: String?,
     closingEmpty: (id: String, tokens: Set<String>)? = nil) async throws -> Int {
     try await local {

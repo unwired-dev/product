@@ -28,7 +28,7 @@ import Foundation
     return value
   }
 
-  private func acquire() async {
+  func acquire() async {
     if active { await withCheckedContinuation { waiting.append($0) } } else { active = true }
   }
 

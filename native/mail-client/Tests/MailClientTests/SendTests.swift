@@ -11,7 +11,7 @@ import Testing
 
 // Only storage, time, Convex and providers are synthetic. Each restart discards
 // every engine object. The provider accepts duplicates so the trace exposes them.
-@MainActor private final class DeliveryFixture: DraftFixture, SMTPDelivery {
+@MainActor final class DeliveryFixture: DraftFixture, SMTPDelivery {
   let server = IMAPFixture()
   var recipients = [String]()
   var appended = [FrozenMessage]()
@@ -847,4 +847,35 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   vault.epoch = "replacement"
   #expect(try await vault.run() == failed)
   #expect(vault.submissions.count == 1 && vault.appended.count == 1)
+}
+
+@Test @MainActor func mobileExpiryKeepsTheOriginalDeadlineAndClaim() async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  let processor = vault.reopen()
+  var expire: (@MainActor () -> Void)?
+  var allowed = false
+  let runtime = RefreshCoordinator(outbox: processor, workers: [], hold: { expire = $0; return allowed },
+    release: { expire = nil }, route: { _ in nil }, reconcile: { _ in })
+  defer { runtime.retire() }
+  vault.time = entry.sendAt - 5_000
+  await runtime.resumeDelivery(foreground: true)
+  runtime.suspend()
+  vault.time = entry.sendAt
+  await runtime.resumeDelivery(foreground: false)
+  _ = await runtime.handleWake(.background)
+  #expect(vault.claims.isEmpty && vault.submissions.isEmpty)
+  allowed = true
+  vault.afterClaim = { expire?() }
+  await runtime.resumeDelivery(foreground: false)
+  let queued = try #require(try await processor.list(profile: "personal").first)
+  #expect(queued.sendAt == entry.sendAt && queued.claim == .held)
+  #expect(vault.submissions.isEmpty && expire == nil)
+  vault.beforeRead = { throw MailboxFailure.locked }
+  await runtime.resumeDelivery(foreground: false)
+  #expect(vault.submissions.isEmpty)
+  async let activation = runtime.resumeDelivery(foreground: true)
+  async let concurrent = runtime.resumeDelivery(foreground: true)
+  _ = await (activation, concurrent)
+  #expect(vault.claims == [entry.id] && vault.submissions == [entry.message])
 }

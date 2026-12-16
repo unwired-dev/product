@@ -9,6 +9,8 @@ if registration
   abort 'Registration and synthetic sessions are mutually exclusive' if testing
   client = ENV.fetch('UNWIRED_GOOGLE_CLIENT_ID')
   abort 'Invalid Google client ID' unless client.match?(/\A[0-9A-Za-z-]+\.apps\.googleusercontent\.com\z/)
+  topic = ENV.fetch('UNWIRED_GMAIL_PUBSUB_TOPIC', '')
+  abort 'Invalid Gmail topic' unless topic.empty? || topic.match?(%r{\Aprojects/[a-z][a-z0-9-]{4,28}[a-z0-9]/topics/[A-Za-z][A-Za-z0-9._~%+-]{2,254}\z})
   deployment = ENV.fetch('UNWIRED_CONVEX_URL')
   abort 'Invalid Convex deployment' unless deployment.match?(/\Ahttps:\/\/[a-z0-9-]+\.convex\.cloud\z/)
 end
@@ -51,11 +53,23 @@ bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_pr
     FileUtils.mkdir_p(project.path)
     rights = platform == :osx ? Xcodeproj::Plist.read_from_path('macOS/Pilot.entitlements') : {}
     rights['com.apple.developer.applesignin'] = ['Default']
+    background = {}
+    if platform == :ios
+      background['UIBackgroundModes'] = ['processing']
+      background['BGTaskSchedulerPermittedIdentifiers'] = %w[dev.unwired.mail.gmail-freshness dev.unwired.mail.outbox]
+    end
+    unless topic.empty?
+      # The development relay sends to one APNs topic across both hosts.
+      identifier = 'dev.unwired.pilot.mail'
+      background['UnwiredGmailTopic'] = topic
+      background['UIBackgroundModes'] << 'remote-notification' if platform == :ios
+      rights[platform == :ios ? 'aps-environment' : 'com.apple.developer.aps-environment'] = 'development'
+    end
     Xcodeproj::Plist.write_to_path(rights, entitlements)
     Xcodeproj::Plist.write_to_path({
       'GIDClientID' => client, 'UnwiredConvexURL' => deployment,
       'CFBundleURLTypes' => [{ 'CFBundleURLSchemes' => [client.downcase.split('.').reverse.join('.')] }]
-    }, info)
+    }.merge(background), info)
   end
 
   target.build_configurations.each do |config|

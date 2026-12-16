@@ -300,7 +300,8 @@ extension PrivateInboxTests {
   @Test @MainActor func lostSignOutAndCompetingCommandsCannotReopenMail() async throws {
     let fixture = RegistrationFixture()
     defer { try? fixture.keys.remove("registration") }
-    let engine = fixture.engine()
+    let adapter = AppleSession(SessionVault(fixture.store()))
+    let engine = SessionCoordinator(adapter)
     _ = try await engine.signIn(.google)
     fixture.google.refreshFailure = URLError(.notConnectedToInternet)
     guard case .account(let setup) = try await engine.restore() else {
@@ -322,6 +323,15 @@ extension PrivateInboxTests {
     }
     #expect(cached.mailboxes.map(\.access) == [.cached])
     fixture.google.refreshFailure = nil
+    // A poll after an offline launch must wait for the registration gate, then verify the cache.
+    try adapter.beginCommand()
+    let poll = Task.immediate { try await engine.restore(resuming: true) }
+    adapter.endCommand()
+    guard case .account(let online) = try await poll.value else {
+      Issue.record("Missing resumed account")
+      return
+    }
+    #expect(online.mailboxes.map(\.access) == [.verified])
     fixture.loseSignOut = true
     await #expect(throws: SessionFailure.offline) { try await engine.signOut() }
     let connects = fixture.connections
