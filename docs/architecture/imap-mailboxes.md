@@ -206,7 +206,10 @@ explicit folder choice. A pending role action is refused when a refreshed listin
 changes its meaning or makes it ambiguous.
 
 The encrypted IMAP document retains an ordered pending queue. Dispatch of a move
-is committed before its native call. A move whose outcome is unknown and has no
+is committed before its native call. If the Profile loses the mailbox while that
+commit returns, the TypeScript worker leaves the command unsent and clears the
+attempt only against the revision and generation it just wrote. If that write
+fails, the marker remains for manual recovery. A move whose outcome is unknown and has no
 destination mapping blocks later actions until explicit discard; source absence
 alone cannot prove the destination. Read-flag mutations remain idempotent.
 

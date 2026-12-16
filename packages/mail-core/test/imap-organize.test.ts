@@ -137,6 +137,37 @@ const heldCommit = (native: NativeImapMailbox) => {
     },
   };
 };
+// Hold SELECT or the next cache reply after SELECT, once the attempt is durable.
+const pauseBeforeMove = (native: NativeImapMailbox, step: string) => {
+  const paused = Promise.withResolvers<undefined>();
+  const resume = Promise.withResolvers<undefined>();
+  const pause = async (result: Promise<unknown>) => {
+    const reply = await result;
+    paused.resolve(undefined);
+    await resume.promise;
+    return reply;
+  };
+  const commitMailbox = vi.fn<NativeImapMailbox['commitMailbox']>(
+    native.commitMailbox,
+  );
+  return {
+    paused,
+    resume,
+    native: {
+      ...native,
+      commitMailbox,
+      imapSelect: (...args) => {
+        if (step === 'SELECT') {
+          return pause(native.imapSelect(...args));
+        }
+        commitMailbox.mockImplementationOnce((...write) =>
+          pause(native.commitMailbox(...write)),
+        );
+        return native.imapSelect(...args);
+      },
+    } satisfies NativeImapMailbox,
+  };
+};
 // Once armed, pauses a refresh after it chose the move to send and before it sends it.
 const pausedDispatch = () => {
   const base = createImapReceipts();
@@ -718,44 +749,43 @@ describe('organizing IMAP mail', () => {
     }
   });
 
-  it('leaves a move retryable if its Profile loses the mailbox during SELECT', async () => {
-    expect.hasAssertions();
-    const imap = organizedServer();
-    imap.deliver('INBOX', { subject: 'Hello' });
-    const queueOwner = {
-      account: 'account',
-      connection: 'imap-connection',
-      profile: 'work',
-    };
-    const selected = Promise.withResolvers<undefined>();
-    const resume = Promise.withResolvers<undefined>();
-    const inbox = createImapInbox(
-      {
-        ...imap.native,
-        imapSelect: async (...args) => {
-          const reply = await imap.native.imapSelect(...args);
-          selected.resolve(undefined);
-          await resume.promise;
-          return reply;
+  it.each(['SELECT', 'dispatch save'])(
+    'leaves a move retryable if its Profile loses the mailbox during %s',
+    async (step) => {
+      expect.hasAssertions();
+      const imap = organizedServer();
+      imap.deliver('INBOX', { subject: 'Hello' });
+      const queueOwner = {
+        account: 'account',
+        connection: 'imap-connection',
+        profile: 'work',
+      };
+      const { native, paused, resume } = pauseBeforeMove(imap.native, step);
+      const inbox = createImapInbox(native, { queueOwner });
+      await inbox.load();
+      const moving = inbox.organize(
+        inboxMessage(inbox.getSnapshot(), 'Hello'),
+        {
+          kind: 'archive',
+          destination: 'Archive',
         },
-      },
-      { queueOwner },
-    );
-    await inbox.load();
-    const moving = inbox.organize(inboxMessage(inbox.getSnapshot(), 'Hello'), {
-      kind: 'archive',
-      destination: 'Archive',
-    });
-    await selected.promise;
-    inbox.forget();
-    resume.resolve(undefined);
-    await moving;
-    expect(imap.server.changes).toStrictEqual([]);
-    const reopened = createImapInbox(imap.native, { queueOwner });
-    await reopened.load();
-    expect(imap.server.changes).toStrictEqual(['move INBOX 1 Archive']);
-    reopened.forget();
-  });
+      );
+      await paused.promise;
+      inbox.forget();
+      const other = createImapInbox(imap.native, {
+        queueOwner: { ...queueOwner, profile: 'personal' },
+      });
+      await other.load();
+      other.forget();
+      resume.resolve(undefined);
+      await moving;
+      expect(imap.server.changes).toStrictEqual([]);
+      const reopened = createImapInbox(imap.native, { queueOwner });
+      await reopened.load();
+      expect(imap.server.changes).toStrictEqual(['move INBOX 1 Archive']);
+      reopened.forget();
+    },
+  );
 
   it('blocks a lost move reply across relaunch until it is explicitly discarded, without replaying', async () => {
     expect.hasAssertions();

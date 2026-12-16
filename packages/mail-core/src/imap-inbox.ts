@@ -2223,6 +2223,18 @@ export function createImapInbox(
     );
   const open = openWith(() => native.openMailbox());
 
+  const writeDocument = Effect.fnUntraced(function* (
+    scope: Scope & { readonly revision: number },
+    stored: ImapDocument,
+    history?: HistoryWrite,
+  ) {
+    const text = yield* encodeDocument(stored).pipe(Effect.mapError(malformed));
+    return yield* decoded(
+      () => native.commitMailbox(scope, scope.revision, text, history),
+      decodeCommit,
+    );
+  });
+
   const commit = Effect.fnUntraced(function* (
     next: ImapDocument,
     history?: HistoryWrite,
@@ -2237,26 +2249,21 @@ export function createImapInbox(
       });
     }
     const { relocations: _saved, ...rest } = next;
-    const text = yield* encodeDocument(
+    const stored =
       receipts.held().length === 0
         ? rest
-        : { ...rest, relocations: receipts.held() },
-    ).pipe(Effect.mapError(malformed));
-    const reply = yield* decodeCommit(
-      yield* call(() =>
-        native.commitMailbox(scope, scope.revision, text, history),
-      ),
-    ).pipe(Effect.mapError(malformed));
-    if (forgotten) {
-      return;
+        : { ...rest, relocations: receipts.held() };
+    const { revision } = yield* writeDocument(scope, stored, history);
+    if (!forgotten) {
+      opened = { ...scope, revision };
+      document = next;
+      retireSuperseded();
+      if (written !== undefined) {
+        adoptWritten(written);
+      }
+      refreshSearched();
     }
-    opened = { ...scope, revision: reply.revision };
-    document = next;
-    retireSuperseded();
-    if (written !== undefined) {
-      adoptWritten(written);
-    }
-    refreshSearched();
+    return { revision, stored };
   });
 
   // Keeps the relocations the opened cache saved, in their order, then this run's others, which it
@@ -2942,11 +2949,19 @@ export function createImapInbox(
           if (document === undefined) {
             return yield* changedOwner;
           }
-          yield* commit({
+          const { revision, stored } = yield* commit({
             ...document,
             pending: [{ ...head, attempts: 1 }, ...rest],
           });
-          yield* requireCurrent(scope);
+          if (!current(scope)) {
+            // No command left this worker. Undo only our marker, against its
+            // exact revision and generation, without reopening the old Inbox.
+            yield* writeDocument(
+              { ...scope, revision },
+              { ...stored, pending: [head, ...rest] },
+            );
+            return yield* changedOwner;
+          }
           const request = {
             ...session,
             uid: message.uid,
