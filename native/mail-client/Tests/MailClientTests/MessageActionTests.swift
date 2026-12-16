@@ -465,6 +465,37 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   #expect(try await vault.reopen().unsubscribe(fresh) { _, _ in false } == .cancelled)
 }
 
+@Test @MainActor func smtpAcceptanceSurvivesAnAnsweredOriginal() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let reader = try await Letters(.imap, header: mailto).open()
+  let sender = vault.reopen()
+  _ = try await sender.unsubscribe(reader) { _, _ in true }
+  vault.time = 10_000
+  // Hold the original SMTP acceptance in memory while another processor recovers it.
+  vault.interrupt = { $0.contains("\"filing\"") }
+  await sender.resume()
+  sender.pause()
+  vault.interrupt = nil
+  let original = try #require(try await vault.run())
+  #expect(original.state == .unknown)
+  let peer = vault.reopen()
+  guard case .waiting(let retry) = try await peer.unsubscribe(reader, retrying: original, confirm: { _, _ in true })
+  else { Issue.record("Missing retry"); return }
+  await vault.server.autoFile(try #require(retry.messageId))
+  vault.time = retry.sendAt
+  #expect(try await vault.run()?.unsubscribe?.answered == true)
+  #expect(vault.requestsRevision == 1 && vault.appended.isEmpty)
+  vault.time += 15 * 86400_000
+  await sender.resume()
+  sender.pause()
+  let filing = try #require(try await sender.list(profile: "personal").first)
+  #expect(filing.state == .filing && filing.unsubscribe?.answered == true)
+  #expect(try await vault.run() == nil)
+  #expect(vault.appended == [original.message] && vault.submissions.count == 2)
+  #expect(vault.requestsRevision == 1)
+}
+
 @Test @MainActor func anotherMailboxReceiptCannotExpireAnUnconfirmedRetry() async throws {
   let vault = DeliveryFixture()
   let reader = try await Letters(header: mailto).open()

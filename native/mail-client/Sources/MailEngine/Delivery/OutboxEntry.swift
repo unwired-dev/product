@@ -19,8 +19,9 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
   public internal(set) var problem: DeliveryFailure?
 
   func matches(_ other: Self) -> Bool {
-    // A prior request can be confirmed while this frozen retry is in flight.
+    // Either side of a retry chain can be confirmed while the other is in flight.
     var request = unsubscribe
+    request?.answered = other.unsubscribe?.answered
     request?.predecessorSentAt = other.unsubscribe?.predecessorSentAt
     return invitation == other.invitation && request == other.unsubscribe && id == other.id &&
       message == other.message && epoch == other.epoch && sendAt == other.sendAt && draft == other.draft

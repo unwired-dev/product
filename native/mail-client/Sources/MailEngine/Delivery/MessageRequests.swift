@@ -52,7 +52,7 @@ extension OutboxEntry {
     }
     guard let unsubscribe else { return false }
     return !unsubscribe.account.isEmpty && !unsubscribe.profile.isEmpty && !unsubscribe.message.isEmpty &&
-      unsubscribe.answered != false && (unsubscribe.answered == nil || state == .unknown) &&
+      unsubscribe.answered != false && (unsubscribe.answered == nil || state == .unknown || state == .filing) &&
       draft.response == nil && (unsubscribe.sentAt == nil || [.sending, .unknown, .filing].contains(state))
   }
 
@@ -76,7 +76,6 @@ extension DraftDocument {
     else { throw DraftFailure.stale }
     var expected = entry
     expected.unsubscribe?.sentAt = stored.unsubscribe?.sentAt
-    expected.unsubscribe?.answered = stored.unsubscribe?.answered
     guard stored.matches(expected) else { throw DraftFailure.stale }
     return stored
   }
@@ -294,7 +293,7 @@ extension OutboxProcessor {
             try document.replace(stored, with: stamped)
             // Confirming either side of a retry chain must prevent a second delivery.
             for other in try document.entries where entry.sameRequest(as: other) && other.id != entry.id {
-              if request.retries?.contains(other.id) == true && other.state == .unknown {
+              if request.retries?.contains(other.id) == true && (other.state == .unknown || other.state == .filing) {
                 if let found = confirmedAt(other) {
                   try document.replace(other, with: nil, receipt: .init(id: other.id, message: nil, sentAt: found))
                   continue

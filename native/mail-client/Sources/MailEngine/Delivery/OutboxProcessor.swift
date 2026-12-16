@@ -490,7 +490,7 @@ import MailDomain
     let (_, recorded) = try await repository.update { document -> OutboxEntry? in
       guard let current = try document.entries.first(where: { $0.matches(entry) }),
         current.state == .sending || current.state == .unknown || (current.state == .filing && entry.state == .filing) else { return nil }
-      if current.unsubscribe?.predecessorSentAt != nil {
+      if current.unsubscribe?.predecessorSentAt != nil || current.unsubscribe?.answered == true {
         switch answer {
         case .failed, .queued:
           try document.replace(current, with: nil)
