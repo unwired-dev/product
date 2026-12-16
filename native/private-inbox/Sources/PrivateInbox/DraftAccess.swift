@@ -202,6 +202,10 @@ extension DraftAccess {
   public func sent(connection: String, generation: String, message: String?) async throws -> (status: Int, body: String) {
     try await gate.perform {
       let address = try verified(connection, generation: generation)
+      if message == nil {
+        try await store.prepareMailbox(connection)
+        _ = try verified(connection, generation: generation)
+      }
       let path: String, query: [URLQueryItem]
       if let message {
         guard message.wholeMatch(of: #/[a-zA-Z0-9]{1,100}/#) != nil else { throw PrivateInboxError.invalidStore }

@@ -11,6 +11,8 @@ import MailDomain
   private var running: Task<Void, Never>?
   private var wake: Task<Void, Never>?
   private var nextWake: Double?
+  private var retryAt = [String: Double]()
+  private var checkUnknown = false
   private var active = false
   private var generation = 0
   private var answers = [String: (entry: OutboxEntry, answer: DeliveryAnswer)]()
@@ -33,7 +35,8 @@ import MailDomain
   // refuse Send even when storage retries this transaction on a newer file.
   public func admit(_ revision: DraftRevision, profile: String) async throws -> OutboxEntry {
     let draft = revision.draft
-    guard revision.source == repository.source, try vault.profile(draft.connection) == profile,
+    guard revision.source == repository.source, revision.matchesEdit,
+      try vault.profile(draft.connection) == profile,
       let mailbox = try vault.gmail(draft.connection), mailbox.address == draft.from
     else { throw DraftFailure.stale }
     guard mailbox.access != .authorizationRequired else { throw DeliveryFailure.authorization }
@@ -59,6 +62,7 @@ import MailDomain
       guard let entries = try? await repository.read().document.entries,
         entries.contains(where: { entry.matches($0) }) else { throw error }
     }
+    retryAt[entry.id] = nil
     schedule(at: entry.sendAt)
     return entry
   }
@@ -75,6 +79,7 @@ import MailDomain
       document.drafts.append(draft)
       return draft
     }
+    retryAt[entry.id] = nil
     repository.scheduleSync()
     return restored
   }
@@ -83,6 +88,12 @@ import MailDomain
   // Expiry fences even a pause/resume during a claim, disk write or token refresh.
   public func resume() async {
     active = true
+    retryAt.removeAll()
+    checkUnknown = true
+    await processDue()
+  }
+
+  func processDue() async {
     if let running { return await running.value }
     let task = Task {
       defer { running = nil }
@@ -117,8 +128,14 @@ import MailDomain
       if let running { await running.value }
       guard active, !Task.isCancelled else { return }
       nextWake = nil
-      await resume()
+      await processDue()
     }
+  }
+
+  private func retry(_ id: String) {
+    let date = now() + 30_000
+    retryAt[id] = date
+    schedule(at: date)
   }
 
   private func pass(_ start: Int) async {
@@ -128,12 +145,25 @@ import MailDomain
     let permitted: @MainActor () -> Bool = { [self] in active && generation == start }
     do {
       let entries = try await repository.read().document.entries
+      guard permitted() else { return }
+      let activation = checkUnknown
+      checkUnknown = false
+      let ids = Set(entries.map(\.id))
+      retryAt = retryAt.filter { ids.contains($0.key) }
       answers = answers.filter { key, value in entries.contains { $0.id == key && $0.matches(value.entry) } }
       for entry in entries {
         guard permitted() else { return }
+        // A timer services only its due work. It must not bypass another
+        // message's backoff or repeat a completed, inconclusive Sent check.
+        if let date = retryAt[entry.id], date > now() {
+          schedule(at: date)
+          continue
+        }
+        let retry = retryAt.removeValue(forKey: entry.id)
+        if entry.state == .unknown && !activation && retry == nil && answers[entry.id] == nil { continue }
         do {
           if let known = answers[entry.id] {
-            try await record(known.answer, for: known.entry)
+            try await record(known.answer, for: known.entry, permitted: permitted)
           } else if (entry.state == .waiting || entry.state == .queued) && now() < entry.sendAt {
             schedule(at: entry.sendAt)
           } else if entry.state == .sending || entry.state == .unknown {
@@ -141,7 +171,7 @@ import MailDomain
           } else if entry.state != .failed {
             try await deliver(entry, permitted: permitted)
           }
-        } catch { schedule(at: now() + 30_000) }
+        } catch { self.retry(entry.id) }
       }
     } catch { schedule(at: now() + 30_000) }
   }
@@ -206,10 +236,7 @@ import MailDomain
       }
     } else { result = .unavailable }
     let answer = DeliveryAnswer(result)
-    try await record(answer, for: sending)
-    if case .unknown = answer, permitted() {
-      try await reconcile(sending.moving(to: .unknown), permitted: permitted)
-    }
+    try await record(answer, for: sending, permitted: permitted)
   }
 
   private func reconcile(_ entry: OutboxEntry, permitted: @MainActor () -> Bool) async throws {
@@ -219,17 +246,17 @@ import MailDomain
     let mailbox = try await verified(entry)
     guard permitted() else { return }
     if let id = try await DeliveryReconciler(vault: vault).find(unknown, from: mailbox, permitted: permitted) {
-      try await record(.sent(id), for: unknown)
+      try await record(.sent(id), for: unknown, permitted: permitted)
     }
   }
 
   // Keep the live answer through write failure. Even a competing conservative
   // conversion to unknown cannot erase it. A new process has no such proof.
-  private func record(_ answer: DeliveryAnswer, for entry: OutboxEntry) async throws {
+  private func record(_ answer: DeliveryAnswer, for entry: OutboxEntry, permitted: @MainActor () -> Bool) async throws {
     answers[entry.id] = (entry, answer)
-    _ = try await repository.update { document in
+    let (_, recorded) = try await repository.update { document in
       guard let current = try document.entries.first(where: { $0.matches(entry) }),
-        current.state == .sending || current.state == .unknown else { return }
+        current.state == .sending || current.state == .unknown else { return false }
       switch answer {
       case .sent(let message):
         try document.replace(current, with: nil, receipt: SentReceipt(id: entry.id, message: message, sentAt: now()))
@@ -237,8 +264,13 @@ import MailDomain
       case .queued(let reason): try document.replace(current, with: current.moving(to: .queued, reason))
       case .unknown: try document.replace(current, with: current.moving(to: .unknown))
       }
+      return true
     }
     answers[entry.id] = nil
-    if case .queued = answer { schedule(at: now() + 30_000) }
+    guard recorded else { return }
+    if case .queued = answer { retry(entry.id) }
+    if case .unknown = answer, permitted() {
+      try await reconcile(entry.moving(to: .unknown), permitted: permitted)
+    }
   }
 }

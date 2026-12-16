@@ -87,6 +87,46 @@ import Testing
   }
 }
 
+@Test @MainActor func unchangedEditorCannotSendAnotherWindowsRecipients() async throws {
+  let vault = DeliveryFixture()
+  let repository = DraftRepository(vault)
+  let original = try vault.draft()
+  _ = try await repository.create(original, profile: "personal")
+  let first = try await repository.open(id: original.id, profile: "personal")
+  let second = try await repository.open(id: original.id, profile: "personal")
+  var changed = original
+  changed.to[0].address = "different@example.org"
+  try second.edit(changed)
+  _ = try await second.save()
+  let adopted = try await first.save()
+  #expect(adopted.draft == changed)
+  let processor = try repository.outbox()
+  await #expect(throws: DraftFailure.stale) { try await processor.admit(adopted, profile: "personal") }
+  #expect(try await processor.list(profile: "personal").isEmpty)
+}
+
+@Test @MainActor func undoDeadlineDoesNotRetryOtherMessages() async throws {
+  let vault = DeliveryFixture()
+  let first = try await vault.admit()
+  vault.time = 1_000
+  let second = try await vault.admit()
+  vault.time = first.sendAt
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  vault.answer = .response(GmailReply(status: 429, body: "{}"))
+  await processor.resume()
+  vault.time = second.sendAt
+  vault.answer = .unknown
+  await processor.processDue()
+  #expect(vault.submissions == [first.message, second.message])
+  #expect(vault.checks == 1)
+  vault.time = first.sendAt + 30_000
+  vault.answer = .response(GmailReply(status: 200, body: "{}"))
+  await processor.processDue()
+  #expect(vault.submissions == [first.message, second.message, first.message])
+  #expect(vault.checks == 1)
+}
+
 @Test @MainActor func atomicAdmissionAndUndoKeepTheVerifiedDraft() async throws {
   let vault = DeliveryFixture()
   let repository = DraftRepository(vault)
@@ -252,9 +292,10 @@ func knownAnswerRetriesOnlyStorage(status: Int) async throws {
   #expect(try await processor.list(profile: "personal").first?.state == .sending)
   vault.interrupt = nil
   #expect(try await vault.run()?.state == .unknown)
+  if status == 503 { vault.evidence = [try #require(entry.boundary)] }
   await processor.resume()
   let expected: OutboxEntry.State? = switch status {
-  case 200: nil
+  case 200, 503: nil
   case 400: .failed
   case 429: .queued
   default: .unknown

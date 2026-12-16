@@ -275,7 +275,9 @@ decoding, retry and reconciliation.
 
 Retain one [OutboxProcessor](../../native/mail-client/Sources/MailEngine/Delivery/OutboxProcessor.swift)
 per account from `DraftRepository.outbox()`. Give `admit(_:profile:)` the
-acknowledged Save from that repository. [MailContent](../../native/mail-client/Sources/MailContent/OutgoingMessage.swift)
+acknowledged Save from that repository. If Save adopted a different version
+from another window, show the new version before accepting a new Send.
+[MailContent](../../native/mail-client/Sources/MailContent/OutgoingMessage.swift)
 renders the semantic Draft once. Admission exchanges the unchanged Draft for
 its MIME segments, verified asset references, connection epoch and ten-second
 Undo deadline in one encrypted revision. Undo restores that Draft. After a
@@ -284,12 +286,15 @@ requires explicit acknowledgement.
 
 Call `resume()` on permitted execution, mailbox readiness or a retry opportunity
 and `pause()` on expiry. Keep this lifetime independent of window subscriptions.
+Each queued retry waits 30 seconds or until activation. One message’s timer
+cannot shorten another’s delay or repeat an inconclusive Sent check.
 The processor rechecks verified mailbox access before requesting the opaque
 Convex claim. The vault rechecks device trust, the Gmail grant and execution
 permission at submission. A lost claim reply repeats the claim. A durable
 handoff without a saved answer goes to [Sent reconciliation](../../native/mail-client/Sources/MailEngine/Delivery/DeliveryReconciler.swift).
 A live answer survives a refused write in memory. The next pass saves it
-without another provider request. [Scheduled Send](../adr/outbox.md#adr-0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider)
+without another submission. Saving an unknown outcome also triggers its first
+Sent check. [Scheduled Send](../adr/outbox.md#adr-0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider)
 has separate authority and cannot execute this queue.
 
 The [interruption tests](../../native/mail-client/Tests/MailClientTests/SendTests.swift)

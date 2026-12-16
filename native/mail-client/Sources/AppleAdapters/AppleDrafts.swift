@@ -65,8 +65,16 @@ extension AppleDrafts {
     defer { session.endCommand() }
     guard try gmail(mailbox.connection) == mailbox else { throw DraftFailure.stale }
     let target = SessionMailbox(id: mailbox.connection, consent: .gmail, access: mailbox.access)
-    do { try await session.verify(target) }
-    catch SessionFailure.mailboxUnavailable { try session.mark(target, offline: false) }
+    do {
+      try await session.checkRevocation()
+      try await session.verify(target)
+    } catch SessionFailure.revoked {
+      try await session.purge(.revoked)
+      throw SessionFailure.revoked
+    } catch SessionFailure.deleted {
+      try await session.purge(.deletion)
+      throw SessionFailure.deleted
+    } catch SessionFailure.mailboxUnavailable { try session.mark(target, offline: false) }
   }
 
   func claim(_ id: String, from mailbox: DeliveryMailbox) async throws -> Bool {

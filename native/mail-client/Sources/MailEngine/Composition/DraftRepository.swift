@@ -3,6 +3,9 @@ import MailDomain
 
 public struct DraftRevision: Sendable {
   let source: UUID
+  // An unchanged editor can adopt another window's newer version on Save.
+  // That acknowledgement is safe to display but cannot authorize this Send.
+  let matchesEdit: Bool
   public let number: Int
   public let draft: Draft
 }
@@ -94,7 +97,7 @@ struct Recovery: Codable {
     let (revision, document) = try await read()
     return document.drafts.compactMap {
       guard (try? vault.profile($0.connection)) == profile else { return nil }
-      return DraftRevision(source: source, number: revision, draft: $0)
+      return DraftRevision(source: source, matchesEdit: true, number: revision, draft: $0)
     }
   }
 
@@ -190,7 +193,7 @@ struct Recovery: Codable {
       document.drafts.append(draft)
     }
     scheduleSync()
-    return DraftRevision(source: source, number: revision, draft: draft)
+    return DraftRevision(source: source, matchesEdit: true, number: revision, draft: draft)
   }
 
   func save(_ edit: Draft, base: Draft, profile: String, consuming: String?) async throws -> DraftRevision {
@@ -215,7 +218,7 @@ struct Recovery: Codable {
       return copy
     }
     scheduleSync()
-    return DraftRevision(source: source, number: revision, draft: saved)
+    return DraftRevision(source: source, matchesEdit: saved.sameContent(as: edit), number: revision, draft: saved)
   }
 
   func discard(_ base: Draft, profile: String) async throws {

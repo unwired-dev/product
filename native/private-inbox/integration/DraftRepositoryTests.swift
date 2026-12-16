@@ -188,7 +188,8 @@ import Testing
 
 // Real encrypted document, device proof and credential renewal. Only Convex
 // and Gmail are synthetic. Move the durable deadline into the past on disk.
-@Test @MainActor func encryptedOutboxFencesExpiryAndRevocationDuringRenewal() async throws {
+@Test(arguments: [true, false]) @MainActor
+func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) async throws {
   let fixture = SyncFixture()
   let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   let service = "dev.unwired.delivery.tests.\(UUID().uuidString)"
@@ -224,6 +225,10 @@ import Testing
   var rows = try #require(fields["outbox"] as? [[String: Any]])
   #expect(rows.first?["sendAt"] as? Double == entry.sendAt)
   rows[0]["sendAt"] = 1
+  if cacheOnly {
+    rows[0]["state"] = "unknown"
+    rows[0]["claim"] = "held"
+  }
   fields["outbox"] = rows
   _ = try await access.commit(String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
     expected: snapshot.revision, keep: [], consuming: nil)
@@ -232,6 +237,16 @@ import Testing
   store.deliveryAllowed = { true }
   google.gmailRequests = []
   let reopened = try DraftRepository(adapter.drafts(account: account)).outbox()
+  if cacheOnly {
+    try store.markMailbox(connection, access: "cached")
+    fixture.backend.revoked.insert(device)
+    let refreshes = google.refreshes
+    await reopened.resume()
+    reopened.pause()
+    #expect(google.refreshes == refreshes && google.gmailRequests.isEmpty)
+    #expect(try store.load() == nil)
+    return
+  }
   google.beforeRefresh = { reopened.pause() }
   await reopened.resume()
   #expect(google.gmailRequests.isEmpty)
