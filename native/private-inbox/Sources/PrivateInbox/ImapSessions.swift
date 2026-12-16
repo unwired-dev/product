@@ -546,22 +546,22 @@ extension RegistrationStore {
   // A move or copy resolves `{ uidValidity, uid }` where the server reported the message went.
   func imapMove(
     connection: String, address: String, generation: String, session: String, uid: UInt32,
-    destination: String
+    destination: String, received: (@MainActor (ImapCopy?) -> Void)? = nil
   ) async throws -> [String: Any] {
     guard uid > 0, Self.imapFolderName(destination) else { throw RegistrationError.unavailable }
     return Self.receiptReply(
-      try await imapCommand(session, connection: connection, address: address, generation: generation) {
+      try await imapCommand(session, connection: connection, address: address, generation: generation, received: received) {
         try await $0.move(uid, to: destination)
       })
   }
 
   func imapCopy(
     connection: String, address: String, generation: String, session: String, uid: UInt32,
-    destination: String
+    destination: String, received: (@MainActor (ImapCopy?) -> Void)? = nil
   ) async throws -> [String: Any] {
     guard uid > 0, Self.imapFolderName(destination) else { throw RegistrationError.unavailable }
     return Self.receiptReply(
-      try await imapCommand(session, connection: connection, address: address, generation: generation) {
+      try await imapCommand(session, connection: connection, address: address, generation: generation, received: received) {
         try await $0.copy(uid, to: destination)
       })
   }
@@ -576,7 +576,7 @@ extension RegistrationStore {
     return [:]
   }
 
-  private nonisolated static func receiptReply(_ receipt: ImapCopy?) -> [String: Any] {
+  nonisolated static func receiptReply(_ receipt: ImapCopy?) -> [String: Any] {
     receipt.map { ["uidValidity": Double($0.uidValidity), "uid": Double($0.uid)] } ?? [:]
   }
 
@@ -622,12 +622,13 @@ extension RegistrationStore {
   // needs a current device proof.
   func imapAppend(
     connection: String, address: String, generation: String, session: String, folder: String,
-    segments: [Any]
+    segments: [Any], permitted: @MainActor () -> Bool = { true }
   ) async throws -> [String: Any] {
     guard Self.imapFolderName(folder) else { throw RegistrationError.unavailable }
     let product = try mailboxAccount(connection)
     let message = try await outgoingMessage(segments: segments, owner: product.productAccountId)
     try await requireTrustedDevice(product)
+    guard permitted() else { throw RegistrationError.unavailable }
     try await imapCommand(
       session, connection: connection, address: address, generation: generation
     ) { try await $0.append(folder, message: message) }
@@ -647,6 +648,7 @@ extension RegistrationStore {
   // session is refused, and so is a command while another is in flight.
   private func imapCommand<Value: Sendable>(
     _ id: String, connection: String, address: String, generation: String,
+    received: (@MainActor (Value) -> Void)? = nil,
     _ work: @escaping @Sendable (any ImapSession) async throws -> Value
   ) async throws -> Value {
     closeStaleImapSessions()
@@ -665,6 +667,7 @@ extension RegistrationStore {
       let command = Task { @MainActor in
         do {
           let value = try await work(session)
+          received?(value)
           reply.resume(.success(value))
         } catch {
           reply.resume(.failure(error))

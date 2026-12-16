@@ -581,6 +581,39 @@ const listMatches = (pattern: string, text: string) => {
 // A search may compare each pattern character with each name character; past this many, a folder
 // stays as one a skipped LIST would match.
 const listMatchBudget = 2 ** 24;
+const skippedMatcher = (skippable: readonly string[]) => {
+  const patterns = skippable.map(folded);
+  let budget = listMatchBudget;
+  const retained = new Map<string, boolean>();
+  return (name: string) => {
+    let keep = retained.get(name);
+    if (keep === undefined) {
+      const text = folded(name);
+      keep = patterns.some((pattern) => {
+        budget -= (pattern.length + 1) * (text.length + 1);
+        return budget < 0 || listMatches(pattern, text);
+      });
+      retained.set(name, keep);
+    }
+    return keep;
+  };
+};
+// A removed mailbox can remain listed as a nonselectable parent. Only
+// an omitted name can still belong to a skipped namespace.
+const retainedFolders = (
+  folders: readonly ImapFolder[],
+  skippable: readonly string[],
+) => {
+  const listed = new Set(folders.map(({ name }) => name));
+  const offered = new Set(
+    folders.filter(({ selectable }) => selectable).map(({ name }) => name),
+  );
+  const skippedMatch = skippedMatcher(skippable);
+  return (name: string) =>
+    name === inboxFolder ||
+    offered.has(name) ||
+    (!listed.has(name) && skippedMatch(name));
+};
 const call = (operation: (signal: Readonly<AbortSignal>) => Promise<unknown>) =>
   Effect.tryPromise({
     try: operation,
@@ -629,7 +662,7 @@ const decoded = <A>(
 
 // Refuses a change TypeScript decided not to send, or whose result is uncertain.
 const refusal = (
-  kind: 'changed' | 'missing' | 'unsupported' | 'interrupted',
+  kind: 'changed' | 'missing' | 'unsupported' | 'interrupted' | 'rejected',
   diagnostic: string,
 ) => new ImapFailure({ kind, cause: kind, diagnostic });
 
@@ -697,6 +730,8 @@ const moves = (
   'destination' in action;
 
 // What native code stores for each flag change: \Seen for read state, \Flagged for the star.
+const deleted = (flag: string) => flag.toLowerCase() === String.raw`\deleted`;
+
 // The flag each read-state or star change stores.
 const flagStores = {
   read: { flag: 'seen', set: true },
@@ -705,15 +740,13 @@ const flagStores = {
   unstar: { flag: 'flagged', set: false },
 } as const;
 
-const roleChanged = (change: ImapPending, folders: readonly ImapFolder[]) => {
-  const role = change.action.kind === 'spam' ? 'junk' : change.action.kind;
-  return (
-    (role === 'archive' || role === 'trash' || role === 'junk') &&
-    moves(change.action) &&
-    change.attempts === 0 &&
-    change.undoing !== true &&
-    imapRoleFolder(folders, role) !== change.action.destination
-  );
+const moveRole = ({ action, undoing }: ImapPending) => {
+  const role = action.kind === 'spam' ? 'junk' : action.kind;
+  return undoing !== true &&
+    moves(action) &&
+    (role === 'archive' || role === 'trash' || role === 'junk')
+    ? ({ role, destination: action.destination } as const)
+    : undefined;
 };
 
 // The server's answer to one change: decoded, or a refusal that repeating cannot change.
@@ -721,12 +754,19 @@ type Answer =
   | Readonly<{ outcome: 'stored' | 'absent' }>
   | Readonly<{ outcome: 'copied'; uidValidity: number; uid: number }>
   | Readonly<{ outcome: 'moved'; uidValidity?: number; uid?: number }>
-  | Readonly<{ outcome: 'refused'; failure: Failure }>;
+  | Readonly<{ outcome: 'refused'; copyMissing?: boolean }>;
 const refused = (kind: ImapFailure['kind']) =>
   kind === 'changed' ||
   kind === 'missing' ||
   kind === 'rejected' ||
   kind === 'unsupported';
+
+const rejectCopy = (source: readonly string[], copyMissing = false) => {
+  if (source.some(deleted)) {
+    return Effect.fail(refusal('interrupted', 'Source deletion outstanding'));
+  }
+  return Effect.succeed({ outcome: 'refused', copyMissing } as const);
+};
 
 // Absence alone cannot prove a move: another client may have removed the source.
 const applied = (answer: Answer) =>
@@ -923,6 +963,47 @@ const settledMessages = (
           : item,
       );
 
+const sameOwner = (
+  owner: NonNullable<ImapPending['owner']>,
+  other: ImapPending['owner'],
+) =>
+  owner.account === other?.account &&
+  owner.connection === other.connection &&
+  owner.profile === other.profile &&
+  owner.epoch === other.epoch;
+
+// A refused move can release the queue without losing the destination
+// receipt. Only a missing UID in the recorded generation proves copy loss.
+const settledCopies = (
+  { partialCopies }: ImapDocument,
+  { message, action, copied, owner }: ImapPending,
+  answer: Answer,
+) => {
+  if (leftFolder(answer) && partialCopies) {
+    return {
+      partialCopies: partialCopies.filter(({ from }) => from !== message.id),
+    };
+  }
+  if (answer.outcome !== 'refused' || !copied || !owner || !moves(action)) {
+    return {};
+  }
+  const retained = (partialCopies ?? []).filter(
+    (entry) =>
+      entry.from !== message.id ||
+      entry.destination !== action.destination ||
+      !sameOwner(entry.owner, owner),
+  );
+  if (!answer.copyMissing) {
+    retained.push({
+      owner,
+      from: message.id,
+      destination: action.destination,
+      copied,
+    });
+  }
+  return { partialCopies: retained };
+};
+
 // The cache after the server answered the change: it leaves the queue, a moved or absent message
 // leaves its folder, and read state is kept. A refusal changes nothing until the next read.
 const settle = (
@@ -933,6 +1014,7 @@ const settle = (
   const { message } = change;
   return {
     ...current,
+    ...settledCopies(current, change, answer),
     pending: (current.pending ?? []).filter(({ id }) => id !== change.id),
     mailboxes: current.mailboxes.map((entry) =>
       entry.name === message.folder &&
@@ -1118,6 +1200,7 @@ export function createImapInbox(
     arrived,
     shared = createBodyLoads(),
     connection = '',
+    queueOwner,
     chosen: initiallyChosen,
     relocated,
     receipts: given,
@@ -1134,6 +1217,7 @@ export function createImapInbox(
       | undefined;
     shared?: Readonly<ReturnType<typeof createBodyLoads>>;
     connection?: string;
+    queueOwner?: NonNullable<ImapPending['owner']>;
     // The Spam and Trash folders the person chose for this connection.
     chosen?: ChosenFolders | undefined;
     // See createImapReceipts; an Inbox given `receipts` follows moves with theirs.
@@ -1146,6 +1230,11 @@ export function createImapInbox(
   }> = {},
 ) {
   const receipts = given ?? createImapReceipts(relocated);
+  const changedOwner = new ImapFailure({
+    kind: 'invalidated',
+    cause: 'owner',
+    diagnostic: 'Mailbox ownership changed',
+  });
   const semaphore = Semaphore.makeUnsafe(1);
   const foreground = foregroundPermit(semaphore);
   const speculativeLane = Semaphore.makeUnsafe(1);
@@ -1214,6 +1303,30 @@ export function createImapInbox(
     );
   let forgotten = false;
   let lifetime = 0;
+  const binding = queueOwner === undefined ? {} : { owner: queueOwner };
+  // An explicit retry by the same Profile can resume a partial copy.
+  const initialAttempt = (source: string, action: ImapAction) => {
+    if (!moves(action)) {
+      return { attempts: 0 };
+    }
+    const receipt = document?.partialCopies?.find(
+      ({ from, destination, owner }) =>
+        from === source &&
+        destination === action.destination &&
+        sameOwner(owner, queueOwner),
+    );
+    return receipt === undefined
+      ? { attempts: 0 }
+      : { attempts: 1, copied: receipt.copied };
+  };
+  // Reject the whole revision before projection, dispatch or discard. A
+  // filtered queue could otherwise erase the other Profile's actions.
+  const checkQueue = (stored: ImapDocument) =>
+    stored.pending?.some(
+      ({ owner }) => owner !== undefined && !sameOwner(owner, queueOwner),
+    )
+      ? Effect.fail(changedOwner)
+      : Effect.void;
   const closedFolder = { kind: 'failed' } as const;
   // Folder snapshots read before any view is recorded stay the same object across reads, as
   // React's external stores require; a cached listing keeps its view while its messages do.
@@ -1779,7 +1892,7 @@ export function createImapInbox(
     return head !== undefined &&
       moves(head.action) &&
       head.attempts > 0 &&
-      head.copied === undefined &&
+      (head.copied === undefined || head.discardOnly === true) &&
       head.id !== sending
       ? head
       : undefined;
@@ -2115,6 +2228,7 @@ export function createImapInbox(
         : yield* decodeDocument(cache.document).pipe(
             Effect.mapError(malformed),
           );
+    yield* checkQueue(stored);
     const scope = {
       address: cache.address,
       generation: cache.generation,
@@ -2200,6 +2314,18 @@ export function createImapInbox(
     );
   const open = openWith(() => native.openMailbox());
 
+  const writeDocument = Effect.fnUntraced(function* (
+    scope: Scope & { readonly revision: number },
+    stored: ImapDocument,
+    history?: HistoryWrite,
+  ) {
+    const text = yield* encodeDocument(stored).pipe(Effect.mapError(malformed));
+    return yield* decoded(
+      () => native.commitMailbox(scope, scope.revision, text, history),
+      decodeCommit,
+    );
+  });
+
   const commit = Effect.fnUntraced(function* (
     next: ImapDocument,
     history?: HistoryWrite,
@@ -2214,26 +2340,21 @@ export function createImapInbox(
       });
     }
     const { relocations: _saved, ...rest } = next;
-    const text = yield* encodeDocument(
+    const stored =
       receipts.held().length === 0
         ? rest
-        : { ...rest, relocations: receipts.held() },
-    ).pipe(Effect.mapError(malformed));
-    const reply = yield* decodeCommit(
-      yield* call(() =>
-        native.commitMailbox(scope, scope.revision, text, history),
-      ),
-    ).pipe(Effect.mapError(malformed));
-    if (forgotten) {
-      return;
+        : { ...rest, relocations: receipts.held() };
+    const { revision } = yield* writeDocument(scope, stored, history);
+    if (!forgotten) {
+      opened = { ...scope, revision };
+      document = next;
+      retireSuperseded();
+      if (written !== undefined) {
+        adoptWritten(written);
+      }
+      refreshSearched();
     }
-    opened = { ...scope, revision: reply.revision };
-    document = next;
-    retireSuperseded();
-    if (written !== undefined) {
-      adoptWritten(written);
-    }
-    refreshSearched();
+    return { revision, stored };
   });
 
   // Keeps the relocations the opened cache saved, in their order, then this run's others, which it
@@ -2277,29 +2398,7 @@ export function createImapInbox(
       } & ImapCapabilities
     >,
   ) {
-    const listed = new Set(folders.map(({ name }) => name));
-    const offered = new Set(
-      folders.filter(({ selectable }) => selectable).map(({ name }) => name),
-    );
-    const patterns = skippable.map(folded);
-    let budget = listMatchBudget;
-    const retained = new Map<string, boolean>();
-    const skippedMatch = (name: string) => {
-      let keep = retained.get(name);
-      if (keep === undefined) {
-        const text = folded(name);
-        keep = patterns.some((pattern) => {
-          budget -= (pattern.length + 1) * (text.length + 1);
-          return budget < 0 || listMatches(pattern, text);
-        });
-        retained.set(name, keep);
-      }
-      return keep;
-    };
-    const kept = (name: string) =>
-      name === inboxFolder ||
-      offered.has(name) ||
-      (!listed.has(name) && skippedMatch(name));
+    const kept = retainedFolders(folders, skippable);
     const next: ImapDocument = {
       ...current,
       folders,
@@ -2831,10 +2930,88 @@ export function createImapInbox(
     noticed = undefined;
   };
 
+  // Still the cache generation the caller read from; commits change only its revision.
+  const current = (scope: Scope) =>
+    !forgotten && scope.lifetime === lifetime && currentGeneration(scope);
+  const requireCurrent = (scope: Scope) =>
+    current(scope) ? Effect.void : Effect.fail(changedOwner);
+
+  // Another action can drain an offline retry before load refreshes LIST.
+  // Only an explicit retry rechecks the role. An original COPY is already underway.
+  const recheckCopyRole = Effect.fnUntraced(function* (
+    scope: Scope,
+    session: Readonly<{ session: string }>,
+    head: ImapPending,
+  ) {
+    const target = moveRole(head);
+    if (
+      target === undefined ||
+      initialAttempt(head.message.id, head.action).copied === undefined
+    ) {
+      return;
+    }
+    const listed = yield* decoded(
+      () => native.imapListFolders(scope, session),
+      decodeListedFolders,
+    );
+    const { folders } = folderListing(listed.folders, []);
+    const matches = () =>
+      imapRoleFolder(withChosenRoles(folders, chosen), target.role) ===
+      target.destination;
+    if (!matches()) {
+      return yield* refusal('rejected', 'Folder role changed');
+    }
+    return matches;
+  });
+
+  // The bridge reports a tagged EXAMINE refusal as unavailable. Only a
+  // fresh LIST that covers the folder can distinguish removal from a retry.
+  const examineCopyFolder = (
+    scope: Scope,
+    session: Readonly<{ session: string }>,
+    folder: string,
+  ) =>
+    decoded(
+      () => native.imapExamine(scope, { ...session, folder }),
+      decodeSelection,
+    ).pipe(
+      Effect.catchIf(
+        ({ cause }) => rejectionCode(cause) === 'unavailable',
+        (failure) =>
+          Effect.gen(function* () {
+            const listed = yield* decoded(
+              () => native.imapListFolders(scope, session),
+              decodeListedFolders,
+            );
+            const { folders } = folderListing(listed.folders, []);
+            if (retainedFolders(folders, listed.skippable ?? [])(folder)) {
+              return yield* failure;
+            }
+            return yield* refusal('missing', 'Folder no longer selectable');
+          }),
+      ),
+    );
+
+  const flagsOf = Effect.fnUntraced(function* (
+    scope: Scope,
+    session: Readonly<{ session: string }>,
+    uid: number,
+  ) {
+    const { flags } = yield* decoded(
+      () => native.imapFlags(scope, { ...session, uids: [uid] }),
+      decodeFlags,
+    );
+    return flags.find((entry) => entry.uid === uid)?.flags;
+  });
+
   // Applies one saved change in a session of its own. A change command is sent only once SELECT
   // confirms the folder's UIDVALIDITY and the message is still there; a saved copy receipt
   // finishes its move by deleting only the source.
-  const apply = (scope: Scope, head: ImapPending) =>
+  const apply = (
+    scope: Scope,
+    head: ImapPending,
+    rest: readonly ImapPending[],
+  ) =>
     withSession(scope, (session) =>
       Effect.gen(function* () {
         const { message, action, copied } = head;
@@ -2845,23 +3022,24 @@ export function createImapInbox(
           uidValidity: number,
           read: boolean,
         ) {
-          const entered = yield* decoded(
-            () =>
-              read
-                ? native.imapExamine(scope, { ...session, folder })
-                : native.imapSelect(scope, { ...session, folder }),
-            read ? decodeSelection : decodeSelected,
+          const entered = yield* (
+            read
+              ? examineCopyFolder(scope, session, folder)
+              : decoded(
+                  () => native.imapSelect(scope, { ...session, folder }),
+                  decodeSelected,
+                )
+          ).pipe(
+            // A native selection failure can mean UIDVALIDITY was omitted.
+            // Only a decoded mismatch proves that the saved UID is stale.
+            Effect.catchIf(
+              ({ kind }) => copied !== undefined && kind === 'changed',
+              () => Effect.fail(refusal('interrupted', 'Missing UIDVALIDITY')),
+            ),
           );
           if (entered.uidValidity !== uidValidity) {
             return yield* refusal('changed', 'Folder UIDVALIDITY changed');
           }
-        });
-        const holds = Effect.fnUntraced(function* (uid: number) {
-          const { flags } = yield* decoded(
-            () => native.imapFlags(scope, { ...session, uids: [uid] }),
-            decodeFlags,
-          );
-          return flags.some((entry) => entry.uid === uid);
         });
         const store = (flag: 'seen' | 'flagged' | 'deleted', set: boolean) =>
           decoded(
@@ -2876,7 +3054,10 @@ export function createImapInbox(
           );
 
         // Moves the message, or copies it and later deletes the source, as the server allows.
-        const relocate = Effect.fnUntraced(function* (destination: string) {
+        const relocate = Effect.fnUntraced(function* (
+          destination: string,
+          matchesRole?: () => boolean,
+        ) {
           const { capabilities } = yield* decoded(
             () => native.imapCapabilities(scope, session),
             decodeCapabilities,
@@ -2884,6 +3065,7 @@ export function createImapInbox(
           const advertised = new Set(
             capabilities.map((name) => name.toUpperCase()),
           );
+          yield* requireCurrent(scope);
           // Without MOVE, only UIDPLUS can delete the source alone after its copy.
           if (
             !advertised.has('UIDPLUS') &&
@@ -2895,12 +3077,40 @@ export function createImapInbox(
             );
           }
           if (copied !== undefined) {
+            // The chosen Spam or Trash folder can change during SELECT or FLAGS.
+            if (matchesRole && !matchesRole()) {
+              return yield* refusal('rejected', 'Folder role changed');
+            }
             yield* store('deleted', true);
+            yield* requireCurrent(scope);
             yield* decoded(
               () => native.imapExpunge(scope, { ...session, uid: message.uid }),
               decodeEmpty,
             );
-            return { outcome: 'moved', ...copied } as const;
+            // UID EXPUNGE can succeed without removing the message when
+            // another client cleared its deletion flag after STORE.
+            const remaining = yield* flagsOf(scope, session, message.uid);
+            return remaining === undefined
+              ? ({ outcome: 'moved', ...copied } as const)
+              : yield* rejectCopy(remaining);
+          }
+          // A Profile change during preflight leaves a retryable intent. Only
+          // persist the no-replay marker when the move is ready to dispatch.
+          if (document === undefined) {
+            return yield* changedOwner;
+          }
+          const { revision, stored } = yield* commit({
+            ...document,
+            pending: [{ ...head, attempts: 1 }, ...rest],
+          });
+          if (!current(scope)) {
+            // No command left this worker. Undo only our marker, against its
+            // exact revision and generation, without reopening the old Inbox.
+            yield* writeDocument(
+              { ...scope, revision },
+              { ...stored, pending: [head, ...rest] },
+            );
+            return yield* changedOwner;
           }
           const request = {
             ...session,
@@ -2929,24 +3139,35 @@ export function createImapInbox(
           } as const;
         });
 
+        let copyProblem: 'missing' | 'deleted' | undefined = undefined;
+        let matchesRole: (() => boolean) | undefined = undefined;
         if (moves(action) && copied !== undefined) {
+          matchesRole = yield* recheckCopyRole(scope, session, head);
           yield* enter(action.destination, copied.uidValidity, true);
-          if (!(yield* holds(copied.uid))) {
-            return yield* refusal('missing', 'Copied message is gone');
+          const flags = yield* flagsOf(scope, session, copied.uid);
+          if (flags === undefined) {
+            copyProblem = 'missing';
+          } else if (flags.some(deleted)) {
+            copyProblem = 'deleted';
           }
         }
         yield* enter(message.folder, message.uidValidity, false);
-        if (!(yield* holds(message.uid))) {
-          return copied === undefined
+        const source = yield* flagsOf(scope, session, message.uid);
+        if (source === undefined) {
+          return copied === undefined || copyProblem !== undefined
             ? ({ outcome: 'absent' } as const)
             : ({ outcome: 'moved', ...copied } as const);
         }
+        if (copyProblem !== undefined) {
+          return yield* rejectCopy(source, copyProblem === 'missing');
+        }
+        yield* requireCurrent(scope);
         if (!moves(action)) {
           const { flag, set } = flagStores[action.kind];
           yield* store(flag, set);
           return { outcome: 'stored' } as const;
         }
-        return yield* relocate(action.destination);
+        return yield* relocate(action.destination, matchesRole);
       }).pipe(
         Effect.tap((answer) =>
           Effect.sync(() => {
@@ -2954,6 +3175,33 @@ export function createImapInbox(
           }),
         ),
       ),
+    );
+
+  // A refused destination check or EXPUNGE can leave a deleted source.
+  // Read its exact generation and UID before retiring the continuation.
+  const refusedCopy = (scope: Scope, head: ImapPending) =>
+    withSession(scope, (session) =>
+      Effect.gen(function* () {
+        const { message } = head;
+        const selected = yield* examineCopyFolder(
+          scope,
+          session,
+          message.folder,
+        ).pipe(
+          Effect.catchIf(
+            ({ kind }) => kind === 'missing',
+            () => Effect.undefined,
+          ),
+        );
+        if (selected?.uidValidity !== message.uidValidity) {
+          return { outcome: 'absent' } as const;
+        }
+        const source = yield* flagsOf(scope, session, message.uid);
+        if (source === undefined) {
+          return { outcome: 'absent' } as const;
+        }
+        return yield* rejectCopy(source);
+      }),
     );
 
   // Sends one saved change; an unmapped move remains recorded if its result is uncertain. Resolves
@@ -2966,25 +3214,19 @@ export function createImapInbox(
         return undefined;
       }
       render();
-      // Persist dispatch before the network call so a crash cannot replay an unmapped move.
-      if (
-        moves(action) &&
-        head.copied === undefined &&
-        document !== undefined
-      ) {
-        yield* commit({
-          ...document,
-          pending: [{ ...head, attempts: 1 }, ...rest],
-        });
-      }
-      return yield* apply(scope, head).pipe(
+      return yield* apply(scope, head, rest).pipe(
         Effect.catchIf(
           ({ kind }) => refused(kind),
-          ({ kind, diagnostic }): Effect.Effect<Answer> =>
-            Effect.succeed({
-              outcome: 'refused',
-              failure: { kind, diagnostic },
-            }),
+          (): Effect.Effect<Answer, ImapFailure> =>
+            head.copied === undefined
+              ? Effect.succeed({ outcome: 'refused' })
+              : refusedCopy(scope, head).pipe(
+                  Effect.tap((answer) =>
+                    Effect.sync(() => {
+                      confirm(head, answer);
+                    }),
+                  ),
+                ),
         ),
         Effect.tapError(({ kind }) =>
           moves(action) &&
@@ -3146,6 +3388,20 @@ export function createImapInbox(
       });
       return {};
     }
+    if (
+      answer.outcome === 'refused' &&
+      !answer.copyMissing &&
+      head.copied !== undefined &&
+      head.owner === undefined
+    ) {
+      // Keep the receipt on its original intent. No Profile can adopt it.
+      yield* commit({
+        ...document,
+        pending: [{ ...head, discardOnly: true }, ...rest],
+      });
+      render();
+      return undefined;
+    }
     const delivered = deliveredTo(head, answer);
     if (delivered !== undefined) {
       movedInto.add(delivered);
@@ -3180,13 +3436,15 @@ export function createImapInbox(
       render();
       return undefined;
     }
-    const remapped = roleChanged(head, roleFolders(document?.folders ?? []));
+    const target = moveRole(head);
+    const remapped =
+      head.attempts === 0 &&
+      target !== undefined &&
+      imapRoleFolder(roleFolders(document?.folders ?? []), target.role) !==
+        target.destination;
     const answered = Effect.gen(function* () {
       const answer = remapped
-        ? ({
-            outcome: 'refused',
-            failure: { kind: 'rejected', diagnostic: 'Folder role changed' },
-          } as const)
+        ? ({ outcome: 'refused' } as const)
         : yield* send(scope, head, rest);
       // The server moved the message even when the Inbox closed meanwhile or saving that fails.
       if (answer !== undefined) {
@@ -3280,7 +3538,8 @@ export function createImapInbox(
               id,
               action,
               message,
-              attempts: 0,
+              ...initialAttempt(message.id, action),
+              ...binding,
               ...(quiet ? { quiet: true as const } : {}),
               ...undo,
             },
@@ -3397,10 +3656,19 @@ export function createImapInbox(
     runLogged(
       foreground.withPermit(
         Effect.gen(function* () {
-          yield* open;
+          const verified = yield* open;
           const head = blockedChange();
           if (head === undefined || head.id !== id || document === undefined) {
             return;
+          }
+          if (head.copied !== undefined) {
+            // A deletion flag may have appeared since the refusal.
+            const scope = opened;
+            if (!verified || scope === undefined) {
+              return;
+            }
+            yield* refusedCopy(scope, head);
+            yield* requireCurrent(scope);
           }
           yield* commit({
             ...document,
@@ -3566,9 +3834,6 @@ export function createImapInbox(
     );
   };
 
-  // Still the cache generation the caller read from; commits change only its revision.
-  const current = (scope: Scope) =>
-    !forgotten && scope.lifetime === lifetime && currentGeneration(scope);
   function historyAccessFailed(scope: Scope, failure: Failure) {
     return current(scope) && closesAccess(failure.kind)
       ? loadFailed(failure)

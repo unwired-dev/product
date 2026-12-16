@@ -6,10 +6,14 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
   private let access: GmailMailboxAccess
   public let scope: MailboxScope
   public let isMicrosoft: Bool
+  public let isIMAP: Bool
+  public let imapChoices: [String: String]
 
   @MainActor public init(_ access: GmailMailboxAccess) {
     self.access = access
     isMicrosoft = access.isMicrosoft
+    isIMAP = access.isIMAP
+    imapChoices = access.imapChoices
     scope = MailboxScope(
       account: access.account, connection: access.connection, epoch: access.epoch,
       generation: access.generation, profile: access.profile)
@@ -123,5 +127,43 @@ extension AppleMailbox: GraphBodyStore {
   public func cache(_ document: String, id: String, revision: MailboxRevision) async throws(MailboxFailure) {
     guard revision.scope == scope else { throw .invalidated }
     do { try await access.cache(document, id: id, revision: revision.number) } catch { throw failure(error) }
+  }
+}
+
+extension AppleMailbox: IMAPTransport {
+  public func closeIMAP(_ session: String) async { await access.closeIMAP(session) }
+
+  public func imap(_ request: IMAPRequest, session: String) async throws -> Data {
+    let operation: GmailMailboxAccess.IMAPRequest = switch request {
+    case .open: .open
+    case .capabilities: .capabilities
+    case .list: .list
+    case .examine(let folder): .examine(folder)
+    case .select(let folder): .select(folder)
+    case .from(let uid): .from(uid)
+    case .newest(let count, let total): .newest(count, total)
+    case .envelopes(let uids): .envelopes(uids)
+    case .flags(let uids): .flags(uids)
+    case .search(let folder, let text, let fields): .search(folder, text, fields)
+    case .sent(let folder, let id): .sent(folder, id)
+    case .idle(let folder, let seconds): .idle(folder, seconds)
+    case .mark(let uid, let flag, let set): .mark(uid, flag.rawValue, set)
+    case .move(let uid, let to, let id): .move(uid, to, id)
+    case .copy(let uid, let to, let id): .copy(uid, to, id)
+    case .receipt(let id): .receipt(id)
+    case .expunge(let uid): .expunge(uid)
+    case .history(let folder, let above, let below, let known): .history(folder, above, below, known)
+    }
+    do { return try await access.imap(operation, session: session) }
+    catch GmailMailboxAccess.IMAPFailure.missingFolder { throw IMAPFailure.missingFolder }
+    catch GmailMailboxAccess.IMAPFailure.rejected { throw IMAPFailure.rejected }
+    catch { throw failure(error) }
+  }
+}
+
+extension AppleMailbox: IMAPBodyStore {
+  @MainActor public func source() async throws -> any MessageSource {
+    do { return AppleMessageSource(try access.imapSource()) }
+    catch { throw failure(error) }
   }
 }

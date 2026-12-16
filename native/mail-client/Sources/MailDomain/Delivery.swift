@@ -48,11 +48,11 @@ public struct GraphDraftFile: Sendable {
 
 public struct DeliveryMailbox: Equatable, Sendable {
   public let connection, address, epoch, generation: String
-  public let provider: ConsentProvider
+  public let provider: DeliveryProvider
   public let access: SessionMailbox.Access
 
   package init(connection: String, address: String, epoch: String, generation: String,
-    provider: ConsentProvider, access: SessionMailbox.Access)
+    provider: DeliveryProvider, access: SessionMailbox.Access)
   {
     self.provider = provider
     self.connection = connection
@@ -86,5 +86,20 @@ public enum Submission: Sendable {
 public enum DeliveryFailure: String, Error, Codable, Sendable {
   case offline, locked, claimed, authorization, mailbox, assets, refused
   case rateLimited = "rate-limited"
+  case sentFolder = "sent-folder"
   case tooLarge = "too-large"
+}
+
+// An IMAP password is never an OAuth consent route.
+public enum DeliveryProvider: String, Sendable {
+  case gmail, imap
+  case microsoft = "microsoft-graph"
+}
+
+@MainActor public protocol SMTPDelivery: DeliveryOperations {
+  func smtp(_ message: FrozenMessage, recipients: [String], from mailbox: DeliveryMailbox,
+    permitted: @escaping @MainActor () -> Bool) async -> Submission
+  func imap(_ mailbox: DeliveryMailbox) throws -> any IMAPTransport
+  func append(_ message: FrozenMessage, folder: String, session: String, from mailbox: DeliveryMailbox,
+    permitted: @escaping @MainActor () -> Bool) async throws
 }

@@ -280,3 +280,113 @@ extension PrivateInboxTests {
   #expect(try await restarted.list(profile: "default").isEmpty)
   #expect(submissions == 1 && checks == 2)
 }
+
+@Test @MainActor func encryptedIMAPRepairAndSMTPFiling() async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let service = "dev.unwired.imap.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let imap = ControlledImap()
+  imap.sentFolder = true
+  let smtp = ControlledSmtp()
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(directory: folder, service: service, protectedDataAvailable: { true }),
+    imap: imap, smtp: smtp)
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  func connect(_ password: String) async throws -> String {
+    let reply = try await store.connectImap(address: "alex@example.invalid",
+      account: ImapAccount(host: "imap.example.invalid", port: 993, username: "alex"), password: password,
+      smtp: SmtpAccount(host: "smtp.example.invalid", port: 465, startTLS: false, username: "alex"), smtpPassword: nil)
+    return try #require(reply["connection"] as? String)
+  }
+  let connection = try await connect("original")
+  let stale = try adapter.mailbox(account: account, connection: connection, profile: "default")
+  imap.failure = .authentication
+  await #expect(throws: MailboxFailure.authorizationRequired) {
+    try await stale.imap(.open, session: "")
+  }
+  imap.failure = nil
+  try await adapter.repairIMAP(account: account, connection: connection, profile: "default", password: "replacement")
+  await #expect(throws: MailboxFailure.invalidated) { try await stale.read() }
+  let mailbox = try adapter.mailbox(account: account, connection: connection, profile: "default")
+  let worker = MailboxWorker(mailbox: mailbox, profile: "default")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "default")
+  var stream = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await stream.next()?.rows.first)
+  #expect(row.message.id == "7.11.INBOX")
+  let reader = try await worker.presentation(row, in: inbox) { AppleRemoteImages() }
+  #expect(reader.body.plainText.contains("Body"))
+  await reader.close()
+  #expect(imap.requests().last?.1 == "replacement")
+  let encrypted = try Data(contentsOf: folder.appendingPathComponent("mailboxes/\(connection)/mailbox.enc"))
+  #expect(encrypted.range(of: Data("Synthetic Sender".utf8)) == nil)
+  let access = try adapter.drafts(account: account)
+  let repository = DraftRepository(access)
+  let outbox = try repository.outbox()
+  var draft = Draft(connection: connection, from: "alex@example.invalid", updatedAt: 1)
+  draft.to = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  draft.bcc = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"hidden@example.invalid"}]"#.utf8))
+  let revision = try await repository.create(draft, profile: "default")
+  _ = try await outbox.admit(revision, profile: "default")
+  let saved = try await access.read()
+  let text = try #require(saved.document)
+  var fields = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+  var rows = try #require(fields["outbox"] as? [[String: Any]])
+  rows[0]["sendAt"] = 1
+  fields["outbox"] = rows
+  _ = try await access.commit(String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
+    expected: saved.revision, keep: [], consuming: nil, closingEmpty: nil)
+  store.deliveryAllowed = { true }
+  await outbox.resume()
+  outbox.pause()
+  #expect(try await outbox.list(profile: "default").isEmpty)
+  let submissions = smtp.submissions()
+  #expect(submissions.count == 1)
+  let submission = try #require(submissions.first)
+  #expect(submission.from == "alex@example.invalid")
+  #expect(submission.to == ["to@example.invalid", "hidden@example.invalid"])
+  #expect(submission.message.range(of: Data("hidden@example.invalid".utf8)) == nil)
+  let appended = imap.sessions().flatMap { $0.appended() }
+  #expect(appended.count == 1)
+  let filed = try #require(appended.first)
+  #expect(filed.range(of: Data("Bcc: hidden@example.invalid".utf8)) != nil)
+
+  // The server answers after a remote Profile reassignment invalidates this handle.
+  let savedProfiles = try store.saved().profiles
+  imap.didMove = { [weak store] in
+    let store = try #require(store)
+    var saved = try store.saved()
+    let registered = try #require(saved.connection(connection))
+    let record = try store.publishedVault().ring.identifier("mailbox", registered.receipt.account)
+    let epoch = try #require(registered.epoch)
+    saved.profiles = try JSONSerialization.data(withJSONObject: [
+      "profiles": [["id": "work", "name": "Work", "version": 1, "updatedAt": 1]],
+      "owners": [["profile": "work", "record": record, "epoch": epoch, "version": 1, "updatedAt": 1]],
+    ])
+    try store.save(saved)
+  }
+  try await worker.organize(.move(to: "Filed", from: "INBOX"), row, in: inbox)
+  await #expect(throws: MailboxFailure.invalidated) { try await worker.reconnect() }
+  var transferred = try store.saved()
+  let registered = try #require(transferred.connection(connection))
+  #expect(try store.profile(of: registered, saved: transferred) == "work")
+  transferred.profiles = savedProfiles
+  try store.save(transferred)
+  let reopened = try adapter.mailbox(account: account, connection: connection, profile: "default")
+  try await MailboxWorker(mailbox: reopened, profile: "default").reconnect()
+  let document = try #require(try await reopened.read().document)
+  let restored = try JSONSerialization.jsonObject(with: Data(document.utf8)) as? [String: Any]
+  #expect((restored?["relocations"] as? [[String: String]])?.first?["to"] == "9.21.Filed")
+  #expect(imap.sessions().flatMap(\.commands).filter { $0.hasPrefix("move ") }.count == 1)
+}

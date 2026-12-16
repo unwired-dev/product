@@ -1,0 +1,200 @@
+import Foundation
+import MailDomain
+
+extension IMAPState {
+  struct History: Codable {
+    struct Segment: Codable {
+      let name: String
+      let count: Int
+      let newest: String?
+    }
+    let folder: String
+    let uidValidity: UInt32
+    var top, above, below: UInt32
+    var total: Int
+    var segments: [Segment] = []
+    var checking: Int?
+    var complete, addressed: Bool?
+    var bodies: [String]?
+    // Departures confirmed while an encrypted segment could not be read.
+    var departed: [UInt32]?
+
+    var valid: Bool {
+      uidValidity > 0 && above > 0 && top >= below && below >= above && total >= 0
+        && departed?.allSatisfy({ $0 > 0 && $0 < top }) != false
+        && checking.map { segments.indices.contains($0) } != false
+        && segments.allSatisfy { (1...500).contains($0.count) }
+    }
+
+    func page(_ index: Int, from store: any GmailHistoryStore) async throws -> [Message] {
+      guard segments.indices.contains(index) else { return [] }
+      let segment = segments[index]
+      let text = try await store.segment(segment.name)
+      let messages = try JSONDecoder().decode([Message].self, from: Data(text.utf8))
+      guard messages.count == segment.count, messages.allSatisfy({
+        $0.valid && $0.uidValidity == uidValidity && $0.folder.utf8.elementsEqual(folder.utf8)
+      }) else { throw MailboxFailure.unavailable }
+      guard let departed else { return messages }
+      let gone = Set(departed)
+      return messages.map { row in
+        guard gone.contains(row.uid) else { return row }
+        var left = row
+        left.left = true
+        left.recipients = []
+        return left
+      }
+    }
+  }
+
+  var names: Set<String> { Set((history ?? []).flatMap { $0.segments.map(\.name) }) }
+
+  enum Revision {
+    case departed, action(Action), flags(Message)
+  }
+
+  mutating func settleHistory(_ settlement: Settlement, store: any GmailHistoryStore) async throws -> [String: String] {
+    let message = settlement.item.message
+    let revision: Revision = settlement.departed ? .departed : .action(settlement.item.action)
+    return try await reviseHistory(message.folder, validity: message.uidValidity, changes: [message.uid: revision], store: store)
+  }
+
+  // Refresh and queue settlement publish changed pages with the same revision as the window.
+  mutating func reviseHistory(_ folder: String, validity: UInt32, changes: [UInt32: Revision],
+    store: any GmailHistoryStore) async throws -> [String: String] {
+    guard let index = history?.firstIndex(where: {
+      $0.uidValidity == validity && $0.folder.utf8.elementsEqual(folder.utf8)
+    }), var pass = history?[index] else { return [:] }
+    var remaining = changes.filter { $0.key < pass.top }
+    for uid in pass.departed ?? [] { remaining[uid] = .departed }
+    guard !remaining.isEmpty else { return [:] }
+    for (uid, change) in remaining {
+      if case .departed = change { pass.bodies?.removeAll { $0 == "\(validity).\(uid).\(folder)" } }
+    }
+    var files = [String: String]()
+    var skipped = false
+    for page in pass.segments.indices {
+      if remaining.isEmpty { break }
+      var rows: [Message]
+      do { rows = try await pass.page(page, from: store) }
+      catch MailboxFailure.unavailable, is DecodingError {
+        skipped = true
+        continue
+      }
+      let before = remaining.count
+      for row in rows.indices {
+        guard let change = remaining.removeValue(forKey: rows[row].uid) else { continue }
+        switch change {
+        case .departed:
+          rows[row].left = true
+          rows[row].recipients = []
+        case .action(let action): action.apply(to: &rows[row])
+        case .flags(let fresh):
+          rows[row].unread = fresh.unread
+          rows[row].flagged = fresh.flagged
+          rows[row].draft = fresh.draft
+        }
+      }
+      if remaining.count < before { pass.segments[page] = try History.segment(rows, files: &files) }
+    }
+    let missing = remaining.compactMap { uid, revision -> UInt32? in
+      if case .departed = revision { return uid }
+      return nil
+    }
+    pass.departed = skipped && !missing.isEmpty ? missing.sorted() : nil
+    history?[index] = pass
+    return files
+  }
+}
+
+extension IMAPState.History {
+  static func segment(_ rows: [IMAPState.Message], files: inout [String: String]) throws -> Segment {
+    let name = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+    files[name] = String(decoding: try JSONEncoder().encode(rows), as: UTF8.self)
+    return .init(name: name, count: rows.count, newest: rows.map(\.receivedAt).max())
+  }
+}
+
+extension IMAPReader {
+  private struct Page: Decodable {
+    let uidValidity, uidNext, below: UInt32
+    let total: Int
+    let messages: [Envelope]
+    let present: [UInt32]
+  }
+
+  // One bounded page and one CAS. An expunge pass checks one saved segment
+  // at a time and replaces its file only in the same commit as the cursor.
+  func backfill(_ state: inout IMAPState, folder: String, store: any GmailHistoryStore)
+    async throws -> (files: [String: String], settled: Bool)
+  {
+    var previous = state.history?.first { $0.folder.utf8.elementsEqual(folder.utf8) }
+    var known = [IMAPState.Message]()
+    if let pass = previous, let index = pass.checking {
+      do { known = try await pass.page(index, from: store) }
+      catch MailboxFailure.unavailable, is DecodingError {
+        // Replace the broken pass only after the server returns a fresh first page.
+        previous = nil
+      }
+    }
+    let data = try await transport.imap(.history(folder, above: previous?.above ?? 1, below: previous?.below,
+      known: known.map(\.uid)), session: "")
+    guard let page = try? JSONDecoder().decode(Page.self, from: data), page.uidValidity > 0,
+      page.uidNext > 0, page.total >= 0 else { throw MailboxFailure.unavailable }
+    state.history?.removeAll { $0.folder.utf8.elementsEqual(folder.utf8) }
+    state.mailboxes.removeAll { $0.name.utf8.elementsEqual(folder.utf8) && $0.cache.uidValidity != page.uidValidity }
+    if let previous, previous.uidValidity != page.uidValidity { return ([:], false) }
+    var history = previous ?? IMAPState.History(folder: folder, uidValidity: page.uidValidity,
+      top: page.uidNext, above: 1, below: page.uidNext, total: page.total)
+    let checking = history.checking
+    var files = [String: String]()
+    if let index = checking {
+      let present = Set(page.present)
+      let kept = known.filter { present.contains($0.uid) }
+      let removed = Set(known.filter { !present.contains($0.uid) }.map(\.id))
+      history.bodies?.removeAll { removed.contains($0) }
+      if kept.isEmpty { history.segments.remove(at: index) }
+      else if kept.count != known.count { history.segments[index] = try IMAPState.History.segment(kept, files: &files) }
+      let next = kept.isEmpty ? index : index + 1
+      history.checking = next < history.segments.count ? next : nil
+      if index > 0 && page.total < history.total && !history.segments.isEmpty { history.checking = 0 }
+    } else if history.below > history.above {
+      guard page.below < history.below, page.messages.allSatisfy({
+        $0.uid >= max(page.below, history.above) && $0.uid < history.below
+      }) else { throw MailboxFailure.unavailable }
+      let rows = try IMAPState.rows(page.messages, folder: folder, validity: page.uidValidity,
+        limit: 500, sent: state.folders.retainsRecipients(in: folder))
+      if !rows.isEmpty {
+        history.segments.append(try IMAPState.History.segment(rows, files: &files))
+        if rows.first?.recipients != nil { history.addressed = true }
+      }
+      history.below = max(history.above, page.below)
+    }
+    history.total = page.total
+    var settled = false
+    if history.checking == nil && history.below == history.above {
+      if page.uidNext > history.top {
+        history.above = history.top
+        history.top = page.uidNext
+        history.below = page.uidNext
+      } else if checking == nil && history.segments.reduce(0, { $0 + $1.count }) > page.total {
+        history.checking = 0
+      } else {
+        history.complete = true
+        settled = true
+      }
+    }
+    state.history = (state.history ?? []) + [history]
+    return (files, settled)
+  }
+}
+
+extension IMAPState {
+  var progress: (downloaded: Int, total: Int?, complete: Bool) {
+    let listed = Set(folders.filter(\.selectable).map(\.name))
+    let active = (history ?? []).filter { listed.contains($0.folder) }
+    let started = !listed.isEmpty && active.count == listed.count
+    let downloaded = active.flatMap(\.segments).reduce(0) { $0 + $1.count }
+    let complete = started && active.allSatisfy { $0.complete == true && $0.below == $0.above && $0.checking == nil }
+    return (downloaded, started ? active.reduce(0) { $0 + $1.total } : nil, complete)
+  }
+}

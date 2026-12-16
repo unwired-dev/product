@@ -7,6 +7,7 @@ import { recipientAddresses } from './drafts.ts';
 import { InvitationResponseSchema } from './invitation-record.ts';
 import {
   isMessageId,
+  MailboxOwnerSchema,
   MessageIdSchema,
   newMailSince,
   SynchronizationTime,
@@ -95,8 +96,11 @@ const ImapActionSchema = Schema.Union([
 ]);
 export type ImapAction = typeof ImapActionSchema.Type;
 
+const CopyUid = Schema.Struct({ uidValidity: Validity, uid: Uid });
+
 // A change saved on this device until the server applies or refuses it, oldest first.
 const PendingSchema = Schema.Struct({
+  owner: Schema.optionalKey(MailboxOwnerSchema),
   id: Schema.NonEmptyString,
   action: ImapActionSchema,
   // The message as shown when the change was made; its UIDVALIDITY keeps the change from reaching
@@ -109,9 +113,9 @@ const PendingSchema = Schema.Struct({
   // An Undo moves the message back to the folder it came from, whatever role that folder has now.
   undoing: Schema.optionalKey(Schema.Literal(true)),
   // COPYUID is committed before the fallback may delete its source. Recovery finishes this copy.
-  copied: Schema.optionalKey(
-    Schema.Struct({ uidValidity: Validity, uid: Uid }),
-  ),
+  copied: Schema.optionalKey(CopyUid),
+  // An unbound legacy receipt cannot become a Profile's partial copy.
+  discardOnly: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ImapPending = typeof PendingSchema.Type;
 
@@ -166,6 +170,8 @@ const FolderHistorySchema = Schema.Struct({
   // Messages no cached folder lists whose bodies, opened from this history, the device keeps until
   // they leave it (#3992).
   bodies: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  // A refresh confirmed these departures while a segment was unreadable.
+  departed: Schema.optionalKey(Schema.Array(Uid)),
 });
 export type ImapFolderHistory = typeof FolderHistorySchema.Type;
 
@@ -181,6 +187,17 @@ const DocumentSchema = Schema.Struct({
   // What the server advertised at the last listing; absent before it was first read.
   capabilities: Schema.optionalKey(Capabilities),
   pending: Schema.optionalKey(Schema.Array(PendingSchema)),
+  // A refused move left a destination copy that an explicit retry must verify.
+  partialCopies: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        owner: MailboxOwnerSchema,
+        from: Schema.NonEmptyString,
+        destination: Schema.NonEmptyString,
+        copied: CopyUid,
+      }),
+    ),
+  ),
   // Applied moves the Inbox's `relocated` has not kept yet, oldest first, repeated after relaunch.
   relocations: Schema.optionalKey(Schema.Array(RelocationSchema)),
   // Historical Metadata Backfill of each folder that began one; kept apart from the cached folders,
