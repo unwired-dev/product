@@ -59,6 +59,8 @@ bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_pr
       background['BGTaskSchedulerPermittedIdentifiers'] = %w[dev.unwired.mail.gmail-freshness dev.unwired.mail.outbox]
     end
     unless topic.empty?
+      # The development relay sends to one APNs topic across both hosts.
+      identifier = 'dev.unwired.pilot.mail'
       background['UnwiredGmailTopic'] = topic
       background['UIBackgroundModes'] << 'remote-notification' if platform == :ios
       rights[platform == :ios ? 'aps-environment' : 'com.apple.developer.aps-environment'] = 'development'

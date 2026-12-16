@@ -10,7 +10,7 @@ import MailDomain
   public struct Progress: Sendable {
     public let scope: MailboxScope
     public let coverage: MailboxWorker.Coverage?
-    public let refreshing: Bool
+    public fileprivate(set) var refreshing: Bool
     public let failure: MailboxFailure?
   }
 
@@ -28,7 +28,8 @@ import MailDomain
   private let route: (String) -> String?
   private let reconcile: ([(MailboxScope, Int?)]) async -> Void
   private var running = [String: Task<Result, Never>]()
-  private var observers = [Task<Void, Never>]()
+  private enum Observation: Hashable { case poll, idle(String), backfill(String) }
+  private var observers = [Observation: Task<Void, Never>]()
   private var retired = false
   private var active = false
   private var held = false
@@ -116,7 +117,7 @@ import MailDomain
   public func suspend() {
     active = false
     if !held { outbox.pause() }
-    for observer in observers { observer.cancel() }
+    for observer in observers.values { observer.cancel() }
     observers.removeAll()
   }
 
@@ -145,7 +146,10 @@ import MailDomain
     let id = scope.connection.id
     if let task = running[id] { return task }
     let task = Task<Result, Never> {
-      defer { running[id] = nil }
+      defer {
+        running[id] = nil
+        progress[id]?.refreshing = false
+      }
       if case .push(let hint) = wake, route(hint) != id { return .ignored }
       guard !retired else { return .ignored }
       progress[id] = Progress(scope: scope, coverage: progress[id]?.coverage, refreshing: true, failure: nil)
@@ -164,32 +168,44 @@ import MailDomain
     return task
   }
 
+  // A cache-only start can end IDLE or backfill. The next poll restarts only finished work.
+  private func observe(_ key: Observation, priority: TaskPriority? = nil,
+    _ work: @escaping @MainActor () async -> Void)
+  {
+    guard observers[key] == nil else { return }
+    observers[key] = Task(priority: priority) { [weak self] in
+      await work()
+      if !Task.isCancelled { self?.observers[key] = nil }
+    }
+  }
+
   /// Mac retains these through last-window close. Mobile drops them on suspension.
-  public func observe() {
-    guard !retired, observers.isEmpty else { return }
-    observers.append(Task { [weak self] in
+  public func observe(poll: @escaping @MainActor () -> Void) {
+    guard !retired else { return }
+    observe(.poll) {
       while !Task.isCancelled {
         do { try await Task.sleep(for: .seconds(300)) } catch { return }
-        _ = await self?.handleWake(.foreground)
+        if !Task.isCancelled { poll() }
       }
-    })
+    }
     for worker in workers {
+      let id = worker.scope.connection.id
       if worker.imap != nil {
-        observers.append(Task { [weak self] in
+        observe(.idle(id)) { [weak self] in
           try? await worker.watchIMAP { [weak self] in
             guard let self else { throw MailboxFailure.cancelled }
             _ = await self.refresh(worker, wake: .foreground).value
             await self.updateNotifications()
           }
-        })
+        }
       }
-      observers.append(Task(priority: .utility) { [weak self] in
+      observe(.backfill(id), priority: .utility) { [weak self] in
         while !Task.isCancelled {
           guard (try? await worker.backfillStep()) == true else { break }
           await Task.yield()
         }
         if !Task.isCancelled { await self?.updateNotifications() }
-      })
+      }
     }
   }
 
@@ -227,11 +243,12 @@ import MailDomain
           let scope = worker.scope
           let id = scope.connection.id
           let saved: (coverage: MailboxWorker.Coverage, unread: Int)?
-          var failure = progress[id]?.failure
+          var failure: MailboxFailure?
           do { saved = try await worker.savedInbox() }
           catch { saved = nil; failure = error as? MailboxFailure ?? .unavailable }
           guard !retired else { return }
-          progress[id] = Progress(scope: scope, coverage: saved?.coverage, refreshing: running[id] != nil, failure: failure)
+          progress[id] = Progress(scope: scope, coverage: saved?.coverage, refreshing: running[id] != nil,
+            failure: failure ?? progress[id]?.failure)
           unread.append((scope, saved?.unread))
         }
         if !dirty { await reconcile(unread) }

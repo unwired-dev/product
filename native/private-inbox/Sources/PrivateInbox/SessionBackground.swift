@@ -7,7 +7,7 @@ extension SessionVault {
   }
 
   public func registerPush(_ token: Data?, topic: String) async throws {
-    try beginCommand()
+    await beginRestoration()
     defer { endCommand() }
     if let token { store.wakes.device = PushDevice(token: token) }
     try await store.pushDeviceChanged(device: store.wakes.device, topic: topic,

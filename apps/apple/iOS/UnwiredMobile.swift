@@ -43,10 +43,12 @@ struct UnwiredMobile: App {
     }
 
     private func schedule(_ id: String) {
-      let request = BGProcessingTaskRequest(identifier: id)
-      request.requiresNetworkConnectivity = true
-      request.earliestBeginDate = Date(timeIntervalSinceNow: 900)
-      try? BGTaskScheduler.shared.submit(request)
+      Task.detached(priority: .utility) {
+        let request = BGProcessingTaskRequest(identifier: id)
+        request.requiresNetworkConnectivity = true
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 900)
+        try? await BGTaskScheduler.shared.submitTaskRequest(request)
+      }
     }
 
     private func run(_ task: BGTask) {

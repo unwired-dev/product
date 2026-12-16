@@ -8,9 +8,10 @@ import MailDomain
   public init(_ vault: any SessionOperations) { self.vault = vault }
 
   private func perform(
-    removing: Removal? = nil, _ operation: (SessionState) async throws -> SessionState
+    restoring: Bool = false, removing: Removal? = nil, _ operation: (SessionState) async throws -> SessionState
   ) async throws -> SessionState {
-    try vault.beginCommand()
+    // Activation may arrive during a cache write. Only interactive commands compete for a prompt.
+    if restoring { await vault.beginRestoration() } else { try vault.beginCommand() }
     defer { vault.endCommand() }
     do {
       try Task.checkCancellation()
@@ -38,7 +39,7 @@ import MailDomain
   }
 
   public func restore(routed: String? = nil, resuming: Bool = false) async throws -> SessionState {
-    try await perform { state in
+    try await perform(restoring: true) { state in
       if !resuming { try vault.forgetAccess() }
       switch state {
       case .signedOut, .interrupted(.apple): return .signedOut(nil)

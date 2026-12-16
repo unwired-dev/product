@@ -400,6 +400,18 @@ extension PrivateInboxTests {
     ]))
     fixture.backend.records[fixture.account, default: [:]][rule.payloadIdentifier] = rule
     #expect(try await enabled())
+    let original = try #require(fixture.backend.records[fixture.account]?[local.record])
+    for (removed, incarnation) in [(true, epoch), (false, "replacement")] {
+      let payload = try store.sealMailboxDescriptor(local.record, [
+        "address": "same@example.invalid", "provider": "gmail", "epoch": incarnation, "removed": removed,
+      ])
+      fixture.backend.records[fixture.account]?[local.record] = try fixture.row([
+        "payloadIdentifier": local.record, "encryptedPayload": payload,
+      ])
+      #expect(try await !enabled())
+    }
+    fixture.backend.records[fixture.account]?[local.record] = original
+    #expect(try await enabled())
     let move = try fixture.row(store.sealProfileRecord([
       "kind": "mailbox", "record": local.record, "epoch": epoch, "version": 1, "profile": "work",
     ]))

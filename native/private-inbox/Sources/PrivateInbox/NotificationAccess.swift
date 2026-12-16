@@ -28,6 +28,11 @@ extension DraftSync {
         guard previous.version < policy.version || previous == policy else { return (false, nil) }
       }
     }
+    // A remote removal leaves the separate switch and Profile assignment intact.
+    guard let descriptor = try await open(MailboxDescriptor.self, "mailbox", mailbox.receipt.account,
+      MailboxDescriptor.schemaVersion), descriptor.removed != true, descriptor.epoch == epoch,
+      descriptor.provider == mailbox.receipt.mailProvider.rawValue, descriptor.address == mailbox.receipt.address
+    else { return (false, nil) }
     let assignment = try await open(MailboxProfileRecord.self, "mailbox-profile", record,
       MailboxProfileRecord.schemaVersion)
     if let assignment {

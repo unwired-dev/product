@@ -172,18 +172,21 @@ import SwiftUI
       return refresh
     }
 
-    func activate() {
+    func activate(polling: Bool = false) {
       active = true
       guard window == nil, activation == nil else { return }
-      Task { try? await reporting.flush() }
-      activation = Task {
+      if !polling { Task { try? await reporting.flush() } }
+      activation = Task { [self] in
         defer { if !Task.isCancelled { activation = nil } }
-        let current = await prepare(restoring: true)
+        let previous = refresh
+        let current = await prepare(restoring: !polling)
         refreshAssistance()
         guard active, !Task.isCancelled, let current, current === refresh else { return }
-        await current.resumeDelivery(foreground: true)
+        if !polling || current !== previous { await current.resumeDelivery(foreground: true) }
         _ = await current.handleWake(.foreground)
-        if active && !Task.isCancelled && current === refresh { current.observe() }
+        if active && !Task.isCancelled && current === refresh {
+          current.observe { [weak self] in self?.activate(polling: true) }
+        }
       }
     }
 

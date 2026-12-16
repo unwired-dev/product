@@ -440,7 +440,7 @@ func deletedDuringWriteStaysDeleted(afterMutation: Bool) async throws {
   #expect(await other.histories == unrelated)
   let background = Task { await runtime.handleWake(.background) }
   while await other.histories == unrelated { await Task.yield() }
-  release.finish()
+  release.yield()
   #expect(await push.value == .synchronized)
   #expect(await background.value == .synchronized)
   #expect(await gmail.histories == before + 1)
@@ -464,6 +464,13 @@ func deletedDuringWriteStaysDeleted(afterMutation: Bool) async throws {
   #expect(counts == [2, 1])
   try await worker.reconnect()
   #expect(await gmail.effects == 1)
+  await gmail.change(["4"], to: ["INBOX", "UNREAD"], event: "messagesAdded")
+  let expired = Task { await runtime.handleWake(.push("route")) }
+  for await _ in posted { break }
+  expired.cancel()
+  release.finish()
+  #expect(await expired.value == .failed)
+  #expect(runtime.progress[id]?.refreshing == false)
   vault.time = entry.sendAt
   await runtime.resumeDelivery(foreground: true)
   #expect(vault.submissions.count == 1)

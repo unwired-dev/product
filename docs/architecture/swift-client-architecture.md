@@ -440,7 +440,10 @@ Expiry pauses new handoffs before returning time. A push or Inbox task
 cannot start delivery. The host reuses the maintained
 [refresh](../../apps/mobile/src/freshness.ts) and [delivery](../../apps/mobile/src/delivery.ts)
 task identifiers. Set the existing `UNWIRED_GMAIL_PUBSUB_TOPIC` when generating
-a registration project with development push entitlements. Distribution
+a registration project with development push entitlements. Sign both hosts
+for the shared sandbox bundle ID `dev.unwired.pilot.mail`. Use a separate
+development deployment with its relay's `APNS_TOPIC` set to that same ID.
+Leave the release deployment on `dev.unwired.mail`. Distribution
 signing and live APNs still need [qualification](https://github.com/unwired-dev/product/issues/4293).
 The ordinary pilot has no push entitlement. The platform steps
 [#4290](https://github.com/unwired-dev/product/issues/4290) and
