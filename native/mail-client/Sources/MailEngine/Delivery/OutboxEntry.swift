@@ -19,7 +19,11 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
   public internal(set) var problem: DeliveryFailure?
 
   func matches(_ other: Self) -> Bool {
-    invitation == other.invitation && unsubscribe == other.unsubscribe && id == other.id && message == other.message && epoch == other.epoch && sendAt == other.sendAt && draft == other.draft
+    // A prior request can be confirmed while this frozen retry is in flight.
+    var request = unsubscribe
+    request?.predecessorSentAt = other.unsubscribe?.predecessorSentAt
+    return invitation == other.invitation && request == other.unsubscribe && id == other.id &&
+      message == other.message && epoch == other.epoch && sendAt == other.sendAt && draft == other.draft
   }
 
   func moving(to state: State, _ problem: DeliveryFailure? = nil) -> Self {
@@ -121,6 +125,7 @@ extension DraftDocument {
   }
 
   func confirmedRetrySource(_ entry: OutboxEntry) throws -> Bool {
+    if entry.unsubscribe?.predecessorSentAt != nil { return true }
     guard let ids = entry.unsubscribe?.retries else { return false }
     if try sent.contains(where: { ids.contains($0.id) }) { return true }
     return try entries.contains { ids.contains($0.id) && $0.unsubscribe?.sentAt != nil }

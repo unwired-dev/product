@@ -77,7 +77,6 @@ extension DraftDocument {
     var expected = entry
     expected.unsubscribe?.sentAt = stored.unsubscribe?.sentAt
     expected.unsubscribe?.answered = stored.unsubscribe?.answered
-    expected.unsubscribe?.predecessorSentAt = stored.unsubscribe?.predecessorSentAt
     guard stored.matches(expected) else { throw DraftFailure.stale }
     return stored
   }
@@ -304,7 +303,7 @@ extension OutboxProcessor {
                 answered.unsubscribe?.answered = true
                 try document.replace(other, with: answered)
               } else if other.unsubscribe?.retries?.contains(entry.id) == true {
-                if other.state == .unknown {
+                if other.state == .unknown || other.state == .sending {
                   var retry = other
                   retry.unsubscribe?.predecessorSentAt = max(other.unsubscribe?.predecessorSentAt ?? at, at)
                   try document.replace(other, with: retry)

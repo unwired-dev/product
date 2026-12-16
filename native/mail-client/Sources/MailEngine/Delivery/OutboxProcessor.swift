@@ -402,11 +402,12 @@ import MailDomain
       }
       guard proceed else { return }
       let document = try await repository.read().document
-      if try knownSent(entry) || document.confirmedRetrySource(entry) {
-        _ = try await repository.update { try $0.replace(sending, with: nil) }
+      guard let current = try document.entries.first(where: { $0.state == .sending && $0.matches(sending) })
+      else { throw DraftFailure.stale }
+      if try knownSent(entry) || document.confirmedRetrySource(current) {
+        _ = try await repository.update { try $0.replace(current, with: nil) }
         return
       }
-      guard try document.entries.contains(sending) else { throw DraftFailure.stale }
     } else { try await transition(entry, to: sending) }
     let result: Submission
     if permitted(), (try? vault.sender(mailbox.connection)) == mailbox {
@@ -454,8 +455,16 @@ import MailDomain
   }
 
   private func reconcile(_ entry: OutboxEntry, permitted: @escaping @MainActor () -> Bool) async throws {
-    let unknown = entry.moving(to: .unknown)
-    if entry.state == .sending { try await transition(entry, to: unknown) }
+    var unknown = entry
+    if entry.state == .sending {
+      (_, unknown) = try await repository.update { document in
+        guard let current = try document.entries.first(where: { $0.state == .sending && $0.matches(entry) })
+        else { throw DraftFailure.stale }
+        let next = current.moving(to: .unknown)
+        try document.replace(current, with: next)
+        return next
+      }
+    }
     guard permitted() else { return }
     let mailbox = try await verified(entry)
     guard permitted() else { return }
@@ -478,9 +487,17 @@ import MailDomain
       answers[entry.id] = nil
       return
     }
-    let (_, recorded) = try await repository.update { document in
+    let (_, recorded) = try await repository.update { document -> OutboxEntry? in
       guard let current = try document.entries.first(where: { $0.matches(entry) }),
-        current.state == .sending || current.state == .unknown || (current.state == .filing && entry.state == .filing) else { return false }
+        current.state == .sending || current.state == .unknown || (current.state == .filing && entry.state == .filing) else { return nil }
+      if current.unsubscribe?.predecessorSentAt != nil {
+        switch answer {
+        case .failed, .queued:
+          try document.replace(current, with: nil)
+          return nil
+        default: break
+        }
+      }
       switch answer {
       case .accepted: try document.replace(current, with: current.moving(to: .filing))
       case .sent(let message):
@@ -489,16 +506,16 @@ import MailDomain
       case .queued(let reason): try document.replace(current, with: current.moving(to: .queued, reason))
       case .unknown: try document.replace(current, with: current.moving(to: .unknown))
       }
-      return true
+      return current
     }
     answers[entry.id] = nil
-    guard recorded else { return }
+    guard let recorded else { return }
     if case .accepted = answer, permitted() {
-      try await file(entry.moving(to: .filing), permitted: permitted)
+      try await file(recorded.moving(to: .filing), permitted: permitted)
     }
     if case .queued = answer, permitted() { retry(entry.id) }
     if case .unknown = answer, permitted() {
-      try await reconcile(entry.moving(to: .unknown), permitted: permitted)
+      try await reconcile(recorded.moving(to: .unknown), permitted: permitted)
     }
   }
 }

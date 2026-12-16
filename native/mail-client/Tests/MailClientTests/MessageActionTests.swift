@@ -490,7 +490,8 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   #expect(result == .waiting(retry))
 }
 
-@Test @MainActor func unknownRetryExpiresAfterOriginalLeavesSentHistory() async throws {
+@Test(arguments: [false, true]) @MainActor
+func unknownRetryExpiresAfterOriginalLeavesSentHistory(interrupted: Bool) async throws {
   let vault = DeliveryFixture()
   vault.answer = .unknown
   let reader = try await Letters(header: mailto).open()
@@ -499,10 +500,15 @@ func sessionConfirmationWithoutListIDStaysWithTheMessage(header: String) async t
   let original = try #require(try await vault.run())
   _ = try await vault.reopen().unsubscribe(reader, retrying: original) { _, _ in true }
   vault.time += 10_000
+  if interrupted { vault.interrupt = { _ in vault.submissions.count == 2 } }
   _ = try await vault.run()
+  vault.interrupt = nil
+  let pending = try await vault.reopen().list(profile: "personal")
+  #expect(pending.first { $0.id != original.id }?.state == (interrupted ? .sending : .unknown))
   vault.evidence = [try #require(original.boundary)]
   let retry = try #require(try await vault.run())
   #expect(retry.state == .unknown && retry.id != original.id)
+  #expect(retry.unsubscribe?.predecessorSentAt == vault.time)
   let processor = vault.reopen()
   _ = try await processor.repository.update { document in
     for i in 1...20 {
