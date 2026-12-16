@@ -12,10 +12,10 @@ import PrivateInbox
   public convenience init(
     window: @escaping @MainActor () -> ASPresentationAnchor?,
     withdrawNotifications: @escaping @MainActor (String?) -> Void
-  ) throws {
+  ) async throws {
     do {
-      try self.init(
-        SessionVault.application(window: window, withdrawNotifications: withdrawNotifications))
+      self.init(
+        try await SessionVault.application(window: window, withdrawNotifications: withdrawNotifications))
     } catch { throw SessionFailure.unavailable }
   }
 
