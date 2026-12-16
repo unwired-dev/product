@@ -482,7 +482,8 @@ The [hosted replay](../../native/private-inbox/integration/DraftRepositoryTests.
 uses separate Keychains and the synthetic Product Sync service.
 
 The [maintained composers](../drafts.md) still serve release and rollback.
-See the [native composer](#native-composer) for host interaction. Send admission belongs to [#4281](https://github.com/unwired-dev/product/issues/4281).
+Host interaction belongs to [#4280](https://github.com/unwired-dev/product/issues/4280)
+and Send admission to [#4281](https://github.com/unwired-dev/product/issues/4281).
 Provider-hosted migration remains separate under [ADR 0074](../adr/drafts.md#adr-0074-use-provider-hosted-drafts-for-cross-client-editing).
 
 ### Native composer
