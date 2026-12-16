@@ -17,7 +17,10 @@ import Testing
   var visible = false
 
   func reply(_ url: URL, body: Data?) throws -> (Int, Data) {
-    guard !offline else { throw RegistrationError.unavailable }
+    guard !offline else {
+      #expect(body == nil)
+      throw RegistrationError.unavailable
+    }
     let json: String
     switch url.lastPathComponent {
     case "profile": json = #"{"emailAddress":"same@example.invalid","historyId":"1"}"#
