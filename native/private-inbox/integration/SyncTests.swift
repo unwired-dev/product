@@ -533,14 +533,17 @@ extension PrivateInboxTests {
     try await b.publishProfiles()
     let restoredProfile = try #require(b.profiles().first)
     #expect(restoredProfile.name == "Office" && restoredProfile.color == "red" && restoredProfile.icon == "star")
+    try await a.selection(.previewLines, profile: work, setting: .previewLines(1))
     fixture.backend.beforePut = { _, _ in
       fixture.backend.beforePut = nil
-      let enabled = try a.badges(profile: work)
-      #expect(!enabled)
+      try await a.selection(.previewLines, profile: work, setting: .previewLines(2))
     }
     try await a.synchronize(.inbox, profile: work)
     #expect(fixture.backend.beforePut == nil)
     try await b.synchronize(.inbox, profile: work)
+    let updated = try await a.selection(.previewLines, profile: work)
+    #expect(!updated.pending && updated.competing == nil)
+    #expect(try await b.selection(.previewLines, profile: work).choice == .previewLines(2))
     #expect(try await b.selection(.density, profile: work).choice == .density(.compact))
     #expect(try await b.selection(.density, profile: "default").choice == .density(.comfortable))
     try await b.synchronize(.inbox, profile: "default")

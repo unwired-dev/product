@@ -162,22 +162,26 @@ import MailDomain
       let remote = try await vault.pull(file, account: account, profile: profile)
       let next: String
       let publish: String?
+      var revision = local.revision
       if file == .blocked {
         var rules = try BlockedSenders(local.document, profile: profile)
         publish = try rules.merge(remote?.document)
         next = try rules.encoded()
       } else {
         var document = try WorkflowPreferences(local.document, profile: profile)
-        publish = try document.merge(remote?.document)
+        let change = try document.merge(remote?.document)
+        publish = change.publish
+        if let sending = change.sending, sending != local.document {
+          do { revision = try await save(file, profile: profile, revision: revision, document: sending) }
+          catch SyncFailure.changed { continue }
+        }
         next = try document.encoded()
       }
       if let publish, try await !vault.push(file, account: account, profile: profile,
         document: publish, over: remote) { continue }
       if next != local.document && (remote != nil || publish != nil) {
-        try vault.beginPreferences(account: account, profile: profile)
-        defer { vault.endPreferences() }
-        guard try await vault.open(file, account: account).revision == local.revision else { continue }
-        try await vault.save(file, account: account, revision: local.revision, document: next)
+        do { _ = try await save(file, profile: profile, revision: revision, document: next) }
+        catch SyncFailure.changed { continue }
       }
       return
     }
@@ -188,6 +192,12 @@ import MailDomain
     try vault.beginPreferences(account: account, profile: profile)
     defer { vault.endPreferences() }
     return try await vault.open(file, account: account)
+  }
+
+  private func save(_ file: PreferenceFile, profile: String, revision: Int, document: String) async throws -> Int {
+    try vault.beginPreferences(account: account, profile: profile)
+    defer { vault.endPreferences() }
+    return try await vault.save(file, account: account, revision: revision, document: document)
   }
 }
 
@@ -271,11 +281,12 @@ private struct WorkflowPreferences {
     let base: Any = conflict ?? old?["base"] ?? old.map(Self.plain) ?? NSNull()
     let last = max(old?["at"] as? Double ?? 0, conflict?["at"] as? Double ?? 0)
     fields[key] = ["value": value, "at": max(at, last + 1), "base": base, "unpublished": true]
+    if conflict == nil { fields[key]?["sent"] = old?["sent"] }
   }
 
   // An acknowledged write whose local save failed settles on the next pull. Keep competing
   // values only in local ciphertext and never publish a conflict or a device's edit history.
-  mutating func merge(_ text: String?) throws -> String? {
+  mutating func merge(_ text: String?) throws -> (publish: String?, sending: String?) {
     var remote = Fields()
     if let text {
       let record = try Self.object(text)
@@ -283,6 +294,7 @@ private struct WorkflowPreferences {
       remote = try Self.checked(record).mapValues(Self.plain)
     }
     var outgoing = remote
+    var sending = self
     for key in Set(fields.keys).union(remote.keys) {
       let incoming = remote[key]
       guard var local = fields[key] else { fields[key] = incoming; continue }
@@ -297,6 +309,7 @@ private struct WorkflowPreferences {
           }
           let sameBase = (base as? NSDictionary)?.isEqual(to: incoming) == true
           let ownWrite = (local["sent"] as? NSDictionary)?.isEqual(to: incoming) == true
+          if ownWrite { local["base"] = incoming }
           if !sameBase && !ownWrite {
             local["conflict"] = incoming
             fields[key] = local
@@ -311,10 +324,16 @@ private struct WorkflowPreferences {
           }
         }
       }
+      // A newer edit can arrive while this push is in flight. Record the exact choice
+      // it may encounter on the next pull, without including that history on the wire.
+      if local["base"] != nil && !key.hasPrefix("hiddenSuggestion:") {
+        local["sent"] = plain
+        sending.fields[key] = local
+      }
       outgoing[key] = plain
       fields[key] = plain
     }
-    guard !NSDictionary(dictionary: remote).isEqual(to: outgoing) else { return nil }
-    return try Self.json(["profile": profile, "fields": outgoing])
+    guard !NSDictionary(dictionary: remote).isEqual(to: outgoing) else { return (nil, nil) }
+    return try (Self.json(["profile": profile, "fields": outgoing]), sending.encoded())
   }
 }

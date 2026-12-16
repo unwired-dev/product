@@ -51,7 +51,7 @@ extension AppleSession: PreferenceOperations {
     try await run { try await vault.openPreferences(file.file, account: account) }
   }
 
-  public func save(_ file: PreferenceFile, account: String, revision: Int, document: String) async throws {
+  public func save(_ file: PreferenceFile, account: String, revision: Int, document: String) async throws -> Int {
     try await run {
       try await vault.savePreferences(file.file, account: account, revision: revision, document: document)
     }

@@ -29,9 +29,9 @@ extension SessionVault {
   }
 
   public func savePreferences(_ file: PreferenceFile, account: String, revision: Int, document: String)
-    async throws
+    async throws -> Int
   {
-    _ = try await store.draftWork { cache, owner in
+    try await store.draftWork { cache, owner in
       guard owner == account else { throw PrivateInboxError.mailboxInvalidated }
       let commit = switch file {
       case .inbox: cache.commitInboxPreferenceDocument
@@ -39,8 +39,9 @@ extension SessionVault {
       case .compose: cache.commitComposePreferenceDocument
       case .blocked: cache.commitBlockedSenderDocument
       }
-      return try commit(owner, revision, document)
-    }
+      do { return try commit(owner, revision, document) }
+      catch PrivateInboxError.conflict { throw WriteFailure.changed }
+    }.1
   }
 
   public func pullPreferences(_ file: PreferenceFile, account: String, profile: String) async throws
