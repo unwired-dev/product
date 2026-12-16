@@ -13,7 +13,7 @@
     case labelRecovery, remoteConsent, sendAuthorization, noResubmission
     case originalBytes, attachmentRead, repeatedHeaders, scopedCID, remoteWithdrawal
     case draftRecovery, assetRecovery, draftConflict, deliveryRetention, draftReplay
-    case syntheticHandoff, encryptedQueue, actionIsolation, pendingUndo, scopedSelection
+    case atomicAdmission, syntheticHandoff, answerRetention, encryptedQueue, actionIsolation, pendingUndo, scopedSelection
   }
 
   private struct Reference {
@@ -290,16 +290,32 @@
     Workflow(
       inputs: [
         Reference("\(core)/src/outbox.ts", "function createOutbox("),
+        Reference("\(core)/src/outgoing-message.ts", "function outgoingMessage("),
+        Reference("\(client)/Sources/MailContent/OutgoingMessage.swift", "func freezeGmail("),
+        Reference("\(client)/Sources/MailEngine/Delivery/DeliveryReconciler.swift", "struct DeliveryReconciler"),
         Reference("native/private-inbox/Sources/PrivateInbox/DeliveryExecution.swift", "class DeliveryExecution"),
         maintained(
           "outbox-recovery",
           "retains unknown for conflicting Sent evidence and a failed check, without resubmission"),
       ],
-      owner: Reference("\(client)/Sources/MailEngine/PilotSend.swift", "func replaySend("),
+      owner: Reference("\(client)/Sources/MailEngine/Delivery/OutboxProcessor.swift", "final class OutboxProcessor"),
       scenarios: [
         Scenario(
           test: Reference("\(client)/Tests/MailClientTests/SendTests.swift", "func gmailHandoffAcrossRestart("),
           covers: [.syntheticHandoff]),
+        Scenario(
+          test: Reference("\(client)/Tests/MailClientTests/SendTests.swift", "func atomicAdmissionAndUndoKeepTheVerifiedDraft("),
+          covers: [.atomicAdmission]),
+        Scenario(
+          test: Reference("\(client)/Tests/MailClientTests/SendTests.swift", "func interruptedHandoffOnlyChecksSent("),
+          covers: [.noResubmission]),
+        Scenario(
+          test: Reference("\(client)/Tests/MailClientTests/SendTests.swift", "func knownAnswerRetriesOnlyStorage("),
+          covers: [.answerRetention]),
+        Scenario(
+          test: Reference("native/private-inbox/integration/DraftRepositoryTests.swift",
+            "func encryptedOutboxFencesExpiryAndRevocationDuringRenewal("),
+          covers: [.sendAuthorization]),
         // Retained by both maintained hosts until Swift delivery and rollback are qualified.
         Scenario(
           test: maintained(

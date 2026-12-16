@@ -1,56 +1,504 @@
 import Foundation
+import MailContent
 import MailDomain
-import MailEngine
-import MailScenarios
+@testable import MailEngine
 @testable import PrivateInbox
 import Testing
 
-@Test(arguments: [true, false]) @MainActor
-func gmailHandoffAcrossRestart(loseReply: Bool) throws {
-  let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-  defer { try? FileManager.default.removeItem(at: directory) }
-  let device = UUID()
-  func reopen() -> SendTranscript {
-    SendTranscript(
-      directory: directory, device: device,
-      scope: MailboxScope(account: "pilot", connection: "gmail", epoch: "1", generation: UUID().uuidString))
+// Only storage, time, Convex and Gmail are synthetic. Each restart discards
+// every engine object. The provider accepts duplicates so the trace exposes them.
+@MainActor private final class DeliveryFixture: DraftFixture, DeliveryOperations {
+  var time = 0.0
+  var access = SessionMailbox.Access.verified
+  var epoch = "original"
+  var verifications = 0
+  var claims = [String]()
+  var claimedElsewhere = false
+  var afterClaim: (() throws -> Void)?
+  var onRequest: (() -> Void)?
+  var submissions = [FrozenMessage]()
+  var answer = Submission.response(GmailReply(status: 200, body: #"{"id":"sent"}"#))
+  var evidence = [String]()
+  var checks = 0
+  var interrupt: ((String) -> Bool)?
+  var lostWrite = false
+  var beforePush: (() async throws -> Void)?
+
+  override func push(id: String, version: Int, draft: String?, expected: Double?) async throws -> Double? {
+    let hook = beforePush
+    beforePush = nil
+    try await hook?()
+    return try await super.push(id: id, version: version, draft: draft, expected: expected)
   }
-  let first = reopen()
-  let message = try PilotDelivery(
-    device: device, scope: first.scope, profile: "personal", deadline: 10_000,
-    recipient: "recipient@example.invalid", subject: "Plans", body: "See you on Friday.")
-  try first.save(message)
+
+  override func commit(_ text: String, expected: Int, keep: [String], consuming: String?) async throws -> Int {
+    let stop = interrupt?(text) == true
+    if stop && !lostWrite { throw DraftFailure.unavailable }
+    let revision = try await super.commit(text, expected: expected, keep: keep, consuming: consuming)
+    if stop { throw DraftFailure.unavailable }
+    return revision
+  }
+
+  func gmail(_ connection: String) throws -> DeliveryMailbox? {
+    DeliveryMailbox(connection: connection, address: "from@example.org", epoch: epoch,
+      generation: "session", access: access)
+  }
+
+  func verify(_ mailbox: DeliveryMailbox) async throws { verifications += 1 }
+
+  func claim(_ id: String, from mailbox: DeliveryMailbox) async throws -> Bool {
+    claims.append(id)
+    try afterClaim?()
+    return !claimedElsewhere
+  }
+
+  func submit(_ message: FrozenMessage, from mailbox: DeliveryMailbox,
+    permitted: @escaping @MainActor () -> Bool) async -> Submission
+  {
+    guard permitted() else { return .unavailable }
+    submissions.append(message)
+    onRequest?()
+    return answer
+  }
+
+  func sent(_ mailbox: DeliveryMailbox, message: String?) async throws -> GmailReply {
+    if let message {
+      let type = "multipart/mixed; boundary=\"\(evidence[Int(message) ?? 0])\""
+      let fields: [String: Any] = ["id": message, "payload": ["headers": [["name": "Content-Type", "value": type]]]]
+      return GmailReply(status: 200, body: String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self))
+    }
+    checks += 1
+    onRequest?()
+    let ids = evidence.indices.map { ["id": String($0)] }
+    return GmailReply(status: 200, body: String(decoding: try JSONEncoder().encode(["messages": ids]), as: UTF8.self))
+  }
+
+  func reopen() -> OutboxProcessor {
+    OutboxProcessor(DraftRepository(self), delivery: self, now: { self.time })
+  }
+
+  func draft() throws -> Draft {
+    var draft = Draft(connection: "gmail", from: "from@example.org", updatedAt: 1)
+    draft.to = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"to@example.org"}]"#.utf8))
+    return draft
+  }
+
+  func admit(_ original: Draft? = nil) async throws -> OutboxEntry {
+    let repository = DraftRepository(self)
+    let outbox = OutboxProcessor(repository, delivery: self, now: { self.time })
+    let revision = try await repository.create(original ?? draft(), profile: "personal")
+    return try await outbox.admit(revision, profile: "personal")
+  }
+
+  func run() async throws -> OutboxEntry? {
+    let processor = reopen()
+    await processor.resume()
+    processor.pause()
+    return try await processor.list(profile: "personal").first
+  }
+}
+
+@Test @MainActor func unchangedEditorCannotSendAnotherWindowsRecipients() async throws {
+  let vault = DeliveryFixture()
+  let repository = DraftRepository(vault)
+  let original = try vault.draft()
+  _ = try await repository.create(original, profile: "personal")
+  let first = try await repository.open(id: original.id, profile: "personal")
+  let second = try await repository.open(id: original.id, profile: "personal")
+  var changed = original
+  changed.to[0].address = "different@example.org"
+  try second.edit(changed)
+  _ = try await second.save()
+  let adopted = try await first.save()
+  #expect(adopted.draft == changed)
+  let processor = try repository.outbox()
+  await #expect(throws: DraftFailure.stale) { try await processor.admit(adopted, profile: "personal") }
+  #expect(try await processor.list(profile: "personal").isEmpty)
+}
+
+@Test @MainActor func undoDeadlineDoesNotRetryOtherMessages() async throws {
+  let vault = DeliveryFixture()
+  let first = try await vault.admit()
+  vault.time = 1_000
+  let second = try await vault.admit()
+  vault.time = first.sendAt
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  vault.answer = .response(GmailReply(status: 429, body: "{}"))
+  await processor.resume()
+  vault.time = second.sendAt
+  vault.answer = .unknown
+  await processor.processDue()
+  #expect(vault.submissions == [first.message, second.message])
+  #expect(vault.checks == 1)
+  vault.time = first.sendAt + 30_000
+  vault.answer = .response(GmailReply(status: 200, body: "{}"))
+  await processor.processDue()
+  #expect(vault.submissions == [first.message, second.message, first.message])
+  #expect(vault.checks == 1)
+}
+
+@Test(arguments: [true, false]) @MainActor
+func resumeBeforeClaimOrHandoffSettles(duringClaim: Bool) async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  vault.time = entry.sendAt
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  func interrupt() {
+    vault.afterClaim = nil
+    vault.interrupt = nil
+    processor.pause()
+    Task.immediate { await processor.resume() }
+  }
+  if duringClaim {
+    vault.afterClaim = { interrupt() }
+  } else {
+    vault.interrupt = { text in
+      if text.contains("\"sending\"") { interrupt() }
+      return false
+    }
+  }
+  await processor.resume()
+  #expect(vault.claims == [entry.id] && vault.submissions == [entry.message])
+  #expect(try await processor.list(profile: "personal").isEmpty)
+}
+
+@Test @MainActor func checkAgainDuringAnotherSubmissionRevisitsSkippedUnknown() async throws {
+  let vault = DeliveryFixture()
+  let first = try await vault.admit()
+  vault.time = first.sendAt
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  // Join the initial inconclusive lookup, then the second submission.
+  // The first trigger coalesces. The second needs a fresh Sent check.
+  let boundary = try #require(first.boundary)
+  vault.onRequest = {
+    guard vault.checks == 1 else { return }
+    if vault.submissions.count == 2 { vault.evidence = [boundary] }
+    Task.immediate { await processor.resume() }
+  }
+  defer { vault.onRequest = nil }
+  vault.answer = .unknown
+  await processor.resume()
+  #expect(vault.checks == 1)
+  let second = try await vault.admit()
+  vault.time = second.sendAt
+  vault.answer = .response(GmailReply(status: 200, body: "{}"))
+  await processor.processDue()
+  #expect(vault.submissions == [first.message, second.message] && vault.checks == 2)
+  #expect(try await processor.list(profile: "personal").isEmpty)
+}
+
+@Test @MainActor func frozenHeadersAndListMarkupPreserveTheEdit() async throws {
+  let vault = DeliveryFixture()
+  var draft = try vault.draft()
+  draft.subject = String(repeating: "é", count: 22) + "x"
+  draft.to[0].name = draft.subject
+  draft.body = try JSONDecoder().decode([Draft.Block].self, from: Data("""
+    [{"kind":"numbered","indent":1,"spans":[{"text":"first"}]},
+     {"kind":"numbered","indent":1,"spans":[{"text":"second"}]}]
+    """.utf8))
+  let entry = try await vault.admit(draft)
+  let wire = try #require(entry.message.segments.first?.text)
+  let lines = wire.components(separatedBy: "\r\n")
+  #expect(lines.filter { $0.contains("=?UTF-8?B?") }.allSatisfy { $0.utf8.count <= 76 })
+  let bodies = wire.components(separatedBy: "Content-Transfer-Encoding: base64\r\n\r\n").dropFirst()
+    .compactMap { $0.components(separatedBy: "\r\n--").first }
+    .compactMap { Data(base64Encoded: $0, options: .ignoreUnknownCharacters) }
+    .map { String(decoding: $0, as: UTF8.self) }
+  #expect(bodies.first == "1. first\r\n2. second")
+  #expect(bodies.last?.contains("<body><ol><li>first</li><li>second</li></ol>") == true)
+  draft.subject = "=?UTF-8?B?SGVsbG8=?="
+  draft.id = UUID().uuidString.lowercased()
+  let literal = try await vault.admit(draft)
+  let encoded = Data(draft.subject.utf8).base64EncodedString()
+  #expect(literal.message.segments.first?.text?.contains("Subject: =?UTF-8?B?\(encoded)?=") == true)
+}
+
+@Test(arguments: [true, false]) @MainActor
+func lostTombstoneCannotDeleteARestoredDraft(readmitDuringPush: Bool) async throws {
+  let vault = DeliveryFixture()
+  let repository = DraftRepository(vault)
+  let processor = OutboxProcessor(repository, delivery: vault, now: { vault.time })
+  defer { processor.pause() }
+  let original = try vault.draft()
+  _ = try await repository.create(original, profile: "personal")
+  try await repository.synchronize()
+  let saved = try #require(try await repository.list(profile: "personal").first)
+  let entry = try await processor.admit(saved, profile: "personal")
+  vault.time = entry.sendAt
+  vault.access = .cached
+  await processor.resume()
+  let queued = try #require(try await processor.list(profile: "personal").first)
+  if readmitDuringPush {
+    vault.beforePush = {
+      _ = try await processor.undo(queued, profile: "personal")
+      let restored = try #require(try await repository.list(profile: "personal").first)
+      let waiting = try await processor.admit(restored, profile: "personal")
+      #expect(try await processor.undo(waiting, profile: "personal") == restored.draft)
+    }
+  }
+  vault.loseReply = true
+  await #expect(throws: DraftFailure.unavailable) { try await repository.synchronize() }
+  if !readmitDuringPush { _ = try await processor.undo(queued, profile: "personal") }
+  let restored = try #require(try await repository.list(profile: "personal").first?.draft)
+  try await repository.synchronize()
+  #expect(try await repository.list(profile: "personal").map(\.draft) == [restored])
+  #expect(vault.cloud[original.id]?.draft == nil && vault.cloud[restored.id]?.draft != nil)
+}
+
+@Test @MainActor func atomicAdmissionAndUndoKeepTheVerifiedDraft() async throws {
+  let vault = DeliveryFixture()
+  let repository = DraftRepository(vault)
+  let outbox = try repository.outbox()
+  let original = try vault.draft()
+  let first = try await repository.create(original, profile: "personal")
+  let editor = try await repository.open(id: original.id, profile: "personal")
+  var edit = original
+  let asset = DraftAsset(name: "plan.txt", type: "text/plain")
+  edit.subject = "Final\r\nBcc: other@example.org"
+  edit.attachments = [asset]
+  try editor.edit(edit)
+  let bytes = Data(repeating: 12, count: 80)
+  try await editor.complete(asset, bytes: bytes)
+  let revision = try await editor.save()
+  try await editor.close()
+  await #expect(throws: DraftFailure.stale) { try await outbox.admit(first, profile: "personal") }
+  vault.stored[asset.id] = nil
+  await #expect(throws: DraftFailure.missingAsset) { try await outbox.admit(revision, profile: "personal") }
+  vault.stored[asset.id] = bytes
+  vault.interrupt = { _ in true }
+  await #expect(throws: DraftFailure.unavailable) { try await outbox.admit(revision, profile: "personal") }
+  #expect(try await outbox.list(profile: "personal").isEmpty)
+  #expect(try await repository.list(profile: "personal").first?.draft == revision.draft)
+  vault.lostWrite = true
+  let entry = try await outbox.admit(revision, profile: "personal")
+  #expect(try await repository.list(profile: "personal").isEmpty)
+  #expect(try await outbox.list(profile: "work").isEmpty)
+  #expect(vault.retained.contains(asset.id))
+  let wire = entry.message.segments.map { $0.text ?? bytes.base64EncodedString(options: .lineLength76Characters) }.joined()
+  #expect(!wire.contains("\r\nBcc:") && wire.utf8.count == entry.message.size)
+  let scope = MailboxScope(account: "test", connection: "gmail", epoch: nil, generation: "first")
+  let id = IMAPMessageID(scope: scope, folder: "Sent", uidValidity: 1, uid: 1)
+  let parsed = try MIMEMessage(MIMEInput(message: id, bytes: Data(wire.utf8)))
+  let file = try #require(try parsed.attachments().first)
+  #expect(try parsed.download(file) == bytes)
+  vault.lostWrite = false
+  await #expect(throws: DraftFailure.unavailable) { try await outbox.undo(entry, profile: "personal") }
+  #expect(try await vault.reopen().list(profile: "personal") == [entry])
+  vault.interrupt = nil
+  #expect(try await outbox.undo(entry, profile: "personal") == revision.draft)
+  #expect(vault.claims.isEmpty && vault.submissions.isEmpty)
+}
+
+@Test @MainActor func undoAfterLostClaimAndBackgroundSyncDoesNotResurrectTheClaimedID() async throws {
+  let vault = DeliveryFixture()
+  let repository = DraftRepository(vault)
+  let processor = OutboxProcessor(repository, delivery: vault, now: { vault.time })
+  defer { processor.pause() }
+  let original = try vault.draft()
+  _ = try await repository.create(original, profile: "personal")
+  try await repository.synchronize()
+  let listed = try #require(try await repository.list(profile: "personal").first)
+  let waiting = try await processor.admit(listed, profile: "personal")
+  try await repository.synchronize()
+  #expect(vault.cloud[original.id]?.version == 1)
+  #expect(try await repository.list(profile: "personal").isEmpty)
+  vault.time = waiting.sendAt
+  vault.afterClaim = { throw SessionFailure.offline }
+  await processor.resume()
+  let requested = try #require(try await processor.list(profile: "personal").first)
+  await #expect(throws: DraftFailure.stale) { try await processor.undo(waiting, profile: "personal") }
+  vault.lostWrite = true
+  vault.interrupt = { _ in true }
+  let restored = try await processor.undo(requested, profile: "personal")
+  vault.interrupt = nil
+  try await repository.synchronize()
+  #expect(restored.id != original.id && vault.cloud[original.id]?.draft == nil)
+  #expect(try await repository.list(profile: "personal").map(\.draft) == [restored])
+  #expect(vault.submissions.isEmpty)
+}
+
+@Test @MainActor func gmailHandoffAcrossRestart() async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  vault.time = 9_999
+  #expect(try await vault.run() == entry)
+  #expect(vault.claims.isEmpty)
+  vault.time = 10_000
+  vault.access = .cached
+  #expect(try await vault.run()?.state == .queued)
+  #expect(vault.verifications == 1 && vault.claims.isEmpty)
+  vault.access = .verified
+  vault.afterClaim = { throw SessionFailure.offline }
+  #expect(try await vault.run()?.claim == .requested)
+  #expect(vault.submissions.isEmpty)
+  vault.afterClaim = nil
+  vault.interrupt = { $0.contains("\"held\"") }
+  #expect(try await vault.run()?.claim == .requested)
+  #expect(vault.submissions.isEmpty)
+  vault.interrupt = { $0.contains("\"sending\"") }
+  let held = try #require(try await vault.run())
+  #expect(held.claim == .held && held.sendAt == entry.sendAt)
+  #expect(vault.claims == [entry.id, entry.id, entry.id] && vault.submissions.isEmpty)
+  vault.interrupt = nil
+  vault.access = .authorizationRequired
+  let failed = try #require(try await vault.run())
+  #expect(failed.problem == .authorization && vault.submissions.isEmpty)
+  let draft = try await vault.reopen().undo(failed, profile: "personal")
+  #expect(draft.id != entry.id)
+}
+
+@Test @MainActor func expirationAndCompetingClaimsFenceHandoff() async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  vault.time = entry.sendAt
   var expire: (@MainActor () -> Void)?
   let execution = DeliveryExecution(begin: { expire = $0; return 1 }, end: { _ in })
-  execution.hold { _ in }
-  defer { execution.release() }
-  func replay(_ store: SendTranscript, now: Int64 = 10_000) throws -> PilotDelivery {
-    try replaySend(store, profile: "personal", now: now, executionAllowed: { execution.held })
+  let processor = vault.reopen()
+  execution.hold { _ in processor.pause() }
+  vault.afterClaim = { expire?() }
+  await processor.resume()
+  #expect(try await processor.list(profile: "personal").first?.claim == .held)
+  #expect(vault.submissions.isEmpty)
+  let contender = DeliveryFixture()
+  _ = try await contender.admit(entry.draft)
+  contender.time = entry.sendAt
+  contender.claimedElsewhere = true
+  #expect(try await contender.run()?.problem == .claimed)
+  #expect(contender.claims == [entry.id] && contender.submissions.isEmpty)
+  vault.interrupt = { text in
+    if text.contains("\"sending\"") { processor.pause() }
+    return false
   }
-
-  #expect(try replay(first, now: 9999) == message)
-  first.afterClaim = { expire?() }
-  #expect(try replay(first).state == .claimed)
-  #expect(try first.submissions.isEmpty)
-  let second = reopen()
-  #expect(try second.read().state == .claimed)
-  let contender = SendTranscript(directory: directory, device: UUID(), scope: second.scope)
-  #expect(throws: MailboxFailure.conflict) { try contender.claim(message.id) }
-  execution.hold { _ in }
-  second.authorized = false
-  #expect(try replay(second).state == .claimed)
-  #expect(try second.submissions.isEmpty)
-  second.authorized = true
-  second.loseReply = loseReply
-  var expected = message
-  expected.state = loseReply ? .unknown : .sent
-  #expect(try replay(second) == expected)
-
-  let restarted = reopen()
-  #expect(try restarted.read() == expected)
-  #expect(try replay(restarted) == expected)
-  var submitted = message
-  submitted.state = .unknown
-  #expect(try restarted.submissions == [submitted])
+  await processor.resume()
+  #expect(try await processor.list(profile: "personal").first?.state == .queued)
+  #expect(vault.submissions.isEmpty)
+  vault.interrupt = nil
+  #expect(try await vault.run() == nil)
+  #expect(try await vault.run() == nil)
+  #expect(vault.submissions == [entry.message] && vault.claims == [entry.id])
 }
+
+@Test(arguments: [true, false]) @MainActor
+func interruptedHandoffOnlyChecksSent(afterRequest: Bool) async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  vault.time = entry.sendAt
+  vault.lostWrite = !afterRequest
+  vault.interrupt = { $0.contains(afterRequest ? "\"sentAt\"" : "\"sending\"") }
+  #expect(try await vault.run()?.state == .sending)
+  vault.interrupt = nil
+  vault.access = .cached
+  #expect(try await vault.run()?.state == .unknown)
+  #expect(vault.checks == 0)
+  vault.access = .verified
+  let boundary = try #require(entry.boundary)
+  vault.evidence = [boundary, boundary]
+  #expect(try await vault.run()?.state == .unknown)
+  vault.evidence = ["other", boundary]
+  #expect(try await vault.run() == nil)
+  #expect(try await vault.run() == nil)
+  #expect(vault.checks == 2 && vault.submissions.count == (afterRequest ? 1 : 0))
+}
+
+@Test @MainActor func queuedWriteWithLostAcknowledgementStillRetriesWhenDue() async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  vault.time = entry.sendAt
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  vault.answer = .response(GmailReply(status: 429, body: "{}"))
+  vault.lostWrite = true
+  vault.interrupt = { [weak vault] _ in vault?.submissions.isEmpty == false }
+  await processor.resume()
+  #expect(try await processor.list(profile: "personal").first?.state == .queued)
+  vault.interrupt = nil
+  vault.answer = .response(GmailReply(status: 200, body: "{}"))
+  vault.time += 30_000
+  await processor.processDue()
+  #expect(vault.submissions == [entry.message, entry.message] && vault.claims == [entry.id])
+  #expect(try await processor.list(profile: "personal").isEmpty)
+}
+
+@Test(arguments: [200, 400, 503, 429]) @MainActor
+func knownAnswerRetriesOnlyStorage(status: Int) async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  vault.time = entry.sendAt
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  vault.answer = .response(GmailReply(status: status, body: "{}"))
+  vault.interrupt = { [weak vault] _ in vault?.submissions.isEmpty == false }
+  await processor.resume()
+  #expect(try await processor.list(profile: "personal").first?.state == .sending)
+  vault.interrupt = nil
+  #expect(try await vault.run()?.state == .unknown)
+  if status == 503 { vault.evidence = [try #require(entry.boundary)] }
+  await processor.resume()
+  let expected: OutboxEntry.State? = switch status {
+  case 200, 503: nil
+  case 400: .failed
+  case 429: .queued
+  default: .unknown
+  }
+  #expect(try await processor.list(profile: "personal").first?.state == expected)
+  #expect(vault.submissions == [entry.message])
+  if status == 429 {
+    vault.answer = .response(GmailReply(status: 200, body: "{}"))
+    await processor.resume()
+    #expect(vault.submissions == [entry.message, entry.message] && vault.claims.count == 1)
+  }
+}
+
+#if os(macOS)
+  // The rollback client must be able to read a Swift admission, including
+  // its nested MIME and exact asset offsets, without rendering it again.
+  @Test @MainActor func maintainedClientReadsSwiftAdmission() async throws {
+    let vault = DeliveryFixture()
+    let repository = DraftRepository(vault)
+    let outbox = OutboxProcessor(repository, delivery: vault, now: { 0 })
+    var draft = try vault.draft()
+    let image = #"{"id":"inline01","name":"pic.png","type":"image/png","state":"complete","size":3,"digest":"\#(String(repeating: "a", count: 64))"}"#
+    vault.stored["inline01"] = Data([1, 2, 3])
+    vault.retained = ["inline01"]
+    draft.subject = "Résumé"
+    draft.body = try JSONDecoder().decode([Draft.Block].self, from: Data("""
+      [{"kind":"heading1","spans":[{"text":"Heading"}]},
+       {"kind":"paragraph","spans":[{"text":"a & b","marks":["bold"],"link":"https://example.org"},
+         {"text":"\\ufffc","image":\(image),"width":320}]},
+       {"kind":"numbered","spans":[{"text":"first"}]},{"kind":"bulleted","indent":1,"spans":[{"text":"detail"}]}]
+      """.utf8))
+    draft.response = try JSONDecoder().decode(Draft.Response.self, from: Data("""
+      {"kind":"reply","message":"original","inReplyTo":"<a@example.org>","references":["<a@example.org>"],
+      "thread":{"connection":"gmail","id":"thread7"}}
+      """.utf8))
+    draft.quoted = try JSONDecoder().decode([Draft.Block].self, from: Data(#"[{"kind":"quote","spans":[{"text":"earlier"}]}]"#.utf8))
+    let revision = try await repository.create(draft, profile: "personal")
+    let entry = try await outbox.admit(revision, profile: "personal")
+    #expect(entry.message.threadId == "thread7")
+    let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../packages/mail-core")
+    let process = Process()
+    process.executableURL = URL(filePath: "/usr/bin/env")
+    process.currentDirectoryURL = root.standardizedFileURL
+    process.arguments = ["node", "--input-type=module", "-e", """
+      import {readFileSync} from 'node:fs'
+      import {deepStrictEqual} from 'node:assert'
+      import * as Schema from 'effect/Schema'
+      import {OutboxEntrySchema} from './src/draft-model.ts'
+      import {boundaryOf, outgoingMessage} from './src/outgoing-message.ts'
+      const entry = Schema.decodeUnknownSync(OutboxEntrySchema)(JSON.parse(readFileSync(0)).outbox[0])
+      const boundary = boundaryOf(entry.message.segments).slice(2, -2)
+      const expected = outgoingMessage(entry.draft, {boundary, date: 0})
+      deepStrictEqual(entry.message, {...expected, threadId: 'thread7'})
+      """]
+    let input = Pipe()
+    process.standardInput = input
+    try process.run()
+    try input.fileHandleForWriting.write(contentsOf: Data(try #require(vault.document).utf8))
+    try input.fileHandleForWriting.close()
+    process.waitUntilExit()
+    #expect(process.terminationStatus == 0)
+  }
+#endif

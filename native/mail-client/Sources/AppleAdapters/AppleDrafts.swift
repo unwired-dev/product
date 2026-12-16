@@ -4,11 +4,12 @@ import PrivateInbox
 
 extension AppleSession {
   public func drafts(account: MailboxScope.Account) throws -> some DraftOperations {
-    try read { AppleDrafts(access: try vault.drafts(account: account.id)) }
+    try read { AppleDrafts(session: self, access: try vault.drafts(account: account.id)) }
   }
 }
 
-private struct AppleDrafts: DraftOperations {
+private struct AppleDrafts: DeliveryOperations {
+  let session: AppleSession
   let access: DraftAccess
 
   private func run<T>(_ operation: () async throws -> T) async throws -> T {
@@ -48,5 +49,62 @@ private struct AppleDrafts: DraftOperations {
   }
   func push(id: String, version: Int, draft: String?, expected: Double?) async throws -> Double? {
     try await run { try await access.push(id: id, version: version, draft: draft, expected: expected) }
+  }
+}
+
+extension AppleDrafts {
+  func gmail(_ connection: String) throws -> DeliveryMailbox? {
+    guard let sender = try session.read({ try access.sender(connection) }) else { return nil }
+    return DeliveryMailbox(connection: connection, address: sender.address,
+      epoch: sender.epoch, generation: sender.generation,
+      access: sender.refused ? .authorizationRequired : sender.verified ? .verified : .cached)
+  }
+
+  func verify(_ mailbox: DeliveryMailbox) async throws {
+    try session.beginCommand()
+    defer { session.endCommand() }
+    guard try gmail(mailbox.connection) == mailbox else { throw DraftFailure.stale }
+    let target = SessionMailbox(id: mailbox.connection, consent: .gmail, access: mailbox.access)
+    do {
+      try await session.checkRevocation()
+      try await session.verify(target)
+    } catch SessionFailure.revoked {
+      try await session.purge(.revoked)
+      throw SessionFailure.revoked
+    } catch SessionFailure.deleted {
+      try await session.purge(.deletion)
+      throw SessionFailure.deleted
+    } catch SessionFailure.mailboxUnavailable { try session.mark(target, offline: false) }
+  }
+
+  func claim(_ id: String, from mailbox: DeliveryMailbox) async throws -> Bool {
+    try await run { try await access.claim(id, connection: mailbox.connection, generation: mailbox.generation) }
+  }
+
+  func submit(_ message: FrozenMessage, from mailbox: DeliveryMailbox,
+    permitted: @escaping @MainActor () -> Bool) async -> Submission
+  {
+    do {
+      let segments: [DraftAccess.Segment] = try message.segments.map { item in
+        switch (item.text, item.asset) {
+        case (let text?, nil): return .text(text)
+        case (nil, let file?): return .asset(id: file.id, digest: file.digest)
+        default: throw DraftFailure.invalid
+        }
+      }
+      let reply = try await access.submit(segments, thread: message.threadId,
+        connection: mailbox.connection, generation: mailbox.generation, permitted: permitted)
+      return .response(GmailReply(status: reply.status, body: reply.body))
+    } catch PrivateInboxError.deliveryUnknown { return .unknown }
+    catch PrivateInboxError.attachmentMissing { return .assets }
+    catch PrivateInboxError.tooLarge { return .tooLarge }
+    catch { return SessionVault.failureCode(error) == "gmail-unavailable" ? .authorization : .unavailable }
+  }
+
+  func sent(_ mailbox: DeliveryMailbox, message: String?) async throws -> GmailReply {
+    let reply = try await run {
+      try await access.sent(connection: mailbox.connection, generation: mailbox.generation, message: message)
+    }
+    return GmailReply(status: reply.status, body: reply.body)
   }
 }

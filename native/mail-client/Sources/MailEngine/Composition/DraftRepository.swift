@@ -2,6 +2,10 @@ import Foundation
 import MailDomain
 
 public struct DraftRevision: Sendable {
+  let source: UUID
+  // An unchanged editor can adopt another window's newer version on Save.
+  // That acknowledgement is safe to display but cannot authorize this Send.
+  let matchesEdit: Bool
   public let number: Int
   public let draft: Draft
 }
@@ -17,7 +21,19 @@ struct Recovery: Codable {
 // No writable snapshot survives a transaction. The encrypted file revision arbitrates
 // concurrent operations, including commits made while synchronization is suspended.
 @MainActor public final class DraftRepository {
+  let source = UUID()
   let vault: any DraftOperations
+  private weak var processor: OutboxProcessor?
+
+  // The account retains this processor across window and foreground changes.
+  public func outbox() throws -> OutboxProcessor {
+    if let processor { return processor }
+    guard let delivery = vault as? any DeliveryOperations else { throw DraftFailure.unavailable }
+    let processor = OutboxProcessor(self, delivery: delivery)
+    self.processor = processor
+    return processor
+  }
+
   private var previous: [String: Recovery]?
   private var editors = [WeakEditor]()
   private var readers = [String: PendingReads]()
@@ -81,7 +97,7 @@ struct Recovery: Codable {
     let (revision, document) = try await read()
     return document.drafts.compactMap {
       guard (try? vault.profile($0.connection)) == profile else { return nil }
-      return DraftRevision(number: revision, draft: $0)
+      return DraftRevision(source: source, matchesEdit: true, number: revision, draft: $0)
     }
   }
 
@@ -171,12 +187,13 @@ struct Recovery: Codable {
     let (revision, _) = try await update { document in
       guard try vault.profile(draft.connection) == profile,
         !document.drafts.contains(where: { $0.id == draft.id }),
-        !document.synced.contains(where: { $0.id == draft.id })
+        !document.synced.contains(where: { $0.id == draft.id }),
+        try !document.hasDelivery(draft.id)
       else { throw DraftFailure.stale }
       document.drafts.append(draft)
     }
     scheduleSync()
-    return DraftRevision(number: revision, draft: draft)
+    return DraftRevision(source: source, matchesEdit: true, number: revision, draft: draft)
   }
 
   func save(_ edit: Draft, base: Draft, profile: String, consuming: String?) async throws -> DraftRevision {
@@ -201,7 +218,7 @@ struct Recovery: Codable {
       return copy
     }
     scheduleSync()
-    return DraftRevision(number: revision, draft: saved)
+    return DraftRevision(source: source, matchesEdit: saved.sameContent(as: edit), number: revision, draft: saved)
   }
 
   func discard(_ base: Draft, profile: String) async throws {
@@ -244,7 +261,7 @@ struct Recovery: Codable {
     for editor in editors { editor.value?.follow(original, to: copy) }
   }
 
-  private func scheduleSync() {
+  func scheduleSync() {
     scheduled?.cancel()
     scheduled = Task { [weak self] in
       do {

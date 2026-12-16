@@ -41,10 +41,13 @@ private func same(_ lhs: Draft?, _ rhs: Draft?) -> Bool {
 extension DraftDocument {
   // A sealed record version names one immutable value. An absent, unreadable,
   // replayed or unsupported record cannot authorize an overwrite or deletion.
-  fileprivate mutating func merge(_ pull: (records: [DraftRecordValue], unreadable: [String])) -> Merge {
+  fileprivate mutating func merge(_ pull: (records: [DraftRecordValue], unreadable: [String])) throws -> Merge {
     var result = Merge()
     var removed = [String: (draft: Draft, version: Int)]()
     var skipped = Set(pull.unreadable)
+    // An ordinary admission hides the Draft locally. Until Undo closes,
+    // a background sync must neither retire it remotely nor import it again.
+    skipped.formUnion(try entries.filter { $0.state == .waiting }.map(\.id))
     let rows = Dictionary(grouping: pull.records, by: \.id)
     var bases = Dictionary(uniqueKeysWithValues: synced.map { ($0.id, $0) })
     var listed = Dictionary(uniqueKeysWithValues: drafts.map { ($0.id, $0) })
@@ -166,7 +169,7 @@ extension DraftRepository {
     let current = try await read().document
     let known = Set(current.drafts.map(\.id) + current.synced.map(\.id))
     let pull = try await vault.pull(known: Array(known))
-    let (_, merged) = try await update { $0.merge(pull) }
+    let (_, merged) = try await update { try $0.merge(pull) }
     for (original, copy) in merged.moved { follow(original, to: copy) }
     var published = merged.published
     // Publish preserved copies before retiring their originals.
@@ -193,7 +196,8 @@ extension DraftRepository {
     // and never advance the confirmed version floor on an uncertain reply.
     let (_, intent) = try await update { document -> DraftBase? in
       let index = document.synced.firstIndex { $0.id == write.id }
-      guard index.map({ document.synced[$0] }) == prior,
+      guard try !document.entries.contains(where: { $0.id == write.id && $0.state == .waiting }),
+        index.map({ document.synced[$0] }) == prior,
         document.drafts.first(where: { $0.id == write.id }) == write.local
       else { return nil }
       var intent = write.record(nil)
