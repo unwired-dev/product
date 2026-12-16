@@ -30,7 +30,9 @@ package struct MIMEMessage {
     images = found
   }
 
-  package func presentation() throws -> ReaderBody {
+  package func presentation(
+    resolved: (String, (image: ReaderImage, mimeType: String, data: Data)?) -> Void = { _, _ in }
+  ) throws -> ReaderBody {
     var exceeded = false
     func alternative(_ part: MIMEPart?) throws -> String? {
       do { return try part?.text() } catch MIMEFailure.limit {
@@ -43,9 +45,14 @@ package struct MIMEMessage {
       html: try alternative(html), text: try alternative(root.readable("text/plain")?.last)
     ) { id in
       guard !Task.isCancelled, let part = images[id],
-        let data = try? part.decoded(limit: 5 * 1024 * 1024)
-      else { return nil }
-      return budget.admit(data, declared: part.fields.type)
+        let data = try? part.decoded(limit: 5 * 1024 * 1024),
+        let image = budget.admit(data, declared: part.fields.type)
+      else {
+        resolved(id, nil)
+        return nil
+      }
+      resolved(id, (image, part.fields.type, data))
+      return image
     }
     try Task.checkCancellation()
     if exceeded, body.rich == nil, body.plainText.isEmpty { throw MIMEFailure.limit }

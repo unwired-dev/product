@@ -129,14 +129,20 @@ extension MailboxWorker {
         }
         guard try await !bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
         let files = try mime.attachments(), calendar = try? mime.calendar()
-        if let cached, cached.headers == nil || cached.attachments == nil,
-          let admission = access.admission, let store = mailbox as? any WritableBodyStore {
+        var images: CachedBody.Images? = saved?.complete == false && access.admission != nil ? .init() : nil
+        let body = try mime.presentation { cid, result in
+          guard let result else { images?.refused.append(cid); return }
+          images?.admitted.append(.init(contentId: cid, mimeType: result.mimeType, data: result.data.base64EncodedString(),
+            width: result.image.width, height: result.image.height))
+        }
+        if let cached, let admission = access.admission, let store = mailbox as? any WritableBodyStore {
           let enriched = CachedBody(version: cached.version, id: id, text: cached.text, html: cached.html,
-            excluded: cached.excluded, images: cached.images, attachments: files, calendar: calendar, headers: mime.headers)
+            excluded: cached.excluded, images: images ?? cached.images,
+            attachments: files, calendar: calendar, headers: mime.headers)
           try await admission.save(enriched, in: store)
           _ = try await bodyAccess(row, in: inbox)
         }
-        return try (mime.presentation(), files, nil, calendar, mime.headers)
+        return (body, files, nil, calendar, mime.headers)
       } catch let failure as MailboxFailure where failure == .unavailable || failure == .authorizationRequired {
         guard let fallback else { throw failure }
         _ = try await bodyAccess(row, in: inbox)

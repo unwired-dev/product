@@ -49,13 +49,15 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
       .replacingOccurrences(of: "1970-01-01", with: "1970-01-16")
   }
   func replace() { replaced = true }
+  private var cacheOnly = false
+  func offline() { cacheOnly = true }
   func image(_ url: URL) async throws(MailboxFailure) -> Data? {
     Issue.record("Printing loaded a remote resource")
     return nil
   }
   func read() throws(MailboxFailure) -> MailboxDocument {
     guard !replaced else { throw .invalidated }
-    return MailboxDocument(revision: .init(scope: scope, number: revision), document: text, cacheOnly: false)
+    return MailboxDocument(revision: .init(scope: scope, number: revision), document: text, cacheOnly: cacheOnly)
   }
   func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure) -> MailboxRevision {
     guard expectedRevision == (try read()).revision else { throw .conflict }
@@ -69,14 +71,14 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   func oldBody() { cached = #"{"version":2,"id":"m1","text":"old","attachments":[]}"# }
   private var imageSource: Data?
   func oldImageBody() {
-    cached = #"{"version":2,"id":"m1","html":"<img src=\"cid:picture\">","attachments":[]}"#
+    cached = #"{"version":2,"id":"m1","html":"<img src=\"cid:picture\"><img src=\"cid:missing\">","attachments":[]}"#
     imageSource = Data("""
       Content-Type: multipart/related; boundary=r
 
       --r
       Content-Type: text/html
 
-      <img src="cid:picture">
+      <img src="cid:picture"><img src="cid:missing">
       --r
       Content-Type: image/png
       Content-ID: <picture>
@@ -133,10 +135,15 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
 @Test func gmailReopensIncompleteImageCache() async throws {
   let letters = Letters()
   await letters.oldImageBody()
-  for _ in 0..<2 {
+  let first = try await letters.open()
+  let image = try #require(first.body.rich?.inlineImages[0])
+  for offline in [false, true] {
+    if offline { await letters.offline() }
     let reader = try await letters.open()
-    #expect(reader.body.rich?.inlineImages[0] != nil)
+    #expect(reader.body.rich?.inlineImages[0]?.source == image.source)
+    #expect(reader.body.rich?.inlineImages.count == 1)
   }
+  #expect(await letters.rawReads == 1)
 }
 
 @Test func invitationReplyPreservesCalendarIdentifiers() throws {
