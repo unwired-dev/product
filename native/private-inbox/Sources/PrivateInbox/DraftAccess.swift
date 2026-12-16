@@ -58,9 +58,11 @@ import Foundation
     try await local { try $0.openDraftDocument(owner: $1) }
   }
 
-  public func commit(_ document: String, expected: Int, keep: [String], consuming: String?) async throws -> Int {
+  public func commit(_ document: String, expected: Int, keep: [String], consuming: String?,
+    closingEmpty: (id: String, tokens: Set<String>)? = nil) async throws -> Int {
     try await local {
-      try $0.commitDraftDocument(owner: $1, expectedRevision: expected, document: document, keep: keep, consuming: consuming)
+      try $0.commitDraftDocument(owner: $1, expectedRevision: expected, document: document,
+        keep: keep, consuming: consuming, closingEmpty: closingEmpty)
     }
   }
 

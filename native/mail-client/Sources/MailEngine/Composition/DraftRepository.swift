@@ -47,7 +47,9 @@ struct Recovery: Codable {
   }
 
   // The closure may be replayed once, so it only changes the supplied document.
-  func update<T>(consuming: String? = nil, _ change: (inout DraftDocument) throws -> T) async throws -> (Int, T) {
+  func update<T>(consuming: String? = nil, closingEmpty: EmptyDraftClose? = nil,
+    _ change: (inout DraftDocument) throws -> T) async throws -> (Int, T)
+  {
     for attempt in 0...1 {
       let opened = try await read()
       var document = opened.document
@@ -69,7 +71,9 @@ struct Recovery: Codable {
       for pending in readers.values { held.formUnion(pending.assets) }
       do {
         let revision = try await vault.commit(
-          encoded.text, expected: opened.revision, keep: encoded.keep + held, consuming: consuming)
+          encoded.text, expected: opened.revision, keep: encoded.keep + held,
+          consuming: consuming, closingEmpty: closingEmpty)
+        if closingEmpty != nil, revision == opened.revision { return (revision, result) }
         guard revision == opened.revision + 1 else { throw DraftFailure.invalid }
         return (revision, result)
       } catch DraftFailure.stale where attempt == 0 { continue }
@@ -211,7 +215,7 @@ struct Recovery: Codable {
   }
 
   func discard(_ base: Draft, profile: String, ifLastEditor editor: DraftSession?) async throws {
-    _ = try await update { document in
+    _ = try await update(closingEmpty: editor?.emptyClose) { document in
       guard try vault.profile(base.connection) == profile else { throw DraftFailure.stale }
       // An empty Close must leave the stored base available to recover another window's edits.
       if let editor, readers[base.id] != nil || otherEditor(of: base.id, besides: editor) != nil { return }

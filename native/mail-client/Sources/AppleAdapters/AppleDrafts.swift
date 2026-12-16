@@ -24,8 +24,11 @@ private struct AppleDrafts: DraftOperations {
   }
 
   func read() async throws -> (revision: Int, document: String?) { try await run(access.read) }
-  func commit(_ document: String, expected: Int, keep: [String], consuming: String?) async throws -> Int {
-    try await run { try await access.commit(document, expected: expected, keep: keep, consuming: consuming) }
+  func commit(_ document: String, expected: Int, keep: [String], consuming: String?,
+    closingEmpty: EmptyDraftClose?) async throws -> Int {
+    try await run {
+      try await access.commit(document, expected: expected, keep: keep, consuming: consuming, closingEmpty: closingEmpty)
+    }
   }
   func recoveries() async throws -> [DraftJournal] { try await run(access.recoveries) }
   func journal(id: String, document: String, assets: [String]) async throws -> String {

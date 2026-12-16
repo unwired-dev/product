@@ -142,6 +142,10 @@ import Observation
 
   package enum Close { case keep, discard, empty }
 
+  var emptyClose: EmptyDraftClose {
+    (value.id, Set(checkpoints.filter { $0.id == value.id }.map(\.token)))
+  }
+
   package func close(_ action: Close) async throws {
     try await freeze()
     defer { unfreeze() }

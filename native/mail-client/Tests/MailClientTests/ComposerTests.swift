@@ -154,7 +154,8 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
     #expect(!other.editor.view.isEditable)
   }
 
-  @Test @MainActor func sharedCorrectionSurvivesUndoUntilTheLastEditorCloses() async throws {
+  @Test(arguments: [false, true]) @MainActor
+  func sharedCorrectionSurvivesEmptyClose(afterTeardown: Bool) async throws {
     let vault = DraftFixture()
     let repository = DraftRepository(vault)
     let original = sender.message()
@@ -166,9 +167,25 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
       return model
     }
     let first = try await open()
-    let second = try await open()
     var correction = original
     correction.subject = "Keep this correction"
+    if afterTeardown {
+      weak var released: DraftSession?
+      do {
+        let peer = try await open()
+        released = peer.session
+        try peer.session.edit(correction)
+        try await peer.session.checkpoint()
+        peer.editor.unmount()
+      }
+      #expect(released == nil)
+      await first.perform(.close)
+      #expect(first.closed)
+      let restored = try await DraftRepository(vault).open(id: original.id, profile: "personal", restoring: true)
+      #expect(restored.value == correction)
+      return
+    }
+    let second = try await open()
     for editor in [first, second] {
       try editor.session.edit(correction)
       try await editor.session.checkpoint()
