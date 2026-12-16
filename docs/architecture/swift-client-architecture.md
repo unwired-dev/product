@@ -238,6 +238,36 @@ build has no new screens. [#4290](https://github.com/unwired-dev/product/issues/
 and [#4291](https://github.com/unwired-dev/product/issues/4291) own interactive host
 parity and [#4292](https://github.com/unwired-dev/product/issues/4292) owns rollback qualification.
 
+### On-device assistance and translation
+
+The registration host shares one device consent store across its windows.
+[AssistanceSession](../../native/mail-client/Sources/MailEngine/Assistance/AssistanceSession.swift)
+owns each reader, composer or Settings request. Its
+[Apple adapter](../../native/mail-client/Sources/AppleAdapters/AppleAssistance.swift)
+uses the existing account and Profile Keychain choice. A failed read leaves
+assistance off. Withdrawal cancels that Profile’s work before the write, even
+if the write fails. The account handle checks device and Profile ownership
+again before showing or accepting a result.
+
+Only an explicit request supplies [bounded local text](../../native/mail-client/Sources/MailEngine/Assistance/AssistanceInput.swift).
+Summaries use the open message. Writing tools edit the selection or authored body,
+Generate uses only the prompt, and Suggest Reply adds redacted To and Cc names
+and a bounded local quote. The [shared Apple providers](../../native/private-inbox/Sources/PrivateInbox/LocalMailModels.swift)
+run a fresh on-device session or translate with an installed language pair.
+No request fetches mail, downloads languages, saves a preview or falls back to a server.
+The reader cancels on navigation. A Draft edit, editor teardown or Send retires the
+preview. Only accepting the current result can make an undoable editor change.
+
+The [synthetic cases](../../native/mail-client/Tests/MailClientTests/AssistanceTests.swift)
+and [hosted Keychain check](../../native/private-inbox/integration/SyncTests.swift)
+are separate from [physical qualification](../assistance-qualification.md).
+The interactive menus, review panels and changed-detail presentation belong to
+[#4290](https://github.com/unwired-dev/product/issues/4290) and
+[#4291](https://github.com/unwired-dev/product/issues/4291).
+Keep both maintained hosts, their TypeScript assistance and translation stores,
+Draft detail checks, bridge, corpus and tests for comparison and rollback through
+[#4295](https://github.com/unwired-dev/product/issues/4295).
+
 ### Pilot mailbox access
 
 The [Swift adapter](../../native/mail-client/Sources/AppleAdapters/AppleAdapters.swift)
@@ -778,6 +808,7 @@ accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) 
 
 | Ledger entry              | Last consumers to check                                                                                              | Shared owner and evidence to keep                                                                                                                                                                                                                                                                     |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| On-device assistance      | Both maintained readers, composers, Settings and the qualification runner                                            | [Shared session and Apple providers](#on-device-assistance-and-translation). Keep consent, stale result, input privacy, installed-language and Undo checks.                                                                                                                                           |
 | Settings and reporting    | Both maintained Settings hosts, localization bundle, reporting bootstrap and collector                               | [Shared owners and evidence](#settings-language-and-diagnostics). Keep native projection and cancellation checks.                                                                                                                                                                                     |
 | Private Sync and Profiles | Expo and React Native macOS registration, devices and Profile settings                                               | [Shared coordinators](#trusted-devices-private-sync-and-profile-assignment) and hosted Keychain scenarios cover admission, recovery, rotation, stale reads and ownership conflicts. Keep vault and older-ciphertext tests.                                                                            |
 | Encrypted Inbox           | Both maintained Inbox stores and registration bridges                                                                | [AppleMailbox](#pilot-mailbox-access) shares the vault. The signed mailbox probe compares scope, revisions and locked storage. Keep the underlying vault.                                                                                                                                             |

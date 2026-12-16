@@ -56,7 +56,7 @@ import Observation
   }
 
   public init(session: DraftSession, senders: [Draft.Sender], templates: [Draft.Template] = [],
-    compact: Bool = false, window: Bool = false, expand: ((DraftRevision) throws -> Void)? = nil,
+    assistance: AssistanceSettings? = nil, compact: Bool = false, window: Bool = false, expand: ((DraftRevision) throws -> Void)? = nil,
     admit: @escaping (DraftRevision) async throws -> Void)
   {
     self.session = session
@@ -70,6 +70,30 @@ import Observation
     #else
       opening = compact ? .sheet : (session.value.response == nil ? .card : .dock)
     #endif
+    if let assistance {
+      session.connect(assistance) { [weak self] in self?.currentEditor == true }
+    }
+  }
+
+  public var assistance: AssistanceSession? { session.assistance }
+
+  private var currentEditor: Bool {
+    !busy && !closed && !detached && !question && draft.body.supportsNativeEditing
+      && editor.finalText?.utf8.elementsEqual(draft.body.text.utf8) == true
+  }
+
+  public func assist(_ action: DraftAssistance) {
+    guard let assistance, assistance.enabled, let selection = editor.selection else { return }
+    assistance.draft(draft, selection: selection, action: action)
+  }
+
+  public func accept(_ preview: AssistanceSession.Preview) {
+    guard let assistance, case .preview(let live) = assistance.state, live.id == preview.id else { return }
+    let old = draft
+    var caret = 0
+    edit { caret = try $0.apply(live) }
+    if draft != old { editor.replace(body: old.body, caret: caret) }
+    assistance.cancel()
   }
 
   public func placement(compact: Bool) -> Placement {
@@ -144,7 +168,7 @@ import Observation
       caret = try $0.insert(template, at: offset)
     }
     guard draft != cached else { return }
-    editor.replace(from: old, caret: caret)
+    editor.replace(body: old.body, subject: old.subject, caret: caret)
   }
 
   /// Use the descriptor paired with this source when the response was created.
@@ -184,6 +208,7 @@ import Observation
 
   public func keepEditing() { question = false }
   public func tearDown() {
+    assistance?.cancel()
     detached = true
     question = false
     editor.lock(true)
@@ -191,6 +216,7 @@ import Observation
 
   public func perform(_ action: Action) async {
     guard !busy, !closed, !detached, !Task.isCancelled else { return }
+    assistance?.cancel()
     question = false
     guard reading.isEmpty else { problem = .attachment; return }
     problem = nil

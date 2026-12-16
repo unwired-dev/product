@@ -83,6 +83,27 @@ import SwiftUI
       })
     private lazy var coordinator = adapter.map { SessionCoordinator($0) }
 
+    private(set) var assistance: AssistanceSettings?
+
+    private func refreshAssistance() {
+      guard let adapter, let state = try? adapter.state() else {
+        // A locked Keychain doesn't prove the account changed. Keep any unsaved withdrawals.
+        assistance?.retire()
+        return
+      }
+      guard case .account(let session) = state, !session.pendingDevice else {
+        assistance?.retire()
+        assistance = nil
+        return
+      }
+      if let assistance, assistance.accountID == session.account.id, assistance.refresh() { return }
+      assistance?.retire()
+      let models = AppleAssistance()
+      if let store = try? adapter.assistance(account: session.account) {
+        assistance = AssistanceSettings(store, model: models, translation: models, replacing: assistance)
+      }
+    }
+
     private var restoration: Task<Void, Never>?
     private var restorePending = false
 
@@ -100,6 +121,7 @@ import SwiftUI
             let store = PreferenceStore(adapter, account: session.account)
             try? await store.retryPending()
           }
+          refreshAssistance()
         }
         restoration = nil
       }
@@ -114,6 +136,7 @@ import SwiftUI
       guard let coordinator else { throw SessionFailure.unavailable }
       window = anchor
       defer {
+        refreshAssistance()
         window = nil
         if restorePending { activate() }
       }

@@ -16,7 +16,21 @@ import Observation
   private(set) var actionFailed = false
   private var archived = false
 
-  init(workers: [MailboxWorker]) { self.workers = workers }
+  private(set) var assistance: AssistanceSession?
+
+  init(workers: [MailboxWorker], assistance settings: AssistanceSettings? = nil) {
+    self.workers = workers
+    if let settings, workers.count == 1, let worker = workers.first, let profile = worker.scope.profile {
+      assistance = settings.session(profile: profile, mailbox: worker.scope) { [weak self] in
+        self?.body != nil && self?.selected != nil
+      }
+    }
+  }
+
+  func assist(message id: String, translateTo target: String? = nil) {
+    guard let row = selected, row.message.id == id, let body else { return }
+    assistance?.message(subject: row.message.subject, body: body, translateTo: target)
+  }
 
   var selected: MailboxProjection.Row? { snapshot?.rows.first { $0.id == selection } }
   var unread: Int { snapshot?.unread ?? 0 }
@@ -32,7 +46,9 @@ import Observation
       window = coordinator
       try await coordinator.observeInboxes { [weak self] value in
         guard let self, window === coordinator else { return }
+        let subject = selected?.message.subject
         snapshot = value
+        if subject != selected?.message.subject { assistance?.cancel() }
         if selected == nil { select(nil) }
         actionFailed = value.coverage.contains { $0.failure != nil }
       }
@@ -47,6 +63,7 @@ import Observation
   }
 
   func select(_ id: MailboxProjection.ID?) {
+    assistance?.cancel()
     readerFailed = false
     reader?.cancel()
     body = nil

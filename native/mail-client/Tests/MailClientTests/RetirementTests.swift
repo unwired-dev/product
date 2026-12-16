@@ -16,6 +16,7 @@
     case labelRecovery, remoteConsent, sendAuthorization, noResubmission, gmailDelivery
     case originalBytes, attachmentRead, repeatedHeaders, scopedCID, remoteWithdrawal
     case composeResponse, finalEdit, staleSend, editorUndo
+    case deviceConsent, localInput, stalePreview, installedTranslation, acceptedEdit
     case draftRecovery, assetRecovery, draftConflict, deliveryRetention, draftReplay
     case atomicAdmission, syntheticHandoff, answerRetention, encryptedQueue, actionIsolation, pendingUndo, scopedSelection
   }
@@ -70,6 +71,7 @@
   private let graph = "\(client)/Tests/MailClientTests/GraphTests.swift"
   private let send = "\(client)/Tests/MailClientTests/SendTests.swift"
   private let imap = "\(client)/Tests/MailClientTests/IMAPTests.swift"
+  private let assistance = "\(client)/Tests/MailClientTests/AssistanceTests.swift"
   private let queries = "\(client)/Tests/MailClientTests/QueryTests.swift"
   private let pilot = [
     Workflow(
@@ -88,6 +90,24 @@
         Scenario(test: Reference(queries, "func providerMatchesStaySeparateAndScoped("), covers: [.scopedSearch]),
         Scenario(test: Reference(queries, "func groupedUndoStaysInItsWindow("), covers: [.groupedUndo]),
         Scenario(test: Reference(queries, "func savedSearchConflictsAndPinsStayScoped("), covers: [.savedConflicts, .pinnedHistory]),
+      ]),
+    Workflow(
+      inputs: [
+        Reference("\(core)/src/assistance.ts", "function createAssistanceRequest"),
+        Reference("\(core)/src/translation.ts", "const createTranslation"),
+        Reference("\(bridge)/UnwiredAssistance.swift", "LocalMailModels.generate"),
+      ] + ["mobile", "macos"].map { host in
+        Reference("apps/\(host)/src/mail-assistance-lifetime.ts", "function useMailAssistanceLifetime")
+      },
+      owner: Reference("\(client)/Sources/MailEngine/Assistance/AssistanceSession.swift", "class AssistanceSession"),
+      scenarios: [
+        Scenario(test: Reference(assistance, "func assistanceConsentAndAvailability("),
+          covers: [.deviceConsent, .installedTranslation]),
+        Scenario(test: Reference(assistance, "func assistanceBoundsAndReplyPrivacy("), covers: [.localInput]),
+        Scenario(test: Reference(archive, "func assistanceStaysInTheOpenReader("), covers: [.stalePreview]),
+        Scenario(test: Reference(assistance, "func assistanceRejectsStaleDraftAndUndo("),
+          covers: [.stalePreview, .acceptedEdit]),
+        Scenario(test: Reference(sync, "func losingAssignmentInvalidatesOldMailAndKeepsWinner("), covers: [.deviceConsent]),
       ]),
     Workflow(
       inputs: [

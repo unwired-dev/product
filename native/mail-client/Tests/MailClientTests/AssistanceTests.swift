@@ -1,0 +1,234 @@
+import Foundation
+import MailDomain
+@testable import MailEngine
+@testable import MailPresentation
+import Testing
+
+// The provider can finish after cancellation, just like a suspended system call.
+@MainActor final class AssistanceFixture: AssistanceStore, MailAssistanceEngine, MailTranslation {
+  let accountID = "account"
+  var allowed = Set<String>()
+  var failSave = false
+  var unavailable: AssistanceFailure?
+  var translationFailure: AssistanceFailure?
+  var inputs = [String]()
+  var translations = [String]()
+  var answer = "Preview"
+  var holdCheck = false
+  var holdResponse = false
+  var pending: CheckedContinuation<Void, Never>?
+  var cancelled = false
+  var settings: AssistanceSettings { AssistanceSettings(self, model: self, translation: self) }
+
+  func enabled(profile: String, mailbox: MailboxScope?) -> Bool { allowed.contains(profile) }
+  func saveAssistance(enabling profile: String?, withdrawing: Set<String>) throws {
+    if failSave { throw AssistanceFailure.unavailable }
+    allowed.subtract(withdrawing)
+    if let profile { allowed.insert(profile) }
+  }
+
+  func checkAvailability() async throws {
+    if holdCheck { await pause() }
+    if let unavailable { throw unavailable }
+  }
+
+  private func pause() async {
+    await withCheckedContinuation { pending = $0 }
+    cancelled = Task.isCancelled
+  }
+
+  func resume() {
+    pending?.resume()
+    pending = nil
+  }
+
+  func generate(_ input: String) async throws -> String {
+    inputs.append(input)
+    if holdResponse { await pause() }
+    return answer
+  }
+
+  func languages() async -> [TranslationLanguage] { [TranslationLanguage(code: "de", name: "German")] }
+  func translate(_ text: String, to target: String) async throws -> (source: String, text: String) {
+    translations.append(text)
+    if let translationFailure { throw translationFailure }
+    return ("en", "  Hallo  ")
+  }
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func assistanceConsentAndAvailability() async throws {
+  let fixture = AssistanceFixture()
+  let settings = fixture.settings
+  let scope = MailboxScope(account: "account", connection: "home", epoch: "1", generation: "g", profile: "personal")
+  let reader = settings.session(profile: "personal", mailbox: scope)
+  let panel = settings.session(profile: "personal")
+  let local = ReaderBody(plainText: "Hello", rich: nil)
+  reader.message(subject: "", body: local)
+  #expect(reader.state == .idle && fixture.inputs.isEmpty)
+  try settings.setEnabled(true, profile: "personal")
+  #expect(!settings.enabled(profile: "work") && !settings.enabled(profile: "work", mailbox: scope))
+  let other = MailboxScope(account: "other", connection: "home", epoch: "1", generation: "g", profile: "personal")
+  #expect(!settings.enabled(profile: "personal", mailbox: other))
+  fixture.unavailable = .notReady
+  reader.message(subject: "", body: local)
+  await reader.task?.value
+  #expect(reader.state == .failed(.notReady) && fixture.inputs.isEmpty)
+  for failure in [AssistanceFailure.notInstalled, .unsupportedPair, .sameLanguage, .unidentified] {
+    fixture.translationFailure = failure
+    reader.message(subject: "", body: local, translateTo: "de")
+    await reader.task?.value
+    #expect(reader.state == .failed(failure))
+  }
+  fixture.translationFailure = nil
+  reader.languages()
+  await reader.task?.value
+  #expect(reader.state == .languages([TranslationLanguage(code: "de", name: "German")]))
+  reader.message(subject: "", body: local, translateTo: "de")
+  await reader.task?.value
+  guard case .preview(let preview) = reader.state else { Issue.record("Translation needs no generative model"); return }
+  #expect(preview.text == "Hallo" && preview.source == "en" && preview.target == "de")
+  fixture.unavailable = nil
+  fixture.holdCheck = true
+  panel.checkAvailability()
+  let checking = panel.task
+  while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
+  fixture.failSave = true
+  #expect(throws: AssistanceFailure.unavailable) { try settings.setEnabled(false, profile: "personal") }
+  #expect(!reader.enabled && reader.state == .idle && panel.state == .idle)
+  fixture.failSave = false
+  try settings.setEnabled(true, profile: "personal")
+  fixture.resume()
+  await checking?.value
+  #expect(fixture.cancelled && panel.state == .idle && reader.state == .idle)
+  reader.message(subject: "", body: local)
+  let request = reader.task
+  while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
+  reader.cancel()
+  fixture.resume()
+  await request?.value
+  #expect(fixture.inputs.isEmpty && reader.state == .idle)
+  fixture.failSave = true
+  #expect(throws: AssistanceFailure.unavailable) { try settings.setEnabled(false, profile: "personal") }
+  settings.retire()
+  let fresh = AssistanceSettings(fixture, model: fixture, translation: fixture, replacing: settings)
+  #expect(!fresh.enabled(profile: "personal"))
+  fixture.failSave = false
+  try fresh.setEnabled(true, profile: "work")
+  #expect(fixture.allowed == ["work"])
+  try fresh.setEnabled(true, profile: "personal")
+  #expect(fresh.enabled(profile: "personal") && !reader.enabled)
+}
+
+@Test @MainActor func assistanceBoundsAndReplyPrivacy() async throws {
+  let fixture = AssistanceFixture()
+  fixture.allowed = ["personal"]
+  let scope = MailboxScope(account: "account", connection: "home", epoch: "1", generation: "g", profile: "personal")
+  let reader = fixture.settings.session(profile: "personal", mailbox: scope)
+  let long = String(repeating: "\"👋\n", count: 2100)
+  reader.message(subject: "\"body\":", body: ReaderBody(plainText: long, rich: nil))
+  await reader.task?.value
+  guard case .preview(let summary) = reader.state else { Issue.record("Missing summary"); return }
+  #expect(summary.omitted)
+  let summaryJSON = try #require(fixture.inputs.last)
+  #expect(summaryJSON.utf16.count <= 6000 && !summaryJSON.contains("�"))
+  let composer = fixture.settings.session(profile: "personal")
+  let sender = Draft.Sender(connection: "home", address: "me@example.org", signature: Draft.paragraphs("secret"))
+  var draft = sender.response(.reply, message: "one", subject: "secret",
+    headers: ["from": "Pat <pat@example.org>"], received: "Sunday", readable: "When?")
+  draft.enter("Secret <bcc@example.org>", in: .bcc, finish: true)
+  draft.quoted = Draft.paragraphs("When? pat@example.org " + String(repeating: "private", count: 1000) + "@example.org")
+  draft.body = Draft.paragraphs("Yes")
+  composer.draft(draft, selection: 0..<0, action: .reply)
+  await composer.task?.value
+  guard case .preview(let reply) = composer.state else { Issue.record("Missing suggestion"); return }
+  let json = try #require(fixture.inputs.last)
+  let fields = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
+  #expect(reply.omitted && fields == ["operation": "reply", "authoredText": "Yes", "recipientNames": "Pat", "quotedText": "When?"])
+  draft.body = Draft.paragraphs(long)
+  composer.draft(draft, selection: 0..<0, action: .edit(.rewrite))
+  #expect(composer.state == .failed(.tooLong) && fixture.inputs.count == 2)
+  fixture.answer = "```json\n{\"authoredText\":\"echo\"}\n```"
+  composer.draft(draft, selection: 0..<0, action: .generate("Lunch?"))
+  await composer.task?.value
+  #expect(composer.state == .failed(.unavailable))
+  #expect(fixture.inputs.last == #"{"operation":"generate","prompt":"Lunch?"}"#)
+}
+
+@Test @MainActor func rewriteKeepsUnselectedParagraph() async throws {
+  let fixture = AssistanceFixture()
+  fixture.allowed = ["personal"]
+  fixture.answer = "Short"
+  let composer = fixture.settings.session(profile: "personal")
+  var draft = Draft.Sender(connection: "home", address: "me@example.org").message()
+  draft.body = Draft.paragraphs("One\nTwo\nKeep")
+  draft.body[1].kind = .numbered
+  composer.draft(draft, selection: 0..<8, action: .edit(.shorten))
+  await composer.task?.value
+  guard case .preview(let preview) = composer.state else { Issue.record("Missing rewrite"); return }
+  _ = try draft.apply(preview)
+  #expect(draft.body == Draft.paragraphs("Short\nKeep"))
+}
+
+#if os(macOS)
+  import AppKit
+
+  @Test(.timeLimit(.minutes(1))) @MainActor func assistanceRejectsStaleDraftAndUndo() async throws {
+    _ = NSApplication.shared
+    let sender = Draft.Sender(connection: "home", address: "me@example.org")
+    var draft = sender.message()
+    draft.body = Draft.paragraphs("A Hello B")
+    draft.body[0].spans?[0].link = "https://example.org/details"
+    draft.body[0].spans?[0].marks = [.bold]
+    draft.body[0].spans?[0].color = "#124578"
+    let repository = DraftRepository(DraftFixture())
+    _ = try await repository.create(draft, profile: "personal")
+    let editor = try await repository.open(id: draft.id, profile: "personal")
+    let fixture = AssistanceFixture()
+    fixture.allowed = ["personal"]
+    let model = ComposerModel(session: editor, senders: [sender], assistance: fixture.settings) { _ in
+      Issue.record("Unexpected Send")
+    }
+    let session = try #require(model.assistance)
+    let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    model.editor.mount()
+    let body = model.editor.view
+    window.contentView = body
+    body.setSelectedRange(NSRange(location: 1, length: 7))
+    model.assist(.translate(to: "de"))
+    await session.task?.value
+    guard case .preview(let preview) = session.state else { Issue.record("Missing translation"); return }
+    #expect(model.draft == draft)
+    model.accept(preview)
+    #expect(body.string == "A Hallo B" && model.draft.body.text == body.string)
+    var translated = draft.body
+    translated[0].spans?[0].text = "A Hallo B"
+    #expect(model.draft.body == translated)
+    model.edit { $0.subject = "Keep this" }
+    body.undoManager?.undo()
+    #expect(model.draft.subject == "Keep this" && model.draft.body == draft.body)
+    body.undoManager?.redo()
+    #expect(model.draft.subject == "Keep this" && model.draft.body == translated)
+    body.undoManager?.undo()
+    model.accept(preview)
+    #expect(model.draft.body == draft.body && body.string == "A Hello B")
+    fixture.holdResponse = true
+    model.assist(.edit(.rewrite))
+    let pending = session.task
+    while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
+    model.edit { $0.subject = "Changed" }
+    model.edit { $0.subject = "Keep this" }
+    fixture.resume()
+    await pending?.value
+    #expect(session.state == .idle && fixture.cancelled)
+    fixture.holdResponse = false
+    model.assist(.edit(.proofread))
+    await session.task?.value
+    guard case .preview(let rewrite) = session.state else { Issue.record("Missing rewrite"); return }
+    body.string = "New native input"
+    model.accept(rewrite)
+    #expect(session.state == .idle && body.string == "New native input" && model.draft.body == draft.body)
+    model.tearDown()
+  }
+#endif
