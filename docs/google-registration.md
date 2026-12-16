@@ -88,9 +88,10 @@ shows. Native code keeps every key operation behind purpose-named steps.
 
 Offline restore retains the Product Account and opens a previously verified
 mailbox's saved Inbox when available. Without one, it reports mailbox setup as
-unavailable. At launch, a saved registration for another deployment or Google
-client, or an unsupported registration version, stops startup. The app preserves
-the record and offers no fresh sign-in over it.
+unavailable. The vault refuses to open a saved registration for another
+deployment or Google client, or one with an unsupported version. Sign-in buttons
+can still appear after restore fails. The vault preserves the record and prevents
+a new sign-in from replacing it.
 
 Interruption after identity authorization can resume the same subject and installation ID. Pending setup offers
 interactive sign-in again when the saved account cannot be verified or authorization
