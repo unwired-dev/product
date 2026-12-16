@@ -16,7 +16,21 @@ import Observation
   private(set) var readerFailed = false
   private(set) var actionFailed = false
 
-  init(worker: MailboxWorker) { self.worker = worker }
+  private(set) var assistance: AssistanceSession?
+
+  init(worker: MailboxWorker, assistance settings: AssistanceSettings? = nil) {
+    self.worker = worker
+    if let settings, let profile = worker.scope.profile {
+      assistance = settings.session(profile: profile, mailbox: worker.scope) { [weak self] in
+        self?.body != nil && self?.selected != nil
+      }
+    }
+  }
+
+  func assist(message id: String, translateTo target: String? = nil) {
+    guard let row = selected, row.message.id == id, let body else { return }
+    assistance?.message(subject: row.message.subject, body: body, translateTo: target)
+  }
 
   var selected: MailboxWorker.Row? {
     snapshot?.rows.first { $0.message.id == selection }
@@ -33,10 +47,10 @@ import Observation
       inbox = subscription
       for await value in subscription.snapshots {
         if Task.isCancelled { break }
-        if let message = selected?.message,
-          !value.rows.contains(where: { message.identifies($0.message) })
-        {
-          select(nil)
+        if let message = selected?.message {
+          if let updated = value.rows.first(where: { message.identifies($0.message) }) {
+            if updated.message.subject != message.subject { assistance?.cancel() }
+          } else { select(nil) }
         }
         snapshot = value
       }
@@ -57,6 +71,7 @@ import Observation
   }
 
   func select(_ id: String?) {
+    assistance?.cancel()
     readerFailed = false
     reader?.cancel()
     body = nil

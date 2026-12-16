@@ -390,6 +390,13 @@ extension PrivateInboxTests {
         store: store, gate: RegistrationOperationGate(),
         account: fixture.account, connection: local.id))
     let account = old.scope.account
+    let models = AppleAssistance()
+    let consent = AssistanceSettings(try adapter.assistance(account: account), model: models, translation: models)
+    #expect(!consent.enabled(profile: "default", mailbox: old.scope))
+    try consent.setEnabled(true, profile: "default")
+    #expect(consent.enabled(profile: "default", mailbox: old.scope))
+    #expect(!consent.enabled(profile: "work"))
+    #expect(try store.mailAssistance()["profiles"] as? [String] == ["default"])
     let epoch = try #require(local.epoch)
     for id in ["work", "other"] {
       let profile = try fixture.row(
@@ -440,6 +447,11 @@ extension PrivateInboxTests {
     #expect(try adapter.assignedProfile(local.id) == "work")
     fixture.backend.records[account.id]?[bad] = nil
     let access = try adapter.mailbox(account: account, connection: local.id, profile: "work")
+    #expect(!consent.enabled(profile: "default", mailbox: old.scope))
+    let fresh = try adapter.assistance(account: account)
+    #expect(try !fresh.enabled(profile: "work", mailbox: access.scope))
+    try fresh.setEnabled(false, profile: "default")
+    #expect(try store.mailAssistance()["profiles"] as? [String] == [])
     _ = try await access.request(.list(label: "INBOX", pageToken: nil))
     let wrong = MailboxWorker(mailbox: access, profile: "other")
     await #expect(throws: MailboxFailure.invalidated) { try await wrong.open(profile: "other") }

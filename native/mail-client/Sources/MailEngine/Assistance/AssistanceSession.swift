@@ -1,0 +1,205 @@
+import Foundation
+import MailDomain
+import Observation
+
+/// Shared by the windows of one admitted account. A failed withdrawal stays effective until reload.
+@MainActor @Observable public final class AssistanceSettings {
+  private let store: any AssistanceStore
+  fileprivate let model: any MailAssistanceEngine
+  fileprivate let translation: any MailTranslation
+  private var withdrawn = Set<String>()
+  private var retired = false
+  private let sessions = NSHashTable<AssistanceSession>.weakObjects()
+
+  public init(_ store: any AssistanceStore, model: any MailAssistanceEngine, translation: any MailTranslation,
+    replacing previous: AssistanceSettings? = nil)
+  {
+    self.store = store
+    self.model = model
+    self.translation = translation
+    if let previous, previous.accountID == store.accountID { withdrawn = previous.withdrawn }
+    previous?.retire()
+  }
+
+  public var accountID: String { store.accountID }
+
+  public func enabled(profile: String, mailbox: MailboxScope? = nil) -> Bool {
+    guard !retired, !withdrawn.contains(profile) else { return false }
+    if let mailbox, mailbox.account.id != accountID || mailbox.profile != profile { return false }
+    return (try? store.enabled(profile: profile, mailbox: mailbox)) == true
+  }
+
+  public func setEnabled(_ enabled: Bool, profile: String) throws {
+    guard !retired else { throw AssistanceFailure.unavailable }
+    if !enabled {
+      withdrawn.insert(profile)
+      for session in sessions.allObjects where session.profile == profile { session.cancel() }
+    }
+    do { try store.setEnabled(enabled, profile: profile) }
+    catch { throw AssistanceFailure.unavailable }
+    withdrawn.remove(profile)
+  }
+
+  /// A changed registration or Profile projection requires a fresh vault handle.
+  public func refresh() -> Bool {
+    guard !retired, (try? store.enabled(profile: "default", mailbox: nil)) != nil else {
+      retire()
+      return false
+    }
+    for session in sessions.allObjects where !session.enabled { session.cancel() }
+    return true
+  }
+
+  public func retire() {
+    retired = true
+    for session in sessions.allObjects { session.cancel() }
+  }
+
+  public func session(profile: String, mailbox: MailboxScope? = nil,
+    current: @escaping @MainActor () -> Bool = { true }) -> AssistanceSession
+  {
+    let session = AssistanceSession(self, profile: profile, mailbox: mailbox, current: current)
+    sessions.add(session)
+    return session
+  }
+}
+
+/// One explicit request per reader, composer or Settings panel. No input cache or transcript.
+@MainActor @Observable public final class AssistanceSession {
+  public struct Preview: Equatable, Sendable {
+    public let id: UUID
+    public let text: String
+    public let omitted: Bool
+    public let source, target: String?
+    let range: Range<Int>?
+  }
+
+  public enum State: Equatable, Sendable {
+    case idle, working, available, languages([TranslationLanguage]), preview(Preview), failed(AssistanceFailure)
+  }
+
+  fileprivate let profile: String
+  private let settings: AssistanceSettings
+  private let mailbox: MailboxScope?
+  private let current: @MainActor () -> Bool
+  private var result = State.idle
+  @ObservationIgnored private(set) var task: Task<Void, Never>?
+
+  fileprivate init(_ settings: AssistanceSettings, profile: String, mailbox: MailboxScope?,
+    current: @escaping @MainActor () -> Bool)
+  {
+    self.settings = settings
+    self.profile = profile
+    self.mailbox = mailbox
+    self.current = current
+  }
+
+  isolated deinit { task?.cancel() }
+
+  public var enabled: Bool { current() && settings.enabled(profile: profile, mailbox: mailbox) }
+
+  public var state: State {
+    if result != .idle && !enabled { cancel() }
+    return result
+  }
+
+  public func cancel() {
+    task?.cancel()
+    task = nil
+    result = .idle
+  }
+
+  public func checkAvailability() {
+    start { [model = settings.model] in
+      try await model.checkAvailability()
+      return .available
+    }
+  }
+
+  public func languages() {
+    start { [translation = settings.translation] in
+      let list = await translation.languages()
+      guard list.count <= 500, list.allSatisfy({ Self.language($0.code) && (1...100).contains($0.name.utf16.count) })
+      else { throw AssistanceFailure.unavailable }
+      return .languages(list)
+    }
+  }
+
+  private static func language(_ code: String) -> Bool {
+    code.wholeMatch(of: #/[a-zA-Z]{2,8}(-[a-zA-Z0-9]{1,8}){0,4}/#) != nil
+  }
+
+  private func start(_ work: @escaping @MainActor () async throws -> State) {
+    cancel()
+    guard enabled else { return }
+    result = .working
+    task = Task { [weak self] in
+      guard !Task.isCancelled, self?.enabled == true else {
+        if !Task.isCancelled { self?.cancel() }
+        return
+      }
+      let next: State
+      do { next = try await work() }
+      catch is CancellationError { next = .idle }
+      catch AssistanceFailure.cancelled { next = .idle }
+      catch { next = .failed(error as? AssistanceFailure ?? .unavailable) }
+      guard !Task.isCancelled, let self else { return }
+      task = nil
+      result = enabled ? next : .idle
+    }
+  }
+
+  package func message(subject: String, body: ReaderBody, translateTo target: String? = nil) {
+    guard mailbox != nil else { return }
+    request { try .message(subject: subject, body: body, target: target) }
+  }
+
+  package func draft(_ draft: Draft, selection: Range<Int>, action: DraftAssistance) {
+    request { try .draft(draft, selection: selection, action: action) }
+  }
+
+  private func request(_ capture: () throws -> AssistanceInput) {
+    cancel()
+    guard enabled else { return }
+    let input: AssistanceInput
+    do {
+      input = try capture()
+      guard input.text.utf16.count <= AssistanceInput.limit else { throw AssistanceFailure.tooLong }
+    } catch {
+      result = .failed(error as? AssistanceFailure ?? .unavailable)
+      return
+    }
+    start { [weak self, model = settings.model, translation = settings.translation] in
+      let text: String
+      var source: String?
+      if let target = input.target {
+        guard Self.language(target) else { throw AssistanceFailure.unsupportedPair }
+        let translated = try await translation.translate(input.text, to: target)
+        guard Self.language(translated.source), translated.text.utf16.count <= 24000 else {
+          throw AssistanceFailure.unavailable
+        }
+        source = translated.source
+        text = translated.text
+      } else {
+        try await model.checkAvailability()
+        guard !Task.isCancelled, self?.enabled == true else { throw CancellationError() }
+        text = try await model.generate(input.text)
+        guard text.utf16.count <= (input.range == nil ? 4000 : 12000), !Self.jsonObject(text)
+        else { throw AssistanceFailure.unavailable }
+      }
+      guard hasVisibleText(text), !text.unicodeScalars.contains("\u{fffc}") else {
+        throw AssistanceFailure.unavailable
+      }
+      return .preview(Preview(id: UUID(), text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+        omitted: input.omitted, source: source, target: input.target, range: input.range))
+    }
+  }
+
+  private static func jsonObject(_ text: String) -> Bool {
+    var value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if value.hasPrefix("```") || value.hasPrefix("~~~") {
+      value = value.components(separatedBy: .newlines).dropFirst().dropLast().joined(separator: "\n")
+    }
+    return (try? JSONSerialization.jsonObject(with: Data(value.utf8))) is [String: Any]
+  }
+}

@@ -8,6 +8,7 @@ public typealias EmptyDraftClose = (id: String, tokens: Set<String>)
 
 // One account and Trusted Device. Only the repository opens the combined document.
 @MainActor public protocol DraftOperations {
+  var accountID: String { get }
   func profile(_ connection: String) throws -> String
   func read() async throws -> (revision: Int, document: String?)
   func commit(_ document: String, expected: Int, keep: [String], consuming: String?,
