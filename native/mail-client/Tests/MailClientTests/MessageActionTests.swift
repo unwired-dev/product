@@ -67,8 +67,28 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
   private(set) var rawReads = 0
 
   func oldBody() { cached = #"{"version":2,"id":"m1","text":"old","attachments":[]}"# }
+  private var imageSource: Data?
+  func oldImageBody() {
+    cached = #"{"version":2,"id":"m1","html":"<img src=\"cid:picture\">","attachments":[]}"#
+    imageSource = Data("""
+      Content-Type: multipart/related; boundary=r
+
+      --r
+      Content-Type: text/html
+
+      <img src="cid:picture">
+      --r
+      Content-Type: image/png
+      Content-ID: <picture>
+      Content-Transfer-Encoding: base64
+
+      iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==
+      --r--
+      """.utf8)
+  }
   func source(id: String) throws -> Data {
     rawReads += 1
+    if let imageSource { return imageSource }
     let field = header.map { "List-Unsubscribe: \($0)\r\n" } ?? ""
     return Data("From: Pat <pat@example.org>\r\n\(field)Content-Type: text/plain\r\n\r\nold".utf8)
   }
@@ -108,6 +128,15 @@ private actor Letters: WritableBodyStore, GmailSource, RemoteImages {
     #expect((reader.unsubscribe != nil) == offered)
   }
   #expect(await letters.rawReads == 1)
+}
+
+@Test func gmailReopensIncompleteImageCache() async throws {
+  let letters = Letters()
+  await letters.oldImageBody()
+  for _ in 0..<2 {
+    let reader = try await letters.open()
+    #expect(reader.body.rich?.inlineImages[0] != nil)
+  }
 }
 
 @Test func invitationReplyPreservesCalendarIdentifiers() throws {

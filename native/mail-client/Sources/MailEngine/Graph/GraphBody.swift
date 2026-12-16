@@ -74,7 +74,7 @@ extension GraphReader {
     return try await bytes(message, file: file, limit: 25 * 1024 * 1024)
   }
 
-  func body(_ id: String, admission: BodyAdmission?) async throws -> ReaderContent {
+  func body(_ id: String, admission: BodyAdmission?, preserveCompleteBody: Bool) async throws -> ReaderContent {
     let url = Self.root + "messages/\(id)?$select=id,body,hasAttachments,internetMessageId,internetMessageHeaders"
     let message: Body = try decode(await request(.read(url)))
     guard message.id == id, ["html", "text"].contains(message.body.contentType) else {
@@ -137,6 +137,8 @@ extension GraphReader {
       } catch MailboxFailure.unavailable { failure = failure ?? .unavailable }
       catch MailboxFailure.authorizationRequired { failure = .authorizationRequired }
     }
+    // A header refresh must not replace a complete offline copy with a partial read.
+    if preserveCompleteBody, let failure { throw failure }
     let rendered = images.isEmpty && (html == nil || text == nil)
       ? fallback : readerBody(html: html, text: text) { images[$0] }
     let attachments = metadata.filter { $0.isInline != true }.enumerated().map { $1.descriptor($0) }

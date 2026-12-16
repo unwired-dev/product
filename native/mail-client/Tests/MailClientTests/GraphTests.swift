@@ -377,6 +377,29 @@
     #expect(try await worker.reader(photo, in: inbox).rich?.inlineImages[0]?.source == online.source)
   }
 
+  @Test(.timeLimit(.minutes(1))) func graphPartialActionRefreshPreservesCache() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first)
+    let id = row.message.id
+    let reader = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(reader.attachments.count == 2)
+    let cached = try #require(await store.body(id: id, readOnly: true))
+    var old = try #require(try JSONSerialization.jsonObject(with: Data(cached.utf8)) as? [String: Any])
+    old.removeValue(forKey: "headers")
+    let document = String(decoding: try JSONSerialization.data(withJSONObject: old), as: UTF8.self)
+    try await store.cache(document, id: id, protectedIDs: [], revision: store.read().revision)
+    try await store.command("denyFiles")
+    let partial = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(partial.attachmentFailure == .authorizationRequired && partial.attachments == reader.attachments)
+    await store.offline()
+    let offline = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(offline.attachments == reader.attachments)
+  }
+
   @Test(.timeLimit(.minutes(1))) func graphOpenSurvivesUnrelatedHistoryCommit() async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }

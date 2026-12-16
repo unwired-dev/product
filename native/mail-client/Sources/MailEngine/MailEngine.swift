@@ -117,7 +117,7 @@ extension MailboxWorker {
     try Task.checkCancellation()
     guard let graph else {
       let fallback: ReaderContent? = saved.map { ($0.body, cached?.attachments ?? [], nil, cached?.calendar, cached?.headers) }
-      if let fallback, !actions || cached?.headers != nil { return fallback }
+      if let fallback, !actions || (cached?.headers != nil && saved?.complete == true) { return fallback }
       let access = try await bodyAccess(row, in: inbox)
       guard imap == nil, let source = mailbox as? any GmailSource, !access.cacheOnly else {
         if let fallback { return fallback }
@@ -129,7 +129,8 @@ extension MailboxWorker {
         }
         guard try await !bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
         let files = try mime.attachments(), calendar = try? mime.calendar()
-        if let cached, let admission = access.admission, let store = mailbox as? any WritableBodyStore {
+        if let cached, cached.headers == nil || cached.attachments == nil,
+          let admission = access.admission, let store = mailbox as? any WritableBodyStore {
           let enriched = CachedBody(version: cached.version, id: id, text: cached.text, html: cached.html,
             excluded: cached.excluded, images: cached.images, attachments: files, calendar: calendar, headers: mime.headers)
           try await admission.save(enriched, in: store)
@@ -149,13 +150,14 @@ extension MailboxWorker {
     let files = identified ? (cached?.attachments ?? []) : []
     let fallback = saved?.body
     let readable = fallback?.rich != nil || fallback?.plainText.isEmpty == false || !files.isEmpty
-    if let fallback, readable, access.cacheOnly || identified && saved?.complete == true && (!actions || cached?.headers != nil) {
+    let complete = readable && identified && saved?.complete == true
+    if let fallback, readable, access.cacheOnly || complete && (!actions || cached?.headers != nil) {
       return (fallback, files, nil, cached?.calendar, cached?.headers)
     }
     guard !access.cacheOnly else { throw MailboxFailure.unavailable }
     do {
       let result = try await BodyReads.shared.load(scope) {
-        try await graph.body(id, admission: access.admission)
+        try await graph.body(id, admission: access.admission, preserveCompleteBody: complete)
       }
       guard try await !bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
       return result
