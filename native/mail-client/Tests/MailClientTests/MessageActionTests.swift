@@ -83,6 +83,7 @@ private actor Letters: CachedBodyStore, RemoteImages {
   for (start, end, expected) in [
     ("Europe/Prague:20270321T023000", "UNTIL=20270328T020000Z", ["2027-03-21T01:30:00Z"]),
     ("Europe/Prague:20270321T023000", "COUNT=2", ["2027-03-21T01:30:00Z", "2027-04-04T00:30:00Z"]),
+    ("Europe/Prague:20270328T023000", "COUNT=2", ["2027-03-28T01:30:00Z", "2027-04-04T00:30:00Z"]),
     ("Pacific/Apia:20111223T140000", "COUNT=2", ["2011-12-24T00:00:00Z", "2012-01-06T00:00:00Z"])
   ] {
     let source = invitation.replacingOccurrences(of: "Pacific Standard Time:20261103T120000", with: start)

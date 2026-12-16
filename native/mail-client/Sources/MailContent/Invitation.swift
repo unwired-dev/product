@@ -74,18 +74,30 @@ public struct Invitation: Sendable {
       guard parameters["RANGE"] == nil, !day || !utc, (day || utc) == (zone == nil),
         [nil, "DATE", "DATE-TIME"].contains(parameters["VALUE"]?.uppercased()),
         let tz = TimeZone(identifier: zone ?? "UTC") else { throw MIMEFailure.malformed }
-      let format = Invitation.formatter(day, zone: tz)
+      let format = Invitation.formatter(day)
       let input = String(value.dropLast(utc ? 1 : 0))
-      guard let date = format.date(from: input), format.string(from: date) == input else { throw MIMEFailure.malformed }
+      guard let wall = format.date(from: input), format.string(from: wall) == input else { throw MIMEFailure.malformed }
+      if zone == nil { return MeetingTime(wall, allDay: day) }
+      var local = Calendar(identifier: .gregorian)
+      local.timeZone = tz
+      guard let date = local.date(from: Invitation.wallTime(wall)) else { throw MIMEFailure.malformed }
       return MeetingTime(date, allDay: day)
     }
   }
 
-  private static func formatter(_ day: Bool, zone: TimeZone = .gmt) -> DateFormatter {
+  private static let units: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
+
+  private static func wallTime(_ date: Date) -> DateComponents {
+    var utc = Calendar(identifier: .gregorian)
+    utc.timeZone = .gmt
+    return utc.dateComponents(units, from: date)
+  }
+
+  private static func formatter(_ day: Bool) -> DateFormatter {
     let format = DateFormatter()
     format.locale = Locale(identifier: "en_US_POSIX")
     format.dateFormat = day ? "yyyyMMdd" : "yyyyMMdd'T'HHmmss"
-    format.timeZone = zone
+    format.timeZone = .gmt
     return format
   }
 
@@ -192,17 +204,15 @@ public struct Invitation: Sendable {
       rule.removeValue(forKey: "BYDAY") ?? weekday == weekday,
       days.contains(rule.removeValue(forKey: "WKST") ?? "MO"), rule.count == 1
     else { throw MIMEFailure.malformed }
-    let count = rule["COUNT"].flatMap(Int.init)
+    let count = rule["COUNT"].flatMap { $0.wholeMatch(of: #/[1-9][0-9]{0,3}/#) }.flatMap { Int($0.output) }
     let until = try rule["UNTIL"].map { try Line(Substring("UNTIL:" + $0)).time().at }
-    guard count.map({ (1...9999).contains($0) }) ?? (until != nil && (until ?? 0) >= start.at)
-    else { throw MIMEFailure.malformed }
+    guard count != nil || (until ?? -.infinity) >= start.at else { throw MIMEFailure.malformed }
     // Step through the declared wall time, so a gap skips one week without
     // shifting the hour (or the weekday) of all subsequent occurrences.
-    let units: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
     var starts = [start.at], candidate = first
     while starts.count != count {
       candidate.addTimeInterval(7 * 86400)
-      let components = utc.dateComponents(units, from: candidate)
+      let components = wallTime(candidate)
       guard let date = calendar.date(from: components) else { throw MIMEFailure.malformed }
       if calendar.dateComponents(units, from: date) != components { continue }
       let at = (date.timeIntervalSince1970 * 1000).rounded()

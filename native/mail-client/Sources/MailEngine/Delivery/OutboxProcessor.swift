@@ -403,7 +403,9 @@ import MailDomain
     } else { try await transition(entry, to: sending) }
     let result: Submission
     if permitted(), (try? vault.sender(mailbox.connection)) == mailbox {
-      let allowed = { @MainActor [vault] in permitted() && (try? vault.sender(mailbox.connection)) == mailbox }
+      let allowed = { @MainActor [self] in
+        permitted() && !knownSent(entry) && (try? vault.sender(mailbox.connection)) == mailbox
+      }
       if let envelope {
         guard let smtp = vault as? any SMTPDelivery else { throw DraftFailure.invalid }
         result = await smtp.smtp(envelope.message, recipients: envelope.recipients, from: mailbox, permitted: allowed)
