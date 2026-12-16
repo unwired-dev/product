@@ -54,11 +54,7 @@ import Observation
     let prior = writing
     let task = Task { [base, value] in
       _ = await prior?.result
-      if value.sameContent(as: base) {
-        try await repository.forget(value.id, except: self)
-      } else {
-        token = try await repository.journal(value, base: base, profile: profile)
-      }
+      try await writeCheckpoint(value, base: base)
       // A move during this write still needs the old record until its
       // replacement is durable. Only the current identity can retire it.
       guard self.value.id == value.id else { return }
@@ -68,6 +64,14 @@ import Observation
     writing = task
     defer { if writing == task { writing = nil } }
     try await task.value
+  }
+
+  private func writeCheckpoint(_ edit: Draft, base: Draft) async throws {
+    if edit.sameContent(as: base) {
+      try await repository.forget(edit.id, except: self)
+    } else {
+      token = try await repository.journal(edit, base: base, profile: profile)
+    }
   }
 
   private func clearOldJournal() async throws {
@@ -115,9 +119,8 @@ import Observation
     let saved: DraftRevision
     do { saved = try await repository.save(value, base: base, profile: profile, consuming: token, requireCurrent: requireCurrent) }
     catch {
-      if changed, let written = try? await repository.journal(value, base: base, profile: profile) {
-        token = written
-      }
+      // freeze cancelled the pending checkpoint, including one that would retire an undone edit.
+      if changed || token != nil { try? await writeCheckpoint(value, base: base) }
       throw error
     }
     oldJournals.insert(value.id)

@@ -179,7 +179,9 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
 
   @Test @MainActor func nativeUndoAndPlainPasteStayWithTheFocusedComposer() async throws {
     let vault = DraftFixture()
-    let model = try await openComposer(vault)
+    var draft = sender.message()
+    draft.enter("one@example.org", in: .to, finish: true)
+    let model = try await openComposer(vault, draft: draft)
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 650, height: 600),
       styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
@@ -196,10 +198,15 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
     pasteboard.setString("Safe text", forType: .string)
     #expect(body.readSelection(from: pasteboard))
     #expect(model.draft.body.text == "Safe text" && model.draft.assets.isEmpty)
+    try await model.session.checkpoint()
     window.setContentSize(NSSize(width: 440, height: 500))
     #expect(window.firstResponder === body)
     body.undoManager?.undo()
     #expect(model.draft.body.text.isEmpty)
+    vault.beforeRead = { throw DraftFailure.unavailable }
+    await model.perform(.save)
+    #expect(model.problem == .save(.save) && body.isEditable)
+    #expect(try await DraftRepository(vault).recovered(profile: "personal").isEmpty)
     model.insert(try Draft.Template(name: "Intro", subject: "Welcome", body: Draft.paragraphs("Hello")))
     #expect(body.string == "Hello" && model.draft.subject == "Welcome")
     body.undoManager?.undo()

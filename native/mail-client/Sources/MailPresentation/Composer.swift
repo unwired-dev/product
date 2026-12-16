@@ -189,7 +189,8 @@ private struct ComposeForm: View {
             Text(reason(problem)).foregroundStyle(.secondary)
             if case .save(let action) = problem {
               switch action {
-              case .discard: Button(label("discardDraft"), role: .destructive) { perform(.discard) }
+              case .discard:
+                Button(label("templates.tryAgain") + " — " + label("discardDraft"), role: .destructive) { perform(.discard) }
               case .save: Button(label("saveDraft")) { perform(.save) }
               case .close: Button(label("close")) { perform(.close) }
               case .send, .expand: EmptyView() // The toolbar already offers these actions.
