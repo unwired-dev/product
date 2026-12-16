@@ -9,6 +9,10 @@ and [#635](https://github.com/unwired-dev/product/issues/635) adds organizing an
 online search. [#636](https://github.com/unwired-dev/product/issues/636) adds
 originating-device Outbox sending. Microsoft Product Sign-In remains separate.
 
+The [Swift engine](swift-client-architecture.md#microsoft-mail) uses the same vault
+operations and encrypted formats. The TypeScript ownership below describes
+the maintained release and rollback clients.
+
 ## Adapter evaluation
 
 Microsoft offers a [Graph JavaScript SDK and React Native sample](https://learn.microsoft.com/en-us/graph/tutorials/react-native)

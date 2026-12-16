@@ -146,17 +146,18 @@ import Foundation
 
 extension DraftAccess {
   public func sender(_ id: String) throws -> (
-    address: String, epoch: String, generation: String, verified: Bool, refused: Bool
+    address: String, epoch: String, generation: String, verified: Bool, refused: Bool, provider: MailProvider
   )? {
     try validate()
     guard let mailbox = try store.saved().connection(id) else { return nil }
-    guard mailbox.receipt.mailProvider == .gmail else { throw PrivateInboxError.mailboxInvalidated }
+    guard mailbox.receipt.mailProvider != .imap else { return nil }
     return (mailbox.receipt.address, mailbox.epoch ?? "legacy", store.mailboxGeneration(id).uuidString,
-      store.verifiedMailboxes.contains(id), mailbox.authorizationNeeded == true)
+      store.verifiedMailboxes.contains(id), mailbox.authorizationNeeded == true, mailbox.receipt.mailProvider)
   }
 
-  private func verified(_ connection: String, generation: String) throws -> String {
-    guard let sender = try sender(connection), sender.generation == generation, sender.verified, !sender.refused
+  private func verified(_ connection: String, generation: String, provider: MailProvider? = nil) throws -> String {
+    guard let sender = try sender(connection), sender.generation == generation, sender.verified, !sender.refused,
+      provider == nil || sender.provider == provider
     else { throw PrivateInboxError.mailboxInvalidated }
     return sender.address
   }
@@ -176,22 +177,25 @@ extension DraftAccess {
     case asset(id: String, digest: String)
   }
 
+  private func values(_ segments: [Segment]) -> [Any] {
+    segments.map { segment in
+      switch segment {
+      case .text(let text): return ["text": text]
+      case .asset(let id, let digest): return ["asset": ["id": id, "digest": digest]]
+      }
+    }
+  }
+
   public func submit(
     _ segments: [Segment], thread: String?, connection: String, generation: String,
     permitted: @escaping @MainActor () -> Bool
   ) async throws -> (status: Int, body: String) {
     try await gate.perform {
-      let address = try verified(connection, generation: generation)
+      let address = try verified(connection, generation: generation, provider: .gmail)
       guard permitted() else { throw RegistrationError.unavailable }
-      let values: [Any] = segments.map { segment in
-        switch segment {
-        case .text(let text): return ["text": text]
-        case .asset(let id, let digest): return ["asset": ["id": id, "digest": digest]]
-        }
-      }
       // gmailSend checks trust before and after renewal and permission at the
       // request boundary. Preserve an answer even if the scope has since closed.
-      let reply = try await store.gmailSend(segments: values, threadId: thread,
+      let reply = try await store.gmailSend(segments: values(segments), threadId: thread,
         connection: connection, address: address, generation: generation, permitted: permitted, gate: gate)
       guard let status = reply["status"] as? Int, let body = reply["body"] as? String
       else { throw PrivateInboxError.deliveryUnknown }
@@ -201,10 +205,10 @@ extension DraftAccess {
 
   public func sent(connection: String, generation: String, message: String?) async throws -> (status: Int, body: String) {
     try await gate.perform {
-      let address = try verified(connection, generation: generation)
+      let address = try verified(connection, generation: generation, provider: .gmail)
       if message == nil {
         try await store.prepareMailbox(connection)
-        _ = try verified(connection, generation: generation)
+        _ = try verified(connection, generation: generation, provider: .gmail)
       }
       let path: String, query: [URLQueryItem]
       if let message {
@@ -217,9 +221,68 @@ extension DraftAccess {
       }
       let reply = try await store.gmail(path: path, query: query, connection: connection,
         address: address, generation: generation, gate: gate)
-      _ = try verified(connection, generation: generation)
+      _ = try verified(connection, generation: generation, provider: .gmail)
       guard let status = reply["status"] as? Int, let body = reply["body"] as? String
       else { throw RegistrationError.unavailable }
+      return (status, body)
+    }
+  }
+}
+
+extension DraftAccess {
+  public typealias GraphFile = (id: String, digest: String, name: String, type: String, contentId: String?)
+
+  public enum GraphDelivery {
+    case send([Segment], prepared: String?)
+    case prepare([Segment], String, [GraphFile])
+    case discard(String)
+    case sent(String)
+  }
+
+  public func graph(
+    _ request: GraphDelivery, connection: String, generation: String,
+    permitted: @escaping @MainActor () -> Bool = { false }
+  ) async throws -> (status: Int, body: String) {
+    try await gate.perform {
+      let address = try verified(connection, generation: generation, provider: .microsoftGraph)
+      let reply: [String: Any]
+      switch request {
+      case .send(let segments, let prepared):
+        guard permitted() else { throw RegistrationError.unavailable }
+        if let draft = prepared {
+          reply = try await store.graphSendDraft(draft: draft, connection: connection,
+            address: address, generation: generation, permitted: permitted, gate: gate)
+        } else {
+          reply = try await store.graphSend(segments: values(segments), connection: connection,
+            address: address, generation: generation, permitted: permitted, gate: gate)
+        }
+      case .prepare(let segments, let messageId, let files):
+        let attachments: [Any] = files.map { file in
+          var item: [String: Any] = ["asset": ["id": file.id, "digest": file.digest],
+            "name": file.name, "type": file.type]
+          item["contentId"] = file.contentId
+          return item
+        }
+        reply = try await store.graphPrepare(segments: values(segments), messageId: messageId,
+          files: attachments, connection: connection, address: address, generation: generation)
+      case .discard(let messageId):
+        reply = try await store.graphDiscard(messageId: messageId, connection: connection,
+          address: address, generation: generation)
+      case .sent(let url):
+        try await store.prepareMailbox(connection)
+        _ = try verified(connection, generation: generation, provider: .microsoftGraph)
+        reply = try await store.graph(url: url, connection: connection, address: address,
+          generation: generation, gate: gate)
+        _ = try verified(connection, generation: generation, provider: .microsoftGraph)
+      }
+      // Never discard a handoff answer when the mailbox changes mid-flight.
+      guard let status = reply["status"] as? Int, let body = reply["body"] as? String
+      else { throw PrivateInboxError.deliveryUnknown }
+      if (status == 401 || status == 403),
+        (try? verified(connection, generation: generation, provider: .microsoftGraph)) == address
+      {
+        try? store.markMailbox(connection, access: "authorization")
+      }
       return (status, body)
     }
   }

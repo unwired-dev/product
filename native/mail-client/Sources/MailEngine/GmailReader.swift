@@ -15,6 +15,10 @@ extension InboxMessage {
 
   func withLabels(_ labels: [String]) -> Self {
     var row = self
+    if !labels.contains("SENT") {
+      row.recipients = nil
+      row.sentAt = nil
+    }
     row.labels = labels
     row.unread = labels.contains("UNREAD")
     return row
@@ -258,7 +262,7 @@ extension GmailReader {
 
   func advance(_ state: inout InboxState, initial: Bool) async throws -> Step {
     let checkpoint = state.checkpoint
-    let start = checkpoint.historyId
+    guard let start = checkpoint.historyId else { throw MailboxFailure.invalidated }
     if initial || checkpoint.kind == "backfill" {
       let id = initial ? try await profile().historyId : start
       var listing = InboxState.View.Listing(

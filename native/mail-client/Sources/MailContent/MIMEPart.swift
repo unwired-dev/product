@@ -143,7 +143,7 @@ private func hex(_ byte: UInt8) -> UInt8? {
   }
 }
 
-func safeFilename(_ value: String) -> String {
+package func safeFilename(_ value: String) -> String {
   var name = ""
   for scalar in value.precomposedStringWithCanonicalMapping.unicodeScalars {
     switch scalar.properties.generalCategory {

@@ -5,6 +5,9 @@ import MailDomain
 // One account lifetime, independent of windows. The repository owns the only
 // writable document. A pass holds snapshots, never a queue to flush back.
 @MainActor public final class OutboxProcessor {
+  // Keep a second account lifetime from replacing a prepared Outlook
+  // draft between the native upload and the durable handoff.
+  private static var preparing = Set<String>()
   private let repository: DraftRepository
   private let vault: any DeliveryOperations
   private let now: () -> Double
@@ -25,8 +28,16 @@ import MailDomain
     self.now = now
   }
 
+  private func supported(_ document: DraftDocument) throws -> [OutboxEntry] {
+    // SMTP also freezes a Message-ID. Leave its rows entirely to that sender.
+    try document.entries.filter {
+      if $0.messageId == nil { return true }
+      return try vault.sender($0.draft.connection)?.provider == .microsoft
+    }
+  }
+
   public func list(profile: String) async throws -> [OutboxEntry] {
-    try await repository.read().document.entries.filter {
+    try supported(await repository.read().document).filter {
       try vault.profile($0.draft.connection) == profile
     }
   }
@@ -37,7 +48,7 @@ import MailDomain
     let draft = revision.draft
     guard revision.source == repository.source, revision.matchesEdit,
       try vault.profile(draft.connection) == profile,
-      let mailbox = try vault.gmail(draft.connection), mailbox.address == draft.from
+      let mailbox = try vault.sender(draft.connection), mailbox.address == draft.from
     else { throw DraftFailure.stale }
     guard mailbox.access != .authorizationRequired else { throw DeliveryFailure.authorization }
     for asset in draft.assets {
@@ -46,12 +57,12 @@ import MailDomain
       else { throw DraftFailure.missingAsset }
     }
     let at = now().rounded(.down)
-    let message = try await freezeGmail(draft, at: Date(timeIntervalSince1970: at / 1000))
+    let message = try await freezeMessage(draft, at: Date(timeIntervalSince1970: at / 1000), provider: mailbox.provider)
     let entry = OutboxEntry(id: draft.id, draft: draft, message: message, sendAt: at + 10_000,
       epoch: mailbox.epoch, state: .waiting)
     do {
       _ = try await repository.update { document in
-        guard try vault.gmail(draft.connection) == mailbox, try vault.profile(draft.connection) == profile,
+        guard try vault.sender(draft.connection) == mailbox, try vault.profile(draft.connection) == profile,
           let index = document.drafts.firstIndex(of: draft), try !document.hasDelivery(draft.id)
         else { throw DraftFailure.stale }
         document.drafts.remove(at: index)
@@ -94,6 +105,7 @@ import MailDomain
     guard let restored = attempted else { throw DraftFailure.stale }
     retryAt[entry.id] = nil
     repository.scheduleSync()
+    if entry.messageId != nil { schedule(at: now()) }
     return restored
   }
 
@@ -136,7 +148,7 @@ import MailDomain
     wake = Task { [weak self] in
       do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
       guard let self else { return }
-      // A deadline can expire while a different message awaits Gmail. A
+      // A deadline can expire while a different message awaits its provider. A
       // coalesced resume alone would miss the newly due entry in that pass.
       if let running { await running.value }
       guard active, !Task.isCancelled else { return }
@@ -157,9 +169,11 @@ import MailDomain
     nextWake = nil
     let permitted: @MainActor () -> Bool = { [self] in active && generation == start }
     do {
-      let entries = try await repository.read().document.entries
+      let document = try await repository.read().document
+      let entries = try supported(document)
       guard permitted() else { return }
-      let ids = Set(entries.map(\.id))
+      let abandoned = try document.abandoned
+      let ids = Set(entries.map(\.id) + abandoned.map(\.id))
       retryAt = retryAt.filter { ids.contains($0.key) }
       // A write can commit and lose its acknowledgement. Once queued again,
       // the entry follows its normal deadline instead of replaying the answer.
@@ -189,6 +203,11 @@ import MailDomain
           if permitted() { retry(entry.id) }
         }
       }
+      if permitted(), !abandoned.isEmpty || entries.contains(where: {
+        $0.message.size > FrozenMessage.graphMessageLimit && $0.messageId != nil
+      }) {
+        try await cleanPrepared(permitted: permitted)
+      }
     } catch { schedule(at: now() + 30_000) }
   }
 
@@ -197,9 +216,16 @@ import MailDomain
   }
 
   private func verified(_ entry: OutboxEntry) async throws -> DeliveryMailbox {
+    try await verified(entry.draft.connection, address: entry.draft.from, epoch: entry.epoch,
+      provider: entry.messageId == nil ? .gmail : .microsoft)
+  }
+
+  private func verified(_ connection: String, address: String, epoch: String?,
+    provider: ConsentProvider) async throws -> DeliveryMailbox
+  {
     func current() throws -> DeliveryMailbox {
-      guard let mailbox = try vault.gmail(entry.draft.connection), mailbox.address == entry.draft.from,
-        entry.epoch == nil || mailbox.epoch == entry.epoch else { throw DeliveryFailure.mailbox }
+      guard let mailbox = try vault.sender(connection), mailbox.address == address, mailbox.provider == provider,
+        epoch == nil || mailbox.epoch == epoch else { throw DeliveryFailure.mailbox }
       guard mailbox.access != .authorizationRequired else { throw DeliveryFailure.authorization }
       return mailbox
     }
@@ -233,7 +259,7 @@ import MailDomain
         try await transition(entry, to: requested)
         entry = requested
       }
-      guard permitted(), try vault.gmail(mailbox.connection) == mailbox else { throw DraftFailure.stale }
+      guard permitted(), try vault.sender(mailbox.connection) == mailbox else { throw DraftFailure.stale }
       guard try await vault.claim(entry.id, from: mailbox) else {
         return try await transition(entry, to: entry.moving(to: .failed, .claimed))
       }
@@ -242,16 +268,84 @@ import MailDomain
       try await transition(entry, to: held)
       entry = held
     }
-    guard permitted(), try vault.gmail(mailbox.connection) == mailbox else { throw DraftFailure.stale }
+    guard permitted(), try vault.sender(mailbox.connection) == mailbox else { throw DraftFailure.stale }
+    if mailbox.provider == .microsoft && entry.message.size > FrozenMessage.graphMessageLimit {
+      guard let messageId = entry.messageId, Self.preparing.insert(messageId).inserted else { throw DraftFailure.busy }
+      defer { Self.preparing.remove(messageId) }
+      let intent = DeliveryCleanup(id: entry.id, connection: mailbox.connection, address: mailbox.address, messageId: messageId)
+      _ = try await repository.update { document in
+        guard try document.entries.contains(entry) else { throw DraftFailure.stale }
+        try document.setCleanup(intent, for: entry.id)
+      }
+      guard permitted(), try vault.sender(mailbox.connection) == mailbox else { throw DraftFailure.stale }
+      let files = try graphFiles(entry.draft)
+      guard !files.isEmpty else { throw DraftFailure.invalid }
+      let result = await vault.prepare(entry.message, messageId: messageId, files: files, from: mailbox)
+      guard permitted() else { return }
+      if case .response(let reply) = result, reply.status == 201,
+        let draft = try? JSONDecoder().decode(GraphReader.ID.self, from: Data(reply.body.utf8)),
+        GraphReader.valid(draft.id)
+      {
+        try await handOff(entry, from: mailbox, prepared: draft.id, permitted: permitted)
+      } else {
+        // Preparation never sends. Even an interrupted or malformed reply
+        // is safe to replace on retry.
+        let next: OutboxEntry
+        switch DeliveryAnswer(result, provider: mailbox.provider) {
+        case .failed(let reason): next = entry.moving(to: .failed, reason)
+        case .queued(let reason): next = entry.moving(to: .queued, reason)
+        default: next = entry.moving(to: .queued, .offline)
+        }
+        try await transition(entry, to: next)
+        if next.state == .queued { retry(entry.id) }
+      }
+    } else {
+      try await handOff(entry, from: mailbox, prepared: nil, permitted: permitted)
+    }
+  }
+
+  private func cleanPrepared(permitted: @MainActor () -> Bool) async throws {
+    for intent in try await repository.read().document.abandoned {
+      guard permitted() else { return }
+      if let date = retryAt[intent.id], date > now() {
+        schedule(at: date)
+        continue
+      }
+      guard Self.preparing.insert(intent.messageId).inserted else {
+        retry(intent.id)
+        continue
+      }
+      defer { Self.preparing.remove(intent.messageId) }
+      do {
+        let mailbox = try await verified(intent.connection, address: intent.address, epoch: nil, provider: .microsoft)
+        guard permitted(), try await repository.read().document.abandoned.contains(intent),
+          permitted(), try vault.sender(intent.connection) == mailbox,
+          try await vault.discard(intent.messageId, from: mailbox)
+        else { throw DraftFailure.stale }
+        _ = try await repository.update { document in
+          guard try document.abandoned.contains(intent) else { throw DraftFailure.stale }
+          try document.setCleanup(nil, for: intent.id)
+        }
+        retryAt[intent.id] = nil
+      } catch {
+        if permitted() { retry(intent.id) }
+      }
+    }
+  }
+
+  private func handOff(_ entry: OutboxEntry, from mailbox: DeliveryMailbox, prepared: String?,
+    permitted: @escaping @MainActor () -> Bool) async throws
+  {
+    guard permitted(), try vault.sender(mailbox.connection) == mailbox else { throw DraftFailure.stale }
     let sending = entry.moving(to: .sending)
     try await transition(entry, to: sending)
     let result: Submission
-    if permitted(), (try? vault.gmail(mailbox.connection)) == mailbox {
-      result = await vault.submit(entry.message, from: mailbox) { [vault] in
-        permitted() && (try? vault.gmail(mailbox.connection)) == mailbox
+    if permitted(), (try? vault.sender(mailbox.connection)) == mailbox {
+      result = await vault.submit(entry.message, prepared: prepared, from: mailbox) { [vault] in
+        permitted() && (try? vault.sender(mailbox.connection)) == mailbox
       }
     } else { result = .unavailable }
-    let answer = DeliveryAnswer(result)
+    let answer = DeliveryAnswer(result, provider: mailbox.provider)
     try await record(answer, for: sending, permitted: permitted)
   }
 

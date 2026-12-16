@@ -1,12 +1,15 @@
+import Foundation
 import MailDomain
 import PrivateInbox
 
-public struct AppleMailbox: GmailHistoryStore, GmailTransport {
+public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
   private let access: GmailMailboxAccess
   public let scope: MailboxScope
+  public let isMicrosoft: Bool
 
   @MainActor public init(_ access: GmailMailboxAccess) {
     self.access = access
+    isMicrosoft = access.isMicrosoft
     scope = MailboxScope(
       account: access.account, connection: access.connection, epoch: access.epoch,
       generation: access.generation, profile: access.profile)
@@ -81,5 +84,44 @@ func failure(_ error: any Error) -> MailboxFailure {
   case GmailMailboxAccess.AuthorizationFailure.deviceRevoked: .deviceRevoked
   case is CancellationError: .cancelled
   default: .unavailable
+  }
+}
+
+extension AppleMailbox {
+  public func graph(_ request: GraphRequest) async throws(MailboxFailure) -> GmailReply {
+    let operation: GmailMailboxAccess.GraphRequest
+    switch request {
+    case .read(let url): operation = .read(url)
+    case .move(let id, let folder): operation = .modify(id, folder: folder)
+    case .readState(let id, let read): operation = .modify(id, read: read)
+    case .categories(let id, let names): operation = .modify(id, categories: names)
+    case .createCategory(let name, let color): operation = .category(["displayName": name, "color": color])
+    case .recolorCategory(let id, let color): operation = .category(["category": id, "color": color])
+    case .deleteCategory(let id): operation = .category(["category": id])
+    }
+    do {
+      let reply = try await access.graph(operation)
+      return GmailReply(status: reply.status, body: reply.body)
+    } catch { throw failure(error) }
+  }
+
+  public func save(name: String, bytes: Data, protecting files: Set<String>) async throws(MailboxFailure) -> String {
+    do { return try await access.save(name: name, bytes: bytes, protecting: files) }
+    catch { throw failure(error) }
+  }
+
+  public func discard(_ file: String) async throws(MailboxFailure) {
+    do { try await access.discard(file) } catch { throw failure(error) }
+  }
+}
+
+extension AppleMailbox: GraphBodyStore {
+  public func body(id: String) async throws(MailboxFailure) -> String? {
+    do { return try await access.body(id: id) } catch { throw failure(error) }
+  }
+
+  public func cache(_ document: String, id: String, revision: MailboxRevision) async throws(MailboxFailure) {
+    guard revision.scope == scope else { throw .invalidated }
+    do { try await access.cache(document, id: id, revision: revision.number) } catch { throw failure(error) }
   }
 }

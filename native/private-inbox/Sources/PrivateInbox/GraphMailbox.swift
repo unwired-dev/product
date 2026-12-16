@@ -135,7 +135,8 @@ extension RegistrationStore {
   // The one Microsoft send: the message as MIME through Graph's sendMail, which files its copy in
   // Sent Items. Any failure once the request starts may follow Microsoft accepting the message:
   // deliveryUnknown.
-  func graphSend(segments: [Any], connection: String, address: String, generation: String)
+  func graphSend(segments: [Any], connection: String, address: String, generation: String,
+    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil)
     async throws -> [String: Any]
   {
     let owner = try mailboxAccount(connection).productAccountId
@@ -146,12 +147,13 @@ extension RegistrationStore {
     }
     return try await graphCall(
       url: url, method: "POST", body: message.base64EncodedData(), contentType: "text/plain",
-      connection: connection, address: address, generation: generation, sending: true)
+      connection: connection, address: address, generation: generation, sending: true, permitted: permitted, gate: gate)
   }
 
   // Sends the Outlook draft graphPrepare kept, which Graph then files in Sent Items. Any failure once
   // the request starts may follow Microsoft accepting the message: deliveryUnknown.
-  func graphSendDraft(draft: String, connection: String, address: String, generation: String)
+  func graphSendDraft(draft: String, connection: String, address: String, generation: String,
+    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil)
     async throws -> [String: Any]
   {
     guard Self.graphID(draft), let url = URL(string: "\(Self.graphMessages)/\(draft)/send") else {
@@ -159,7 +161,7 @@ extension RegistrationStore {
     }
     return try await graphCall(
       url: url, method: "POST", body: Data(), connection: connection, address: address,
-      generation: generation, sending: true)
+      generation: generation, sending: true, permitted: permitted, gate: gate)
   }
 
   private static func graphID(_ value: String) -> Bool {
@@ -349,7 +351,7 @@ extension RegistrationStore {
   private func graphCall(
     url: URL, method: String, body: Data?, contentType: String = "application/json",
     connection id: String, address: String, generation expected: String, sending: Bool = false,
-    gate: RegistrationOperationGate? = nil, progress: (@Sendable (Int) -> Void)? = nil
+    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil, progress: (@Sendable (Int) -> Void)? = nil
   ) async throws -> [String: Any] {
     let generation = mailboxGeneration(id)
     guard generation.uuidString == expected else { throw PrivateInboxError.mailboxInvalidated }
@@ -398,7 +400,7 @@ extension RegistrationStore {
       try await requireTrustedDevice(product)
       _ = try mailboxAccount(id)
       guard current() else { throw PrivateInboxError.mailboxInvalidated }
-      guard deliveryAllowed() else { throw RegistrationError.unavailable }
+      guard permitted(), deliveryAllowed() else { throw RegistrationError.unavailable }
     }
     do {
       let request = {
@@ -407,7 +409,16 @@ extension RegistrationStore {
             identity, url: url, method: method, body: body, contentType: contentType)
         }
       }
-      (status, data) = try await outside(gate, request)
+      if sending {
+        let allowed: @MainActor @Sendable () -> Bool = { [self] in
+          current() && permitted() && deliveryAllowed()
+        }
+        (status, data) = try await GmailTransport.$submissionAllowed.withValue(allowed) {
+          try await outside(gate, request)
+        }
+      } else {
+        (status, data) = try await outside(gate, request)
+      }
     } catch RegistrationError.unavailable where sending {
       // It never left this device, so it is safe to try again.
       throw RegistrationError.unavailable
