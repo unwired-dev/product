@@ -1085,9 +1085,10 @@ reopening, **Undo** and **Discard** work as for any Draft.
   The thread stays scoped to the receiving mailbox if another editor chooses a
   sender while the response's first save is pending.
 - **Recipients.** **Reply** goes to Reply-To, or else to From. A message this mailbox
-  sent is answered to its original To recipients. **Reply All** adds the original
-  To recipients in To and keeps Cc in Cc, which the composer shows. All known
-  addresses of the sending Mail Profile are left out, unless the message was
+  sent is answered to its original To recipients. A different address in the
+  same Mail Profile can still receive a plain Reply. **Reply All** adds the original
+  To recipients in To and keeps Cc in Cc, which the composer shows. Reply All leaves
+  out all known addresses of the sending Mail Profile, unless the message was
   sent to the active sender alone. An excluded address can be added manually. Each address appears
   once, compared without case, and a group keeps its members without its display
   name. Folded headers, comments and quoted group names retain their valid addresses.

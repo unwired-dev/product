@@ -1,9 +1,10 @@
 import Foundation
 import MailDomain
+import Observation
 
 // One open composer. Only explicit Save commits the authored version. The first
 // edit starts the journal deadline, so continuous typing cannot postpone it.
-@MainActor public final class DraftSession {
+@Observable @MainActor public final class DraftSession {
   public private(set) var value: Draft
   public private(set) var closed = false
   private let repository: DraftRepository
@@ -13,9 +14,8 @@ import MailDomain
   private var writing: Task<Void, Error>?
   private var busy = false
   private var pendingMoves = [(Draft, Draft)]()
-  private var token: String?
+  private var checkpoints = [(version: Draft, token: String)]()
   private var staged = [String: DraftAsset]()
-  private var oldJournals = Set<String>()
   private var imports = Set<String>()
   private(set) var retainedAssets: Set<String>
 
@@ -23,9 +23,9 @@ import MailDomain
     self.repository = repository
     self.profile = profile
     self.base = base
-    self.token = token
     self.value = value
     retainedAssets = Set((base.assets + value.assets).map(\.id))
+    if let token { checkpoints.append((value, token)) }
   }
 
   public func edit(_ draft: Draft) throws {
@@ -53,26 +53,41 @@ import MailDomain
     let prior = writing
     let task = Task { [base, value] in
       _ = await prior?.result
-      if value.sameContent(as: base) {
-        try await repository.forget(value.id, except: self)
-      } else {
-        token = try await repository.journal(value, base: base, profile: profile)
-      }
-      // A move during this write still needs the old record until its
-      // replacement is durable. Only the current identity can retire it.
-      guard self.value.id == value.id else { return }
-      oldJournals.remove(value.id)
-      try await clearOldJournal()
+      try await writeCheckpoint(value, base: base)
     }
     writing = task
     defer { if writing == task { writing = nil } }
     try await task.value
   }
 
-  private func clearOldJournal() async throws {
-    for id in oldJournals {
-      try await repository.forget(id, except: self)
-      oldJournals.remove(id)
+  private func writeCheckpoint(_ edit: Draft, base: Draft) async throws {
+    let changed = !edit.sameContent(as: base)
+    if changed {
+      let token = try await repository.journal(edit, base: base, profile: profile)
+      checkpoints.removeAll { $0.version.id == edit.id }
+      checkpoints.append((edit, token))
+    }
+    // A move during this write still needs the old record until its replacement is durable.
+    guard value.id == edit.id else { return }
+    if changed { try? await clearCheckpoints(keeping: edit.id) }
+    else { try await clearCheckpoints() }
+  }
+
+  func needsCheckpoint(_ version: Draft) -> Bool {
+    // Typing can advance past a shared correction before the next write is durable.
+    changed && (value.sameContent(as: version) || version.sameContent(as: checkpoints.last?.version))
+  }
+
+  private func clearCheckpoints(keeping current: String? = nil) async throws {
+    while let checkpoint = checkpoints.first(where: { $0.version.id != current }) {
+      let id = checkpoint.version.id
+      if let peer = repository.otherEditor(of: id, besides: self, holding: checkpoint.version) {
+        // Only a peer with this unsaved correction needs the record. Keep its own write last.
+        peer.checkpoints.insert(checkpoint, at: 0)
+      } else {
+        try await repository.vault.forget(id: id, token: checkpoint.token)
+      }
+      checkpoints.removeAll { $0.token == checkpoint.token }
     }
   }
 
@@ -83,7 +98,6 @@ import MailDomain
       return
     }
     guard base == original else { return }
-    oldJournals.insert(base.id)
     base = copy
     value.id = copy.id
     value.conflict = true
@@ -104,36 +118,61 @@ import MailDomain
     pendingMoves.removeAll()
   }
 
-  public func save() async throws -> DraftRevision {
+  package var changed: Bool { !base.sameContent(as: value) }
+
+  package enum SavePolicy { case allowAdoption, displayed, send }
+
+  public func save() async throws -> DraftRevision { try await save(.allowAdoption) }
+
+  package func save(_ policy: SavePolicy) async throws -> DraftRevision {
     try await freeze()
     defer { unfreeze() }
+    // Undo back to the stored version has no commit that could consume the old checkpoint.
+    if !changed { try await clearCheckpoints() }
     let saved: DraftRevision
-    do { saved = try await repository.save(value, base: base, profile: profile, consuming: token) }
-    catch {
-      if let written = try? await repository.journal(value, base: base, profile: profile) {
-        token = written
-      }
+    do {
+      saved = try await repository.save(value, base: base, profile: profile,
+        consuming: checkpoints.last?.token, policy: policy)
+    } catch {
+      // freeze cancelled the pending checkpoint, including one that would retire an undone edit.
+      try? await writeCheckpoint(value, base: base)
       throw error
     }
-    oldJournals.insert(value.id)
-    token = nil
     base = saved.draft
     value = saved.draft
     retainedAssets.formUnion(saved.draft.assets.map(\.id))
     staged.removeAll()
-    try await clearOldJournal()
+    // A failed cleanup stays queued for the next checkpoint or Close. The revision is durable.
+    try? await clearCheckpoints()
     return saved
   }
 
   // Close without saving leaves the listed version alone. Discard explicitly
   // removes that version only if another writer hasn't replaced it.
   public func close(discard: Bool = false) async throws {
+    try await close(discard ? .discard : .keep)
+  }
+
+  package enum Close { case keep, discard, empty, saved }
+
+  var emptyClose: EmptyDraftClose {
+    (value.id, Set(checkpoints.filter { $0.version.id == value.id }.map(\.token)))
+  }
+
+  package func close(_ action: Close) async throws {
     try await freeze()
     defer { unfreeze() }
-    if discard { try await repository.discard(base, profile: profile) }
-    try await repository.forget(value.id, except: self)
-    try await clearOldJournal()
+    if action == .discard || action == .empty {
+      try await repository.discard(base, profile: profile, ifLastEditor: action == .empty ? self : nil)
+    }
+    if action == .saved { try? await clearCheckpoints() }
+    else { try await clearCheckpoints() }
     closed = true
+  }
+
+  package func pickedBytes(_ url: URL) async throws -> Data {
+    guard !closed, !busy else { throw DraftFailure.stale }
+    return try await repository.vault.pickedBytes(url)
   }
 
   // The host places an importing descriptor in the file list or an image span.

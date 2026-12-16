@@ -567,8 +567,9 @@ keeps its starting version. Continuous typing checkpoints the latest unsaved
 edit every two seconds in the encrypted local recovery journal. Call
 `checkpoint()` on foreground return to retry a refused write. Restore keeps the
 original editing base. Save returns the acknowledged file revision and the
-actual stored Draft, including its new identity on conflict. Close without
-saving removes the journal when the last editor closes. A Save records the
+actual stored Draft, including its new identity on conflict. On Undo or Close,
+only a window holding the same unsaved correction keeps its checkpoint.
+An unchanged window cannot keep an undone edit recoverable. A Save records the
 digest of the encrypted checkpoint it consumed in the local file revision.
 This keeps a committed conflict from resurfacing after a crash and leaves
 another window’s newer checkpoint alone. Retry an interrupted attachment
@@ -593,6 +594,48 @@ The [maintained composers](../drafts.md) still serve release and rollback.
 Host interaction belongs to [#4280](https://github.com/unwired-dev/product/issues/4280)
 and Send admission belongs to the [Gmail Outbox](#gmail-outbox).
 Provider-hosted migration remains separate under [ADR 0074](../adr/drafts.md#adr-0074-use-provider-hosted-drafts-for-cross-client-editing).
+
+### Native composer
+
+Create a [ComposerModel](../../native/mail-client/Sources/MailPresentation/ComposerModel.swift)
+for one open DraftSession. The host supplies the sending identities and templates
+of its current Profile. Use `Draft.Sender.message()` for a new message or
+`response` with the receiving identity, lowercase header names and the reader’s
+plain alternative. For a forward, pair each new file descriptor with its original
+source before editing and use `importForwardedFile` to complete it. Failed or
+removed imports cannot silently become sendable attachments.
+
+Install [composer](../../native/mail-client/Sources/MailPresentation/Composer.swift)
+above size-dependent navigation and give it the reading column’s width.
+The opening size class determines sheet or overlay for the life of the editor.
+Mac expansion hands the saved revision to the window owner. Host exits use
+`perform(.close)` and wait for `closed`. Closing an empty composer leaves the
+stored Draft in place while another window needs it for recovery, even if the
+other window was torn down. The store checks checkpoint ownership under the
+same lock as deletion. The last editor retires only checkpoints it owns.
+Invalidate the model on account replacement.
+The [native control](../../native/mail-client/Sources/MailPresentation/BodyEditor.swift)
+accepts plain text. A pending input method composition or a missing control
+cannot acknowledge the body. Tables and inline images stay in the semantic
+document and require the maintained editor for body editing and sending.
+[ADR 0080](../adr/0080-edit-the-draft-body-in-the-tiptap-page.md) still governs
+a page editor. The Swift composer uses no page, HTML or reader bridge.
+
+Send is bound to the Draft ID the composer opened. If a competing edit or removal
+would require a conflict copy, Send leaves the composer open. An explicit Save
+can still preserve those edits as a separate Draft. If synchronization moves
+an open editor to a conflict copy, reopen that copy to review
+it before starting another delivery.
+Send passes an exact saved Draft revision to the host’s admission operation
+([#4281](https://github.com/unwired-dev/product/issues/4281)). Return success
+only after durable admission. Throw on refusal. A later delivery failure belongs
+to the Outbox. The [component checks](../../native/mail-client/Tests/MailClientTests/ComposerTests.swift)
+exercise that boundary without submitting mail. Application routing, platform
+commands, design comparison and assisted input journeys belong to
+[#4290](https://github.com/unwired-dev/product/issues/4290) and
+[#4291](https://github.com/unwired-dev/product/issues/4291). Keep both maintained
+composers, evaluation hosts, page assets and their tests for release, comparison
+and rollback through [retirement](https://github.com/unwired-dev/product/issues/4295).
 
 ### Swift migration checklist
 

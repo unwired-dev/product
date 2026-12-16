@@ -11,6 +11,7 @@ import Testing
   var recovery = [String: DraftJournal]()
   var cloud = [String: DraftRecordValue]()
   var refuseWrite = false
+  var refuseForget = false
   var loseReply = false
   var stale = false
   var retained: [String] = []
@@ -28,7 +29,8 @@ import Testing
     try await hook?()
     return snapshot
   }
-  func commit(_ document: String, expected: Int, keep: [String], consuming: String?) async throws -> Int {
+  func commit(_ document: String, expected: Int, keep: [String], consuming: String?,
+    closingEmpty: EmptyDraftClose?) async throws -> Int {
     let hook = beforeCommit
     beforeCommit = nil
     try await hook?()
@@ -39,6 +41,9 @@ import Testing
       self.document = self.document?.replacingOccurrences(of: "waiting", with: "queued")
       throw DraftFailure.stale
     }
+    if let close = closingEmpty, let record = recovery[close.id], !close.tokens.contains(record.token) {
+      return expected
+    }
     if let consuming { recovery = recovery.filter { $0.value.token != consuming } }
     self.document = document
     retained = keep
@@ -47,13 +52,18 @@ import Testing
   }
 
   func recoveries() async throws -> [DraftJournal] { Array(recovery.values) }
-  func journal(id: String, document: String?, assets: [String]) async throws -> String? {
+  func journal(id: String, document: String, assets: [String]) async throws -> String {
     if failAfterImport && !stored.isEmpty {
       failAfterImport = false
       throw DraftFailure.unavailable
     }
-    recovery[id] = document.map { (id, $0, UUID().uuidString) }
-    return recovery[id]?.token
+    let token = UUID().uuidString
+    recovery[id] = (id, document, token)
+    return token
+  }
+  func forget(id: String, token: String) async throws {
+    if refuseForget { throw DraftFailure.unavailable }
+    if recovery[id]?.token == token { recovery[id] = nil }
   }
   func pull(known: [String]) async throws -> (records: [DraftRecordValue], unreadable: [String]) {
     (cloud.values.filter { !unreadable.contains($0.id) }, unreadable)
@@ -74,6 +84,7 @@ import Testing
     guard let bytes = stored[id], retained.contains(id) || !recovery.isEmpty else { throw DraftFailure.missingAsset }
     return bytes
   }
+  func pickedBytes(_ url: URL) async throws -> Data { throw DraftFailure.unavailable }
   func store(id: String, bytes: Data) async throws -> String {
     guard stored[id] == nil else { throw DraftFailure.stale }
     stored[id] = bytes
@@ -290,6 +301,8 @@ func ambiguousCopyCannotTakeOverTheDeletedDraft(tag: String, timestamps: [Double
   let repo = DraftRepository(vault)
   var draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
   _ = try await repo.create(draft, profile: "personal")
+  // Settle the initial publication so a slow run cannot reuse version 1 for the attachment.
+  try await repo.synchronize()
   let owner = try await repo.open(id: draft.id, profile: "personal")
   let reader = try await repo.open(id: draft.id, profile: "personal")
   let file = DraftAsset(name: "report", type: "text/plain")
@@ -303,9 +316,9 @@ func ambiguousCopyCannotTakeOverTheDeletedDraft(tag: String, timestamps: [Double
   let saved = try await owner.save()
   try await owner.close()
   let text = String(decoding: try JSONEncoder().encode(saved.draft), as: UTF8.self)
-  vault.cloud[draft.id] = (draft.id, 1, 1, text)
+  vault.cloud[draft.id] = (draft.id, 2, 2, text)
   try await repo.synchronize()
-  vault.cloud[draft.id] = (draft.id, 2, 2, nil)
+  vault.cloud[draft.id] = (draft.id, 3, 3, nil)
   // Adoption is a no-op Save. It can finish after the deletion takes its
   // retention snapshot without changing the file revision.
   vault.beforeCommit = {

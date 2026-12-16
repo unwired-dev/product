@@ -2,8 +2,12 @@ import Foundation
 import MailContent
 import MailDomain
 @testable import MailEngine
+@testable import MailPresentation
 @testable import PrivateInbox
 import Testing
+#if os(macOS)
+  import AppKit
+#endif
 
 // Only storage, time, Convex and providers are synthetic. Each restart discards
 // every engine object. The provider accepts duplicates so the trace exposes them.
@@ -66,10 +70,12 @@ import Testing
     return try await super.push(id: id, version: version, draft: draft, expected: expected)
   }
 
-  override func commit(_ text: String, expected: Int, keep: [String], consuming: String?) async throws -> Int {
+  override func commit(_ text: String, expected: Int, keep: [String], consuming: String?,
+    closingEmpty: EmptyDraftClose?) async throws -> Int {
     let stop = interrupt?(text) == true
     if stop && !lostWrite { throw DraftFailure.unavailable }
-    let revision = try await super.commit(text, expected: expected, keep: keep, consuming: consuming)
+    let revision = try await super.commit(text, expected: expected, keep: keep, consuming: consuming,
+      closingEmpty: closingEmpty)
     if stop { throw DraftFailure.unavailable }
     return revision
   }
@@ -166,6 +172,110 @@ import Testing
     await processor.resume()
     processor.pause()
     return try await processor.list(profile: "personal").first
+  }
+}
+
+@Test @MainActor func retryAfterPeerAdmissionCannotSendAConflictCopy() async throws {
+  #if os(macOS)
+    _ = NSApplication.shared
+  #endif
+  let vault = DeliveryFixture()
+  let repository = DraftRepository(vault)
+  let processor = OutboxProcessor(repository, delivery: vault, now: { vault.time })
+  let draft = try vault.draft()
+  _ = try await repository.create(draft, profile: "personal")
+  let first = try await repository.open(id: draft.id, profile: "personal")
+  let peer = try await repository.open(id: draft.id, profile: "personal")
+  let sender = Draft.Sender(connection: draft.connection, address: draft.from)
+  let model = ComposerModel(session: first, senders: [sender]) { revision in
+    _ = try await processor.admit(revision, profile: "personal")
+  }
+  model.editor.mount()
+  model.edit { $0.subject = "Same correction" }
+  try await first.checkpoint()
+  try peer.edit(first.value)
+  let saved = try await peer.save()
+  vault.beforeRead = { _ = try await processor.admit(saved, profile: "personal") }
+  await model.perform(.send)
+  await model.perform(.send)
+  vault.time = 10_000
+  _ = try await vault.run()
+  #expect(vault.claims == [draft.id])
+  #expect(vault.submissions.count == 1)
+  await model.perform(.send)
+  #expect(!model.closed && model.draft.id == draft.id)
+  await model.perform(.save)
+  #expect(model.closed && model.draft.conflict == true && model.draft.id != draft.id)
+}
+
+@Test(arguments: [true, false]) @MainActor
+func retryAfterSyncCannotDuplicateDelivery(syncDuringAdmission: Bool) async throws {
+  #if os(macOS)
+    _ = NSApplication.shared
+  #endif
+  let remote = DeliveryFixture()
+  let author = DraftRepository(remote)
+  let local = DeliveryFixture()
+  let repository = DraftRepository(local)
+  let processor = OutboxProcessor(repository, delivery: local, now: { local.time })
+  var draft = try remote.draft()
+  _ = try await author.create(draft, profile: "personal")
+  try await author.synchronize()
+  local.cloud = remote.cloud
+  try await repository.synchronize()
+  let session = try await repository.open(id: draft.id, profile: "personal")
+  let peer = try await author.open(id: draft.id, profile: "personal")
+  draft.subject = "Same correction"
+  try peer.edit(draft)
+  try session.edit(draft)
+  let outbox = OutboxProcessor(author, delivery: remote, now: { remote.time })
+  let entry = try await outbox.admit(peer.save(), profile: "personal")
+  remote.time = entry.sendAt
+  _ = try await remote.run()
+  try await author.synchronize()
+  local.cloud = remote.cloud
+  if !syncDuringAdmission { local.access = .authorizationRequired }
+  let sender = Draft.Sender(connection: draft.connection, address: draft.from)
+  func composer(_ session: DraftSession) -> ComposerModel {
+    let model = ComposerModel(session: session, senders: [sender]) { revision in
+      if syncDuringAdmission { try await repository.synchronize() }
+      _ = try await processor.admit(revision, profile: "personal")
+    }
+    model.editor.mount()
+    return model
+  }
+  let model = composer(session)
+  await model.perform(.send)
+  var movedPeer: ComposerModel?
+  if !syncDuringAdmission {
+    #expect(model.problem == .send)
+    local.access = .verified
+    let other = composer(try await repository.open(id: draft.id, profile: "personal"))
+    try await repository.synchronize()
+    await other.perform(.send)
+    #expect(other.notice == .moved && !other.closed)
+    movedPeer = other
+  }
+  #expect(model.draft.id != draft.id && model.draft.conflict == true)
+  #expect(model.notice == .moved && model.sendProblem == .moved)
+  await model.perform(.send)
+  local.time = entry.sendAt
+  _ = try await local.run()
+  #expect(remote.claims + local.claims == [draft.id])
+  #expect(remote.submissions.count + local.submissions.count == 1)
+  #expect(!model.closed)
+  await model.perform(.save)
+  #expect(model.closed)
+  let reopened = try await repository.open(id: model.draft.id, profile: "personal")
+  #expect(reopened.value.subject == draft.subject && composer(reopened).sendProblem == nil)
+  if let movedPeer {
+    var updated = reopened.value
+    updated.subject = "Changed in another window"
+    try reopened.edit(updated)
+    _ = try await reopened.save()
+    await movedPeer.perform(.close)
+    #expect(movedPeer.closed && movedPeer.draft.subject == draft.subject)
+    #expect(try await repository.list(profile: "personal").first?.draft.subject == updated.subject)
   }
 }
 

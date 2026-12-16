@@ -58,9 +58,11 @@ import Foundation
     try await local { try $0.openDraftDocument(owner: $1) }
   }
 
-  public func commit(_ document: String, expected: Int, keep: [String], consuming: String?) async throws -> Int {
+  public func commit(_ document: String, expected: Int, keep: [String], consuming: String?,
+    closingEmpty: (id: String, tokens: Set<String>)? = nil) async throws -> Int {
     try await local {
-      try $0.commitDraftDocument(owner: $1, expectedRevision: expected, document: document, keep: keep, consuming: consuming)
+      try $0.commitDraftDocument(owner: $1, expectedRevision: expected, document: document,
+        keep: keep, consuming: consuming, closingEmpty: closingEmpty)
     }
   }
 
@@ -68,16 +70,19 @@ import Foundation
     try await local { try $0.openCheckpoints(owner: $1) }
   }
 
-  public func journal(id: String, document: String?, assets: [String]) async throws -> String? {
-    if let document {
-      return try await local { try $0.writeCheckpoint(owner: $1, id: id, document: document, assets: assets) }
-    } else {
-      try await gate.perform {
-        try validate()
-        try await store.removeComposerRecovery(id: id)
-      }
-      return nil
+  public func journal(id: String, document: String, assets: [String]) async throws -> String {
+    try await local { try $0.writeCheckpoint(owner: $1, id: id, document: document, assets: assets) }
+  }
+
+  public func forget(id: String, token: String) async throws {
+    try await gate.perform {
+      try validate()
+      try await store.removeComposerRecovery(id: id, matching: token)
     }
+  }
+
+  public func pickedBytes(_ url: URL) async throws -> Data {
+    try await local { _, _ in try RegistrationStore.pickedBytes(url) }
   }
 
   public func store(id: String, bytes: Data) async throws -> String {

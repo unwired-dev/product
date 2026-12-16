@@ -231,7 +231,7 @@ func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) asyn
   }
   fields["outbox"] = rows
   _ = try await access.commit(String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
-    expected: snapshot.revision, keep: [], consuming: nil)
+    expected: snapshot.revision, keep: [], consuming: nil, closingEmpty: nil)
 
   store.session = nil
   store.deliveryAllowed = { true }

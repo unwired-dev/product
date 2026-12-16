@@ -97,7 +97,7 @@ public struct Draft: Codable, Equatable, Sendable {
     public var indent: Int?
     public var rows: [[Cell]]?
 
-    func valid(tables: Bool, images: Bool) -> Bool {
+    package func valid(tables: Bool, images: Bool) -> Bool {
       if kind != .table {
         return rows == nil && [nil, 1, 2].contains(indent)
           && spans?.allSatisfy { $0.valid(images: images) } == true
