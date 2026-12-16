@@ -21,6 +21,11 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
   let international = sender.response(.reply, message: "one", subject: "lunch",
     headers: ["from": "other@example.org", "reply-to": "josé@example.org"], received: "Sunday", readable: "When?")
   #expect(international.to.map(\.address) == ["josé@example.org"])
+  let malformed = sender.response(.reply, message: "one", subject: "lunch",
+    headers: ["from": "List (members, hidden@example.org", "message-id": "(hidden <hidden@example.org>"],
+    received: "Sunday", readable: "When?")
+  #expect(malformed.to.isEmpty && malformed.response?.inReplyTo == nil)
+  #expect(malformed.quoted?.text.contains("List (members") == true)
   var forward = sender.response(.forward, message: "one", thread: "thread", subject: "lunch",
     headers: headers, received: "Sunday", readable: "When?")
   #expect(forward.response?.thread == nil && forward.response?.references == nil)
@@ -92,10 +97,11 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
     await model.perform(.save)
     #expect(model.problem == .save(.save) && view.isEditable && !model.closed)
     view.string += " corrected"
+    vault.refuseForget = true
     await model.perform(.save)
     let stored = try #require(try await DraftRepository(vault).list(profile: "personal").first?.draft)
     #expect(stored.body.text == "Last character! corrected" && stored.cc.first?.name == "Mara")
-    #expect(model.closed && vault.recovery.isEmpty)
+    #expect(model.closed && model.session.closed && vault.recovery.isEmpty)
   }
 
   @Test @MainActor func refusedDiscardRetriesDeletionWithoutPublishingEdits() async throws {

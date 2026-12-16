@@ -213,16 +213,14 @@ import Observation
           if let reason = sendProblem { problem = reason; return }
           failure = .send
           try await admit(saved)
-          // Admission is irreversible. A cleanup error must never make Send available again.
-          closed = true
-          try? await session.close()
-          return
-        }
-        if action == .expand {
+        } else if action == .expand {
           guard let expand else { throw DraftFailure.unavailable }
           try expand(saved)
         }
-        try await session.close()
+        // The action succeeded. A cleanup error must never make Send available again.
+        closed = true
+        try? await session.close(.saved)
+        return
       }
       closed = true
     } catch { if !detached { problem = failure } }

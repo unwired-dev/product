@@ -50,7 +50,11 @@ extension Draft {
     let variables = [
       "Full Name": full, "First Name": first.map(String.init), "Profile Email": from,
       "Today’s Date": date.formatted(Date.FormatStyle(date: .complete, time: .omitted, locale: locale)),
-    ].compactMapValues { $0 }
+    ].compactMapValues { raw -> String? in
+      guard let value = raw?.replacing(#/\R|\u{fffc}/#, with: " "),
+        !value.allSatisfy(\.isWhitespace) else { return nil }
+      return value
+    }
     // Match once per block. The span containing the opening brace owns the entire value.
     func fill(_ runs: [String]) -> [String] {
       let text = runs.joined()
@@ -104,7 +108,7 @@ extension Draft.Sender {
     draft.subject = (forwarding ? prefixed : subject.prefixMatch(of: #/\s*(?i:re:)/#) != nil)
       ? subject : prefix + subject
     func clean(_ key: String) -> String { MIMEHeaders.unfolded(headers[key] ?? "") }
-    let from = clean("from")
+    let from = MIMEHeaders.unfolded(headers["from"] ?? "", forDisplay: true)
     let date = headers["date"] ?? received
     func correspondence(_ text: String) -> [Draft.Block] {
       Draft.paragraphs(text.replacingOccurrences(of: "\u{fffc}", with: ""))

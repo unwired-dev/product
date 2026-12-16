@@ -11,6 +11,7 @@ import Testing
   var recovery = [String: DraftJournal]()
   var cloud = [String: DraftRecordValue]()
   var refuseWrite = false
+  var refuseForget = false
   var loseReply = false
   var stale = false
   var retained: [String] = []
@@ -61,6 +62,7 @@ import Testing
     return token
   }
   func forget(id: String, token: String) async throws {
+    if refuseForget { throw DraftFailure.unavailable }
     if recovery[id]?.token == token { recovery[id] = nil }
   }
   func pull(known: [String]) async throws -> (records: [DraftRecordValue], unreadable: [String]) {

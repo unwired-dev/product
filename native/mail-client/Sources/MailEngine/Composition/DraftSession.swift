@@ -68,7 +68,9 @@ import Observation
       checkpoints.append((edit.id, token))
     }
     // A move during this write still needs the old record until its replacement is durable.
-    if value.id == edit.id { try await clearCheckpoints(keeping: changed ? edit.id : nil) }
+    guard value.id == edit.id else { return }
+    if changed { try? await clearCheckpoints(keeping: edit.id) }
+    else { try await clearCheckpoints() }
   }
 
   private func clearCheckpoints(keeping current: String? = nil) async throws {
@@ -117,6 +119,8 @@ import Observation
   package func save(requireCurrent: Bool) async throws -> DraftRevision {
     try await freeze()
     defer { unfreeze() }
+    // Undo back to the stored version has no commit that could consume the old checkpoint.
+    if !changed { try await clearCheckpoints() }
     let saved: DraftRevision
     do {
       saved = try await repository.save(value, base: base, profile: profile,
@@ -130,7 +134,8 @@ import Observation
     value = saved.draft
     retainedAssets.formUnion(saved.draft.assets.map(\.id))
     staged.removeAll()
-    try await clearCheckpoints()
+    // A failed cleanup stays queued for the next checkpoint or Close. The revision is durable.
+    try? await clearCheckpoints()
     return saved
   }
 
@@ -140,7 +145,7 @@ import Observation
     try await close(discard ? .discard : .keep)
   }
 
-  package enum Close { case keep, discard, empty }
+  package enum Close { case keep, discard, empty, saved }
 
   var emptyClose: EmptyDraftClose {
     (value.id, Set(checkpoints.filter { $0.id == value.id }.map(\.token)))
@@ -149,10 +154,11 @@ import Observation
   package func close(_ action: Close) async throws {
     try await freeze()
     defer { unfreeze() }
-    if action != .keep {
+    if action == .discard || action == .empty {
       try await repository.discard(base, profile: profile, ifLastEditor: action == .empty ? self : nil)
     }
-    try await clearCheckpoints()
+    if action == .saved { try? await clearCheckpoints() }
+    else { try await clearCheckpoints() }
     closed = true
   }
 
