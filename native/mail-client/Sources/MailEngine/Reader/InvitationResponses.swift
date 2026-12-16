@@ -166,7 +166,9 @@ extension OutboxProcessor {
       answer.summary = event.summary
       let entry = OutboxEntry(id: draft.id, draft: draft, message: frozen, sendAt: at,
         epoch: mailbox.epoch, state: .waiting, invitation: answer)
-      return .pending(try await admitRequest(entry, reader: reader, mailbox: mailbox, status: status))
+      guard let admitted = try await admitRequest(entry, reader: reader, mailbox: mailbox, status: status)
+      else { throw DraftFailure.invalid }
+      return .pending(admitted)
     }
     guard mailbox.access == .verified else { throw DeliveryFailure.offline }
     answer.kind = "unknown"

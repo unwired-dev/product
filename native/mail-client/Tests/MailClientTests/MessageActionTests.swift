@@ -206,31 +206,43 @@ func interruptedInvitationOnlyChecksSent(provider: DeliveryProvider) async throw
   #expect(try await vault.reopen().unsubscribe(reader) { _, _ in true } == .sent)
 }
 
-@Test @MainActor func liveConfirmationKeepsItsTimeWhileStorageRefusesIt() async throws {
+@Test(arguments: [false, true]) @MainActor func liveConfirmationKeepsItsTimeWhileStorageRefusesIt(retried: Bool) async throws {
   let vault = DeliveryFixture()
   let reader = try await Letters(header: mailto).open()
   let outbox = vault.reopen()
   _ = try await outbox.unsubscribe(reader) { _, _ in true }
   vault.time = 10_000
+  var originalBoundary: String?
+  if retried {
+    vault.answer = .unknown
+    let original = try #require(try await vault.run())
+    originalBoundary = try #require(original.boundary)
+    _ = try await outbox.unsubscribe(reader, retrying: original) { _, _ in true }
+    vault.answer = .response(.init(status: 200, body: #"{"id":"sent"}"#))
+    vault.time += 10_000
+  }
+  let submissions = retried ? 2 : 1
   vault.interrupt = { $0.contains("sentAt") }
   await outbox.resume()
   outbox.pause()
-  #expect(vault.submissions.count == 1 && vault.requestsDocument == nil)
+  #expect(vault.submissions.count == submissions && vault.requestsDocument == nil)
   vault.time += 15 * 86400_000
   #expect(try await outbox.unsubscribe(reader) { _, _ in Issue.record("Duplicate confirmation"); return true } == .sent)
-  let later = Letters(header: mailto)
+  let later = Letters(header: "<mailto:changed@example.org>")
   await later.newerMessage()
   let fresh = try await later.open()
   guard case .waiting(let entry) = try await outbox.unsubscribe(fresh, confirm: { _, _ in true }) else {
     Issue.record("Live receipt blocked a fresh request")
     return
   }
-  #expect(entry.unsubscribe?.message == "m2")
+  #expect(entry.unsubscribe?.message == "m2" && entry.draft.to.first?.address == "changed@example.org")
+  #expect(entry.unsubscribe?.retries == nil)
   try await outbox.undoRequest(entry, profile: "personal")
   vault.interrupt = nil
+  if let originalBoundary { vault.evidence = [originalBoundary] }
   await outbox.resume()
   outbox.pause()
-  #expect(vault.requestsDocument != nil && vault.submissions.count == 1)
+  #expect(vault.requestsDocument != nil && vault.submissions.count == submissions)
   #expect(try await vault.reopen().unsubscribe(fresh) { _, _ in false } == .cancelled)
 }
 

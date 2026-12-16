@@ -126,7 +126,7 @@ extension DraftDocument {
     return try entries.contains { ids.contains($0.id) && $0.unsubscribe?.sentAt != nil }
   }
 
-  private var sent: [SentReceipt] {
+  var sent: [SentReceipt] {
     get throws {
       guard let sent = delivery["sent"] else { return [] }
       return try decodeDraftValue([SentReceipt].self, JSONSerialization.data(withJSONObject: sent))
