@@ -55,7 +55,9 @@
             if (command === 'bodies') {
               graph.deliver({subject:'Styled',body:{contentType:'html',
                 content:'<html><head><style>p {color:red}</style></head><body style="word-wrap:break-word">' +
-                  '<p style="color:red"><span style="font-size:12pt;mso-fareast-font-family:Calibri">Hello &amp; welcome<o:p></o:p></span></p>' +
+                  '<p style="color:red;opacity:+5e1%"><span style="font-size:12pt;mso-fareast-font-family:Calibri">Hello &amp; welcome<o:p></o:p></span></p>' +
+                  '<span style="opacity:.0">Fraction</span><span style="opacity:-2%">Negative</span>' +
+                  '<span style="opacity:+0e2!important">Exponent</span><span style="font-size:.0px">Zero</span>' +
                   '<p hidden>Secret</p><p style="display:none">Secret</p></body></html>'}})
               graph.deliver({subject:'Photo',body:{contentType:'html',content:'<img src="cid:picture">'},
                 attachments:[{name:'photo.png',contentType:'image/png',isInline:true,contentId:'picture',
