@@ -277,7 +277,8 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
     #expect(restored.value == draft)
   }
 
-  @Test @MainActor func templateInsertionUsesTheLatestNativeTextForCaretAndUndo() async throws {
+  @Test(arguments: [false, true]) @MainActor
+  func templateInsertionUsesTheLatestNativeTextForCaretAndUndo(multiline: Bool) async throws {
     var draft = sender.message()
     draft.body = Draft.paragraphs("Details")
     let model = try await openComposer(DraftFixture(), draft: draft)
@@ -288,12 +289,17 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
     let body = model.editor.view
     window.contentView = body
     // The control has already changed before its delegate delivers the edit.
-    body.string = "Hi 👋"
+    body.string = "Hi 👋B"
     body.setSelectedRange(NSRange(location: 5, length: 0))
-    model.insert(try Draft.Template(name: "End", subject: "", body: Draft.paragraphs("...")))
-    #expect(body.string == "Hi 👋..." && body.selectedRange().location == 8)
+    let text = multiline ? "X\nY" : "..."
+    model.insert(try Draft.Template(name: "End", subject: "", body: Draft.paragraphs(text)))
+    #expect(body.string == (multiline ? "Hi 👋\nX\nY\nB" : "Hi 👋...B"))
+    #expect(body.selectedRange().location == (multiline ? 9 : 8))
     body.undoManager?.undo()
-    #expect(body.string == "Hi 👋" && body.selectedRange().location == 5)
+    #expect(body.string == "Hi 👋B" && body.selectedRange().location == 5)
+    body.undoManager?.redo()
+    body.insertText("!", replacementRange: body.selectedRange())
+    #expect(body.string == (multiline ? "Hi 👋\nX\nY!\nB" : "Hi 👋...!B"))
   }
 
   @Test @MainActor func nativeUndoAndPlainPasteStayWithTheFocusedComposer() async throws {

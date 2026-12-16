@@ -42,8 +42,9 @@ extension Draft {
     }
   }
 
-  public mutating func insert(_ template: Template, at offset: Int, date: Date = .now,
-    locale: Locale = .autoupdatingCurrent) throws
+  /// Insert at a UTF-16 offset and return the caret immediately after the template.
+  @discardableResult public mutating func insert(_ template: Template, at offset: Int, date: Date = .now,
+    locale: Locale = .autoupdatingCurrent) throws -> Int
   {
     let full = to.first?.name
     let first = full?.components(separatedBy: ",").last?.split(whereSeparator: \.isWhitespace).first
@@ -90,8 +91,10 @@ extension Draft {
       }
       return copy
     }
-    body = try body.replacing(offset..<offset, with: blocks)
+    let insertion = try body.replacing(offset..<offset, with: blocks)
+    body = insertion.body
     if subject.isEmpty { subject = fill([template.subject])[0] }
+    return insertion.caret
   }
 }
 

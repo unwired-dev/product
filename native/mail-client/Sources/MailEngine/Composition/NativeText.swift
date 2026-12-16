@@ -21,10 +21,10 @@ extension Array where Element == Draft.Block {
     let suffix = zip(before.reversed(), after.reversed()).prefix { $0.utf8.elementsEqual($1.utf8) }.count
     let start = old.prefix(prefix).utf16.count
     let end = start + before.dropLast(suffix).utf16.count
-    return try replacing(start..<end, with: Draft.paragraphs(String(after.dropLast(suffix))), typing: true)
+    return try replacing(start..<end, with: Draft.paragraphs(String(after.dropLast(suffix))), typing: true).body
   }
 
-  func replacing(_ range: Range<Int>, with blocks: Self, typing: Bool = false) throws -> Self {
+  func replacing(_ range: Range<Int>, with blocks: Self, typing: Bool = false) throws -> (body: Self, caret: Int) {
     func split(_ offset: Int) throws -> (Int, [Draft.Span], [Draft.Span]) {
       var remaining = offset
       for (index, block) in enumerated() {
@@ -53,6 +53,7 @@ extension Array where Element == Draft.Block {
     let (first, left, _) = try split(range.lowerBound)
     let (last, _, right) = try split(range.upperBound)
     var replacement = blocks
+    var caret = range.lowerBound + blocks.text.utf16.count
     if typing || (blocks.count == 1 && blocks[0].kind == .paragraph && (!left.isEmpty || !right.isEmpty)) {
       var line = self[first]
       line.spans = left + (blocks[0].spans ?? [])
@@ -78,6 +79,7 @@ extension Array where Element == Draft.Block {
         var line = self[first]
         line.spans = left
         replacement.insert(line, at: 0)
+        caret += 1 // Only the separator before the template precedes its endpoint.
       }
       if !right.isEmpty {
         var line = self[last]
@@ -87,6 +89,6 @@ extension Array where Element == Draft.Block {
     }
     var result = self
     result.replaceSubrange(first...last, with: replacement)
-    return result
+    return (result, caret)
   }
 }

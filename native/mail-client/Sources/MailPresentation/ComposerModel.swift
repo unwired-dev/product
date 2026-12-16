@@ -137,13 +137,14 @@ import Observation
     guard draft.body.supportsNativeEditing, let offset = editor.selectionEnd else { problem = .editor; return }
     let cached = draft
     var old = cached
+    var caret = offset
     edit {
       $0.body = try $0.body.editing(editor.text)
       old = $0
-      try $0.insert(template, at: offset)
+      caret = try $0.insert(template, at: offset)
     }
     guard draft != cached else { return }
-    editor.replace(from: old, caret: offset + draft.body.text.utf16.count - old.body.text.utf16.count)
+    editor.replace(from: old, caret: caret)
   }
 
   /// Use the descriptor paired with this source when the response was created.
