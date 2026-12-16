@@ -39,7 +39,7 @@ import Foundation
   public func profile(_ connection: String) throws -> String {
     try validate()
     let saved = try store.saved()
-    guard let mailbox = saved.connection(connection) else { throw PrivateInboxError.mailboxInvalidated }
+    guard let mailbox = saved.connection(connection) else { return "default" }
     return try store.profile(of: mailbox, saved: saved)
   }
 
@@ -80,7 +80,11 @@ import Foundation
   }
 
   public func store(id: String, bytes: Data) async throws -> String {
-    try await local { try $0.importDraftAsset(owner: $1, id: id, bytes: bytes, immutable: true).digest }
+    // The session durably records the placeholder first. Journal and document
+    // references already protect the bytes, including across relaunch.
+    try await local {
+      try $0.importDraftAsset(owner: $1, id: id, bytes: bytes, pending: false, immutable: true).digest
+    }
   }
 
   public func bytes(id: String, digest: String) async throws -> Data {
@@ -102,7 +106,11 @@ import Foundation
         try validate()
         return result
       } catch {
-        try validate()
+        // A Profile change invalidates a successful read, never a revocation
+        // of the initiating device. Do not purge a replacement registration.
+        guard try Owner(store, account: account).device == owner.device else {
+          throw PrivateInboxError.mailboxInvalidated
+        }
         try await store.draftSyncFailure(owner: account, error: error)
         throw error
       }

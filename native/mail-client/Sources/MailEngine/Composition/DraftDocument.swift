@@ -20,10 +20,13 @@ extension Draft {
     return self == other
   }
 
+  var conflictRoot: String {
+    id.count > 100 ? id.components(separatedBy: "-conflict-")[0] : id
+  }
+
   func copyForConflict() -> Draft {
     var copy = self
-    let root = id.count > 100 ? id.components(separatedBy: "-conflict-")[0] : id
-    copy.id = root + "-conflict-" + UUID().uuidString.lowercased()
+    copy.id = conflictRoot + "-conflict-" + UUID().uuidString.lowercased()
     copy.conflict = true
     return copy
   }

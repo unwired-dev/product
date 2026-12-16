@@ -83,6 +83,27 @@ extension DraftDocument {
       bases[id] = incoming
     }
 
+    // A peer may have copied our published edit before tombstoning its
+    // original. Follow only a unique removed source with the same content.
+    let removed = Dictionary(grouping: drafts.filter { listed[$0.id] == nil }, by: \.conflictRoot)
+    for record in bases.values where !skipped.contains(record.id) {
+      guard let copy = record.draft, copy.conflict == true, copy.sameContent(as: listed[copy.id]),
+        let marker = copy.id.range(of: "-conflict-", options: .backwards),
+        let candidates = removed[String(copy.id[..<marker.lowerBound])]
+      else { continue }
+      let sources = candidates.filter { source in
+        var rebound = source
+        rebound.id = copy.id
+        rebound.conflict = true
+        return rebound.sameContent(as: copy)
+      }
+      if sources.count == 1, let source = sources.first,
+        !result.moved.contains(where: { $0.0.id == source.id })
+      {
+        result.moved.append((source, copy))
+      }
+    }
+
     drafts = listed.values.sorted { $0.id < $1.id }
     synced = bases.values.sorted { $0.id < $1.id }
     for id in Set(listed.keys).union(bases.keys).subtracting(skipped).sorted() {
@@ -121,7 +142,8 @@ extension DraftRepository {
     let pull = try await vault.pull(known: Array(known))
     let (_, merged) = try await update { $0.merge(pull) }
     for (original, copy) in merged.moved { follow(original, to: copy) }
-    for write in merged.writes {
+    // Publish preserved copies before retiring their originals.
+    for write in merged.writes.sorted(by: { $0.draft != nil && $1.draft == nil }) {
       try Task.checkCancellation()
       if try await !publish(write) { return false }
     }
@@ -149,11 +171,13 @@ extension DraftRepository {
       else { return nil }
       var intent = write.record(nil)
       if let index, var base = prior {
-        if let draft = write.draft, base.updatedAt != nil {
-          base.pending = DraftBase.Pending(draft: draft, version: write.version)
+        if base.updatedAt != nil || write.draft == nil {
+          if let draft = write.draft {
+            base.pending = DraftBase.Pending(draft: draft, version: write.version)
+          }
+          intent = base
         }
-        intent = base
-        document.synced[index] = base
+        document.synced[index] = intent
       } else {
         document.synced.append(intent)
       }

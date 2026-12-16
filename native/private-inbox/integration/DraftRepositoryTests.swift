@@ -125,8 +125,45 @@ import Testing
   #expect(try await copy.bytes(for: complete) == bytes)
   #expect(try await copy.save().draft == peer.value)
   fixture.backend.offline = false
-  let device = try #require(reopened.saved().product?.trustedDeviceId)
-  fixture.backend.revoked.insert(device)
-  await #expect(throws: SessionFailure.revoked) { try await offline.synchronize() }
-  await #expect(throws: (any Error).self) { try await copy.bytes(for: complete) }
+  // An import belongs to its journal until Save. Closing without Save must
+  // let the next file commit reclaim it without restarting the process.
+  let abandoned = DraftAsset(name: "abandoned", type: "")
+  var unfinished = copy.value
+  unfinished.attachments = [complete, abandoned]
+  try copy.edit(unfinished)
+  try await copy.complete(abandoned, bytes: bytes)
+  let unused = try #require(copy.value.attachments?.last?.digest)
+  try await copy.close()
+  let survivor = try await offline.open(id: original.id, profile: "default")
+  var changed = survivor.value
+  changed.subject = "Still here"
+  try survivor.edit(changed)
+  _ = try await survivor.save()
+  await #expect(throws: PrivateInboxError.attachmentMissing) {
+    try await reopened.draftAssetBytes(owner: account.id, id: abandoned.id, digest: unused)
+  }
+  #expect(try await survivor.bytes(for: complete) == bytes)
+
+  changed.subject = "Recover after mailbox removal"
+  try survivor.edit(changed)
+  try await survivor.checkpoint()
+  let registration = try reopened.saved()
+  var removed = registration
+  removed.connections = []
+  try reopened.save(removed)
+  await #expect(throws: SessionFailure.unavailable) { try await offline.list(profile: "default") }
+  let remaining = DraftRepository(try restarted.drafts(account: account))
+  #expect(try await remaining.recovered(profile: "default") == [changed])
+  #expect(try await remaining.list(profile: "work").isEmpty)
+
+  // A concurrent projection change invalidates this handle but cannot mask
+  // the server's revocation of this same account and device.
+  fixture.backend.beforeList = { _, _ in
+    try reopened.save(registration)
+    throw RegistrationError.revoked
+  }
+  await #expect(throws: SessionFailure.revoked) { try await remaining.synchronize() }
+  #expect(try reopened.load() == nil)
+  #expect(throws: SessionFailure.unavailable) { _ = try restarted.drafts(account: account) }
+  await #expect(throws: DraftFailure.stale) { try await survivor.bytes(for: complete) }
 }

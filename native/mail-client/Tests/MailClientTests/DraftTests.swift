@@ -10,6 +10,7 @@ import Testing
   var document: String?
   var recovery = [String: String]()
   var cloud = [String: DraftRecordValue]()
+  var refuseWrite = false
   var loseReply = false
   var stale = false
   var retained: [String] = []
@@ -36,6 +37,7 @@ import Testing
     (Array(cloud.values), [])
   }
   func push(id: String, version: Int, draft: String?, expected: Double?) async throws -> Double? {
+    if refuseWrite { throw DraftFailure.unavailable }
     guard cloud[id]?.updatedAt == expected else { return nil }
     cloud[id] = (id, version, Double(version), draft)
     if loseReply {
@@ -124,4 +126,56 @@ import Testing
   #expect(copies.count == 1 && copies.first?.draft.conflict == true)
   #expect(copies.first?.draft.subject == edit.subject && editor.value.id != initial.id)
   #expect(vault.cloud[initial.id]?.draft == nil)
+}
+
+@Test @MainActor func replacingFirstPublicationThenDiscardingAfterLostReply() async throws {
+  let vault = DraftFixture()
+  let repo = DraftRepository(vault)
+  var edit = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repo.create(edit, profile: "personal")
+  vault.refuseWrite = true
+  await #expect(throws: DraftFailure.unavailable) { try await repo.synchronize() }
+  vault.refuseWrite = false
+  let editor = try await repo.open(id: edit.id, profile: "personal")
+  edit.subject = "replacement"
+  try editor.edit(edit)
+  _ = try await editor.save()
+  vault.loseReply = true
+  await #expect(throws: DraftFailure.unavailable) { try await repo.synchronize() }
+  try await editor.close(discard: true)
+  let restarted = DraftRepository(vault)
+  try await restarted.synchronize()
+  #expect(try await restarted.list(profile: "personal").isEmpty)
+  #expect(vault.cloud.count == 1 && vault.cloud[edit.id]?.draft == nil)
+}
+
+@Test @MainActor func publishedEditFollowsTheOtherDevicesConflictCopy() async throws {
+  let left = DraftFixture()
+  let right = DraftFixture()
+  let author = DraftRepository(left)
+  let peer = DraftRepository(right)
+  var edit = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await author.create(edit, profile: "personal")
+  try await author.synchronize()
+  right.cloud = left.cloud
+  try await peer.synchronize()
+  try await peer.open(id: edit.id, profile: "personal").close(discard: true)
+  let editor = try await author.open(id: edit.id, profile: "personal")
+  edit.subject = "published before discard"
+  try editor.edit(edit)
+  _ = try await editor.save()
+  try await author.synchronize()
+  right.cloud = left.cloud
+  try await peer.synchronize()
+  left.cloud = right.cloud
+  try await author.synchronize()
+  let copy = try #require(try await peer.list(profile: "personal").first?.draft)
+  #expect(editor.value.id == copy.id && copy.conflict == true)
+  var next = editor.value
+  next.subject = "continued"
+  try editor.edit(next)
+  _ = try await editor.save()
+  #expect(try await author.list(profile: "personal").map(\.draft) == [next])
+  try await editor.close(discard: true)
+  #expect(try await author.list(profile: "personal").isEmpty)
 }
