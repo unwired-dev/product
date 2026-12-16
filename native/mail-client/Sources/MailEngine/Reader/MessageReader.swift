@@ -171,7 +171,7 @@ public actor MessageReader {
   public func organize(_ action: GmailAction) async throws -> MailboxWorker.Undo? {
     guard let context else { throw MailboxFailure.invalidated }
     try await requireCurrent()
-    return try await context.worker.organize(action, context.row, in: context.inbox)
+    return try await context.worker.organize(action, rows: [context.row], in: context.inbox, acknowledged: responseRevision)
   }
 
   public func close() {
@@ -191,8 +191,7 @@ public actor MessageReader {
     }
     let source = downloads.store
     let task = Task {
-      try await validate()
-      try check()
+      try await requireCurrent()
       return try await downloads.fetch(descriptor)
     }
     downloading[descriptor.locator] = task
@@ -202,12 +201,10 @@ public actor MessageReader {
     } onCancel: {
       task.cancel()
     }
-    try await validate()
-    try check()
+    try await requireCurrent()
     let file = try await source.save(name: descriptor.name, bytes: bytes, protecting: files)
     do {
-      try await validate()
-      try check()
+      try await requireCurrent()
       return file
     } catch {
       try await source.discard(file)
@@ -216,8 +213,7 @@ public actor MessageReader {
   }
 
   public func inspectLink(at index: Int) async throws -> LinkInspection {
-    try await validate()
-    try check()
+    try await requireCurrent()
     guard let rich = body.rich, rich.linkRuns.indices.contains(index) else {
       throw MailboxFailure.unavailable
     }
@@ -258,8 +254,7 @@ public actor MessageReader {
   }
 
   public func remoteImage(at index: Int) async throws -> ReaderImage? {
-    try await validate()
-    try check()
+    try await requireCurrent()
     guard authorized, nearby.contains(index), let images = body.rich?.remoteImages,
       let url = URL(string: images[index], encodingInvalidCharacters: false)
     else { return nil }
@@ -286,8 +281,7 @@ public actor MessageReader {
     } onCancel: {
       task.cancel()
     }
-    try await validate()
-    try check()
+    try await requireCurrent()
     // Visibility cancels the transfer only when no occurrence of this URL is wanted.
     // A refusal applies to every occurrence even if the initiating one scrolled away.
     guard !task.isCancelled, authorized else { return nil }

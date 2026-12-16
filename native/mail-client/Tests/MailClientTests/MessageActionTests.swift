@@ -206,6 +206,34 @@ func interruptedInvitationOnlyChecksSent(provider: DeliveryProvider) async throw
   #expect(try await vault.reopen().unsubscribe(reader) { _, _ in true } == .sent)
 }
 
+@Test @MainActor func liveConfirmationKeepsItsTimeWhileStorageRefusesIt() async throws {
+  let vault = DeliveryFixture()
+  let reader = try await Letters(header: mailto).open()
+  let outbox = vault.reopen()
+  _ = try await outbox.unsubscribe(reader) { _, _ in true }
+  vault.time = 10_000
+  vault.interrupt = { $0.contains("sentAt") }
+  await outbox.resume()
+  outbox.pause()
+  #expect(vault.submissions.count == 1 && vault.requestsDocument == nil)
+  vault.time += 15 * 86400_000
+  #expect(try await outbox.unsubscribe(reader) { _, _ in Issue.record("Duplicate confirmation"); return true } == .sent)
+  let later = Letters(header: mailto)
+  await later.newerMessage()
+  let fresh = try await later.open()
+  guard case .waiting(let entry) = try await outbox.unsubscribe(fresh, confirm: { _, _ in true }) else {
+    Issue.record("Live receipt blocked a fresh request")
+    return
+  }
+  #expect(entry.unsubscribe?.message == "m2")
+  try await outbox.undoRequest(entry, profile: "personal")
+  vault.interrupt = nil
+  await outbox.resume()
+  outbox.pause()
+  #expect(vault.requestsDocument != nil && vault.submissions.count == 1)
+  #expect(try await vault.reopen().unsubscribe(fresh) { _, _ in false } == .cancelled)
+}
+
 @Test @MainActor func confirmedOriginalCancelsUnsubscribeRetry() async throws {
   let vault = DeliveryFixture()
   vault.answer = .unknown

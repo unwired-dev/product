@@ -63,10 +63,14 @@
               graph.deliver({subject:'Photo',body:{contentType:'html',content:'<img src="cid:picture">'},
                 attachments:[{name:'photo.png',contentType:'image/png',isInline:true,contentId:'picture',
                   bytes:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==','base64')}]})
-              graph.deliver({subject:'Meeting',calendar:[
+              const event = [
                 'BEGIN:VCALENDAR','VERSION:2.0','METHOD:REQUEST','BEGIN:VEVENT','UID:project',
                 'DTSTART:20261103T120000Z','ORGANIZER:mailto:pat@example.org',
-                'ATTENDEE:mailto:from@example.org','END:VEVENT','END:VCALENDAR'].join('\\r\\n'),
+                'ATTENDEE:mailto:from@example.org','END:VEVENT','END:VCALENDAR'].join('\\r\\n')
+              graph.deliver({subject:'Oversized',calendar:event,
+                attachments:[{name:'other.ics',contentType:'application/ics',bytes:Buffer.from(event.replace('UID:project','UID:other'))},
+                  {name:'large.pdf',contentType:'application/pdf',bytes:Buffer.alloc(5*1024*1024)}]})
+              graph.deliver({subject:'Meeting',calendar:event,
                 attachments:[{name:'unrelated.ics',contentType:'application/ics',bytes:[1,2,3]}],
                 headers:[{name:'List-Id',value:'Team <team.example.org>'},
                  {name:'List-Unsubscribe',value:'<mailto:unsubscribe@example.org>'}]})
@@ -317,6 +321,10 @@
     let status = try await processor.respond(.accepted, to: reader)
     guard case .sent = status else { Issue.record("Missing sent response"); return }
     #expect(try await processor.invitationStatus(reader) == status)
+    let file = try await reader.download(at: 0)
+    #expect(await store.bytes == Data([1, 2, 3]))
+    await store.discard(file)
+    _ = try await reader.organize(.read)
     try await worker.refresh(allowBackfill: { false })
     await #expect(throws: MailboxFailure.invalidated) { _ = try await processor.respond(.declined, to: reader) }
     #expect(vault.submissions.count == 1)
@@ -334,6 +342,10 @@
     let request = try await worker.presentation(meeting, in: inbox) { NoImages() }
     #expect(request.invitation?.uid == "project")
     #expect(request.unsubscribe?.identity == "team.example.org")
+    let oversized = try #require(rows.first { $0.message.subject == "Oversized" })
+    let limited = try await worker.presentation(oversized, in: inbox) { NoImages() }
+    #expect(limited.invitation == nil && !limited.unreadableInvitation && limited.attachments.count == 2)
+    #expect(await store.fileReads == 0)
     let styled = try #require(rows.first { $0.message.subject == "Styled" })
     #expect(try await worker.reader(styled, in: inbox).plainText == "Hello & welcome")
     let hit = try #require(try await worker.search("Transient", in: inbox).first)

@@ -100,11 +100,14 @@ extension GraphReader {
     if failure == nil {
       do {
         let limit = 4 * 1024 * 1024
-        if ["#microsoft.graph.eventMessageRequest", "#microsoft.graph.eventMessage"].contains(message.type),
-          metadata.reduce(0, { $0 + min($1.size, limit + 1) }) <= limit {
-          let reply = try await request(.read(Self.root + "messages/\(id)/$value"))
-          guard reply.status == 200, reply.body.utf8.count <= limit else { throw MailboxFailure.unavailable }
-          calendar = try? MIMEMessage(bytes: Data(reply.body.utf8)).calendar()
+        if ["#microsoft.graph.eventMessageRequest", "#microsoft.graph.eventMessage"].contains(message.type) {
+          if metadata.reduce(0, { $0 + min($1.size, limit + 1) }) <= limit {
+            let reply = try await request(.read(Self.root + "messages/\(id)/$value"))
+            guard reply.status == 200 else { throw MailboxFailure.unavailable }
+            if reply.body.utf8.count <= limit {
+              calendar = try? MIMEMessage(bytes: Data(reply.body.utf8)).calendar()
+            }
+          }
         } else if let file = metadata.first(where: { $0.contentType?.lowercased() == "text/calendar" })
           ?? metadata.first(where: { $0.contentType?.lowercased() == "application/ics" }), file.size <= 256 * 1024 {
           calendar = String(decoding: try await bytes(id, file: file, limit: 256 * 1024), as: UTF8.self)

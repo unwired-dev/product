@@ -23,7 +23,7 @@ import MailDomain
   private var needsPass = false
   private var active = false
   private var generation = 0
-  private var answers = [String: (entry: OutboxEntry, answer: DeliveryAnswer)]()
+  private var answers = [String: (entry: OutboxEntry, answer: DeliveryAnswer, at: Double)]()
 
   init(_ repository: DraftRepository, delivery: any DeliveryOperations,
     now: @escaping () -> Double = { Date().timeIntervalSince1970 * 1000 })
@@ -260,6 +260,12 @@ import MailDomain
     return mailbox
   }
 
+  func confirmedAt(_ entry: OutboxEntry) -> Double? {
+    if let held = entry.unsubscribe?.sentAt { return held }
+    guard let known = answers[entry.id], known.entry.matches(entry), case .sent = known.answer else { return nil }
+    return known.at
+  }
+
   private func knownSent(_ entry: OutboxEntry) -> Bool {
     entry.unsubscribe?.retries?.contains { id in
       if case .sent = answers[id]?.answer { return true }
@@ -464,9 +470,10 @@ import MailDomain
   // Keep the live answer through write failure. Even a competing conservative
   // conversion to unknown cannot erase it. A new process has no such proof.
   private func record(_ answer: DeliveryAnswer, for entry: OutboxEntry, permitted: @escaping @MainActor () -> Bool) async throws {
-    answers[entry.id] = (entry, answer)
+    let at = confirmedAt(entry) ?? now().rounded(.down)
+    answers[entry.id] = (entry, answer, at)
     if case .sent = answer, !entry.editable {
-      try await completeRequest(entry, at: now().rounded(.down))
+      try await completeRequest(entry, at: at)
       answers[entry.id] = nil
       return
     }

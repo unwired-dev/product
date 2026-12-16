@@ -10,7 +10,7 @@ public struct ListRequest: Codable, Equatable, Sendable {
   var answered: Bool?
   public internal(set) var sentAt: Double?
 
-  func covers(_ source: InboxMessage) -> Bool {
+  func covers(_ source: InboxMessage, confirmedAt sentAt: Double?) -> Bool {
     guard let sentAt, message != source.id else { return true }
     guard let received = try? Date.ISO8601FormatStyle().parse(source.receivedAt) else { return false }
     return received.timeIntervalSince1970 * 1000 <= sentAt + 14 * 86400_000
@@ -102,10 +102,11 @@ extension OutboxProcessor {
     let connection = context.scope.connection.id
     let matches = try await list(profile: context.profile).filter {
       $0.draft.connection == connection && $0.epoch == (context.scope.connection.epoch ?? "legacy") &&
-        $0.unsubscribe?.answered == nil && $0.unsubscribe?.covers(message) == true && $0.unsubscribe?.key(connection: connection) == request.key(connection: connection)
+        $0.unsubscribe?.answered == nil && $0.unsubscribe?.covers(message, confirmedAt: confirmedAt($0)) == true &&
+        $0.unsubscribe?.key(connection: connection) == request.key(connection: connection)
     }
-    if let current = matches.last(where: { $0.unsubscribe?.message == message.id && $0.unsubscribe?.sentAt != nil }) ?? matches.last {
-      if current.unsubscribe?.sentAt != nil { return .sent }
+    if let current = matches.last(where: { $0.unsubscribe?.message == message.id && confirmedAt($0) != nil }) ?? matches.last {
+      if confirmedAt(current) != nil { return .sent }
       guard current == retrying, current.state == .unknown || current.state == .failed,
         var original = current.unsubscribe, let to = current.draft.to.first else { return .waiting(current) }
       let body = current.draft.body.map { ($0.spans ?? []).map(\.text).joined() }.joined(separator: "\n")
@@ -165,7 +166,8 @@ extension OutboxProcessor {
           ($0.invitation?.sequence ?? -1) > event.sequence
       }) { throw DraftFailure.stale }
       let existing = entries.last {
-        $0.unsubscribe?.answered == nil && $0.unsubscribe?.covers(context.row.message) != false && entry.sameRequest(as: $0)
+        $0.unsubscribe?.answered == nil && $0.unsubscribe?.covers(context.row.message, confirmedAt: confirmedAt($0)) != false &&
+          entry.sameRequest(as: $0)
       }
       if entry.unsubscribe != nil, existing != retrying {
         if let existing { return existing }
