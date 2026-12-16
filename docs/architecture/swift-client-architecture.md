@@ -444,6 +444,48 @@ host controls remain with the corresponding migration steps.
 Keep the [maintained reader contract](../gmail-inbox.md#mime-inline-images)
 and [IMAP recovery behavior](../imap-mailboxes.md#reading) for qualification.
 
+### Draft persistence
+
+For [#4279](https://github.com/unwired-dev/product/issues/4279), share one
+[DraftRepository](../../native/mail-client/Sources/MailEngine/Composition/DraftRepository.swift)
+per Product Account across windows. Obtain its device-bound storage and sync
+operations from `AppleSession.drafts(account:)`. Replace the handle when the
+registration, connection incarnation or Profile assignment changes. List and
+open Drafts only for the current Profile. Local reads work without a live
+provider or Private Sync session.
+
+Each [DraftSession](../../native/mail-client/Sources/MailEngine/Composition/DraftSession.swift)
+keeps its starting version. Continuous typing checkpoints the latest unsaved
+edit every two seconds in the encrypted local recovery journal. Call
+`checkpoint()` on foreground return to retry a refused write. Restore keeps the
+original editing base. Save returns the acknowledged file revision and the
+actual stored Draft, including its new identity on conflict. Close without
+saving removes the journal when the last editor closes. A Save records the
+digest of the encrypted checkpoint it consumed in the local file revision.
+This keeps a committed conflict from resurfacing after a crash and leaves
+another window’s newer checkpoint alone. Retry an interrupted attachment
+completion with the same descriptor and bytes. Explicit discard
+removes only the unchanged stored version.
+
+The repository reads the [maintained v1 document](../../packages/mail-core/src/drafts.ts)
+on every transaction. Delivery transitions use the same revision check and
+asset retention set. Private Sync carries only Drafts, sealed tombstones and
+verified chunks. Request `synchronize()` on opening and lifecycle changes.
+The repository also schedules it after local commits. A failed transfer leaves
+the local version available and the next pass reconciles an uncertain reply.
+When Discard preserves a peer’s edit, Swift includes the source publication
+version in the conflict ID suffix. Only a unique, unchanged copy of that
+publication can become the editor’s new Discard target. Older or ambiguous
+copies remain available for explicit selection. If the app quits during the
+move, Restore can still save the last checkpoint as a separate conflict.
+The [hosted replay](../../native/private-inbox/integration/DraftRepositoryTests.swift)
+uses separate Keychains and the synthetic Product Sync service.
+
+The [maintained composers](../drafts.md) still serve release and rollback.
+Host interaction belongs to [#4280](https://github.com/unwired-dev/product/issues/4280)
+and Send admission to [#4281](https://github.com/unwired-dev/product/issues/4281).
+Provider-hosted migration remains separate under [ADR 0074](../adr/drafts.md#adr-0074-use-provider-hosted-drafts-for-cross-client-editing).
+
 ### Swift migration checklist
 
 For each port, extend the [baseline ledger](https://github.com/unwired-dev/product/issues/4267#issuecomment-7694298598)

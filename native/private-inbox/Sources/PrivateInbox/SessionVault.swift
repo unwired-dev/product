@@ -49,6 +49,10 @@ import Foundation
     gate.release()
   }
 
+  public func drafts(account: String) throws -> DraftAccess {
+    try DraftAccess(store: store, gate: gate, account: account)
+  }
+
   public func mailbox(account: String, connection: String, profile: String) throws -> GmailMailboxAccess {
     let access = try GmailMailboxAccess(store: store, gate: gate, account: account, connection: connection)
     guard access.profile == profile else { throw PrivateInboxError.mailboxInvalidated }

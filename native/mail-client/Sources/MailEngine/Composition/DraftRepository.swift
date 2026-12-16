@@ -1,0 +1,257 @@
+import Foundation
+import MailDomain
+
+public struct DraftRevision: Sendable {
+  public let number: Int
+  public let draft: Draft
+}
+
+struct Recovery: Codable {
+  let version: Draft
+  let base: Draft?
+  var token: String?
+  enum CodingKeys: CodingKey { case version, base }
+}
+
+// One repository per account, shared by every window and the Outbox processor.
+// No writable snapshot survives a transaction. The encrypted file revision arbitrates
+// concurrent operations, including commits made while synchronization is suspended.
+@MainActor public final class DraftRepository {
+  let vault: any DraftOperations
+  private var previous: [String: Recovery]?
+  private var editors = [WeakEditor]()
+  private var readers = [String: PendingReads]()
+  var scheduled: Task<Void, Never>?
+  var synchronizing: Task<Void, Error>?
+  var requested = false
+
+  private struct WeakEditor { weak var value: DraftSession? }
+
+  // Open and an unchanged Save can both adopt a snapshot. A sync may
+  // delete it and commit again before the reader registers its assets.
+  private struct PendingReads {
+    var count = 0
+    var assets = Set<String>()
+  }
+
+  private func finishRead(_ id: String) {
+    readers[id]?.count -= 1
+    if readers[id]?.count == 0 { readers[id] = nil }
+  }
+
+  public init(_ vault: any DraftOperations) { self.vault = vault }
+
+  func read() async throws -> (revision: Int, document: DraftDocument) {
+    let opened = try await vault.read()
+    return (opened.revision, try DraftDocument(opened.document))
+  }
+
+  // The closure may be replayed once, so it only changes the supplied document.
+  func update<T>(consuming: String? = nil, _ change: (inout DraftDocument) throws -> T) async throws -> (Int, T) {
+    for attempt in 0...1 {
+      let opened = try await read()
+      var document = opened.document
+      let result = try change(&document)
+      if document.drafts == opened.document.drafts && document.synced == opened.document.synced
+        && NSDictionary(dictionary: document.delivery).isEqual(to: opened.document.delivery)
+      { return (opened.revision, result) }
+      let encoded = try document.encode()
+      // A no-op Save can adopt the stored version while this commit waits
+      // without changing its revision. Protect that version as well as Undo.
+      let active = editors.compactMap(\.value).filter { !$0.closed }
+      let openIDs = Set(active.map { $0.value.id }).union(readers.keys)
+      var held = Set(active.flatMap(\.retainedAssets))
+      for draft in opened.document.drafts where openIDs.contains(draft.id) {
+        let assets = draft.assets.map(\.id)
+        held.formUnion(assets)
+        readers[draft.id]?.assets.formUnion(assets)
+      }
+      for pending in readers.values { held.formUnion(pending.assets) }
+      do {
+        let revision = try await vault.commit(
+          encoded.text, expected: opened.revision, keep: encoded.keep + held, consuming: consuming)
+        guard revision == opened.revision + 1 else { throw DraftFailure.invalid }
+        return (revision, result)
+      } catch DraftFailure.stale where attempt == 0 { continue }
+    }
+    throw DraftFailure.stale
+  }
+
+  public func list(profile: String) async throws -> [DraftRevision] {
+    let (revision, document) = try await read()
+    return document.drafts.compactMap {
+      guard (try? vault.profile($0.connection)) == profile else { return nil }
+      return DraftRevision(number: revision, draft: $0)
+    }
+  }
+
+  private func loadRecovery() async throws {
+    guard previous == nil else { return }
+    let entries = try await vault.recoveries()
+    guard previous == nil else { return }
+    var records = [String: Recovery]()
+    for entry in entries {
+      let data = Data(entry.document.utf8)
+      let recovery = (try? decodeDraftValue(Recovery.self, data))
+        ?? (try? decodeDraftValue(Draft.self, data)).map { Recovery(version: $0, base: nil) }
+      guard var recovery, recovery.version.id == entry.id,
+        recovery.base == nil || recovery.base?.id == entry.id
+      else { continue }
+      do {
+        try recovery.version.validate()
+        try recovery.base?.validate()
+      } catch { continue }
+      recovery.token = entry.token
+      records[entry.id] = recovery
+    }
+    previous = records
+  }
+
+  // A peer tombstone can commit before an editor checkpoints under its new
+  // identity. Keep the acknowledged edit recoverable against its original
+  // base. Saving it preserves a conflict instead of resurrecting the deletion.
+  private func recoveryBase(_ record: Recovery, in document: DraftDocument, profile: String) -> Draft? {
+    guard (try? vault.profile(record.version.connection)) == profile else { return nil }
+    let id = record.version.id
+    let stored = document.drafts.first { $0.id == id }
+    if let stored {
+      guard (try? vault.profile(stored.connection)) == profile,
+        !record.version.sameContent(as: stored) else { return nil }
+    } else {
+      guard document.synced.contains(where: {
+        $0.id == id && $0.draft == nil && $0.updatedAt != nil && $0.removedHere != true
+      }) else { return nil }
+    }
+    guard let base = record.base ?? stored, (try? vault.profile(base.connection)) == profile else { return nil }
+    return base
+  }
+
+  public func recovered(profile: String) async throws -> [Draft] {
+    try await loadRecovery()
+    let document = try await read().document
+    return previous?.values.compactMap { record in
+      recoveryBase(record, in: document, profile: profile) == nil ? nil : record.version
+    } ?? []
+  }
+
+  public func open(id: String, profile: String, restoring: Bool = false) async throws -> DraftSession {
+    try await loadRecovery()
+    readers[id, default: PendingReads()].count += 1
+    defer { finishRead(id) }
+    let document = try await read().document
+    let base: Draft
+    let value: Draft
+    var token: String?
+    if restoring {
+      guard let recovery = previous?[id],
+        let original = recoveryBase(recovery, in: document, profile: profile) else { throw DraftFailure.stale }
+      base = original
+      value = recovery.version
+      token = recovery.token
+      previous?[id] = nil
+    } else {
+      guard let stored = document.drafts.first(where: { $0.id == id }),
+        try vault.profile(stored.connection) == profile else { throw DraftFailure.stale }
+      // A crash between saving and removing a checkpoint may leave a redundant record.
+      if let record = previous?[id] {
+        guard record.version.sameContent(as: stored) else { throw DraftFailure.busy }
+        previous?[id] = nil
+      }
+      base = stored
+      value = stored
+    }
+    let editor = DraftSession(self, profile: profile, base: base, value: value, token: token)
+    editors.removeAll { $0.value == nil }
+    editors.append(WeakEditor(value: editor))
+    return editor
+  }
+
+  public func create(_ draft: Draft, profile: String) async throws -> DraftRevision {
+    try draft.validate()
+    let (revision, _) = try await update { document in
+      guard try vault.profile(draft.connection) == profile,
+        !document.drafts.contains(where: { $0.id == draft.id }),
+        !document.synced.contains(where: { $0.id == draft.id })
+      else { throw DraftFailure.stale }
+      document.drafts.append(draft)
+    }
+    scheduleSync()
+    return DraftRevision(number: revision, draft: draft)
+  }
+
+  func save(_ edit: Draft, base: Draft, profile: String, consuming: String?) async throws -> DraftRevision {
+    try edit.validate()
+    readers[edit.id, default: PendingReads()].count += 1
+    defer { finishRead(edit.id) }
+    let (revision, saved) = try await update(consuming: consuming) { document -> Draft in
+      guard edit.id == base.id, try vault.profile(edit.connection) == profile,
+        try vault.profile(base.connection) == profile else { throw DraftFailure.stale }
+      if let index = document.drafts.firstIndex(where: { $0.id == edit.id }) {
+        let current = document.drafts[index]
+        guard try vault.profile(current.connection) == profile else { throw DraftFailure.stale }
+        if current.sameContent(as: edit) || base.sameContent(as: edit) { return current }
+        if current.sameContent(as: base) {
+          document.drafts[index] = edit
+          return edit
+        }
+      }
+      guard !base.sameContent(as: edit) else { throw DraftFailure.stale }
+      let copy = edit.copyForConflict()
+      document.drafts.append(copy)
+      return copy
+    }
+    scheduleSync()
+    return DraftRevision(number: revision, draft: saved)
+  }
+
+  func discard(_ base: Draft, profile: String) async throws {
+    _ = try await update { document in
+      guard try vault.profile(base.connection) == profile else { throw DraftFailure.stale }
+      document.drafts.removeAll { $0.sameContent(as: base) }
+    }
+    scheduleSync()
+  }
+
+  func journal(_ edit: Draft, base: Draft, profile: String) async throws -> String? {
+    guard try vault.profile(edit.connection) == profile, try vault.profile(base.connection) == profile,
+      previous?[edit.id] == nil else { throw DraftFailure.stale }
+    let bytes = try JSONEncoder().encode(Recovery(version: edit, base: base))
+    return try await vault.journal(
+      id: edit.id, document: String(decoding: bytes, as: UTF8.self), assets: edit.assets.map(\.id))
+  }
+
+  func forget(_ id: String, except editor: DraftSession?) async throws {
+    guard previous?[id] == nil, !editors.contains(where: {
+      guard let other = $0.value else { return false }
+      return other !== editor && !other.closed && other.value.id == id
+    }) else { return }
+    _ = try await vault.journal(id: id, document: nil, assets: [])
+  }
+
+  public func discardRecovery(id: String, profile: String) async throws {
+    guard try await recovered(profile: profile).contains(where: { $0.id == id }) else {
+      throw DraftFailure.stale
+    }
+    let record = previous?.removeValue(forKey: id)
+    do { try await forget(id, except: nil) }
+    catch {
+      previous?[id] = record
+      throw error
+    }
+  }
+
+  func follow(_ original: Draft, to copy: Draft) {
+    for editor in editors { editor.value?.follow(original, to: copy) }
+  }
+
+  private func scheduleSync() {
+    scheduled?.cancel()
+    scheduled = Task { [weak self] in
+      do {
+        try await Task.sleep(for: .seconds(2))
+        self?.scheduled = nil
+        try await self?.synchronize()
+      } catch { /* Offline saves stay durable for the next lifecycle request. */ }
+    }
+  }
+}

@@ -1,0 +1,145 @@
+import Foundation
+
+// Unlike mailbox access, opening local Drafts does not need a live provider grant.
+// Invalidate the handle on replacement, removal or a change to the Profile projection.
+@MainActor public final class DraftAccess {
+  public typealias Record = (id: String, version: Int, updatedAt: Double, draft: String?)
+  private struct Owner: Equatable {
+    let device: String
+    let profiles: Data?
+    let connections: [String: String?]
+
+    @MainActor init(_ store: RegistrationStore, account: String) throws {
+      let saved = try store.saved()
+      guard let product = saved.product, product.productAccountId == account,
+        product.pending != true, saved.accountRemoval == nil
+      else { throw PrivateInboxError.mailboxInvalidated }
+      device = product.trustedDeviceId
+      profiles = saved.profiles
+      connections = Dictionary(saved.connections.map { ($0.id, $0.epoch) }, uniquingKeysWith: { first, _ in first })
+    }
+  }
+
+  private let store: RegistrationStore
+  private let gate: RegistrationOperationGate
+  private let account: String
+  private let owner: Owner
+
+  init(store: RegistrationStore, gate: RegistrationOperationGate, account: String) throws {
+    self.store = store
+    self.gate = gate
+    self.account = account
+    owner = try Owner(store, account: account)
+  }
+
+  private func validate() throws {
+    guard try Owner(store, account: account) == owner else { throw PrivateInboxError.mailboxInvalidated }
+  }
+
+  public func profile(_ connection: String) throws -> String {
+    try validate()
+    let saved = try store.saved()
+    guard let mailbox = saved.connection(connection) else { return "default" }
+    return try store.profile(of: mailbox, saved: saved)
+  }
+
+  private func local<T: Sendable>(
+    _ work: @escaping @Sendable (PrivateInboxStore, String) throws -> T
+  ) async throws -> T {
+    try await gate.perform {
+      try validate()
+      let (_, result) = try await store.draftWork(work)
+      try validate()
+      return result
+    }
+  }
+
+  public func read() async throws -> (revision: Int, document: String?) {
+    try await local { try $0.openDraftDocument(owner: $1) }
+  }
+
+  public func commit(_ document: String, expected: Int, keep: [String], consuming: String?) async throws -> Int {
+    try await local {
+      try $0.commitDraftDocument(owner: $1, expectedRevision: expected, document: document, keep: keep, consuming: consuming)
+    }
+  }
+
+  public func recoveries() async throws -> [(id: String, document: String, token: String)] {
+    try await local { try $0.openCheckpoints(owner: $1) }
+  }
+
+  public func journal(id: String, document: String?, assets: [String]) async throws -> String? {
+    if let document {
+      return try await local { try $0.writeCheckpoint(owner: $1, id: id, document: document, assets: assets) }
+    } else {
+      try await gate.perform {
+        try validate()
+        try await store.removeComposerRecovery(id: id)
+      }
+      return nil
+    }
+  }
+
+  public func store(id: String, bytes: Data) async throws -> String {
+    // The session durably records the placeholder first. Journal and document
+    // references already protect the bytes, including across relaunch.
+    try await local {
+      try $0.importDraftAsset(owner: $1, id: id, bytes: bytes, pending: false, immutable: true).digest
+    }
+  }
+
+  public func bytes(id: String, digest: String) async throws -> Data {
+    try await local { try $0.readDraftAsset(owner: $1, id: id, digest: digest) }
+  }
+
+  // Never hold registration across transport. Recheck the initiating device before
+  // accepting a reply or processing a revocation, including for a lazy download.
+  private func remote<T>(_ work: (DraftSync) async throws -> T) async throws -> T {
+    try await gate.perform {
+      try validate()
+      let sync = try store.draftSync(owner: account)
+      do {
+        let result = try await gate.released {
+          try await store.requireNotRevoked(sync.product)
+          try validate()
+          return try await work(sync)
+        }
+        try validate()
+        return result
+      } catch {
+        // A Profile change invalidates a successful read, never a revocation
+        // of the initiating device. Do not purge a replacement registration.
+        guard try Owner(store, account: account).device == owner.device else {
+          throw PrivateInboxError.mailboxInvalidated
+        }
+        try await store.draftSyncFailure(owner: account, error: error)
+        throw error
+      }
+    }
+  }
+
+  public func download(id: String, digest: String, size: Int) async throws -> Data {
+    guard size >= 0 else { throw PrivateInboxError.invalidStore }
+    let bytes = try await remote { try await $0.download(id: id, digest: digest, size: size) }
+    try await local {
+      _ = try $0.importDraftAsset(owner: $1, id: id, bytes: bytes, pending: false, immutable: true)
+    }
+    return bytes
+  }
+
+  public func upload(id: String, digest: String, size: Int) async throws {
+    let data = try await bytes(id: id, digest: digest)
+    guard data.count == size else { throw PrivateInboxError.invalidStore }
+    try await remote { try await $0.upload(data, id: id, digest: digest) }
+  }
+
+  public func pull(known: [String]) async throws -> (records: [Record], unreadable: [String]) {
+    try await remote { try await $0.readRecords(DraftRecord.self, known: known) }
+  }
+
+  public func push(id: String, version: Int, draft: String?, expected: Double?) async throws -> Double? {
+    try await remote {
+      try await $0.writeRecord(DraftRecord(id: id, version: version, draft: draft), expected: expected)
+    }
+  }
+}

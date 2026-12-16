@@ -1,0 +1,19 @@
+import Foundation
+
+public typealias DraftRecordValue = (id: String, version: Int, updatedAt: Double, draft: String?)
+public typealias DraftJournal = (id: String, document: String, token: String)
+
+// One account and Trusted Device. Only the repository opens the combined document.
+@MainActor public protocol DraftOperations {
+  func profile(_ connection: String) throws -> String
+  func read() async throws -> (revision: Int, document: String?)
+  func commit(_ document: String, expected: Int, keep: [String], consuming: String?) async throws -> Int
+  func recoveries() async throws -> [DraftJournal]
+  func journal(id: String, document: String?, assets: [String]) async throws -> String?
+  func store(id: String, bytes: Data) async throws -> String
+  func bytes(id: String, digest: String) async throws -> Data
+  func download(id: String, digest: String, size: Int) async throws -> Data
+  func upload(id: String, digest: String, size: Int) async throws
+  func pull(known: [String]) async throws -> (records: [DraftRecordValue], unreadable: [String])
+  func push(id: String, version: Int, draft: String?, expected: Double?) async throws -> Double?
+}

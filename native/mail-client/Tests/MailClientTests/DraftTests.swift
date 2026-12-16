@@ -1,0 +1,366 @@
+import Foundation
+import MailDomain
+import MailEngine
+import Testing
+
+// Exercise the maintained v1 document through the editor and a shared revision.
+// The hosted suite covers the real registration, Keychain and encrypted storage.
+@MainActor private final class DraftFixture: DraftOperations {
+  var revision = 4
+  var document: String?
+  var recovery = [String: DraftJournal]()
+  var cloud = [String: DraftRecordValue]()
+  var refuseWrite = false
+  var loseReply = false
+  var stale = false
+  var retained: [String] = []
+  var beforeRead: (() async throws -> Void)?
+  var beforeCommit: (() async throws -> Void)?
+  var unreadable: [String] = []
+  var stored = [String: Data]()
+  var failAfterImport = false
+
+  func profile(_ connection: String) throws -> String { "personal" }
+  func read() async throws -> (revision: Int, document: String?) {
+    let snapshot = (revision, document)
+    let hook = beforeRead
+    beforeRead = nil
+    try await hook?()
+    return snapshot
+  }
+  func commit(_ document: String, expected: Int, keep: [String], consuming: String?) async throws -> Int {
+    let hook = beforeCommit
+    beforeCommit = nil
+    try await hook?()
+    guard revision == expected else { throw DraftFailure.stale }
+    if stale {
+      stale = false
+      revision += 1
+      self.document = self.document?.replacingOccurrences(of: "waiting", with: "queued")
+      throw DraftFailure.stale
+    }
+    if let consuming { recovery = recovery.filter { $0.value.token != consuming } }
+    self.document = document
+    retained = keep
+    revision += 1
+    return revision
+  }
+
+  func recoveries() async throws -> [DraftJournal] { Array(recovery.values) }
+  func journal(id: String, document: String?, assets: [String]) async throws -> String? {
+    if failAfterImport && !stored.isEmpty {
+      failAfterImport = false
+      throw DraftFailure.unavailable
+    }
+    recovery[id] = document.map { (id, $0, UUID().uuidString) }
+    return recovery[id]?.token
+  }
+  func pull(known: [String]) async throws -> (records: [DraftRecordValue], unreadable: [String]) {
+    (cloud.values.filter { !unreadable.contains($0.id) }, unreadable)
+  }
+  func push(id: String, version: Int, draft: String?, expected: Double?) async throws -> Double? {
+    if refuseWrite { throw DraftFailure.unavailable }
+    guard cloud[id]?.updatedAt == expected else { return nil }
+    cloud[id] = (id, version, Double(version), draft)
+    if loseReply {
+      loseReply = false
+      throw DraftFailure.unavailable
+    }
+    return Double(version)
+  }
+  func upload(id: String, digest: String, size: Int) async throws { throw DraftFailure.missingAsset }
+  func download(id: String, digest: String, size: Int) async throws -> Data { throw DraftFailure.missingAsset }
+  func bytes(id: String, digest: String) async throws -> Data {
+    guard let bytes = stored[id], retained.contains(id) || !recovery.isEmpty else { throw DraftFailure.missingAsset }
+    return bytes
+  }
+  func store(id: String, bytes: Data) async throws -> String {
+    guard stored[id] == nil else { throw DraftFailure.stale }
+    stored[id] = bytes
+    return String(repeating: "a", count: 64)
+  }
+}
+
+@Test @MainActor func semanticSaveRebasesOverDeliveryAndPreservesCompetingEditors() async throws {
+  let vault = DraftFixture()
+  let header = #""connection":"one","from":"a@example.org","to":[],"cc":[],"bcc":[],"subject":"Test","updatedAt":1"#
+  let paragraph = #"{"kind":"paragraph","spans":[{"text":"é","marks":["bold"],"link":"https://example.org","font":"Arial, sans-serif"}]}"#
+  let image = #"{"id":"inline01","name":"pic","type":"image/png","state":"importing"}"#
+  let file = #"{"id":"outbox01","name":"file","type":"","state":"complete","size":1,"digest":"\#(String(repeating: "a", count: 64))"}"#
+  vault.document = """
+    {"version":1,"drafts":[{"id":"one",\(header),"entries":{"cc":"draft@"},"copies":true,
+    "body":[\(paragraph),{"kind":"table","rows":[[{"blocks":[\(paragraph)],"columns":2,"header":true}]]}],
+    "quoted":[{"kind":"quote","spans":[{"text":"\\ufffc","image":\(image),"width":320}]}],
+    "signature":[\(paragraph)],"signatureEdit":"kept","response":{"kind":"reply","message":"m","references":["x"]}}],
+    "outbox":[{"id":"two","draft":{"id":"two",\(header),"body":[\(paragraph)],"attachments":[\(file)]},
+    "message":{"segments":[{"text":"frozen"}],"size":6},"state":"waiting","sendAt":10}]}
+    """
+  let repository = DraftRepository(vault)
+  let first = try await repository.open(id: "one", profile: "personal")
+  let second = try await repository.open(id: "one", profile: "personal")
+  var edit = first.value
+  edit.subject = "mine"
+  try first.edit(edit)
+  try await first.checkpoint()
+  #expect(try await repository.list(profile: "personal").first?.draft.subject == "Test")
+  vault.stale = true
+  let saved = try await first.save()
+  #expect(saved.number == 6)
+  #expect(vault.document?.contains("queued") == true && vault.retained.contains("outbox01"))
+  var stale = second.value
+  stale.subject = "other"
+  try second.edit(stale)
+  let copy = try await second.save()
+  #expect(copy.draft.conflict == true && copy.draft.id != "one")
+  try await second.close(discard: true)
+  try await first.close()
+  let reopened = DraftRepository(vault)
+  #expect(try await reopened.list(profile: "personal").map(\.draft) == [edit])
+  #expect(vault.recovery.isEmpty)
+  vault.document = vault.document?.replacingOccurrences(of: "https:", with: "javascript:")
+  await #expect(throws: DraftFailure.invalid) { try await reopened.list(profile: "personal") }
+}
+
+@Test @MainActor func lostDraftReplyAndDeleteRaceKeepTheEditAndVersionFloor() async throws {
+  let vault = DraftFixture()
+  let repository = DraftRepository(vault)
+  let initial = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repository.create(initial, profile: "personal")
+  try await repository.synchronize()
+  let old = vault.cloud[initial.id]
+  let editor = try await repository.open(id: initial.id, profile: "personal")
+  var edit = initial
+  edit.subject = "before lost reply"
+  try editor.edit(edit)
+  _ = try await editor.save()
+  vault.loseReply = true
+  await #expect(throws: DraftFailure.unavailable) { try await repository.synchronize() }
+  edit.subject = "newer local edit"
+  try editor.edit(edit)
+  _ = try await editor.save()
+  let reopened = DraftRepository(vault)
+  try await reopened.synchronize()
+  #expect(vault.cloud[initial.id]?.version == 3)
+  #expect(try await reopened.list(profile: "personal").map(\.draft) == [edit])
+  vault.cloud[initial.id] = old
+  try await reopened.synchronize()
+  #expect(try await reopened.list(profile: "personal").map(\.draft) == [edit])
+  #expect(vault.cloud[initial.id]?.version == 1)
+  vault.cloud[initial.id] = (initial.id, 4, 4, nil)
+  edit.subject = "offline"
+  try editor.edit(edit)
+  _ = try await editor.save()
+  try await repository.synchronize()
+  let copies = try await reopened.list(profile: "personal")
+  #expect(copies.count == 1 && copies.first?.draft.conflict == true)
+  #expect(copies.first?.draft.subject == edit.subject && editor.value.id != initial.id)
+  #expect(vault.cloud[initial.id]?.draft == nil)
+}
+
+@Test @MainActor func replacingFirstPublicationThenDiscardingAfterLostReply() async throws {
+  let vault = DraftFixture()
+  let repo = DraftRepository(vault)
+  var edit = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repo.create(edit, profile: "personal")
+  vault.refuseWrite = true
+  await #expect(throws: DraftFailure.unavailable) { try await repo.synchronize() }
+  vault.refuseWrite = false
+  let editor = try await repo.open(id: edit.id, profile: "personal")
+  edit.subject = "replacement"
+  try editor.edit(edit)
+  _ = try await editor.save()
+  vault.loseReply = true
+  await #expect(throws: DraftFailure.unavailable) { try await repo.synchronize() }
+  try await editor.close(discard: true)
+  let restarted = DraftRepository(vault)
+  try await restarted.synchronize()
+  #expect(try await restarted.list(profile: "personal").isEmpty)
+  #expect(vault.cloud.count == 1 && vault.cloud[edit.id]?.draft == nil)
+}
+
+@Test @MainActor func publishedEditFollowsTheOtherDevicesConflictCopy() async throws {
+  let left = DraftFixture()
+  let right = DraftFixture()
+  let author = DraftRepository(left)
+  let peer = DraftRepository(right)
+  var edit = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await author.create(edit, profile: "personal")
+  try await author.synchronize()
+  right.cloud = left.cloud
+  try await peer.synchronize()
+  try await peer.open(id: edit.id, profile: "personal").close(discard: true)
+  let editor = try await author.open(id: edit.id, profile: "personal")
+  edit.subject = "published before discard"
+  try editor.edit(edit)
+  _ = try await editor.save()
+  try await author.synchronize()
+  right.cloud = left.cloud
+  try await peer.synchronize()
+  // The preserved copy can arrive before the peer publishes its tombstone.
+  let copy = try #require(try await peer.list(profile: "personal").first?.draft)
+  left.cloud[copy.id] = right.cloud[copy.id]
+  try await author.synchronize()
+  #expect(editor.value.id == edit.id)
+  var unsaved = edit
+  unsaved.subject = "checkpoint before the move"
+  try editor.edit(unsaved)
+  try await editor.checkpoint()
+  left.cloud = right.cloud
+  left.beforeRead = {
+    try await author.synchronize()
+    throw DraftFailure.unavailable
+  }
+  await #expect(throws: DraftFailure.unavailable) { try await editor.save() }
+  #expect(editor.value.id == copy.id && copy.conflict == true)
+  let interrupted = DraftFixture()
+  interrupted.document = left.document
+  interrupted.recovery = left.recovery
+  let relaunched = DraftRepository(interrupted)
+  let offered = try #require(try await relaunched.recovered(profile: "personal").first)
+  let restored = try await relaunched.open(id: offered.id, profile: "personal", restoring: true)
+  let saved = try await restored.save().draft
+  #expect(saved.subject == unsaved.subject && saved.conflict == true && saved.id != edit.id)
+  #expect(try await relaunched.list(profile: "personal").map(\.draft) == [copy, saved])
+  #expect(interrupted.recovery.isEmpty)
+  var next = editor.value
+  next.subject = "continued"
+  try editor.edit(next)
+  _ = try await editor.save()
+  #expect(try await author.list(profile: "personal").map(\.draft) == [next])
+  #expect(left.recovery.isEmpty)
+  try await editor.close(discard: true)
+  #expect(try await author.list(profile: "personal").isEmpty)
+}
+
+@Test(arguments: [("v1-", [1.0]), ("", [2.0]), ("v2-", [2.0]), ("v1-", [2.0, 2.0])]) @MainActor
+func ambiguousCopyCannotTakeOverTheDeletedDraft(tag: String, timestamps: [Double]) async throws {
+  let vault = DraftFixture()
+  let repo = DraftRepository(vault)
+  let original = Draft(connection: "one", from: "a@example.org", updatedAt: 2)
+  _ = try await repo.create(original, profile: "personal")
+  try await repo.synchronize()
+  let editor = try await repo.open(id: original.id, profile: "personal")
+  for (index, timestamp) in timestamps.enumerated() {
+    var sibling = original
+    sibling.id += "-conflict-\(tag)\(index)"
+    sibling.conflict = true
+    sibling.updatedAt = timestamp
+    let text = String(decoding: try JSONEncoder().encode(sibling), as: UTF8.self)
+    vault.cloud[sibling.id] = (sibling.id, 1, 1, text)
+  }
+  try await repo.synchronize()
+  if timestamps.count == 2 { vault.unreadable = [original.id + "-conflict-v1-0"] }
+  vault.cloud[original.id] = (original.id, 2, 2, nil)
+  try await repo.synchronize()
+  #expect(editor.value.id == original.id)
+  try await editor.close(discard: true)
+  #expect(try await repo.list(profile: "personal").count == timestamps.count)
+}
+
+@Test @MainActor func subjectEditReusesOnlyConfirmedDraftAssets() async throws {
+  // This device has no local attachment and cannot cache a download.
+  let vault = DraftFixture()
+  let repo = DraftRepository(vault)
+  var file = DraftAsset(name: "report", type: "text/plain")
+  file.state = .complete
+  file.digest = String(repeating: "a", count: 64)
+  file.size = 10
+  var draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  draft.attachments = [file]
+  let text = String(decoding: try JSONEncoder().encode(draft), as: UTF8.self)
+  vault.cloud[draft.id] = (draft.id, 1, 1, text)
+  try await repo.synchronize()
+  let editor = try await repo.open(id: draft.id, profile: "personal")
+  draft.subject = "Updated without opening the attachment"
+  try editor.edit(draft)
+  _ = try await editor.save()
+  try await repo.synchronize()
+  #expect(vault.cloud[draft.id]?.version == 2)
+
+  file.digest = String(repeating: "b", count: 64)
+  draft.attachments = [file]
+  try editor.edit(draft)
+  _ = try await editor.save()
+  await #expect(throws: DraftFailure.missingAsset) { try await repo.synchronize() }
+  #expect(vault.cloud[draft.id]?.version == 2)
+}
+
+@Test @MainActor func retryImportAndRetainAdoptedAttachmentAfterPeerDeletion() async throws {
+  let vault = DraftFixture()
+  let repo = DraftRepository(vault)
+  var draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  _ = try await repo.create(draft, profile: "personal")
+  let owner = try await repo.open(id: draft.id, profile: "personal")
+  let reader = try await repo.open(id: draft.id, profile: "personal")
+  let file = DraftAsset(name: "report", type: "text/plain")
+  let data = Data("report".utf8)
+  draft.attachments = [file]
+  try owner.edit(draft)
+  vault.failAfterImport = true
+  await #expect(throws: DraftFailure.unavailable) { try await owner.complete(file, bytes: data) }
+  try await owner.complete(file, bytes: data)
+  #expect(try await DraftRepository(vault).recovered(profile: "personal") == [owner.value])
+  let saved = try await owner.save()
+  try await owner.close()
+  let text = String(decoding: try JSONEncoder().encode(saved.draft), as: UTF8.self)
+  vault.cloud[draft.id] = (draft.id, 1, 1, text)
+  try await repo.synchronize()
+  vault.cloud[draft.id] = (draft.id, 2, 2, nil)
+  // Adoption is a no-op Save. It can finish after the deletion takes its
+  // retention snapshot without changing the file revision.
+  vault.beforeCommit = {
+    let adopted = try await reader.save()
+    #expect(adopted.draft == saved.draft)
+  }
+  try await repo.synchronize()
+  #expect(try await repo.list(profile: "personal").isEmpty)
+  let complete = try #require(reader.value.attachments?.first)
+  #expect(try await reader.bytes(for: complete) == data)
+  _ = try await repo.create(Draft(connection: "one", from: "a@example.org", updatedAt: 2), profile: "personal")
+  #expect(try await reader.bytes(for: complete) == data)
+}
+
+@Test(arguments: [false, true]) @MainActor
+func pendingDraftReadKeepsBytesAcrossPeerDeletion(adopting: Bool) async throws {
+  let vault = DraftFixture()
+  let repo = DraftRepository(vault)
+  var file = DraftAsset(name: "report", type: "text/plain")
+  let bytes = Data("report".utf8)
+  file.digest = try await vault.store(id: file.id, bytes: bytes)
+  file.size = bytes.count
+  file.state = .complete
+  var draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  var editor: DraftSession?
+  if adopting {
+    let original = String(decoding: try JSONEncoder().encode(draft), as: UTF8.self)
+    vault.cloud[draft.id] = (draft.id, 1, 1, original)
+    try await repo.synchronize()
+    editor = try await repo.open(id: draft.id, profile: "personal")
+  }
+  draft.attachments = [file]
+  let text = String(decoding: try JSONEncoder().encode(draft), as: UTF8.self)
+  vault.cloud[draft.id] = (draft.id, 2, 2, text)
+  try await repo.synchronize()
+  // Publishing another Draft makes the same sync commit again after deletion.
+  let other = Draft(connection: "one", from: "a@example.org", updatedAt: 2)
+  _ = try await repo.create(other, profile: "personal")
+  vault.cloud[draft.id] = (draft.id, 3, 3, nil)
+  // Suspend the first read after it sees the file. A second, failed open
+  // must not release the first reader's hold before the deletion commits.
+  vault.beforeRead = {
+    await #expect(throws: DraftFailure.stale) { try await repo.open(id: draft.id, profile: "other") }
+    try await repo.synchronize()
+  }
+  let reader: DraftSession
+  if let editor {
+    _ = try await editor.save()
+    reader = editor
+  } else {
+    reader = try await repo.open(id: draft.id, profile: "personal")
+  }
+  #expect(try await repo.list(profile: "personal").map(\.draft) == [other])
+  #expect(try await reader.bytes(for: file) == bytes)
+  try await reader.close()
+  _ = try await repo.create(Draft(connection: "one", from: "a@example.org", updatedAt: 2), profile: "personal")
+  #expect(!vault.retained.contains(file.id))
+}

@@ -36,6 +36,8 @@ struct MailboxCache: Codable {
 // The Product Account's Drafts, or its Mail Templates. Their document is TypeScript's; native keeps
 // it encrypted for the account that wrote it and replaces it only from the revision the caller read.
 struct DraftStore: Codable {
+  // Local receipts for checkpoint files superseded by this durable revision.
+  var consumed: Set<String>?
   let revision: Int
   let owner: String
   let document: String
@@ -398,7 +400,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
   // `keep` names the assets the document's Drafts use. Once the document is stored, every other
   // asset's bytes are removed, except imports this process has not seen committed yet.
   func commitDraftDocument(
-    owner: String, expectedRevision: Int, document: String, keep: [String] = []
+    owner: String, expectedRevision: Int, document: String, keep: [String] = [], consuming: String? = nil
   ) throws -> Int {
     try transaction {
       // The Outgoing Content Store's device-wide limit never evicts; a larger document is refused.
@@ -407,11 +409,14 @@ public final class PrivateInboxStore: @unchecked Sendable {
       }
       let stored = try readOwned("drafts.enc", authenticating: draftsAssociatedData)
       guard (stored?.revision ?? 0) == expectedRevision else { throw PrivateInboxError.conflict }
-      let next = DraftStore(revision: expectedRevision + 1, owner: owner, document: document)
+      let records = try composerRecoveries().filter { $0.record?.owner == owner }
+      var consumed = stored?.owner == owner ? stored?.consumed ?? [] : []
+      if let consuming { consumed.insert(consuming) }
+      consumed.formIntersection(records.map(\.token))
+      var next = DraftStore(revision: expectedRevision + 1, owner: owner, document: document)
+      if !consumed.isEmpty { next.consumed = consumed }
       let plaintext = try JSONEncoder().encode(next)
-      let kept = Set(keep).union(try composerRecoveries().flatMap { _, record in
-        record?.owner == owner ? record?.assets ?? [] : []
-      })
+      let kept = Set(keep).union(records.flatMap { $0.record?.assets ?? [] })
       let assets = try files(in: "draft-assets")
       let retained = assets.filter {
         kept.contains($0.id) || Self.importedAssets.contains($0.id)
@@ -608,6 +613,10 @@ public final class PrivateInboxStore: @unchecked Sendable {
   public func writeComposerRecovery(owner: String, id: String, document: String, assets: [String])
     throws
   {
+    _ = try writeCheckpoint(owner: owner, id: id, document: document, assets: assets)
+  }
+
+  func writeCheckpoint(owner: String, id: String, document: String, assets: [String]) throws -> String {
     try transaction {
       guard document.utf8.count <= Self.outgoingContentLimit else {
         throw PrivateInboxError.unavailable
@@ -626,21 +635,30 @@ public final class PrivateInboxStore: @unchecked Sendable {
       try FileManager.default.createDirectory(
         at: directory.appendingPathComponent("composer-recovery"),
         withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-      try write(
+      let encrypted = try sealAndWrite(
         plaintext, file: "composer-recovery/\(name)", key: key,
         authenticating: recoveryIdentity(name))
+      return Self.hex(SHA256.hash(data: encrypted))
     }
   }
 
   // The records `owner` wrote. Another account's, and any that does not open, are removed.
   public func openComposerRecovery(owner: String) throws -> [(id: String, document: String)] {
+    try openCheckpoints(owner: owner).map { ($0.id, $0.document) }
+  }
+
+  func openCheckpoints(owner: String) throws -> [(id: String, document: String, token: String)] {
     try transaction {
-      try composerRecoveries().compactMap { url, record in
-        guard let record, record.owner == owner else {
+      let records = try composerRecoveries()
+      guard !records.isEmpty else { return [] }
+      let stored = try readOwned("drafts.enc", authenticating: draftsAssociatedData)
+      let consumed = stored?.owner == owner ? stored?.consumed ?? [] : []
+      return records.compactMap { url, record, token in
+        guard let record, record.owner == owner, !consumed.contains(token) else {
           try? removeAttachmentItem(url)
           return nil
         }
-        return (record.id, record.document)
+        return (record.id, record.document, token)
       }
     }
   }
@@ -666,7 +684,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
 
   // Every record file, with nil for one that does not open as the record its name promises. A file
   // that cannot be read, as when the device locks meanwhile, fails rather than reading as damaged.
-  private func composerRecoveries() throws -> [(url: URL, record: ComposerRecovery?)] {
+  private func composerRecoveries() throws -> [(url: URL, record: ComposerRecovery?, token: String)] {
     let urls: [URL]
     do {
       urls = try FileManager.default.contentsOfDirectory(
@@ -688,8 +706,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
         let plaintext = try? AES.GCM.open(box, using: key, authenticating: recoveryIdentity(name)),
         let record = try? JSONDecoder().decode(ComposerRecovery.self, from: plaintext),
         Self.recoveryName(record.id) == name
-      else { return (url, nil) }
-      return (url, record)
+      else { return (url, nil, "") }
+      return (url, record, Self.hex(SHA256.hash(data: data)))
     }
   }
 
@@ -737,9 +755,21 @@ public final class PrivateInboxStore: @unchecked Sendable {
   public func importDraftAsset(owner: String, id: String, bytes: Data, pending: Bool = true)
     throws -> (size: Int, digest: String)
   {
+    try importDraftAsset(owner: owner, id: id, bytes: bytes, pending: pending, immutable: false)
+  }
+
+  func importDraftAsset(owner: String, id: String, bytes: Data, pending: Bool = true, immutable: Bool)
+    throws -> (size: Int, digest: String)
+  {
     let url = try draftAssetURL(id)
     guard bytes.count <= Self.draftAssetLimit else { throw PrivateInboxError.tooLarge }
     return try transaction {
+      // A stale download must never replace bytes retained by another Draft or the Outbox.
+      if immutable, FileManager.default.fileExists(atPath: url.path) {
+        let digest = Self.hex(SHA256.hash(data: bytes))
+        _ = try verifiedDraftAsset(url, owner: owner, id: id, digest: digest)
+        return (bytes.count, digest)
+      }
       let used = try outgoingContentSize(replacing: "draft-assets/\(id)")
       guard used + bytes.count + 28 <= Self.outgoingContentLimit else {
         throw PrivateInboxError.tooLarge
@@ -761,22 +791,24 @@ public final class PrivateInboxStore: @unchecked Sendable {
   // missing, and anything else that does not verify as an invalid store.
   public func readDraftAsset(owner: String, id: String, digest: String) throws -> Data {
     let url = try draftAssetURL(id)
-    return try transaction {
-      let data: Data
-      do {
-        data = try Data(contentsOf: url)
-      } catch CocoaError.fileReadNoSuchFile {
-        throw PrivateInboxError.attachmentMissing
-      }
-      let key = try existingKey()
-      guard let box = try? AES.GCM.SealedBox(combined: data),
-        let bytes = try? AES.GCM.open(
-          box, using: SymmetricKey(data: key),
-          authenticating: draftAssetIdentity(owner: owner, id: id)),
-        Self.hex(SHA256.hash(data: bytes)) == digest
-      else { throw PrivateInboxError.invalidStore }
-      return bytes
+    return try transaction { try verifiedDraftAsset(url, owner: owner, id: id, digest: digest) }
+  }
+
+  private func verifiedDraftAsset(_ url: URL, owner: String, id: String, digest: String) throws -> Data {
+    let data: Data
+    do {
+      data = try Data(contentsOf: url)
+    } catch CocoaError.fileReadNoSuchFile {
+      throw PrivateInboxError.attachmentMissing
     }
+    let key = try existingKey()
+    guard let box = try? AES.GCM.SealedBox(combined: data),
+      let bytes = try? AES.GCM.open(
+        box, using: SymmetricKey(data: key),
+        authenticating: draftAssetIdentity(owner: owner, id: id)),
+      Self.hex(SHA256.hash(data: bytes)) == digest
+    else { throw PrivateInboxError.invalidStore }
+    return bytes
   }
 
   // Needs no key: a cancelled import's bytes are removed even while the device is locked.
@@ -1375,6 +1407,10 @@ public final class PrivateInboxStore: @unchecked Sendable {
   }
 
   private func write(_ plaintext: Data, file name: String, key: Data, authenticating: Data) throws {
+    _ = try sealAndWrite(plaintext, file: name, key: key, authenticating: authenticating)
+  }
+
+  private func sealAndWrite(_ plaintext: Data, file name: String, key: Data, authenticating: Data) throws -> Data {
     guard key.count == 32 else { throw PrivateInboxError.unavailable }
     let box = try AES.GCM.seal(
       plaintext, using: SymmetricKey(data: key), authenticating: authenticating)
@@ -1404,6 +1440,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
       try? sync(folder)
       throw error
     }
+    return encrypted
   }
 
   private func replace(_ file: URL, with data: Data) throws {
