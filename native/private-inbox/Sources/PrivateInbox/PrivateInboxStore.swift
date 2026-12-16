@@ -873,6 +873,12 @@ public final class PrivateInboxStore: @unchecked Sendable {
     guard let bytes = Data(base64Encoded: base64), bytes.count == size else {
       throw PrivateInboxError.unavailable
     }
+    return try saveAttachment(connection: connection, name: name, bytes: bytes, protectedFiles: protectedFiles)
+  }
+
+  func saveAttachment(connection: String, name: String, bytes: Data, protectedFiles: Set<String>) throws -> String {
+    let size = bytes.count
+    guard size <= 25 * 1024 * 1024 else { throw PrivateInboxError.unavailable }
     let file = UUID().uuidString
     let folder = try attachmentURL(connection, file)
     let safe = Self.attachmentName(name)

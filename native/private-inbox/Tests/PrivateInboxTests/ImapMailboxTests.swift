@@ -339,6 +339,29 @@ extension PrivateInboxTests {
       connection: id, address: "alex@example.invalid", generation: generation, folder: "INBOX",
       uidValidity: 7, uid: 11)
     #expect(message["data"] as? String == Data("Subject: Synthetic\r\n\r\nBody".utf8).base64EncodedString())
+    let vault = SessionVault(store)
+    let owner = try #require(try store.saved().product?.productAccountId)
+    let access = try vault.imapMailbox(account: owner, connection: id, profile: "default")
+    let original = try await access.message(folder: "INBOX", uidValidity: 7, uid: 11)
+    #expect(original == Data("Subject: Synthetic\r\n\r\nBody".utf8))
+    #expect(throws: PrivateInboxError.mailboxInvalidated) {
+      _ = try vault.imapMailbox(account: owner, connection: id, profile: "another")
+    }
+    imap.failure = .changed
+    await #expect(throws: PrivateInboxError.mailboxInvalidated) {
+      _ = try await access.message(folder: "INBOX", uidValidity: 6, uid: 11)
+    }
+    imap.failure = .authentication
+    await #expect(throws: GmailMailboxAccess.AuthorizationFailure.grantRefused) {
+      _ = try await access.message(folder: "INBOX", uidValidity: 7, uid: 11)
+    }
+    imap.failure = nil
+    let file = try await access.save(name: "report.bin", bytes: Data([0, 255]), protecting: [])
+    let url = try await store.attachmentFile(
+      connection: id, address: "alex@example.invalid", generation: generation, file: file)
+    #expect(try Data(contentsOf: url) == Data([0, 255]))
+    try await access.discard(file)
+    #expect(!FileManager.default.fileExists(atPath: url.path))
     // A fetch names a folder without control characters and positive identifiers.
     for (folder, uidValidity, uid) in [
       ("INBOX\r\nA1 LOGOUT", UInt32(7), UInt32(11)), ("INBOX\u{0}", 7, 11), ("", 7, 11),
@@ -428,6 +451,9 @@ extension PrivateInboxTests {
     imap.failure = nil
     // A connection waiting for its password reaches no server, as a refused Gmail grant does.
     try store.markMailbox(id, access: "authorization")
+    await #expect(throws: (any Error).self) {
+      _ = try await access.message(folder: "INBOX", uidValidity: 7, uid: 11)
+    }
     await #expect(throws: RegistrationError.gmailUnavailable) {
       _ = try await store.imapOpen(
         connection: id, address: "alex@example.invalid", generation: generation)
@@ -906,7 +932,7 @@ extension PrivateInboxTests {
         limit: RegistrationStore.imapMessageLimit)
     }
     // The server lies in RFC822.SIZE, declares an oversized BODY[], and sends no body bytes.
-    // Without the parser bound this waits for SwiftMail's 10-second command timeout.
+    // Without the parser bound this waits for SwiftMail's command timeout.
     do {
       _ = try await provider.message(
         account, password: "synthetic-password", folder: "INBOX", uidValidity: 7, uid: 12,
@@ -915,13 +941,39 @@ extension PrivateInboxTests {
     } catch {
       #expect(String(reflecting: Swift.type(of: error)).hasSuffix("IMAPDecoderError"))
     }
-    // The server sends a source's first bytes and then nothing. Cancelling the read closes its
-    // session at once, long before SwiftMail's command timeout; the fixture records the close.
     func fixtureAccount(_ user: String) throws -> ImapAccount {
       try JSONDecoder().decode(
         ImapAccount.self,
         from: Data(#"{"host":"localhost","port":\#(port),"username":"\#(user)"}"#.utf8))
     }
+    for (user, failure) in [
+      ("wrong-source", ImapFailure.missing), ("wrong-section", .rejected),
+      ("duplicate-source", .rejected), ("split-source", .tooLarge),
+      ("repeated-group", .rejected), ("short-source", .rejected),
+    ] {
+      await #expect(throws: failure) {
+        _ = try await provider.message(
+          try fixtureAccount(user), password: "synthetic-password", folder: "INBOX",
+          uidValidity: 7, uid: 11, limit: RegistrationStore.imapMessageLimit)
+      }
+    }
+    do {
+      _ = try await provider.message(
+        try fixtureAccount("oversized-group"), password: "synthetic-password", folder: "INBOX",
+        uidValidity: 7, uid: 11, limit: RegistrationStore.imapMessageLimit)
+      Issue.record("Expected a second full-message declaration to fail before its payload")
+    } catch {
+      #expect(String(reflecting: Swift.type(of: error)).hasSuffix("IMAPDecoderError"))
+    }
+    let fullSource = try await provider.message(
+      try fixtureAccount("full-size"), password: "synthetic-password", folder: "INBOX",
+      uidValidity: 7, uid: 11, limit: RegistrationStore.imapMessageLimit)
+    try #require(fullSource.count == RegistrationStore.imapMessageLimit)
+    for window in 0..<40 {
+      #expect(fullSource[window * 1024 * 1024] == UInt8(window))
+    }
+    // The server sends a source's first bytes and then nothing. Cancelling the read closes its
+    // session at once, long before SwiftMail's command timeout; the fixture records the close.
     let read = Task {
       try await provider.message(
         try fixtureAccount("stalled-source"), password: "synthetic-password", folder: "INBOX",

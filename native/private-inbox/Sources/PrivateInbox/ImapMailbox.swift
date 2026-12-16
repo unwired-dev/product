@@ -43,7 +43,7 @@ enum ImapFailure: Error, Equatable {
   case tooLarge
   // The server lacks the extension a request needs, such as MOVE or UIDPLUS.
   case unsupported
-  // The server refused a change to an identified message, such as a move to a removed folder.
+  // The server returned inconsistent message data or refused a change to an identified message.
   case rejected
   // The connection failed after a change was sent, so the server may have applied it.
   case interrupted
@@ -355,7 +355,15 @@ struct SwiftMailImap: ImapProvider {
     _ account: ImapAccount, password: String, folder: String, uidValidity: UInt32, uid: UInt32,
     limit: Int
   ) async throws -> Data {
-    try await session(account, password) { server in
+    // UInt32.max is SwiftMail's wildcard. It must never select a different message.
+    guard uid > 0, uid != UID.latest.value, limit > 0, limit <= RegistrationStore.imapMessageLimit
+    else { throw ImapFailure.missing }
+    // SwiftMail bounds each FETCH group separately. A second matching group can be
+    // buffered until the tagged reply. Limit both buffers to a single range each.
+    let window = min(limit, 1024 * 1024)
+    return try await session(account, password, literalLimit: window) { server in
+      // Every range must belong to the same selection and UIDVALIDITY check.
+      await server.setReconnectsInsideCommands(false)
       let selection = try await Self.examine(server, folder: folder)
       guard selection.uidValidity.value == uidValidity else { throw ImapFailure.changed }
       guard
@@ -363,10 +371,31 @@ struct SwiftMailImap: ImapProvider {
           for: UID(uid), options: [.size], limits: Self.limits(1)),
         info.uid?.value == uid
       else { throw ImapFailure.missing }
-      guard let size = info.size, size <= limit else { throw ImapFailure.tooLarge }
-      let raw = try await server.fetchRawMessage(identifier: UID(uid))
-      guard raw.count <= limit else { throw ImapFailure.tooLarge }
-      return raw
+      guard let size = info.size, (0...limit).contains(size) else { throw ImapFailure.tooLarge }
+      // SwiftMail 1.18 validates the UID, origin, section and a single literal only on
+      // ranged reads. Its Section([]) initializer substitutes part 1. Decode the pinned
+      // Section representation and fail closed if it no longer describes the whole message.
+      let whole = try JSONDecoder().decode(SwiftMail.Section.self, from: Data(#"{"numbers":[]}"#.utf8))
+      guard whole.components.isEmpty else { throw ImapFailure.unsupported }
+      do {
+        var raw = Data()
+        while true {
+          try Task.checkCancellation()
+          // Ask for one extra byte at the end, including when the last window was full.
+          let remaining = size - raw.count
+          let count = min(window, remaining + 1)
+          let part = try await server.fetchPart(
+            section: whole, of: UID(uid), offset: raw.count, count: count)
+          guard part.count <= limit - raw.count else { throw ImapFailure.tooLarge }
+          guard part.count == min(remaining, count) else { throw ImapFailure.rejected }
+          raw.append(part)
+          if part.count < count { return raw }
+        }
+      } catch PartialFetchError.messageNotFound {
+        throw ImapFailure.missing
+      } catch PartialFetchError.invalidResponse {
+        throw ImapFailure.rejected
+      }
     }
   }
 
@@ -585,6 +614,16 @@ extension RegistrationStore {
     connection: String, address: String, generation: String, folder: String, uidValidity: UInt32,
     uid: UInt32
   ) async throws -> [String: Any] {
+    let raw = try await originalMessage(
+      connection: connection, address: address, generation: generation, folder: folder,
+      uidValidity: uidValidity, uid: uid)
+    return ["data": raw.base64EncodedString()]
+  }
+
+  func originalMessage(
+    connection: String, address: String, generation: String, folder: String, uidValidity: UInt32,
+    uid: UInt32
+  ) async throws -> Data {
     guard Self.imapFolderName(folder), uidValidity > 0, uid > 0 else {
       throw RegistrationError.unavailable
     }
@@ -593,7 +632,8 @@ extension RegistrationStore {
         $0, password: $1, folder: folder, uidValidity: uidValidity, uid: uid,
         limit: Self.imapMessageLimit)
     }
-    return ["data": raw.base64EncodedString()]
+    guard raw.count <= Self.imapMessageLimit else { throw ImapFailure.tooLarge }
+    return raw
   }
 
   // The Content-Type and Content-Disposition fields of up to 20 messages, without their bodies.

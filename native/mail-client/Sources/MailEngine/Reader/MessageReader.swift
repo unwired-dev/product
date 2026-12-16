@@ -1,0 +1,201 @@
+import Foundation
+import MailContent
+import MailDomain
+
+/// A single open message. Only immutable presentation values go to the host.
+public actor MessageReader {
+  public nonisolated let body: ReaderBody
+  public nonisolated let attachments: [ReceivedAttachment]
+  private let validate: @Sendable () async throws -> Void
+  private let original: (IMAPMessageID, any MessageSource)?
+  private let sender: String?
+  private var closed = false
+  private var downloading: [String: Task<Data, any Error>] = [:]
+
+  public enum Policy: Sendable { case never, ask, always }
+  private let makeTransfer: @Sendable () -> any RemoteImages
+  private var transfer: (any RemoteImages)?
+  private var policy = Policy.never
+  private var consent = false
+  private var nearby: Set<Int> = []
+  private var pending: [String: Task<Data?, any Error>] = [:]
+  private var refused: Set<String> = []
+  private var loaded: [String: ReaderImage] = [:]
+  private var displayed: Set<Int> = []
+  private var attempts = 0
+  private var budget: ImageBudget
+
+  init(
+    body: ReaderBody, sender: String?, attachments: [ReceivedAttachment] = [],
+    original: (IMAPMessageID, any MessageSource)? = nil,
+    transfer: @escaping @Sendable () -> any RemoteImages,
+    validate: @escaping @Sendable () async throws -> Void
+  ) {
+    self.body = body
+    self.sender = sender
+    self.attachments = attachments
+    self.original = original
+    self.makeTransfer = transfer
+    self.validate = validate
+    budget = ImageBudget(inline: body.rich?.inlineImages ?? [:])
+  }
+
+  public static func open(
+    _ message: IMAPMessageID, from source: any MessageSource,
+    transfer: @escaping @Sendable () -> any RemoteImages
+  ) async throws -> MessageReader {
+    let mime = try await read(message, from: source)
+    let reader = try MessageReader(
+      body: mime.presentation(), sender: mime.sender, attachments: mime.attachments(),
+      original: (message, source),
+      transfer: transfer, validate: { try await source.validate() })
+    try await source.validate()
+    try Task.checkCancellation()
+    return reader
+  }
+
+  private static func read(_ message: IMAPMessageID, from source: any MessageSource) async throws
+    -> MIMEMessage
+  {
+    try Task.checkCancellation()
+    guard message.scope == source.scope else { throw MailboxFailure.invalidated }
+    let input = try await source.read(message)
+    try await source.validate()
+    try Task.checkCancellation()
+    guard input.message == message, source.scope == message.scope else {
+      throw MailboxFailure.invalidated
+    }
+    return try MIMEMessage(input)
+  }
+
+  private func check() throws {
+    try Task.checkCancellation()
+    guard !closed else { throw MailboxFailure.invalidated }
+  }
+
+  public func close() {
+    closed = true
+    for task in downloading.values { task.cancel() }
+    withdraw()
+  }
+
+  public func download(at index: Int, protecting files: Set<String> = []) async throws -> String {
+    try check()
+    guard let (message, source) = original, attachments.indices.contains(index) else {
+      throw MailboxFailure.unavailable
+    }
+    let descriptor = attachments[index]
+    guard descriptor.downloadable, downloading[descriptor.locator] == nil else {
+      throw MailboxFailure.unavailable
+    }
+    let task = Task {
+      let mime = try await Self.read(message, from: source)
+      try check()
+      return try mime.download(descriptor)
+    }
+    downloading[descriptor.locator] = task
+    defer { downloading[descriptor.locator] = nil }
+    let bytes = try await withTaskCancellationHandler {
+      try await task.value
+    } onCancel: {
+      task.cancel()
+    }
+    try check()
+    let file = try await source.save(name: descriptor.name, bytes: bytes, protecting: files)
+    do {
+      try await validate()
+      try check()
+      return file
+    } catch {
+      try await source.discard(file)
+      throw error
+    }
+  }
+
+  public func inspectLink(at index: Int) async throws -> LinkInspection {
+    try await validate()
+    try check()
+    guard let rich = body.rich, rich.linkRuns.indices.contains(index) else {
+      throw MailboxFailure.unavailable
+    }
+    return inspect(rich.link(at: index, displayed: displayed))
+  }
+
+  /// Unknown settings block even a one-time grant. An override belongs to this connection.
+  public func configure(
+    device: Policy?, connection: Policy? = nil, allowedSenders: Set<String> = []
+  ) {
+    policy = device.map { connection ?? $0 } ?? .never
+    if policy == .ask, let sender, !sender.isEmpty, allowedSenders.contains(sender) {
+      policy = .always
+    }
+    if policy == .never { consent = false }
+    if !authorized { withdraw() }
+  }
+
+  public func loadImages() {
+    if !closed, policy == .ask { consent = true }
+  }
+
+  private var authorized: Bool { !closed && (policy == .always || (policy == .ask && consent)) }
+
+  private func withdraw() {
+    for task in pending.values { task.cancel() }
+    loaded.removeAll()
+    displayed.removeAll()
+    budget = ImageBudget(inline: body.rich?.inlineImages ?? [:])
+  }
+
+  /// The isolated host reports occurrence indexes within one viewport of the visible area.
+  public func visibleImages(_ indexes: Set<Int>) {
+    guard let images = body.rich?.remoteImages else { return }
+    nearby = indexes.filter { images.indices.contains($0) }
+    let wanted = Set(nearby.map { images[$0] })
+    for (url, task) in pending where !wanted.contains(url) { task.cancel() }
+  }
+
+  public func remoteImage(at index: Int) async throws -> ReaderImage? {
+    try await validate()
+    try check()
+    guard authorized, nearby.contains(index), let images = body.rich?.remoteImages,
+      let url = URL(string: images[index], encodingInvalidCharacters: false)
+    else { return nil }
+    let key = images[index]
+    if let image = loaded[key] {
+      guard displayed.contains(index) || budget.reserve(image) else { return nil }
+      displayed.insert(index)
+      return image
+    }
+    guard !refused.contains(key), attempts < 20, pending.count < 6, pending[key] == nil else {
+      return nil
+    }
+    attempts += 1
+    let transport = transfer ?? makeTransfer()
+    transfer = transport
+    let task = Task {
+      try Task.checkCancellation()
+      return try await transport.image(url)
+    }
+    pending[key] = task
+    defer { pending[key] = nil }
+    let data = try await withTaskCancellationHandler {
+      try await task.value
+    } onCancel: {
+      task.cancel()
+    }
+    try await validate()
+    try check()
+    // Visibility cancels the transfer only when no occurrence of this URL is wanted.
+    // A refusal applies to every occurrence even if the initiating one scrolled away.
+    guard !task.isCancelled, authorized else { return nil }
+    var validation = ImageBudget()
+    guard let data, let image = validation.admit(data, remote: true) else {
+      refused.insert(key)
+      return nil
+    }
+    guard nearby.contains(index), budget.reserve(image) else { return nil }
+    displayed.insert(index)
+    loaded[key] = image
+    return image
+  }
+}
