@@ -128,9 +128,9 @@ extension AppleMailbox: WritableBodyStore {
     do { return try await access.body(id: id, readOnly: readOnly) } catch { throw failure(error) }
   }
 
-  public func cache(_ document: String, id: String, revision: MailboxRevision) async throws(MailboxFailure) {
+  public func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision) async throws(MailboxFailure) {
     guard revision.scope == scope else { throw .invalidated }
-    do { try await access.cache(document, id: id, revision: revision.number) } catch { throw failure(error) }
+    do { try await access.cache(document, id: id, protectedIDs: protectedIDs, revision: revision.number) } catch { throw failure(error) }
   }
 }
 

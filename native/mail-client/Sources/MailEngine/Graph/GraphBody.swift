@@ -68,7 +68,7 @@ extension GraphReader {
     return try await bytes(message, file: file, limit: 25 * 1024 * 1024)
   }
 
-  func body(_ id: String, revision: MailboxRevision?) async throws -> (ReaderBody, [ReceivedAttachment], MailboxFailure?) {
+  func body(_ id: String, admission: BodyAdmission?) async throws -> (ReaderBody, [ReceivedAttachment], MailboxFailure?) {
     let url = Self.root + "messages/\(id)?$select=id,body,hasAttachments"
     let message: Body = try decode(await request(.read(url)))
     guard message.id == id, ["html", "text"].contains(message.body.contentType) else {
@@ -114,12 +114,10 @@ extension GraphReader {
     guard !rendered.plainText.isEmpty || rendered.rich != nil || !attachments.isEmpty else {
       throw failure ?? MailboxFailure.unavailable
     }
-    if let revision, let store = transport as? any WritableBodyStore {
+    if let admission, let store = transport as? any WritableBodyStore {
       let cached = CachedBody(version: 2, id: id, text: text, html: html, excluded: nil,
         images: listed ? resolved : nil, attachments: listed ? attachments : nil)
-      let data = try JSONEncoder().encode(cached)
-      do { try await store.cache(String(decoding: data, as: UTF8.self), id: id, revision: revision) }
-      catch MailboxFailure.conflict { } // The worker revalidates the row before presenting these bytes.
+      try await admission.save(cached, in: store)
     }
     return (rendered, attachments, failure)
   }

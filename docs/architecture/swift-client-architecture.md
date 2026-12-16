@@ -450,7 +450,10 @@ Gmail sends the original query as the existing messages.list
 and marks a continuation after the first 50 results as limited. Opening an
 uncached Gmail match requests the [full message](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/get)
 and any separately stored [text part](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages.attachments/get).
+Windows opening the same Gmail result share the request and cache write.
 Only messages retained in a cached view can enter the encrypted body cache.
+Gmail and Graph writes protect the [recent Inbox working set](../../packages/mail-core/src/message-body.ts)
+from eviction.
 This covers text in search results. The [Gmail reader follow-up](https://github.com/unwired-dev/product/issues/4335)
 owns fresh Inbox arrivals and attachment descriptors.
 Graph reports the 1,000-result ceiling as limited. Pins list saved mail only.
@@ -465,7 +468,9 @@ and an Unpin wins a timestamp tie. No search index or result is synchronized.
 Bulk selection uses scoped IDs. Apply Archive, Trash or the read toggle once
 per connection. Each worker saves its intents together before reporting success.
 Read the changed count and failures separately. The initiating window can undo
-removals from the Inbox while the receipts are current. Reconnect the affected
+removals from the Inbox while the receipts are current. A later move of any
+message in a group invalidates that group's Undo, including across windows.
+Actions on unrelated messages in another window leave it available. Reconnect the affected
 workers to dispatch queued changes and report failures for each connection. [#4299](https://github.com/unwired-dev/product/issues/4299)
 owns pagination, progress and failure presentation across the replacement hosts.
 

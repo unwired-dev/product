@@ -25,11 +25,14 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   private(set) var pages = [Int]()
   private(set) var effects = 0
   private(set) var requests = 0
+  private(set) var bodyRequests = 0
+  private(set) var admissions = [[String]]()
   private(set) var savedBodies = [String: String]()
 
   func body(id: String, readOnly: Bool) -> String? { savedBodies[id] }
-  func cache(_ document: String, id: String, revision: MailboxRevision) throws(MailboxFailure) {
+  func cache(_ document: String, id: String, protectedIDs: [String], revision: MailboxRevision) throws(MailboxFailure) {
     guard try revision == read().revision else { throw .conflict }
+    admissions.append(protectedIDs)
     savedBodies[id] = document
   }
 
@@ -95,6 +98,9 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   private var tied: [String: Int] = [:]
   func received(_ id: String, at time: Int) { tied[id] = time }
 
+  private var onSearch: (@Sendable () async -> Void)?
+  func beforeSearchReply(_ action: @Sendable @escaping () async -> Void) { onSearch = action }
+
   private var onReply: (@Sendable () async -> Void)?
   func beforeReply(_ action: @Sendable @escaping () async -> Void) { onReply = action }
 
@@ -112,10 +118,12 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
     }
     switch request {
     case .search(let text):
-      guard text == "invoice" else { throw .invalidated }
+      guard text == "invoice" || text == "is:unread" else { throw .invalidated }
+      await onSearch?()
       return json(["messages": labels.keys.map { ["id": $0] }, "nextPageToken": "more"])
     case .body(let message, let part):
       guard message.scope == scope else { throw .invalidated }
+      bodyRequests += 1
       let bytes = Data("Invoice \(message.id)".utf8)
       if let part {
         guard part == "text" else { throw .invalidated }

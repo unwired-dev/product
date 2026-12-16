@@ -101,7 +101,7 @@ public actor MailboxWorker {
   private var published: InboxState?
   private var latest = (revision: -1, cacheOnly: false, publication: 0)
   let reads = ReadScheduler()
-  var gmail: GmailReader {
+  private var gmail: GmailReader {
     get throws {
       guard graph == nil, imap == nil, let transport = mailbox as? any GmailTransport else { throw MailboxFailure.invalidated }
       return GmailReader(transport: transport, reads: reads)
@@ -338,14 +338,15 @@ public actor MailboxWorker {
     else { throw MailboxFailure.invalidated }
   }
 
-  func bodyAccess(_ row: Row, in inbox: Inbox) async throws -> (cacheOnly: Bool, admission: MailboxRevision?) {
+  func bodyAccess(_ row: Row, in inbox: Inbox) async throws -> (cacheOnly: Bool, admission: BodyAdmission?) {
     let (base, state) = try await read(displayOnly: true)
     try validate(row, in: inbox)
     guard row.current(in: state) != nil, row.searchRevision == nil || row.searchRevision == base.revision.number
     else { throw MailboxFailure.invalidated }
     let retained = row.searchRevision == nil || state.messages.contains(where: row.message.identifies)
       || state.views?.contains { $0.messages.contains(where: row.message.identifies) } == true
-    return (base.cacheOnly, retained ? base.revision : nil)
+    let admission = retained ? BodyAdmission(revision: base.revision, inbox: state.projected, now: now()) : nil
+    return (base.cacheOnly, admission)
   }
 
   public func archive(_ row: Row, in inbox: Inbox) async throws -> Undo {
@@ -399,6 +400,18 @@ public actor MailboxWorker {
       return items
     }
     undoable[inbox.id] = nil
+    if change.destination != nil {
+      // A newer move supersedes a grouped restore if any of its messages moved again.
+      let moved = Set(rows.map { $0.message.id })
+      let relocations = published?.imap?.relocations
+      undoable = undoable.filter { _, receipt in
+        !receipt.items.contains { item in
+          if moved.contains(item.message.id) { return true }
+          guard let target = relocations?.last(where: { $0.from == item.message.id })?.to else { return false }
+          return moved.contains(target)
+        }
+      }
+    }
     guard items.count == rows.count, windows[inbox.id] != nil else { return nil }
     let receipt = Undo(items: items)
     undoable[inbox.id] = receipt
@@ -765,21 +778,22 @@ actor ReadScheduler {
   private var current: Task<Void, Error>?
   private var speculative: Task<Bool, Error>?
   private struct BodyLoad {
-    let task: Task<String?, Error>
+    let task: Task<CachedBody?, Error>
     var readers = Set<UUID>()
   }
-  private struct BodyKey: Hashable {
-    let message: String
-    let readOnly: Bool
+  enum BodyKey: Hashable {
+    case cache(String, readOnly: Bool)
+    case gmail(id: String, thread: String, receivedAt: String, revision: Int, cacheOnly: Bool)
   }
   private var bodies = [BodyKey: BodyLoad]()
 
-  func body(_ store: any CachedBodyStore, id message: String, readOnly: Bool) async throws -> String? {
-    let id = BodyKey(message: message, readOnly: readOnly)
+  func body(_ id: BodyKey, scope: MailboxScope, load operation: @escaping @Sendable () async throws -> CachedBody?)
+    async throws -> CachedBody?
+  {
     try Task.checkCancellation()
     let reader = UUID()
     var load = bodies[id] ?? BodyLoad(task: Task {
-      try await BodyReads.shared.load(store.scope) { try await store.body(id: message, readOnly: readOnly) }
+      try await BodyReads.shared.load(scope, operation: operation)
     })
     load.readers.insert(reader)
     bodies[id] = load

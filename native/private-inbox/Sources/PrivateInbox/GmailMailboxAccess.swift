@@ -284,12 +284,12 @@ extension GmailMailboxAccess {
     }
   }
 
-  public func cache(_ document: String, id: String, revision: Int) async throws {
+  public func cache(_ document: String, id: String, protectedIDs: [String], revision: Int) async throws {
     guard isMicrosoft || provider == .gmail else { throw PrivateInboxError.mailboxInvalidated }
     try await perform(preflight: true) {
       _ = try await store.commitMessageBody(connection: connection, address: owner.address,
         generation: generation, id: id, admission: ["document": document, "tier": "opened",
-          "protectedIds": [String](), "expectedRevision": Double(revision)])
+          "protectedIds": protectedIDs, "expectedRevision": Double(revision)])
     }
   }
 }

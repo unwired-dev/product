@@ -141,7 +141,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
 
 @Test func gmailOpensServerMatchesAndCachesOnlyListedBodies() async throws {
   let store = Gmail(count: 1)
-  let worker = await store.worker()
+  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 1_797_242_410_000 })
   try await worker.refresh()
   await store.change(["2"], to: ["INBOX"], event: "messagesAdded")
   await store.change(["3"], to: ["TRASH"], event: "messagesAdded")
@@ -149,10 +149,18 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let window = try SearchCoordinator(account: store.scope.account, profile: "personal", workers: [worker])
   let result = try await window.project(.inboxes, query: "invoice", online: true)
   #expect(result.online.map(\.id.message) == ["2", "1"])
-  for row in result.online {
-    #expect(try await window.reader(row.id).plainText == "Invoice \(row.id.message)")
-  }
+  let other = try SearchCoordinator(account: store.scope.account, profile: "personal", workers: [worker])
+  let listed = try #require(try await other.project(.inboxes).rows.first?.id)
+  let transient = try #require(result.online.first?.id)
+  #expect(try await window.reader(transient).plainText == "Invoice 2")
+  async let a = window.reader(listed)
+  async let b = other.reader(listed)
+  let bodies = try await [a, b]
+  #expect(bodies.map(\.plainText) == ["Invoice 1", "Invoice 1"])
+  #expect(await store.bodyRequests == 4)
+  #expect(await store.admissions == [["1"]])
   #expect(await Array(store.savedBodies.keys) == ["1"])
+  await other.close()
   #expect(try await window.project(.inboxes, query: "invoice").rows.map(\.id.message) == ["1"])
   await store.change((5...51).map(String.init), to: ["INBOX"], event: "messagesAdded")
   let inbox = try await worker.open(profile: "personal")
@@ -224,14 +232,23 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let worker = await store.worker()
   try await worker.refresh()
   let window = try SearchCoordinator(account: store.scope.account, profile: "personal", workers: [worker])
+  let (pending, started) = AsyncStream.makeStream(of: Void.self)
+  let (gate, release) = AsyncStream.makeStream(of: Void.self)
+  defer { release.finish() }
+  await store.beforeSearchReply {
+    started.yield()
+    for await _ in gate { break }
+  }
   let (saved, sink) = AsyncStream.makeStream(of: MailboxProjection.self)
   let online = Task {
     try await window.project(.inboxes, query: "is:unread", online: true) { sink.yield($0) }
   }
+  for await _ in pending { break }
   var updates = saved.makeAsyncIterator()
   let id = try #require(await updates.next()?.rows.first?.id)
   try await window.select([id])
   #expect(try await window.apply(.toggleRead).changed == 1)
+  release.finish()
   await #expect(throws: MailboxFailure.cancelled) { try await online.value }
   #expect(try await window.project(.inboxes, query: "is:unread").rows.isEmpty)
   await window.close()
@@ -273,6 +290,28 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
 }
 
 #if os(macOS)
+  @Test func graphMoveSupersedesAnotherWindowsRestore() async throws {
+    let store = try Outlook()
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let first = try await worker.open(profile: "personal")
+    let second = try await worker.open(profile: "personal")
+    var updates = first.snapshots.makeAsyncIterator()
+    let row = try #require(await updates.next()?.rows.first)
+    let receipt = try await worker.archive(row, in: first)
+    try await worker.reconnect()
+    let archived = try #require(try await worker.folder("ARCHIVE", in: second).first { $0.message.id == row.message.id })
+    #expect(try await worker.permits(receipt, in: first))
+    try await worker.organize(.trash, archived, in: second)
+    #expect(try await !worker.permits(receipt, in: first))
+    await #expect(throws: MailboxFailure.invalidated) { try await worker.undo(receipt, in: first) }
+    try await worker.reconnect()
+    #expect(try await worker.folder("TRASH", in: second).contains { $0.message.id == row.message.id })
+    await worker.close(first)
+    await worker.close(second)
+    await store.close()
+  }
+
   @Test func graphSearchDisclosesTerminalLimit() async throws {
     let store = try Outlook(messages: 1000, pageSize: 50)
     let worker = MailboxWorker(mailbox: store, profile: "personal")
