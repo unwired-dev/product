@@ -80,6 +80,7 @@ extension DraftDocument {
         guard let entry = try? decodeDraftValue(OutboxEntry.self, data),
           entry.id == entry.draft.id, entry.sendAt.isFinite, entry.message.size >= 0,
           entry.boundary != nil || entry.messageId != nil,
+          entry.state != .filing || entry.messageId != nil,
           entry.state != .waiting || entry.claim == nil,
           ![.sending, .filing].contains(entry.state) || entry.claim == .held else { return nil }
         try entry.draft.validate()

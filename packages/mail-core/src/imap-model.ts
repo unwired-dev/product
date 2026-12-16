@@ -7,6 +7,7 @@ import { recipientAddresses } from './drafts.ts';
 import { InvitationResponseSchema } from './invitation-record.ts';
 import {
   isMessageId,
+  MailboxOwnerSchema,
   MessageIdSchema,
   newMailSince,
   SynchronizationTime,
@@ -97,6 +98,7 @@ export type ImapAction = typeof ImapActionSchema.Type;
 
 // A change saved on this device until the server applies or refuses it, oldest first.
 const PendingSchema = Schema.Struct({
+  owner: Schema.optionalKey(MailboxOwnerSchema),
   id: Schema.NonEmptyString,
   action: ImapActionSchema,
   // The message as shown when the change was made; its UIDVALIDITY keeps the change from reaching

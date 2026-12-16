@@ -31,16 +31,8 @@ import MailDomain
     self.now = now
   }
 
-  private func supported(_ document: DraftDocument) throws -> [OutboxEntry] {
-    try document.entries.filter {
-      if $0.messageId == nil { return $0.state != .filing }
-      let provider = try vault.sender($0.draft.connection)?.provider
-      return provider == .imap || (provider == .microsoft && $0.state != .filing)
-    }
-  }
-
   public func list(profile: String) async throws -> [OutboxEntry] {
-    try supported(await repository.read().document).filter {
+    try await repository.read().document.entries.filter {
       try vault.profile($0.draft.connection) == profile
     }
   }
@@ -54,7 +46,14 @@ import MailDomain
       let mailbox = try vault.sender(draft.connection), mailbox.address == draft.from
     else { throw DraftFailure.stale }
     guard mailbox.access != .authorizationRequired else { throw DeliveryFailure.authorization }
-    if mailbox.provider == .imap, mailbox.access == .verified { try await requireSent(mailbox) }
+    // Admission can run offline. A missing listing waits for the live handoff check.
+    if mailbox.provider == .imap, mailbox.access == .verified, let smtp = vault as? any SMTPDelivery {
+      do {
+        let cached = try await smtp.imap(mailbox).read()
+        let folders = try IMAPState.decode(cached.document).folders
+        if !folders.isEmpty, folders.unique("sent") == nil { throw DeliveryFailure.sentFolder }
+      } catch MailboxFailure.unavailable { /* Recheck the live listing before submission. */ }
+    }
     for asset in draft.assets {
       guard asset.state == .complete, let digest = asset.digest,
         try await vault.bytes(id: asset.id, digest: digest).count == asset.size
@@ -175,7 +174,7 @@ import MailDomain
     let permitted: @MainActor () -> Bool = { [self] in active && generation == start }
     do {
       let document = try await repository.read().document
-      let entries = try supported(document)
+      let entries = try document.entries
       guard permitted() else { return }
       let abandoned = try document.abandoned
       let ids = Set(entries.map(\.id) + abandoned.map(\.id))
@@ -393,6 +392,9 @@ import MailDomain
         let worker = activeMailbox(store.scope) ?? MailboxWorker(mailbox: store, profile: profile)
         if worker.scope == store.scope { try? await worker.refreshSavedSent() }
       }
+    } catch DeliveryFailure.mailbox {
+      // SMTP already accepted this message. Removal retires the copy without
+      // giving a replacement connection permission to file it.
     } catch {
       let problem: DeliveryFailure = switch error {
       case MailboxFailure.authorizationRequired: .authorization

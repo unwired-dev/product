@@ -1,13 +1,18 @@
 import Foundation
 import MailDomain
-import MailEngine
+@testable import MailEngine
 import Testing
 
 // The provider accepts duplicate COPY and APPEND. Only the worker and Outbox
 // prevent repeats. A new worker sees just the encrypted-store contract.
 actor IMAPFixture: IMAPTransport, GmailHistoryStore {
-  nonisolated let scope = MailboxScope(account: "a", connection: "imap", epoch: "original", generation: "session")
+  nonisolated let scope: MailboxScope
   nonisolated let isIMAP = true
+  nonisolated let imapChoices: [String: String]
+  init(choices: [String: String] = [:], profile: String = "personal") {
+    imapChoices = choices
+    scope = MailboxScope(account: "a", connection: "imap", epoch: "original", generation: "session", profile: profile)
+  }
   private var document: String?
   private var revision = 0
   private var files = [String: String]()
@@ -17,12 +22,18 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   private var idle = false
   private var sent = 0
   private var ambiguous = false
+  private var combined = false
+  private var skipped = false
+  private var next = 4
   private(set) var changes = [String]()
 
   func reset() { validity += 1 }
   func useCopy() { mode = "UIDPLUS" }
   func copies(_ count: Int) { sent = count }
   func duplicateRole() { ambiguous = true }
+  func combineSentAndAll() { combined = true }
+  func skipShared() { skipped = true }
+  func reportNext(_ uid: Int) { next = uid }
   func waiting() -> Bool { idle }
   func closes() -> Int { closed }
 
@@ -67,10 +78,18 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
         ["name": "Other", "attributes": ["\\Sent", "\\Noselect"]],
       ]
       if ambiguous { folders.append(["name": "Second", "attributes": ["\\Sent"]]) }
+      if combined { folders[2]["attributes"] = ["\\Sent", "\\All"] }
+      if skipped {
+        folders.remove(at: 1)
+        return try json(["folders": folders, "skippable": ["s%v*D"]])
+      }
       return try json(["folders": folders, "skippable": []])
     case .examine(let name), .select(let name):
-      return try json(["uidValidity": name == "Saved" ? 9 : validity, "uidNext": 4, "messages": 450])
-    case .from: return try json(["messages": []])
+      return try json(["uidValidity": name == "Saved" ? 9 : validity, "uidNext": next, "messages": 450])
+    case .from:
+      var arrival = row
+      arrival["uid"] = next
+      return try json(["messages": [arrival]])
     case .newest(let count, _):
       #expect(count == 200)
       return try json(["messages": [row]])
@@ -94,8 +113,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       try await Task.sleep(for: .seconds(600))
       throw MailboxFailure.unavailable
     case .flags(let uids): return try json(["flags": [["uid": uids[0], "flags": []]]])
-    case .move:
+    case .move(_, let destination):
       changes.append("move")
+      if destination == imapChoices["junk"] { return try json([:]) }
       throw MailboxFailure.unavailable
     case .copy:
       changes.append("copy")
@@ -108,6 +128,44 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
     }
     return try json([:])
   }
+}
+
+@Test func imapHistorySettlementAndChosenSpam() async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved", "trash": "Filed"])
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let query = "from:pat after:2026/01/01 status before:2026-02-30"
+  #expect(try await worker.search(query, in: inbox).count == 2)
+  func sent() async throws -> MailboxWorker.Row {
+    try #require(try await worker.historyPage(0, in: inbox, folder: "Filed").first)
+  }
+  let first = try await sent()
+  #expect(first.message.recipients == ["sam@example.org"])
+  try await worker.organize(.read, first, in: inbox)
+  try await worker.reconnect()
+  let fresh = try await sent()
+  #expect(!fresh.message.unread)
+  try await worker.organize(.spam, fresh, in: inbox)
+  try await worker.reconnect()
+  #expect(await store.changes == ["flag", "move"])
+  #expect(try await worker.historyPage(0, in: inbox, folder: "Filed").isEmpty)
+  await store.skipShared()
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await worker.historyPage(0, in: inbox, folder: "Saved").count == 1)
+}
+
+@Test func imapCombinedSentAndAllOmitsRecipients() async throws {
+  let store = IMAPFixture()
+  await store.combineSentAndAll()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let rows = try await worker.folder("Filed", in: inbox)
+  let history = try await worker.historyPage(0, in: inbox, folder: "Filed")
+  let search = try await worker.search("from:pat after:2026/01/01 status before:2026-02-30", in: inbox)
+  #expect(rows.count == 1 && history.count == 1 && search.count == 3)
+  #expect((rows + history + search).allSatisfy { $0.message.recipients == nil })
 }
 
 @Test(.timeLimit(.minutes(1))) func imapResetSearchAndCancellation() async throws {
@@ -137,6 +195,14 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   #expect(await store.changes.isEmpty)
   let current = try #require(await updates.next())
   #expect(current.rows.first?.message.id == "8.3.INBOX" && current.pending == 0)
+  // The range FETCH sees UID 5 after EXAMINE. Neither that race nor a
+  // subsequent missing UIDNEXT may cause a repeated arrival.
+  for next in [5, 0] {
+    await store.reportNext(next)
+    try await worker.refresh(allowBackfill: { false })
+    let state = try IMAPState.decode(await store.read().document)
+    #expect(state.cache("INBOX")?.uidNext == 6)
+  }
 }
 
 @Test(arguments: [true, false]) func imapInterruptedMove(copy: Bool) async throws {
@@ -188,18 +254,32 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       import {readFileSync} from 'node:fs'
       import {deepStrictEqual, strictEqual} from 'node:assert'
       import * as Effect from 'effect/Effect'
-      import {decodeDocument} from './src/imap-model.ts'
+      import {decodeDocument, encodeDocument} from './src/imap-model.ts'
       const document = Effect.runSync(decodeDocument(readFileSync(0, 'utf8')))
       strictEqual(document.history.length, 4)
       strictEqual(document.pending[0].attempts, 1)
       deepStrictEqual(document.pending[0].copied, {uidValidity: 9, uid: 20})
+      strictEqual(document.pending[0].owner.profile, 'personal')
+      process.stdout.write(Effect.runSync(encodeDocument(document)))
       """]
     let input = Pipe()
+    let output = Pipe()
+    process.standardOutput = output
     process.standardInput = input
     try process.run()
     try input.fileHandleForWriting.write(contentsOf: Data(text.utf8))
     try input.fileHandleForWriting.close()
+    let rewritten = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     process.waitUntilExit()
     #expect(process.terminationStatus == 0)
+    let moved = IMAPFixture(profile: "work")
+    _ = try await moved.commit(document: rewritten, expectedRevision: moved.read().revision)
+    let other = MailboxWorker(mailbox: moved, profile: "work")
+    let window = try await other.open(profile: "work")
+    var snapshots = window.snapshots.makeAsyncIterator()
+    let snapshot = try #require(await snapshots.next())
+    #expect(snapshot.rows.count == 1 && snapshot.pending == 0 && snapshot.cacheOnly)
+    await #expect(throws: MailboxFailure.invalidated) { try await other.reconnect() }
+    #expect(await moved.changes.isEmpty)
   }
 #endif

@@ -37,6 +37,39 @@ extension IMAPState {
 
   var names: Set<String> { Set((history ?? []).flatMap { $0.segments.map(\.name) }) }
   var downloaded: Int { (history ?? []).flatMap(\.segments).reduce(0) { $0 + $1.count } }
+
+  // Rewrite only the page containing this UID. Queue settlement publishes
+  // the new segment and retires its predecessor in the same revision.
+  mutating func settleHistory(_ item: Intent, store: any GmailHistoryStore) async throws -> [String: String] {
+    let message = item.message
+    guard let index = history?.firstIndex(where: {
+      $0.uidValidity == message.uidValidity && $0.folder.utf8.elementsEqual(message.folder.utf8)
+    }), var pass = history?[index] else { return [:] }
+    if item.action.destination != nil { pass.bodies?.removeAll { $0 == message.id } }
+    var files = [String: String]()
+    for page in pass.segments.indices {
+      var rows = try await pass.page(page, from: store)
+      guard let row = rows.firstIndex(where: { $0.uid == message.uid }) else { continue }
+      if item.action.destination != nil {
+        rows[row].left = true
+        rows[row].recipients = []
+      } else {
+        item.action.apply(to: &rows[row])
+      }
+      pass.segments[page] = try History.segment(rows, files: &files)
+      break
+    }
+    history?[index] = pass
+    return files
+  }
+}
+
+extension IMAPState.History {
+  static func segment(_ rows: [IMAPState.Message], files: inout [String: String]) throws -> Segment {
+    let name = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+    files[name] = String(decoding: try JSONEncoder().encode(rows), as: UTF8.self)
+    return .init(name: name, count: rows.count, newest: rows.map(\.receivedAt).max())
+  }
 }
 
 extension IMAPReader {
@@ -68,18 +101,13 @@ extension IMAPReader {
       top: page.uidNext, above: 1, below: page.uidNext, total: page.total)
     let checking = history.checking
     var files = [String: String]()
-    func segment(_ rows: [IMAPState.Message]) throws -> IMAPState.History.Segment {
-      let name = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
-      files[name] = String(decoding: try JSONEncoder().encode(rows), as: UTF8.self)
-      return .init(name: name, count: rows.count, newest: rows.map(\.receivedAt).max())
-    }
     if let index = checking {
       let present = Set(page.present)
       let kept = known.filter { present.contains($0.uid) }
       let removed = Set(known.filter { !present.contains($0.uid) }.map(\.id))
       history.bodies?.removeAll { removed.contains($0) }
       if kept.isEmpty { history.segments.remove(at: index) }
-      else if kept.count != known.count { history.segments[index] = try segment(kept) }
+      else if kept.count != known.count { history.segments[index] = try IMAPState.History.segment(kept, files: &files) }
       let next = kept.isEmpty ? index : index + 1
       history.checking = next < history.segments.count ? next : nil
       if index > 0 && page.total < history.total && !history.segments.isEmpty { history.checking = 0 }
@@ -88,9 +116,9 @@ extension IMAPReader {
         $0.uid >= max(page.below, history.above) && $0.uid < history.below
       }) else { throw MailboxFailure.unavailable }
       let rows = try IMAPState.rows(page.messages, folder: folder, validity: page.uidValidity,
-        limit: 500, sent: state.folders.unique("sent") == folder)
+        limit: 500, sent: state.folders.retainsRecipients(in: folder))
       if !rows.isEmpty {
-        history.segments.append(try segment(rows))
+        history.segments.append(try IMAPState.History.segment(rows, files: &files))
         if rows.first?.recipients != nil { history.addressed = true }
       }
       history.below = max(history.above, page.below)

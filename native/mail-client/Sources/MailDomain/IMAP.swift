@@ -16,6 +16,7 @@ public enum IMAPRequest: Sendable {
 
 public protocol IMAPTransport: MailboxStore {
   var isIMAP: Bool { get }
+  var imapChoices: [String: String] { get }
   func imap(_ request: IMAPRequest, session: String) async throws -> Data
   func closeIMAP(_ session: String) async
 }

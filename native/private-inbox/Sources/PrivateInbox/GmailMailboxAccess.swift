@@ -29,6 +29,7 @@ public struct MailboxSnapshot: Sendable {
   private let gate: RegistrationOperationGate
   public let connection: String
   public var profile: String { owner.profile }
+  public var imapChoices: [String: String] { owner.choices }
   public var account: String { owner.account }
   public var epoch: String? { owner.epoch }
   public var generation: String { owner.generation }
@@ -47,6 +48,7 @@ public struct MailboxSnapshot: Sendable {
     let generation: String
     let profile: String
     let profiles: Data?
+    let choices: [String: String]
 
     @MainActor init(
       _ store: RegistrationStore, account: String, connection: String, provider: MailProvider = .gmail,
@@ -63,6 +65,7 @@ public struct MailboxSnapshot: Sendable {
       generation = store.mailboxGeneration(connection).uuidString
       profile = try store.profile(of: mailbox, saved: saved)
       profiles = saved.profiles
+      choices = provider == .imap ? try store.imapChoices(for: mailbox, saved: saved) : [:]
       // Stale work must not start authorization recovery for a replacement connection.
       if let expected, self != expected { throw PrivateInboxError.mailboxInvalidated }
       guard mailbox.authorizationNeeded != true else { throw AuthorizationFailure.grantRefused }

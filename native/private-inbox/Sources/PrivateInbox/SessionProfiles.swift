@@ -142,6 +142,16 @@ private struct ProfileState {
 }
 
 extension RegistrationStore {
+  func imapChoices(for connection: MailboxConnection, saved: SavedRegistration) throws -> [String: String] {
+    struct Choices: Decodable { let folders: [MailboxFoldersRecord]? }
+    guard let data = saved.profiles, let epoch = connection.epoch,
+      let choices = try JSONDecoder().decode(Choices.self, from: data).folders, !choices.isEmpty else { return [:] }
+    let record = try publishedVault().ring.identifier("mailbox", connection.receipt.account)
+    let current = choices.filter { $0.record == record && $0.epoch == epoch }
+    guard current.count == 1, let choice = current.first else { return [:] }
+    return ["junk": choice.junk, "trash": choice.trash].compactMapValues { $0 }
+  }
+
   func profile(of connection: MailboxConnection, saved: SavedRegistration) throws -> String {
     let state = try ProfileState(saved.profiles)
     guard state.hasNonDefaultOwner else { return "default" }

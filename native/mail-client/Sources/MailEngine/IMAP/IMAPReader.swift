@@ -61,7 +61,7 @@ struct IMAPReader: Sendable {
     let skippable: [String]
 
     init(_ raw: Response) throws {
-      skippable = raw.skippable
+      skippable = raw.skippable.map(Self.fold)
       folders = raw.folders.map { item in
         let inbox = item.name.utf8.count == 5 && item.name.lowercased() == "inbox"
         let attributes = Set(item.attributes.map { $0.lowercased() })
@@ -75,10 +75,28 @@ struct IMAPReader: Sendable {
         folders.allSatisfy({ !$0.name.isEmpty && $0.delimiter != "" }) else { throw MailboxFailure.unavailable }
     }
 
-    func retains(_ name: String) -> Bool {
+    private static func fold(_ value: String) -> String {
+      value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+
+    // Both LIST wildcards can cover a skipped namespace. Overmatching and
+    // exhaustion of the shared comparison budget must preserve local mail.
+    func retains(_ name: String, budget: inout Int) -> Bool {
+      if name == "INBOX" { return true }
       if let folder = folders.first(where: { $0.name.utf8.elementsEqual(name.utf8) }) { return folder.selectable }
+      let text = Self.fold(name)
       return skippable.contains { pattern in
-        pattern.hasSuffix("*") ? name.utf8.starts(with: pattern.utf8.dropLast()) : name.utf8.elementsEqual(pattern.utf8)
+        budget -= (pattern.utf8.count + 1) * (text.utf8.count + 1)
+        if budget < 0 { return true }
+        let parts = pattern.components(separatedBy: CharacterSet(charactersIn: "*%"))
+        guard parts.count > 1, let first = parts.first, let last = parts.last else { return text == pattern }
+        guard text.hasPrefix(first), text.hasSuffix(last) else { return false }
+        var rest = text.dropFirst(first.count)
+        for part in parts.dropFirst().dropLast() where !part.isEmpty {
+          guard let found = rest.range(of: part) else { return false }
+          rest = rest[found.upperBound...]
+        }
+        return rest.hasSuffix(last)
       }
     }
   }
@@ -125,17 +143,19 @@ struct IMAPReader: Sendable {
       var state = original
       state.folders = listing.folders
       state.capabilities = .init(moves: !capabilities.isDisjoint(with: ["MOVE", "UIDPLUS"]), idle: capabilities.contains("IDLE"))
-      state.mailboxes.removeAll { !listing.retains($0.name) }
-      state.history?.removeAll { !listing.retains($0.folder) }
+      var budget = 1 << 24
+      state.mailboxes.removeAll { !listing.retains($0.name, budget: &budget) }
+      state.history?.removeAll { !listing.retains($0.folder, budget: &budget) }
       let selected: Selection = try await session.read(.examine(folder))
       guard selected.uidValidity > 0, selected.messages >= 0 else { throw MailboxFailure.unavailable }
       let count = min(selected.messages, 200)
       let previous = state.cache(folder)
-      let sent = listing.folders.unique("sent") == folder
+      let sent = listing.folders.retainsRecipients(in: folder)
       var merged = [UInt32: IMAPState.Message]()
-      if let previous, previous.uidValidity == selected.uidValidity, previous.uidNext > 0,
+      if let previous, previous.uidValidity == selected.uidValidity,
+        let start = UInt32(exactly: previous.uidNext), start > 0,
         previous.messages.allSatisfy({ ($0.recipients != nil) == sent }),
-        selected.uidNext >= previous.uidNext, selected.uidNext - previous.uidNext <= 200, count > 0 {
+        selected.uidNext >= start, selected.uidNext - start <= 200, count > 0 {
         if !previous.messages.isEmpty {
           let flags: Flags = try await session.read(.flags(previous.messages.map(\.uid)))
           let known = Dictionary(uniqueKeysWithValues: previous.messages.map { ($0.uid, $0) })
@@ -148,8 +168,8 @@ struct IMAPReader: Sendable {
             merged[row.uid] = row
           }
         }
-        if selected.uidNext > previous.uidNext {
-          let arrivals: Envelopes = try await session.read(.from(previous.uidNext))
+        if selected.uidNext > start {
+          let arrivals: Envelopes = try await session.read(.from(start))
           for row in try IMAPState.rows(arrivals.messages, folder: folder, validity: selected.uidValidity, limit: 200, sent: sent)
             where row.uid >= previous.uidNext { merged[row.uid] = row }
         }
@@ -163,8 +183,11 @@ struct IMAPReader: Sendable {
       let messages = merged.values.sorted { $0.uid > $1.uid }.prefix(200).sorted { $0.receivedAt > $1.receivedAt }
       state.mailboxes.removeAll { $0.name == folder }
       state.history?.removeAll { $0.folder == folder && $0.uidValidity != selected.uidValidity }
-      let cache = IMAPState.Cache(uidValidity: selected.uidValidity, uidNext: selected.uidNext,
-        messages: messages, whole: messages.count == selected.messages ? true : nil, synchronizedAt: started)
+      let prior = previous.flatMap { $0.uidValidity == selected.uidValidity ? $0.uidNext : nil } ?? 0
+      let next = max(prior, UInt64(selected.uidNext), merged.keys.max().map { UInt64($0) + 1 } ?? 0)
+      let whole = messages.filter { $0.uid < selected.uidNext }.count >= selected.messages
+      let cache = IMAPState.Cache(uidValidity: selected.uidValidity, uidNext: next,
+        messages: messages, whole: whole ? true : nil, synchronizedAt: started)
       state.mailboxes.insert(.init(name: folder, cache: cache), at: folder == "INBOX" || state.mailboxes.first?.name != "INBOX" ? 0 : 1)
       if state.mailboxes.count > 9 { state.mailboxes.removeLast() }
       guard folder == "INBOX", let previous, previous.uidValidity == cache.uidValidity,
@@ -210,7 +233,8 @@ struct IMAPReader: Sendable {
     let remainder = query.words.joined(separator: " ")
     guard query.attachment || !query.fields.isEmpty || !remainder.isEmpty else { throw MailboxFailure.invalidated }
     return try await session { session in
-      let folders = state.folders.filter { $0.selectable && Set($0.roles).isDisjoint(with: ["junk", "trash"]) }
+      let folders = state.folders.resolving(transport.imapChoices)
+        .filter { $0.selectable && Set($0.roles).isDisjoint(with: ["junk", "trash"]) }
         .sorted { $0.priority < $1.priority }
       var rows = [IMAPState.Message]()
       var limited = folders.count > 50
@@ -224,7 +248,7 @@ struct IMAPReader: Sendable {
         let envelopes: Envelopes = try await session.read(.envelopes(page.uids))
         guard envelopes.messages.allSatisfy({ page.uids.contains($0.uid) }) else { throw MailboxFailure.unavailable }
         let matches = try IMAPState.rows(envelopes.messages, folder: folder.name, validity: page.uidValidity,
-          limit: 50, sent: state.folders.unique("sent") == folder.name)
+          limit: 50, sent: state.folders.retainsRecipients(in: folder.name))
         rows += matches.filter { !query.attachment || $0.attachment == true }
       }
       return (rows.sorted { $0.receivedAt > $1.receivedAt }, limited)

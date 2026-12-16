@@ -45,6 +45,7 @@ import Testing
   var discarded = true
   var access = SessionMailbox.Access.verified
   var epoch = "original"
+  var removed = false
   var verifications = 0
   var claims = [String]()
   var claimedElsewhere = false
@@ -74,7 +75,8 @@ import Testing
   }
 
   func sender(_ connection: String) throws -> DeliveryMailbox? {
-    DeliveryMailbox(connection: connection, address: "from@example.org", epoch: epoch,
+    guard !removed else { return nil }
+    return DeliveryMailbox(connection: connection, address: "from@example.org", epoch: epoch,
       generation: "session", provider: provider, access: access)
   }
 
@@ -712,8 +714,27 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   let vault = DeliveryFixture()
   vault.provider = .imap
   let entry = try await vault.admit()
+  #expect(await vault.server.closes() == 0)
   vault.time = entry.sendAt
   await vault.server.duplicateRole()
   #expect(try await vault.run()?.problem == .sentFolder)
   #expect(vault.submissions.isEmpty)
+}
+
+@Test @MainActor func smtpRemovalRetiresOnlyAcceptedMail() async throws {
+  let vault = DeliveryFixture()
+  vault.provider = .imap
+  let first = try await vault.admit()
+  vault.time = first.sendAt
+  #expect(try await vault.run()?.state == .filing)
+  let second = try await vault.admit()
+  vault.time = second.sendAt
+  vault.removed = true
+  let failed = try #require(try await vault.run())
+  #expect(failed.id == second.id && failed.problem == .mailbox)
+  #expect(try await vault.reopen().list(profile: "personal").count == 1)
+  vault.removed = false
+  vault.epoch = "replacement"
+  #expect(try await vault.run() == failed)
+  #expect(vault.submissions.count == 1 && vault.appended.count == 1)
 }

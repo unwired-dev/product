@@ -6,7 +6,7 @@ import MailDomain
 struct IMAPState: Codable, Sendable {
   struct Folder: Codable {
     let name: String
-    let roles: [String]
+    var roles: [String]
     let selectable: Bool
     let delimiter: String?
     var priority: Int { name == "INBOX" ? 0 : roles.isEmpty ? 2 : 1 }
@@ -41,7 +41,8 @@ struct IMAPState: Codable, Sendable {
   }
 
   struct Cache: Codable {
-    let uidValidity, uidNext: UInt32
+    let uidValidity: UInt32
+    let uidNext: UInt64
     var messages: [Message]
     let whole: Bool?
     let synchronizedAt: String?
@@ -136,6 +137,21 @@ struct IMAPState: Codable, Sendable {
 }
 
 extension [IMAPState.Folder] {
+  // Choices are specific to this connection incarnation. Never persist them as LIST attributes.
+  func resolving(_ choices: [String: String]) -> Self {
+    var result = self
+    for role in ["junk", "trash"] {
+      guard let name = choices[role], !contains(where: { $0.selectable && $0.roles.contains(role) }),
+        let index = firstIndex(where: { $0.selectable && $0.name.utf8.elementsEqual(name.utf8) }) else { continue }
+      result[index].roles.append(role)
+    }
+    return result
+  }
+
+  func retainsRecipients(in name: String) -> Bool {
+    unique("sent") == name && !contains { $0.name == name && $0.roles.contains("all") }
+  }
+
   func unique(_ role: String) -> String? {
     let matches = filter { $0.selectable && $0.roles.contains(role) }
     return matches.count == 1 ? matches[0].name : nil

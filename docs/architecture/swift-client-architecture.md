@@ -326,7 +326,9 @@ the Inbox and eight recent folder windows of up to 200 envelopes each.
 commits up to 500 rows with each cursor and checks saved UIDs for expunges.
 A UIDVALIDITY change retires that folder’s old windows and history. Online
 search takes at most 50 matches in each of 50 selectable folders outside
-Junk and Trash. Check `searchLimited` before presenting a complete result.
+Junk and Trash. Use the connection’s saved folder choices only for roles
+the server leaves unassigned. A combined Sent and All Mail folder never
+supplies recipient history. Check `searchLimited` before presenting a complete result.
 The active connection owns one cancellable `watchIMAP()` task. Cancel it
 on background or removal. Keep foreground refresh and polling available
 when the server lacks IDLE.
@@ -336,9 +338,15 @@ checks the current destination role and the source generation and UID.
 A dispatched MOVE or COPY with no saved mapping needs explicit discard.
 With UIDPLUS the worker saves COPYUID before checking the destination and
 deleting just the source UID. Reopening this step cannot repeat COPY.
+Queue settlement updates the affected history segment in the same commit.
+The maintained codec preserves each Swift action’s Profile and connection
+binding. A queue with missing or mismatched ownership permits cached
+display only and leaves its actions untouched.
 
 The [Outbox](#gmail-outbox) freezes the Message-ID and all recipients.
-A verified sender needs a unique selectable Sent folder at handoff.
+Admission can use the cached listing offline. A verified sender needs a
+unique selectable Sent folder at handoff. Removing the connection retires
+an accepted copy and leaves unsent mail editable.
 SMTP receives To, Cc and Bcc in the envelope and no Bcc header.
 Acceptance commits `filing` before a Sent lookup and optional APPEND of the
 original MIME. If APPEND loses its reply, the next pass searches first.

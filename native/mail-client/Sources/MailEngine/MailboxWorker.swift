@@ -148,8 +148,9 @@ public actor MailboxWorker {
       if blockedMove?.id != head.id { blockedMove = (head.id, UUID()) }
     } else { blockedMove = nil }
     var imapRoles = [String: String]()
+    let resolved = folderState?.folders.resolving(imap?.transport.imapChoices ?? [:])
     for role in ["archive", "trash", "junk", "sent", "drafts"] {
-      imapRoles[role] = folderState?.folders.unique(role)
+      imapRoles[role] = resolved?.unique(role)
     }
     let inbox = folderState?.cache("INBOX")?.messages
     for (id, window) in windows {
@@ -182,7 +183,7 @@ public actor MailboxWorker {
       guard document.document != nil || document.revision.number == 0 else { throw MailboxFailure.unavailable }
       if imap != nil {
         var state = try IMAPState.decode(document.document)
-        if state.pending?.contains(where: { $0.owner != nil && $0.owner != owner }) == true {
+        if state.pending?.contains(where: { $0.owner != owner }) == true {
           guard displayOnly, scope.profile == owner.profile else { throw MailboxFailure.invalidated }
           state.pending = nil
           return (MailboxDocument(revision: document.revision, document: nil, cacheOnly: true), state.snapshot())
@@ -223,14 +224,19 @@ public actor MailboxWorker {
   }
 
   // Reapply just this transition to the winning document. Never replay a provider call.
-  private func update<Value>(expectedRevision: Int? = nil, _ change: (inout InboxState) throws -> Value) async throws -> Value {
+  private func update<Value>(expectedRevision: Int? = nil, settling: IMAPState.Intent? = nil,
+    _ change: (inout InboxState) throws -> Value) async throws -> Value {
     var conflicts = 0
     while true {
       do {
         var (base, state) = try await read()
         guard expectedRevision == nil || base.revision.number == expectedRevision else { throw MailboxFailure.invalidated }
         let result = try change(&state)
-        try await commit(state, over: base)
+        var files: [String: String]?
+        if let settling, let store = mailbox as? any GmailHistoryStore {
+          files = try await state.imap?.settleHistory(settling, store: store)
+        }
+        try await commit(state, over: base, files: files)
         return result
       } catch MailboxFailure.conflict where conflicts < 2 { conflicts += 1 }
     }
@@ -266,7 +272,7 @@ public actor MailboxWorker {
       let id = UUID()
       try await changeIMAP(expectedRevision: row.searchRevision) { state in
         guard row.current(in: state.snapshot()) != nil else { throw MailboxFailure.invalidated }
-        try state.enqueue(action, id: id, message: message, owner: owner)
+        try state.enqueue(action, id: id, message: message, owner: owner, choices: imap?.transport.imapChoices ?? [:])
       }
       guard Pending.Change(action).remove.contains("INBOX"), message.folder == "INBOX" else { return nil }
       undoable[inbox.id] = id
@@ -872,8 +878,9 @@ extension MailboxWorker {
     }
   }
 
-  private func changeIMAP(expectedRevision: Int? = nil, _ operation: (inout IMAPState) throws -> Void) async throws {
-    try await update(expectedRevision: expectedRevision) { state in
+  private func changeIMAP(expectedRevision: Int? = nil, settling: IMAPState.Intent? = nil,
+    _ operation: (inout IMAPState) throws -> Void) async throws {
+    try await update(expectedRevision: expectedRevision, settling: settling) { state in
       guard var current = state.imap else { throw MailboxFailure.invalidated }
       try operation(&current)
       state = current.snapshot()
@@ -925,7 +932,8 @@ extension MailboxWorker {
       } catch is IMAPFailure {
         outcome = .refused
       }
-      try await changeIMAP { current in
+      let settling: IMAPState.Intent? = if case .applied = outcome { head } else { nil }
+      try await changeIMAP(settling: settling) { current in
         var expected = head
         if head.action.destination != nil && current.pending?.first?.attempts == 1 { expected.attempts = 1 }
         guard current.pending?.first == expected else { throw MailboxFailure.conflict }

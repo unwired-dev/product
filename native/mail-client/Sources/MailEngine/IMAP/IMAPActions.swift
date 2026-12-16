@@ -54,7 +54,8 @@ extension IMAPState {
     }
   }
 
-  mutating func enqueue(_ action: GmailAction, id: UUID, message: Message, owner: MailboxOwner) throws {
+  mutating func enqueue(_ action: GmailAction, id: UUID, message: Message, owner: MailboxOwner,
+    choices: [String: String] = [:]) throws {
     let kind = Pending.Change(action).kind
     let role = Action(kind: kind, destination: nil).role
     let destination: String?
@@ -63,7 +64,7 @@ extension IMAPState {
       guard from == message.folder else { throw MailboxFailure.invalidated }
       destination = to
     case .restore: destination = "INBOX"
-    default: destination = role.flatMap(folders.unique)
+    default: destination = role.flatMap(folders.resolving(choices).unique)
     }
     let item = Intent(id: id.uuidString, action: .init(kind: kind, destination: destination),
       message: message, attempts: 0, owner: owner)
@@ -119,7 +120,7 @@ extension IMAPReader {
       if let destination = item.action.destination {
         let listing = try await session.listing()
         guard listing.folders.contains(where: { $0.selectable && $0.name.utf8.elementsEqual(destination.utf8) }),
-          item.action.role.map({ listing.folders.unique($0) == destination }) ?? true
+          item.action.role.map({ listing.folders.resolving(transport.imapChoices).unique($0) == destination }) ?? true
         else { return .refused }
         if let copy = item.copied {
           guard capabilities.contains("UIDPLUS") else { throw MailboxFailure.unavailable }

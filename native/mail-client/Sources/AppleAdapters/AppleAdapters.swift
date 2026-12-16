@@ -7,11 +7,13 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
   public let scope: MailboxScope
   public let isMicrosoft: Bool
   public let isIMAP: Bool
+  public let imapChoices: [String: String]
 
   @MainActor public init(_ access: GmailMailboxAccess) {
     self.access = access
     isMicrosoft = access.isMicrosoft
     isIMAP = access.isIMAP
+    imapChoices = access.imapChoices
     scope = MailboxScope(
       account: access.account, connection: access.connection, epoch: access.epoch,
       generation: access.generation, profile: access.profile)
