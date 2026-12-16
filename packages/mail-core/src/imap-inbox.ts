@@ -707,14 +707,13 @@ const flagStores = {
   unstar: { flag: 'flagged', set: false },
 } as const;
 
-const roleChanged = (change: ImapPending, folders: readonly ImapFolder[]) => {
-  const role = change.action.kind === 'spam' ? 'junk' : change.action.kind;
-  return (
-    (role === 'archive' || role === 'trash' || role === 'junk') &&
-    moves(change.action) &&
-    change.undoing !== true &&
-    imapRoleFolder(folders, role) !== change.action.destination
-  );
+const moveRole = ({ action, undoing }: ImapPending) => {
+  const role = action.kind === 'spam' ? 'junk' : action.kind;
+  return undoing !== true &&
+    moves(action) &&
+    (role === 'archive' || role === 'trash' || role === 'junk')
+    ? ({ role, destination: action.destination } as const)
+    : undefined;
 };
 
 // The server's answer to one change: decoded, or a refusal that repeating cannot change.
@@ -2898,6 +2897,33 @@ export function createImapInbox(
   const requireCurrent = (scope: Scope) =>
     current(scope) ? Effect.void : Effect.fail(changedOwner);
 
+  // Another action can drain an offline retry before load refreshes LIST.
+  // Only an explicit retry rechecks the role. An original COPY is already underway.
+  const recheckCopyRole = Effect.fnUntraced(function* (
+    scope: Scope,
+    session: Readonly<{ session: string }>,
+    head: ImapPending,
+  ) {
+    const target = moveRole(head);
+    if (
+      target === undefined ||
+      initialAttempt(head.message.id, head.action).copied === undefined
+    ) {
+      return;
+    }
+    const listed = yield* decoded(
+      () => native.imapListFolders(scope, session),
+      decodeListedFolders,
+    );
+    const folders = withChosenRoles(
+      folderListing(listed.folders, []).folders,
+      chosen,
+    );
+    if (imapRoleFolder(folders, target.role) !== target.destination) {
+      return yield* refusal('rejected', 'Folder role changed');
+    }
+  });
+
   // Applies one saved change in a session of its own. A change command is sent only once SELECT
   // confirms the folder's UIDVALIDITY and the message is still there; a saved copy receipt
   // finishes its move by deleting only the source.
@@ -3029,6 +3055,7 @@ export function createImapInbox(
 
         let copyDeleted = false;
         if (moves(action) && copied !== undefined) {
+          yield* recheckCopyRole(scope, session, head);
           yield* enter(action.destination, copied.uidValidity, true);
           const flags = yield* flagsOf(copied.uid);
           if (flags === undefined) {
@@ -3278,12 +3305,12 @@ export function createImapInbox(
       render();
       return undefined;
     }
-    // A user retry carries a previous COPYUID, but its destination role
-    // must still match. An interrupted original COPY is already underway.
+    const target = moveRole(head);
     const remapped =
-      (head.attempts === 0 ||
-        initialAttempt(head.message.id, head.action).copied !== undefined) &&
-      roleChanged(head, roleFolders(document?.folders ?? []));
+      head.attempts === 0 &&
+      target !== undefined &&
+      imapRoleFolder(roleFolders(document?.folders ?? []), target.role) !==
+        target.destination;
     const answered = Effect.gen(function* () {
       const answer = remapped
         ? ({

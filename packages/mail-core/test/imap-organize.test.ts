@@ -1202,6 +1202,7 @@ describe('organizing IMAP mail', () => {
     expect.hasAssertions();
     const imap = organizedServer();
     imap.deliver('INBOX', { subject: 'Hello' });
+    imap.deliver('INBOX', { subject: 'Other' });
     const uid = imap.deliver('Archive', { subject: 'Hello' });
     const owner = {
       account: 'account',
@@ -1244,8 +1245,10 @@ describe('organizing IMAP mail', () => {
     await retry();
     imap.addFolder('Other Archive', ['archive']);
     imap.server.failure = undefined;
-    await inbox.load();
-    expect(imap.server.changes).toStrictEqual([]);
+    await inbox.organize(inboxMessage(inbox.getSnapshot(), 'Other'), {
+      kind: 'read',
+    });
+    expect(imap.server.changes).toStrictEqual(['read INBOX 2']);
     expect(ready(inbox.getSnapshot())).toMatchObject({
       pending: 0,
       notice: { kind: 'rejected' },
@@ -1258,7 +1261,10 @@ describe('organizing IMAP mail', () => {
     await retry();
     expect(ready(inbox.getSnapshot()).pending).toBe(1);
     await inbox.load();
-    expect(imap.server.changes).toStrictEqual(['delete INBOX 1']);
+    expect(imap.server.changes).toStrictEqual([
+      'read INBOX 2',
+      'delete INBOX 1',
+    ]);
     inbox.forget();
   });
 
