@@ -222,3 +222,31 @@ func ambiguousCopyCannotTakeOverTheDeletedDraft(tag: String, timestamps: [Double
   try await editor.close(discard: true)
   #expect(try await repo.list(profile: "personal").count == timestamps.count)
 }
+
+@Test @MainActor func subjectEditReusesOnlyConfirmedDraftAssets() async throws {
+  // This device has no local attachment and cannot cache a download.
+  let vault = DraftFixture()
+  let repo = DraftRepository(vault)
+  var file = DraftAsset(name: "report", type: "text/plain")
+  file.state = .complete
+  file.digest = String(repeating: "a", count: 64)
+  file.size = 10
+  var draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  draft.attachments = [file]
+  let text = String(decoding: try JSONEncoder().encode(draft), as: UTF8.self)
+  vault.cloud[draft.id] = (draft.id, 1, 1, text)
+  try await repo.synchronize()
+  let editor = try await repo.open(id: draft.id, profile: "personal")
+  draft.subject = "Updated without opening the attachment"
+  try editor.edit(draft)
+  _ = try await editor.save()
+  try await repo.synchronize()
+  #expect(vault.cloud[draft.id]?.version == 2)
+
+  file.digest = String(repeating: "b", count: 64)
+  draft.attachments = [file]
+  try editor.edit(draft)
+  _ = try await editor.save()
+  await #expect(throws: DraftFailure.missingAsset) { try await repo.synchronize() }
+  #expect(vault.cloud[draft.id]?.version == 2)
+}

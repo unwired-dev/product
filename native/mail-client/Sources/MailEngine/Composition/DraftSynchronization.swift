@@ -16,7 +16,20 @@ private struct Publication {
   }
 }
 
+private struct PublishedAsset: Hashable {
+  let id, digest: String
+  let size: Int
+
+  init?(_ asset: DraftAsset) {
+    guard asset.state == .complete, let digest = asset.digest, let size = asset.size else { return nil }
+    id = asset.id
+    self.digest = digest
+    self.size = size
+  }
+}
+
 private struct Merge {
+  var published = Set<PublishedAsset>()
   var moved: [(Draft, Draft)] = []
   var writes: [Publication] = []
 }
@@ -110,6 +123,13 @@ extension DraftDocument {
 
     drafts = listed.values.sorted { $0.id < $1.id }
     synced = bases.values.sorted { $0.id < $1.id }
+    // A confirmed record already has its chunks. Editing on another
+    // device must not require room to download them into its local store.
+    for record in synced where record.updatedAt != nil {
+      if let draft = record.draft {
+        result.published.formUnion(draft.assets.compactMap(PublishedAsset.init))
+      }
+    }
     for id in Set(listed.keys).union(bases.keys).subtracting(skipped).sorted() {
       let prior = bases[id]
       if prior?.pending != nil || prior?.updatedAt == nil || !same(prior?.draft, listed[id]) {
@@ -146,24 +166,25 @@ extension DraftRepository {
     let pull = try await vault.pull(known: Array(known))
     let (_, merged) = try await update { $0.merge(pull) }
     for (original, copy) in merged.moved { follow(original, to: copy) }
+    var published = merged.published
     // Publish preserved copies before retiring their originals.
     for write in merged.writes.sorted(by: { $0.draft != nil && $1.draft == nil }) {
       try Task.checkCancellation()
-      if try await !publish(write) { return false }
+      if try await !publish(write, published: &published) { return false }
     }
     return true
   }
 
-  private func publish(_ write: Publication) async throws -> Bool {
+  private func publish(_ write: Publication, published: inout Set<PublishedAsset>) async throws -> Bool {
     let prior = write.prior
     if let draft = write.draft {
-      for asset in draft.assets where asset.state == .complete {
-        guard let digest = asset.digest, let size = asset.size else { throw DraftFailure.invalid }
-        do { try await vault.upload(id: asset.id, digest: digest, size: size) }
+      for asset in draft.assets.compactMap(PublishedAsset.init) where !published.contains(asset) {
+        do { try await vault.upload(id: asset.id, digest: asset.digest, size: asset.size) }
         catch DraftFailure.missingAsset {
           // A conflict may still reference another device's verified chunks.
-          _ = try await vault.download(id: asset.id, digest: digest, size: size)
+          _ = try await vault.download(id: asset.id, digest: asset.digest, size: asset.size)
         }
+        published.insert(asset)
       }
     }
     // Discard during an upload wins. Persist the exact intent before dispatch
