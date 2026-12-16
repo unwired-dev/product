@@ -469,6 +469,11 @@ asset retention set. Private Sync carries only Drafts, sealed tombstones and
 verified chunks. Request `synchronize()` on opening and lifecycle changes.
 The repository also schedules it after local commits. A failed transfer leaves
 the local version available and the next pass reconciles an uncertain reply.
+When Discard preserves a peer’s edit, Swift includes the source publication
+version in the conflict ID suffix. Only a unique, unchanged copy of that
+publication can become the editor’s new Discard target. Older or ambiguous
+copies remain available for explicit selection. If the app quits during the
+move, Restore can still save the last checkpoint as a separate conflict.
 The [hosted replay](../../native/private-inbox/integration/DraftRepositoryTests.swift)
 uses separate Keychains and the synthetic Product Sync service.
 

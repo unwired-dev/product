@@ -30,6 +30,7 @@ extension DraftDocument {
   // replayed or unsupported record cannot authorize an overwrite or deletion.
   fileprivate mutating func merge(_ pull: (records: [DraftRecordValue], unreadable: [String])) -> Merge {
     var result = Merge()
+    var removed = [String: (draft: Draft, version: Int)]()
     var skipped = Set(pull.unreadable)
     let rows = Dictionary(grouping: pull.records, by: \.id)
     var bases = Dictionary(uniqueKeysWithValues: synced.map { ($0.id, $0) })
@@ -67,12 +68,17 @@ extension DraftDocument {
 
       if local == nil, base != nil {
         if let remote, !same(base, remote) {
-          let copy = remote.copyForConflict()
+          let copy = remote.copyForConflict(preserving: row.version)
           listed[copy.id] = copy
         } else if remote == nil, prior?.version == row.version - 1 {
           incoming.removedHere = true
         }
       } else if same(local, base) {
+        if remote == nil, let local, let prior, prior.updatedAt != nil,
+          prior.draft == local, prior.version == row.version - 1
+        {
+          removed[id] = (local, prior.version)
+        }
         listed[id] = remote
       } else if let local, !same(local, remote), !same(remote, base) {
         let copy = local.copyForConflict()
@@ -83,27 +89,22 @@ extension DraftDocument {
       bases[id] = incoming
     }
 
-    // A peer may have copied our published edit before tombstoning its
-    // original. A copy can arrive a pass earlier. Match the exact authored
-    // version in both directions before giving an editor a new Discard target.
+    // A peer's copy can arrive before its tombstone. Follow only an
+    // untouched copy of the exact publication the tombstone replaced.
+    // Untagged or ambiguous siblings stay available for explicit selection.
     var matches = [String: [(Draft, Draft)]]()
-    let removed = Dictionary(grouping: drafts.filter { listed[$0.id] == nil }, by: \.conflictRoot)
-    for record in bases.values where !skipped.contains(record.id) {
+    for record in bases.values where record.version == 1 && !skipped.contains(record.id) {
       guard let copy = record.draft, copy.conflict == true, copy == listed[copy.id],
         let marker = copy.id.range(of: "-conflict-", options: .backwards),
-        let candidates = removed[String(copy.id[..<marker.lowerBound])]
+        let source = removed[String(copy.id[..<marker.lowerBound])],
+        copy.id[marker.upperBound...].hasPrefix("v\(source.version)-")
       else { continue }
-      let sources = candidates.filter { source in
-        var rebound = source
-        rebound.id = copy.id
-        rebound.conflict = true
-        return rebound == copy
-      }
-      if sources.count == 1, let source = sources.first {
-        matches[source.id, default: []].append((source, copy))
-      }
+      var rebound = source.draft
+      rebound.id = copy.id
+      rebound.conflict = true
+      if rebound == copy { matches[source.draft.id, default: []].append((source.draft, copy)) }
     }
-    for (id, targets) in matches where targets.count == 1 && !result.moved.contains(where: { $0.0.id == id }) {
+    for targets in matches.values where targets.count == 1 {
       result.moved.append(contentsOf: targets)
     }
 

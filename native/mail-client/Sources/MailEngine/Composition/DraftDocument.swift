@@ -20,13 +20,13 @@ extension Draft {
     return self == other
   }
 
-  var conflictRoot: String {
-    id.count > 100 ? id.components(separatedBy: "-conflict-")[0] : id
-  }
-
-  func copyForConflict() -> Draft {
+  func copyForConflict(preserving version: Int? = nil) -> Draft {
     var copy = self
-    copy.id = conflictRoot + "-conflict-" + UUID().uuidString.lowercased()
+    // Keep the maintained v1 ID shape and bound. A shortened root cannot
+    // identify its source, so only tag a full ID with the publication it preserves.
+    let root = id.utf16.count > 100 ? id.components(separatedBy: "-conflict-")[0] : id
+    let tag = root == id ? version.map { "v\($0)-" } ?? "" : ""
+    copy.id = root + "-conflict-" + tag + UUID().uuidString.lowercased()
     copy.conflict = true
     return copy
   }

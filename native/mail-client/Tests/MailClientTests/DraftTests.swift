@@ -167,13 +167,17 @@ import Testing
   try await author.synchronize()
   right.cloud = left.cloud
   try await peer.synchronize()
+  // The preserved copy can arrive before the peer publishes its tombstone.
+  let copy = try #require(try await peer.list(profile: "personal").first?.draft)
+  left.cloud[copy.id] = right.cloud[copy.id]
+  try await author.synchronize()
+  #expect(editor.value.id == edit.id)
   var unsaved = edit
   unsaved.subject = "checkpoint before the move"
   try editor.edit(unsaved)
   try await editor.checkpoint()
   left.cloud = right.cloud
   try await author.synchronize()
-  let copy = try #require(try await peer.list(profile: "personal").first?.draft)
   #expect(editor.value.id == copy.id && copy.conflict == true)
   let interrupted = DraftFixture()
   interrupted.document = left.document
@@ -195,8 +199,8 @@ import Testing
   #expect(try await author.list(profile: "personal").isEmpty)
 }
 
-@Test(arguments: [[1.0], [2.0, 2.0]]) @MainActor
-func ambiguousCopyCannotTakeOverTheDeletedDraft(_ timestamps: [Double]) async throws {
+@Test(arguments: [("v1-", [1.0]), ("", [2.0]), ("v2-", [2.0]), ("v1-", [2.0, 2.0])]) @MainActor
+func ambiguousCopyCannotTakeOverTheDeletedDraft(tag: String, timestamps: [Double]) async throws {
   let vault = DraftFixture()
   let repo = DraftRepository(vault)
   let original = Draft(connection: "one", from: "a@example.org", updatedAt: 2)
@@ -205,7 +209,7 @@ func ambiguousCopyCannotTakeOverTheDeletedDraft(_ timestamps: [Double]) async th
   let editor = try await repo.open(id: original.id, profile: "personal")
   for (index, timestamp) in timestamps.enumerated() {
     var sibling = original
-    sibling.id += "-conflict-\(index)"
+    sibling.id += "-conflict-\(tag)\(index)"
     sibling.conflict = true
     sibling.updatedAt = timestamp
     let text = String(decoding: try JSONEncoder().encode(sibling), as: UTF8.self)
