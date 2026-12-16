@@ -1118,6 +1118,7 @@ export function createImapInbox(
     arrived,
     shared = createBodyLoads(),
     connection = '',
+    queueOwner,
     chosen: initiallyChosen,
     relocated,
     receipts: given,
@@ -1134,6 +1135,7 @@ export function createImapInbox(
       | undefined;
     shared?: Readonly<ReturnType<typeof createBodyLoads>>;
     connection?: string;
+    queueOwner?: NonNullable<ImapPending['owner']>;
     // The Spam and Trash folders the person chose for this connection.
     chosen?: ChosenFolders | undefined;
     // See createImapReceipts; an Inbox given `receipts` follows moves with theirs.
@@ -1146,6 +1148,11 @@ export function createImapInbox(
   }> = {},
 ) {
   const receipts = given ?? createImapReceipts(relocated);
+  const changedOwner = new ImapFailure({
+    kind: 'invalidated',
+    cause: 'owner',
+    diagnostic: 'Mailbox ownership changed',
+  });
   const semaphore = Semaphore.makeUnsafe(1);
   const foreground = foregroundPermit(semaphore);
   const speculativeLane = Semaphore.makeUnsafe(1);
@@ -2115,6 +2122,20 @@ export function createImapInbox(
         : yield* decodeDocument(cache.document).pipe(
             Effect.mapError(malformed),
           );
+    // Reject the whole revision before projection, dispatch or discard. A
+    // filtered queue could otherwise erase the other Profile's actions.
+    if (
+      stored.pending?.some(
+        ({ owner }) =>
+          owner !== undefined &&
+          (owner.account !== queueOwner?.account ||
+            owner.connection !== queueOwner.connection ||
+            owner.profile !== queueOwner.profile ||
+            owner.epoch !== queueOwner.epoch),
+      )
+    ) {
+      return yield* changedOwner;
+    }
     const scope = {
       address: cache.address,
       generation: cache.generation,
@@ -2884,6 +2905,9 @@ export function createImapInbox(
           const advertised = new Set(
             capabilities.map((name) => name.toUpperCase()),
           );
+          if (!current(scope)) {
+            return yield* changedOwner;
+          }
           // Without MOVE, only UIDPLUS can delete the source alone after its copy.
           if (
             !advertised.has('UIDPLUS') &&
@@ -2896,6 +2920,9 @@ export function createImapInbox(
           }
           if (copied !== undefined) {
             yield* store('deleted', true);
+            if (!current(scope)) {
+              return yield* changedOwner;
+            }
             yield* decoded(
               () => native.imapExpunge(scope, { ...session, uid: message.uid }),
               decodeEmpty,
@@ -2940,6 +2967,9 @@ export function createImapInbox(
           return copied === undefined
             ? ({ outcome: 'absent' } as const)
             : ({ outcome: 'moved', ...copied } as const);
+        }
+        if (!current(scope)) {
+          return yield* changedOwner;
         }
         if (!moves(action)) {
           const { flag, set } = flagStores[action.kind];
@@ -3281,6 +3311,7 @@ export function createImapInbox(
               action,
               message,
               attempts: 0,
+              ...(queueOwner === undefined ? {} : { owner: queueOwner }),
               ...(quiet ? { quiet: true as const } : {}),
               ...undo,
             },

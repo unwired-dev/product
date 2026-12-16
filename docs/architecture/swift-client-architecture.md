@@ -339,9 +339,10 @@ A dispatched MOVE or COPY with no saved mapping needs explicit discard.
 With UIDPLUS the worker saves COPYUID before checking the destination and
 deleting just the source UID. Reopening this step cannot repeat COPY.
 Queue settlement updates the affected history segment in the same commit.
-The maintained codec preserves each Swift action’s Profile and connection
-binding. A queue with missing or mismatched ownership permits cached
-display only and leaves its actions untouched.
+Swift and the maintained client preserve each action’s Profile and connection
+binding. Swift permits cached display only for a queue with missing or
+mismatched ownership. The maintained worker reopens on Profile changes
+and refuses a revision bound to another owner before projecting its queue.
 
 The [Outbox](#gmail-outbox) freezes the Message-ID and all recipients.
 Admission can use the cached listing offline. A verified sender needs a

@@ -144,6 +144,7 @@ public actor MailboxWorker {
     let visible = state.projected
     let progress = state.graphHistory?.progress(limited: state.labelsLimited == true)
     let folderState = state.imap
+    let folders = folderState?.progress
     if let head = folderState?.pending?.first, head.blocked {
       if blockedMove?.id != head.id { blockedMove = (head.id, UUID()) }
     } else { blockedMove = nil }
@@ -163,9 +164,9 @@ public actor MailboxWorker {
         rejected: rejected, labels: state.labels ?? [],
         labelsLimited: state.labelsLimited == true, graphRoles: Set(roles.values),
         imapRoles: imapRoles, canMove: folderState?.capabilities?.moves ?? (imap == nil), failedFolders: failedFolders,
-        downloaded: folderState?.downloaded ?? progress?.downloaded ?? state.history?.current.segments.reduce(0) { $0 + $1.count } ?? 0,
-        total: folderState?.history?.reduce(0) { $0 + $1.total } ?? progress?.total ?? state.history?.total,
-        complete: folderState?.complete ?? progress?.complete ?? (state.history?.current.complete == true),
+        downloaded: folders?.downloaded ?? progress?.downloaded ?? state.history?.current.segments.reduce(0) { $0 + $1.count } ?? 0,
+        total: folders?.total ?? progress?.total ?? state.history?.total,
+        complete: folders?.complete ?? progress?.complete ?? (state.history?.current.complete == true),
         paused: paused, cacheOnly: cacheOnly))
     }
   }
@@ -224,7 +225,7 @@ public actor MailboxWorker {
   }
 
   // Reapply just this transition to the winning document. Never replay a provider call.
-  private func update<Value>(expectedRevision: Int? = nil, settling: IMAPState.Intent? = nil,
+  private func update<Value>(expectedRevision: Int? = nil, settling: IMAPState.Settlement? = nil,
     _ change: (inout InboxState) throws -> Value) async throws -> Value {
     var conflicts = 0
     while true {
@@ -878,7 +879,7 @@ extension MailboxWorker {
     }
   }
 
-  private func changeIMAP(expectedRevision: Int? = nil, settling: IMAPState.Intent? = nil,
+  private func changeIMAP(expectedRevision: Int? = nil, settling: IMAPState.Settlement? = nil,
     _ operation: (inout IMAPState) throws -> Void) async throws {
     try await update(expectedRevision: expectedRevision, settling: settling) { state in
       guard var current = state.imap else { throw MailboxFailure.invalidated }
@@ -932,18 +933,22 @@ extension MailboxWorker {
       } catch is IMAPFailure {
         outcome = .refused
       }
-      let settling: IMAPState.Intent? = if case .applied = outcome { head } else { nil }
+      let settling: IMAPState.Settlement? = switch outcome {
+      case .applied(let copy): .init(item: head, absent: false, moved: copy)
+      case .absent: .init(item: head, absent: true, moved: nil)
+      case .copied, .refused: nil
+      }
       try await changeIMAP(settling: settling) { current in
         var expected = head
         if head.action.destination != nil && current.pending?.first?.attempts == 1 { expected.attempts = 1 }
         guard current.pending?.first == expected else { throw MailboxFailure.conflict }
-        switch outcome {
-        case .copied(let copy): current.pending?[0].copied = copy
-        case .applied(let copy): current.finish(head, moved: copy, refused: false)
-        case .refused:
-          if head.quiet != true { rejected = UUID(uuidString: head.id) ?? UUID() }
-          current.finish(head, moved: nil, refused: true)
+        if case .copied(let copy) = outcome {
+          current.pending?[0].copied = copy
+          return
         }
+        if let settling { current.finish(settling) }
+        else { current.pending?.removeFirst() }
+        if settling?.absent != false, head.quiet != true { rejected = UUID(uuidString: head.id) ?? UUID() }
       }
     }
   }

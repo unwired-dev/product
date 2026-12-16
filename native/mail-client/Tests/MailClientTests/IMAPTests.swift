@@ -24,6 +24,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   private var ambiguous = false
   private var combined = false
   private var skipped = false
+  private var absent = false
   private var next = 4
   private(set) var changes = [String]()
 
@@ -33,6 +34,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   func duplicateRole() { ambiguous = true }
   func combineSentAndAll() { combined = true }
   func skipShared() { skipped = true }
+  func expungeSource() { absent = true }
+  func loseSegments() { files.removeAll() }
   func reportNext(_ uid: Int) { next = uid }
   func waiting() -> Bool { idle }
   func closes() -> Int { closed }
@@ -112,7 +115,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       idle = true
       try await Task.sleep(for: .seconds(600))
       throw MailboxFailure.unavailable
-    case .flags(let uids): return try json(["flags": [["uid": uids[0], "flags": []]]])
+    case .flags(let uids): return try json(["flags": absent ? [] : [["uid": uids[0], "flags": []]]])
     case .move(_, let destination):
       changes.append("move")
       if destination == imapChoices["junk"] { return try json([:]) }
@@ -153,6 +156,31 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   await store.skipShared()
   try await worker.refresh(allowBackfill: { false })
   #expect(try await worker.historyPage(0, in: inbox, folder: "Saved").count == 1)
+  var stream = inbox.snapshots.makeAsyncIterator()
+  let visible = try #require(await stream.next())
+  #expect(visible.downloaded == 3 && visible.total == 3)
+}
+
+@Test(arguments: [true, false]) func imapSettlementAfterExternalLoss(sourceGone: Bool) async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved"])
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await worker.historyPage(0, in: inbox, folder: "Filed").first)
+  try await worker.organize(sourceGone ? .read : .spam, row, in: inbox)
+  if sourceGone { await store.expungeSource() } else { await store.loseSegments() }
+  try await worker.reconnect()
+  let saved = try IMAPState.decode(await store.read().document)
+  #expect(saved.pending?.isEmpty == true)
+  if sourceGone {
+    let pass = try #require(saved.history?.first { $0.folder == "Filed" })
+    let departed = try #require(try await pass.page(0, from: store).first)
+    #expect(departed.left == true && departed.recipients == [] && saved.relocations == nil)
+    #expect(await store.changes.isEmpty)
+  } else {
+    #expect(await store.changes == ["move"])
+    #expect(saved.relocations?.first?.from == row.message.id)
+  }
 }
 
 @Test func imapCombinedSentAndAllOmitsRecipients() async throws {

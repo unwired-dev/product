@@ -1126,10 +1126,15 @@ describe('organizing IMAP mail', () => {
     const imap = organizedServer();
     imap.server.copyOnly = true;
     imap.deliver('INBOX', { subject: 'Hello' });
-    const inbox = createImapInbox({
-      ...imap.native,
-      imapExpunge: interruptDeletion(imap.native),
-    });
+    const owner = {
+      account: 'account',
+      connection: 'imap-connection',
+      profile: 'work',
+    };
+    const inbox = createImapInbox(
+      { ...imap.native, imapExpunge: interruptDeletion(imap.native) },
+      { queueOwner: owner },
+    );
     await inbox.load();
     const message = inboxMessage(inbox.getSnapshot(), 'Hello');
     await inbox.organize(message, {
@@ -1138,7 +1143,14 @@ describe('organizing IMAP mail', () => {
     });
     expect(ready(inbox.getSnapshot()).pending).toBe(1);
     inbox.forget();
-    const reopened = createImapInbox(imap.native);
+    // A rollback into Default cannot finish Work's source deletion or
+    // overwrite the pending continuation while opening the mailbox.
+    const saved = imap.cache.document;
+    const { mailboxes } = reauthorizedMailboxes(imap, pinFollower(''));
+    await mailboxes.load();
+    expect(imapInbox(mailboxes).getSnapshot().kind).toBe('failed');
+    expect(imap.cache.document).toBe(saved);
+    const reopened = createImapInbox(imap.native, { queueOwner: owner });
     await reopened.load();
     await reopened.openFolder('Archive');
     expect(imap.server.changes).toStrictEqual([

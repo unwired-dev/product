@@ -36,21 +36,23 @@ extension IMAPState {
   }
 
   var names: Set<String> { Set((history ?? []).flatMap { $0.segments.map(\.name) }) }
-  var downloaded: Int { (history ?? []).flatMap(\.segments).reduce(0) { $0 + $1.count } }
 
   // Rewrite only the page containing this UID. Queue settlement publishes
   // the new segment and retires its predecessor in the same revision.
-  mutating func settleHistory(_ item: Intent, store: any GmailHistoryStore) async throws -> [String: String] {
+  mutating func settleHistory(_ settlement: Settlement, store: any GmailHistoryStore) async throws -> [String: String] {
+    let item = settlement.item
     let message = item.message
     guard let index = history?.firstIndex(where: {
       $0.uidValidity == message.uidValidity && $0.folder.utf8.elementsEqual(message.folder.utf8)
-    }), var pass = history?[index] else { return [:] }
-    if item.action.destination != nil { pass.bodies?.removeAll { $0 == message.id } }
+    }), var pass = history?[index], message.uid < pass.top else { return [:] }
+    if settlement.departed { pass.bodies?.removeAll { $0 == message.id } }
     var files = [String: String]()
     for page in pass.segments.indices {
-      var rows = try await pass.page(page, from: store)
+      var rows: [Message]
+      do { rows = try await pass.page(page, from: store) }
+      catch MailboxFailure.unavailable, is DecodingError { continue }
       guard let row = rows.firstIndex(where: { $0.uid == message.uid }) else { continue }
-      if item.action.destination != nil {
+      if settlement.departed {
         rows[row].left = true
         rows[row].recipients = []
       } else {
@@ -143,9 +145,12 @@ extension IMAPReader {
 }
 
 extension IMAPState {
-  var complete: Bool {
-    !folders.isEmpty && folders.filter(\.selectable).allSatisfy { folder in
-      history?.contains { $0.folder == folder.name && $0.complete == true && $0.below == $0.above && $0.checking == nil } == true
-    }
+  var progress: (downloaded: Int, total: Int?, complete: Bool) {
+    let listed = Set(folders.filter(\.selectable).map(\.name))
+    let active = (history ?? []).filter { listed.contains($0.folder) }
+    let started = !listed.isEmpty && active.count == listed.count
+    let downloaded = active.flatMap(\.segments).reduce(0) { $0 + $1.count }
+    let complete = started && active.allSatisfy { $0.complete == true && $0.below == $0.above && $0.checking == nil }
+    return (downloaded, started ? active.reduce(0) { $0 + $1.total } : nil, complete)
   }
 }

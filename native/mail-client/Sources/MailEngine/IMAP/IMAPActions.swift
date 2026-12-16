@@ -78,24 +78,33 @@ extension IMAPState {
     pending = (pending ?? []) + [item]
   }
 
-  mutating func finish(_ item: Intent, moved: Copy?, refused: Bool) {
+  // An absent source leaves the window just like a moved message, but
+  // supplies no evidence that a destination copy exists.
+  struct Settlement {
+    let item: Intent
+    let absent: Bool
+    let moved: Copy?
+    var departed: Bool { absent || item.action.destination != nil }
+  }
+
+  mutating func finish(_ settlement: Settlement) {
     pending?.removeFirst()
-    guard !refused else { return }
+    let item = settlement.item
     let id = item.message.id
-    if let folder = item.action.destination {
-      let target = moved.map { "\($0.uidValidity).\($0.uid).\(folder)" }
+    if !settlement.absent, let folder = item.action.destination {
+      let target = settlement.moved.map { "\($0.uidValidity).\($0.uid).\(folder)" }
       relocations = (relocations ?? []) + [.init(from: id, to: target)]
     }
     for i in mailboxes.indices {
       guard let j = mailboxes[i].cache.messages.firstIndex(where: { $0.id == id }) else { continue }
-      if item.action.destination != nil { mailboxes[i].cache.messages.remove(at: j) }
+      if settlement.departed { mailboxes[i].cache.messages.remove(at: j) }
       else { item.action.apply(to: &mailboxes[i].cache.messages[j]) }
     }
   }
 }
 
 extension IMAPReader {
-  enum Outcome { case applied(IMAPState.Copy?), copied(IMAPState.Copy), refused }
+  enum Outcome { case applied(IMAPState.Copy?), copied(IMAPState.Copy), absent, refused }
   private struct Selected: Decodable { let uidValidity: UInt32 }
   private struct Receipt: Decodable {
     let uid, uidValidity: UInt32?
@@ -132,7 +141,7 @@ extension IMAPReader {
       let selected: Selected = try await session.read(.select(message.folder))
       guard selected.uidValidity == message.uidValidity else { return .refused }
       guard try await flags(message.uid) != nil else {
-        return item.copied == nil ? .refused : .applied(item.copied)
+        return item.copied == nil ? .absent : .applied(item.copied)
       }
       if let flag = item.action.flag {
         let _: Empty = try await session.read(.mark(message.uid, flag: flag, set: item.action.set))

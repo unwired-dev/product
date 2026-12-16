@@ -548,6 +548,7 @@ const listedMailboxes = (
             id,
             address,
             epoch ?? 'legacy',
+            ...(provider === 'imap' ? [profile] : []),
           ].join('\n'),
         }),
       );
@@ -856,6 +857,12 @@ export function createMailboxes(
               provider,
               inbox: createImapInbox(boundImap(native, id), {
                 removed,
+                queueOwner: {
+                  account: productAccount,
+                  connection: id,
+                  profile: opening.profile,
+                  ...(epoch === 'legacy' ? {} : { epoch }),
+                },
                 // Only a server that moves messages, to the Trash folder it declares or the
                 // person chose.
                 arrived: report<ImapMessage>(() => {
@@ -968,7 +975,7 @@ export function createMailboxes(
       inbox.resume();
     }
   };
-  // A connection moved to another Profile keeps its Inbox and changes only its owner here.
+  // IMAP reopens on a Profile change to recheck the owner of saved actions.
   const follow = (
     mailboxLoading: 'automatic' | 'explicit' = 'automatic',
     repairedImap?: string,
