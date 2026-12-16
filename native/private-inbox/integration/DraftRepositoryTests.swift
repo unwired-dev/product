@@ -185,3 +185,100 @@ import Testing
   #expect(throws: SessionFailure.unavailable) { _ = try restarted.drafts(account: account) }
   await #expect(throws: DraftFailure.stale) { try await survivor.bytes(for: complete) }
 }
+
+// Real encrypted document, device proof and credential renewal. Only Convex
+// and Gmail are synthetic. Move the durable deadline into the past on disk.
+@Test(arguments: [true, false]) @MainActor
+func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) async throws {
+  let fixture = SyncFixture()
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let service = "dev.unwired.delivery.tests.\(UUID().uuidString)"
+  defer {
+    fixture.cleanup()
+    try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+    try? FileManager.default.removeItem(at: folder)
+  }
+  let (store, adapter, session) = fixture.device(
+    cache: PrivateInboxStore(directory: folder, service: service, protectedDataAvailable: { true }))
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  _ = try await session.authorize(.gmail)
+  let google = try #require(store.provider as? SyntheticGoogleRegistrationProvider)
+  let connection = try #require(adapter.localMailboxes().connections.first).id
+  let device = try #require(try store.saved().product?.trustedDeviceId)
+  let access = try adapter.drafts(account: account)
+  let repository = DraftRepository(access)
+  let outbox = try repository.outbox()
+  var draft = Draft(connection: connection, from: google.address, updatedAt: 1)
+  draft.to = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  let revision = try await repository.create(draft, profile: "default")
+  let entry = try await outbox.admit(revision, profile: "default")
+  #expect(try await repository.list(profile: "default").isEmpty)
+  let snapshot = try await access.read()
+  let text = try #require(snapshot.document)
+  var fields = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+  var rows = try #require(fields["outbox"] as? [[String: Any]])
+  #expect(rows.first?["sendAt"] as? Double == entry.sendAt)
+  rows[0]["sendAt"] = 1
+  if cacheOnly {
+    rows[0]["state"] = "unknown"
+    rows[0]["claim"] = "held"
+  }
+  fields["outbox"] = rows
+  _ = try await access.commit(String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
+    expected: snapshot.revision, keep: [], consuming: nil)
+
+  store.session = nil
+  store.deliveryAllowed = { true }
+  google.gmailRequests = []
+  let reopened = try DraftRepository(adapter.drafts(account: account)).outbox()
+  if cacheOnly {
+    try store.markMailbox(connection, access: "cached")
+    fixture.backend.revoked.insert(device)
+    let refreshes = google.refreshes
+    await reopened.resume()
+    reopened.pause()
+    #expect(google.refreshes == refreshes && google.gmailRequests.isEmpty)
+    #expect(try store.load() == nil)
+    return
+  }
+  google.beforeRefresh = { reopened.pause() }
+  await reopened.resume()
+  #expect(google.gmailRequests.isEmpty)
+  let claims = try #require(fixture.backend.claims[account.id])
+  let ring = try #require(store.loadVault(account.id)?.ring)
+  let claim = try ring.identifier("draft-delivery", entry.id)
+  #expect(claims == [claim: device] && claim != entry.id)
+  #expect(try await reopened.list(profile: "default").first?.state == .queued)
+
+  // Both provider waits must leave the registration gate available to
+  // other Draft operations. A rate limit keeps the same entry for retry.
+  var available = 0
+  func checkGate() {
+    do {
+      try adapter.beginCommand()
+      adapter.endCommand()
+      available += 1
+    } catch { Issue.record("Registration gate held during Gmail transport") }
+  }
+  google.beforeRefresh = { checkGate() }
+  google.beforeGmail = {
+    checkGate()
+    #expect(GmailTransport.submissionAllowed?() == true)
+  }
+  google.gmailResponse = (429, Data())
+  await reopened.resume()
+  #expect(available == 2 && google.gmailRequests.count == 1)
+  google.gmailRequests = []
+
+  google.beforeRefresh = { fixture.backend.revoked.insert(device) }
+  await reopened.resume()
+  reopened.pause()
+  #expect(google.gmailRequests.isEmpty)
+  #expect(try store.load() == nil)
+}

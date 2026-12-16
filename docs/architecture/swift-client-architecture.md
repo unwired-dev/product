@@ -271,21 +271,40 @@ belongs to [#4295](https://github.com/unwired-dev/product/issues/4295) after
 rollout and retirement approval. The worker owns Profile selection, document
 decoding, retry and reconciliation.
 
-### Synthetic Send
+### Gmail Outbox
 
-The [replay](../../native/mail-client/Sources/MailEngine/PilotSend.swift) starts
-with one admitted synthetic Gmail message. The [package test](../../native/mail-client/Tests/MailClientTests/SendTests.swift)
-uses the vault's `DeliveryExecution` with a controlled clock and background grant.
-MailScenarios stands in for Convex, local storage and Gmail with disposable files.
-Only the opaque delivery and device IDs participate in the claim.
+Retain one [OutboxProcessor](../../native/mail-client/Sources/MailEngine/Delivery/OutboxProcessor.swift)
+per account from `DraftRepository.outbox()`. Give `admit(_:profile:)` the
+acknowledged Save from that repository. If Save adopted a different version
+from another window, show the new version before accepting a new Send.
+[MailContent](../../native/mail-client/Sources/MailContent/OutgoingMessage.swift)
+renders the semantic Draft once. Admission exchanges the unchanged Draft for
+its MIME segments, verified asset references, connection epoch and ten-second
+Undo deadline in one encrypted revision. Undo restores that Draft. After a
+claim request or once sync may have retired the original Draft, Edit uses a
+fresh ID so a delayed deletion cannot remove the restored message. Editing
+an unknown outcome requires explicit acknowledgement.
 
-The originating device keeps the original Undo deadline and saves its claim
-before handoff. Expiry after claiming leaves the message claimed. A permitted
-handoff records `unknown` before submission. With no affirmative answer or Sent
-evidence, restart preserves the complete entry and never submits it again.
-The positive control records `sent` after an acknowledgement. This harness
-has no live credentials or production storage. [#4281](https://github.com/unwired-dev/product/issues/4281)
-owns encrypted admission, real authorization, Gmail and Sent reconciliation.
+Call `resume()` on permitted execution, mailbox readiness or a retry opportunity
+and `pause()` on expiry. Keep this lifetime independent of window subscriptions.
+Each queued retry waits 30 seconds or until activation. One message’s timer
+cannot shorten another’s delay or repeat an inconclusive Sent check.
+The processor rechecks verified mailbox access before requesting the opaque
+Convex claim. The vault rechecks device trust, the Gmail grant and execution
+permission at submission. A lost claim reply repeats the claim. A durable
+handoff without a saved answer goes to [Sent reconciliation](../../native/mail-client/Sources/MailEngine/Delivery/DeliveryReconciler.swift).
+The same processor keeps a live answer in memory after a refused write and
+retries saving it without another submission. If the account releases that
+processor, its replacement can only reconcile the durable handoff. Saving
+an unknown outcome also triggers its first Sent check. [Scheduled Send](../adr/outbox.md#adr-0076-deliver-scheduled-sends-from-any-trusted-device-or-the-provider)
+has separate authority and cannot execute this queue.
+
+The [interruption tests](../../native/mail-client/Tests/MailClientTests/SendTests.swift)
+compare provider effects with controlled storage, claims and Gmail. The
+[hosted test](../../native/private-inbox/integration/DraftRepositoryTests.swift)
+exercises encrypted storage, credential renewal, expiry and device revocation.
+The [maintained Outboxes](../outbox.md) still serve release and rollback.
+Signed host and live Gmail qualification belongs to [#4282](https://github.com/unwired-dev/product/issues/4282).
 
 ### Pilot Inbox worker
 
@@ -483,7 +502,7 @@ uses separate Keychains and the synthetic Product Sync service.
 
 The [maintained composers](../drafts.md) still serve release and rollback.
 Host interaction belongs to [#4280](https://github.com/unwired-dev/product/issues/4280)
-and Send admission to [#4281](https://github.com/unwired-dev/product/issues/4281).
+and Send admission belongs to the [Gmail Outbox](#gmail-outbox).
 Provider-hosted migration remains separate under [ADR 0074](../adr/drafts.md#adr-0074-use-provider-hosted-drafts-for-cross-client-editing).
 
 ### Native composer
@@ -558,7 +577,7 @@ accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) 
 | Offline Archive and Undo  | Both Inbox stores and the maintained replay adapter using synthetic Gmail                                            | [MailEngine](#compare-archive-across-restarts) replays the same trace across restart and checks effective changes. Keep the trace for Swift and the separate Gmail backfill regression for lost label replies.                                                                                        |
 | MIME and reader resources | Both maintained Inbox stores still use mail-core MIME selection, attachments, remote settings and the native bridge. | [MessageReader](#bounded-message-reads) and [MIMETests](../../native/mail-client/Tests/MailClientTests/MIMETests.swift) cover bounded bytes, header conflicts, explicit downloads, CID scope, link inspection and withdrawal. Retain the vault, TLS fixtures and host recovery tests through rollout. |
 | Cached reader             | Both message views use the sanitizer and remote consent policy. Both composers also import `react-native-webview`.   | `MailContent.readerBody` and `ReaderTests` cover passive output and plain fallback. Keep consent tests and each host's WebView dependency through its last importer. The [signed pilot](#signed-inbox-pilot) exercises WebKit and the scoped reader.                                                  |
-| Lost Send reply           | Both maintained Outboxes                                                                                             | [Synthetic Send](#synthetic-send) covers restart after a lost reply. Retain mail-core authorization and recovery tests through live delivery qualification.                                                                                                                                           |
+| Lost Send reply           | Both maintained Outboxes                                                                                             | [Gmail Outbox](#gmail-outbox) covers admission, fencing and Sent reconciliation. Retain mail-core authorization and recovery tests through live delivery qualification.                                                                                                                               |
 | Comparison builds         | Expo and React Native macOS release and journey runners                                                              | Retain each host's `native:build` and the `open-read-relaunch` build and journey fixture. Keep synthetic selection outside distribution builds.                                                                                                                                                       |
 
 ### Allowed direct imports
