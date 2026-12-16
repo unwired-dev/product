@@ -18,7 +18,9 @@ for runtime in BRIDGE SWIFT_CLIENT; do
     { tail -50 "$runtime.log" >&2; exit 1; }
   ditto DerivedData/Build/Products/Debug/StorageHost.app "$runtime.app"
   codesign --verify --strict "$runtime.app"
-  codesign -d --entitlements - "$runtime.app" > "$runtime.plist"
+  codesign -d --entitlements - --xml "$runtime.app" > "$runtime.plist"
+  group=$(plutil -extract keychain-access-groups.0 raw "$runtime.plist")
+  [[ "$group" == "$UNWIRED_DEVELOPMENT_TEAM.dev.unwired.storage-probe.StorageHost" ]]
 done
 cmp BRIDGE.plist SWIFT_CLIENT.plist
 node "$root/packages/mail-core/test/upgrade.mjs" | tee journey.log
