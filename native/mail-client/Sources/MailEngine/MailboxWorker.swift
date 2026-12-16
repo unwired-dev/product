@@ -54,7 +54,7 @@ public actor MailboxWorker {
       guard let imap else { return true }
       return undo.items.allSatisfy { imap.permits($0.id, original: $0.message) }
     }
-    public let canMove: Bool
+    public let canMove, canArchive, canTrash: Bool
     public let failedFolders: Set<String>
     public let downloaded: Int
     public let total: Int?
@@ -97,6 +97,7 @@ public actor MailboxWorker {
   private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
   private var searches = [UUID: UUID]()
   private var undoable: [UUID: UUID] = [:]
+  private var undoInFlight: UUID?
   private var published: InboxState?
   private var latest = (revision: -1, cacheOnly: false, publication: 0)
   let reads = ReadScheduler()
@@ -107,7 +108,7 @@ public actor MailboxWorker {
     }
   }
   private var rejected: UUID? {
-    didSet { if rejected != oldValue { undoable.removeAll() } }
+    didSet { if rejected != oldValue { invalidateUndo() } }
   }
   private var paused = false
   private let arrived: @Sendable ([InboxMessage]) -> Void
@@ -150,7 +151,7 @@ public actor MailboxWorker {
     undoable[id] = nil
   }
 
-  func savedState(in inbox: Inbox) async throws -> (MailboxDocument, InboxState, MailboxProjection.Coverage) {
+  func savedState(_ view: MailView, in inbox: Inbox) async throws -> (MailboxDocument, InboxState, MailboxProjection.Coverage) {
     let (base, state) = try await read(displayOnly: true)
     guard windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
     if latest.revision != base.revision.number || latest.cacheOnly != base.cacheOnly {
@@ -161,8 +162,23 @@ public actor MailboxWorker {
     coverage.paused = paused
     coverage.pending = state.imap?.pending?.count ?? state.pending?.count ?? 0
     coverage.failedFolders = failedFolders
-    coverage.folders = Array(roles.values)
+    let choices = imap?.transport.imapChoices ?? [:]
+    coverage.folders = state.route(view, roles: Set(roles.values), choices: choices)
+    if case .folder(_, let requested) = view {
+      coverage.dropped = coverage.folders.first?.utf8.elementsEqual(requested.utf8) != true
+      if coverage.dropped && base.document == nil { throw MailboxFailure.unavailable }
+    }
+    (coverage.canArchive, coverage.canTrash) = moves(state.imap)
     return (base, state, coverage)
+  }
+
+  private func moves(_ state: IMAPState?) -> (archive: Bool, trash: Bool) {
+    guard let state else {
+      return (graph == nil || roles.values.contains("ARCHIVE"), graph == nil || roles.values.contains("TRASH"))
+    }
+    guard state.capabilities?.moves == true else { return (false, false) }
+    let folders = state.folders.resolving(imap?.transport.imapChoices ?? [:])
+    return (folders.unique("archive") != nil, folders.unique("trash") != nil)
   }
 
   private func publish(_ state: InboxState, revision: MailboxRevision, cacheOnly: Bool) {
@@ -182,6 +198,7 @@ public actor MailboxWorker {
       imapRoles[role] = resolved?.unique(role)
     }
     let inbox = folderState?.cache("INBOX")?.messages
+    let allowed = moves(folderState)
     for (id, window) in windows {
       window.yield(Snapshot(
         revision: revision, rows: visible.map { row in
@@ -191,7 +208,8 @@ public actor MailboxWorker {
         blocked: blockedMove?.token ?? state.pending?.first.flatMap { $0.count >= 5 ? $0.id : nil },
         rejected: rejected, labels: state.labels ?? [],
         labelsLimited: state.labelsLimited == true, graphRoles: Set(roles.values),
-        imapRoles: imapRoles, imap: folderState, canMove: folderState?.capabilities?.moves ?? (imap == nil), failedFolders: failedFolders,
+        imapRoles: imapRoles, imap: folderState, canMove: folderState?.capabilities?.moves ?? (imap == nil),
+        canArchive: allowed.archive, canTrash: allowed.trash, failedFolders: failedFolders,
         downloaded: folders?.downloaded ?? progress?.downloaded ?? state.history?.current.segments.reduce(0) { $0 + $1.count } ?? 0,
         total: folders?.total ?? progress?.total ?? state.history?.total,
         complete: folders?.complete ?? progress?.complete ?? (state.history?.current.complete == true),
@@ -199,7 +217,7 @@ public actor MailboxWorker {
     }
   }
 
-  func read(displayOnly: Bool = false) async throws -> (MailboxDocument, InboxState) {
+  private func read(displayOnly: Bool = false) async throws -> (MailboxDocument, InboxState) {
     guard scope.profile == nil || scope.profile == owner.profile else { throw MailboxFailure.invalidated }
     for _ in 0...2 {
       let start = latest.publication
@@ -290,6 +308,11 @@ public actor MailboxWorker {
     return (base.cacheOnly, retained ? base.revision : nil)
   }
 
+  private func invalidateUndo() {
+    undoable.removeAll()
+    undoInFlight = nil
+  }
+
   public func archive(_ row: Row, in inbox: Inbox) async throws -> Undo {
     guard row.message.inView("INBOX"), let undo = try await organize(.archive, row, in: inbox)
     else { throw MailboxFailure.invalidated }
@@ -340,7 +363,7 @@ public actor MailboxWorker {
       if let folderState { state = folderState.snapshot() } else { state.pending = pending }
       return items
     }
-    undoable.removeAll()
+    invalidateUndo()
     guard items.count == rows.count, windows[inbox.id] != nil else { return nil }
     let receipt = Undo(items: items)
     undoable[inbox.id] = receipt.id
@@ -356,8 +379,11 @@ public actor MailboxWorker {
   public func undo(_ undo: Undo, in inbox: Inbox) async throws {
     guard undoable[inbox.id] == undo.id else { throw MailboxFailure.invalidated }
     undoable[inbox.id] = nil
+    undoInFlight = undo.id
+    defer { if undoInFlight == undo.id { undoInFlight = nil } }
     do {
       try await update { state in
+        guard undoInFlight == undo.id else { throw MailboxFailure.invalidated }
         if var current = state.imap {
           for item in undo.items { try current.undo(item.id, original: item.message, owner: owner) }
           state = current.snapshot()
@@ -371,7 +397,7 @@ public actor MailboxWorker {
         }
       }
     } catch {
-      if windows[inbox.id] != nil, undoable.isEmpty { undoable[inbox.id] = undo.id }
+      if windows[inbox.id] != nil, undoInFlight == undo.id { undoable[inbox.id] = undo.id }
       throw error
     }
   }
@@ -823,6 +849,24 @@ extension MailboxWorker {
       guard let current = try await read(displayOnly: true).1.imap, let cache = current.cache(label),
         windows[inbox.id] != nil else { throw MailboxFailure.unavailable }
       return imapRows(cache.messages, state: current, inbox: inbox)
+    }
+    if graph == nil {
+      let (base, saved, coverage) = try await savedState(.folder(connection: scope.connection.id, name: label), in: inbox)
+      guard !coverage.dropped, label != "INBOX" else { throw MailboxFailure.invalidated }
+      if !base.cacheOnly && saved.views?.contains(where: { $0.label == label }) != true {
+        try await update(expectedRevision: base.revision.number) { state in
+          guard let historyId = state.checkpoint.historyId else { throw MailboxFailure.invalidated }
+          let view = InboxState.View(label: label, messages: [], listing: .init(historyId: historyId, seen: []))
+          state.views = [view] + (state.views ?? []).prefix(7)
+        }
+      }
+      if !base.cacheOnly { try await synchronize() }
+      let (_, state, route) = try await savedState(.folder(connection: scope.connection.id, name: label), in: inbox)
+      guard !route.dropped, let view = state.views?.first(where: { $0.label == label })
+      else { throw MailboxFailure.unavailable }
+      return view.messages.map(state.project).filter { $0.inView(label) }.map {
+        Row(window: inbox.id, message: $0, folder: label)
+      }
     }
     guard let graph, windows[inbox.id] != nil, GraphReader.valid(label), label != "INBOX",
       ["ARCHIVE", "TRASH", "SPAM", "SENT"].contains(label) || published?.labels?.contains(where: { $0.id == label }) == true

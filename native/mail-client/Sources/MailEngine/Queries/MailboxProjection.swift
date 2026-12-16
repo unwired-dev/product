@@ -9,6 +9,11 @@ public enum MailView: Sendable, Equatable {
   case inboxes, pins, unified(Role), folder(connection: String, name: String)
 }
 
+extension MailboxWorker.Row {
+  // The maintained Pins record identifies IMAP by UIDVALIDITY, UID and folder.
+  var threadID: String { imap == nil && !message.threadId.isEmpty ? message.threadId : message.id }
+}
+
 public struct MailboxProjection: Sendable {
   public struct ThreadID: Sendable, Hashable {
     public let scope: MailboxScope
@@ -30,7 +35,7 @@ public struct MailboxProjection: Sendable {
       source = row
       self.savedBody = savedBody
       let message = row.message
-      id = ID(thread: ThreadID(scope: scope, profile: profile, thread: message.threadId),
+      id = ID(thread: ThreadID(scope: scope, profile: profile, thread: row.threadID),
         message: message.id, receivedAt: message.receivedAt)
     }
 
@@ -61,6 +66,8 @@ public struct MailboxProjection: Sendable {
     public internal(set) var cacheOnly = true
     public internal(set) var paused = false
     public internal(set) var pending = 0
+    var canArchive = false
+    var canTrash = false
   }
 
   public internal(set) var rows = [Row]()
@@ -114,6 +121,8 @@ extension MailboxProjection {
       var status = Coverage(scope: scope)
       status.folders = ["INBOX"]
       status.pending = inbox.pending
+      status.canArchive = inbox.canArchive
+      status.canTrash = inbox.canTrash
       status.cacheOnly = inbox.cacheOnly
       status.paused = inbox.paused
       status.failedFolders = inbox.failedFolders
@@ -123,6 +132,10 @@ extension MailboxProjection {
       coverage.append(status)
     }
     rows.sort(by: Row.newer)
+  }
+
+  package func canArchive(_ id: ID) -> Bool {
+    coverage.contains { $0.scope == id.thread.scope && !$0.cacheOnly && $0.canArchive }
   }
 
   package var pending: Int { coverage.reduce(0) { $0 + $1.pending } }

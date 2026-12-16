@@ -65,6 +65,8 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(coverage.bodyFailure && coverage.failedFolders == ["ALL_MAIL"] && coverage.savedBodies == 1)
   let match = try await window.project(.folder(connection: "a", name: "INBOX"), query: "from:oliver invoice", online: true)
   #expect(match.rows.map(\.message.id) == ["returned"])
+  try await window.select(Set(match.rows.map(\.id)))
+  #expect(await !window.offers(.archive))
   #expect(match.rows.first?.savedBody == true && match.coverage.first?.server == .offline)
   #expect(try await window.project(.inboxes, query: "private").rows.isEmpty)
   #expect(try await window.project(.inboxes, query: "before:2026-02-30").rows.isEmpty)
@@ -84,6 +86,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let all = try await window.project(.inboxes)
   #expect(all.rows.count == 4 && all.threads.count == 4 && all.unread == 4)
   try await window.select(Set(all.rows.map(\.id)))
+  #expect(await window.offers(.archive))
   #expect(await other.selection.isEmpty)
   let revision = await first.read().revision.number
   if failSecond { await second.failCommit() }
@@ -97,6 +100,10 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   await #expect(throws: MailboxFailure.invalidated) { try await window.undo() }
   for worker in workers { try await worker.reconnect() }
   #expect(try await other.project(.inboxes).rows.count == 4)
+  let inbox = try await workers[0].open(profile: "personal")
+  let folder = try await workers[0].folder("Label_2", in: inbox)
+  #expect(folder.map(\.message.id) == ["2", "1"])
+  await workers[0].close(inbox)
   #expect(await first.effects == 4)
   #expect(await second.effects == (failSecond ? 0 : 4))
   await window.close()
@@ -167,7 +174,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(original.pending && original.query == " Café " && original.view == view)
   #expect(try await work.searches().isEmpty)
   await #expect(throws: SyncFailure.changed) { try await work.remove(original) }
-  let inbox = try await window.project(original.view, query: original.query)
+  let inbox = try await window.project(original, online: false)
   let thread = try #require(inbox.rows.first?.id.thread)
   try await local.pin(thread, pinned: true)
   try await local.synchronize()

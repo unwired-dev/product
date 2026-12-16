@@ -3,13 +3,13 @@ import MailDomain
 
 /// One per window. Workers are shared. Results, subscriptions and receipts are not.
 public actor SearchCoordinator {
-  typealias ID = MailboxProjection.ID
-  struct Source: Sendable {
+  private struct Source: Sendable {
     let worker: MailboxWorker
     let inbox: MailboxWorker.Inbox
   }
 
   private let workers: [MailboxWorker]
+  private let account: MailboxScope.Account
   private let profile: String
   private var request = UUID()
   private var closed = false
@@ -20,6 +20,7 @@ public actor SearchCoordinator {
   private var changing = false
 
   public init(account: MailboxScope.Account, profile: String, workers: [MailboxWorker]) throws {
+    self.account = account
     self.profile = profile
     self.workers = workers.filter {
       $0.scope.account == account && $0.owner.profile == profile && ($0.scope.profile ?? profile) == profile
@@ -54,6 +55,13 @@ public actor SearchCoordinator {
     return source
   }
 
+  public func project(_ search: SavedSearch, online: Bool, pins: Set<MailboxProjection.ThreadID> = [],
+    saved: @Sendable (MailboxProjection) -> Void = { _ in }) async throws -> MailboxProjection
+  {
+    guard search.account == account, search.profile == profile else { throw MailboxFailure.invalidated }
+    return try await project(search.view, query: search.query, online: online, pins: pins, saved: saved)
+  }
+
   /// Publish saved matches before starting provider work. An older search never publishes over a newer one.
   public func project(_ view: MailView, query: String = "", online: Bool = false,
     pins: Set<MailboxProjection.ThreadID> = [],
@@ -82,7 +90,6 @@ public actor SearchCoordinator {
           local = try await worker.saved(view, in: source.inbox, query: filter, pins: threads)
         }
         guard var coverage = local.coverage.first else { throw MailboxFailure.unavailable }
-        if coverage.dropped && filter != nil { throw MailboxFailure.invalidated }
         if online, filter != nil, !coverage.cacheOnly, !coverage.folders.isEmpty, view != .pins {
           coverage.server = .searching
           remote.append(source)
@@ -119,6 +126,11 @@ public actor SearchCoordinator {
         try check(token)
         guard let index = result.coverage.firstIndex(where: { $0.scope == scope }) else { continue }
         result.coverage[index].server = status
+        if case .failed(let reason) = status, [.invalidated, .locked, .deviceRevoked].contains(reason) {
+          result.rows.removeAll { $0.id.thread.scope == scope }
+          result.coverage[index].failure = reason
+          result.coverage[index].complete = false
+        }
         for row in rows {
           let entry = MailboxProjection.Row(row, scope: scope, profile: profile)
           if seen.insert(entry.id).inserted { result.online.append(entry) }
@@ -148,12 +160,14 @@ public actor SearchCoordinator {
   public enum Action: Sendable { case archive, trash, toggleRead }
   public struct Outcome: Sendable {
     public internal(set) var changed = 0
+    public internal(set) var hasUndo = false
     public internal(set) var failures = [MailboxScope: MailboxFailure]()
   }
 
-  public func apply(_ action: Action) async throws -> Outcome {
-    guard !changing, !closed, !selection.isEmpty else { throw MailboxFailure.invalidated }
+  private func plan(_ action: Action) -> (GmailAction, [MailboxProjection.Row])? {
+    guard !changing, !closed, !selection.isEmpty else { return nil }
     var selected = current.rows.filter { selection.contains($0.id) }
+    guard selected.count == selection.count else { return nil }
     let change: GmailAction
     switch action {
     case .archive: change = .archive
@@ -163,6 +177,19 @@ public actor SearchCoordinator {
       if markRead { selected.removeAll { !$0.message.unread } }
       change = markRead ? .read : .unread
     }
+    for row in selected {
+      guard let status = current.coverage.first(where: { $0.scope == row.id.thread.scope }),
+        !status.cacheOnly, status.failure == nil, row.message.draft != true else { return nil }
+      if action == .archive && (!status.canArchive || !row.message.inView("INBOX")) { return nil }
+      if action == .trash && (!status.canTrash || row.message.inView("TRASH")) { return nil }
+    }
+    return (change, selected)
+  }
+
+  public func offers(_ action: Action) -> Bool { plan(action) != nil }
+
+  public func apply(_ action: Action) async throws -> Outcome {
+    guard let (change, selected) = plan(action) else { throw MailboxFailure.invalidated }
     changing = true
     defer { changing = false }
     selection = []
@@ -185,17 +212,25 @@ public actor SearchCoordinator {
         if !closed { receipts[scope] = undo }
       }
     }
+    if receipts.values.reduce(0, { $0 + $1.count }) != outcome.changed { receipts = [:] }
+    outcome.hasUndo = !receipts.isEmpty
     return outcome
+  }
+
+  public func canUndo() async -> Bool {
+    guard !closed, !receipts.isEmpty else { return false }
+    for (scope, undo) in receipts {
+      guard let source = sources[scope],
+        (try? await source.worker.permits(undo, in: source.inbox)) == true else { return false }
+    }
+    return !closed
   }
 
   public func undo() async throws -> Outcome {
     guard !changing, !closed, !receipts.isEmpty else { throw MailboxFailure.invalidated }
     changing = true
     defer { changing = false }
-    for (scope, undo) in receipts {
-      guard let source = sources[scope], try await source.worker.permits(undo, in: source.inbox)
-      else { throw MailboxFailure.unavailable }
-    }
+    guard await canUndo() else { throw MailboxFailure.unavailable }
     var outcome = Outcome()
     for (scope, undo) in receipts {
       guard let source = sources[scope] else { throw MailboxFailure.invalidated }
@@ -205,6 +240,7 @@ public actor SearchCoordinator {
         receipts[scope] = nil
       } catch { outcome.failures[scope] = error as? MailboxFailure ?? .unavailable }
     }
+    outcome.hasUndo = !receipts.isEmpty
     return outcome
   }
 }

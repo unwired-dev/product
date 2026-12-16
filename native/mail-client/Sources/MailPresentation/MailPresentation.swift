@@ -34,7 +34,7 @@ import Observation
 
   var selected: MailboxProjection.Row? { snapshot?.rows.first { $0.id == selection } }
   var unread: Int { snapshot?.unread ?? 0 }
-  var canArchive: Bool { selected != nil && canChange }
+  var canArchive: Bool { canChange && selected.map { snapshot?.canArchive($0.id) == true } == true }
   var canUndo: Bool { archived && canChange }
   private var canChange: Bool { !saving && snapshot?.cacheOnly == false }
 
@@ -49,7 +49,7 @@ import Observation
         let subject = selected?.message.subject
         snapshot = value
         if subject != selected?.message.subject { assistance?.cancel() }
-        if selected == nil { select(nil) }
+        if selection != nil && selected == nil { select(nil) }
         actionFailed = value.coverage.contains { $0.failure != nil }
       }
     } catch { unavailable = !Task.isCancelled }
@@ -110,9 +110,11 @@ import Observation
         let outcome = try await change(window)
         if self.window === window {
           actionFailed = !outcome.failures.isEmpty
-          if outcome.changed > 0 { archived.toggle() }
+          archived = outcome.hasUndo
         }
         try? await window.reconnect()
+        let ready = await window.canUndo()
+        if self.window === window { archived = ready }
       } catch { actionFailed = true }
     }
   }

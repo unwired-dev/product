@@ -6,11 +6,10 @@ extension MailboxWorker {
   func saved(_ view: MailView, in inbox: Inbox, query: SavedQuery?, pins: Set<String>) async throws
     -> MailboxProjection
   {
-    let (base, state, initial) = try await savedState(in: inbox)
+    let (base, state, initial) = try await savedState(view, in: inbox)
     var coverage = initial
-    let folders = state.route(view, roles: Set(coverage.folders), choices: imap?.transport.imapChoices ?? [:])
-    coverage.folders = folders
-    if case .folder(_, let requested) = view { coverage.dropped = folders.first != requested }
+    let folders = coverage.folders
+    if coverage.dropped && query != nil { throw MailboxFailure.invalidated }
     let scan = query != nil || view == .pins
     var candidates = [String: Row]()
     let store = mailbox as? any GmailHistoryStore
@@ -79,7 +78,7 @@ extension MailboxWorker {
     var result = MailboxProjection()
     for row in candidates.values {
       let message = row.message
-      if view == .pins && (!pins.contains(message.threadId) || message.draft == true || message.labels.contains("DRAFT")) {
+      if view == .pins && (!pins.contains(row.threadID) || message.draft == true || message.labels.contains("DRAFT")) {
         continue
       }
       var available: Bool?
@@ -92,7 +91,8 @@ extension MailboxWorker {
           available = body != nil
           coverage.checkedBodies += 1
           if body != nil { coverage.savedBodies += 1 }
-        } catch MailboxFailure.unavailable { coverage.bodyFailure = true }
+        } catch let error as MailboxFailure where error != .unavailable { throw error }
+        catch { coverage.bodyFailure = true }
         guard query.matches(message, body: body) else { continue }
       }
       result.rows.append(.init(row, scope: scope, profile: owner.profile, savedBody: available))
@@ -101,7 +101,11 @@ extension MailboxWorker {
       let fresh = try await mailbox.read()
       guard fresh.revision == base.revision, fresh.cacheOnly == base.cacheOnly else { throw MailboxFailure.conflict }
     }
-    if !coverage.failedFolders.isEmpty || folders.isEmpty { coverage.complete = false }
+    if !coverage.failedFolders.isEmpty || folders.isEmpty || coverage.dropped || state.labelsLimited == true
+      || state.isGraph && state.graphHistory?.folders.isEmpty == true
+      || graph == nil && imap == nil && (folders.contains("SPAM") || folders.contains("TRASH")) {
+      coverage.complete = false
+    }
     result.coverage = [coverage]
     return result
   }
