@@ -58,6 +58,14 @@ private struct ComposerHost: ViewModifier {
 }
 
 #if os(iOS)
+  private struct SheetCommands: ViewModifier {
+    let scene: MobileScene?
+    let sheet: Bool
+    func body(content: Content) -> some View {
+      if sheet, let scene { content.commandsOverlay(scene, sheet: true) } else { content }
+    }
+  }
+
   // Downward swipes must pass the same final-edit check as the Close button.
   private struct SheetGuard: UIViewControllerRepresentable {
     let model: ComposerModel
@@ -87,6 +95,9 @@ private struct ComposeForm: View {
   let model: ComposerModel
   let catalog: InterfaceCatalog
   let placement: ComposerModel.Placement
+  #if os(iOS)
+    @Environment(MobileScene.self) private var mobile: MobileScene?
+  #endif
   @Environment(\.colorScheme) private var scheme
   @FocusState private var field: Draft.Field?
   @State private var picking = false
@@ -142,7 +153,11 @@ private struct ComposeForm: View {
       }
       .labelStyle(.iconOnly).padding(12)
       #if os(iOS)
-        HStack { sender; Spacer() }.padding(.horizontal)
+        HStack {
+          sender
+          Spacer()
+          if let mobile, UIDevice.current.userInterfaceIdiom == .pad { CommandInput(scene: mobile) }
+        }.padding(.horizontal)
       #endif
       Divider()
       ScrollView {
@@ -217,6 +232,9 @@ private struct ComposeForm: View {
     .disabled(model.busy)
     .background(MailColors(scheme: scheme).content)
     .tint(MailColors(scheme: scheme).primary)
+    #if os(iOS)
+      .modifier(SheetCommands(scene: mobile, sheet: placement == .sheet))
+    #endif
     .onAppear {
       #if os(macOS)
         if missing { field = .to }
@@ -248,7 +266,7 @@ private struct ComposeForm: View {
   }
 
   private var question: Binding<Bool> {
-    Binding(get: { model.question }, set: { if !$0 { model.keepEditing() } })
+    Binding(get: { model.question }, set: { if !$0 { model.dismissQuestion() } })
   }
 
   private var copies: Bool {

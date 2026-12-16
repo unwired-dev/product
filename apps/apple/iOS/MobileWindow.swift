@@ -1,0 +1,193 @@
+#if PILOT_TESTING
+  import MailScenarios
+#endif
+#if REGISTRATION || PILOT_TESTING
+  import AppleAdapters
+  import MailDomain
+  import MailEngine
+  import MailPresentation
+  import SwiftUI
+
+  #if REGISTRATION
+    /// OS callbacks can precede both the SwiftUI scene and account restoration.
+    @Observable final class MobileInstallation {
+      private(set) var state: SessionState?
+      private(set) var ready = false
+      private(set) var runtime: RefreshCoordinator?
+      private(set) var revision = 0
+      private var waiting: [String: MailDestination] = [:]
+
+      func lock() {
+        ready = false
+        state = nil
+      }
+
+      func update(_ session: ApplicationSession) {
+        guard UIApplication.shared.isProtectedDataAvailable else { lock(); return }
+        state = try? session.adapter?.state()
+        if case .account(let current) = state, !current.pendingDevice,
+          let refresh = session.refresh, refresh.workers.first?.scope.account == current.account {
+          runtime = refresh
+        } else {
+          runtime = nil
+        }
+        ready = true
+      }
+
+      func enqueue(_ destination: MailDestination, for scene: UIScene?) {
+        waiting[scene?.session.persistentIdentifier ?? ""] = destination
+        revision += 1
+      }
+
+      func take(for identifier: String) -> MailDestination? {
+        waiting.removeValue(forKey: identifier) ?? waiting.removeValue(forKey: "")
+      }
+    }
+
+    private struct WindowIdentity: UIViewRepresentable {
+      @Binding var identifier: String?
+      final class Probe: UIView {
+        var identify: ((String?) -> Void)?
+        override func didMoveToWindow() {
+          super.didMoveToWindow()
+          identify?(window?.windowScene?.session.persistentIdentifier)
+        }
+      }
+
+      func makeUIView(context: Context) -> Probe {
+        let view = Probe()
+        view.identify = { value in Task { identifier = value } }
+        return view
+      }
+      func updateUIView(_ uiView: Probe, context: Context) {}
+    }
+  #endif
+
+  struct MobileWindow: View {
+    @State private var scene: MobileScene?
+    @State private var pending: URL?
+    @State private var unavailable = false
+    @Environment(\.scenePhase) private var phase
+    #if REGISTRATION
+      private let session = ApplicationSession.shared
+      private var installation: MobileInstallation { session.mobile }
+      @State private var identifier: String?
+      @State private var repeatLink = false
+    #else
+      private static let drafts = DraftRepository(ScenarioDrafts())
+    #endif
+
+    var body: some View {
+      Group {
+        if let scene, unlocked {
+          MobileInbox(scene: scene) {
+            #if REGISTRATION
+              account
+            #else
+              EmptyView()
+            #endif
+          } render: { rich, fallback in
+            IsolatedDocument(rich: rich, fallback: fallback)
+          }
+          .id(ObjectIdentifier(scene))
+        } else if unavailable {
+          ContentUnavailableView {
+            Label("Inbox Unavailable", systemImage: "lock")
+          } actions: {
+            Button("Try Again") { unavailable = false; load() }
+          }
+        } else {
+          #if REGISTRATION
+            if installation.ready { account } else { ProgressView() }
+          #else
+            ProgressView().task { load() }
+          #endif
+        }
+      }
+      .onOpenURL { url in
+        if ["mailto", "unwired-mail"].contains(url.scheme?.lowercased() ?? "") {
+          pending = url
+          route()
+          return
+        }
+        #if REGISTRATION
+          _ = AppleSession.handleRedirect(url)
+        #endif
+      }
+      .onChange(of: phase) {
+        scene?.checkpoint()
+        route()
+      }
+      .onChange(of: scene.map(ObjectIdentifier.init)) { route() }
+      #if REGISTRATION
+        .background(WindowIdentity(identifier: $identifier))
+        .onChange(of: identifier) { route() }
+        .onChange(of: installation.revision) { route() }
+        .onChange(of: installation.runtime.map(ObjectIdentifier.init), initial: true) { load() }
+        .onChange(of: installation.ready) { route() }
+        .alert("Connect a mailbox, then open the link again.", isPresented: $repeatLink) { Button("OK") {} }
+      #endif
+    }
+
+    #if REGISTRATION
+      private var account: some View {
+        MobileAccount(state: installation.state) {
+          scene?.account = false
+          session.activate()
+        }
+      }
+    #endif
+
+    private var unlocked: Bool {
+      #if REGISTRATION
+        installation.ready
+      #else
+        true
+      #endif
+    }
+
+    private func load() {
+      #if REGISTRATION
+        if scene != nil { pending = nil }
+        scene?.retire()
+        scene = nil
+        unavailable = false
+        guard let runtime = installation.runtime else { return }
+        do {
+          guard let adapter = session.adapter else { return }
+          let connections = try runtime.workers.map { worker in
+            let identity = try adapter.identity(in: worker.scope)
+            return InboxConnection(address: identity.address, worker: worker, canSend: identity.canSend,
+              preferred: identity.preferred, assistance: session.assistance) {}
+          }
+          guard !connections.isEmpty else { return }
+          scene = MobileScene(connections: connections, drafts: runtime.drafts, outbox: runtime.outbox,
+            catalog: session.catalog, transfer: { AppleRemoteImages() })
+        } catch { unavailable = true }
+      #else
+        Task {
+          do {
+            let mailboxes = try await connections()
+            guard !mailboxes.isEmpty else { throw MailboxFailure.unavailable }
+            scene = MobileScene(connections: mailboxes, drafts: Self.drafts, outbox: nil, catalog: InterfaceCatalog())
+          } catch { unavailable = true }
+        }
+      #endif
+    }
+
+    private func route() {
+      guard phase == .active else { return }
+      #if REGISTRATION
+        guard installation.ready else { return }
+        if installation.runtime == nil, pending != nil { pending = nil; repeatLink = true }
+        if let scene, let identifier, let destination = installation.take(for: identifier) {
+          scene.receive(destination)
+        }
+      #endif
+      if let scene, let pending {
+        self.pending = nil
+        scene.receive(.link(pending))
+      }
+    }
+  }
+#endif

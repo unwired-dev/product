@@ -7,8 +7,11 @@ import Observation
   private let workers: [MailboxWorker]
   private var window: SearchCoordinator?
   private var reader: Task<Void, Never>?
+  private(set) var loadedQuery: String?
   private(set) var snapshot: MailboxProjection?
   private(set) var selection: MailboxProjection.ID?
+  var transfer: (@Sendable () -> any RemoteImages)?
+  private(set) var presentation: MessageReader?
   private(set) var body: ReaderBody?
   private(set) var unavailable = false
   private(set) var saving = false
@@ -16,6 +19,7 @@ import Observation
   private var failed = false
   var actionFailed: Bool { failed || snapshot?.coverage.contains { $0.failure != nil } == true }
   private var archived = false
+  private(set) var lastChange = SearchCoordinator.Action.archive
   private let comparison: Bool
   var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
 
@@ -42,7 +46,7 @@ import Observation
   var canUndo: Bool { archived && canChange }
   private var canChange: Bool { !saving && !readOnly }
 
-  func observe(profile: String) async {
+  func observe(profile: String, query: String = "") async {
     let coordinator: SearchCoordinator
     do {
       guard let account = workers.first?.scope.account else { throw MailboxFailure.unavailable }
@@ -54,10 +58,11 @@ import Observation
     unavailable = false
     await previous?.close()
     do {
-      try await coordinator.observeInboxes { [weak self] value, ready in
+      try await coordinator.observeInboxes(query: query) { [weak self] value, ready in
         guard let self, window === coordinator else { return }
         let subject = selected?.message.subject
         snapshot = value
+        loadedQuery = query
         if !saving { archived = ready }
         if subject != selected?.message.subject { assistance?.cancel() }
         if selection != nil && selected == nil { select(nil) }
@@ -73,6 +78,7 @@ import Observation
     select(nil)
     window = nil
     snapshot = nil
+    loadedQuery = nil
     saving = false
     archived = false
     failed = false
@@ -82,6 +88,8 @@ import Observation
     assistance?.cancel()
     readerFailed = false
     reader?.cancel()
+    if let presentation { Task { await presentation.close() } }
+    presentation = nil
     body = nil
     selection = id
     guard let window, let id, selected != nil else {
@@ -90,8 +98,15 @@ import Observation
     }
     reader = Task { [weak self] in
       do {
-        let result = try await window.reader(id)
-        if !Task.isCancelled { self?.body = result }
+        if let transfer = self?.transfer {
+          let result = try await window.presentation(id, transfer: transfer)
+          guard !Task.isCancelled else { await result.close(); return }
+          self?.presentation = result
+          self?.body = result.body
+        } else {
+          let result = try await window.reader(id)
+          if !Task.isCancelled { self?.body = result }
+        }
       } catch {
         if !Task.isCancelled { self?.readerFailed = true }
       }
@@ -117,9 +132,15 @@ import Observation
 
   func archive() {
     guard canArchive, let selection else { return }
+    change(.archive, selection)
+  }
+
+  func change(_ action: SearchCoordinator.Action, _ id: MailboxProjection.ID) {
+    guard canChange, snapshot?.rows.contains(where: { $0.id == id }) == true else { return }
+    lastChange = action
     apply { window in
-      try await window.select([selection])
-      return try await window.apply(.archive)
+      try await window.select([id])
+      return try await window.apply(action)
     }
   }
 

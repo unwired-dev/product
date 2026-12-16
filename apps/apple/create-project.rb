@@ -66,10 +66,18 @@ bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_pr
       rights[platform == :ios ? 'aps-environment' : 'com.apple.developer.aps-environment'] = 'development'
     end
     Xcodeproj::Plist.write_to_path(rights, entitlements)
+    schemes = [client.downcase.split('.').reverse.join('.')]
+    schemes.concat(%w[mailto unwired-mail]) if platform == :ios
     Xcodeproj::Plist.write_to_path({
       'GIDClientID' => client, 'UnwiredConvexURL' => deployment,
-      'CFBundleURLTypes' => [{ 'CFBundleURLSchemes' => [client.downcase.split('.').reverse.join('.')] }]
+      'CFBundleURLTypes' => [{ 'CFBundleURLSchemes' => schemes }]
     }.merge(background), info)
+  end
+
+  if testing && platform == :ios
+    info = "#{project.path.basename}/#{name}.plist"
+    FileUtils.mkdir_p(project.path)
+    Xcodeproj::Plist.write_to_path({ 'CFBundleURLTypes' => [{ 'CFBundleURLSchemes' => %w[mailto unwired-mail] }] }, info)
   end
 
   target.build_configurations.each do |config|
@@ -89,6 +97,7 @@ bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_pr
       settings['CODE_SIGN_ENTITLEMENTS'] = entitlements
     end
     if testing
+      settings['INFOPLIST_FILE'] = info if platform == :ios
       settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) PILOT_TESTING'
       if platform == :osx
         settings['CODE_SIGN_ENTITLEMENTS'] = 'macOS/Pilot.entitlements'

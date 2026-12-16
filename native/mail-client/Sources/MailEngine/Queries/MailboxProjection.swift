@@ -141,6 +141,13 @@ extension MailboxProjection {
     rows.sort(by: Row.newer)
   }
 
+  package func canTrash(_ row: Row) -> Bool {
+    guard let status = coverage.first(where: { $0.scope == row.id.thread.scope }),
+      !status.cacheOnly, status.failure == nil, status.canTrash, row.message.draft != true,
+      !row.message.inView("TRASH"), !row.message.inView("SPAM") else { return false }
+    return row.source.imap.map { !status.excludedFromTrash.contains($0.folder) } ?? true
+  }
+
   package func canArchive(_ id: ID) -> Bool {
     coverage.contains { $0.scope == id.thread.scope && !$0.cacheOnly && $0.canArchive }
   }

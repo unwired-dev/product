@@ -1,4 +1,4 @@
-#if PILOT_TESTING
+#if PILOT_TESTING || (os(iOS) && REGISTRATION)
   import MailDomain
   import SwiftUI
   import WebKit

@@ -197,11 +197,23 @@ public actor SearchCoordinator {
   }
 
   public func reader(_ id: MailboxProjection.ID) async throws -> ReaderBody {
+    try await read(id) { try await $0.reader($1, in: $2) }
+  }
+
+  package func presentation(_ id: MailboxProjection.ID, transfer: @escaping @Sendable () -> any RemoteImages)
+    async throws -> MessageReader
+  {
+    try await read(id) { try await $0.presentation($1, in: $2, transfer: transfer) }
+  }
+
+  private func read<T: Sendable>(_ id: MailboxProjection.ID,
+    load: (MailboxWorker, MailboxWorker.Row, MailboxWorker.Inbox) async throws -> T) async throws -> T
+  {
     let token = request
     guard let source = sources[id.thread.scope], let row = (current.rows + current.online).first(where: { $0.id == id })
     else { throw MailboxFailure.invalidated }
     do {
-      let body = try await source.worker.reader(row.source, in: source.inbox)
+      let body = try await load(source.worker, row.source, source.inbox)
       try check(token)
       return body
     } catch MailboxFailure.deviceRevoked {
@@ -238,8 +250,7 @@ public actor SearchCoordinator {
       guard let status = current.coverage.first(where: { $0.scope == row.id.thread.scope }),
         !status.cacheOnly, status.failure == nil, row.message.draft != true else { return nil }
       if action == .archive && (!status.canArchive || !row.message.inView("INBOX")) { return nil }
-      if action == .trash && (!status.canTrash || row.message.inView("TRASH") || row.message.inView("SPAM")
-        || row.source.imap.map { status.excludedFromTrash.contains($0.folder) } == true) { return nil }
+      if action == .trash && !current.canTrash(row) { return nil }
     }
     return (change, selected)
   }
@@ -316,7 +327,7 @@ public actor SearchCoordinator {
 
 extension SearchCoordinator {
   /// Live Inbox subscriptions for both pilot hosts. Keep accepting commits from the other windows.
-  package func observeInboxes(_ show: @MainActor @Sendable (MailboxProjection, Bool) -> Void) async throws {
+  package func observeInboxes(query: String = "", _ show: @MainActor @Sendable (MailboxProjection, Bool) -> Void) async throws {
     guard observer == nil else { throw MailboxFailure.conflict }
     let token = UUID()
     request = token
@@ -358,7 +369,11 @@ extension SearchCoordinator {
           latest[scope] = snapshot
           failures[scope] = nil
           guard latest.count + failures.count == workers.count else { continue }
-          current = MailboxProjection(inboxes: Array(latest.values), profile: profile, failures: Array(failures.values))
+          if !query.isEmpty, let source = sources[scope], workers.count == 1 {
+            current = try await source.worker.saved(.inboxes, in: source.inbox, query: SavedQuery(query), pins: [])
+          } else {
+            current = MailboxProjection(inboxes: Array(latest.values), profile: profile, failures: Array(failures.values))
+          }
           let ready = await canUndo()
           try check(token)
           await show(current, ready)

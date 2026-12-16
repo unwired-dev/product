@@ -1,4 +1,5 @@
 #if os(macOS)
+  import AppKit
   import Foundation
   import MailDomain
   @testable import MailEngine
@@ -245,6 +246,71 @@
     await #expect(throws: MailboxFailure.invalidated) { try await worker.reader(remaining, in: observing) }
     try await worker.reconnect()
     #expect(await provider.effects == 1)
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func coldNotificationAndCancelledNavigationStayInTheReceivingScene() async throws {
+    _ = NSApplication.shared
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    try seed(url, target: "132", count: 2)
+    let connections = ["first", "second"].map { id in
+      let owner = scope(id, account: "account")
+      let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
+      let mailbox = Mailbox(scope: owner, provider: provider, url: url)
+      return InboxConnection(address: id + "@example.org", worker: MailboxWorker(mailbox: mailbox, profile: "personal")) {}
+    }
+    let drafts = DraftRepository(DraftFixture())
+    func window() -> MobileScene {
+      MobileScene(connections: connections, drafts: drafts, outbox: nil, catalog: InterfaceCatalog())
+    }
+    let scene = window()
+    let other = window()
+    let payload = ["account": "account", "connection": "second", "epoch": "1", "message": "132"]
+    scene.receive(try #require(MailDestination(notification: payload)))
+    scene.restore(mailbox: connections[0].bookmark(), message: connections[0].bookmark("m1"))
+    #expect(scene.connection.worker === connections[1].worker && other.index == 0)
+    let live = scene.inbox
+    let task = Task { await live.observe(profile: "personal") }
+    defer { task.cancel() }
+    while live.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    scene.loaded()
+    #expect(live.selection?.message == "132" && other.inbox.selection == nil)
+    other.restore(mailbox: scene.connection.bookmark(), message: scene.connection.bookmark("132"))
+    #expect(other.index == 1 && other.inbox !== live)
+    scene.receive(.message(account: "account", connection: "first", epoch: "old", message: "132"))
+    #expect(scene.failure && scene.inbox === live)
+    scene.failure = false
+    scene.receive(.link(try #require(URL(string: "unwired-mail://message/132?mailbox=first&profileId=work"))))
+    #expect(scene.failure && scene.inbox === live)
+    scene.receive(.link(try #require(URL(string: "unwired-mail://message/m1?mailbox=second"))))
+    #expect(live.selection?.message == "m1")
+    scene.failure = false
+    scene.open()
+    while scene.opening { try await Task.sleep(for: .milliseconds(5)) }
+    let editor = try #require(scene.composer)
+    editor.editor.mount()
+    editor.editor.view.string = "Last input"
+    scene.compact.toggle()
+    scene.checkpoint()
+    #expect(editor.draft.body.text == "Last input")
+    scene.choose(0)
+    while !editor.question { try await Task.sleep(for: .milliseconds(5)) }
+    editor.keepEditing()
+    #expect(editor.draft.body.text == "Last input" && scene.composer === editor)
+    await editor.perform(.save)
+    scene.finishNavigation()
+    #expect(editor.closed && scene.inbox === live && scene.connection.worker === connections[1].worker)
+  }
+
+  @Test @MainActor func incomingLinkCannotChooseSenderOrSend() async throws {
+    let sender = Draft.Sender(connection: "home", address: "me@example.org")
+    let url = try #require(URL(string:
+      "mailto:a+b@example.org?cc=c%40example.org&bcc=b%40example.org&from=other@example.org&subject=A%0AB&body=x%0Ay&send=1"))
+    let draft = try sender.message(link: url)
+    #expect(draft.to.map(\.address) == ["a+b@example.org"] && draft.cc.map(\.address) == ["c@example.org"])
+    #expect(draft.bcc.map(\.address) == ["b@example.org"] && draft.from == sender.address)
+    #expect(draft.subject == "A B" && draft.body.text == "x\ny" && draft.response == nil)
   }
 
   @Test(.timeLimit(.minutes(1))) @MainActor

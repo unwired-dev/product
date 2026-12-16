@@ -14,7 +14,7 @@ import SwiftUI
   // Every window awaits the same bootstrap. The vault, workers and provider outlive scenes.
   @MainActor private var workers: Task<[InboxConnection], any Error>?
 
-  @MainActor private func connections() async throws -> [InboxConnection] {
+  @MainActor func connections() async throws -> [InboxConnection] {
     if let workers { return try await workers.value }
     let pending = Task { try await bootstrap() }
     workers = pending
@@ -43,7 +43,11 @@ import SwiftUI
         connections.append(InboxConnection(
           address: fixture.address, worker: MailboxWorker(mailbox: store, profile: "personal")) {})
       }
-      return [InboxConnection(readOnlyInboxes: connections)] + connections
+      #if os(macOS)
+        return [InboxConnection(readOnlyInboxes: connections)] + connections
+      #else
+        return connections
+      #endif
     }
     guard let url = Bundle.main.url(forResource: "archive-v1", withExtension: "json")
     else { throw MailboxFailure.unavailable }
@@ -75,7 +79,7 @@ import SwiftUI
     private var window: ASPresentationAnchor?
     let reporting = ReportingPolicy(AppleReporting())
     let catalog = InterfaceCatalog()
-    private var adapter: AppleSession?
+    private(set) var adapter: AppleSession?
     private var coordinator: SessionCoordinator?
 
     private func openInstallation() async {
@@ -117,7 +121,16 @@ import SwiftUI
     private var activation: Task<Void, Never>?
     private var poller: Task<Void, Never>?
     private var active = false
-    private(set) var refresh: RefreshCoordinator?
+    #if os(iOS)
+      let mobile = MobileInstallation()
+    #endif
+    private(set) var refresh: RefreshCoordinator? {
+      didSet {
+        #if os(iOS)
+          if refresh == nil { mobile.update(self) }
+        #endif
+      }
+    }
     private var token: Data?
 
     func registered(_ token: Data) {
@@ -191,6 +204,9 @@ import SwiftUI
         defer { if !Task.isCancelled { activation = nil } }
         let current = await prepare(restoring: restoring)
         refreshAssistance()
+        #if os(iOS)
+          mobile.update(self)
+        #endif
         guard active, !Task.isCancelled, let current, current === refresh else { return }
         if restoring || !current.active { await current.resumeDelivery(foreground: true) }
         _ = await current.handleWake(.foreground)
@@ -250,6 +266,7 @@ import SwiftUI
   }
 #endif
 
+#if os(macOS)
 struct PilotScene: Scene {
   var body: some Scene {
     WindowGroup {
@@ -295,4 +312,6 @@ struct PilotScene: Scene {
       }
     }
   }
+#endif
+
 #endif

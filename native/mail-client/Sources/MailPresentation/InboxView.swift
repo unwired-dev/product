@@ -39,12 +39,16 @@ public struct InboxConnection {
   let address: String
   let workers: [MailboxWorker]
   let readOnly: Bool
+  let canSend, preferred: Bool
   let assistance: AssistanceSettings?
   let reconnect: () async -> Void
 
-  public init(address: String, worker: MailboxWorker, assistance: AssistanceSettings? = nil,
+  public init(address: String, worker: MailboxWorker, canSend: Bool = true, preferred: Bool = false,
+    assistance: AssistanceSettings? = nil,
     reconnect: @escaping () async -> Void) {
     self.address = address
+    self.canSend = canSend
+    self.preferred = preferred
     workers = [worker]
     readOnly = false
     self.assistance = assistance
@@ -53,6 +57,8 @@ public struct InboxConnection {
 
   public init(readOnlyInboxes: [InboxConnection]) {
     address = "All Inboxes"
+    canSend = false
+    preferred = false
     readOnly = true
     workers = readOnlyInboxes.flatMap(\.workers)
     assistance = nil
@@ -86,11 +92,15 @@ public struct InboxView<Document: View>: View {
   }
 }
 
-private struct MailWindow<Document: View>: View {
+struct MailWindow<Document: View>: View {
   @State var model: InboxModel
   let connections: [InboxConnection]
   @Binding var connection: Int
   let render: (ReaderBody.Rich, Binding<Bool>) -> Document
+  #if os(iOS)
+    @Environment(MobileScene.self) private var mobile: MobileScene?
+    @AppStorage("dev.unwired.preference.command-palette-hint") private var hint = ""
+  #endif
   @State private var attempt = 0
   @Environment(\.colorScheme) private var scheme
   @Environment(\.dynamicTypeSize) private var type
@@ -122,6 +132,9 @@ private struct MailWindow<Document: View>: View {
                   Text(subtitle).font(.caption).foregroundStyle(colors.secondary)
                 }
                 .lineLimit(1)
+                #if os(iOS)
+                  .commandHeader(mobile)
+                #endif
               }
             }
             .navigationDestination(
@@ -142,6 +155,7 @@ private struct MailWindow<Document: View>: View {
                 .frame(width: min(391, bounds.size.width * 0.47))
                 Divider()
                 NavigationStack { detail(narrow: true) }
+                  .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { mobile?.readerWidth = $0 }
               }
             } else {
               columns
@@ -153,7 +167,14 @@ private struct MailWindow<Document: View>: View {
       }
     }
     .tint(colors.primary)
-    .task(id: attempt) { await model.observe(profile: connections[connection].workers.first?.scope.profile ?? "personal") }
+    #if os(iOS)
+      .task(id: mobile?.query ?? "") {
+        await model.observe(profile: connections[connection].profile, query: mobile?.query ?? "")
+      }
+      .id(attempt)
+    #else
+      .task(id: attempt) { await model.observe(profile: connections[connection].profile) }
+    #endif
   }
 
   private var columns: some View {
@@ -168,12 +189,19 @@ private struct MailWindow<Document: View>: View {
               .frame(width: diameter, height: diameter)
               .background(colors.monogram, in: Circle())
               .accessibilityHidden(true)
-            Text("Personal").fontWeight(.semibold)
+            #if os(iOS)
+              Text("Mailboxes").fontWeight(.semibold)
+            #else
+              Text("Personal").fontWeight(.semibold)
+            #endif
           }
           .padding(.leading, 8)
           .frame(minHeight: 32 * scale)
           .padding(.top, scale == 1 ? 4 : 10)
-          Text("Gmail").font(scale == 1 ? .subheadline : .footnote)
+          #if os(iOS)
+            mobileMenu
+          #endif
+          Text(scale == 1 ? "Gmail" : "Mailboxes").font(scale == 1 ? .subheadline : .footnote)
             .fontWeight(.semibold).foregroundStyle(colors.secondary)
             .padding(.leading, 8).padding(.top, 14).padding(.bottom, 4)
           ForEach(connections.indices, id: \.self) { index in
@@ -206,6 +234,9 @@ private struct MailWindow<Document: View>: View {
       list().navigationSplitViewColumnWidth(340 * scale)
     } detail: {
       detail()
+        #if os(iOS)
+          .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { mobile?.readerWidth = $0 }
+        #endif
     }
     .navigationSplitViewStyle(.balanced)
   }
@@ -215,8 +246,24 @@ private struct MailWindow<Document: View>: View {
     await model.reconnect()
   }
 
+  #if os(iOS)
+    @ViewBuilder private var mobileMenu: some View {
+      if let mobile {
+        Button("Drafts", systemImage: "doc") { mobile.navigate(.drafts) }
+          .frame(minHeight: 44)
+        if mobile.hasAccount {
+          Button("Account", systemImage: "person.crop.circle") { mobile.navigate(.account) }
+            .frame(minHeight: 44)
+        }
+      }
+    }
+  #endif
+
   private var accounts: some View {
     Menu("Mailboxes", systemImage: "tray") {
+      #if os(iOS)
+        mobileMenu
+      #endif
       Picker("Inbox", selection: $connection) {
         ForEach(connections.indices, id: \.self) { index in
           Text(connections[index].address).tag(index)
@@ -246,6 +293,7 @@ private struct MailWindow<Document: View>: View {
         VStack(alignment: compact ? .center : .leading, spacing: 1) {
           if !compact {
             #if os(iOS)
+              if let mobile { CommandInput(scene: mobile) }
               Text("Inbox").font(.headline).frame(minHeight: 23)
             #endif
             Text(subtitle).font(scale == 1 ? .subheadline : .footnote).foregroundStyle(colors.secondary)
@@ -267,6 +315,21 @@ private struct MailWindow<Document: View>: View {
         .padding(.bottom, 10).padding(.horizontal, 14 * scale)
         ScrollView {
           LazyVStack(spacing: 0) {
+            #if os(iOS)
+              if compact, mobile != nil, hint != "seen", UIDevice.current.userInterfaceIdiom == .phone {
+                HStack {
+                  Text("Swipe down on the header for commands").font(.subheadline)
+                  Spacer()
+                  Button("Dismiss", systemImage: "xmark") { hint = "seen" }
+                    .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                }.padding(.leading, 12).background(colors.avatar, in: .rect(cornerRadius: 12))
+              }
+            #endif
+            #if os(iOS)
+              if snapshot.rows.isEmpty, let mobile, !mobile.query.isEmpty {
+                ContentUnavailableView.search(text: mobile.query)
+              }
+            #endif
             ForEach(snapshot.rows.enumerated(), id: \.element.id) { index, row in
               let day = row.message.day
               if index == 0 || day != snapshot.rows[index - 1].message.day {
@@ -289,7 +352,11 @@ private struct MailWindow<Document: View>: View {
         .safeAreaInset(edge: .bottom) {
           if model.canUndo {
             HStack(spacing: 16) {
-              Label("Archived", systemImage: "archivebox")
+              switch model.lastChange {
+              case .archive: Label("Archived", systemImage: "archivebox")
+              case .trash: Label("Moved to Trash", systemImage: "trash")
+              case .toggleRead: Label("Read Status Changed", systemImage: "envelope")
+              }
               Button("Undo") { model.restore() }.keyboardShortcut("z")
             }
             .fontWeight(.semibold).padding(.horizontal, 18)
@@ -310,7 +377,10 @@ private struct MailWindow<Document: View>: View {
         ToolbarItem {
           Button("Refresh", systemImage: "arrow.clockwise") {
             Task { await refresh() }
-          }.keyboardShortcut("r")
+          }
+          #if os(macOS)
+            .keyboardShortcut("r")
+          #endif
         }
       }
     } else if model.unavailable {
@@ -370,5 +440,22 @@ private struct MailWindow<Document: View>: View {
       (message.unread ? "Unread, " : "") + message.sender + ", " + message.subject
     )
     .accessibilityAddTraits(selected ? .isSelected : [])
+    #if os(iOS)
+      .contextMenu {
+        Button("Open", systemImage: "envelope.open") { model.select(row.id) }
+        if !model.readOnly {
+          Button(message.unread ? "Mark as Read" : "Mark as Unread", systemImage: "envelope") {
+            model.change(.toggleRead, row.id)
+          }
+          if model.snapshot?.canTrash(row) == true {
+            Button("Delete", systemImage: "trash", role: .destructive) { model.change(.trash, row.id) }
+          }
+          if model.snapshot?.canArchive(row.id) == true {
+            Button("Archive", systemImage: "archivebox") { model.change(.archive, row.id) }
+          }
+        }
+      }
+      .accessibilityAction(named: "Open Command Palette") { mobile?.palette = true }
+    #endif
   }
 }

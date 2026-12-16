@@ -206,7 +206,12 @@ import Observation
     }
   }
 
-  public func keepEditing() { question = false }
+  var onKeepEditing: (() -> Void)?
+  func dismissQuestion() { question = false }
+  public func keepEditing() {
+    question = false
+    onKeepEditing?()
+  }
   public func tearDown() {
     assistance?.cancel()
     detached = true
@@ -216,6 +221,7 @@ import Observation
 
   public func perform(_ action: Action) async {
     guard !busy, !closed, !detached, !Task.isCancelled else { return }
+    defer { if !closed && !question { onKeepEditing?() } }
     assistance?.cancel()
     question = false
     guard reading.isEmpty else { problem = .attachment; return }

@@ -98,14 +98,37 @@ import Foundation
   public func notificationRules(connection: String, epoch: String, generation: String, profile: String)
     async throws -> (enabled: Bool, published: String?)
   {
+    let result = try await notifications(connection: connection, epoch: epoch,
+      generation: generation, profile: profile, delivery: true, change: nil)
+    return (result?.enabled == true, result?.published)
+  }
+
+  public func notificationChoice(connection: String, epoch: String, generation: String, profile: String,
+    change: (enabled: Bool, version: Int)?
+  ) async throws -> (enabled: Bool, version: Int) {
+    guard let result = try await notifications(connection: connection, epoch: epoch,
+      generation: generation, profile: profile, delivery: false, change: change)
+    else { throw PrivateInboxError.mailboxInvalidated }
+    return (result.enabled, result.version)
+  }
+
+  private func notifications(connection: String, epoch: String, generation: String, profile: String,
+    delivery: Bool, change: (enabled: Bool, version: Int)?
+  ) async throws -> (enabled: Bool, version: Int, published: String?)? {
     try validate()
     let saved = try store.saved()
     guard let mailbox = saved.connection(connection), mailbox.epoch == epoch,
       store.mailboxGeneration(connection).uuidString == generation,
       try store.profile(of: mailbox, saved: saved) == profile
     else { throw PrivateInboxError.mailboxInvalidated }
-    return try await remote {
-      try await $0.notificationRules(mailbox: mailbox, epoch: epoch, profile: profile, saved: saved.profiles)
+    return try await remote { sync in
+      try await sync.notificationChoice(mailbox: mailbox, epoch: epoch, profile: profile,
+        saved: saved.profiles, delivery: delivery, change: change) {
+        try validate()
+        guard store.mailboxGeneration(connection).uuidString == generation else {
+          throw PrivateInboxError.mailboxInvalidated
+        }
+      }
     }
   }
 
@@ -210,6 +233,18 @@ import Foundation
 }
 
 extension DraftAccess {
+  public func defaultSender(_ connection: String) throws -> Bool {
+    struct Preferences: Decodable { let sending: [ProfileSendingRecord]? }
+    try validate()
+    let saved = try store.saved()
+    guard let mailbox = saved.connection(connection), let data = saved.profiles else { return false }
+    let profile = try store.profile(of: mailbox, saved: saved)
+    guard let identity = try JSONDecoder().decode(Preferences.self, from: data).sending?
+      .first(where: { $0.profile == profile })?.identity,
+      identity.epoch == mailbox.epoch, identity.address == mailbox.receipt.address else { return false }
+    return try store.publishedVault().ring.identifier("mailbox", mailbox.receipt.account) == identity.record
+  }
+
   public func sender(_ id: String) throws -> (
     address: String, epoch: String, generation: String, verified: Bool, refused: Bool, provider: MailProvider
   )? {

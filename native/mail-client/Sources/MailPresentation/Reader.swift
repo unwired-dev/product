@@ -10,6 +10,7 @@ struct Reader<Document: View>: View {
   @Environment(\.colorScheme) private var scheme
   private var colors: MailColors { MailColors(scheme: scheme) }
   #if os(iOS)
+    @Environment(MobileScene.self) private var mobile: MobileScene?
     private var topInset: CGFloat { compact ? 8 : 28 }
     private var inset: CGFloat { compact ? 24 : narrow ? 23 : 46 }
     @ScaledMetric private var subjectSize: CGFloat = 23
@@ -33,6 +34,9 @@ struct Reader<Document: View>: View {
         .font(compact ? .headline : .system(size: subjectSize, weight: .bold))
         .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
         .accessibilityAddTraits(.isHeader)
+        #if os(iOS)
+          .commandHeader(mobile)
+        #endif
       if compact {
         Text("1 Message").font(.subheadline).foregroundStyle(colors.secondary)
           .padding(.top, 28).padding(.bottom, 30)
@@ -72,6 +76,11 @@ struct Reader<Document: View>: View {
         colors.rule.frame(height: 1)
           .padding(.bottom, bodyInset)
       }
+      #if os(iOS)
+        if let reader = model.presentation, reader.invitation != nil, let outbox = mobile?.outbox {
+          MobileInvitation(reader: reader, outbox: outbox)
+        }
+      #endif
       if let body = model.body {
         if let rich = body.rich, !fallback {
           render(rich, $fallback)
@@ -103,6 +112,27 @@ struct Reader<Document: View>: View {
           }
         }
         ToolbarItem(placement: compact ? .bottomBar : .topBarLeading) { archive }
+        if let mobile {
+          if UIDevice.current.userInterfaceIdiom == .pad {
+            ToolbarItem(placement: .topBarLeading) { CommandInput(scene: mobile) }
+          }
+          ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
+            Menu("Reply", systemImage: "arrowshape.turn.up.left") {
+              Button("Reply") { mobile.respond(.reply) }.keyboardShortcut("r")
+              Button("Reply All") { mobile.respond(.replyAll) }.keyboardShortcut("r", modifiers: [.command, .shift])
+              Button("Forward") { mobile.respond(.forward) }.keyboardShortcut("f", modifiers: [.command, .shift])
+            }.disabled(!mobile.connection.canSend || model.body == nil || mobile.composer != nil || mobile.opening)
+          }
+          if let reader = model.presentation {
+            ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
+              MobileMessageActions(scene: mobile, reader: reader)
+            }
+          }
+          if compact {
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+            ToolbarItem(placement: .bottomBar) { NewMessage(scene: mobile) }
+          }
+        }
       #else
         ToolbarItem { archive }
       #endif
@@ -111,6 +141,9 @@ struct Reader<Document: View>: View {
 
   private var archive: some View {
     Button("Archive", systemImage: "archivebox") { model.archive() }
+      #if os(iOS)
+        .disabled(mobile?.composer != nil || mobile?.searching == true || mobile?.palette == true)
+      #endif
       .keyboardShortcut("e", modifiers: [])
       .disabled(!model.canArchive)
   }

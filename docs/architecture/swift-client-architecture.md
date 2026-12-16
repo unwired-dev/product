@@ -154,7 +154,7 @@ Build both schemes as above. Check each app's Info.plist for the configured
 `<reversed-client-ID>:/oauth2callback` to the SDK for state validation.
 This configuration adds Sign in with Apple entitlements. Each activation
 rechecks the saved session, including after unlocking. An activation during
-another command waits for it to finish. There is no registration screen.
+another command waits for it to finish. The [mobile host](#iphone-and-ipad-interactions) presents registration. The Mac host has no registration screen.
 This configuration cannot run with the synthetic pilot.
 Regenerate without the flag to return to the ordinary configuration.
 
@@ -233,8 +233,7 @@ Both Swift targets copy the [shared catalogs](../localization.md). The installat
 [reporting policy](telemetry.md#swift-client) is independent of Product Sign-In.
 The hosted [two-device test](../../native/private-inbox/integration/SyncTests.swift)
 exercises the account and Profile boundary. [Settings tests](../../native/mail-client/Tests/MailClientTests/SettingsTests.swift)
-exercise regional and plural fallback and withdrawal during capture. The registration
-build has no new screens. [#4290](https://github.com/unwired-dev/product/issues/4290)
+exercise regional and plural fallback and withdrawal during capture. The [mobile host](#iphone-and-ipad-interactions) exposes notification and assistance choices. [#4290](https://github.com/unwired-dev/product/issues/4290)
 and [#4291](https://github.com/unwired-dev/product/issues/4291) own interactive host
 parity and [#4292](https://github.com/unwired-dev/product/issues/4292) owns rollback qualification.
 
@@ -870,6 +869,39 @@ commands, design comparison and assisted input journeys belong to
 composers, evaluation hosts, page assets and their tests for release, comparison
 and rollback through [retirement](https://github.com/unwired-dev/product/issues/4295).
 
+### iPhone and iPad interactions
+
+[UnwiredMobile](../../apps/apple/iOS/UnwiredMobile.swift) creates one
+[MobileWindow](../../apps/apple/iOS/MobileWindow.swift) per SwiftUI scene.
+Use the registration configuration for an enrolled account. The ordinary
+configuration still admits no account. The separate Debug testing application
+uses the same scene with synthetic workers and an in-memory Draft repository.
+It cannot submit messages or import personal files.
+
+| Expo responsibility                                                                                                                                                  | Swift owner                                                                                                                                                                                                                                                                                                                                                          |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Root layout](../../apps/mobile/app/_layout.tsx), [native intents](../../apps/mobile/app/+native-intent.tsx) and [scene place](../../apps/mobile/src/scene-place.ts) | The window receives OAuth callbacks, mailto and unwired-mail links. Notification taps wait for the addressed scene and registration. [MobileScene](../../native/mail-client/Sources/MailPresentation/MobileScene.swift) checks the account and mailbox incarnation before revealing a notification. A mailto link opens a reviewable Draft from the startup Profile. |
+| [Inbox](../../apps/mobile/src/inbox.tsx) and [command palette](../../apps/mobile/src/command-palette.tsx)                                                            | [MobileInbox](../../native/mail-client/Sources/MailPresentation/MobileInbox.swift) keeps selection, search, commands and navigation in the window. Use Command-K, swipe down on the phone header or use Commands on iPad. Command-F focuses saved mail search. Long press a message for actions.                                                                     |
+| [Composer](../../apps/mobile/src/composer.tsx) and cancellation                                                                                                      | One [composer host](../../native/mail-client/Sources/MailPresentation/Composer.swift) surrounds the compact stack and regular columns. It keeps the editor across size changes. A route out of an edited Draft asks to save, discard or keep editing. Checkpoints use the account journal.                                                                           |
+| Account and system permission presentation                                                                                                                           | [MobileAccount](../../apps/apple/iOS/MobileAccount.swift) anchors sign-in and consent in the initiating window. Device notification authorization and the encrypted choice for each mailbox are separate. [Message actions](../../native/mail-client/Sources/MailPresentation/MobileMessageActions.swift) present native sharing and printing.                       |
+
+Scene storage holds digests for the mailbox and selected message. Restoration
+matches them only against the current workers and visible rows. Search text,
+Draft content and authorization callbacks stay out of scene storage. Cold
+routes take precedence over a saved selection. A link to a message outside
+the loaded Inbox cannot reveal it. A thread link selects its matching Inbox
+row. The registration screen supports Gmail and Microsoft consent. Keep the
+maintained client for first-time IMAP setup and Recovery Key backup.
+
+For [#4300](https://github.com/unwired-dev/product/issues/4300), keep the Expo
+[design, localization, private-inbox and third-party-notices plugins](../../apps/mobile/plugins),
+[build-native, test-native, test-visual, verify-native and verify-bundle scripts](../../apps/mobile/scripts),
+[Inbox, registration, composer and draft-sync tests](../../apps/mobile/test)
+and [native Inbox journeys](../../apps/mobile/native-tests/InboxTests.swift).
+The Expo release and rollback build consumes them through rollout acceptance
+in [#4294](https://github.com/unwired-dev/product/issues/4294). [#4295](https://github.com/unwired-dev/product/issues/4295)
+owns removal after the final fallback and comparison runs retire.
+
 ### Encrypted upgrades and rollback
 
 [Step 26](https://github.com/unwired-dev/product/issues/4292) protects both maintained
@@ -973,6 +1005,7 @@ accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) 
 
 | Ledger entry              | Last consumers to check                                                                                              | Shared owner and evidence to keep                                                                                                                                                                                                                                                                     |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| iPhone and iPad           | Expo Router, mobile account, Inbox and composer hosts, native journeys and release plugins                           | [Swift scene owners and fallback inventory](#iphone-and-ipad-interactions). Keep notification, route, interrupted edit, layout and accessibility coverage.                                                                                                                                            |
 | Reader actions            | Both maintained invitation cards, unsubscribe banners, Outbox rows and native print and export bridges               | [Message actions](#message-actions). Keep malformed input, interrupted response, confirmation, Undo, cancellation and connection replacement tests.                                                                                                                                                   |
 | On-device assistance      | Both maintained readers, composers, Settings and the qualification runner                                            | [Shared session and Apple providers](#on-device-assistance-and-translation). Keep consent, stale result, input privacy, installed-language and Undo checks.                                                                                                                                           |
 | Settings and reporting    | Both maintained Settings hosts, localization bundle, reporting bootstrap and collector                               | [Shared owners and evidence](#settings-language-and-diagnostics). Keep native projection and cancellation checks.                                                                                                                                                                                     |

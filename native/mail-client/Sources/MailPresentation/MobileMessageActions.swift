@@ -1,0 +1,170 @@
+#if os(iOS)
+  import MailDomain
+  import MailEngine
+  import SwiftUI
+
+  struct MobileMessageActions: View {
+    let scene: MobileScene
+    let reader: MessageReader
+    @State private var anchor = UIView()
+    @State private var busy = false
+    @State private var notice: String?
+    @State private var confirm = false
+    @State private var request: OutboxEntry?
+
+    var body: some View {
+      Menu("More", systemImage: "ellipsis") {
+        if let id = scene.inbox.selection, !scene.inbox.readOnly {
+          Button(scene.inbox.selected?.message.unread == true ? "Mark as Read" : "Mark as Unread") {
+            scene.inbox.change(.toggleRead, id)
+          }
+          Button("Delete", systemImage: "trash", role: .destructive) { scene.inbox.change(.trash, id) }
+        }
+        if reader.unsubscribe != nil {
+          Button("Unsubscribe…") { confirm = true }
+        }
+        ForEach(reader.attachments.indices, id: \.self) { i in
+          Button(reader.attachments[i].name, systemImage: "square.and.arrow.up") {
+            perform { _ = try await reader.exportAttachment(at: i) { url, _ in try await share(url) } }
+          }.disabled(!reader.attachments[i].downloadable)
+        }
+        Button("Print", systemImage: "printer") {
+          perform { _ = try await reader.printMessage { page, _ in try await printPage(page) } }
+        }
+      }
+      .disabled(busy)
+      .background(Anchor(view: anchor))
+      .confirmationDialog("Unsubscribe?", isPresented: $confirm) {
+        Button("Unsubscribe") {
+          let address = scene.connection.address
+          perform {
+            guard let outbox = scene.outbox else { return }
+            let result = try await outbox.unsubscribe(reader) { offer, recipient in
+              reader.unsubscribe == offer && recipient == address && scene.inbox.presentation === reader
+            }
+            switch result {
+            case .sent: notice = "Request sent"
+            case .waiting(let entry): request = entry; notice = "Request in Outbox"
+            case .cancelled: break
+            case .uncertain: notice = "Couldn’t confirm the request"
+            case .failed, .receiveOnly: notice = "Couldn’t unsubscribe"
+            }
+          }
+        }
+      } message: { Text(confirmation) }
+      .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+        if let entry = request, entry.state == .waiting {
+          Button("Undo") {
+            perform { try await scene.outbox?.undoRequest(entry, profile: scene.connection.profile) }
+          }
+        }
+        Button("OK") { request = nil }
+      }
+    }
+
+    private var confirmation: String {
+      guard let offer = reader.unsubscribe else { return "" }
+      switch offer.method {
+      case .oneClick(let url): return "Send a request to \(url.host() ?? offer.list)?"
+      case .mail(let address, _, _): return "Email \(address) from \(scene.connection.address)?"
+      }
+    }
+
+    private func perform(_ action: @escaping () async throws -> Void) {
+      guard !busy, scene.inbox.presentation === reader else { return }
+      busy = true
+      Task {
+        defer { busy = false }
+        do { try await action() }
+        catch { notice = "Couldn’t complete the action" }
+      }
+    }
+
+    private struct Anchor: UIViewRepresentable {
+      let view: UIView
+      func makeUIView(context: Context) -> UIView { view }
+      func updateUIView(_ uiView: UIView, context: Context) {}
+    }
+
+    private func share(_ url: URL) async throws -> Bool {
+      guard scene.inbox.presentation === reader, let controller = anchor.window?.rootViewController,
+        controller.presentedViewController == nil else { throw CancellationError() }
+      let panel = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+      panel.popoverPresentationController?.sourceView = anchor
+      panel.popoverPresentationController?.sourceRect = anchor.bounds
+      return try await withCheckedThrowingContinuation { result in
+        panel.completionWithItemsHandler = { _, completed, _, error in
+          if let error { result.resume(throwing: error) } else { result.resume(returning: completed) }
+        }
+        controller.present(panel, animated: true)
+      }
+    }
+
+    private func printPage(_ page: String) async throws -> Bool {
+      guard scene.inbox.presentation === reader, anchor.window != nil,
+        UIPrintInteractionController.isPrintingAvailable else { throw CancellationError() }
+      let panel = UIPrintInteractionController.shared
+      panel.printFormatter = UIMarkupTextPrintFormatter(markupText: page)
+      defer { panel.printFormatter = nil }
+      return try await withCheckedThrowingContinuation { result in
+        let shown = panel.present(from: anchor.bounds, in: anchor, animated: true) { _, completed, error in
+          if let error { result.resume(throwing: error) } else { result.resume(returning: completed) }
+        }
+        if !shown { result.resume(returning: false) }
+      }
+    }
+  }
+
+  struct MobileInvitation: View {
+    let reader: MessageReader
+    let outbox: OutboxProcessor
+    @State private var status: InvitationStatus?
+    @State private var busy = false
+    @State private var failed = false
+
+    var body: some View {
+      VStack(alignment: .leading) {
+        Text(reader.invitation?.summary ?? "Invitation").font(.headline)
+        if failed {
+          Button("Try Again") { update() }
+        } else if busy || status == nil {
+          ProgressView()
+        } else {
+          switch status {
+          case .unanswered, .updated:
+            ViewThatFits {
+              HStack { actions }
+              VStack { actions }
+            }
+          case .unknown: Button("Check Again") { update(check: true) }
+          case .sent(let answer): Text(answer.choice.rawValue.capitalized)
+          case .pending: Text("Response in Outbox")
+          case .older: Text("A newer invitation is available")
+          default: Text("Can’t respond from this mailbox")
+          }
+        }
+      }.buttonStyle(.bordered).padding(10).background(.quaternary, in: .rect(cornerRadius: 12))
+        .onAppear { update() }
+    }
+
+    @ViewBuilder private var actions: some View {
+      Button("Accept") { update(.accepted) }
+      Button("Maybe") { update(.tentative) }
+      Button("Decline") { update(.declined) }
+    }
+
+    private func update(_ choice: InvitationChoice? = nil, check: Bool = false) {
+      guard !busy else { return }
+      busy = true
+      failed = false
+      Task {
+        defer { busy = false }
+        do {
+          if let choice { status = try await outbox.respond(choice, to: reader) }
+          else if check { status = try await outbox.checkResponse(reader) }
+          else { status = try await outbox.invitationStatus(reader) }
+        } catch { failed = true }
+      }
+    }
+  }
+#endif

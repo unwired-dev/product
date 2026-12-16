@@ -5,6 +5,7 @@
   // Executable references for the #4267 ledger. Keep the protected outcomes independent
   // of the evidence list so deleting the last scenario cannot also erase the obligation.
   private enum Outcome: String, CaseIterable {
+    case mobileNavigation, incomingLink
     case unsupportedInvite, responseRecovery, imapAnswer, oneClick, requestUndo, staleReader, cancelledExport
     case writerExclusion, latestRollback, incompatibleUpgrade
     case scopedSearch, partialCoverage, groupedUndo, savedConflicts, pinnedHistory
@@ -79,6 +80,18 @@
   private let queries = "\(client)/Tests/MailClientTests/QueryTests.swift"
   private let actions = "\(client)/Tests/MailClientTests/MessageActionTests.swift"
   private let pilot = [
+    Workflow(
+      inputs: [
+        Reference("apps/mobile/src/mail-link.tsx", "function OpenedMailLinks("),
+        Reference("apps/mobile/src/scene-place.ts", "function useScenePlace("),
+        Reference("apps/mobile/src/command-palette.tsx", "function PaletteHint("),
+      ],
+      owner: Reference("\(client)/Sources/MailPresentation/MobileScene.swift", "final class MobileScene"),
+      scenarios: [
+        Scenario(test: Reference(archive, "func coldNotificationAndCancelledNavigationStayInTheReceivingScene("),
+          covers: [.mobileNavigation]),
+        Scenario(test: Reference(archive, "func incomingLinkCannotChooseSenderOrSend("), covers: [.incomingLink]),
+      ]),
     Workflow(
       inputs: [
         Reference("\(core)/src/invitations.ts", "function invitationReply("),

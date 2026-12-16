@@ -1,0 +1,316 @@
+import CryptoKit
+import Foundation
+import MailDomain
+import MailEngine
+import Observation
+
+/// Notification payloads are locators, never authority to read a mailbox or send mail.
+nonisolated public enum MailDestination: Equatable, Sendable {
+  case message(account: String, connection: String, epoch: String, message: String)
+  case reminder(account: String, draft: String)
+  case link(URL)
+
+  public init?(notification: [AnyHashable: Any]) {
+    guard let account = notification["account"] as? String, !account.isEmpty else { return nil }
+    if let draft = notification["draft"] as? String, !draft.isEmpty {
+      self = .reminder(account: account, draft: draft)
+    } else {
+      guard let connection = notification["connection"] as? String, !connection.isEmpty,
+        let epoch = notification["epoch"] as? String, !epoch.isEmpty,
+        let message = notification["message"] as? String, !message.isEmpty else { return nil }
+      self = .message(account: account, connection: connection, epoch: epoch, message: message)
+    }
+  }
+}
+
+extension Draft.Sender {
+  // Same allow-list as mail-core's withMailLink. A link cannot choose From or a reply thread.
+  func message(link: URL) throws -> Draft {
+    guard link.scheme?.lowercased() == "mailto",
+      let parts = URLComponents(url: link, resolvingAgainstBaseURL: false), parts.host == nil
+    else { throw DraftFailure.invalid }
+    func values(_ name: String) -> [String] {
+      (parts.queryItems ?? []).filter { $0.name.lowercased() == name }.compactMap(\.value)
+    }
+    var draft = message()
+    for field in Draft.Field.allCases {
+      var recipients = values(field.rawValue.lowercased())
+      if field == .to { recipients.insert(parts.path, at: 0) }
+      draft.enter(recipients.joined(separator: ", "), in: field, finish: true)
+    }
+    draft.subject = values("subject").first?.replacing(#/\R+/#, with: " ") ?? ""
+    draft.body = Draft.paragraphs((values("body").first ?? "").replacingOccurrences(of: "\u{fffc}", with: ""))
+    return draft
+  }
+}
+
+extension InboxConnection {
+  var worker: MailboxWorker { workers[0] }
+  var profile: String { worker.scope.profile ?? "personal" }
+  var sender: Draft.Sender { .init(connection: worker.scope.connection.id, address: address) }
+
+  // Scene restoration lives outside the vault. Never write an address, query or mail identifier there.
+  func bookmark(_ message: String? = nil) -> String {
+    let scope = worker.scope
+    let fields = [scope.account.id, profile, scope.connection.id, scope.connection.epoch, message]
+    guard let bytes = try? JSONEncoder().encode(fields) else { return "" }
+    return Data(SHA256.hash(data: bytes)).base64EncodedString()
+  }
+
+  func model() -> InboxModel {
+    InboxModel(workers: workers, readOnly: readOnly, assistance: assistance)
+  }
+}
+
+/// One instance per window. The account owns the workers, Draft repository and delivery processor.
+@Observable public final class MobileScene {
+  let connections: [InboxConnection]
+  let drafts: DraftRepository
+  let catalog: InterfaceCatalog
+  private let transfer: (@Sendable () -> any RemoteImages)?
+  let outbox: OutboxProcessor?
+  private(set) var index = 0
+  private(set) var inbox: InboxModel
+  var connection: InboxConnection { connections[index] }
+  var composer: ComposerModel?
+  var compact = false
+  var palette = false
+  public var account = false
+  var draftList = false
+  var readerWidth: CGFloat = 0
+  var hasAccount: Bool { outbox != nil }
+  var query = ""
+  var searching = false { didSet { if !searching { query = "" } } }
+  var failure = false
+  var undo: OutboxEntry?
+  private var undoing = false
+  private(set) var opening = false
+  private var routed = false
+  private var retired = false
+  private var pending: Route?
+  private var requested: (id: String, thread: Bool)?
+  private var restored: String?
+
+  public init(connections: [InboxConnection], drafts: DraftRepository, outbox: OutboxProcessor?,
+    catalog: InterfaceCatalog, transfer: (@Sendable () -> any RemoteImages)? = nil)
+  {
+    precondition(!connections.isEmpty && connections.allSatisfy { $0.workers.count == 1 })
+    self.connections = connections
+    self.drafts = drafts
+    self.outbox = outbox
+    self.catalog = catalog
+    self.transfer = transfer
+    let initial = outbox == nil ? 0 : connections.firstIndex {
+      $0.profile == Self.startupProfile(account: $0.worker.scope.account.id)
+    } ?? 0
+    index = initial
+    inbox = connections[initial].model()
+    inbox.transfer = transfer
+  }
+
+  private static func startupProfile(account: String) -> String {
+    UserDefaults.standard.string(forKey: "dev.unwired.preference.startup-profile:\(account)") ?? "default"
+  }
+
+  public func checkpoint() {
+    guard let composer, !composer.closed, !composer.busy else { return }
+    if let body = composer.editor.finalText {
+      composer.edit { $0.body = try $0.body.editing(body) }
+    }
+    Task { try? await composer.session.checkpoint() }
+  }
+
+  public func retire() {
+    retired = true
+    composer?.tearDown()
+    pending = nil
+    inbox.select(nil)
+  }
+
+  func restore(mailbox: String?, message: String?) {
+    guard !routed, let mailbox, let target = connections.firstIndex(where: { $0.bookmark() == mailbox }) else { return }
+    switchTo(target)
+    restored = message
+  }
+
+  func loaded() {
+    guard inbox.loadedQuery == "", let snapshot = inbox.snapshot else { return }
+    let connection = connection
+    if let requested {
+      self.requested = nil
+      let row = snapshot.rows.first { requested.thread ? $0.id.thread.thread == requested.id : $0.id.message == requested.id }
+      inbox.select(row?.id)
+      failure = row == nil
+    } else if let restored {
+      self.restored = nil
+      inbox.select(snapshot.rows.first { connection.bookmark($0.id.message) == restored }?.id)
+    }
+  }
+
+  private func switchTo(_ target: Int) {
+    requested = nil
+    restored = nil
+    searching = false
+    if target != index {
+      undo = nil
+      inbox.select(nil)
+      index = target
+      inbox = connection.model()
+      inbox.transfer = transfer
+    }
+  }
+
+  enum Route {
+    case mailbox(Int), inbox, search, drafts, account, incoming(MailDestination)
+  }
+
+  func choose(_ target: Int) {
+    if index != target { navigate(.mailbox(target)) }
+  }
+
+  func navigate(_ route: Route) {
+    guard !retired, !opening else { return }
+    palette = false
+    guard let composer else { show(route); return }
+    guard pending == nil, !composer.busy, !composer.question else { return }
+    pending = route
+    Task {
+      await composer.perform(.close)
+      if !composer.closed && !composer.question { pending = nil }
+    }
+  }
+
+  func finishNavigation() {
+    guard let pending else { return }
+    self.pending = nil
+    show(pending)
+  }
+
+  public func receive(_ destination: MailDestination) {
+    routed = true
+    navigate(.incoming(destination))
+  }
+
+  private func show(_ route: Route) {
+    account = false
+    draftList = false
+    switch route {
+    case .mailbox(let index): switchTo(index)
+    case .inbox, .search:
+      inbox.select(nil)
+      if case .search = route { searching = true } else { searching = false }
+    case .account: account = true
+    case .drafts: draftList = true
+    case .incoming(let destination): handle(destination)
+    }
+  }
+
+  private func handle(_ destination: MailDestination) {
+    switch destination {
+    case .message(let account, let connection, let epoch, let message):
+      guard let target = connections.firstIndex(where: {
+        let scope = $0.worker.scope
+        return scope.account.id == account && scope.connection.id == connection && scope.connection.epoch == epoch
+      }) else { failure = true; return }
+      reveal(target, message)
+    case .reminder(let account, let id):
+      guard account == connection.worker.scope.account.id else { failure = true; return }
+      open(id: id, reminder: true)
+    case .link(let url):
+      if url.scheme?.lowercased() == "unwired-mail" { follow(url); return }
+      do {
+        let owner = connection.worker.scope.account.id
+        let profile = hasAccount ? Self.startupProfile(account: owner) : connection.profile
+        let candidates = connections.indices.filter { connections[$0].profile == profile && connections[$0].canSend }
+        guard let target = candidates.first(where: { connections[$0].preferred }) ?? candidates.first
+        else { throw DraftFailure.unavailable }
+        let draft = try connections[target].sender.message(link: url)
+        switchTo(target)
+        open(new: draft)
+      } catch { failure = true }
+    }
+  }
+
+  private func reveal(_ target: Int, _ id: String, thread: Bool = false) {
+    switchTo(target)
+    requested = (id, thread)
+    loaded()
+  }
+
+  // Expo Router's message and thread links. An unqualified link stays in the current Profile.
+  private func follow(_ url: URL) {
+    guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+      parts.user == nil, parts.password == nil, parts.port == nil else { failure = true; return }
+    if (parts.host ?? "").isEmpty && parts.path.isEmpty { show(.inbox); return }
+    let items = parts.queryItems ?? []
+    let path = parts.percentEncodedPath.split(separator: "/")
+    guard let kind = parts.host, ["message", "thread"].contains(kind),
+      path.count == 1, let id = path[0].removingPercentEncoding, !id.isEmpty,
+      Set(items.map(\.name)).count == items.count,
+      let mailbox = items.first(where: { $0.name == "mailbox" })?.value,
+      items.allSatisfy({ $0.name == "mailbox" || ($0.name == "profileId" && $0.value == connection.profile)
+        || ($0.name == "folder" && $0.value == "INBOX") }),
+      let target = connections.firstIndex(where: {
+        $0.profile == connection.profile && $0.worker.scope.connection.id == mailbox
+      }) else { failure = true; return }
+    reveal(target, id, thread: kind == "thread")
+  }
+
+  func undoSend(_ entry: OutboxEntry) {
+    guard !undoing, entry == undo, let outbox else { return }
+    undoing = true
+    let profile = connection.profile
+    Task {
+      defer { undoing = false }
+      do {
+        let draft = try await outbox.undo(entry, profile: profile)
+        if entry == undo { undo = nil }
+        if connection.profile == profile, composer == nil { open(id: draft.id) }
+      } catch { failure = true }
+    }
+  }
+
+  func respond(_ kind: Draft.Response.Kind) {
+    guard let message = inbox.selected?.message, let body = inbox.body else { return }
+    open(new: connection.sender.response(kind, message: message.id, thread: message.threadId,
+      subject: message.subject, headers: ["from": message.address, "to": message.recipients?.joined(separator: ", ") ?? ""],
+      received: message.receivedAt, readable: body.plainText))
+  }
+
+  func open(new: Draft? = nil, id: String? = nil, recovering: Bool = false, reminder: Bool = false) {
+    guard !retired, !opening, composer == nil, id != nil || connection.canSend else { return }
+    opening = true
+    Task { [self] in
+      defer { opening = false }
+      do {
+        if reminder, let id {
+          // A reminder may arrive in a different Profile from the one on screen.
+          var visited = Set<String>()
+          for (target, item) in connections.enumerated() where visited.insert(item.profile).inserted {
+            if try await drafts.list(profile: item.profile).contains(where: { $0.draft.id == id }) {
+              guard !retired else { return }
+              switchTo(target)
+              break
+            }
+          }
+        }
+        let profile = connection.profile
+        let session: DraftSession
+        if let id {
+          session = try await drafts.open(id: id, profile: profile, restoring: recovering)
+        } else {
+          let value = try await drafts.create(new ?? connection.sender.message(), profile: profile)
+          session = try await drafts.open(id: value.draft.id, profile: profile)
+        }
+        guard !retired else { return }
+        let senders = connections.filter { $0.profile == profile && $0.canSend }.map(\.sender)
+        composer = ComposerModel(session: session, senders: senders, assistance: connection.assistance,
+          compact: compact) { [weak self] revision in
+            guard let self, !retired, let outbox else { throw DraftFailure.unavailable }
+            undo = try await outbox.admit(revision, profile: profile)
+          }
+        composer?.onKeepEditing = { [weak self] in self?.pending = nil }
+      } catch { failure = true }
+    }
+  }
+}

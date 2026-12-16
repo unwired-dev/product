@@ -1,6 +1,10 @@
 #if REGISTRATION
   import MailEngine
   import UserNotifications
+  #if os(iOS)
+    import MailPresentation
+    import UIKit
+  #endif
 
   final class BackgroundEvents: NSObject, UNUserNotificationCenterDelegate {
     let session = ApplicationSession.shared
@@ -15,6 +19,17 @@
       didReceive response: UNNotificationResponse, withCompletionHandler completion: @escaping @Sendable () -> Void)
     {
       let info = response.notification.request.content.userInfo
+      #if os(iOS)
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+          let destination = MailDestination(notification: info) {
+          let target = response.targetScene
+          Task { @MainActor in
+            self.session.mobile.enqueue(destination, for: target)
+            completion()
+          }
+          return
+        }
+      #endif
       guard let account = info["account"] as? String, let connection = info["connection"] as? String,
         let epoch = info["epoch"] as? String, let message = info["message"] as? String,
         !account.isEmpty, !connection.isEmpty, !epoch.isEmpty, !message.isEmpty,

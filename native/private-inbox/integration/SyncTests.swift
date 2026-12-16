@@ -395,10 +395,18 @@ extension PrivateInboxTests {
         generation: generation, profile: "default").enabled
     }
     #expect(try await !enabled())
-    let rule = try fixture.row(store.sealProfileRecord([
-      "kind": "notifications", "record": local.record, "epoch": epoch, "version": 1, "enabled": true,
-    ]))
-    fixture.backend.records[fixture.account, default: [:]][rule.payloadIdentifier] = rule
+    func choice(_ change: (enabled: Bool, version: Int)? = nil) async throws -> (enabled: Bool, version: Int) {
+      try await access.notificationChoice(connection: local.id, epoch: epoch,
+        generation: generation, profile: "default", change: change)
+    }
+    let initial = try await choice()
+    #expect(!initial.enabled && initial.version == 0)
+    let on = try await choice((true, initial.version))
+    #expect(try await enabled())
+    await #expect(throws: PrivateInboxError.conflict) { try await choice((false, initial.version)) }
+    let off = try await choice((false, on.version))
+    #expect(try await !enabled())
+    _ = try await choice((true, off.version))
     #expect(try await enabled())
     let original = try #require(fixture.backend.records[fixture.account]?[local.record])
     for (removed, incarnation) in [(true, epoch), (false, "replacement")] {

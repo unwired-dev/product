@@ -17,12 +17,36 @@ extension AppleSession: NotificationOperations {
       UserDefaults.standard.string(forKey: "dev.unwired.notification-badge") == "inbox")
   }
 
+  public func notificationChoice(in scope: MailboxScope, change: (enabled: Bool, version: Int)? = nil)
+    async throws -> (address: String, enabled: Bool, version: Int)
+  {
+    guard let epoch = scope.connection.epoch, let profile = scope.profile else { throw SessionFailure.unavailable }
+    return try await run {
+      let access = try vault.drafts(account: scope.account.id)
+      let choice = try await access.notificationChoice(connection: scope.connection.id, epoch: epoch,
+        generation: scope.generation, profile: profile, change: change)
+      let address = try access.receivingAddress(connection: scope.connection.id,
+        generation: scope.generation, epoch: epoch)
+      return (address, choice.enabled, choice.version)
+    }
+  }
+
   public func setBadge(_ count: Int, account: String) async throws {
     try await run {
       try await vault.drafts(account: account).withNotificationAccess {
         try await UNUserNotificationCenter.current().setBadgeCount(count)
       }
     }
+  }
+
+  // Withdraw sensitive reminders even if the Draft store cannot be read to reschedule them.
+  public static func withdrawReminderPreviews() async {
+    let center = UNUserNotificationCenter.current()
+    let prefix = "send-reminder.preview."
+    let pending = await center.pendingNotificationRequests()
+    center.removePendingNotificationRequests(withIdentifiers: pending.map(\.identifier).filter { $0.hasPrefix(prefix) })
+    let delivered = await center.deliveredNotifications()
+    center.removeDeliveredNotifications(withIdentifiers: delivered.map(\.request.identifier).filter { $0.hasPrefix(prefix) })
   }
 
   public static func withdrawNotifications(_ connection: String?) {

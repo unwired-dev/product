@@ -3,6 +3,15 @@ import MailDomain
 import PrivateInbox
 
 extension AppleSession {
+  public func identity(in scope: MailboxScope) throws -> (address: String, canSend: Bool, preferred: Bool) {
+    try read {
+      let access = try vault.drafts(account: scope.account.id)
+      let address = try access.receivingAddress(connection: scope.connection.id,
+        generation: scope.generation, epoch: scope.connection.epoch)
+      return (address, try access.sender(scope.connection.id) != nil, try access.defaultSender(scope.connection.id))
+    }
+  }
+
   public func drafts(account: MailboxScope.Account) throws -> some DraftOperations {
     try read { AppleDrafts(accountID: account.id, session: self, access: try vault.drafts(account: account.id)) }
   }
