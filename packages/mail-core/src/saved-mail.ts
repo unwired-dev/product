@@ -48,6 +48,7 @@ export const imapFolderMail = (
   const downloaded = history?.find((saved) => saved.folder === folder);
   const cachedAs = cached?.uidValidity ?? 0;
   const downloadedAs = downloaded?.uidValidity ?? 0;
+  const departed = new Set(downloaded?.departed);
   const names =
     downloadedAs < cachedAs
       ? []
@@ -55,7 +56,9 @@ export const imapFolderMail = (
   return {
     names,
     rows: (segments: ReadonlyMap<string, readonly ImapMessage[]>) => [
-      ...names.flatMap((name) => segments.get(name) ?? []),
+      ...names
+        .flatMap((name) => segments.get(name) ?? [])
+        .filter(({ uid }) => !departed.has(uid)),
       ...(cachedAs < downloadedAs ? [] : (cached?.messages ?? [])),
     ],
   };

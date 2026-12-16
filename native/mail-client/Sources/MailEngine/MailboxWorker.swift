@@ -804,11 +804,13 @@ extension MailboxWorker {
     searches[inbox.id] = token
     let (base, original) = try await read()
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
-    if let imap, let state = original.imap {
+    if let imap, var state = original.imap {
       let result = try await imap.search(query)
       let (latest, _) = try await read()
       guard searches[inbox.id] == token, latest.revision == base.revision, !latest.cacheOnly,
         windows[inbox.id] != nil else { throw MailboxFailure.conflict }
+      // Project this search with its own LIST, retaining the saved queue and relocations.
+      state.folders = result.folders
       searchLimited = result.limited
       return imapRows(result.rows, state: state, inbox: inbox, revision: base.revision.number)
     }
@@ -972,10 +974,10 @@ extension MailboxWorker {
     let settling: IMAPState.Settlement? = switch outcome {
     case .applied(let copy): .init(item: head, absent: false, moved: copy)
     case .absent: .init(item: head, absent: true, moved: nil)
-    case .copied, .refused: nil
+    case .copied, .refused, .partial: nil
     }
     let rejection: UUID? = switch outcome {
-    case .absent, .refused: head.quiet == true ? nil : UUID(uuidString: head.id) ?? UUID()
+    case .absent, .refused, .partial: head.quiet == true ? nil : UUID(uuidString: head.id) ?? UUID()
     default: nil
     }
     try await changeIMAP(settling: settling, rejection: rejection) { current in
@@ -985,6 +987,16 @@ extension MailboxWorker {
       if case .copied(let copy) = outcome {
         current.pending?[0].copied = copy
         return
+      }
+      if let copy = head.copied, let folder = head.action.destination {
+        current.partialCopies?.removeAll {
+          $0.matches(owner, source: head.message.id, target: folder)
+        }
+        if case .partial = outcome {
+          current.partialCopies = (current.partialCopies ?? []) + [
+            .init(owner: owner, from: head.message.id, destination: folder, copied: copy)
+          ]
+        }
       }
       if let settling { current.finish(settling) }
       else { current.pending?.removeFirst() }

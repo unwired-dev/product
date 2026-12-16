@@ -1198,6 +1198,45 @@ describe('organizing IMAP mail', () => {
     });
   });
 
+  it('resumes a Swift partial copy only on an explicit move by the original Profile', async () => {
+    expect.hasAssertions();
+    const imap = organizedServer();
+    imap.deliver('INBOX', { subject: 'Hello' });
+    const uid = imap.deliver('Archive', { subject: 'Hello' });
+    const owner = {
+      account: 'account',
+      connection: 'imap-connection',
+      profile: 'work',
+    };
+    imap.cache.document = JSON.stringify({
+      version: 1,
+      folders: [],
+      mailboxes: [],
+      partialCopies: [
+        {
+          owner,
+          from: '7.1.INBOX',
+          destination: 'Archive',
+          copied: { uidValidity: 3, uid },
+        },
+      ],
+    });
+    const other = createImapInbox(imap.native, {
+      queueOwner: { ...owner, profile: 'personal' },
+    });
+    await other.load();
+    other.forget();
+    const inbox = createImapInbox(imap.native, { queueOwner: owner });
+    await inbox.load();
+    expect(imap.server.changes).toStrictEqual([]);
+    await inbox.organize(inboxMessage(inbox.getSnapshot(), 'Hello'), {
+      kind: 'archive',
+      destination: 'Archive',
+    });
+    expect(imap.server.changes).toStrictEqual(['delete INBOX 1']);
+    inbox.forget();
+  });
+
   it('reuses a durable COPYUID after interrupted deletion instead of copying again', async () => {
     expect.hasAssertions();
     const imap = organizedServer();

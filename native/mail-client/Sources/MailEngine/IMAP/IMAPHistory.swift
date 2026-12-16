@@ -16,9 +16,12 @@ extension IMAPState {
     var checking: Int?
     var complete, addressed: Bool?
     var bodies: [String]?
+    // Departures confirmed while an encrypted segment could not be read.
+    var departed: [UInt32]?
 
     var valid: Bool {
       uidValidity > 0 && above > 0 && top >= below && below >= above && total >= 0
+        && departed?.allSatisfy({ $0 > 0 && $0 < top }) != false
         && checking.map { segments.indices.contains($0) } != false
         && segments.allSatisfy { (1...500).contains($0.count) }
     }
@@ -31,7 +34,15 @@ extension IMAPState {
       guard messages.count == segment.count, messages.allSatisfy({
         $0.valid && $0.uidValidity == uidValidity && $0.folder.utf8.elementsEqual(folder.utf8)
       }) else { throw MailboxFailure.unavailable }
-      return messages
+      guard let departed else { return messages }
+      let gone = Set(departed)
+      return messages.map { row in
+        guard gone.contains(row.uid) else { return row }
+        var left = row
+        left.left = true
+        left.recipients = []
+        return left
+      }
     }
   }
 
@@ -50,19 +61,25 @@ extension IMAPState {
   // Refresh and queue settlement publish changed pages with the same revision as the window.
   mutating func reviseHistory(_ folder: String, validity: UInt32, changes: [UInt32: Revision],
     store: any GmailHistoryStore) async throws -> [String: String] {
-    guard !changes.isEmpty, let index = history?.firstIndex(where: {
+    guard let index = history?.firstIndex(where: {
       $0.uidValidity == validity && $0.folder.utf8.elementsEqual(folder.utf8)
     }), var pass = history?[index] else { return [:] }
     var remaining = changes.filter { $0.key < pass.top }
+    for uid in pass.departed ?? [] { remaining[uid] = .departed }
+    guard !remaining.isEmpty else { return [:] }
     for (uid, change) in remaining {
       if case .departed = change { pass.bodies?.removeAll { $0 == "\(validity).\(uid).\(folder)" } }
     }
     var files = [String: String]()
+    var skipped = false
     for page in pass.segments.indices {
       if remaining.isEmpty { break }
       var rows: [Message]
       do { rows = try await pass.page(page, from: store) }
-      catch MailboxFailure.unavailable, is DecodingError { continue }
+      catch MailboxFailure.unavailable, is DecodingError {
+        skipped = true
+        continue
+      }
       let before = remaining.count
       for row in rows.indices {
         guard let change = remaining.removeValue(forKey: rows[row].uid) else { continue }
@@ -79,6 +96,11 @@ extension IMAPState {
       }
       if remaining.count < before { pass.segments[page] = try History.segment(rows, files: &files) }
     }
+    let missing = remaining.compactMap { uid, revision -> UInt32? in
+      if case .departed = revision { return uid }
+      return nil
+    }
+    pass.departed = skipped && !missing.isEmpty ? missing.sorted() : nil
     history?[index] = pass
     return files
   }

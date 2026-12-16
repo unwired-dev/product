@@ -6,6 +6,17 @@ extension IMAPState {
     let uidValidity, uid: UInt32
   }
 
+  // A refused source deletion leaves a verified copy, but no pending user action.
+  struct PartialCopy: Codable {
+    let owner: MailboxOwner
+    let from, destination: String
+    let copied: Copy
+
+    func matches(_ owner: MailboxOwner, source: String, target: String) -> Bool {
+      self.owner == owner && from.utf8.elementsEqual(source.utf8) && destination.utf8.elementsEqual(target.utf8)
+    }
+  }
+
   struct Action: Codable, Equatable {
     let kind: Pending.Change.Kind
     let destination: String?
@@ -66,7 +77,7 @@ extension IMAPState {
     case .restore: destination = "INBOX"
     default: destination = role.flatMap(folders.resolving(choices).unique)
     }
-    let item = Intent(id: id.uuidString, action: .init(kind: kind, destination: destination),
+    var item = Intent(id: id.uuidString, action: .init(kind: kind, destination: destination),
       message: message, attempts: 0, owner: owner)
     guard item.valid, pending?.contains(where: { $0.message.id == message.id && $0.action.destination != nil }) != true
     else { throw MailboxFailure.invalidated }
@@ -74,6 +85,13 @@ extension IMAPState {
       guard capabilities?.moves == true, folders.contains(where: {
         $0.selectable && $0.name.utf8.elementsEqual(destination.utf8)
       }) else { throw MailboxFailure.unavailable }
+      if let partial = partialCopies?.first(where: {
+        $0.matches(owner, source: message.id, target: destination)
+      }) {
+        item.copied = partial.copied
+        item.attempts = 1
+        guard item.valid else { throw MailboxFailure.unavailable }
+      }
     }
     pending = (pending ?? []) + [item]
   }
@@ -91,6 +109,7 @@ extension IMAPState {
     pending?.removeFirst()
     let item = settlement.item
     let id = item.message.id
+    if settlement.departed { partialCopies?.removeAll { $0.from.utf8.elementsEqual(id.utf8) } }
     if !settlement.absent, let folder = item.action.destination {
       let target = settlement.moved.map { "\($0.uidValidity).\($0.uid).\(folder)" }
       relocations = (relocations ?? []) + [.init(from: id, to: target)]
@@ -104,7 +123,7 @@ extension IMAPState {
 }
 
 extension IMAPReader {
-  enum Outcome { case applied(IMAPState.Copy?), copied(IMAPState.Copy), absent, refused }
+  enum Outcome { case applied(IMAPState.Copy?), copied(IMAPState.Copy), absent, refused, partial }
   private struct Selected: Decodable { let uidValidity: UInt32 }
   private struct Receipt: Decodable {
     let uid, uidValidity: UInt32?
@@ -126,7 +145,7 @@ extension IMAPReader {
   }
 
   // A STORE refusal need not block the rest of the queue. After COPY,
-  // verify that no deletion is outstanding before retiring its receipt.
+  // verify that no deletion is outstanding before allowing manual retry.
   func refusal(_ item: IMAPState.Intent) async throws -> Outcome {
     guard item.copied != nil else { return .refused }
     let source = item.message
@@ -134,11 +153,12 @@ extension IMAPReader {
       let selected: Selected
       do { selected = try await session.read(.examine(source.folder)) }
       catch IMAPFailure.missingFolder { return .refused }
+      guard selected.uidValidity > 0 else { throw MailboxFailure.unavailable }
       guard selected.uidValidity == source.uidValidity else { return .refused }
       let reply: Flags = try await session.read(.flags([source.uid]))
       guard let current = reply.flags.first(where: { $0.uid == source.uid }) else { return .absent }
       if current.flags.contains(where: { $0.lowercased() == "\\deleted" }) { throw MailboxFailure.unavailable }
-      return .refused
+      return .partial
     }
   }
 
@@ -157,6 +177,7 @@ extension IMAPReader {
         return reply.flags.first { $0.uid == uid }?.flags
       }
       var destinationValid = true
+      var missingCopy = false
       if let destination = item.action.destination {
         let listing = try await session.listing()
         destinationValid = listing.folders.contains { $0.selectable && $0.name.utf8.elementsEqual(destination.utf8) }
@@ -167,6 +188,7 @@ extension IMAPReader {
             do {
               let target: Selected = try await session.read(.examine(destination))
               let current = target.uidValidity == copy.uidValidity ? try await flags(copy.uid) : nil
+              missingCopy = current == nil
               destinationValid = current?.contains { $0.lowercased() == "\\deleted" } == false
             } catch IMAPFailure.missingFolder { destinationValid = false }
           }
@@ -181,7 +203,7 @@ extension IMAPReader {
         // STORE may have succeeded before UID EXPUNGE lost its reply. Keep the
         // COPYUID until resolved. Never remove another client's deletion flag.
         if source.contains(where: { $0.lowercased() == "\\deleted" }) { throw MailboxFailure.unavailable }
-        return .refused
+        return missingCopy ? .refused : .partial
       }
       if let flag = item.action.flag {
         let _: Empty = try await session.read(.mark(message.uid, flag: flag, set: item.action.set))

@@ -334,7 +334,11 @@ extension GmailMailboxAccess {
     } catch {
       if let opened { closeIMAP(opened) }
       switch error {
-      case ImapFailure.missing, ImapFailure.changed: throw IMAPFailure.missingFolder
+      case ImapFailure.changed:
+        // EXAMINE can omit UIDVALIDITY. That does not prove a copied source is gone.
+        if case .examine = request { throw PrivateInboxError.unavailable }
+        throw IMAPFailure.missingFolder
+      case ImapFailure.missing: throw IMAPFailure.missingFolder
       case ImapFailure.rejected, ImapFailure.unsupported: throw IMAPFailure.rejected
       default: throw error
       }

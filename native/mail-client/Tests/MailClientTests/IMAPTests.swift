@@ -33,7 +33,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   private var cancelReply = false
   private var rejectDeletion = false
   private var interruptRead = false
-  func refuseDeletion() { rejectDeletion = true }
+  private var failSegment = false
+  func interruptSegment() { failSegment = true }
+  func refuseDeletion(_ value: Bool) { rejectDeletion = value }
   private(set) var changes = [String]()
 
   func cancelOnReply() { cancelReply = true }
@@ -44,7 +46,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   func useCopy() { mode = "UIDPLUS" }
   func copies(_ count: Int) { sent = count }
   func duplicateRole() { ambiguous = true }
-  func combineSentAndAll() { combined = true }
+  func combineSentAndAll(_ value: Bool) { combined = value }
   func skipShared() { skipped = true }
   func expungeSource() { absent = true }
   func loseSegments() { files.removeAll() }
@@ -66,6 +68,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   }
 
   func segment(_ name: String) throws(MailboxFailure) -> String {
+    if failSegment {
+      failSegment = false
+      throw .unavailable
+    }
     guard let file = files[name] else { throw .unavailable }
     return file
   }
@@ -174,9 +180,19 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   _ = try await worker.folder("Filed", in: inbox)
   let updated = try #require(try await worker.historyPage(0, in: inbox, folder: "Filed").first)
   #expect(updated.message.draft != true)
+  await store.setFlags(["\\Seen", "\\Flagged"])
+  _ = try await worker.folder("Filed", in: inbox)
+  let changed = try #require(try await worker.historyPage(0, in: inbox, folder: "Filed").first)
+  #expect(!changed.message.unread && changed.message.labels.contains("STARRED"))
   await store.expungeSource()
+  await store.interruptSegment()
   _ = try await worker.folder("Filed", in: inbox)
   #expect(try await worker.historyPage(0, in: inbox, folder: "Filed").isEmpty)
+  _ = try await worker.folder("Filed", in: inbox)
+  let saved = try IMAPState.decode(await store.read().document)
+  let pass = try #require(saved.history?.first { $0.folder == "Filed" })
+  #expect(pass.departed == nil)
+  #expect(try await pass.page(0, from: store).first?.left == true)
 }
 
 @Test(arguments: [true, false]) func imapUndoRequiresConfirmedMapping(mapped: Bool) async throws {
@@ -257,13 +273,16 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   try await worker.refresh()
   let inbox = try await worker.open(profile: "personal")
   #expect(try await worker.folder("Filed", in: inbox).first?.message.recipients != nil)
-  await store.combineSentAndAll()
+  await store.combineSentAndAll(true)
   let search = try await worker.search("from:pat after:2026/01/01 status before:2026-02-30", in: inbox)
   try await worker.refresh()
   let rows = try await worker.folder("Filed", in: inbox)
   let history = try await worker.historyPage(0, in: inbox, folder: "Filed")
   #expect(rows.count == 1 && history.count == 1 && search.count == 3)
   #expect((rows + history + search).allSatisfy { $0.message.recipients == nil })
+  await store.combineSentAndAll(false)
+  let fresh = try await worker.search("from:pat after:2026/01/01 status before:2026-02-30", in: inbox)
+  #expect(fresh.compactMap { $0.message.recipients } == [["sam@example.org"]])
 }
 
 @Test(.timeLimit(.minutes(1))) func imapResetSearchAndCancellation() async throws {
@@ -349,7 +368,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
 @Test func imapRejectedDeletionPublishesBeforeDrainingTheTail() async throws {
   let store = IMAPFixture()
   await store.useCopy()
-  await store.refuseDeletion()
+  await store.refuseDeletion(true)
   let worker = MailboxWorker(mailbox: store, profile: "personal")
   try await worker.refresh(allowBackfill: { false })
   let inbox = try await worker.open(profile: "personal")
@@ -364,6 +383,15 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   try await worker.reconnect()
   #expect(await store.changes == ["copy", "delete 3", "flag"])
   #expect(await updates.next()?.pending == 0)
+
+  await store.refuseDeletion(false)
+  let reopened = MailboxWorker(mailbox: store, profile: "personal")
+  let window = try await reopened.open(profile: "personal")
+  var snapshots = window.snapshots.makeAsyncIterator()
+  let retry = try #require(await snapshots.next()?.rows.first)
+  _ = try await reopened.archive(retry, in: window)
+  try await reopened.reconnect()
+  #expect(await store.changes == ["copy", "delete 3", "flag", "delete 3", "expunge 3"])
 }
 
 @Test(arguments: [true, false]) func imapInterruptedMove(copy: Bool) async throws {

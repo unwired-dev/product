@@ -328,7 +328,8 @@ A UIDVALIDITY change retires that folder’s old windows and history. Online
 search takes at most 50 matches in each of 50 selectable folders outside
 Junk and Trash. Use the connection’s saved folder choices only for roles
 the server leaves unassigned. A combined Sent and All Mail folder never
-supplies recipient history. Check `searchLimited` before presenting a complete result.
+supplies recipient history. Search uses its live folder listing through
+projection, even when the cached roles differ. Check `searchLimited` before presenting a complete result.
 The active connection owns one cancellable `watchIMAP()` task. Cancel it
 on background or removal. Keep foreground refresh and polling available
 when the server lacks IDLE.
@@ -345,9 +346,16 @@ deleting just the source UID. Reopening this step cannot repeat COPY.
 If the destination disappears and the source still has `\Deleted`, the
 worker keeps the receipt pending. It cannot safely clear another client's
 flag or expunge the source without proof of a surviving copy.
+If deletion is refused and the source is confirmed undeleted, later actions
+can proceed. The encrypted cache keeps the COPYUID separately. An explicit
+retry by the original Profile to the same folder rechecks the copy before
+resuming source deletion. Missing UIDVALIDITY during EXAMINE leaves the
+result uncertain.
 Folder refresh and queue settlement update affected history segments in
-the same commit as the cache. A refresh carries changes to the `\Draft`
-flag into history and retires confirmed departures. After a move the worker
+the same commit as the cache. A refresh carries read, star and `\Draft` changes
+into history and retires confirmed departures. When a segment is unavailable,
+the folder checkpoint keeps the departed UIDs hidden until the worker can
+rewrite that segment. After a move the worker
 rereads cached destinations so Undo shows the new UID. A failed read can
 retry on reconnect without repeating the move.
 Swift and the maintained client preserve each action’s Profile and connection

@@ -56,6 +56,7 @@ struct IMAPState: Codable, Sendable {
   var mailboxes = [Mailbox]()
   var capabilities: Capabilities?
   var pending: [Intent]?
+  var partialCopies: [PartialCopy]?
   var relocations: [Relocation]?
   var history: [History]?
 
@@ -78,7 +79,7 @@ struct IMAPState: Codable, Sendable {
   func encoded(over text: String?) throws -> String {
     var values = try JSONSerialization.jsonObject(with: JSONEncoder().encode(self)) as? [String: Any] ?? [:]
     if let text, let old = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] {
-      for (key, value) in old where values[key] == nil && !["pending", "history", "relocations"].contains(key) {
+      for (key, value) in old where values[key] == nil && !["pending", "partialCopies", "history", "relocations"].contains(key) {
         values[key] = value
       }
     }

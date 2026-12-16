@@ -289,6 +289,9 @@ export function searchedHistory(
     return [];
   }
   const listed = new Set(cache.messages.map(({ id }) => id));
+  for (const uid of history.departed ?? []) {
+    gone.add(messageId(folder, history.uidValidity, uid));
+  }
   // A move may mark just one copy. Remember it even if the search releases
   // that segment while a page still holds a stale copy in another.
   for (const { name } of history.segments) {

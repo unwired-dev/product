@@ -205,7 +205,9 @@ struct IMAPReader: Sendable {
       if let previous, previous.uidValidity == selected.uidValidity {
         for old in previous.messages {
           guard let row = merged[old.uid] ?? observed[old.uid] else { changes[old.uid] = .departed; continue }
-          if row.draft != old.draft { changes[old.uid] = .flags(row) }
+          if row.draft != old.draft || row.unread != old.unread || row.flagged != old.flagged {
+            changes[old.uid] = .flags(row)
+          }
         }
       }
       let messages = merged.values.sorted { $0.uid > $1.uid }.prefix(200).sorted { $0.receivedAt > $1.receivedAt }
@@ -255,7 +257,7 @@ struct IMAPReader: Sendable {
     }
   }
 
-  func search(_ text: String) async throws -> (rows: [IMAPState.Message], limited: Bool) {
+  func search(_ text: String) async throws -> (rows: [IMAPState.Message], limited: Bool, folders: [IMAPState.Folder]) {
     guard !text.isEmpty, text.count <= 200, text.rangeOfCharacter(from: .controlCharacters) == nil
     else { throw MailboxFailure.invalidated }
     let query = Query(text)
@@ -281,7 +283,7 @@ struct IMAPReader: Sendable {
           limit: 50, sent: live.retainsRecipients(in: folder.name))
         rows += matches.filter { !query.attachment || $0.attachment == true }
       }
-      return (rows.sorted { $0.receivedAt > $1.receivedAt }, limited)
+      return (rows.sorted { $0.receivedAt > $1.receivedAt }, limited, live)
     }
   }
 

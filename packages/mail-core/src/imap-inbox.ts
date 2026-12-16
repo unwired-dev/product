@@ -629,7 +629,7 @@ const decoded = <A>(
 
 // Refuses a change TypeScript decided not to send, or whose result is uncertain.
 const refusal = (
-  kind: 'changed' | 'missing' | 'unsupported' | 'interrupted',
+  kind: 'changed' | 'missing' | 'unsupported' | 'interrupted' | 'rejected',
   diagnostic: string,
 ) => new ImapFailure({ kind, cause: kind, diagnostic });
 
@@ -697,6 +697,8 @@ const moves = (
   'destination' in action;
 
 // What native code stores for each flag change: \Seen for read state, \Flagged for the star.
+const deleted = (flag: string) => flag.toLowerCase() === String.raw`\deleted`;
+
 // The flag each read-state or star change stores.
 const flagStores = {
   read: { flag: 'seen', set: true },
@@ -930,10 +932,26 @@ const settle = (
   change: ImapPending,
   answer: Answer,
 ): ImapDocument => {
-  const { message } = change;
+  const { message, action } = change;
+  const lostCopy =
+    answer.outcome === 'refused' &&
+    (answer.failure.kind === 'missing' || answer.failure.kind === 'changed') &&
+    change.copied !== undefined &&
+    moves(action)
+      ? action.destination
+      : undefined;
   return {
     ...current,
     pending: (current.pending ?? []).filter(({ id }) => id !== change.id),
+    ...(current.partialCopies && (leftFolder(answer) || lostCopy !== undefined)
+      ? {
+          partialCopies: current.partialCopies.filter(
+            ({ from, destination }) =>
+              from !== message.id ||
+              (lostCopy !== undefined && destination !== lostCopy),
+          ),
+        }
+      : {}),
     mailboxes: current.mailboxes.map((entry) =>
       entry.name === message.folder &&
       entry.cache.uidValidity === message.uidValidity
@@ -1222,17 +1240,16 @@ export function createImapInbox(
   let forgotten = false;
   let lifetime = 0;
   const binding = queueOwner === undefined ? {} : { owner: queueOwner };
+  const sameOwner = (owner: NonNullable<ImapPending['owner']>) =>
+    owner.account === queueOwner?.account &&
+    owner.connection === queueOwner.connection &&
+    owner.profile === queueOwner.profile &&
+    owner.epoch === queueOwner.epoch;
   // Reject the whole revision before projection, dispatch or discard. A
   // filtered queue could otherwise erase the other Profile's actions.
   const checkQueue = (stored: ImapDocument) =>
     stored.pending?.some(
-      ({ owner }) =>
-        owner !== undefined &&
-        (queueOwner === undefined ||
-          owner.account !== queueOwner.account ||
-          owner.connection !== queueOwner.connection ||
-          owner.profile !== queueOwner.profile ||
-          owner.epoch !== queueOwner.epoch),
+      ({ owner }) => owner !== undefined && !sameOwner(owner),
     )
       ? Effect.fail(changedOwner)
       : Effect.void;
@@ -2896,12 +2913,12 @@ export function createImapInbox(
             return yield* refusal('changed', 'Folder UIDVALIDITY changed');
           }
         });
-        const holds = Effect.fnUntraced(function* (uid: number) {
+        const flagsOf = Effect.fnUntraced(function* (uid: number) {
           const { flags } = yield* decoded(
             () => native.imapFlags(scope, { ...session, uids: [uid] }),
             decodeFlags,
           );
-          return flags.some((entry) => entry.uid === uid);
+          return flags.find((entry) => entry.uid === uid)?.flags;
         });
         const store = (flag: 'seen' | 'flagged' | 'deleted', set: boolean) =>
           decoded(
@@ -2989,17 +3006,27 @@ export function createImapInbox(
           } as const;
         });
 
+        let copyDeleted = false;
         if (moves(action) && copied !== undefined) {
           yield* enter(action.destination, copied.uidValidity, true);
-          if (!(yield* holds(copied.uid))) {
+          const flags = yield* flagsOf(copied.uid);
+          if (flags === undefined) {
             return yield* refusal('missing', 'Copied message is gone');
           }
+          copyDeleted = flags.some(deleted);
         }
         yield* enter(message.folder, message.uidValidity, false);
-        if (!(yield* holds(message.uid))) {
-          return copied === undefined
+        const source = yield* flagsOf(message.uid);
+        if (source === undefined) {
+          return copied === undefined || copyDeleted
             ? ({ outcome: 'absent' } as const)
             : ({ outcome: 'moved', ...copied } as const);
+        }
+        if (copyDeleted) {
+          return yield* refusal(
+            source.some(deleted) ? 'interrupted' : 'rejected',
+            'Copied message marked for deletion',
+          );
         }
         yield* requireCurrent(scope);
         if (!moves(action)) {
@@ -3322,6 +3349,14 @@ export function createImapInbox(
         }
         const entries = [];
         for (const { message, action } of made) {
+          const copied = moves(action)
+            ? document.partialCopies?.find(
+                (receipt) =>
+                  receipt.from === message.id &&
+                  receipt.destination === action.destination &&
+                  sameOwner(receipt.owner),
+              )?.copied
+            : undefined;
           const id = `${yield* Random.nextInt}:${yield* Random.nextInt}`;
           entries.push({ id, original: message });
           queued = [
@@ -3330,7 +3365,9 @@ export function createImapInbox(
               id,
               action,
               message,
-              attempts: 0,
+              ...(copied === undefined
+                ? { attempts: 0 }
+                : { attempts: 1, copied }),
               ...binding,
               ...(quiet ? { quiet: true as const } : {}),
               ...undo,
