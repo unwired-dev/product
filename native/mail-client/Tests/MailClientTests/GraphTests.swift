@@ -49,6 +49,7 @@
             if (command === 'expire') {graph.expireDelta(); graph.deliver({subject:'Arrival'})}
             if (command === 'folder') graph.deliver({subject:'New plan', folder:graph.createFolder('Projects')})
             if (command === 'failArchive') failingArchive = true
+            if (command === 'resumeArchive') failingArchive = false
             if (failingArchive && url?.includes('archive') && url.includes('/messages')) {
               console.log(JSON.stringify({status:503,body:''}))
               continue
@@ -197,8 +198,12 @@
     defer { Task { await store.close() } }
     let worker = MailboxWorker(mailbox: store, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
+    try await store.command("failArchive")
+    await #expect(throws: MailboxFailure.unavailable) { try await worker.folder("ARCHIVE", in: inbox) }
+    try await store.command("resumeArchive")
     try await worker.refresh()
     let initial = try await snapshot(inbox)
+    #expect(initial.failedFolders.isEmpty)
     #expect(initial.rows.count == 5)
     #expect(initial.complete && initial.downloaded == 5)
     #expect(initial.labels.contains { $0.path == ["Work", "Travel"] })

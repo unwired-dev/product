@@ -383,6 +383,7 @@ public actor MailboxWorker {
     let started = Date(timeIntervalSince1970: Double(now()) / 1000).ISO8601Format(.init(includingFractionalSeconds: true))
     if let graph {
       historyRun = .init()
+      failedFolders.removeAll()
       try await synchronizeGraph(graph, started: started)
       return
     }
