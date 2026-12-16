@@ -844,15 +844,23 @@ Earlier builds that ignore the lock cannot participate.
 
 Both registration paths and the fixture bridge open
 [one installation](../../native/private-inbox/Sources/PrivateInbox/PrivateInboxStore.swift).
-The first opener takes a nonblocking exclusive lock on `writer.lock` in the
-existing Application Support store. The process retains that descriptor through
-suspension, account switches and window closure. Exit releases it. Never unlink
-the file to force a handoff. The opener checks the database key and authenticates
-the current Drafts and mailbox heads before publishing a writable store.
-Registration checks the saved version, deployment and client before returning
-a session. A refusal starts no account worker. No copy or conversion is needed.
-The separate `store.lock`, generation checks and expected revisions still
-protect individual operations, including adoption of the old single mailbox.
+The runtime is selected once per process across windows, account switches and
+background tasks. On Mac the first opener also takes a nonblocking exclusive
+lock on `writer.lock` in Application Support until exit. Never unlink the file
+to force a handoff. On iOS and iPadOS the OS runs one app process for its private
+container. The process retains the selection through suspension without holding
+an idle file lock. Moving this store to an App Group or adding an extension
+writer requires a new exclusion mechanism before sharing it. On all platforms
+`store.lock`, generation checks and expected revisions protect individual
+operations, including adoption of the old single mailbox.
+
+Once exclusive, the opener clears abandoned plaintext exports, picks and
+attachments even if startup subsequently fails. Registration checks the saved
+version, deployment and client. Only an acknowledged removal for that identity
+can resume keyless mailbox cleanup. The receipt stays until the remaining
+[account cleanup](../account-removal.md) succeeds. The opener checks the database
+key and authenticates the current Drafts and mailbox heads before publishing a
+writable store. A refusal starts no account worker. No copy or conversion is needed.
 
 | Durable state                                                        | Maintained readers and writers                                                       | Swift readers and writers                                                                                                                                     |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -876,8 +884,10 @@ the Draft and recovers an interrupted handoff as unknown. The maintained
 TypeScript stores reopen that revision and save a Draft edit and an uncertain
 Invitation Response. Swift then verifies the edit, attachment and pending action.
 Both binaries must reject overlap, a changed deployment, future mailbox or
-Draft versions and a missing database key. The runner removes its fixtures
-and builds. Keep the build logs and `journey.log` in `artifacts/private-inbox/upgrade.*`.
+Draft versions and a missing database key. Refusals preserve ciphertext while
+clearing abandoned exports. A separate interruption after sign-out checks that
+only a matching, acknowledged removal can resume without the database key.
+The runner removes its fixtures and builds. Keep the build logs and `journey.log` in `artifacts/private-inbox/upgrade.*`.
 This exercises the two storage paths in signed Mac probes. It does not qualify
 distribution binaries, physical devices or live providers.
 

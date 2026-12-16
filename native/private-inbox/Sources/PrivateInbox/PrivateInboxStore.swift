@@ -97,26 +97,23 @@ public final class PrivateInboxStore: @unchecked Sendable {
 
   enum Runtime { case bridge, swift }
 
-  // The installation belongs to one process until exit, including while suspended.
-  // Never unlock on a window close, account switch or background task expiration.
-  @MainActor private static var installation: (runtime: Runtime, store: PrivateInboxStore, lock: FileHandle)?
+  // All windows and background work share the selected runtime until process exit.
+  @MainActor private static var installation: (runtime: Runtime, store: PrivateInboxStore, lock: FileHandle?)?
   @MainActor private static var opening: Task<PrivateInboxStore, Error>?
 
-  @MainActor static func applicationStore(runtime: Runtime = .bridge) async throws -> PrivateInboxStore {
-    try await acquire(runtime) {
-      guard let identifier = Bundle.main.bundleIdentifier else { throw PrivateInboxError.unavailable }
-      let base = try FileManager.default.url(
-        for: .applicationSupportDirectory, in: .userDomainMask,
-        appropriateFor: nil, create: true)
-      return PrivateInboxStore(
-        directory: base.appendingPathComponent(identifier).appendingPathComponent("PrivateInbox"),
-        service: identifier + ".private-inbox")
-    }
+  struct Staging: Sendable {
+    let temporary: URL
+    var recoveryKeyExports: URL { temporary.appendingPathComponent("RecoveryKeyExports", isDirectory: true) }
+    var messagePDFExports: URL { temporary.appendingPathComponent("MessagePDFExports", isDirectory: true) }
+    var pickedDraftFiles: URL { temporary.appendingPathComponent("draft-picks", isDirectory: true) }
+    static let application = Staging(temporary: FileManager.default.temporaryDirectory)
   }
 
-  @MainActor static func acquire(_ runtime: Runtime, create: () throws -> PrivateInboxStore)
-    async throws -> PrivateInboxStore
-  {
+  @MainActor static func acquire(
+    _ runtime: Runtime, staging: Staging = .application,
+    acknowledgedRemoval: @escaping @Sendable () throws -> Bool,
+    create: () throws -> PrivateInboxStore
+  ) async throws -> PrivateInboxStore {
     if let opening { _ = try await opening.value }
     if let installation {
       guard installation.runtime == runtime else { throw PrivateInboxError.unavailable }
@@ -126,7 +123,15 @@ public final class PrivateInboxStore: @unchecked Sendable {
     try store.requireProtectedData()
     let task = Task {
       defer { opening = nil }
-      let lock = try await store.perform { try $0.takeOwnership() }
+      let lock = try await store.perform { cache in
+        let lock = try cache.takeOwnership()
+        try cache.clearStaging(staging)
+        // A confirmed purge can remove unreadable ciphertext without the database key.
+        // Leave the receipt in place for normal restoration to finish the remaining steps.
+        if try acknowledgedRemoval() { try cache.removeMailboxes() }
+        try cache.checkCompatibility()
+        return lock
+      }
       try store.requireProtectedData()
       installation = (runtime, store, lock)
       return store
@@ -135,16 +140,31 @@ public final class PrivateInboxStore: @unchecked Sendable {
     return try await task.value
   }
 
-  private func takeOwnership() throws -> FileHandle {
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-      attributes: [.posixPermissions: 0o700])
-    let descriptor = Darwin.open(directory.appendingPathComponent("writer.lock").path,
-      O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
-    guard descriptor >= 0 else { throw PrivateInboxError.unavailable }
-    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-    guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { throw PrivateInboxError.unavailable }
-    try checkCompatibility()
-    return handle
+  private func takeOwnership() throws -> FileHandle? {
+    #if os(iOS)
+      // iOS launches one app process for this private container. Scenes and background
+      // tasks share the process gate above. No extension or App Group owns this store.
+      // Only hold transaction locks during work, never a file lock across suspension.
+      return nil
+    #else
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+        attributes: [.posixPermissions: 0o700])
+      let descriptor = Darwin.open(directory.appendingPathComponent("writer.lock").path,
+        O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+      guard descriptor >= 0 else { throw PrivateInboxError.unavailable }
+      let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+      guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { throw PrivateInboxError.unavailable }
+      return handle
+    #endif
+  }
+
+  private func clearStaging(_ staging: Staging) throws {
+    var urls = [staging.recoveryKeyExports, staging.messagePDFExports, staging.pickedDraftFiles, attachments]
+    #if os(iOS)
+      // expo-print's rendered PDFs are staged here before Export as PDF.
+      urls.append(URL.cachesDirectory.appendingPathComponent("Print", isDirectory: true))
+    #endif
+    try unlockedTransaction { try removeURLs(urls) }
   }
 
   // Inspect the durable heads without invoking legacy adoption, cleanup or key creation.

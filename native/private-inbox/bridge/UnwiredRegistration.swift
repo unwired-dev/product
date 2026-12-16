@@ -96,13 +96,6 @@ final class UnwiredRegistration: RCTEventEmitter {
     let budget = RemoteContentBudget()
     var requests: [String: Task<Void, Never>] = [:]
   }
-  // Save to Files stages Recovery Key files here. Each launch removes any that an app ended with
-  // the picker open left behind, since the system purges temporary files only when it chooses.
-  static let recoveryKeyExports = FileManager.default.temporaryDirectory
-    .appendingPathComponent("RecoveryKeyExports", isDirectory: true)
-  // The same for the reader's Export as PDF….
-  static let messagePDFExports = FileManager.default.temporaryDirectory
-    .appendingPathComponent("MessagePDFExports", isDirectory: true)
 
   // React Native runs this module's methods here, so it counts listeners here; events are sent
   // here too.
@@ -114,34 +107,16 @@ final class UnwiredRegistration: RCTEventEmitter {
   @MainActor private func store() async throws -> RegistrationStore {
     if let store = Self.sharedStore { return store }
     #if UNWIRED_REGISTRATION_MOCK
-      let store = try syntheticRegistrationStore(mailCache: try await Self.launchMailCache())
+      let store = try syntheticRegistrationStore(mailCache: try await PrivateInboxStore.applicationStore())
       SyntheticDraftSaveFailure.observe()
       SyntheticDraftImportHold.observe()
     #else
-      let store = try RegistrationStore.application(mailCache: try await Self.launchMailCache())
+      let store = try RegistrationStore.application(mailCache: try await PrivateInboxStore.applicationStore())
     #endif
     store.stopErrorReporting = { try ErrorReportingRuntime.shared.disableForAccountRemoval() }
     store.withdrawNotifications = { UnwiredNotifications.withdraw($0) }
     Self.sharedStore = store
     return store
-  }
-
-  // The mailbox cache for this process. Downloaded Attachments from an earlier process have no
-  // reader left, so they are removed before any Inbox opens.
-  @MainActor private static func launchMailCache() async throws -> PrivateInboxStore {
-    let cache = try await PrivateInboxStore.applicationStore()
-    try await cache.perform { try $0.removeAttachments() }
-    try? FileManager.default.removeItem(at: Self.recoveryKeyExports)
-    try? FileManager.default.removeItem(at: Self.messagePDFExports)
-    #if os(iOS)
-      // expo-print's rendered PDFs, which Export as PDF… alone makes and removes once staged.
-      try? FileManager.default.removeItem(
-        at: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-          .appendingPathComponent("Print", isDirectory: true))
-    #endif
-    // Picked files an earlier process did not import have no Draft left to add them to.
-    try? FileManager.default.removeItem(at: RegistrationStore.pickedDraftFiles)
-    return cache
   }
 
   func perform(
@@ -2797,7 +2772,7 @@ extension UnwiredRegistration {
       let origin = AttachmentPresenter.origin()
       do {
         let file = try stageExport(
-          Data(contents.utf8), named: name, under: Self.recoveryKeyExports)
+          Data(contents.utf8), named: name, under: PrivateInboxStore.Staging.application.recoveryKeyExports)
         let discard = {
           _ = try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
         }
@@ -2850,7 +2825,7 @@ extension UnwiredRegistration {
           title = stem + ".pdf"
         }
         let file = try stageExport(
-          Data(contentsOf: rendered), named: title, under: Self.messagePDFExports)
+          Data(contentsOf: rendered), named: title, under: PrivateInboxStore.Staging.application.messagePDFExports)
         let discard = {
           _ = try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
         }

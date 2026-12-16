@@ -238,3 +238,19 @@ for (const damage of ['new-schema', 'new-mailbox', 'lose-key']) {
     }
   });
 }
+
+for (const binary of [bridge, swift]) {
+  test(`Only acknowledged removal resumes without a key (${binary})`, async () => {
+    const id = randomUUID();
+    try {
+      await journey(id);
+      await run(bridge, id, 'pending');
+      await run(binary, id, 'missing');
+      await run(bridge, id, 'acknowledge');
+      await run(binary, id, 'deployment');
+      await run(binary, id, 'resume');
+    } finally {
+      await run(bridge, id, 'cleanup');
+    }
+  });
+}

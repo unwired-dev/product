@@ -79,7 +79,7 @@
   private let pilot = [
     Workflow(
       inputs: [
-        Reference(registration, "func launchMailCache("),
+        Reference(registration, "PrivateInboxStore.applicationStore()"),
         Reference("\(core)/src/drafts.ts", "function createDrafts("),
         Reference("native/private-inbox/Sources/PrivateInbox/RegistrationProviders.swift", "applicationStore(runtime: .swift)"),
         Reference("native/private-inbox/integration/upgrade.zsh", "test/upgrade.mjs"),

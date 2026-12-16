@@ -54,45 +54,75 @@ import MailEngine
     #elseif SWIFT_CLIENT
       let runtime = PrivateInboxStore.Runtime.swift
     #endif
-    func acquire() async throws {
-      _ = try await PrivateInboxStore.acquire(runtime) { cache }
-    }
+    let staging = PrivateInboxStore.Staging(temporary: folder.appendingPathComponent("staging"))
     let deployment = mode == "deployment" ? "https://other.invalid" : "https://synthetic.example.invalid"
+    func acquire(_ selected: PrivateInboxStore.Runtime) async throws {
+      _ = try await PrivateInboxStore.acquire(selected, staging: staging, acknowledgedRemoval: {
+        try RegistrationStore.load(keys: keys, deployment: deployment, clientID: "synthetic-client",
+          requireCompatible: true)?.accountRemoval?.acknowledged == true
+      }) { cache }
+    }
     let store = RegistrationStore(keys: keys, deployment: deployment,
       clientID: "synthetic-client", provider: Offline(), mailCache: cache,
       connect: { _, _, _ in fatalError("Unexpected backend request") })
     if mode == "blocked" {
-      do { try await acquire() }
+      do { try await acquire(runtime) }
       catch PrivateInboxError.unavailable { return }
       fatalError("Second writer admitted")
     }
+    let files = ["drafts.enc", "draft-assets/" + asset, "mailboxes/\(id)/mailbox.enc"]
+      .map { folder.appendingPathComponent($0) }
+    func snapshot() throws -> [Data] { try files.map { try Data(contentsOf: $0) } }
+    if mode == "deployment" {
+      let before = try keys.read("registration")
+      let ciphertext = try snapshot()
+      do { try await acquire(runtime) }
+      catch RegistrationError.unavailable {
+        guard before != nil, try keys.read("registration") == before, try snapshot() == ciphertext
+        else { throw PrivateInboxError.invalidStore }
+        return
+      }
+      fatalError("Changed deployment admitted")
+    }
     if mode == "missing" || mode == "future" {
-      let files = ["drafts.enc", "draft-assets/" + asset, "mailboxes/\(id)/mailbox.enc"]
-      func snapshot() throws -> [Data] { try files.map { try Data(contentsOf: folder.appendingPathComponent($0)) } }
+      let abandoned = [staging.recoveryKeyExports, staging.messagePDFExports, staging.pickedDraftFiles,
+        folder.appendingPathComponent("attachments")]
+      for url in abandoned {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try bytes.write(to: url.appendingPathComponent("abandoned"))
+      }
       let before = try snapshot()
       let key = try database.read("encryption-key")
       precondition((key == nil) == (mode == "missing"))
-      do { try await acquire() }
+      do { try await acquire(runtime) }
       catch let error as PrivateInboxError {
         guard error == (mode == "missing" ? .unavailable : .invalidStore),
+          abandoned.allSatisfy({ !FileManager.default.fileExists(atPath: $0.path) }),
           try snapshot() == before, try database.read("encryption-key") == key else { throw error }
         return
       }
       fatalError("Incompatible installation admitted")
     }
-    try await acquire()
+    if mode == "acknowledge" {
+      // Fixture for a process killed after acknowledgement and before local cleanup.
+      var saved = try store.saved()
+      guard saved.accountRemoval?.acknowledged == false else { throw PrivateInboxError.invalidStore }
+      saved.accountRemoval?.acknowledged = true
+      try store.save(saved)
+      return
+    }
+    try await acquire(runtime)
     do {
-      _ = try await PrivateInboxStore.acquire(runtime == .swift ? .bridge : .swift) { cache }
+      try await acquire(runtime == .swift ? .bridge : .swift)
       fatalError("Second runtime admitted")
     } catch PrivateInboxError.unavailable {}
-    if mode == "deployment" {
-      let before = try keys.read("registration")
-      do { _ = try store.load(requireCompatible: true) }
-      catch RegistrationError.unavailable {
-        guard before != nil, try keys.read("registration") == before else { throw PrivateInboxError.invalidStore }
-        return
-      }
-      fatalError("Changed deployment admitted")
+    if mode == "resume" {
+      guard case .removing("signOut", true) = try SessionVault(store).state(),
+        files.allSatisfy({ !FileManager.default.fileExists(atPath: $0.path) }),
+        try database.read("encryption-key") == nil else { throw PrivateInboxError.invalidStore }
+      try await store.purge(notice: "signed-out")
+      guard try keys.read("registration") == nil else { throw PrivateInboxError.invalidStore }
+      return
     }
     _ = try store.load(requireCompatible: true)
     store.verifiedMailboxes.insert(id)
@@ -111,7 +141,8 @@ import MailEngine
     guard saved.product?.trustedDeviceId == "device", saved.connection(id)?.epoch == "epoch",
       saved.connection(id)?.credential == Data([2]) else { throw PrivateInboxError.invalidStore }
     let generation = store.mailboxGeneration(id).uuidString
-    if mode == "lose-key" {
+    if mode == "lose-key" || mode == "pending" {
+      if mode == "pending" { try store.recordRemoval(.signOut) }
       try database.remove("encryption-key")
       return
     }

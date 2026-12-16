@@ -10,14 +10,35 @@ import GoogleSignIn
 
 typealias RegistrationWindow = @MainActor () -> ASPresentationAnchor?
 
-extension SessionVault {
-  #if os(iOS)
-    // Match the bridge's launch cleanup. A second window must not delete active imports.
-    private static let clearAbandonedPicks: Void = {
-      try? FileManager.default.removeItem(at: RegistrationStore.pickedDraftFiles)
-    }()
-  #endif
+extension PrivateInboxStore {
+  @MainActor static func applicationStore(runtime: Runtime = .bridge) async throws -> PrivateInboxStore {
+    guard let identifier = Bundle.main.bundleIdentifier else { throw PrivateInboxError.unavailable }
+    return try await acquire(runtime, acknowledgedRemoval: {
+      #if UNWIRED_REGISTRATION_MOCK
+        let deployment = "https://synthetic.example.invalid"
+        let clientID = "synthetic-client"
+      #else
+        // The standalone Inbox fixture has no registration configuration.
+        guard let deployment = Bundle.main.object(forInfoDictionaryKey: "UnwiredConvexURL") as? String,
+          let clientID = Bundle.main.object(forInfoDictionaryKey: "GIDClientID") as? String
+        else { return false }
+      #endif
+      return try RegistrationStore.load(
+        keys: DeviceKeychain(service: identifier + ".google-registration"),
+        deployment: deployment, clientID: clientID, requireCompatible: true
+      )?.accountRemoval?.acknowledged == true
+    }) {
+      let base = try FileManager.default.url(
+        for: .applicationSupportDirectory, in: .userDomainMask,
+        appropriateFor: nil, create: true)
+      return PrivateInboxStore(
+        directory: base.appendingPathComponent(identifier).appendingPathComponent("PrivateInbox"),
+        service: identifier + ".private-inbox")
+    }
+  }
+}
 
+extension SessionVault {
   private static var shared: SessionVault?
 
   public static func application(
@@ -27,9 +48,6 @@ extension SessionVault {
     let cache = try await PrivateInboxStore.applicationStore(runtime: .swift)
     if let shared { return shared }
     let store = try RegistrationStore.application(mailCache: cache, presentation: window)
-    #if os(iOS)
-      _ = clearAbandonedPicks
-    #endif
     store.stopErrorReporting = { try ErrorReportingRuntime.shared.disableForAccountRemoval() }
     store.withdrawNotifications = withdrawNotifications
     let vault = SessionVault(store)
