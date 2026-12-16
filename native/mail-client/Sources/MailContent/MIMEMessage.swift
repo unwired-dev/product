@@ -4,13 +4,19 @@ import MailDomain
 /// The tree lives only while selecting or extracting parts. No descriptor holds a body slice.
 package struct MIMEMessage {
   private let root: MIMEPart
+  package var headers: ActionHeaders { root.fields.actions }
   package var sender: String? { root.fields.sender }
   private let html: MIMEPart?
   private let images: [String: MIMEPart]
 
   package init(_ input: MIMEInput) throws {
-    var parser = MIMEParser(bytes: input.bytes)
-    root = try parser.parse(input.bytes.indices)
+    try self.init(bytes: input.bytes)
+  }
+
+  package init(bytes: Data) throws {
+    guard bytes.count <= 40 * 1024 * 1024 else { throw MIMEFailure.limit }
+    var parser = MIMEParser(bytes: bytes)
+    root = try parser.parse(bytes.indices)
     let path = root.readable("text/html") ?? []
     html = path.last
     var found: [String: MIMEPart] = [:]
@@ -24,7 +30,9 @@ package struct MIMEMessage {
     images = found
   }
 
-  package func presentation() throws -> ReaderBody {
+  package func presentation(
+    resolved: (String, (image: ReaderImage, mimeType: String, data: Data)?) -> Void = { _, _ in }
+  ) throws -> ReaderBody {
     var exceeded = false
     func alternative(_ part: MIMEPart?) throws -> String? {
       do { return try part?.text() } catch MIMEFailure.limit {
@@ -37,9 +45,14 @@ package struct MIMEMessage {
       html: try alternative(html), text: try alternative(root.readable("text/plain")?.last)
     ) { id in
       guard !Task.isCancelled, let part = images[id],
-        let data = try? part.decoded(limit: 5 * 1024 * 1024)
-      else { return nil }
-      return budget.admit(data, declared: part.fields.type)
+        let data = try? part.decoded(limit: 5 * 1024 * 1024),
+        let image = budget.admit(data, declared: part.fields.type)
+      else {
+        resolved(id, nil)
+        return nil
+      }
+      resolved(id, (image, part.fields.type, data))
+      return image
     }
     try Task.checkCancellation()
     if exceeded, body.rich == nil, body.plainText.isEmpty { throw MIMEFailure.limit }

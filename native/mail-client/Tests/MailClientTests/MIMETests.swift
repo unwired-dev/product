@@ -144,6 +144,8 @@ private func mime(_ text: String) throws -> MIMEMessage {
 private let sourceText = """
   From: Sender <sender@example.org>
   X-Private: raw-header-secret
+  List-Id: News <news.example.org>
+  List-Unsubscribe: <mailto:leave@example.org>
   Content-Type: multipart/mixed; boundary=b
 
   --b
@@ -161,7 +163,8 @@ private let sourceText = """
   --b--
   """
 
-private actor Source: MessageSource {
+private actor Source: MessageSource, AttachmentExport {
+  func exportURL(_ file: String) -> URL { URL(filePath: "/tmp/" + file) }
   nonisolated let scope = id.scope
   var value: MIMEInput
   var saved: Data?
@@ -230,6 +233,7 @@ private actor Transfer: RemoteImages {
   let source = Source(input)
   let reader = try await MessageReader.open(id, from: source, transfer: { Transfer() })
   let descriptor = try #require(reader.attachments.first)
+  #expect(reader.unsubscribe?.identity == "news.example.org")
   #expect(descriptor.name == "_bad_name.bin")
   #expect(descriptor.size == 3)
   #expect(await source.saved == nil)
@@ -238,6 +242,12 @@ private actor Transfer: RemoteImages {
   ] {
     #expect(!snapshot.contains("raw-header-secret") && !snapshot.contains("AQD/"))
   }
+  let exported = try await reader.exportAttachment(at: 0) { file, name in
+    #expect(file.lastPathComponent == "file" && name == "_bad_name.bin")
+    return false
+  }
+  #expect(!exported)
+  #expect(await source.saved == nil)
   let other = sourceText.replacingOccurrences(of: "me.bin", with: "else.bin")
   await source.replace(try MIMEInput(message: id, bytes: Data(other.utf8)))
   await #expect(throws: (any Error).self) { _ = try await reader.download(at: 0) }

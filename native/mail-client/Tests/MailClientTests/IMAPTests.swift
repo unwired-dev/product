@@ -21,7 +21,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   private var mode = "MOVE"
   private var closed = 0
   nonisolated let idle = AsyncStream.makeStream(of: Void.self)
+  var invitationSequence = 1
+  func reviseInvitation() { invitationSequence += 1 }
   private var sent = 0
+  private var autoFiled: String?
   private var ambiguous = false
   private var combined = false
   private var skipped = false
@@ -54,6 +57,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   func useCopy() { mode = "UIDPLUS" }
   func moves(_ enabled: Bool) { mode = enabled ? "MOVE" : "IDLE" }
   func copies(_ count: Int) { sent = count }
+  func autoFile(_ id: String) { autoFiled = id }
   func duplicateRole() { ambiguous = true }
   func combineSentAndAll(_ value: Bool) { combined = value }
   func skipShared(_ value: Bool = true) { skipped = value }
@@ -147,8 +151,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       #expect(fields.map(\.value) == ["pat", "2026-01-01"])
       #expect(["INBOX", "Filed", "Saved"].contains(folder))
       return try json(["uidValidity": folder == "Saved" ? archiveValidity : validity, "uids": [3], "total": 1])
-    case .sent(let folder, _):
+    case .sent(let folder, let id):
       #expect(folder == "Filed")
+      let sent = id == autoFiled ? 1 : self.sent
       return try json(["uidValidity": 8, "uids": Array(0..<min(sent, 2)).map { $0 + 1 }, "total": sent])
     case .idle:
       idle.continuation.yield(())

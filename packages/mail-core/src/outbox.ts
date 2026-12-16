@@ -167,6 +167,9 @@ export const pendingUnsubscribe = <
       const at = delivered?.(retried)?.at;
       return at === undefined ? [] : [at];
     });
+    if (unsubscribe?.predecessorSentAt !== undefined) {
+      confirmed.push(unsubscribe.predecessorSentAt);
+    }
     const sentAt =
       sentAtOf(each) ??
       (confirmed.length === 0 ? undefined : Math.max(...confirmed));
@@ -1508,8 +1511,8 @@ export function createOutbox({
   ): MailtoUnsubscribe | undefined => {
     if (
       held !== undefined &&
-      held.state !== 'failed' &&
-      held.state !== 'unknown'
+      (held.unsubscribe?.predecessorSentAt !== undefined ||
+        (held.state !== 'failed' && held.state !== 'unknown'))
     ) {
       return { kind: 'waiting', id: held.id };
     }

@@ -2,7 +2,7 @@ import Foundation
 import MailDomain
 import PrivateInbox
 
-public struct AppleMessageSource: MessageSource {
+public struct AppleMessageSource: MessageSource, AttachmentExport {
   private let access: IMAPMailboxAccess
   public let scope: MailboxScope
 
@@ -32,6 +32,10 @@ public struct AppleMessageSource: MessageSource {
     do { return try await access.save(name: name, bytes: bytes, protecting: protecting) } catch {
       throw failure(error)
     }
+  }
+
+  public func exportURL(_ file: String) async throws -> URL {
+    do { return try await access.exportURL(file) } catch { throw failure(error) }
   }
 
   public func discard(_ file: String) async throws(MailboxFailure) {

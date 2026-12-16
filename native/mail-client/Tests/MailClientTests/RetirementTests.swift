@@ -5,6 +5,7 @@
   // Executable references for the #4267 ledger. Keep the protected outcomes independent
   // of the evidence list so deleting the last scenario cannot also erase the obligation.
   private enum Outcome: String, CaseIterable {
+    case unsupportedInvite, responseRecovery, imapAnswer, oneClick, requestUndo, staleReader, cancelledExport
     case writerExclusion, latestRollback, incompatibleUpgrade
     case scopedSearch, partialCoverage, groupedUndo, savedConflicts, pinnedHistory
     case combinedWake, staleNotification, executionExpiry, alertPrivacy, badgeCoverage, reminderOwnership
@@ -76,7 +77,37 @@
   private let assistance = "\(client)/Tests/MailClientTests/AssistanceTests.swift"
   private let alerts = "\(client)/Tests/MailClientTests/NotificationPolicyTests.swift"
   private let queries = "\(client)/Tests/MailClientTests/QueryTests.swift"
+  private let actions = "\(client)/Tests/MailClientTests/MessageActionTests.swift"
   private let pilot = [
+    Workflow(
+      inputs: [
+        Reference("\(core)/src/invitations.ts", "function invitationReply("),
+        Reference("apps/mobile/src/invitation.tsx", "function InvitationCard("),
+        Reference("apps/macos/src/invitation.tsx", "function InvitationCard("),
+      ],
+      owner: Reference("\(client)/Sources/MailEngine/Reader/InvitationResponses.swift", "func respond("),
+      scenarios: [
+        Scenario(test: Reference(actions, "func unsupportedInvitationsHaveNoEffects("), covers: [.unsupportedInvite]),
+        Scenario(test: Reference(actions, "func interruptedInvitationOnlyChecksSent("), covers: [.responseRecovery]),
+        Scenario(test: Reference(actions, "func imapResponseNeedsSendingAndSentFolder("), covers: [.imapAnswer]),
+      ]),
+    Workflow(
+      inputs: [Reference("\(core)/src/unsubscribe.ts", "function unsubscribeOf(")],
+      owner: Reference("\(client)/Sources/MailEngine/Delivery/MessageRequests.swift", "func unsubscribe("),
+      scenarios: [
+        Scenario(test: Reference(actions, "func oneClickRequiresCurrentConfirmation("), covers: [.oneClick]),
+        Scenario(test: Reference(actions, "func mailtoUndoAndReceiptDoNotCreateDrafts("), covers: [.requestUndo]),
+      ]),
+    Workflow(
+      inputs: [
+        Reference("apps/mobile/src/message-print.tsx", "function useOffersPrint("),
+        Reference("apps/macos/src/message-print.tsx", "function useOffersPrint("),
+      ],
+      owner: Reference("\(client)/Sources/MailEngine/Reader/MessageReader.swift", "func exportAttachment("),
+      scenarios: [
+        Scenario(test: Reference(actions, "func readerActionsRejectReplacement("), covers: [.staleReader]),
+        Scenario(test: Reference(mime, "func explicitDownloadRechecksSourceAndNeverPublishesRawMIME("), covers: [.cancelledExport]),
+      ]),
     Workflow(
       inputs: [
         Reference(registration, "PrivateInboxStore.applicationStore()"),

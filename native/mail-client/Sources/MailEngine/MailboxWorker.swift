@@ -338,10 +338,11 @@ public actor MailboxWorker {
     else { throw MailboxFailure.invalidated }
   }
 
-  func bodyAccess(_ row: Row, in inbox: Inbox) async throws -> (cacheOnly: Bool, admission: BodyAdmission?) {
+  func bodyAccess(_ row: Row, in inbox: Inbox, acknowledged: Int? = nil) async throws
+    -> (cacheOnly: Bool, admission: BodyAdmission?) {
     let (base, state) = try await read(displayOnly: true)
     try validate(row, in: inbox)
-    guard row.current(in: state) != nil, row.searchRevision == nil || row.searchRevision == base.revision.number
+    guard row.current(in: state) != nil, row.searchRevision == nil || (acknowledged ?? row.searchRevision) == base.revision.number
     else { throw MailboxFailure.invalidated }
     return (base.cacheOnly, admission(for: row.searchRevision == nil ? nil : row.message, in: state, revision: base.revision))
   }
@@ -385,12 +386,12 @@ public actor MailboxWorker {
   }
 
   /// Validate and append all intents against one document. Retrying a CAS never sends mail.
-  func organize(_ action: GmailAction, rows: [Row], in inbox: Inbox) async throws -> Undo? {
+  func organize(_ action: GmailAction, rows: [Row], in inbox: Inbox, acknowledged: Int? = nil) async throws -> Undo? {
     guard let first = rows.first, Set(rows.map { $0.message.id }).count == rows.count,
       rows.allSatisfy({ $0.searchRevision == first.searchRevision }) else { throw MailboxFailure.invalidated }
     for row in rows { try validate(row, in: inbox) }
     let change = Pending.Change(action)
-    let items = try await update(expectedRevision: first.searchRevision) { state in
+    let items = try await update(expectedRevision: acknowledged ?? first.searchRevision) { state in
       if graph != nil {
         guard change.graphValid else { throw MailboxFailure.invalidated }
         if let folder = change.destination {

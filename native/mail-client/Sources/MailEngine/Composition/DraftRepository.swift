@@ -65,10 +65,12 @@ struct Recovery: Codable {
 
   // The closure may be replayed once, so it only changes the supplied document.
   func update<T>(consuming: String? = nil, closingEmpty: EmptyDraftClose? = nil,
+    validating: (@MainActor () async throws -> Void)? = nil,
     _ change: (inout DraftDocument) throws -> T) async throws -> (Int, T)
   {
     for attempt in 0...1 {
       let opened = try await read()
+      try await validating?()
       var document = opened.document
       let result = try change(&document)
       // An identical peer Save can still leave this editor's older checkpoint to consume.

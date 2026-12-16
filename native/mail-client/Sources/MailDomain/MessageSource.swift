@@ -34,6 +34,14 @@ public struct MIMEInput: Sendable, CustomStringConvertible, CustomReflectable {
   }
 }
 
+public protocol AttachmentExport: AttachmentStore {
+  func exportURL(_ file: String) async throws -> URL
+}
+
+public protocol GmailSource: AttachmentStore {
+  func source(id: String) async throws -> Data
+}
+
 public protocol MessageSource: AttachmentStore {
   var scope: MailboxScope { get }
   func validate() async throws(MailboxFailure)
