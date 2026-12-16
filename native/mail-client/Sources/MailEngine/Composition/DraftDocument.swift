@@ -1,0 +1,118 @@
+import Foundation
+import MailDomain
+
+// Codable normally ignores unknown fields. Refuse an unsupported record rather than
+// silently dropping a newer editor's content on the next save.
+func decodeDraftValue<T: Codable>(_ type: T.Type, _ data: Data) throws -> T {
+  do {
+    let value = try JSONDecoder().decode(type, from: data)
+    let original = try JSONSerialization.jsonObject(with: data) as? NSObject
+    let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? NSObject
+    guard original == encoded else { throw DraftFailure.invalid }
+    return value
+  } catch { throw DraftFailure.invalid }
+}
+
+extension Draft {
+  func sameContent(as other: Draft?) -> Bool {
+    guard var other else { return false }
+    other.updatedAt = updatedAt
+    return self == other
+  }
+
+  func copyForConflict() -> Draft {
+    var copy = self
+    let root = id.count > 100 ? id.components(separatedBy: "-conflict-")[0] : id
+    copy.id = root + "-conflict-" + UUID().uuidString.lowercased()
+    copy.conflict = true
+    return copy
+  }
+}
+
+// A missing updatedAt is an unconfirmed first publication. Later requests retain
+// their exact payload alongside the confirmed version until the next pull.
+struct DraftBase: Codable, Equatable {
+  struct Pending: Codable, Equatable {
+    let draft: Draft
+    let version: Int
+  }
+  let id: String
+  let draft: Draft?
+  let version: Int
+  let updatedAt: Double?
+  var removedHere: Bool?
+  var pending: Pending?
+
+  // Tombstones require an explicit JSON null in the maintained format.
+  func encode(to encoder: Encoder) throws {
+    var fields = encoder.container(keyedBy: CodingKeys.self)
+    try fields.encode(id, forKey: .id)
+    try fields.encode(draft, forKey: .draft)
+    try fields.encode(version, forKey: .version)
+    try fields.encodeIfPresent(updatedAt, forKey: .updatedAt)
+    try fields.encodeIfPresent(removedHere, forKey: .removedHere)
+    try fields.encodeIfPresent(pending, forKey: .pending)
+  }
+
+  func validate() throws {
+    guard !id.isEmpty, version > 0, version < Int.max, draft == nil || draft?.id == id,
+      removedHere == nil || (draft == nil && removedHere == true),
+      pending == nil || (pending?.draft.id == id && pending?.version == version + 1)
+    else { throw DraftFailure.invalid }
+    try draft?.validate()
+    try pending?.draft.validate()
+  }
+}
+
+// The delivery side is local. Preserve its frozen MIME, claim and cleanup fields
+// verbatim as JSON values, even when only a sync floor changes.
+struct DraftDocument {
+  var drafts: [Draft]
+  var synced: [DraftBase]
+  var delivery: [String: Any]
+
+  init(_ text: String?) throws {
+    guard let text else {
+      drafts = []
+      synced = []
+      delivery = ["version": 1]
+      return
+    }
+    guard var fields = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+      fields["version"] as? Int == 1, let list = fields.removeValue(forKey: "drafts") as? [Any]
+    else { throw DraftFailure.invalid }
+    drafts = try decodeDraftValue([Draft].self, JSONSerialization.data(withJSONObject: list))
+    if let bases = fields.removeValue(forKey: "synced") {
+      guard let bases = bases as? [Any] else { throw DraftFailure.invalid }
+      synced = try decodeDraftValue([DraftBase].self, JSONSerialization.data(withJSONObject: bases))
+    } else {
+      synced = []
+    }
+    delivery = fields
+    guard Set(drafts.map(\.id)).count == drafts.count, Set(synced.map(\.id)).count == synced.count else {
+      throw DraftFailure.invalid
+    }
+    for draft in drafts { try draft.validate() }
+    for record in synced { try record.validate() }
+  }
+
+  func encode() throws -> (text: String, keep: [String]) {
+    var fields = delivery
+    fields["drafts"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(drafts))
+    if !synced.isEmpty {
+      fields["synced"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(synced))
+    }
+    var retained = drafts + synced.compactMap { $0.pending?.draft }
+    if let outbox = fields["outbox"] {
+      guard let entries = outbox as? [[String: Any]] else { throw DraftFailure.invalid }
+      for entry in entries {
+        guard let value = entry["draft"] as? [String: Any] else { throw DraftFailure.invalid }
+        let draft = try decodeDraftValue(Draft.self, JSONSerialization.data(withJSONObject: value))
+        try draft.validate()
+        retained.append(draft)
+      }
+    }
+    let text = try JSONSerialization.data(withJSONObject: fields)
+    return (String(decoding: text, as: UTF8.self), retained.flatMap(\.assets).map(\.id))
+  }
+}

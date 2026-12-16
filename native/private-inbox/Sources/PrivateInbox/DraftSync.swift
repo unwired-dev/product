@@ -217,9 +217,19 @@ struct SavedSearchRecord: SyncedRecord, Equatable {
   // item that exists but does not open is reported as unreadable rather than absent, so it is never
   // taken for a deletion.
   func pull<R: SyncedRecord>(_: R.Type, known: [String]) async throws -> [String: Any] {
+    let result = try await readRecords(R.self, known: known)
+    let records: [[String: Any]] = result.records.map {
+      ["id": $0.id, "version": $0.version, "updatedAt": $0.updatedAt, R.field: $0.draft as Any? ?? NSNull()]
+    }
+    return ["owner": owner, "records": records, "unreadable": result.unreadable]
+  }
+
+  func readRecords<R: SyncedRecord>(_: R.Type, known: [String]) async throws
+    -> (records: [DraftAccess.Record], unreadable: [String])
+  {
     let knownIds = Dictionary(
       try known.map { (try identifier(R.self, $0), $0) }, uniquingKeysWith: { first, _ in first })
-    var records: [[String: Any]] = []
+    var records: [DraftAccess.Record] = []
     var unreadable: [String] = []
     for stored in try await backend.list(try signedIn(), product, R.kind + ".") {
       let record = try? JSONDecoder().decode(
@@ -231,12 +241,9 @@ struct SavedSearchRecord: SyncedRecord, Equatable {
         if let id = knownIds[stored.payloadIdentifier] { unreadable.append(id) }
         continue
       }
-      records.append([
-        "id": record.id, "version": record.version, "updatedAt": stored.updatedAt,
-        R.field: record.content as Any? ?? NSNull(),
-      ])
+      records.append((record.id, record.version, stored.updatedAt, record.content))
     }
-    return ["owner": owner, "records": records, "unreadable": unreadable]
+    return (records, unreadable)
   }
 
   func push(id: String, version: Int, draft: String?, expected: Double?) async throws
@@ -248,6 +255,13 @@ struct SavedSearchRecord: SyncedRecord, Equatable {
   // A nil content is a sealed deletion tombstone retaining its version and identifier. Every write
   // compares `expected`; a lost reply is reconciled by the next pull.
   func push<R: SyncedRecord>(_ record: R, expected: Double?) async throws -> [String: Any] {
+    guard let updatedAt = try await writeRecord(record, expected: expected) else {
+      return ["owner": owner, "committed": false]
+    }
+    return ["owner": owner, "committed": true, "updatedAt": updatedAt]
+  }
+
+  func writeRecord<R: SyncedRecord>(_ record: R, expected: Double?) async throws -> Double? {
     let identifier = try identifier(R.self, record.id)
     let sealed = try ring.seal(
       record: JSONEncoder().encode(record),
@@ -264,12 +278,12 @@ struct SavedSearchRecord: SyncedRecord, Equatable {
       guard error as? ProductSyncWriteFailure == .payloadChanged, expected != nil,
         (try? await backend.get(try signedIn(), product, identifier)) == .some(nil)
       else { throw error }
-      return ["owner": owner, "committed": false]
+      return nil
     }
     guard stored.payloadIdentifier == identifier, stored.encryptedPayload == sealed else {
-      return ["owner": owner, "committed": false]
+      return nil
     }
-    return ["owner": owner, "committed": true, "updatedAt": stored.updatedAt]
+    return stored.updatedAt
   }
 
   // Seals verified bytes in chunks. A chunk already stored is kept rather than replaced; its

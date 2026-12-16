@@ -737,9 +737,21 @@ public final class PrivateInboxStore: @unchecked Sendable {
   public func importDraftAsset(owner: String, id: String, bytes: Data, pending: Bool = true)
     throws -> (size: Int, digest: String)
   {
+    try importDraftAsset(owner: owner, id: id, bytes: bytes, pending: pending, immutable: false)
+  }
+
+  func importDraftAsset(owner: String, id: String, bytes: Data, pending: Bool = true, immutable: Bool)
+    throws -> (size: Int, digest: String)
+  {
     let url = try draftAssetURL(id)
     guard bytes.count <= Self.draftAssetLimit else { throw PrivateInboxError.tooLarge }
     return try transaction {
+      // A stale download must never replace bytes retained by another Draft or the Outbox.
+      if immutable, FileManager.default.fileExists(atPath: url.path) {
+        let digest = Self.hex(SHA256.hash(data: bytes))
+        _ = try verifiedDraftAsset(url, owner: owner, id: id, digest: digest)
+        return (bytes.count, digest)
+      }
       let used = try outgoingContentSize(replacing: "draft-assets/\(id)")
       guard used + bytes.count + 28 <= Self.outgoingContentLimit else {
         throw PrivateInboxError.tooLarge
@@ -761,22 +773,24 @@ public final class PrivateInboxStore: @unchecked Sendable {
   // missing, and anything else that does not verify as an invalid store.
   public func readDraftAsset(owner: String, id: String, digest: String) throws -> Data {
     let url = try draftAssetURL(id)
-    return try transaction {
-      let data: Data
-      do {
-        data = try Data(contentsOf: url)
-      } catch CocoaError.fileReadNoSuchFile {
-        throw PrivateInboxError.attachmentMissing
-      }
-      let key = try existingKey()
-      guard let box = try? AES.GCM.SealedBox(combined: data),
-        let bytes = try? AES.GCM.open(
-          box, using: SymmetricKey(data: key),
-          authenticating: draftAssetIdentity(owner: owner, id: id)),
-        Self.hex(SHA256.hash(data: bytes)) == digest
-      else { throw PrivateInboxError.invalidStore }
-      return bytes
+    return try transaction { try verifiedDraftAsset(url, owner: owner, id: id, digest: digest) }
+  }
+
+  private func verifiedDraftAsset(_ url: URL, owner: String, id: String, digest: String) throws -> Data {
+    let data: Data
+    do {
+      data = try Data(contentsOf: url)
+    } catch CocoaError.fileReadNoSuchFile {
+      throw PrivateInboxError.attachmentMissing
     }
+    let key = try existingKey()
+    guard let box = try? AES.GCM.SealedBox(combined: data),
+      let bytes = try? AES.GCM.open(
+        box, using: SymmetricKey(data: key),
+        authenticating: draftAssetIdentity(owner: owner, id: id)),
+      Self.hex(SHA256.hash(data: bytes)) == digest
+    else { throw PrivateInboxError.invalidStore }
+    return bytes
   }
 
   // Needs no key: a cancelled import's bytes are removed even while the device is locked.

@@ -8,7 +8,7 @@ import Testing
 
 // Replay the Convex wire contract across separate Keychain services. Only the server and
 // Google are simulated. The proposals, approvals, ciphertext and saved sessions are real.
-@MainActor private final class SyncFixture {
+@MainActor final class SyncFixture {
   let backend = SyntheticProductSyncBackend()
   let apple = SyntheticAppleRegistrationProvider()
   let account = "account-synthetic-product-subject"

@@ -1,0 +1,162 @@
+import Foundation
+import MailDomain
+
+// One open composer. Only explicit Save commits the authored version. The first
+// edit starts the journal deadline, so continuous typing cannot postpone it.
+@MainActor public final class DraftSession {
+  public private(set) var value: Draft
+  public private(set) var closed = false
+  private let repository: DraftRepository
+  private let profile: String
+  private var base: Draft
+  private var timer: Task<Void, Never>?
+  private var writing: Task<Void, Error>?
+  private var busy = false
+  private var oldJournals = Set<String>()
+  private var imports = Set<String>()
+  private(set) var retainedAssets: Set<String>
+
+  init(_ repository: DraftRepository, profile: String, base: Draft, value: Draft) {
+    self.repository = repository
+    self.profile = profile
+    self.base = base
+    self.value = value
+    retainedAssets = Set((base.assets + value.assets).map(\.id))
+  }
+
+  public func edit(_ draft: Draft) throws {
+    guard !closed, !busy, draft.id == value.id, try repository.vault.profile(draft.connection) == profile
+    else { throw DraftFailure.stale }
+    try draft.validate()
+    retainedAssets.formUnion(draft.assets.map(\.id))
+    value = draft
+    guard timer == nil else { return }
+    timer = Task { [weak self] in
+      do {
+        try await Task.sleep(for: .seconds(2))
+        try await self?.checkpoint()
+      } catch { /* Keep the edit for the next checkpoint or explicit save. */ }
+    }
+  }
+
+  // Also called on foreground return. Queue writes in edit order, including
+  // forgetting an edit undone while its checkpoint was still writing.
+  public func checkpoint() async throws {
+    guard !closed, !busy else { throw DraftFailure.stale }
+    timer?.cancel()
+    timer = nil
+    let prior = writing
+    let task = Task { [base, value] in
+      _ = await prior?.result
+      if value.sameContent(as: base) {
+        try await repository.forget(value.id, except: self)
+      } else {
+        try await repository.journal(value, base: base, profile: profile)
+      }
+      // A retry that wrote a newer record supersedes a refused removal.
+      oldJournals.remove(value.id)
+      if self.value.id == value.id { try await clearOldJournal() }
+    }
+    writing = task
+    defer { if writing == task { writing = nil } }
+    try await task.value
+  }
+
+  private func clearOldJournal() async throws {
+    for id in oldJournals {
+      try await repository.forget(id, except: self)
+      oldJournals.remove(id)
+    }
+  }
+
+  func follow(_ original: Draft, to copy: Draft) {
+    guard !closed, !busy, base.sameContent(as: original) else { return }
+    oldJournals.insert(base.id)
+    base = copy
+    value.id = copy.id
+    value.conflict = true
+    try? edit(value)
+  }
+
+  private func freeze() async throws {
+    guard !closed, !busy, imports.isEmpty else { throw DraftFailure.busy }
+    busy = true
+    timer?.cancel()
+    timer = nil
+    _ = await writing?.result
+  }
+
+  public func save() async throws -> DraftRevision {
+    try await freeze()
+    defer { busy = false }
+    let saved: DraftRevision
+    do { saved = try await repository.save(value, base: base, profile: profile) }
+    catch {
+      try? await repository.journal(value, base: base, profile: profile)
+      throw error
+    }
+    oldJournals.insert(value.id)
+    base = saved.draft
+    value = saved.draft
+    try await clearOldJournal()
+    return saved
+  }
+
+  // Close without saving leaves the listed version alone. Discard explicitly
+  // removes that version only if another writer hasn't replaced it.
+  public func close(discard: Bool = false) async throws {
+    try await freeze()
+    defer { busy = false }
+    if discard { try await repository.discard(base, profile: profile) }
+    try await repository.forget(value.id, except: self)
+    try await clearOldJournal()
+    closed = true
+  }
+
+  // The host places an importing descriptor in the file list or an image span.
+  // Persist that placeholder before copying. A failure remains visibly incomplete.
+  public func complete(_ asset: DraftAsset, bytes: Data) async throws {
+    guard asset.state == .importing, value.assets.contains(asset), !busy, !closed else {
+      throw DraftFailure.stale
+    }
+    guard imports.insert(asset.id).inserted else { throw DraftFailure.busy }
+    defer { imports.remove(asset.id) }
+    try await checkpoint()
+    let digest = try await repository.vault.store(id: asset.id, bytes: bytes)
+    guard !closed, !busy, value.assets.contains(asset) else { throw DraftFailure.stale }
+    var finished = asset
+    finished.state = .complete
+    finished.digest = digest
+    finished.size = bytes.count
+    var next = value
+    next.attachments = next.attachments?.map { $0 == asset ? finished : $0 }
+    func completeImages(_ blocks: [Draft.Block]) -> [Draft.Block] {
+      blocks.map { block in
+        var block = block
+        block.spans = block.spans?.map { span in
+          var span = span
+          if span.image == asset { span.image = finished }
+          return span
+        }
+        return block
+      }
+    }
+    next.body = completeImages(next.body)
+    next.quoted = next.quoted.map(completeImages)
+    try edit(next)
+    try await checkpoint()
+  }
+
+  public func bytes(for asset: DraftAsset) async throws -> Data {
+    guard !closed, value.assets.contains(asset), asset.state == .complete,
+      let digest = asset.digest, let size = asset.size,
+      try repository.vault.profile(value.connection) == profile else { throw DraftFailure.missingAsset }
+    let bytes: Data
+    do { bytes = try await repository.vault.bytes(id: asset.id, digest: digest) }
+    catch DraftFailure.missingAsset {
+      bytes = try await repository.vault.download(id: asset.id, digest: digest, size: size)
+    }
+    guard !closed, value.assets.contains(asset), bytes.count == size else { throw DraftFailure.missingAsset }
+    return bytes
+  }
+}

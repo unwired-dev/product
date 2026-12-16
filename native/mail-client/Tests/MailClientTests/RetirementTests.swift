@@ -11,6 +11,7 @@
     case historyExpiry, backfillRestart, moveRecovery, blockedQueue, pageExpiry
     case labelRecovery, remoteConsent, sendAuthorization, noResubmission
     case originalBytes, attachmentRead, repeatedHeaders, scopedCID, remoteWithdrawal
+    case draftRecovery, assetRecovery, draftConflict, deliveryRetention, draftReplay
     case syntheticHandoff, encryptedQueue, actionIsolation, pendingUndo, scopedSelection
   }
 
@@ -48,6 +49,7 @@
   private let archive = "\(client)/Tests/MailClientTests/ArchiveTests.swift"
   private let mime = "\(client)/Tests/MailClientTests/MIMETests.swift"
   private let gmail = "\(client)/Tests/MailClientTests/GmailTests.swift"
+  private let drafts = "\(client)/Tests/MailClientTests/DraftTests.swift"
   private let reader = "\(client)/Tests/MailClientTests/ReaderTests.swift"
 
   private func maintained(_ suite: String, _ name: String) -> Reference {
@@ -137,6 +139,24 @@
           covers: [.blockedQueue]),
         Scenario(test: Reference(gmail, "func expiredPageKeepsEarlierPassUntilReplacementFinishes("),
           covers: [.pageExpiry]),
+      ]),
+    Workflow(
+      inputs: [
+        Reference("\(core)/src/drafts.ts", "function createDrafts("),
+        Reference("\(core)/src/draft-sync.ts", "function createDraftSynchronizer("),
+        Reference("\(core)/src/recovery-journal.ts", "function createRecoveryJournal("),
+        Reference("\(client)/Sources/MailEngine/Composition/DraftSession.swift", "final class DraftSession"),
+        maintained("drafts", "recovers only the records an earlier run left, as read when storage opened"),
+        maintained("draft-sync", "retries interrupted asset uploads before publishing complete references"),
+      ],
+      owner: Reference("\(client)/Sources/MailEngine/Composition/DraftRepository.swift", "final class DraftRepository"),
+      scenarios: [
+        Scenario(test: Reference("native/private-inbox/integration/DraftRepositoryTests.swift",
+          "func draftsSurviveInterruptionAndCompetingDevices("), covers: [.draftRecovery, .assetRecovery, .draftConflict]),
+        Scenario(test: Reference(drafts, "func semanticSaveRebasesOverDeliveryAndPreservesCompetingEditors("),
+          covers: [.deliveryRetention]),
+        Scenario(test: Reference(drafts, "func lostDraftReplyAndDeleteRaceKeepTheEditAndVersionFloor("),
+          covers: [.draftReplay]),
       ]),
     Workflow(
       inputs: [
