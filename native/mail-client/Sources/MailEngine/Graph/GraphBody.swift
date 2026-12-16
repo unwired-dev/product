@@ -86,7 +86,8 @@ extension GraphReader {
     var budget = ImageBudget(), remaining = 20 * 1024 * 1024
     for cid in references {
       let matches = metadata.filter { $0.contentId == cid }
-      guard matches.count == 1, let file = matches.first, file.size <= min(remaining, 5 * 1024 * 1024),
+      guard matches.count == 1, let file = matches.first, file.isInline == true,
+        file.size <= min(remaining, 5 * 1024 * 1024),
         file.descriptor.mimeType.hasPrefix("image/") else { continue }
       do {
         let data = try await bytes(id, file: file, limit: min(remaining, 5 * 1024 * 1024))
@@ -100,7 +101,8 @@ extension GraphReader {
     if let store = transport as? any GraphBodyStore, !rendered.plainText.isEmpty || rendered.rich != nil {
       struct Cached: Encodable { let version = 2; let id: String; let html, text: String? }
       let data = try JSONEncoder().encode(Cached(id: id, html: html, text: text))
-      try await store.cache(String(decoding: data, as: UTF8.self), id: id, revision: revision)
+      do { try await store.cache(String(decoding: data, as: UTF8.self), id: id, revision: revision) }
+      catch MailboxFailure.conflict { } // The worker revalidates the row before presenting these bytes.
     }
     return (rendered, attachments, failure)
   }

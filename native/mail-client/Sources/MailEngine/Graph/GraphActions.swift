@@ -2,7 +2,22 @@ import Foundation
 import MailDomain
 
 public struct GraphCategory: Decodable, Sendable {
+  public enum Failure: Error { case permissionDenied }
+
   public let id, displayName, color: String
+
+  static func validColor(_ value: String) -> Bool {
+    value.wholeMatch(of: #/none|preset([0-9]|1[0-9]|2[0-4])/#) != nil
+  }
+
+  public init(from decoder: Decoder) throws {
+    struct Stored: Decodable { let id, displayName, color: String }
+    let stored = try Stored(from: decoder)
+    id = stored.id
+    displayName = stored.displayName
+    color = stored.color.lowercased()
+    guard GraphReader.valid(id), Self.validColor(color) else { throw MailboxFailure.unavailable }
+  }
 
   public static func label(_ name: String) -> String? {
     guard !name.isEmpty, name.utf16.count <= 255,

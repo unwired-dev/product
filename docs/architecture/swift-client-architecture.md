@@ -285,9 +285,12 @@ uses the worker's encrypted segment writes and keeps the previous pass readable
 during replacement.
 
 Use the snapshot's `graphRoles` to offer available destinations and `labels`
-for custom folder paths. The queue checks moves by destination and edits the
-latest category list. A refused grant leaves the intent pending. Online search
-is transient. File downloads recheck the descriptor before saving through
+for custom folder paths. A folder in `failedFolders` keeps its cached rows
+while the worker refreshes other folders. The queue checks moves by destination
+and edits the message's latest categories. A refused mail grant leaves the
+intent pending. The separate Outlook category list requires mailbox settings
+permission. Its edits run in order and return Graph's saved value or deletion.
+Online search is transient. File downloads recheck the descriptor before saving through
 the same protected file boundary as IMAP. The [reader](#bounded-message-reads)
 sanitizes HTML before resolving inline images.
 

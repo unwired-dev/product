@@ -150,7 +150,8 @@ extension GraphReader {
     } else { inventory.walk = walk }
   }
 
-  func backfill(_ state: inout InboxState, roles: Roles, run: inout HistoryRun, store: any GmailHistoryStore)
+  func backfill(_ state: inout InboxState, roles: Roles, run: inout HistoryRun,
+    skipping failed: Set<String>, store: any GmailHistoryStore)
     async throws -> [String: String]?
   {
     var saved = state.graphHistory ?? GraphHistory()
@@ -176,10 +177,13 @@ extension GraphReader {
       return [:]
     }
     let folders = saved.folders
-    guard let index = folders.firstIndex(where: { $0.history.foldDue })
-      ?? folders.firstIndex(where: { $0.history.total == nil })
-      ?? folders.firstIndex(where: { $0.link != nil && (!run.done.contains($0.folder) || $0.check != nil) })
-      ?? folders.firstIndex(where: { $0.history.current.complete != true })
+    func first(_ matches: (GraphHistory.Folder) -> Bool) -> Int? {
+      folders.firstIndex { !failed.contains($0.folder) && matches($0) }
+    }
+    guard let index = first({ $0.history.foldDue })
+      ?? first({ $0.history.total == nil })
+      ?? first({ $0.link != nil && (!run.done.contains($0.folder) || $0.check != nil) })
+      ?? first({ $0.history.current.complete != true })
     else { return nil }
     var entry = folders[index]
     let view = entry.folder

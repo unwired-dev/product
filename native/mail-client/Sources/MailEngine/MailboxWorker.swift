@@ -7,7 +7,7 @@ public actor MailboxWorker {
     fileprivate let window: UUID
     public let message: InboxMessage
     fileprivate var folder: String?
-    var searchRevision: Int?
+    fileprivate var searchRevision: Int?
     fileprivate var source: (segment: String?, original: InboxMessage)?
 
     fileprivate func current(in state: InboxState) -> InboxMessage? {
@@ -42,6 +42,7 @@ public actor MailboxWorker {
     public let labels: [GmailLabel]
     public let labelsLimited: Bool
     public let graphRoles: Set<String>
+    public let failedFolders: Set<String>
     public let downloaded: Int
     public let total: Int?
     public let complete: Bool
@@ -64,6 +65,8 @@ public actor MailboxWorker {
   let mailbox: any MailboxStore
   let graph: GraphReader?
   private var roles: GraphReader.Roles = [:]
+  private var failedFolders = Set<String>()
+  private var categoryWaiters: [CheckedContinuation<Void, Never>]?
   private var historyRun = GraphReader.HistoryRun()
   private let owner: MailboxOwner
   private let now: @Sendable () -> Int64
@@ -130,7 +133,7 @@ public actor MailboxWorker {
         pending: state.pending?.count ?? 0,
         blocked: state.pending?.first.flatMap { $0.count >= 5 ? $0.id : nil },
         rejected: rejected, labels: state.labels ?? [],
-        labelsLimited: state.labelsLimited == true, graphRoles: Set(roles.values),
+        labelsLimited: state.labelsLimited == true, graphRoles: Set(roles.values), failedFolders: failedFolders,
         downloaded: progress?.downloaded ?? state.history?.current.segments.reduce(0) { $0 + $1.count } ?? 0,
         total: progress?.total ?? state.history?.total, complete: progress?.complete ?? (state.history?.current.complete == true),
         paused: paused, cacheOnly: cacheOnly))
@@ -200,6 +203,14 @@ public actor MailboxWorker {
       row.searchRevision == nil || row.searchRevision == latest.revision,
       let published, row.current(in: published) != nil
     else { throw MailboxFailure.invalidated }
+  }
+
+  func bodyAccess(_ row: Row, in inbox: Inbox) async throws -> MailboxDocument {
+    let (base, state) = try await read(displayOnly: true)
+    try validate(row, in: inbox)
+    guard row.current(in: state) != nil, row.searchRevision == nil || row.searchRevision == base.revision.number
+    else { throw MailboxFailure.invalidated }
+    return base
   }
 
   public func archive(_ row: Row, in inbox: Inbox) async throws -> Undo {
@@ -424,7 +435,8 @@ public actor MailboxWorker {
           guard state.checkpoint.kind == "graph-current" else { return false }
           if roles.isEmpty { roles = try await graph.discover() }
           var run = historyRun
-          guard let files = try await graph.backfill(&state, roles: roles, run: &run, store: store) else { return false }
+          guard let files = try await graph.backfill(&state, roles: roles, run: &run,
+            skipping: failedFolders, store: store) else { return false }
           try Task.checkCancellation()
           paused = false
           try await commit(state, over: base, files: files)
@@ -488,14 +500,14 @@ public actor MailboxWorker {
 
 // Share only the budget across connections. Coalesced body bytes stay inside
 // the worker that owns the vault handle, even across a generation change.
-private actor BodyReads {
+actor BodyReads {
   static let shared = BodyReads()
   private var active = [String: [String: Int]]()
   private var interactive = [String: Int]()
   private var waiting = [String: [CheckedContinuation<Void, Never>]]()
 
-  func load(_ store: any CachedBodyStore, id: String) async throws -> String? {
-    let account = store.scope.account.id, connection = store.scope.connection.id
+  func load<Value: Sendable>(_ scope: MailboxScope, operation: @Sendable () async throws -> Value) async throws -> Value {
+    let account = scope.account.id, connection = scope.connection.id
     interactive[account, default: 0] += 1
     defer {
       interactive[account]? -= 1
@@ -517,7 +529,7 @@ private actor BodyReads {
       if active[account]?[connection] == 0 { active[account]?[connection] = nil }
       if active[account]?.isEmpty == true { active[account] = nil }
     }
-    return try await store.body(id: id)
+    return try await operation()
   }
 
   private func wake(_ account: String) {
@@ -564,7 +576,9 @@ actor ReadScheduler {
   func body(_ store: any CachedBodyStore, id: String) async throws -> String? {
     try Task.checkCancellation()
     let reader = UUID()
-    var load = bodies[id] ?? BodyLoad(task: Task { try await BodyReads.shared.load(store, id: id) })
+    var load = bodies[id] ?? BodyLoad(task: Task {
+      try await BodyReads.shared.load(store.scope) { try await store.body(id: id) }
+    })
     load.readers.insert(reader)
     bodies[id] = load
     defer { release(id, reader) }
@@ -607,38 +621,52 @@ actor ReadScheduler {
 
 extension MailboxWorker {
   private func synchronizeGraph(_ graph: GraphReader, started: String, requested: String? = nil) async throws {
-    let (base, saved) = try await read()
-    guard !base.cacheOnly else { throw MailboxFailure.unavailable }
-    let discovered = try await graph.discover()
-    let catalog = try await graph.catalog(discovered)
-    roles = discovered
-    var views = requested.map { [$0] } ?? (["INBOX"] + (saved.views ?? []).map(\.label))
-    var conflicts = 0
+    var views = [String]()
+    var discover = true, conflicts = 0
     for _ in 0..<200 {
-      guard let view = views.first else { return }
-      var (base, state) = try await read()
-      guard !base.cacheOnly else { throw MailboxFailure.unavailable }
-      state.labels = catalog.labels
-      state.labelsLimited = catalog.limited ? true : nil
-      if let history = state.graphHistory {
-        let known = Set(history.folders.map(\.folder))
-        state.graphHistory?.folders += catalog.labels.filter { !known.contains($0.id) }.map { .init(folder: $0.id) }
-      }
       do {
-        let step = try await graph.advance(&state, view: view, roles: discovered, initial: base.document == nil)
+        var (base, state) = try await read()
+        guard !base.cacheOnly else { throw MailboxFailure.unavailable }
+        // Adopt discovery once against the revision that preceded its requests.
+        // Later pages always carry forward the winning catalog.
+        if discover {
+          let discovered = try await graph.discover()
+          let catalog = try await graph.catalog(discovered)
+          roles = discovered
+          views = requested.map { [$0] } ?? (["INBOX"] + (state.views ?? []).map(\.label))
+          state.labels = catalog.labels
+          state.labelsLimited = catalog.limited ? true : nil
+          if let history = state.graphHistory {
+            let known = Set(history.folders.map(\.folder))
+            state.graphHistory?.folders += catalog.labels.filter { !known.contains($0.id) }.map { .init(folder: $0.id) }
+          }
+        }
+        let view = views[0]
+        let step: (done: Bool, arrivals: [InboxMessage])
+        do {
+          step = try await graph.advance(&state, view: view, roles: roles, initial: base.document == nil)
+        } catch GraphReader.Missing.folder {
+          guard view != "INBOX" else { throw MailboxFailure.unavailable }
+          state.views?.removeAll { $0.label == view }
+          step = (true, [])
+        } catch MailboxFailure.unavailable where view != "INBOX" {
+          // A single unavailable folder leaves its saved rows readable.
+          failedFolders.insert(view)
+          let (current, saved) = try await read(displayOnly: true)
+          publish(saved, revision: current.revision, cacheOnly: current.cacheOnly)
+          views.removeFirst()
+          if views.isEmpty { return }
+          continue
+        }
         if step.done && view == "INBOX" { state.synchronizedAt = max(started, state.synchronizedAt ?? "") }
+        failedFolders.remove(view)
         try await commit(state, over: base)
+        discover = false
         if !step.arrivals.isEmpty { arrived(step.arrivals) }
         if step.done { views.removeFirst() }
+        if views.isEmpty { return }
         conflicts = 0
-      } catch GraphReader.Missing.folder {
-        guard view != "INBOX" else { throw MailboxFailure.unavailable }
-        state.views?.removeAll { $0.label == view }
-        try await commit(state, over: base)
-        if requested != nil { throw MailboxFailure.unavailable }
-        views.removeFirst()
       } catch MailboxFailure.conflict where conflicts < 2 { conflicts += 1 }
-      if views.isEmpty { return }
     }
     throw MailboxFailure.unavailable
   }
@@ -678,32 +706,54 @@ extension MailboxWorker {
     case delete(id: String)
   }
 
-  public func categories(in inbox: Inbox, applying edit: CategoryEdit? = nil) async throws -> [GraphCategory] {
+  private func categoryRequest(_ request: GraphRequest, in inbox: Inbox) async throws -> GmailReply {
     guard let graph, windows[inbox.id] != nil, try await !read().0.cacheOnly else { throw MailboxFailure.invalidated }
-    if let edit {
-      let operation: GraphRequest
-      let status: Int
-      switch edit {
-      case .create(let name, let color):
-        guard GraphCategory.label(name) != nil else { throw MailboxFailure.invalidated }
-        operation = .createCategory(name: name, color: color)
-        status = 201
-      case .recolor(let id, let color):
-        guard GraphReader.valid(id) else { throw MailboxFailure.invalidated }
-        operation = .recolorCategory(id: id, color: color)
-        status = 200
-      case .delete(let id):
-        guard GraphReader.valid(id) else { throw MailboxFailure.invalidated }
-        operation = .deleteCategory(id: id)
-        status = 204
-      }
-      guard try await graph.request(operation).status == status else { throw MailboxFailure.unavailable }
+    let reply = try await reads.metadata {
+      try await self.sendCategoryRequest(request, graph: graph, in: inbox)
     }
-    let page: GraphReader.Page<GraphCategory> = try graph.decode(
-      await graph.request(.read(GraphReader.root + "outlook/masterCategories")))
-    guard windows[inbox.id] != nil, page.value.allSatisfy({ GraphReader.valid($0.id) }) else {
-      throw MailboxFailure.unavailable
-    }
+    guard windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
+    if reply.status == 403 { throw GraphCategory.Failure.permissionDenied }
+    if reply.status == 401 { throw MailboxFailure.authorizationRequired }
+    return reply
+  }
+
+  private func sendCategoryRequest(_ request: GraphRequest, graph: GraphReader, in inbox: Inbox) async throws -> GmailReply {
+    try Task.checkCancellation()
+    guard windows[inbox.id] != nil else { throw MailboxFailure.invalidated }
+    return try await graph.transport.graph(request)
+  }
+
+  public func categories(in inbox: Inbox) async throws -> [GraphCategory] {
+    guard let graph else { throw MailboxFailure.invalidated }
+    let reply = try await categoryRequest(.read(GraphReader.root + "outlook/masterCategories"), in: inbox)
+    let page: GraphReader.Page<GraphCategory> = try graph.decode(reply)
     return page.value
+  }
+
+  /// Creation and recoloring return Graph's saved value. A successful deletion returns nil.
+  public func changeCategory(_ edit: CategoryEdit, in inbox: Inbox) async throws -> GraphCategory? {
+    guard let graph else { throw MailboxFailure.invalidated }
+    if categoryWaiters == nil { categoryWaiters = [] }
+    else { await withCheckedContinuation { categoryWaiters?.append($0) } }
+    defer {
+      if categoryWaiters?.isEmpty == true { categoryWaiters = nil }
+      else { categoryWaiters?.removeFirst().resume() }
+    }
+    switch edit {
+    case .create(let name, let color):
+      guard GraphCategory.label(name) != nil, GraphCategory.validColor(color) else { throw MailboxFailure.invalidated }
+      let reply = try await categoryRequest(.createCategory(name: name, color: color), in: inbox)
+      let saved: GraphCategory = try graph.decode(reply, status: 201)
+      return saved
+    case .recolor(let id, let color):
+      guard GraphReader.valid(id), GraphCategory.validColor(color) else { throw MailboxFailure.invalidated }
+      let saved: GraphCategory = try graph.decode(await categoryRequest(.recolorCategory(id: id, color: color), in: inbox))
+      guard saved.id == id else { throw MailboxFailure.unavailable }
+      return saved
+    case .delete(let id):
+      guard GraphReader.valid(id) else { throw MailboxFailure.invalidated }
+      guard try await categoryRequest(.deleteCategory(id: id), in: inbox).status == 204 else { throw MailboxFailure.unavailable }
+      return nil
+    }
   }
 }

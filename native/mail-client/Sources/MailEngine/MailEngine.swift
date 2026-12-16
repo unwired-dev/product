@@ -37,15 +37,14 @@ extension MailboxWorker {
   private func content(_ row: Row, in inbox: Inbox) async throws -> (ReaderBody, [ReceivedAttachment], MailboxFailure?) {
     try validate(row, in: inbox)
     if let graph {
-      let base = try await mailbox.read()
-      try validate(row, in: inbox)
-      guard GraphReader.valid(row.message.id), base.revision.scope == scope,
-        row.searchRevision == nil || row.searchRevision == base.revision.number else { throw MailboxFailure.invalidated }
+      guard GraphReader.valid(row.message.id) else { throw MailboxFailure.invalidated }
+      let base = try await bodyAccess(row, in: inbox)
       if !base.cacheOnly {
         do {
-          let result = try await graph.body(row.message.id, revision: base.revision)
-          guard try await mailbox.read().revision == base.revision else { throw MailboxFailure.conflict }
-          try validate(row, in: inbox)
+          let result = try await BodyReads.shared.load(scope) {
+            try await graph.body(row.message.id, revision: base.revision)
+          }
+          guard try await !bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
           return result
         } catch MailboxFailure.unavailable { }
       }

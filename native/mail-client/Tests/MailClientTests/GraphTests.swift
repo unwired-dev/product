@@ -7,7 +7,7 @@
 
   // Keep the maintained Graph fixture alive across worker restarts. Only
   // storage is substituted here. The hosted suite exercises the vault.
-  private actor Outlook: GraphTransport, GmailHistoryStore {
+  private actor Outlook: GraphTransport, GmailHistoryStore, GraphBodyStore {
     let scope = MailboxScope(account: "test", connection: UUID().uuidString, epoch: "1", generation: "1")
     let isMicrosoft = true
     let provider = Process()
@@ -16,7 +16,10 @@
     private var document: String?
     private var segments = [String: String]()
     private var beforeCommit: (@Sendable () async throws -> Void)?
-    private var beforeSearch: (@Sendable () async throws -> Void)?
+    private var afterRead: (String, @Sendable () async throws -> Void)?
+    private var settings = [GmailReply]()
+    private var beforeRead: (@Sendable () async -> Void)?
+    private(set) var fileReads = 0
     private(set) var writes = 0
     private(set) var bytes: Data?
 
@@ -33,7 +36,10 @@
         graph.withoutFolder('junkemail')
         graph.createFolder('Travel', graph.createFolder('Work'))
         const item = graph.deliver({subject:'Itinerary', categories:['Work'],
-          attachments:[{name:'plan.pdf', contentType:'application/pdf', bytes:[1,2,3]}]})
+          body:{contentType:'html', content:'<p>Synthetic body.</p><img src="cid:ordinary">'},
+          attachments:[{name:'plan.pdf', contentType:'application/pdf', bytes:[1,2,3]},
+            {name:'ordinary.png', contentType:'image/png', contentId:'ordinary', bytes:[4,5]}]})
+        let failingArchive = false
         let refuseFiles = false
         let deliverAfterDelta = false
         for await (const line of createInterface({input:process.stdin})) {
@@ -41,6 +47,12 @@
           try {
             if (document) await Effect.runPromise(decodeDocument(document))
             if (command === 'expire') {graph.expireDelta(); graph.deliver({subject:'Arrival'})}
+            if (command === 'folder') graph.deliver({subject:'New plan', folder:graph.createFolder('Projects')})
+            if (command === 'failArchive') failingArchive = true
+            if (failingArchive && url?.includes('archive') && url.includes('/messages')) {
+              console.log(JSON.stringify({status:503,body:''}))
+              continue
+            }
             if (command === 'move') graph.move(item,'archive')
             if (command === 'categorize') graph.categorize(item,['Work','Elsewhere'])
             if (command === 'lost') graph.failModify({lost:true})
@@ -97,29 +109,49 @@
     }
 
     func raceCommit(_ work: @escaping @Sendable () async throws -> Void) { beforeCommit = work }
-    func raceSearch(_ work: @escaping @Sendable () async throws -> Void) { beforeSearch = work }
+    func raceRead(_ path: String, _ work: @escaping @Sendable () async throws -> Void) { afterRead = (path, work) }
+    func answerSettings(_ replies: [GmailReply]) { settings = replies }
+    func onRead(_ work: @escaping @Sendable () async -> Void) { beforeRead = work }
+
+    private func settingsReply() throws(MailboxFailure) -> GmailReply {
+      guard !settings.isEmpty else { throw .unavailable }
+      return settings.removeFirst()
+    }
 
     func graph(_ request: GraphRequest) async throws(MailboxFailure) -> GmailReply {
       let change: [String: Any]
       switch request {
       case .read(let url):
+        if url.hasSuffix("/masterCategories") { return try settingsReply() }
+        if url.contains("/attachments/") { fileReads += 1 }
         let reply = try send(["url": url])
-        if url.contains("$search"), let race = beforeSearch {
-          beforeSearch = nil
+        if let (path, race) = afterRead, url.contains(path) {
+          afterRead = nil
           do { try await race() } catch { throw .unavailable }
         }
         return reply
       case .categories(let id, let names): change = ["message": id, "categories": names]
       case .move(let id, let folder): change = ["message": id, "folder": folder]
       case .readState(let id, let read): change = ["message": id, "read": read]
-      default: throw .unavailable
+      case .createCategory, .recolorCategory, .deleteCategory:
+        writes += 1
+        return try settingsReply()
       }
       writes += 1
       return try send(["change": change])
     }
 
-    func read() -> MailboxDocument {
-      .init(revision: .init(scope: scope, number: revision), document: document, cacheOnly: false)
+    func read() async -> MailboxDocument {
+      let work = beforeRead
+      beforeRead = nil
+      await work?()
+      return .init(revision: .init(scope: scope, number: revision), document: document, cacheOnly: false)
+    }
+
+    func body(id: String) -> String? { nil }
+
+    func cache(_ document: String, id: String, revision: MailboxRevision) throws(MailboxFailure) {
+      guard revision.number == self.revision else { throw .conflict }
     }
 
     func commit(document: String, expectedRevision: MailboxRevision) async throws(MailboxFailure) -> MailboxRevision {
@@ -127,10 +159,10 @@
         beforeCommit = nil
         do { try await race() } catch { throw .unavailable }
       }
-      guard read().revision == expectedRevision else { throw .conflict }
+      guard expectedRevision == MailboxRevision(scope: scope, number: revision) else { throw .conflict }
       self.document = document
       revision += 1
-      return read().revision
+      return .init(scope: scope, number: revision)
     }
 
     func segment(_ name: String) throws(MailboxFailure) -> String {
@@ -183,19 +215,74 @@
     // A competing worker commits the newer move before the older delta page.
     try await store.command("read")
     await store.raceCommit {
+      try await store.command("folder")
       try await store.command("move")
       try await next.refresh()
     }
     try await worker.refresh()
     let final = try await snapshot(inbox)
+    let projects = try #require(final.labels.first { $0.name == "Projects" })
+    #expect(try await worker.historyPage(0, in: inbox, folder: projects.id).first?.message.subject == "New plan")
     #expect(!final.rows.contains { $0.message.id == first.message.id })
     #expect(try await worker.folder("ARCHIVE", in: inbox).first?.message.id == first.message.id)
     #expect(try await worker.historyPage(0, in: inbox, folder: "ARCHIVE").first?.message.id == first.message.id)
+    try await store.command("failArchive")
+    try await worker.refresh()
+    #expect(try await snapshot(inbox).failedFolders == ["ARCHIVE"])
+    #expect(try await worker.folder("ARCHIVE", in: inbox).first?.message.id == first.message.id)
     try await store.command("validate")
+  }
+
+  @Test(.timeLimit(.minutes(1))) func graphSettingsGrantAndStoredCategory() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    let category = #"{"id":"work","displayName":"Work","color":"Preset7"}"#
+    await store.answerSettings([
+      .init(status: 403, body: ""), .init(status: 401, body: ""),
+      .init(status: 200, body: #"{"value":[{"id":"a","displayName":"A","color":"preset25"}]}"#),
+      .init(status: 201, body: category), .init(status: 204, body: ""),
+    ])
+    await #expect(throws: GraphCategory.Failure.permissionDenied) { try await worker.categories(in: inbox) }
+    await #expect(throws: MailboxFailure.authorizationRequired) { try await worker.categories(in: inbox) }
+    await #expect(throws: MailboxFailure.unavailable) { try await worker.categories(in: inbox) }
+    let saved = try await worker.changeCategory(.create(name: "Work", color: "preset7"), in: inbox)
+    #expect(saved?.color == "preset7")
+    #expect(try await worker.changeCategory(.delete(id: "work"), in: inbox) == nil)
+    await store.onRead { await worker.close(inbox) }
+    await #expect(throws: MailboxFailure.invalidated) {
+      try await worker.changeCategory(.create(name: "Travel", color: "none"), in: inbox)
+    }
+    #expect(await store.writes == 2)
   }
 
   private struct NoImages: RemoteImages {
     func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
+  }
+
+  @Test(.timeLimit(.minutes(1))) func graphOpenSurvivesUnrelatedHistoryCommit() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first)
+    let revision = await store.read().revision
+    let started = AsyncStream<Void>.makeStream()
+    let received = AsyncStream<Void>.makeStream()
+    await store.raceCommit {
+      started.continuation.finish()
+      for await _ in received.stream {}
+    }
+    let backfill = Task { try await worker.backfillStep() }
+    for await _ in started.stream {}
+    await store.raceRead("id,body") {
+      received.continuation.finish()
+      _ = try await backfill.value
+    }
+    #expect(try await worker.reader(row, in: inbox).plainText.contains("Synthetic body."))
+    #expect(try await snapshot(inbox).revision.number > revision.number)
   }
 
   @Test(.timeLimit(.minutes(1))) func graphRefillLeavesArrivalsForTheirDeltaPage() async throws {
@@ -223,7 +310,10 @@
     #expect(partial.attachmentFailure == .authorizationRequired && partial.attachments.isEmpty)
     #expect(partial.body.plainText.contains("Synthetic body."))
     let reader = try await worker.presentation(row, in: inbox) { NoImages() }
-    #expect(reader.attachments.first?.name == "plan.pdf")
+    #expect(reader.attachments.map(\.name) == ["plan.pdf", "ordinary.png"])
+    #expect(await store.fileReads == 0)
+    #expect(try await reader.download(at: 1) == "ordinary.png")
+    #expect(await store.fileReads == 1)
     #expect(try await reader.download(at: 0) == "plan.pdf")
     #expect(await store.bytes == Data([1, 2, 3]))
     let label = try #require(GraphCategory.label("Trip"))
@@ -239,7 +329,7 @@
     try await competing.refresh(allowBackfill: { false })
     await #expect(throws: MailboxFailure.invalidated) { try await worker.organize(.read, result, in: inbox) }
     try await store.command("lost")
-    await store.raceSearch {
+    await store.raceRead("$search") {
       _ = try await worker.archive(row, in: inbox)
       await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
     }
