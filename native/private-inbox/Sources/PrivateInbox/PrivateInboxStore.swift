@@ -400,7 +400,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
   // `keep` names the assets the document's Drafts use. Once the document is stored, every other
   // asset's bytes are removed, except imports this process has not seen committed yet.
   func commitDraftDocument(
-    owner: String, expectedRevision: Int, document: String, keep: [String] = [], consuming: String? = nil
+    owner: String, expectedRevision: Int, document: String, keep: [String] = [], consuming: String? = nil,
+    closingEmpty: (id: String, tokens: Set<String>)? = nil
   ) throws -> Int {
     try transaction {
       // The Outgoing Content Store's device-wide limit never evicts; a larger document is refused.
@@ -411,6 +412,11 @@ public final class PrivateInboxStore: @unchecked Sendable {
       guard (stored?.revision ?? 0) == expectedRevision else { throw PrivateInboxError.conflict }
       let records = try composerRecoveries().filter { $0.record?.owner == owner }
       var consumed = stored?.owner == owner ? stored?.consumed ?? [] : []
+      // A torn-down editor can leave the only recoverable edit. Check under the same
+      // lock as deletion, including checkpoints written after the composer read the Draft.
+      if let close = closingEmpty, records.contains(where: {
+        $0.record?.id == close.id && !consumed.contains($0.token) && !close.tokens.contains($0.token)
+      }) { return expectedRevision }
       if let consuming { consumed.insert(consuming) }
       consumed.formIntersection(records.map(\.token))
       var next = DraftStore(revision: expectedRevision + 1, owner: owner, document: document)
@@ -665,10 +671,16 @@ public final class PrivateInboxStore: @unchecked Sendable {
 
   // Needs no key, so storing, sending or discarding a message while the device is locked still
   // removes its record.
-  public func removeComposerRecovery(id: String) throws {
+  public func removeComposerRecovery(id: String, matching token: String? = nil) throws {
     try unlockedTransaction {
-      try removeAttachmentItem(
-        directory.appendingPathComponent("composer-recovery/\(Self.recoveryName(id))"))
+      let url = directory.appendingPathComponent("composer-recovery/\(Self.recoveryName(id))")
+      // A newer window can replace the record and disappear before this editor closes.
+      if let token {
+        do {
+          guard try Self.hex(SHA256.hash(data: Data(contentsOf: url))) == token else { return }
+        } catch CocoaError.fileReadNoSuchFile { return }
+      }
+      try removeAttachmentItem(url)
     }
   }
 

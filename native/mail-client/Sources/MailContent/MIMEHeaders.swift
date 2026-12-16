@@ -5,7 +5,13 @@ enum MIMEFailure: Error {
 }
 
 /// Keep occurrences in wire order. A later inline declaration cannot undo an attachment.
-struct MIMEHeaders {
+package struct MIMEHeaders {
+  package static func unfolded(_ value: String, forDisplay: Bool = false) -> String {
+    let joined = value.replacing(#/\r?\n[ \t]+/#, with: " ")
+    // Never turn text inside a malformed comment into a destination or threading ID.
+    return (try? Field.withoutComments(joined)) ?? (forDisplay ? joined : "")
+  }
+
   let type, encoding: String
   let charset, boundary, filename, contentID: String?
   let attached, inline: Bool

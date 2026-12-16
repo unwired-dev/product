@@ -327,7 +327,7 @@ extension PrivateInboxTests {
   rows[0]["sendAt"] = 1
   fields["outbox"] = rows
   _ = try await access.commit(String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
-    expected: saved.revision, keep: [], consuming: nil)
+    expected: saved.revision, keep: [], consuming: nil, closingEmpty: nil)
   store.deliveryAllowed = { true }
   await outbox.resume()
   outbox.pause()

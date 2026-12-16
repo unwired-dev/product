@@ -314,6 +314,17 @@ struct DraftTests {
       attachments: session.directory.appendingPathComponent("tmp"), protectedDataAvailable: { true })
     #expect(try relaunched.openComposerRecovery(owner: owner).map(\.document) == [document])
 
+    // An earlier editor cannot retire a replacement, even when both edits use the same ID.
+    let first = try cache.writeCheckpoint(owner: owner, id: "shared", document: "first", assets: [])
+    let second = try cache.writeCheckpoint(owner: owner, id: "shared", document: "second", assets: [])
+    let unchanged = try cache.commitDraftDocument(owner: owner, expectedRevision: 2, document: "{}",
+      closingEmpty: ("shared", [first]))
+    #expect(unchanged == 2)
+    try cache.removeComposerRecovery(id: "shared", matching: first)
+    #expect(try relaunched.openCheckpoints(owner: owner).contains { $0.token == second })
+    try cache.removeComposerRecovery(id: "shared", matching: second)
+    #expect(try relaunched.openComposerRecovery(owner: owner).map(\.document) == [document])
+
     // While locked a record is neither written nor read, but it is still removed; the next save
     // then drops the asset.
     let locked = PrivateInboxStore(

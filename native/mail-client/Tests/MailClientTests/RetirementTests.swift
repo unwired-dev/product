@@ -13,6 +13,7 @@
     case historyExpiry, backfillRestart, moveRecovery, blockedQueue, pageExpiry
     case labelRecovery, remoteConsent, sendAuthorization, noResubmission
     case originalBytes, attachmentRead, repeatedHeaders, scopedCID, remoteWithdrawal
+    case composeResponse, finalEdit, staleSend, editorUndo
     case draftRecovery, assetRecovery, draftConflict, deliveryRetention, draftReplay
     case atomicAdmission, syntheticHandoff, answerRetention, encryptedQueue, actionIsolation, pendingUndo, scopedSelection
   }
@@ -51,6 +52,7 @@
   private let archive = "\(client)/Tests/MailClientTests/ArchiveTests.swift"
   private let mime = "\(client)/Tests/MailClientTests/MIMETests.swift"
   private let gmail = "\(client)/Tests/MailClientTests/GmailTests.swift"
+  private let composer = "\(client)/Tests/MailClientTests/ComposerTests.swift"
   private let drafts = "\(client)/Tests/MailClientTests/DraftTests.swift"
   private let reader = "\(client)/Tests/MailClientTests/ReaderTests.swift"
 
@@ -198,6 +200,24 @@
           covers: [.blockedQueue]),
         Scenario(test: Reference(gmail, "func expiredPageKeepsEarlierPassUntilReplacementFinishes("),
           covers: [.pageExpiry]),
+      ]),
+    Workflow(
+      inputs: ["mobile", "macos"].flatMap { host in
+        [
+          Reference("apps/\(host)/src/composer.tsx", "function Composer("),
+          Reference("apps/\(host)/src/evaluation-composer.tsx", "function DraftComposer("),
+        ]
+      },
+      owner: Reference("\(client)/Sources/MailPresentation/ComposerModel.swift", "final class ComposerModel"),
+      scenarios: [
+        Scenario(test: Reference(composer, "func replyAllAndForwardKeepTheReceivingMailboxAndSeparateCorrespondence("),
+          covers: [.composeResponse]),
+        Scenario(test: Reference(composer, "func immediateCloseThenSaveReadsNativeInputAndRefusalKeepsEditing("),
+          covers: [.finalEdit]),
+        Scenario(test: Reference(composer, "func sendReadsFinalInputOnlyOnceAndRejectsLateAcknowledgements("),
+          covers: [.staleSend]),
+        Scenario(test: Reference(composer, "func nativeUndoAndPlainPasteStayWithTheFocusedComposer("),
+          covers: [.editorUndo]),
       ]),
     Workflow(
       inputs: [
