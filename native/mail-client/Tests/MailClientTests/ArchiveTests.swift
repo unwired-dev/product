@@ -263,16 +263,16 @@
     let session = try #require(model.assistance)
     let observing = Task { await model.observe(profile: "personal") }
     defer { observing.cancel() }
-    while model.snapshot == nil { await Task.yield() }
+    while model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
     model.select("132")
-    while model.body == nil { await Task.yield() }
+    while model.body == nil { try await Task.sleep(for: .milliseconds(5)) }
     #expect(fixture.inputs.isEmpty)
     model.assist(message: "132")
     let old = session.task
-    while fixture.pending == nil { await Task.yield() }
+    while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
     model.select("m1")
     #expect(session.state == .idle)
-    while model.body == nil { await Task.yield() }
+    while model.body == nil { try await Task.sleep(for: .milliseconds(5)) }
     model.assist(message: "m1", translateTo: "de")
     await session.task?.value
     fixture.resume()

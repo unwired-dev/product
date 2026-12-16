@@ -35,9 +35,9 @@ import Observation
       withdrawn.insert(profile)
       for session in sessions.allObjects where session.profile == profile { session.cancel() }
     }
-    do { try store.setEnabled(enabled, profile: profile) }
+    do { try store.saveAssistance(enabling: enabled ? profile : nil, withdrawing: withdrawn) }
     catch { throw AssistanceFailure.unavailable }
-    withdrawn.remove(profile)
+    withdrawn.removeAll()
   }
 
   /// A changed registration or Profile projection requires a fresh vault handle.

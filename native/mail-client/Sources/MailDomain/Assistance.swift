@@ -34,5 +34,5 @@ public protocol MailTranslation: Sendable {
 @MainActor public protocol AssistanceStore {
   var accountID: String { get }
   func enabled(profile: String, mailbox: MailboxScope?) throws -> Bool
-  func setEnabled(_ enabled: Bool, profile: String) throws
+  func saveAssistance(enabling profile: String?, withdrawing: Set<String>) throws
 }

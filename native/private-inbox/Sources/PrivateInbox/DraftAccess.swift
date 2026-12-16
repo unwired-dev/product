@@ -306,13 +306,14 @@ extension DraftAccess {
     return choice["owner"] as? String == account && (choice["profiles"] as? [String])?.contains(profile) == true
   }
 
-  public func setAssistance(_ enabled: Bool, profile: String) throws {
+  public func saveAssistance(enabling profile: String?, withdrawing: Set<String>) throws {
     try validate()
     let choice = try store.mailAssistance()
     guard choice["owner"] as? String == account, var profiles = choice["profiles"] as? [String],
       var cloud = choice["privateCloud"] as? [String] else { throw PrivateInboxError.mailboxInvalidated }
-    profiles.removeAll { $0 == profile }
-    if enabled { profiles.append(profile) } else { cloud.removeAll { $0 == profile } }
+    profiles.removeAll { withdrawing.contains($0) }
+    cloud.removeAll { withdrawing.contains($0) }
+    if let profile, !profiles.contains(profile) { profiles.append(profile) }
     _ = try store.setMailAssistance(owner: account, profiles: profiles, privateCloud: cloud)
   }
 }

@@ -21,9 +21,10 @@ import Testing
   var settings: AssistanceSettings { AssistanceSettings(self, model: self, translation: self) }
 
   func enabled(profile: String, mailbox: MailboxScope?) -> Bool { allowed.contains(profile) }
-  func setEnabled(_ enabled: Bool, profile: String) throws {
+  func saveAssistance(enabling profile: String?, withdrawing: Set<String>) throws {
     if failSave { throw AssistanceFailure.unavailable }
-    if enabled { allowed.insert(profile) } else { allowed.remove(profile) }
+    allowed.subtract(withdrawing)
+    if let profile { allowed.insert(profile) }
   }
 
   func checkAvailability() async throws {
@@ -90,7 +91,7 @@ import Testing
   fixture.holdCheck = true
   panel.checkAvailability()
   let checking = panel.task
-  while fixture.pending == nil { await Task.yield() }
+  while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
   fixture.failSave = true
   #expect(throws: AssistanceFailure.unavailable) { try settings.setEnabled(false, profile: "personal") }
   #expect(!reader.enabled && reader.state == .idle && panel.state == .idle)
@@ -101,16 +102,19 @@ import Testing
   #expect(fixture.cancelled && panel.state == .idle && reader.state == .idle)
   reader.message(subject: "", body: local)
   let request = reader.task
-  while fixture.pending == nil { await Task.yield() }
+  while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
   reader.cancel()
   fixture.resume()
   await request?.value
   #expect(fixture.inputs.isEmpty && reader.state == .idle)
   fixture.failSave = true
   #expect(throws: AssistanceFailure.unavailable) { try settings.setEnabled(false, profile: "personal") }
+  settings.retire()
   let fresh = AssistanceSettings(fixture, model: fixture, translation: fixture, replacing: settings)
   #expect(!fresh.enabled(profile: "personal"))
   fixture.failSave = false
+  try fresh.setEnabled(true, profile: "work")
+  #expect(fixture.allowed == ["work"])
   try fresh.setEnabled(true, profile: "personal")
   #expect(fresh.enabled(profile: "personal") && !reader.enabled)
 }
@@ -158,6 +162,9 @@ import Testing
     let sender = Draft.Sender(connection: "home", address: "me@example.org")
     var draft = sender.message()
     draft.body = Draft.paragraphs("A Hello B")
+    draft.body[0].spans?[0].link = "https://example.org/details"
+    draft.body[0].spans?[0].marks = [.bold]
+    draft.body[0].spans?[0].color = "#124578"
     let repository = DraftRepository(DraftFixture())
     _ = try await repository.create(draft, profile: "personal")
     let editor = try await repository.open(id: draft.id, profile: "personal")
@@ -180,15 +187,23 @@ import Testing
     #expect(model.draft == draft)
     model.accept(preview)
     #expect(body.string == "A Hallo B" && model.draft.body.text == body.string)
+    var translated = draft.body
+    translated[0].spans?[0].text = "A Hallo B"
+    #expect(model.draft.body == translated)
+    model.edit { $0.subject = "Keep this" }
+    body.undoManager?.undo()
+    #expect(model.draft.subject == "Keep this" && model.draft.body == draft.body)
+    body.undoManager?.redo()
+    #expect(model.draft.subject == "Keep this" && model.draft.body == translated)
     body.undoManager?.undo()
     model.accept(preview)
     #expect(model.draft.body == draft.body && body.string == "A Hello B")
     fixture.holdResponse = true
     model.assist(.edit(.rewrite))
     let pending = session.task
-    while fixture.pending == nil { await Task.yield() }
+    while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
     model.edit { $0.subject = "Changed" }
-    model.edit { $0.subject = "" }
+    model.edit { $0.subject = "Keep this" }
     fixture.resume()
     await pending?.value
     #expect(session.state == .idle && fixture.cancelled)

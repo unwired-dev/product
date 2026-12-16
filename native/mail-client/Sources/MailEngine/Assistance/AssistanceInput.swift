@@ -138,16 +138,8 @@ extension Draft {
     let before = selected.prefix(while: \.isWhitespace)
     let after = selected.dropFirst(before.count).reversed().prefix(while: \.isWhitespace).reversed()
     let replacement = String(before) + preview.text + String(after)
-    var lines = Draft.paragraphs(replacement)
-    let first = source[..<indices.lowerBound].utf8.count(where: { $0 == 10 })
-    if lines.count == selected.utf8.count(where: { $0 == 10 }) + 1 {
-      for index in lines.indices {
-        var line = body[first + index]
-        line.spans = lines[index].spans
-        lines[index] = line
-      }
-    }
-    let edited = try body.replacing(range, with: lines, typing: true)
+    if replacement.utf8.elementsEqual(selected.utf8) { return range.upperBound }
+    let edited = try body.replacing(range, with: Draft.paragraphs(replacement), mode: .assistance)
     body = edited.body
     return edited.caret
   }

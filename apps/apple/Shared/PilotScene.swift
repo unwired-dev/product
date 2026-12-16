@@ -89,7 +89,12 @@ import SwiftUI
     private(set) var assistance: AssistanceSettings?
 
     private func refreshAssistance() {
-      guard let adapter, case .account(let session) = try? adapter.state(), !session.pendingDevice else {
+      guard let adapter, let state = try? adapter.state() else {
+        // A locked Keychain doesn't prove the account changed. Keep any unsaved withdrawals.
+        assistance?.retire()
+        return
+      }
+      guard case .account(let session) = state, !session.pendingDevice else {
         assistance?.retire()
         assistance = nil
         return

@@ -91,7 +91,7 @@ import Observation
     let old = draft
     var caret = 0
     edit { caret = try $0.apply(live) }
-    if draft != old { editor.replace(from: old, caret: caret) }
+    if draft != old { editor.replace(body: old.body, caret: caret) }
     assistance.cancel()
   }
 
@@ -167,7 +167,7 @@ import Observation
       caret = try $0.insert(template, at: offset)
     }
     guard draft != cached else { return }
-    editor.replace(from: old, caret: caret)
+    editor.replace(body: old.body, subject: old.subject, caret: caret)
   }
 
   /// Use the descriptor paired with this source when the response was created.

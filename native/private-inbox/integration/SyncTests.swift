@@ -448,10 +448,16 @@ extension PrivateInboxTests {
     fixture.backend.records[account.id]?[bad] = nil
     let access = try adapter.mailbox(account: account, connection: local.id, profile: "work")
     #expect(!consent.enabled(profile: "default", mailbox: old.scope))
-    let fresh = try adapter.assistance(account: account)
-    #expect(try !fresh.enabled(profile: "work", mailbox: access.scope))
+    // A move invalidates the old handle. Its failed Off must survive the next local save.
+    _ = try store.setMailAssistance(owner: account.id, profiles: ["default"], privateCloud: ["default"])
+    #expect(throws: AssistanceFailure.unavailable) { try consent.setEnabled(false, profile: "default") }
+    let fresh = AssistanceSettings(try adapter.assistance(account: account), model: models,
+      translation: models, replacing: consent)
+    #expect(!fresh.enabled(profile: "work", mailbox: access.scope))
+    try fresh.setEnabled(true, profile: "default")
+    #expect(try store.mailAssistance()["profiles"] as? [String] == ["default"])
+    #expect(try store.mailAssistance()["privateCloud"] as? [String] == [])
     try fresh.setEnabled(false, profile: "default")
-    #expect(try store.mailAssistance()["profiles"] as? [String] == [])
     _ = try await access.request(.list(label: "INBOX", pageToken: nil))
     let wrong = MailboxWorker(mailbox: access, profile: "other")
     await #expect(throws: MailboxFailure.invalidated) { try await wrong.open(profile: "other") }

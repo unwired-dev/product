@@ -1,6 +1,8 @@
 import Foundation
 import MailDomain
 
+enum ReplacementMode { case template, typing, assistance }
+
 extension Array where Element == Draft.Block {
   public var text: String {
     map { $0.spans?.map(\.text).joined() ?? "\u{fffc}" }.joined(separator: "\n")
@@ -21,10 +23,10 @@ extension Array where Element == Draft.Block {
     let suffix = zip(before.reversed(), after.reversed()).prefix { $0.utf8.elementsEqual($1.utf8) }.count
     let start = old.prefix(prefix).utf16.count
     let end = start + before.dropLast(suffix).utf16.count
-    return try replacing(start..<end, with: Draft.paragraphs(String(after.dropLast(suffix))), typing: true).body
+    return try replacing(start..<end, with: Draft.paragraphs(String(after.dropLast(suffix))), mode: .typing).body
   }
 
-  func replacing(_ range: Range<Int>, with blocks: Self, typing: Bool = false) throws -> (body: Self, caret: Int) {
+  func replacing(_ range: Range<Int>, with blocks: Self, mode: ReplacementMode = .template) throws -> (body: Self, caret: Int) {
     func split(_ offset: Int) throws -> (Int, [Draft.Span], [Draft.Span]) {
       var remaining = offset
       for (index, block) in enumerated() {
@@ -50,13 +52,33 @@ extension Array where Element == Draft.Block {
       }
       throw DraftFailure.invalid
     }
-    let (first, left, _) = try split(range.lowerBound)
+    let (first, left, start) = try split(range.lowerBound)
     let (last, _, right) = try split(range.upperBound)
     var replacement = blocks
     var caret = range.lowerBound + blocks.text.utf16.count
-    if typing || (blocks.count == 1 && blocks[0].kind == .paragraph && (!left.isEmpty || !right.isEmpty)) {
+    if mode == .assistance {
+      // Match semantic-document.ts splice: paint comes from the adjacent text. Replacements
+      // keep the first selected link, insertions join only a link spanning the caret.
+      let style = left.last ?? right.first
+      let inside = left.last?.link == right.first?.link ? right.first?.link : nil
+      let link = range.isEmpty ? inside : start.first?.link
+      for index in replacement.indices {
+        let spans = (replacement[index].spans ?? []).map { span in
+          var run = span
+          if let style, style.image == nil {
+            run = style
+            run.text = span.text
+          }
+          run.link = link
+          return run
+        }
+        if first + index <= last { replacement[index] = self[first + index] }
+        replacement[index].spans = spans
+      }
+    }
+    if mode != .template || (blocks.count == 1 && blocks[0].kind == .paragraph && (!left.isEmpty || !right.isEmpty)) {
       var line = self[first]
-      line.spans = left + (blocks[0].spans ?? [])
+      line.spans = left + (replacement[0].spans ?? [])
       replacement[0] = line
       replacement[replacement.count - 1].spans?.append(contentsOf: right)
       for index in Set([0, replacement.count - 1]) {
