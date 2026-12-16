@@ -78,7 +78,8 @@ import Observation
   public var assistance: AssistanceSession? { session.assistance }
 
   private var currentEditor: Bool {
-    !busy && !closed && !detached && !question && editor.finalText?.utf8.elementsEqual(draft.body.text.utf8) == true
+    !busy && !closed && !detached && !question && draft.body.supportsNativeEditing
+      && editor.finalText?.utf8.elementsEqual(draft.body.text.utf8) == true
   }
 
   public func assist(_ action: DraftAssistance) {
