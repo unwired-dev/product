@@ -148,7 +148,11 @@ import MailDomain
       guard permitted() else { return }
       let ids = Set(entries.map(\.id))
       retryAt = retryAt.filter { ids.contains($0.key) }
-      answers = answers.filter { key, value in entries.contains { $0.id == key && $0.matches(value.entry) } }
+      // A write can commit and lose its acknowledgement. Once queued again,
+      // the entry follows its normal deadline instead of replaying the answer.
+      answers = answers.filter { _, value in
+        entries.contains { ($0.state == .sending || $0.state == .unknown) && $0.matches(value.entry) }
+      }
       for entry in entries {
         guard permitted() else { return }
         // A timer services only its due work. It must not bypass another

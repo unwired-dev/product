@@ -192,7 +192,7 @@ extension DraftAccess {
       // gmailSend checks trust before and after renewal and permission at the
       // request boundary. Preserve an answer even if the scope has since closed.
       let reply = try await store.gmailSend(segments: values, threadId: thread,
-        connection: connection, address: address, generation: generation, permitted: permitted)
+        connection: connection, address: address, generation: generation, permitted: permitted, gate: gate)
       guard let status = reply["status"] as? Int, let body = reply["body"] as? String
       else { throw PrivateInboxError.deliveryUnknown }
       return (status, body)

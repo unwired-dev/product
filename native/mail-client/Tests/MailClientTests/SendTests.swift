@@ -334,6 +334,25 @@ func interruptedHandoffOnlyChecksSent(afterRequest: Bool) async throws {
   #expect(vault.checks == 2 && vault.submissions.count == (afterRequest ? 1 : 0))
 }
 
+@Test @MainActor func queuedWriteWithLostAcknowledgementStillRetriesWhenDue() async throws {
+  let vault = DeliveryFixture()
+  let entry = try await vault.admit()
+  vault.time = entry.sendAt
+  let processor = vault.reopen()
+  defer { processor.pause() }
+  vault.answer = .response(GmailReply(status: 429, body: "{}"))
+  vault.lostWrite = true
+  vault.interrupt = { [weak vault] _ in vault?.submissions.isEmpty == false }
+  await processor.resume()
+  #expect(try await processor.list(profile: "personal").first?.state == .queued)
+  vault.interrupt = nil
+  vault.answer = .response(GmailReply(status: 200, body: "{}"))
+  vault.time += 30_000
+  await processor.processDue()
+  #expect(vault.submissions == [entry.message, entry.message] && vault.claims == [entry.id])
+  #expect(try await processor.list(profile: "personal").isEmpty)
+}
+
 @Test(arguments: [200, 400, 503, 429]) @MainActor
 func knownAnswerRetriesOnlyStorage(status: Int) async throws {
   let vault = DeliveryFixture()

@@ -160,7 +160,7 @@ extension RegistrationStore {
     try await removeMailboxCache(id)
   }
 
-  // Provider waits of a read that holds the operation gate run outside it.
+  // Provider waits of a request that holds the operation gate run outside it.
   func outside<Value>(_ gate: RegistrationOperationGate?, _ work: () async throws -> Value)
     async throws -> Value
   {
@@ -273,7 +273,7 @@ extension RegistrationStore {
   // message: deliveryUnknown.
   func gmailSend(
     segments: [Any], threadId: String?, connection: String, address: String, generation: String,
-    permitted: @escaping @MainActor () -> Bool = { true }
+    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil
   ) async throws -> [String: Any] {
     let owner = try mailboxAccount(connection).productAccountId
     guard
@@ -298,7 +298,8 @@ extension RegistrationStore {
     else { throw RegistrationError.unavailable }
     return try await gmail(
       url: url, body: body, contentType: "multipart/related; boundary=" + boundary,
-      connection: connection, address: address, generation: generation, sending: true, permitted: permitted)
+      connection: connection, address: address, generation: generation, sending: true,
+      permitted: permitted, gate: gate)
   }
 
   // Resolves the HTTP status and body. A grant Google refuses to renew is gmailUnavailable, which
