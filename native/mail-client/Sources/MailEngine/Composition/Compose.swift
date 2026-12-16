@@ -47,27 +47,47 @@ extension Draft {
   {
     let full = to.first?.name
     let first = full?.components(separatedBy: ",").last?.split(whereSeparator: \.isWhitespace).first
-    let variables: [String: String?] = [
+    let variables = [
       "Full Name": full, "First Name": first.map(String.init), "Profile Email": from,
       "Today’s Date": date.formatted(Date.FormatStyle(date: .complete, time: .omitted, locale: locale)),
-    ]
-    func fill(_ text: String) -> String {
-      text.replacing(#/\{\{[^{}]+\}\}|\{([^{}]+)\}/#) { match in
-        if let key = match.1, let value = variables[String(key)] { return value ?? String(match.0) }
-        return String(match.0)
+    ].compactMapValues { $0 }
+    // Match once per block. The span containing the opening brace owns the entire value.
+    func fill(_ runs: [String]) -> [String] {
+      let text = runs.joined()
+      var matches = text.matches(of: #/\{([^{}]+)\}/#)[...]
+      var end = text.startIndex
+      var cursor = end
+      return runs.map { run in
+        end = text.utf8.index(end, offsetBy: run.utf8.count)
+        var result = ""
+        while let match = matches.first, match.range.lowerBound < end {
+          matches.removeFirst()
+          guard text[..<match.range.lowerBound].last != "{", text[match.range.upperBound...].first != "}",
+            let value = variables[match.1.replacingOccurrences(of: "'", with: "’")]
+          else { continue }
+          result += text[cursor..<match.range.lowerBound] + value
+          cursor = match.range.upperBound
+        }
+        if cursor < end {
+          result += text[cursor..<end]
+          cursor = end
+        }
+        return result
       }
     }
     let blocks = template.body.map { block in
       var copy = block
-      copy.spans = block.spans?.map { span in
+      let spans = block.spans ?? []
+      copy.spans = zip(spans, fill(spans.map(\.text))).compactMap { span, text in
+        guard !text.isEmpty else { return nil }
         var span = span
-        span.text = fill(span.text)
+        span.text = text
         return span
       }
       return copy
     }
     body = try body.replacing(offset..<offset, with: blocks)
-    if subject.isEmpty { subject = fill(template.subject) }
+    if subject.isEmpty { subject = fill([template.subject])[0] }
   }
 }
 

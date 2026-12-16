@@ -31,11 +31,14 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
   #expect(forward[entry: .to] == "next@" && forward.bcc.isEmpty)
   forward.changeSender(.init(connection: "work", address: "work@example.org"))
   #expect(forward.signature == nil)
-  var body = Draft.paragraphs("Hi {First Name}")
+  var body = Draft.paragraphs("Hi {First ")
   body[0].spans?[0].marks = [.bold]
+  body[0].spans?.append(contentsOf: Draft.paragraphs("Name}\n! {{Full Name}}").flatMap { $0.spans ?? [] })
   let template = try Draft.Template(name: "Intro", subject: "Hello", body: body)
   try forward.insert(template, at: 0)
-  #expect(forward.body.text == "Hi Mara" && forward.subject == "Fwd: lunch")
+  #expect(forward.subject == "Fwd: lunch")
+  #expect(forward.body[0].spans?.map(\.text) == ["Hi Mara", "! {{Full Name}}"])
+  #expect(forward.body[0].spans?.last?.marks == nil)
   let edit = try forward.body.editing("Hi Mara!\n👋")
   #expect(edit.first?.spans?.first?.marks == [.bold] && edit.text == "Hi Mara!\n👋")
 }
