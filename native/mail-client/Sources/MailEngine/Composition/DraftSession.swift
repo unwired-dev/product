@@ -14,9 +14,8 @@ import Observation
   private var writing: Task<Void, Error>?
   private var busy = false
   private var pendingMoves = [(Draft, Draft)]()
-  private var token: String?
+  private var checkpoints = [(id: String, token: String)]()
   private var staged = [String: DraftAsset]()
-  private var oldJournals = Set<String>()
   private var imports = Set<String>()
   private(set) var retainedAssets: Set<String>
 
@@ -24,9 +23,9 @@ import Observation
     self.repository = repository
     self.profile = profile
     self.base = base
-    self.token = token
     self.value = value
     retainedAssets = Set((base.assets + value.assets).map(\.id))
+    if let token { checkpoints.append((value.id, token)) }
   }
 
   public func edit(_ draft: Draft) throws {
@@ -55,11 +54,6 @@ import Observation
     let task = Task { [base, value] in
       _ = await prior?.result
       try await writeCheckpoint(value, base: base)
-      // A move during this write still needs the old record until its
-      // replacement is durable. Only the current identity can retire it.
-      guard self.value.id == value.id else { return }
-      oldJournals.remove(value.id)
-      try await clearOldJournal()
     }
     writing = task
     defer { if writing == task { writing = nil } }
@@ -67,17 +61,20 @@ import Observation
   }
 
   private func writeCheckpoint(_ edit: Draft, base: Draft) async throws {
-    if edit.sameContent(as: base) {
-      try await repository.forget(edit.id, except: self)
-    } else {
-      token = try await repository.journal(edit, base: base, profile: profile)
+    let changed = !edit.sameContent(as: base)
+    if changed {
+      let token = try await repository.journal(edit, base: base, profile: profile)
+      checkpoints.removeAll { $0.id == edit.id }
+      checkpoints.append((edit.id, token))
     }
+    // A move during this write still needs the old record until its replacement is durable.
+    if value.id == edit.id { try await clearCheckpoints(keeping: changed ? edit.id : nil) }
   }
 
-  private func clearOldJournal() async throws {
-    for id in oldJournals {
-      try await repository.forget(id, except: self)
-      oldJournals.remove(id)
+  private func clearCheckpoints(keeping current: String? = nil) async throws {
+    for (id, token) in checkpoints where id != current {
+      try await repository.vault.forget(id: id, token: token)
+      checkpoints.removeAll { $0.id == id }
     }
   }
 
@@ -88,7 +85,6 @@ import Observation
       return
     }
     guard base == original else { return }
-    oldJournals.insert(base.id)
     base = copy
     value.id = copy.id
     value.conflict = true
@@ -117,19 +113,19 @@ import Observation
     try await freeze()
     defer { unfreeze() }
     let saved: DraftRevision
-    do { saved = try await repository.save(value, base: base, profile: profile, consuming: token, requireCurrent: requireCurrent) }
-    catch {
+    do {
+      saved = try await repository.save(value, base: base, profile: profile,
+        consuming: checkpoints.last?.token, requireCurrent: requireCurrent)
+    } catch {
       // freeze cancelled the pending checkpoint, including one that would retire an undone edit.
-      if changed || token != nil { try? await writeCheckpoint(value, base: base) }
+      try? await writeCheckpoint(value, base: base)
       throw error
     }
-    oldJournals.insert(value.id)
-    token = nil
     base = saved.draft
     value = saved.draft
     retainedAssets.formUnion(saved.draft.assets.map(\.id))
     staged.removeAll()
-    try await clearOldJournal()
+    try await clearCheckpoints()
     return saved
   }
 
@@ -139,8 +135,7 @@ import Observation
     try await freeze()
     defer { unfreeze() }
     if discard { try await repository.discard(base, profile: profile) }
-    try await repository.forget(value.id, except: self)
-    try await clearOldJournal()
+    try await clearCheckpoints()
     closed = true
   }
 

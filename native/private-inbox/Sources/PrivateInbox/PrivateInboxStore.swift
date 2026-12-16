@@ -665,10 +665,16 @@ public final class PrivateInboxStore: @unchecked Sendable {
 
   // Needs no key, so storing, sending or discarding a message while the device is locked still
   // removes its record.
-  public func removeComposerRecovery(id: String) throws {
+  public func removeComposerRecovery(id: String, matching token: String? = nil) throws {
     try unlockedTransaction {
-      try removeAttachmentItem(
-        directory.appendingPathComponent("composer-recovery/\(Self.recoveryName(id))"))
+      let url = directory.appendingPathComponent("composer-recovery/\(Self.recoveryName(id))")
+      // A newer window can replace the record and disappear before this editor closes.
+      if let token {
+        do {
+          guard try Self.hex(SHA256.hash(data: Data(contentsOf: url))) == token else { return }
+        } catch CocoaError.fileReadNoSuchFile { return }
+      }
+      try removeAttachmentItem(url)
     }
   }
 

@@ -68,15 +68,14 @@ import Foundation
     try await local { try $0.openCheckpoints(owner: $1) }
   }
 
-  public func journal(id: String, document: String?, assets: [String]) async throws -> String? {
-    if let document {
-      return try await local { try $0.writeCheckpoint(owner: $1, id: id, document: document, assets: assets) }
-    } else {
-      try await gate.perform {
-        try validate()
-        try await store.removeComposerRecovery(id: id)
-      }
-      return nil
+  public func journal(id: String, document: String, assets: [String]) async throws -> String {
+    try await local { try $0.writeCheckpoint(owner: $1, id: id, document: document, assets: assets) }
+  }
+
+  public func forget(id: String, token: String) async throws {
+    try await gate.perform {
+      try validate()
+      try await store.removeComposerRecovery(id: id, matching: token)
     }
   }
 

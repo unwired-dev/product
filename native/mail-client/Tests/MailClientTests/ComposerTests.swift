@@ -156,19 +156,29 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
 
   @Test @MainActor func unchangedSendCannotAdoptAnotherWindowsContent() async throws {
     let vault = DraftFixture()
+    let repository = DraftRepository(vault)
     var draft = sender.message()
     draft.enter("one@example.org", in: .to, finish: true)
-    let model = try await openComposer(vault, draft: draft)
-    let peer = try await DraftRepository(vault).open(id: draft.id, profile: "personal")
+    _ = try await repository.create(draft, profile: "personal")
+    let session = try await repository.open(id: draft.id, profile: "personal")
+    let model = ComposerModel(session: session, senders: [sender]) { _ in Issue.record("Unexpected Send") }
+    model.editor.mount()
+    model.edit { $0.subject = "Temporarily edited" }
+    try await session.checkpoint()
+    var peer: DraftSession? = try await repository.open(id: draft.id, profile: "personal")
     draft.subject = "Changed by another window"
     draft.body = Draft.paragraphs("Private")
     draft.to = []
     draft.enter("two@example.org", in: .to, finish: true)
-    try peer.edit(draft)
-    _ = try await peer.save()
+    try peer?.edit(draft)
+    _ = try await peer?.save()
     draft.subject = "Newer unsaved edits"
-    try peer.edit(draft)
-    try await peer.checkpoint()
+    try peer?.edit(draft)
+    try await peer?.checkpoint()
+    weak var released = peer
+    peer = nil
+    #expect(released == nil)
+    model.edit { $0.subject = "" }
     await model.perform(.expand)
     #expect(model.draft.to.first?.address == "one@example.org" && model.draft.body.text.isEmpty)
     await model.perform(.send)

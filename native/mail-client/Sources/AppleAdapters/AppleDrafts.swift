@@ -28,8 +28,11 @@ private struct AppleDrafts: DraftOperations {
     try await run { try await access.commit(document, expected: expected, keep: keep, consuming: consuming) }
   }
   func recoveries() async throws -> [DraftJournal] { try await run(access.recoveries) }
-  func journal(id: String, document: String?, assets: [String]) async throws -> String? {
+  func journal(id: String, document: String, assets: [String]) async throws -> String {
     try await run { try await access.journal(id: id, document: document, assets: assets) }
+  }
+  func forget(id: String, token: String) async throws {
+    try await run { try await access.forget(id: id, token: token) }
   }
   func pickedBytes(_ url: URL) async throws -> Data {
     try await run { try await access.pickedBytes(url) }

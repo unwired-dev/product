@@ -155,6 +155,7 @@ struct Recovery: Codable {
       // A crash between saving and removing a checkpoint may leave a redundant record.
       if let record = previous?[id] {
         guard record.version.sameContent(as: stored) else { throw DraftFailure.busy }
+        token = record.token
         previous?[id] = nil
       }
       base = stored
@@ -217,7 +218,7 @@ struct Recovery: Codable {
     scheduleSync()
   }
 
-  func journal(_ edit: Draft, base: Draft, profile: String) async throws -> String? {
+  func journal(_ edit: Draft, base: Draft, profile: String) async throws -> String {
     guard try vault.profile(edit.connection) == profile, try vault.profile(base.connection) == profile,
       previous?[edit.id] == nil else { throw DraftFailure.stale }
     let bytes = try JSONEncoder().encode(Recovery(version: edit, base: base))
@@ -225,20 +226,12 @@ struct Recovery: Codable {
       id: edit.id, document: String(decoding: bytes, as: UTF8.self), assets: edit.assets.map(\.id))
   }
 
-  func forget(_ id: String, except editor: DraftSession?) async throws {
-    guard previous?[id] == nil, !editors.contains(where: {
-      guard let other = $0.value else { return false }
-      return other !== editor && !other.closed && other.value.id == id
-    }) else { return }
-    _ = try await vault.journal(id: id, document: nil, assets: [])
-  }
-
   public func discardRecovery(id: String, profile: String) async throws {
     guard try await recovered(profile: profile).contains(where: { $0.id == id }) else {
       throw DraftFailure.stale
     }
-    let record = previous?.removeValue(forKey: id)
-    do { try await forget(id, except: nil) }
+    guard let record = previous?.removeValue(forKey: id), let token = record.token else { throw DraftFailure.stale }
+    do { try await vault.forget(id: id, token: token) }
     catch {
       previous?[id] = record
       throw error

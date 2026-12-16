@@ -238,9 +238,9 @@ extension RegistrationStore {
   }
 
   // Needs no key, so it also runs while the device is locked.
-  func removeComposerRecovery(id: String) async throws {
+  func removeComposerRecovery(id: String, matching token: String? = nil) async throws {
     guard let mailCache else { return }
-    try await mailCache.perform { try $0.removeComposerRecovery(id: id) }
+    try await mailCache.perform { try $0.removeComposerRecovery(id: id, matching: token) }
   }
 
   // Files the system pickers copied for this process; launch removes any left behind.

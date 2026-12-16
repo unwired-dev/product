@@ -9,7 +9,8 @@ public typealias DraftJournal = (id: String, document: String, token: String)
   func read() async throws -> (revision: Int, document: String?)
   func commit(_ document: String, expected: Int, keep: [String], consuming: String?) async throws -> Int
   func recoveries() async throws -> [DraftJournal]
-  func journal(id: String, document: String?, assets: [String]) async throws -> String?
+  func journal(id: String, document: String, assets: [String]) async throws -> String
+  func forget(id: String, token: String) async throws
   func pickedBytes(_ url: URL) async throws -> Data
   func store(id: String, bytes: Data) async throws -> String
   func bytes(id: String, digest: String) async throws -> Data

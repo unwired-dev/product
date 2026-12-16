@@ -47,13 +47,17 @@ import Testing
   }
 
   func recoveries() async throws -> [DraftJournal] { Array(recovery.values) }
-  func journal(id: String, document: String?, assets: [String]) async throws -> String? {
+  func journal(id: String, document: String, assets: [String]) async throws -> String {
     if failAfterImport && !stored.isEmpty {
       failAfterImport = false
       throw DraftFailure.unavailable
     }
-    recovery[id] = document.map { (id, $0, UUID().uuidString) }
-    return recovery[id]?.token
+    let token = UUID().uuidString
+    recovery[id] = (id, document, token)
+    return token
+  }
+  func forget(id: String, token: String) async throws {
+    if recovery[id]?.token == token { recovery[id] = nil }
   }
   func pull(known: [String]) async throws -> (records: [DraftRecordValue], unreadable: [String]) {
     (cloud.values.filter { !unreadable.contains($0.id) }, unreadable)
