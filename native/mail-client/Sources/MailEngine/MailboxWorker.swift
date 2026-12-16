@@ -880,6 +880,12 @@ extension MailboxWorker {
     }
   }
 
+  func refreshSavedSent() async throws {
+    guard let imap, let state = try await read().1.imap, let folder = state.folders.unique("sent"),
+      state.cache(folder) != nil else { return }
+    try await synchronizeIMAP(imap, folder: folder, started: Date().ISO8601Format(.init(includingFractionalSeconds: true)))
+  }
+
   private func synchronizeIMAP(_ imap: IMAPReader, folder: String, started: String) async throws {
     for attempt in 0...2 {
       do {

@@ -664,6 +664,11 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
 @Test @MainActor func smtpLostAppendOnlyReconcilesFiling() async throws {
   let vault = DeliveryFixture()
   vault.provider = .imap
+  let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  _ = try await worker.folder("Filed", in: inbox)
+  let before = await vault.server.read().revision
   var draft = try vault.draft()
   draft.cc = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"cc@example.org"}]"#.utf8))
   draft.bcc = try JSONDecoder().decode([Draft.Recipient].self, from: Data("""
@@ -680,7 +685,12 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   #expect(vault.appended == [entry.message])
   #expect(entry.message.segments.first?.text?.contains("Bcc:") == true)
   await #expect(throws: DraftFailure.stale) { try await vault.reopen().undo(filing, profile: "personal") }
-  #expect(try await vault.run() == nil)
+  let restarted = vault.reopen()
+  restarted.activeMailbox = { _ in worker }
+  await restarted.resume()
+  restarted.pause()
+  #expect(try await restarted.list(profile: "personal").isEmpty)
+  #expect(await vault.server.read().revision.number == before.number + 1)
   #expect(vault.submissions.count == 1 && vault.appended.count == 1)
 }
 

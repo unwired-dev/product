@@ -5,9 +5,11 @@ import MailDomain
 // One account lifetime, independent of windows. The repository owns the only
 // writable document. A pass holds snapshots, never a queue to flush back.
 @MainActor public final class OutboxProcessor {
+  /// Resolve the account's active worker so a saved Sent view updates before the receipt.
+  public var activeMailbox: (MailboxScope) -> MailboxWorker? = { _ in nil }
+  private static var filing = Set<String>()
   // Keep a second account lifetime from replacing a prepared Outlook
   // draft between the native upload and the durable handoff.
-  private static var filing = Set<String>()
   private static var preparing = Set<String>()
   private let repository: DraftRepository
   private let vault: any DeliveryOperations
@@ -385,8 +387,18 @@ import MailDomain
       guard permitted(), try await repository.read().document.entries.contains(entry), permitted(),
         try vault.sender(mailbox.connection) == mailbox else { throw DraftFailure.stale }
       _ = try await DeliveryReconciler(vault: vault).sentCopy(entry, from: mailbox, permitted: permitted)
+      // The copy is confirmed. A failed view refresh must not cause another APPEND.
+      if permitted(), let smtp = vault as? any SMTPDelivery, let store = try? smtp.imap(mailbox),
+        let profile = try? vault.profile(mailbox.connection) {
+        let worker = activeMailbox(store.scope) ?? MailboxWorker(mailbox: store, profile: profile)
+        if worker.scope == store.scope { try? await worker.refreshSavedSent() }
+      }
     } catch {
-      let problem = error as? DeliveryFailure ?? .offline
+      let problem: DeliveryFailure = switch error {
+      case MailboxFailure.authorizationRequired: .authorization
+      case MailboxFailure.locked: .locked
+      default: error as? DeliveryFailure ?? .offline
+      }
       if entry.problem != problem { try await transition(entry, to: entry.moving(to: .filing, problem)) }
       throw error
     }

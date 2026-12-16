@@ -342,6 +342,9 @@ A verified sender needs a unique selectable Sent folder at handoff.
 SMTP receives To, Cc and Bcc in the envelope and no Bcc header.
 Acceptance commits `filing` before a Sent lookup and optional APPEND of the
 original MIME. If APPEND loses its reply, the next pass searches first.
+Supply the account’s worker through `OutboxProcessor.activeMailbox` so
+a saved Sent folder refreshes before the Outbox removes the row. A failed
+refresh after confirmed filing never repeats APPEND.
 An uncertain SMTP outcome permits only a Message-ID lookup and requires
 exactly one match to confirm delivery. Keep the
 [controlled and provider checks](../imap-mailboxes.md#validate)
