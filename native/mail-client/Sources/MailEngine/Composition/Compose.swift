@@ -1,0 +1,137 @@
+import Foundation
+import MailDomain
+import MailContent
+
+extension Draft {
+  public struct Sender: Sendable, Equatable {
+    public let connection, address: String
+    public let signature: [Block]?
+
+    public init(connection: String, address: String, signature: [Block]? = nil) {
+      self.connection = connection
+      self.address = address
+      self.signature = signature
+    }
+
+    public func message() -> Draft {
+      var draft = Draft(connection: connection, from: address, updatedAt: Date.now.timeIntervalSince1970 * 1000)
+      draft.signature = signature
+      draft.signatureEdit = .unedited
+      return draft
+    }
+  }
+
+  public mutating func changeSender(_ sender: Sender) {
+    guard connection != sender.connection || from != sender.address else { return }
+    connection = sender.connection
+    from = sender.address
+    if signatureEdit == .unedited { signature = sender.signature }
+  }
+
+  public struct Template: Sendable {
+    public let name, subject: String
+    public let body: [Block]
+
+    public init(name: String, subject: String, body: [Block]) throws {
+      guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        !body.isEmpty, body.allSatisfy({ $0.kind != .table && $0.spans?.contains { $0.image != nil } == false })
+      else { throw DraftFailure.invalid }
+      self.name = name
+      self.subject = subject
+      self.body = body
+    }
+  }
+
+  public mutating func insert(_ template: Template, at offset: Int, date: Date = .now,
+    locale: Locale = .autoupdatingCurrent) throws
+  {
+    let full = to.first?.name
+    let first = full?.components(separatedBy: ",").last?.split(whereSeparator: \.isWhitespace).first
+    let variables: [String: String?] = [
+      "Full Name": full, "First Name": first.map(String.init), "Profile Email": from,
+      "Today’s Date": date.formatted(Date.FormatStyle(date: .complete, time: .omitted, locale: locale)),
+    ]
+    func fill(_ text: String) -> String {
+      text.replacing(#/\{\{[^{}]+\}\}|\{([^{}]+)\}/#) { match in
+        if let key = match.1, let value = variables[String(key)] { return value ?? String(match.0) }
+        return String(match.0)
+      }
+    }
+    let blocks = template.body.map { block in
+      var copy = block
+      copy.spans = block.spans?.map { span in
+        var span = span
+        span.text = fill(span.text)
+        return span
+      }
+      return copy
+    }
+    body = try body.replacing(offset..<offset, with: blocks)
+    if subject.isEmpty { subject = fill(template.subject) }
+  }
+}
+
+extension Draft.Sender {
+  /// Headers belong to the receiving connection. The reader supplies its readable alternative only.
+  public func response(_ kind: Draft.Response.Kind, message: String, thread: String? = nil,
+    subject: String, headers: [String: String], received: String, readable: String,
+    identities: [String] = [], files: [ReceivedAttachment] = []) -> Draft
+  {
+    var draft = self.message()
+    let forwarding = kind == .forward
+    let prefix = forwarding ? "Fwd: " : "Re: "
+    let prefixed = subject.prefixMatch(of: #/\s*(?i:fw[d]?:)/#) != nil
+    draft.subject = (forwarding ? prefixed : subject.prefixMatch(of: #/\s*(?i:re:)/#) != nil)
+      ? subject : prefix + subject
+    func clean(_ key: String) -> String { MIMEHeaders.unfolded(headers[key] ?? "") }
+    let from = clean("from")
+    let date = headers["date"] ?? received
+    func correspondence(_ text: String) -> [Draft.Block] {
+      Draft.paragraphs(text.replacingOccurrences(of: "\u{fffc}", with: ""))
+    }
+    if forwarding {
+      var lines = ["---------- Forwarded message ---------", "From: \(from)", "Date: \(date)", "Subject: \(subject)"]
+      if let to = headers["to"] { lines.append("To: \(to)") }
+      if let cc = headers["cc"] { lines.append("Cc: \(cc)") }
+      draft.quoted = correspondence(lines.joined(separator: "\n") + "\n\n" + readable)
+      if !files.isEmpty { draft.attachments = files.map { DraftAsset(name: $0.name, type: $0.mimeType) } }
+    } else {
+      func recipients(_ key: String) -> [Draft.Recipient] {
+        Draft.Recipient.split(clean(key)).compactMap {
+          Draft.Recipient.parse($0.replacing(#/^\s*(?:"(?:\\.|[^"\\])*"\s*|[^"<>@:]*):/#, with: ""))
+        }
+      }
+      let reply = recipients("reply-to")
+      let original = recipients("to")
+      let target = reply.isEmpty ? recipients("from") : reply
+      let me = address.lowercased()
+      let sent = !target.isEmpty && target.allSatisfy { $0.address.lowercased() == me }
+      let direct = sent && !original.isEmpty ? original : target
+      let to = kind == .replyAll ? direct + original : direct
+      let cc = kind == .replyAll ? recipients("cc") : []
+      var seen = Set((identities + [address]).map { $0.lowercased() })
+      if (to + cc).allSatisfy({ $0.address.lowercased() == me }) { seen.remove(me) }
+      draft.to = to.filter { seen.insert($0.address.lowercased()).inserted }
+      draft.cc = cc.filter { seen.insert($0.address.lowercased()).inserted }
+      if !draft.cc.isEmpty { draft.copies = true }
+      draft.quoted = correspondence("On \(date), \(from) wrote:") + correspondence(readable).map {
+        var line = $0
+        line.kind = .quote
+        return line
+      }
+    }
+    func ids(_ key: String) -> [String] {
+      clean(key).matches(of: #/<[^<>@\s]+@[^<>@\s]+>/#).map { String($0.0) }.filter { $0.utf8.allSatisfy { (33...126).contains($0) } }
+    }
+    let parent = ids("message-id").first
+    var ancestry = ids("references")
+    if ancestry.isEmpty, ids("in-reply-to").count == 1 { ancestry = ids("in-reply-to") }
+    var seen = Set<String>()
+    var references = ancestry.filter { $0 != parent && seen.insert($0).inserted }
+    if let parent { references.append(parent) }
+    if references.count > 20 { references.removeSubrange(1..<(references.count - 19)) }
+    draft.response = .init(kind, message: message, connection: connection, thread: thread,
+      inReplyTo: parent, references: references)
+    return draft
+  }
+}

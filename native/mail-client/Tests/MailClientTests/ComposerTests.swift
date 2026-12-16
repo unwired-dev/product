@@ -1,0 +1,192 @@
+import Foundation
+import MailDomain
+import MailEngine
+@testable import MailPresentation
+import Testing
+
+private let sender = Draft.Sender(connection: "home", address: "me@example.org", signature: Draft.paragraphs("Me"))
+
+@Test func replyAllAndForwardKeepTheReceivingMailboxAndSeparateCorrespondence() throws {
+  let headers = ["from": "List <list@example.org>", "reply-to": "\"Novak, Mara\" <mara@example.org>",
+    "to": "Me <me@example.org>, group: Ana <ana@example.org>;", "cc": "ANA@example.org, b@example.net",
+    "message-id": "<m@example.org>", "references": "(<fake@example.org>) <first@example.org>"]
+  let reply = sender.response(.replyAll, message: "one", thread: "thread", subject: "Re: lunch",
+    headers: headers, received: "Sunday", readable: "When?")
+  #expect(reply.to.map(\.address) == ["mara@example.org", "ana@example.org"])
+  #expect(reply.cc.map(\.address) == ["b@example.net"])
+  #expect(reply.response?.references == ["<first@example.org>", "<m@example.org>"])
+  #expect(reply.response?.thread?.connection == "home")
+  #expect(reply.subject == "Re: lunch" && reply.body.text.isEmpty)
+  #expect(reply.quoted?.last?.kind == .quote)
+  var forward = sender.response(.forward, message: "one", thread: "thread", subject: "lunch",
+    headers: headers, received: "Sunday", readable: "When?")
+  #expect(forward.response?.thread == nil && forward.response?.references == nil)
+  #expect(forward.to.isEmpty && forward.cc.isEmpty && forward.subject == "Fwd: lunch")
+  #expect(forward.quoted?.text.hasSuffix("When?") == true)
+  forward.enter("\"Novak, Mara\" <mara@example.org>; next@", in: .to, finish: false)
+  #expect(forward.enter("MARA@example.org", in: .bcc, finish: true) == .duplicate)
+  #expect(forward[entry: .to] == "next@" && forward.bcc.isEmpty)
+  forward.changeSender(.init(connection: "work", address: "work@example.org"))
+  #expect(forward.signature == nil)
+  var body = Draft.paragraphs("Hi {First Name}")
+  body[0].spans?[0].marks = [.bold]
+  let template = try Draft.Template(name: "Intro", subject: "Hello", body: body)
+  try forward.insert(template, at: 0)
+  #expect(forward.body.text == "Hi Mara" && forward.subject == "Fwd: lunch")
+  let edit = try forward.body.editing("Hi Mara!\n👋")
+  #expect(edit.first?.spans?.first?.marks == [.bold] && edit.text == "Hi Mara!\n👋")
+}
+
+#if os(macOS)
+  import AppKit
+  import SwiftUI
+
+  @MainActor private func openComposer(_ vault: DraftFixture, draft: Draft = sender.message(),
+    admit: @escaping (DraftRevision) async throws -> Void = { _ in Issue.record("Unexpected Send") }
+  ) async throws -> ComposerModel {
+    _ = NSApplication.shared
+    let repository = DraftRepository(vault)
+    _ = try await repository.create(draft, profile: "personal")
+    let session = try await repository.open(id: draft.id, profile: "personal")
+    let model = ComposerModel(session: session, senders: [sender], admit: admit)
+    model.editor.mount()
+    return model
+  }
+
+  @Test @MainActor func immediateCloseThenSaveReadsNativeInputAndRefusalKeepsEditing() async throws {
+    let vault = DraftFixture()
+    let model = try await openComposer(vault)
+    // Set the control directly, before any textDidChange notification can reach the journal.
+    let view = model.editor.view
+    view.string = "Last character!"
+    await model.perform(.close)
+    #expect(model.question && !model.closed && model.draft.body.text == view.string)
+    model.keepEditing()
+    model.enter("bad@", in: .cc)
+    await model.perform(.save)
+    #expect(model.problem == .recipient && view.isEditable && model.draft[entry: .cc] == "bad@")
+    model.enter("Mara <mara@example.org>", in: .cc)
+    vault.beforeCommit = { throw DraftFailure.unavailable }
+    await model.perform(.save)
+    #expect(model.problem == .save && view.isEditable && !model.closed)
+    view.string += " corrected"
+    await model.perform(.save)
+    let stored = try #require(try await DraftRepository(vault).list(profile: "personal").first?.draft)
+    #expect(stored.body.text == "Last character! corrected" && stored.cc.first?.name == "Mara")
+    #expect(model.closed && vault.recovery.isEmpty)
+  }
+
+  @Test @MainActor func sendReadsFinalInputOnlyOnceAndRejectsLateAcknowledgements() async throws {
+    let vault = DraftFixture()
+    var submissions = [DraftRevision]()
+    let model = try await openComposer(vault) { saved in
+      submissions.append(saved)
+      if submissions.count == 1 { throw DraftFailure.unavailable }
+    }
+    model.enter("a@example.org", in: .bcc)
+    let cancelled = DraftAsset(name: "removed", type: "text/plain")
+    await model.attach(cancelled) {
+      model.remove(cancelled)
+      return Data([1])
+    }
+    #expect(model.draft.attachments == nil && vault.stored.isEmpty)
+    let file = DraftAsset(name: "agenda", type: "text/plain")
+    await model.attach(file) { Data([42]) }
+    model.editor.view.string = "Before refusal"
+    await model.perform(.send)
+    #expect(submissions.first?.draft.body.text == "Before refusal")
+    #expect(submissions.first?.draft.attachments?.first?.state == .complete)
+    #expect(model.problem == .send && model.editor.view.isEditable)
+    model.editor.view.string = "Edited!"
+    await model.perform(.send)
+    await model.perform(.send)
+    #expect(submissions.count == 2 && submissions.last?.draft.body.text == "Edited!" && model.closed)
+    let other = try await openComposer(vault)
+    other.enter("a@example.org", in: .to)
+    other.editor.view.string = "Closing"
+    vault.beforeCommit = { other.editor.unmount() }
+    await other.perform(.send)
+    await other.perform(.send)
+    #expect(!other.editor.view.isEditable)
+  }
+
+  @Test @MainActor func unchangedSendCannotAdoptAnotherWindowsContent() async throws {
+    let vault = DraftFixture()
+    var draft = sender.message()
+    draft.enter("one@example.org", in: .to, finish: true)
+    let model = try await openComposer(vault, draft: draft)
+    let peer = try await DraftRepository(vault).open(id: draft.id, profile: "personal")
+    draft.subject = "Changed by another window"
+    try peer.edit(draft)
+    _ = try await peer.save()
+    await model.perform(.send)
+    #expect(!model.closed && model.editor.view.isEditable && model.draft.subject.isEmpty)
+  }
+
+  @Test @MainActor func nativeUndoAndPlainPasteStayWithTheFocusedComposer() async throws {
+    let model = try await openComposer(DraftFixture())
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 650, height: 600),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let body = model.editor.view
+    window.contentView = NSHostingView(rootView: Color.clear.composer(.constant(model),
+      readerWidth: 600, catalog: InterfaceCatalog()))
+    window.contentView?.layoutSubtreeIfNeeded()
+    #expect(body.window === window && body.accessibilityLabel() == "Message body")
+    #expect(window.makeFirstResponder(body))
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    pasteboard.setString("<img src='https://invalid.example/tracker'>", forType: .html)
+    pasteboard.setString("Safe text", forType: .string)
+    #expect(body.readSelection(from: pasteboard))
+    #expect(model.draft.body.text == "Safe text" && model.draft.assets.isEmpty)
+    window.setContentSize(NSSize(width: 440, height: 500))
+    #expect(window.firstResponder === body)
+    body.undoManager?.undo()
+    #expect(model.draft.body.text.isEmpty)
+    model.insert(try Draft.Template(name: "Intro", subject: "Welcome", body: Draft.paragraphs("Hello")))
+    #expect(body.string == "Hello" && model.draft.subject == "Welcome")
+    body.undoManager?.undo()
+    #expect(body.string.isEmpty && model.draft.subject.isEmpty)
+  }
+#endif
+
+#if os(iOS)
+  import UIKit
+  import SwiftUI
+
+  @Test @MainActor func adaptiveComposerKeepsSelectionAndUndoAcrossIPadWidths() async throws {
+    let repository = DraftRepository(DraftFixture())
+    let draft = sender.message()
+    _ = try await repository.create(draft, profile: "personal")
+    let session = try await repository.open(id: draft.id, profile: "personal")
+    let model = ComposerModel(session: session, senders: [sender]) { _ in Issue.record("Unexpected Send") }
+    let host = UIHostingController(rootView: Color.clear.composer(.constant(model),
+      readerWidth: 480, catalog: InterfaceCatalog()))
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1100, height: 900))
+    window.rootViewController = host
+    host.traitOverrides.horizontalSizeClass = .regular
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true }
+    window.layoutIfNeeded()
+    host.view.layoutIfNeeded()
+    let view = model.editor.view
+    #expect(view.isDescendant(of: host.view) && model.placement(compact: false) == .card)
+    view.insertText("Last edit")
+    view.selectedRange = NSRange(location: 2, length: 3)
+    let undo = view.undoManager
+    window.frame.size.width = 390
+    host.traitOverrides.horizontalSizeClass = .compact
+    window.layoutIfNeeded()
+    host.view.layoutIfNeeded()
+    #expect(view.isDescendant(of: host.view) && model.placement(compact: true) == .full)
+    #expect(view.selectedRange == NSRange(location: 2, length: 3) && view.undoManager === undo)
+    #expect(view.accessibilityLabel == "Message body")
+    await model.perform(.save)
+    #expect(try await repository.list(profile: "personal").first?.draft.body.text == "Last edit")
+    let next = try await repository.open(id: draft.id, profile: "personal")
+    let sheet = ComposerModel(session: next, senders: [sender], compact: true) { _ in }
+    #expect(sheet.placement(compact: false) == .sheet)
+  }
+#endif

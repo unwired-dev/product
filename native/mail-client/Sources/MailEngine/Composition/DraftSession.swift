@@ -1,9 +1,10 @@
 import Foundation
 import MailDomain
+import Observation
 
 // One open composer. Only explicit Save commits the authored version. The first
 // edit starts the journal deadline, so continuous typing cannot postpone it.
-@MainActor public final class DraftSession {
+@Observable @MainActor public final class DraftSession {
   public private(set) var value: Draft
   public private(set) var closed = false
   private let repository: DraftRepository
@@ -104,11 +105,15 @@ import MailDomain
     pendingMoves.removeAll()
   }
 
-  public func save() async throws -> DraftRevision {
+  package var changed: Bool { !base.sameContent(as: value) }
+
+  public func save() async throws -> DraftRevision { try await save(forSending: false) }
+
+  package func save(forSending: Bool) async throws -> DraftRevision {
     try await freeze()
     defer { unfreeze() }
     let saved: DraftRevision
-    do { saved = try await repository.save(value, base: base, profile: profile, consuming: token) }
+    do { saved = try await repository.save(value, base: base, profile: profile, consuming: token, forSending: forSending) }
     catch {
       if let written = try? await repository.journal(value, base: base, profile: profile) {
         token = written

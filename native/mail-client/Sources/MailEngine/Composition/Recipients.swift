@@ -1,0 +1,74 @@
+import Foundation
+import MailDomain
+
+extension Draft.Recipient {
+  // Match drafts.ts entry boundaries, including commas in quoted display names.
+  static func split(_ text: String) -> [String] {
+    var parts = [""]
+    var end: Character?
+    var escaped = false
+    for ch in text {
+      if escaped { escaped = false }
+      else if end == "\"", ch == "\\" { escaped = true }
+      else if ch == end { end = nil }
+      else if end == nil {
+        if ch == "," || ch == ";" || ch.isNewline { parts.append(""); continue }
+        if ch == "\"" { end = ch }
+        if ch == "<" { end = ">" }
+      }
+      parts[parts.count - 1].append(ch)
+    }
+    return parts
+  }
+
+  static func parse(_ text: String) -> Self? {
+    var address = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    var name = ""
+    if let match = address.wholeMatch(of: #/(?:"((?:\\.|[^"\\])*)"\s*|([^"<]*))<([^<>]*)>/#) {
+      name = String(match.1 ?? match.2 ?? "").replacing(#/\\(.)/#) { String($0.1) }
+        .trimmingCharacters(in: .whitespaces)
+      address = match.3.trimmingCharacters(in: .whitespaces)
+    }
+    guard name.rangeOfCharacter(from: .controlCharacters) == nil,
+      valid(address) else { return nil }
+    return Self(address, name: name.isEmpty ? nil : name)
+  }
+
+  static func valid(_ address: String) -> Bool {
+    address.utf8.count <= 320 &&
+      address.wholeMatch(of: #/[a-zA-Z0-9!#$%&'*+\-\/=?^_`{|}~]+(?:\.[a-zA-Z0-9!#$%&'*+\-\/=?^_`{|}~]+)*@(?:[a-zA-Z0-9-]+\.)+[a-zA-Z0-9-]{2,}/#) != nil
+  }
+}
+
+extension Draft {
+  public enum EntryNotice { case duplicate, invalid }
+
+  @discardableResult
+  public mutating func enter(_ text: String, in field: Field, finish: Bool) -> EntryNotice? {
+    var parts = Recipient.split(text)
+    var rest = finish ? "" : parts.removeLast()
+    if !parts.isEmpty { rest = String(rest.drop(while: \.isWhitespace)) }
+    var seen = Set((to + cc + bcc).map { $0.address.lowercased() })
+    var invalid = [String]()
+    var duplicate = false
+    for part in parts {
+      let entry = part.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !entry.isEmpty else { continue }
+      guard let recipient = Recipient.parse(entry) else { invalid.append(entry); continue }
+      if seen.insert(recipient.address.lowercased()).inserted {
+        self[keyPath: field.recipients].append(recipient)
+      } else { duplicate = true }
+    }
+    self[entry: field] = (invalid + (rest.isEmpty ? [] : [rest])).joined(separator: ", ")
+    if field != .to, !text.isEmpty { copies = true }
+    if !invalid.isEmpty { return .invalid }
+    return duplicate ? .duplicate : nil
+  }
+
+  package mutating func finishEntries() throws {
+    for field in Field.allCases { enter(self[entry: field], in: field, finish: true) }
+    guard entries == nil, (to + cc + bcc).allSatisfy({ Recipient.valid($0.address) }) else {
+      throw DraftFailure.invalid
+    }
+  }
+}
