@@ -28,6 +28,12 @@ display calendar. Message senders, subjects, previews, bodies, attachment names,
 names, mailbox addresses, device names, and Draft subjects, recipients and bodies are
 content and are never treated as translation keys.
 
+The Swift targets bundle the same JSON files. [InterfaceCatalog](../native/mail-client/Sources/MailPresentation/InterfaceCatalog.swift)
+reads the manifest and the same device override, matches regional preferences
+and falls back per key to English. It uses the shipped English cardinal, zero
+and ordinal suffixes. When adding a language, verify its plural categories in
+the Swift and maintained clients. German remains a test fixture.
+
 ## Catalog conventions
 
 Use [`@private-email/localization`](../packages/localization/src/index.ts) for typed

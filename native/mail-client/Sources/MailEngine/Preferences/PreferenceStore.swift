@@ -1,0 +1,339 @@
+import Foundation
+import MailDomain
+
+// Bound to the account that opened Settings. Never infer the owner from a later session.
+@MainActor public struct PreferenceStore {
+  public enum Field: Equatable {
+    case density, groupByThread, previewLines, markRead, hiddenSuggestion(String)
+
+    var file: PreferenceFile {
+      switch self {
+      case .markRead: .reading
+      case .hiddenSuggestion: .compose
+      default: .inbox
+      }
+    }
+
+    var key: String {
+      switch self {
+      case .density: "density"
+      case .groupByThread: "groupByThread"
+      case .previewLines: "previewLines"
+      case .markRead: "markRead"
+      case .hiddenSuggestion(let address): "hiddenSuggestion:" + address.lowercased()
+      }
+    }
+  }
+
+  public enum Choice: Equatable, Sendable {
+    case density(Density), groupByThread(Bool), previewLines(Int), markRead(Reading), hidden(Bool)
+    public enum Density: String, Sendable { case comfortable, compact }
+    public enum Reading: String, Sendable { case immediately, afterTwoSeconds, manually }
+
+    var value: Any {
+      switch self {
+      case .density(let density): density.rawValue
+      case .markRead(let timing): timing.rawValue
+      case .groupByThread(let value), .hidden(let value): value
+      case .previewLines(let lines): lines
+      }
+    }
+  }
+
+  public struct Selection: Sendable {
+    public let choice: Choice
+    public let pending: Bool
+    public let competing: Choice?
+  }
+
+  let vault: any PreferenceOperations
+  let account: String
+  let now: () -> Double
+
+  public init(_ vault: any PreferenceOperations, account: MailboxScope.Account,
+    now: @escaping () -> Double = { (Date().timeIntervalSince1970 * 1000).rounded(.down) })
+  {
+    self.vault = vault
+    self.account = account.id
+    self.now = now
+  }
+
+  public func profiles() throws -> [ProfileDetails] { try vault.profiles(account: account) }
+
+  @discardableResult public func saveProfile(
+    editing original: ProfileDetails? = nil, name: String, color: String?, icon: String?
+  ) throws -> String {
+    let id = original?.id
+    let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !name.isEmpty else { throw SyncFailure.rejected }
+    try vault.beginPreferences(account: account, profile: id ?? "default")
+    defer { vault.endPreferences() }
+    if let original {
+      guard let current = try profiles().first(where: { $0.id == original.id }), current == original
+      else { throw SyncFailure.changed }
+    }
+    let profile = id ?? UUID().uuidString.lowercased()
+    try vault.editProfile(account: account, profile: (profile, name, color, icon, true, nil), creating: id == nil)
+    return profile
+  }
+
+  public func publishProfiles() async throws {
+    try vault.beginPreferences(account: account, profile: "default")
+    defer { vault.endPreferences() }
+    try await vault.publishProfiles()
+  }
+
+  public func badges(profile: String, setting enabled: Bool? = nil) throws -> Bool {
+    try vault.beginPreferences(account: account, profile: profile)
+    defer { vault.endPreferences() }
+    if let enabled { vault.setBadges(enabled, profile: profile) }
+    return vault.badges(profile: profile)
+  }
+
+  @discardableResult public func selection(
+    _ field: Field, profile: String, setting choice: Choice? = nil, resolving observed: Selection? = nil
+  )
+    async throws -> Selection
+  {
+    try vault.beginPreferences(account: account, profile: profile)
+    defer { vault.endPreferences() }
+    let local = try await vault.open(field.file, account: account)
+    var document = try WorkflowPreferences(local.document, profile: profile)
+    if let choice {
+      guard field.decode(choice.value) == choice else { throw SyncFailure.rejected }
+      let current = document.fields[field.key]
+      if current?["conflict"] != nil || observed != nil {
+        guard let observed, observed.competing != nil,
+          field.decode(current?["value"]) == observed.choice,
+          field.decode((current?["conflict"] as? Object)?["value"]) == observed.competing
+        else { throw SyncFailure.changed }
+      }
+      document.choose(field.key, value: choice.value, at: now())
+      try await vault.save(field.file, account: account, revision: local.revision, document: document.encoded())
+    }
+    let stored = document.fields[field.key]
+    let fallback: Choice
+    switch field {
+    case .density: fallback = .density(.comfortable)
+    case .groupByThread: fallback = .groupByThread(true)
+    case .previewLines:
+      let primary = document.profiles.first { $0["profile"] as? String == "default" }
+      fallback = field.decode((primary?["fields"] as? Fields)?[field.key]?["value"]) ?? .previewLines(1)
+    case .markRead: fallback = .markRead(.immediately)
+    case .hiddenSuggestion: fallback = .hidden(false)
+    }
+    return Selection(choice: field.decode(stored?["value"]) ?? fallback, pending: stored?["base"] != nil,
+      competing: field.decode((stored?["conflict"] as? Object)?["value"]))
+  }
+
+  // The Mac Settings window has no selected Profile. Its preview length applies to all of them.
+  public func setPreviewLines(_ lines: Int) async throws {
+    guard (0...3).contains(lines) else { throw SyncFailure.rejected }
+    try vault.beginPreferences(account: account, profile: "default")
+    defer { vault.endPreferences() }
+    let local = try await vault.open(.inbox, account: account)
+    var document = try WorkflowPreferences(local.document, profile: "default")
+    let at = now()
+    for profile in ["default"] + (try profiles().map(\.id)) {
+      if profile != "default" { try document.select(profile) }
+      guard document.fields[Field.previewLines.key]?["conflict"] == nil else { throw SyncFailure.changed }
+      document.choose(Field.previewLines.key, value: lines, at: at)
+    }
+    try await vault.save(.inbox, account: account, revision: local.revision, document: document.encoded())
+  }
+
+  public func retryPending() async throws {
+    var changed = false
+    do { try await publishProfiles() } catch SyncFailure.changed { changed = true }
+    for profile in ["default"] + (try profiles().map(\.id)) {
+      for file in PreferenceFile.allCases {
+        do { try await synchronize(file, profile: profile) }
+        catch SyncFailure.changed { changed = true }
+      }
+    }
+    if changed { throw SyncFailure.changed }
+  }
+
+  public func synchronize(_ file: PreferenceFile, profile: String) async throws {
+    for _ in 0..<5 {
+      try Task.checkCancellation()
+      // The session gate protects local access. Network waits must allow other commands.
+      let local = try await localPreferences(file, profile: profile)
+      let remote = try await vault.pull(file, account: account, profile: profile)
+      let next: String
+      let publish: String?
+      var revision = local.revision
+      if file == .blocked {
+        var rules = try BlockedSenders(local.document, profile: profile)
+        publish = try rules.merge(remote?.document)
+        next = try rules.encoded()
+      } else {
+        var document = try WorkflowPreferences(local.document, profile: profile)
+        let change = try document.merge(remote?.document)
+        publish = change.publish
+        if let sending = change.sending, sending != local.document {
+          do { revision = try await save(file, profile: profile, revision: revision, document: sending) }
+          catch SyncFailure.changed { continue }
+        }
+        next = try document.encoded()
+      }
+      if let publish, try await !vault.push(file, account: account, profile: profile,
+        document: publish, over: remote) { continue }
+      if next != local.document && (remote != nil || publish != nil) {
+        do { _ = try await save(file, profile: profile, revision: revision, document: next) }
+        catch SyncFailure.changed { continue }
+      }
+      return
+    }
+    throw SyncFailure.changed
+  }
+
+  private func localPreferences(_ file: PreferenceFile, profile: String) async throws -> StoredPreferences {
+    try vault.beginPreferences(account: account, profile: profile)
+    defer { vault.endPreferences() }
+    return try await vault.open(file, account: account)
+  }
+
+  private func save(_ file: PreferenceFile, profile: String, revision: Int, document: String) async throws -> Int {
+    try vault.beginPreferences(account: account, profile: profile)
+    defer { vault.endPreferences() }
+    return try await vault.save(file, account: account, revision: revision, document: document)
+  }
+}
+
+private extension PreferenceStore.Field {
+  func decode(_ value: Any?) -> PreferenceStore.Choice? {
+    guard let value else { return nil }
+    switch self {
+    case .density:
+      return (value as? String).flatMap(PreferenceStore.Choice.Density.init).map { .density($0) }
+    case .markRead:
+      return (value as? String).flatMap(PreferenceStore.Choice.Reading.init).map { .markRead($0) }
+    case .previewLines:
+      guard let lines = value as? Int, (0...3).contains(lines),
+        CFGetTypeID(value as CFTypeRef) != CFBooleanGetTypeID() else { return nil }
+      return .previewLines(lines)
+    case .groupByThread, .hiddenSuggestion:
+      guard let flag = value as? Bool, CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID() else { return nil }
+      return self == .groupByThread ? .groupByThread(flag) : .hidden(flag)
+    }
+  }
+}
+
+private typealias Object = [String: Any]
+private typealias Fields = [String: Object]
+
+// The maintained document also carries Favorites, folder order and future JSON fields.
+private struct WorkflowPreferences {
+  var profile: String
+  var profiles: [Object]
+  var fields: Fields
+
+  init(_ text: String?, profile: String) throws {
+    self.profile = profile
+    let document = try text.map { try Self.object($0) } ?? ["profiles": [Object]()]
+    guard let profiles = document["profiles"] as? [Object],
+      Set(profiles.compactMap { $0["profile"] as? String }).count == profiles.count
+    else { throw SyncFailure.rejected }
+    self.profiles = profiles.filter { $0["profile"] as? String != profile }
+    fields = try profiles.first { $0["profile"] as? String == profile }.map(Self.checked) ?? [:]
+  }
+
+  mutating func select(_ id: String) throws {
+    profiles.append(["profile": profile, "fields": fields])
+    profile = id
+    if let index = profiles.firstIndex(where: { $0["profile"] as? String == id }) {
+      fields = try Self.checked(profiles.remove(at: index))
+    } else {
+      fields = [:]
+    }
+  }
+
+  static func object(_ text: String) throws -> Object {
+    guard let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? Object
+    else { throw SyncFailure.rejected }
+    return object
+  }
+
+  static func checked(_ object: Object) throws -> Fields {
+    guard let fields = object["fields"] as? Fields,
+      fields.values.allSatisfy({ $0["value"] != nil && $0["at"] is Double })
+    else { throw SyncFailure.rejected }
+    return fields
+  }
+
+  static func json(_ object: Object) throws -> String {
+    String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
+  }
+
+  func encoded() throws -> String {
+    try Self.json(["profiles": profiles + [["profile": profile, "fields": fields]]])
+  }
+
+  static func plain(_ field: Object) -> Object {
+    field.filter { $0.key == "value" || $0.key == "at" }
+  }
+
+  mutating func choose(_ key: String, value: Any, at: Double) {
+    let old = fields[key]
+    let conflict = old?["conflict"] as? Object
+    if conflict == nil, let old, (old["value"] as? NSObject)?.isEqual(value) == true { return }
+    let base: Any = conflict ?? old?["base"] ?? old.map(Self.plain) ?? NSNull()
+    let last = max(old?["at"] as? Double ?? 0, conflict?["at"] as? Double ?? 0)
+    fields[key] = ["value": value, "at": max(at, last + 1), "base": base, "unpublished": true]
+    if conflict == nil { fields[key]?["sent"] = old?["sent"] }
+  }
+
+  // An acknowledged write whose local save failed settles on the next pull. Keep competing
+  // values only in local ciphertext and never publish a conflict or a device's edit history.
+  mutating func merge(_ text: String?) throws -> (publish: String?, sending: String?) {
+    var remote = Fields()
+    if let text {
+      let record = try Self.object(text)
+      guard record["profile"] as? String == profile else { throw SyncFailure.changed }
+      remote = try Self.checked(record).mapValues(Self.plain)
+    }
+    var outgoing = remote
+    var sending = self
+    for key in Set(fields.keys).union(remote.keys) {
+      let incoming = remote[key]
+      guard var local = fields[key] else { fields[key] = incoming; continue }
+      let plain = Self.plain(local)
+      if let incoming {
+        let equal = NSDictionary(dictionary: plain).isEqual(to: incoming)
+        if equal { fields[key] = incoming; continue }
+        if let base = local["base"], !key.hasPrefix("hiddenSuggestion:") {
+          if (plain["value"] as? NSObject)?.isEqual(incoming["value"]) == true {
+            fields[key] = incoming
+            continue
+          }
+          let sameBase = (base as? NSDictionary)?.isEqual(to: incoming) == true
+          let ownWrite = (local["sent"] as? NSDictionary)?.isEqual(to: incoming) == true
+          if ownWrite { local["base"] = incoming }
+          if !sameBase && !ownWrite {
+            local["conflict"] = incoming
+            fields[key] = local
+            continue
+          }
+        } else {
+          let ours = plain["at"] as? Double ?? 0
+          let theirs = incoming["at"] as? Double ?? 0
+          if try theirs > ours || (theirs == ours && Self.json(incoming) > Self.json(plain)) {
+            fields[key] = incoming
+            continue
+          }
+        }
+      }
+      // A newer edit can arrive while this push is in flight. Record the exact choice
+      // it may encounter on the next pull, without including that history on the wire.
+      if local["base"] != nil && !key.hasPrefix("hiddenSuggestion:") {
+        local["sent"] = plain
+        sending.fields[key] = local
+      }
+      outgoing[key] = plain
+      fields[key] = plain
+    }
+    guard !NSDictionary(dictionary: remote).isEqual(to: outgoing) else { return (nil, nil) }
+    return try (Self.json(["profile": profile, "fields": outgoing]), sending.encoded())
+  }
+}

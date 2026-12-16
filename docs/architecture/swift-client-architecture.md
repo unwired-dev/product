@@ -205,8 +205,38 @@ prompt. The [existing protocol](private-product-sync.md) and Convex routes are u
 The [hosted replay](../../native/private-inbox/integration/SyncTests.swift)
 uses independent Keychain services and controlled transport. Keep the maintained
 flows, settings and fixtures on both hosts through qualification and rollback.
-[#4287](https://github.com/unwired-dev/product/issues/4287) owns Settings,
-including Profile editing and device presentation. No rollout or new UI is enabled.
+The Settings service below shares the same session gate.
+
+### Settings, language and diagnostics
+
+[PreferenceStore](../../native/mail-client/Sources/MailEngine/Preferences/PreferenceStore.swift)
+binds account-wide preview length and per-Profile Inbox, reading, hidden suggestion and
+[blocked sender](../../native/mail-client/Sources/MailEngine/Preferences/BlockedSenders.swift)
+edits to the account that opened Settings. The
+[adapter](../../native/mail-client/Sources/AppleAdapters/ApplePreferences.swift) reuses the
+protected registration for pending Profile names and styles, the maintained encrypted
+documents and the existing opaque Private Sync identifiers. Opening a destination
+reads locally. Foreground activation in the registration build retries publication.
+File transfers release the session gate during network waits and recheck the local
+revision before saving. A conflicting write defers that step while other files
+continue. Registration commands wait for restoration to finish.
+
+Different fields merge independently. Under [ADR 0022](../adr/product-sync.md#adr-0022-save-workflow-preferences-offline-with-explicit-conflicts),
+a divergent edit keeps both choices locally. Resolving it requires the latest
+pair of choices, including for preview length. Only the chosen value and timestamp travel inside the encrypted
+record. A [Profile](../adr/profiles.md) name, color or icon can likewise conflict.
+Uncontested fields still publish. Resolving a conflict requires saving against the
+latest pair of choices. Hidden suggestions retain their timestamp rule. Sender and domain unblocks
+win timestamp ties. Move receipts, counts and the Badge and sound switch stay local.
+
+Both Swift targets copy the [shared catalogs](../localization.md). The installation's
+[reporting policy](telemetry.md#swift-client) is independent of Product Sign-In.
+The hosted [two-device test](../../native/private-inbox/integration/SyncTests.swift)
+exercises the account and Profile boundary. [Settings tests](../../native/mail-client/Tests/MailClientTests/SettingsTests.swift)
+exercise regional and plural fallback and withdrawal during capture. The registration
+build has no new screens. [#4290](https://github.com/unwired-dev/product/issues/4290)
+and [#4291](https://github.com/unwired-dev/product/issues/4291) own interactive host
+parity and [#4292](https://github.com/unwired-dev/product/issues/4292) owns rollback qualification.
 
 ### Pilot mailbox access
 
@@ -444,6 +474,7 @@ accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) 
 
 | Ledger entry              | Last consumers to check                                                                                              | Shared owner and evidence to keep                                                                                                                                                                                                                                                                     |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Settings and reporting    | Both maintained Settings hosts, localization bundle, reporting bootstrap and collector                               | [Shared owners and evidence](#settings-language-and-diagnostics). Keep native projection and cancellation checks.                                                                                                                                                                                     |
 | Private Sync and Profiles | Expo and React Native macOS registration, devices and Profile settings                                               | [Shared coordinators](#trusted-devices-private-sync-and-profile-assignment) and hosted Keychain scenarios cover admission, recovery, rotation, stale reads and ownership conflicts. Keep vault and older-ciphertext tests.                                                                            |
 | Encrypted Inbox           | Both maintained Inbox stores and registration bridges                                                                | [AppleMailbox](#pilot-mailbox-access) shares the vault. The signed mailbox probe compares scope, revisions and locked storage. Keep the underlying vault.                                                                                                                                             |
 | Offline Archive and Undo  | Both Inbox stores and the maintained replay adapter using synthetic Gmail                                            | [MailEngine](#compare-archive-across-restarts) replays the same trace across restart and checks effective changes. Keep the trace for Swift and the separate Gmail backfill regression for lost label replies.                                                                                        |

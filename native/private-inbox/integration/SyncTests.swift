@@ -18,6 +18,7 @@ import Testing
   var proposal: String?
   var acknowledgements = Set<String>()
   var hideRotationOnce = false
+  var loseProfileReply = false
   var staleWrites = 0
   var conflict: StoredPayload?
   var services = [DeviceKeychain]()
@@ -164,7 +165,7 @@ import Testing
       let writes = try #require(args["writes"] as? [[String: Any]])
       let rows = try writes.map(row)
       if let conflict {
-        #expect(rows.count == 2)
+        #expect(rows.count == (conflict.payloadIdentifier.hasPrefix("profile.") ? 1 : 2))
         backend.records[account, default: [:]][conflict.payloadIdentifier] = conflict
         self.conflict = nil
         value = ["committed": false, "payloads": try object([conflict])] as [String: Any]
@@ -175,6 +176,7 @@ import Testing
               == backend.records[account]?[row.payloadIdentifier]?.updatedAt)
           backend.records[account, default: [:]][row.payloadIdentifier] = row
         }
+        if loseProfileReply { throw URLError(.timedOut) }
         value = ["committed": true, "payloads": try object(rows)] as [String: Any]
       }
     default: return try backend.transport(request)
@@ -444,5 +446,172 @@ extension PrivateInboxTests {
       .move(old.scope.connection, from: "work", to: "default"), for: account)
     try store.keys.remove(store.vaultAccount(account.id))
     #expect(try adapter.assignedProfile(local.id) == "default")
+  }
+}
+
+extension PrivateInboxTests {
+  @Test @MainActor func offlineSettingsKeepBothChoicesAndIsolateProfiles() async throws {
+    let fixture = SyncFixture()
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let services = ["a", "b"].map { "dev.unwired.settings.\(directory.lastPathComponent).\($0)" }
+    defer {
+      fixture.cleanup()
+      for service in services { try? DeviceKeychain(service: service + ".database").remove("encryption-key") }
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let caches = services.map { PrivateInboxStore(directory: directory.appendingPathComponent($0), service: $0) }
+    let (store, adapter, first) = fixture.device(cache: caches[0])
+    guard case .account(let session) = try await first.signIn(.google) else {
+      Issue.record("Missing account")
+      return
+    }
+    let account = session.account
+    let key = try #require(adapter.backupPrompt(account: account).recovery)
+    _ = try await first.synchronize(.confirmBackup(String(key.suffix(4))), for: account)
+    let (_, secondAdapter, second) = fixture.device(cache: caches[1])
+    _ = try await second.signIn(.google)
+    _ = try await second.synchronize(.recover(key), for: account)
+    let a = PreferenceStore(adapter, account: account)
+    let b = PreferenceStore(secondAdapter, account: account)
+    fixture.backend.offline = true
+    let work = try a.saveProfile(name: " Work ", color: "green", icon: nil)
+    defer { _ = try? a.badges(profile: work, setting: true) }
+    #expect(try !a.badges(profile: work, setting: false))
+    #expect(try a.badges(profile: "default"))
+    try await a.selection(.previewLines, profile: "default", setting: .previewLines(1))
+    try await a.selection(.density, profile: work, setting: .density(.compact))
+    try await b.selection(.previewLines, profile: "default", setting: .previewLines(3))
+    try await b.selection(.groupByThread, profile: "default", setting: .groupByThread(false))
+    await #expect(throws: SessionFailure.unavailable) { try await a.synchronize(.inbox, profile: "default") }
+    fixture.backend.offline = false
+    fixture.loseProfileReply = true
+    await #expect(throws: SessionFailure.offline) { try await a.publishProfiles() }
+    fixture.loseProfileReply = false
+    // A maintained host stores a draft style in both the definition and pendingStyle.
+    let data = try #require(store.saved().profiles)
+    let draft = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    var definitions = try #require(draft["profiles"] as? [[String: Any]])
+    definitions[0]["pendingStyle"] = ["color": "green"]
+    try store.recordProfiles(draft.merging(["profiles": definitions]) { _, updated in updated })
+    try a.saveProfile(editing: #require(a.profiles().first), name: "Work", color: "blue", icon: nil)
+    #expect(try a.profiles().first?.color == "blue")
+    // The original write becomes visible only after the retry has refreshed.
+    let created = try #require(fixture.backend.records[account.id]?.keys.first { $0.hasPrefix("profile.") })
+    fixture.conflict = fixture.backend.records[account.id]?.removeValue(forKey: created)
+    await #expect(throws: SyncFailure.changed) { try await a.publishProfiles() }
+    #expect(try a.profiles().first?.color == "blue")
+    try await a.publishProfiles()
+    try await b.publishProfiles()
+    let original = try #require(b.profiles().first)
+    #expect(original.name == "Work" && original.color == "blue")
+    try a.saveProfile(editing: #require(a.profiles().first), name: "Office", color: "red", icon: nil)
+    try b.saveProfile(editing: original, name: "Team", color: "blue", icon: "star")
+    try await b.publishProfiles()
+    try await a.publishProfiles()
+    try await a.publishProfiles()
+    let competing = try #require(a.profiles().first)
+    #expect(competing.name == "Office" && competing.competing?["name"] == "Team")
+    #expect(competing.color == "red" && competing.icon == "star")
+    try await b.publishProfiles()
+    let merged = try #require(b.profiles().first)
+    #expect(merged.name == "Team" && merged.color == "red" && merged.icon == "star")
+    try b.saveProfile(editing: merged, name: "Work", color: merged.color, icon: merged.icon)
+    try await b.publishProfiles()
+    try await a.publishProfiles()
+    let reverted = try #require(a.profiles().first)
+    #expect(reverted.name == "Office" && reverted.competing?["name"] == "Work")
+    try a.saveProfile(editing: reverted, name: "Office", color: reverted.color, icon: reverted.icon)
+    try await a.publishProfiles()
+    try await b.publishProfiles()
+    #expect(try b.profiles().first?.name == "Office")
+    try a.saveProfile(editing: #require(a.profiles().first), name: "Away", color: nil, icon: nil)
+    fixture.loseProfileReply = true
+    await #expect(throws: SessionFailure.offline) { try await a.publishProfiles() }
+    fixture.loseProfileReply = false
+    try a.saveProfile(editing: #require(a.profiles().first), name: "Office", color: "red", icon: "star")
+    try await a.publishProfiles()
+    try await b.publishProfiles()
+    let restoredProfile = try #require(b.profiles().first)
+    #expect(restoredProfile.name == "Office" && restoredProfile.color == "red" && restoredProfile.icon == "star")
+    try await a.selection(.previewLines, profile: work, setting: .previewLines(1))
+    fixture.backend.beforePut = { _, _ in
+      fixture.backend.beforePut = nil
+      try await a.selection(.previewLines, profile: work, setting: .previewLines(2))
+    }
+    try await a.synchronize(.inbox, profile: work)
+    #expect(fixture.backend.beforePut == nil)
+    try await b.synchronize(.inbox, profile: work)
+    let updated = try await a.selection(.previewLines, profile: work)
+    #expect(!updated.pending && updated.competing == nil)
+    #expect(try await b.selection(.previewLines, profile: work).choice == .previewLines(2))
+    #expect(try await b.selection(.density, profile: work).choice == .density(.compact))
+    #expect(try await b.selection(.density, profile: "default").choice == .density(.comfortable))
+    try await b.synchronize(.inbox, profile: "default")
+    try await a.synchronize(.inbox, profile: "default")
+    let (_, reopened, _) = fixture.device(reopening: store, cache: caches[0])
+    let restored = PreferenceStore(reopened, account: account)
+    let conflict = try await restored.selection(.previewLines, profile: "default")
+    #expect(conflict.choice == .previewLines(1) && conflict.competing == .previewLines(3) && conflict.pending)
+    #expect(try await restored.selection(.groupByThread, profile: "default").choice == .groupByThread(false))
+    try await b.selection(.previewLines, profile: "default", setting: .previewLines(2))
+    try await b.synchronize(.inbox, profile: "default")
+    try await a.synchronize(.inbox, profile: "default")
+    await #expect(throws: SyncFailure.changed) {
+      try await a.selection(.previewLines, profile: "default", setting: .previewLines(1), resolving: conflict)
+    }
+    await #expect(throws: SyncFailure.changed) { try await a.setPreviewLines(1) }
+    let latest = try await a.selection(.previewLines, profile: "default")
+    #expect(latest.competing == .previewLines(2))
+    try await a.selection(.previewLines, profile: "default", setting: .previewLines(1), resolving: latest)
+    try await a.synchronize(.inbox, profile: "default")
+    try await b.synchronize(.inbox, profile: "default")
+    #expect(try await b.selection(.previewLines, profile: "default").choice == .previewLines(1))
+    try await a.setPreviewLines(3)
+    #expect(try await a.selection(.previewLines, profile: work).choice == .previewLines(3))
+    #expect(try await a.selection(.previewLines, profile: "default").choice == .previewLines(3))
+    let domain = PreferenceStore.Block.domain("@Example.org", subdomains: true, exempt: ["Safe@example.org"])
+    try await a.setBlocked(true, sender: domain, profile: work)
+    try await a.synchronize(.blocked, profile: work)
+    try await b.synchronize(.blocked, profile: work)
+    #expect(try await b.isBlocked("user@a.example.org", profile: work))
+    #expect(try await !b.isBlocked("safe@example.org", profile: work))
+    #expect(try await !b.isBlocked("user@a.example.org", profile: "default"))
+    try await b.setBlocked(false, sender: domain, profile: work)
+    try await b.synchronize(.blocked, profile: work)
+    // Replaying the same local block must not undo the other device's later unblock.
+    let replay = PreferenceStore(adapter, account: account, now: { 9_000_000_000_000 })
+    try await replay.setBlocked(true, sender: domain, profile: work)
+    try await a.synchronize(.blocked, profile: work)
+    #expect(try await a.blocks(profile: work).isEmpty)
+    let encrypted = try Data(contentsOf: directory.appendingPathComponent(services[0]).appendingPathComponent("blocked-senders.enc"))
+    #expect(!String(decoding: encrypted, as: UTF8.self).contains("example.org"))
+    #expect(!fixture.backend.records[account.id, default: [:]].keys.contains { $0.contains(work) })
+    try await a.selection(.markRead, profile: work, setting: .markRead(.manually))
+    let hidden = PreferenceStore.Field.hiddenSuggestion("A@Example.org")
+    try await a.selection(hidden, profile: work, setting: .hidden(true))
+    fixture.backend.beforeList = { _, _ in throw SessionVault.WriteFailure.changed }
+    await #expect(throws: SyncFailure.changed) { try await a.retryPending() }
+    fixture.backend.beforeList = nil
+    try await b.retryPending()
+    #expect(try await b.selection(.markRead, profile: work).choice == .markRead(.manually))
+    #expect(try await b.selection(hidden, profile: work).choice == .hidden(true))
+    #expect(try await b.selection(hidden, profile: "default").choice == .hidden(false))
+    // Hide at 100 and 300 on separate devices. The show at 200 arrives last.
+    let delayed = PreferenceStore(secondAdapter, account: account, now: { 100 })
+    let recent = PreferenceStore(adapter, account: account, now: { 300 })
+    try await delayed.selection(hidden, profile: "default", setting: .hidden(true))
+    try await delayed.synchronize(.compose, profile: "default")
+    try await recent.selection(hidden, profile: "default", setting: .hidden(true))
+    try await PreferenceStore(secondAdapter, account: account, now: { 200 })
+      .selection(hidden, profile: "default", setting: .hidden(false))
+    try await recent.synchronize(.compose, profile: "default")
+    try await delayed.synchronize(.compose, profile: "default")
+    #expect(try await delayed.selection(hidden, profile: "default").choice == .hidden(true))
+
+    fixture.backend.revoked.insert(try #require(store.saved().product?.trustedDeviceId))
+    await #expect(throws: SessionFailure.revoked) { try await a.retryPending() }
+    #expect(try store.loadVault(account.id) == nil)
+    #expect(try store.load() == nil)
+    await #expect(throws: (any Error).self) { _ = try await a.selection(.density, profile: work) }
   }
 }
