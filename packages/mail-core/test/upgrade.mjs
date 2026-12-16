@@ -6,12 +6,10 @@ import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 
-import * as Effect from 'effect/Effect';
+import { createDrafts } from '@private-email/mail-core/drafts';
+import { createInboxStore } from '@private-email/mail-core/inbox-store';
+import { outgoingMessage } from '@private-email/mail-core/outgoing-message';
 import * as Schema from 'effect/Schema';
-
-import { createDrafts } from '../src/drafts.ts';
-import { decodeDocument, encodeDocument } from '../src/mailbox-document.ts';
-import { outgoingMessage } from '../src/outgoing-message.ts';
 
 const parse = Schema.decodeUnknownPromise(Schema.UnknownFromJsonString);
 const bridge = './BRIDGE.app/Contents/MacOS/StorageHost';
@@ -111,9 +109,43 @@ async function launch(id, mode, action) {
       return read();
     });
   } finally {
-    child.stdin.end('exit\n');
+    child.stdin.end(binary === swift ? 'exit\n' : undefined);
     const [code] = await done;
     assert.equal(code, 0, mode);
+  }
+}
+
+// Save an uncertain response through the maintained Inbox writer. No provider is contacted.
+const response = {
+  uid: 'meeting',
+  sequence: 1,
+  kind: 'unknown',
+  choice: 'accepted',
+  boundary: 'example',
+};
+
+async function updateMailbox(opened, commit) {
+  const store = createInboxStore(
+    {
+      openMailbox: async () => opened.mailbox,
+      retainMessageBodies: async () => undefined,
+      commitMailbox: async (scope, expected, document) => {
+        assert.equal(scope.generation, opened.mailbox.generation);
+        const reply = await commit({ expected, document });
+        return reply.mailbox;
+      },
+    },
+    { connection: opened.connection },
+  );
+  try {
+    await store.showSaved();
+    const state = store.getSnapshot();
+    assert.equal(state.kind, 'ready');
+    assert.equal(state.pending, 1);
+    assert.deepEqual(state.messages, []);
+    assert.equal(await store.recordResponse(response, response), true);
+  } finally {
+    store.forget();
   }
 }
 
@@ -125,9 +157,8 @@ async function journey(id) {
       expected: 0,
       document: JSON.stringify(document),
       keep: [file.id],
-      mailboxRevision: 0,
-      mailbox: await Effect.runPromise(encodeDocument(inbox)),
     });
+    await commit({ expected: 0, document: JSON.stringify(inbox) });
     return document;
   });
   const latest = await launch(id, 'upgrade', (opened) => opened);
@@ -145,11 +176,6 @@ async function journey(id) {
     assert.deepEqual(opened.drafts, latest.drafts);
     assert.equal(opened.mailbox.revision, 2);
     assert.equal(opened.mailbox.document, latest.mailbox.document);
-    const mailbox = await Effect.runPromise(
-      decodeDocument(opened.mailbox.document),
-    );
-    assert.deepEqual(mailbox, await parse(latest.mailbox.document));
-    assert.equal(mailbox.pending[0].action.kind, 'archive');
     const snapshot = {
       kind: 'connected',
       productAccountId: owner,
@@ -165,14 +191,7 @@ async function journey(id) {
         openComposerRecovery: async () => ({ owner, records: [] }),
         commitDrafts: async (account, expected, edit) => {
           assert.equal(account, owner);
-          const reply = await commit({
-            ...edit,
-            expected,
-            mailboxRevision: opened.mailbox.revision,
-            mailbox: await Effect.runPromise(
-              encodeDocument({ ...mailbox, notificationHistoryId: '23' }),
-            ),
-          });
+          const reply = await commit({ ...edit, expected });
           saved = reply.drafts;
           return saved;
         },
@@ -190,13 +209,16 @@ async function journey(id) {
     const rolledBack = await parse(saved.document);
     assert.deepEqual(rolledBack.outbox, updated.outbox);
     assert.deepEqual(rolledBack.synced, original.synced);
+    await updateMailbox(opened, commit);
     return saved;
   });
   await launch(id, 'verify', async (opened) => {
     assert.deepEqual(opened.drafts, result);
     assert.equal(opened.mailbox.revision, 3);
     const mailbox = await parse(opened.mailbox.document);
-    assert.equal(mailbox.notificationHistoryId, '23');
+    const prior = await parse(latest.mailbox.document);
+    assert.equal(prior.pending[0].action.kind, 'archive');
+    assert.deepEqual(mailbox, { ...prior, responses: [response] });
   });
 }
 

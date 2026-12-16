@@ -873,8 +873,8 @@ and compares entitlements. Each [journey](../../packages/mail-core/test/upgrade.
 uses a fresh sandbox subdirectory and Keychain services across launches.
 The bridge seeds synthetic Gmail and outgoing mail. Swift archives offline, edits
 the Draft and recovers an interrupted handoff as unknown. The maintained
-TypeScript readers reopen that revision and write an edit and a notification
-checkpoint. Swift then verifies the edit, attachment and pending action.
+TypeScript stores reopen that revision and save a Draft edit and an uncertain
+Invitation Response. Swift then verifies the edit, attachment and pending action.
 Both binaries must reject overlap, a changed deployment, future mailbox or
 Draft versions and a missing database key. The runner removes its fixtures
 and builds. Keep the build logs and `journey.log` in `artifacts/private-inbox/upgrade.*`.

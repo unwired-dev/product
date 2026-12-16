@@ -133,12 +133,15 @@ import MailEngine
       let mailbox = try await store.openMailbox(id)
       try reply(["connection": id, "drafts": drafts, "mailbox": mailbox])
       struct Commit: Decodable {
-        let expected, mailboxRevision: Int
-        let document, mailbox: String
-        let keep: [String]
+        let expected: Int
+        let document: String
+        let keep: [String]?
       }
-      guard let input = readLine() else { throw PrivateInboxError.unavailable }
-      let commit = try JSONDecoder().decode(Commit.self, from: Data(input.utf8))
+      func next() throws -> Commit {
+        guard let input = readLine() else { throw PrivateInboxError.unavailable }
+        return try JSONDecoder().decode(Commit.self, from: Data(input.utf8))
+      }
+      let commit = try next()
       if mode == "rollback" {
         do {
           _ = try await store.commitDrafts(owner: owner, expectedRevision: 1, document: "{}", keep: [])
@@ -146,10 +149,12 @@ import MailEngine
         } catch PrivateInboxError.conflict {}
       }
       _ = try await store.commitDrafts(owner: owner, expectedRevision: commit.expected,
-        document: commit.document, keep: commit.keep)
-      _ = try await store.commitMailbox(connection: id, address: receipt.address,
-        expectedRevision: commit.mailboxRevision, document: commit.mailbox, generation: generation)
+        document: commit.document, keep: commit.keep ?? [])
       try reply(["drafts": try await store.openDrafts()])
+      let update = try next()
+      let written = try await store.commitMailbox(connection: id, address: receipt.address,
+        expectedRevision: update.expected, document: update.document, generation: generation)
+      try reply(["mailbox": written])
     #elseif SWIFT_CLIENT
       let adapter = AppleSession(SessionVault(store))
       guard case .account(let session) = try adapter.state() else { throw PrivateInboxError.unavailable }
