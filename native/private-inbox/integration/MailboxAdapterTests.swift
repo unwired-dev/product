@@ -415,4 +415,32 @@ extension PrivateInboxTests {
   #expect(submission.message.range(of: Data("hidden@example.invalid".utf8)) == nil)
   let filed = try #require(imap.sessions().last?.appended().first)
   #expect(filed.range(of: Data("Bcc: hidden@example.invalid".utf8)) != nil)
+
+  // The server answers after a remote Profile reassignment invalidates this handle.
+  let savedProfiles = try store.saved().profiles
+  imap.didMove = { [weak store] in
+    let store = try #require(store)
+    var saved = try store.saved()
+    let registered = try #require(saved.connection(connection))
+    let record = try store.publishedVault().ring.identifier("mailbox", registered.receipt.account)
+    let epoch = try #require(registered.epoch)
+    saved.profiles = try JSONSerialization.data(withJSONObject: [
+      "profiles": [["id": "work", "name": "Work", "version": 1, "updatedAt": 1]],
+      "owners": [["profile": "work", "record": record, "epoch": epoch, "version": 1, "updatedAt": 1]],
+    ])
+    try store.save(saved)
+  }
+  try await worker.organize(.move(to: "Filed", from: "INBOX"), row, in: inbox)
+  await #expect(throws: MailboxFailure.invalidated) { try await worker.reconnect() }
+  var transferred = try store.saved()
+  let registered = try #require(transferred.connection(connection))
+  #expect(try store.profile(of: registered, saved: transferred) == "work")
+  transferred.profiles = savedProfiles
+  try store.save(transferred)
+  let reopened = try adapter.mailbox(account: account, connection: connection, profile: "default")
+  try await MailboxWorker(mailbox: reopened, profile: "default").reconnect()
+  let document = try #require(try await reopened.read().document)
+  let restored = try JSONSerialization.jsonObject(with: Data(document.utf8)) as? [String: Any]
+  #expect((restored?["relocations"] as? [[String: String]])?.first?["to"] == "9.21.Filed")
+  #expect(imap.sessions().flatMap(\.commands).filter { $0.hasPrefix("move ") }.count == 1)
 }

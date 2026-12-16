@@ -148,8 +148,9 @@ extension AppleMailbox: IMAPTransport {
     case .sent(let folder, let id): .sent(folder, id)
     case .idle(let folder, let seconds): .idle(folder, seconds)
     case .mark(let uid, let flag, let set): .mark(uid, flag.rawValue, set)
-    case .move(let uid, let to): .move(uid, to)
-    case .copy(let uid, let to): .copy(uid, to)
+    case .move(let uid, let to, let id): .move(uid, to, id)
+    case .copy(let uid, let to, let id): .copy(uid, to, id)
+    case .receipt(let id): .receipt(id)
     case .expunge(let uid): .expunge(uid)
     case .history(let folder, let above, let below, let known): .history(folder, above, below, known)
     }

@@ -44,7 +44,7 @@ extension MailboxWorker {
       let body = try await BodyReads.shared.load(scope) {
         try await MessageReader.read(id, from: source).presentation()
       }
-      try validate(row, in: inbox)
+      guard try await !bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
       return body
     }
     return try await content(row, in: inbox).0
@@ -108,7 +108,7 @@ extension MailboxWorker {
       let source = try await store.source()
       return try await BodyReads.shared.load(scope) {
         try await MessageReader.open(id, from: source, transfer: transfer) {
-          try await self.validate(row, in: inbox)
+          guard try await !self.bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
         }
       }
     }

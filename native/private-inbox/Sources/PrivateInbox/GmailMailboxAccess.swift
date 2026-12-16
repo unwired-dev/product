@@ -285,8 +285,24 @@ extension GmailMailboxAccess {
     case newest(Int, Int), from(UInt32), envelopes([UInt32]), flags([UInt32])
     case search(String, String, [(key: String, value: String)]), sent(String, String), idle(String, Int)
     case mark(UInt32, String, Bool)
-    case move(UInt32, String), copy(UInt32, String), expunge(UInt32)
+    case move(UInt32, String, String), copy(UInt32, String, String), expunge(UInt32), receipt(String)
     case history(String, UInt32, UInt32?, [UInt32])
+  }
+
+  // Only one queue head can be in flight per connection. Hold its answer before
+  // handle revalidation, without granting a stale worker access to the mailbox.
+  struct MoveReply {
+    let generation, profile, intent: String
+    let copied: Bool
+    let mapping: ImapCopy?
+  }
+
+  private func remember(_ intent: String, copied: Bool) -> @MainActor (ImapCopy?) -> Void {
+    { [self] mapping in
+      guard store.mailboxGenerations[connection]?.uuidString == generation else { return }
+      store.imapReplies[connection] = MoveReply(generation: generation, profile: profile,
+        intent: intent, copied: copied, mapping: mapping)
+    }
   }
 
   public func closeIMAP(_ session: String) {
@@ -309,7 +325,10 @@ extension GmailMailboxAccess {
         } onCancel: {
           Task { @MainActor in self.closeIMAP(session) }
         }
-        try Task.checkCancellation()
+        switch request {
+        case .move, .copy, .mark, .expunge: break
+        default: try Task.checkCancellation()
+        }
         return data
       }
     } catch {
@@ -365,12 +384,18 @@ extension GmailMailboxAccess {
       guard let flag = ImapStoredFlag(rawValue: flag) else { throw RegistrationError.unavailable }
       return try await store.imapStore(connection: connection, address: address, generation: generation,
         session: session, uid: uid, flag: flag, set: set)
-    case .move(let uid, let folder):
+    case .receipt(let id):
+      guard let reply = store.imapReplies[connection], reply.generation == generation,
+        reply.profile == profile, reply.intent == id else { return [:] }
+      var result = RegistrationStore.receiptReply(reply.mapping)
+      result["copied"] = reply.copied
+      return result
+    case .move(let uid, let folder, let id):
       return try await store.imapMove(connection: connection, address: address, generation: generation,
-        session: session, uid: uid, destination: folder)
-    case .copy(let uid, let folder):
+        session: session, uid: uid, destination: folder, received: remember(id, copied: false))
+    case .copy(let uid, let folder, let id):
       return try await store.imapCopy(connection: connection, address: address, generation: generation,
-        session: session, uid: uid, destination: folder)
+        session: session, uid: uid, destination: folder, received: remember(id, copied: true))
     case .expunge(let uid):
       return try await store.imapExpunge(connection: connection, address: address, generation: generation, session: session, uid: uid)
     }

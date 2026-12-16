@@ -49,6 +49,12 @@ public actor MailboxWorker {
     public let labelsLimited: Bool
     public let graphRoles: Set<String>
     public let imapRoles: [String: String]
+    fileprivate let imap: IMAPState?
+    public func permits(_ undo: Undo) -> Bool {
+      guard let imap else { return true }
+      return imap.pending?.contains { $0.id == undo.id.uuidString && $0.attempts == 0 } == true
+        || imap.relocations?.last { $0.from == undo.message.id }?.to != nil
+    }
     public let canMove: Bool
     public let failedFolders: Set<String>
     public let downloaded: Int
@@ -164,7 +170,7 @@ public actor MailboxWorker {
         blocked: blockedMove?.token ?? state.pending?.first.flatMap { $0.count >= 5 ? $0.id : nil },
         rejected: rejected, labels: state.labels ?? [],
         labelsLimited: state.labelsLimited == true, graphRoles: Set(roles.values),
-        imapRoles: imapRoles, canMove: folderState?.capabilities?.moves ?? (imap == nil), failedFolders: failedFolders,
+        imapRoles: imapRoles, imap: folderState, canMove: folderState?.capabilities?.moves ?? (imap == nil), failedFolders: failedFolders,
         downloaded: folders?.downloaded ?? progress?.downloaded ?? state.history?.current.segments.reduce(0) { $0 + $1.count } ?? 0,
         total: folders?.total ?? progress?.total ?? state.history?.total,
         complete: folders?.complete ?? progress?.complete ?? (state.history?.current.complete == true),
@@ -312,7 +318,7 @@ public actor MailboxWorker {
       try await changeIMAP { state in
         try state.undo(undo.id, original: undo.message, owner: owner)
       }
-      undoable[inbox.id] = nil
+      if undoable[inbox.id] == undo.id { undoable[inbox.id] = nil }
       return
     }
     undoable[inbox.id] = nil
@@ -797,7 +803,7 @@ extension MailboxWorker {
     let (base, original) = try await read()
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     if let imap, let state = original.imap {
-      let result = try await imap.search(query, in: state)
+      let result = try await imap.search(query)
       let (latest, _) = try await read()
       guard searches[inbox.id] == token, latest.revision == base.revision, !latest.cacheOnly,
         windows[inbox.id] != nil else { throw MailboxFailure.conflict }
@@ -916,10 +922,15 @@ extension MailboxWorker {
   private func dispatchIMAP(_ imap: IMAPReader, _ recovery: (UUID, Recovery)?) async throws {
     if let (token, recovery) = recovery {
       guard let blockedMove, token == blockedMove.token, recovery == .discard else { throw MailboxFailure.invalidated }
-      try await changeIMAP { state in
-        guard state.pending?.first?.id == blockedMove.id, state.pending?.first?.blocked == true
-        else { throw MailboxFailure.invalidated }
-        state.pending?.removeFirst()
+      if let head = try await read().1.imap?.pending?.first, head.id == blockedMove.id,
+        let answer = try await imap.recovered(head) {
+        try await settleIMAP(head, answer)
+      } else {
+        try await changeIMAP { state in
+          guard state.pending?.first?.id == blockedMove.id, state.pending?.first?.blocked == true
+          else { throw MailboxFailure.invalidated }
+          state.pending?.removeFirst()
+        }
       }
     }
     while true {
@@ -946,28 +957,36 @@ extension MailboxWorker {
           }
         }
       } catch is IMAPFailure {
+        guard head.copied == nil else { throw MailboxFailure.unavailable }
         outcome = .refused
       }
-      let settling: IMAPState.Settlement? = switch outcome {
-      case .applied(let copy): .init(item: head, absent: false, moved: copy)
-      case .absent: .init(item: head, absent: true, moved: nil)
-      case .copied, .refused: nil
+      // A definitive provider answer must reach the owner-checked commit
+      // even if the caller cancelled while waiting for it.
+      try await Task { try await self.settleIMAP(head, outcome) }.value
+    }
+  }
+
+  private func settleIMAP(_ head: IMAPState.Intent, _ outcome: IMAPReader.Outcome) async throws {
+    let settling: IMAPState.Settlement? = switch outcome {
+    case .applied(let copy): .init(item: head, absent: false, moved: copy)
+    case .absent: .init(item: head, absent: true, moved: nil)
+    case .copied, .refused: nil
+    }
+    try await changeIMAP(settling: settling) { current in
+      var expected = head
+      if head.action.destination != nil && current.pending?.first?.attempts == 1 { expected.attempts = 1 }
+      guard current.pending?.first == expected else { throw MailboxFailure.conflict }
+      if case .copied(let copy) = outcome {
+        current.pending?[0].copied = copy
+        return
       }
-      try await changeIMAP(settling: settling) { current in
-        var expected = head
-        if head.action.destination != nil && current.pending?.first?.attempts == 1 { expected.attempts = 1 }
-        guard current.pending?.first == expected else { throw MailboxFailure.conflict }
-        if case .copied(let copy) = outcome {
-          current.pending?[0].copied = copy
-          return
-        }
-        if let settling { current.finish(settling) }
-        else { current.pending?.removeFirst() }
-        if settling?.absent != false, head.quiet != true { rejected = UUID(uuidString: head.id) ?? UUID() }
-      }
-      if settling?.absent == false, let destination = head.action.destination {
-        movedInto.insert(destination)
-      }
+      if let settling { current.finish(settling) }
+      else { current.pending?.removeFirst() }
+    }
+    if case .copied = outcome { return }
+    if settling?.absent != false, head.quiet != true { rejected = UUID(uuidString: head.id) ?? UUID() }
+    if settling?.absent == false, let destination = head.action.destination {
+      movedInto.insert(destination)
     }
   }
 

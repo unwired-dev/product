@@ -35,11 +35,12 @@ final class ControlledImap: ImapProvider, @unchecked Sendable {
   // Sessions opened, in order; with `holdFolders`, a session's folder listing waits for its close.
   var holdFolders = false
   var sentFolder = false
+  var didMove: (@MainActor @Sendable () throws -> Void)?
   private var opened: [ControlledImapSession] = []
   func sessions() -> [ControlledImapSession] { lock.withLock { opened } }
   func open(_ account: ImapAccount, password: String) async throws -> any ImapSession {
     try record("open", password)
-    let session = ControlledImapSession(hold: holdFolders, sentFolder: sentFolder)
+    let session = ControlledImapSession(hold: holdFolders, sentFolder: sentFolder, didMove: didMove)
     lock.withLock { opened.append(session) }
     return session
   }
@@ -79,7 +80,12 @@ final class ControlledImapSession: ImapSession, @unchecked Sendable {
   private var ended = false
   private var issued: [String] = []
   private let sentFolder: Bool
-  init(hold: Bool, sentFolder: Bool = false) { self.hold = hold; self.sentFolder = sentFolder }
+  private let didMove: (@MainActor @Sendable () throws -> Void)?
+  init(hold: Bool, sentFolder: Bool = false, didMove: (@MainActor @Sendable () throws -> Void)? = nil) {
+    self.hold = hold
+    self.sentFolder = sentFolder
+    self.didMove = didMove
+  }
 
   var waiting: Bool { lock.withLock { held != nil || idling != nil } }
   var closed: Bool { lock.withLock { ended } }
@@ -134,6 +140,7 @@ final class ControlledImapSession: ImapSession, @unchecked Sendable {
   }
   func move(_ uid: UInt32, to destination: String) async throws -> ImapCopy? {
     command("move \(uid) \(destination)")
+    try await didMove?()
     return ImapCopy(uidValidity: 9, uid: 21)
   }
   func copy(_ uid: UInt32, to destination: String) async throws -> ImapCopy? {

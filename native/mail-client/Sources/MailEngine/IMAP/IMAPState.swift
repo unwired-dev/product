@@ -106,6 +106,10 @@ struct IMAPState: Codable, Sendable {
         guard item.action.destination == nil else { return nil }
         item.action.apply(to: &message)
       }
+      if message.recipients != nil && !folders.retainsRecipients(in: message.folder) {
+        message.recipients = nil
+        message.sentAt = nil
+      }
       return message.row
     }
   }
@@ -149,7 +153,9 @@ extension [IMAPState.Folder] {
   }
 
   func retainsRecipients(in name: String) -> Bool {
-    unique("sent") == name && !contains { $0.name == name && $0.roles.contains("all") }
+    unique("sent")?.utf8.elementsEqual(name.utf8) == true && !contains {
+      $0.name.utf8.elementsEqual(name.utf8) && $0.roles.contains("all")
+    }
   }
 
   func unique(_ role: String) -> String? {

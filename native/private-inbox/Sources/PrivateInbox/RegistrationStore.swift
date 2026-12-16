@@ -390,7 +390,13 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // Per connection, invalidates suspended mailbox work without treating concurrent token renewal
   // as a change of mailbox. Clearing it invalidates every connection's work.
   // Changing either closes the IMAP sessions they no longer authorize.
-  var mailboxGenerations: [String: UUID] = [:] { didSet { closeStaleImapSessions() } }
+  var mailboxGenerations: [String: UUID] = [:] {
+    didSet {
+      closeStaleImapSessions()
+      imapReplies = imapReplies.filter { mailboxGenerations[$0.key]?.uuidString == $0.value.generation }
+    }
+  }
+  var imapReplies: [String: GmailMailboxAccess.MoveReply] = [:]
   // Connections whose Gmail access verified in this process, and those open from cache only.
   var verifiedMailboxes: Set<String> = [] { didSet { closeStaleImapSessions() } }
   // Open IMAP sessions by their opaque handle, and the task closing abandoned ones.

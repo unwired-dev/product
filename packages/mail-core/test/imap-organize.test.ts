@@ -718,6 +718,45 @@ describe('organizing IMAP mail', () => {
     }
   });
 
+  it('leaves a move retryable if its Profile loses the mailbox during SELECT', async () => {
+    expect.hasAssertions();
+    const imap = organizedServer();
+    imap.deliver('INBOX', { subject: 'Hello' });
+    const queueOwner = {
+      account: 'account',
+      connection: 'imap-connection',
+      profile: 'work',
+    };
+    const selected = Promise.withResolvers<undefined>();
+    const resume = Promise.withResolvers<undefined>();
+    const inbox = createImapInbox(
+      {
+        ...imap.native,
+        imapSelect: async (...args) => {
+          const reply = await imap.native.imapSelect(...args);
+          selected.resolve(undefined);
+          await resume.promise;
+          return reply;
+        },
+      },
+      { queueOwner },
+    );
+    await inbox.load();
+    const moving = inbox.organize(inboxMessage(inbox.getSnapshot(), 'Hello'), {
+      kind: 'archive',
+      destination: 'Archive',
+    });
+    await selected.promise;
+    inbox.forget();
+    resume.resolve(undefined);
+    await moving;
+    expect(imap.server.changes).toStrictEqual([]);
+    const reopened = createImapInbox(imap.native, { queueOwner });
+    await reopened.load();
+    expect(imap.server.changes).toStrictEqual(['move INBOX 1 Archive']);
+    reopened.forget();
+  });
+
   it('blocks a lost move reply across relaunch until it is explicitly discarded, without replaying', async () => {
     expect.hasAssertions();
     const imap = organizedServer();

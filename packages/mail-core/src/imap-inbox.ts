@@ -2933,6 +2933,19 @@ export function createImapInbox(
             );
             return { outcome: 'moved', ...copied } as const;
           }
+          // A Profile change during preflight leaves a retryable intent. Only
+          // persist the no-replay marker when the move is ready to dispatch.
+          if (document === undefined) {
+            return yield* changedOwner;
+          }
+          yield* commit({
+            ...document,
+            pending: [
+              { ...head, attempts: 1 },
+              ...(document.pending ?? []).slice(1),
+            ],
+          });
+          yield* requireCurrent(scope);
           const request = {
             ...session,
             uid: message.uid,
@@ -2998,17 +3011,6 @@ export function createImapInbox(
         return undefined;
       }
       render();
-      // Persist dispatch before the network call so a crash cannot replay an unmapped move.
-      if (
-        moves(action) &&
-        head.copied === undefined &&
-        document !== undefined
-      ) {
-        yield* commit({
-          ...document,
-          pending: [{ ...head, attempts: 1 }, ...rest],
-        });
-      }
       return yield* apply(scope, head).pipe(
         Effect.catchIf(
           ({ kind }) => refused(kind),

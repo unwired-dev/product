@@ -105,17 +105,21 @@ extension IMAPReader {
   func backfill(_ state: inout IMAPState, folder: String, store: any GmailHistoryStore)
     async throws -> (files: [String: String], settled: Bool)
   {
-    let previous = state.history?.first { $0.folder.utf8.elementsEqual(folder.utf8) }
+    var previous = state.history?.first { $0.folder.utf8.elementsEqual(folder.utf8) }
     var known = [IMAPState.Message]()
-    if let previous, let index = previous.checking {
-      known = try await previous.page(index, from: store)
+    if let pass = previous, let index = pass.checking {
+      do { known = try await pass.page(index, from: store) }
+      catch MailboxFailure.unavailable, is DecodingError {
+        // Replace the broken pass only after the server returns a fresh first page.
+        previous = nil
+      }
     }
     let data = try await transport.imap(.history(folder, above: previous?.above ?? 1, below: previous?.below,
       known: known.map(\.uid)), session: "")
     guard let page = try? JSONDecoder().decode(Page.self, from: data), page.uidValidity > 0,
       page.uidNext > 0, page.total >= 0 else { throw MailboxFailure.unavailable }
-    state.history?.removeAll { $0.folder == folder }
-    state.mailboxes.removeAll { $0.name == folder && $0.cache.uidValidity != page.uidValidity }
+    state.history?.removeAll { $0.folder.utf8.elementsEqual(folder.utf8) }
+    state.mailboxes.removeAll { $0.name.utf8.elementsEqual(folder.utf8) && $0.cache.uidValidity != page.uidValidity }
     if let previous, previous.uidValidity != page.uidValidity { return ([:], false) }
     var history = previous ?? IMAPState.History(folder: folder, uidValidity: page.uidValidity,
       top: page.uidNext, above: 1, below: page.uidNext, total: page.total)

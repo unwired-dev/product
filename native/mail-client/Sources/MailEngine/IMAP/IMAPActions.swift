@@ -108,6 +108,7 @@ extension IMAPReader {
   private struct Selected: Decodable { let uidValidity: UInt32 }
   private struct Receipt: Decodable {
     let uid, uidValidity: UInt32?
+    let copied: Bool?
     var mapping: IMAPState.Copy? {
       guard let uid, let uidValidity, uid > 0, uidValidity > 0 else { return nil }
       return .init(uidValidity: uidValidity, uid: uid)
@@ -115,10 +116,22 @@ extension IMAPReader {
   }
   private struct Empty: Decodable {}
 
+  func recovered(_ item: IMAPState.Intent) async throws -> Outcome? {
+    guard item.blocked else { return nil }
+    let data = try await transport.imap(.receipt(item.id), session: "")
+    let reply = try JSONDecoder().decode(Receipt.self, from: data)
+    guard let copied = reply.copied else { return nil }
+    if !copied { return .applied(reply.mapping) }
+    return reply.mapping.map(Outcome.copied)
+  }
+
   // Commit a move attempt only once SELECT and LIST have confirmed its target.
   // Never replay it unless a durable COPYUID narrows the work to source deletion.
   func apply(_ item: IMAPState.Intent, prepare: @Sendable () async throws -> Void) async throws -> Outcome {
-    guard !item.blocked else { throw MailboxFailure.unavailable }
+    if item.blocked {
+      guard let reply = try await recovered(item) else { throw MailboxFailure.unavailable }
+      return reply
+    }
     return try await session { session in
       let message = item.message
       let capabilities = try await session.capabilities()
@@ -126,22 +139,32 @@ extension IMAPReader {
         let reply: Flags = try await session.read(.flags([uid]))
         return reply.flags.first { $0.uid == uid }?.flags
       }
+      var destinationValid = true
       if let destination = item.action.destination {
         let listing = try await session.listing()
-        guard listing.folders.contains(where: { $0.selectable && $0.name.utf8.elementsEqual(destination.utf8) }),
-          item.action.role.map({ listing.folders.resolving(transport.imapChoices).unique($0) == destination }) ?? true
-        else { return .refused }
+        destinationValid = listing.folders.contains { $0.selectable && $0.name.utf8.elementsEqual(destination.utf8) }
+          && (item.action.role.map { listing.folders.resolving(transport.imapChoices).unique($0) == destination } ?? true)
         if let copy = item.copied {
           guard capabilities.contains("UIDPLUS") else { throw MailboxFailure.unavailable }
-          let target: Selected = try await session.read(.examine(destination))
-          guard target.uidValidity == copy.uidValidity, let current = try await flags(copy.uid),
-            !current.contains(where: { $0.lowercased() == "\\deleted" }) else { return .refused }
-        } else if capabilities.isDisjoint(with: ["MOVE", "UIDPLUS"]) { return .refused }
+          if destinationValid {
+            do {
+              let target: Selected = try await session.read(.examine(destination))
+              let current = target.uidValidity == copy.uidValidity ? try await flags(copy.uid) : nil
+              destinationValid = current?.contains { $0.lowercased() == "\\deleted" } == false
+            } catch IMAPFailure.missingFolder { destinationValid = false }
+          }
+        } else if !destinationValid || capabilities.isDisjoint(with: ["MOVE", "UIDPLUS"]) { return .refused }
       }
       let selected: Selected = try await session.read(.select(message.folder))
       guard selected.uidValidity == message.uidValidity else { return .refused }
-      guard try await flags(message.uid) != nil else {
-        return item.copied == nil ? .absent : .applied(item.copied)
+      guard let source = try await flags(message.uid) else {
+        return item.copied == nil || !destinationValid ? .absent : .applied(item.copied)
+      }
+      if !destinationValid {
+        // STORE may have succeeded before UID EXPUNGE lost its reply. Keep the
+        // COPYUID until resolved. Never remove another client's deletion flag.
+        if source.contains(where: { $0.lowercased() == "\\deleted" }) { throw MailboxFailure.unavailable }
+        return .refused
       }
       if let flag = item.action.flag {
         let _: Empty = try await session.read(.mark(message.uid, flag: flag, set: item.action.set))
@@ -155,10 +178,10 @@ extension IMAPReader {
       }
       try await prepare()
       if capabilities.contains("MOVE") {
-        let reply: Receipt = try await session.read(.move(message.uid, to: destination))
+        let reply: Receipt = try await session.read(.move(message.uid, to: destination, intent: item.id))
         return .applied(reply.mapping)
       }
-      let reply: Receipt = try await session.read(.copy(message.uid, to: destination))
+      let reply: Receipt = try await session.read(.copy(message.uid, to: destination, intent: item.id))
       guard let copy = reply.mapping else { throw MailboxFailure.unavailable }
       return .copied(copy)
     }

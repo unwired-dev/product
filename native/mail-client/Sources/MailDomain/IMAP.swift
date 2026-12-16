@@ -8,7 +8,8 @@ public enum IMAPRequest: Sendable {
   case search(String, text: String, fields: [(key: String, value: String)]), sent(String, messageID: String)
   case idle(String, seconds: Int)
   case mark(UInt32, flag: Flag, set: Bool)
-  case move(UInt32, to: String), copy(UInt32, to: String), expunge(UInt32)
+  case move(UInt32, to: String, intent: String), copy(UInt32, to: String, intent: String), expunge(UInt32)
+  case receipt(String)
   case history(String, above: UInt32, below: UInt32?, known: [UInt32])
 
   public enum Flag: String, Sendable { case seen, flagged, deleted }
