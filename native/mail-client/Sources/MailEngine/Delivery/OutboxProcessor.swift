@@ -12,8 +12,10 @@ import MailDomain
   // draft between the native upload and the durable handoff.
   private static var preparing = Set<String>()
   let repository: DraftRepository
-  private let vault: any DeliveryOperations
-  private let now: () -> Double
+  let vault: any DeliveryOperations
+  let now: () -> Double
+  var confirming = Set<[String]>()
+  var responding = Set<[String]>()
   private var running: Task<Void, Never>?
   private var wake: Task<Void, Never>?
   private var nextWake: Double?
@@ -33,7 +35,8 @@ import MailDomain
 
   public func list(profile: String) async throws -> [OutboxEntry] {
     try await repository.read().document.entries.filter {
-      try vault.profile($0.draft.connection) == profile
+      try vault.profile($0.draft.connection) == profile &&
+        ($0.unsubscribe == nil || ($0.unsubscribe?.profile == profile && $0.unsubscribe?.account == vault.accountID))
     }
   }
 
@@ -83,6 +86,7 @@ import MailDomain
   }
 
   public func undo(_ entry: OutboxEntry, profile: String, acknowledgingUnknown: Bool = false) async throws -> Draft {
+    guard entry.editable else { throw DraftFailure.stale }
     var attempted: Draft?
     do {
       _ = try await repository.update { document in
@@ -147,7 +151,7 @@ import MailDomain
     nextWake = nil
   }
 
-  private func schedule(at date: Double) {
+  func schedule(at date: Double) {
     guard active, date < (nextWake ?? .infinity) else { return }
     wake?.cancel()
     nextWake = date
@@ -197,7 +201,9 @@ import MailDomain
         }
         retryAt[entry.id] = nil
         do {
-          if let known = answers[entry.id] {
+          if let at = entry.unsubscribe?.sentAt {
+            try await completeRequest(entry, at: at)
+          } else if let known = answers[entry.id] {
             try await record(known.answer, for: known.entry, permitted: permitted)
           } else if (entry.state == .waiting || entry.state == .queued) && now() < entry.sendAt {
             schedule(at: entry.sendAt)
@@ -225,7 +231,13 @@ import MailDomain
   }
 
   private func verified(_ entry: OutboxEntry) async throws -> DeliveryMailbox {
+    if let request = entry.unsubscribe {
+      guard request.account == vault.accountID, try vault.profile(entry.draft.connection) == request.profile else {
+        throw DeliveryFailure.mailbox
+      }
+    }
     guard let provider = try vault.sender(entry.draft.connection)?.provider,
+      entry.invitation == nil || provider == .imap,
       (provider == .gmail) == (entry.messageId == nil) else { throw DeliveryFailure.mailbox }
     return try await verified(entry.draft.connection, address: entry.draft.from, epoch: entry.epoch, provider: provider)
   }
@@ -343,7 +355,7 @@ import MailDomain
     }
   }
 
-  private func requireSent(_ mailbox: DeliveryMailbox) async throws {
+  func requireSent(_ mailbox: DeliveryMailbox) async throws {
     guard let smtp = vault as? any SMTPDelivery else { throw DeliveryFailure.mailbox }
     let imap = IMAPReader(transport: try smtp.imap(mailbox))
     try await imap.session { session in
@@ -429,6 +441,11 @@ import MailDomain
   // conversion to unknown cannot erase it. A new process has no such proof.
   private func record(_ answer: DeliveryAnswer, for entry: OutboxEntry, permitted: @escaping @MainActor () -> Bool) async throws {
     answers[entry.id] = (entry, answer)
+    if case .sent = answer, !entry.editable {
+      try await completeRequest(entry, at: now().rounded(.down))
+      answers[entry.id] = nil
+      return
+    }
     let (_, recorded) = try await repository.update { document in
       guard let current = try document.entries.first(where: { $0.matches(entry) }),
         current.state == .sending || current.state == .unknown || (current.state == .filing && entry.state == .filing) else { return false }

@@ -88,7 +88,7 @@ public actor MailboxWorker {
   private var failedFolders = Set<String>()
   private var categoryWaiters: [CheckedContinuation<Void, Never>]?
   private var historyRun = GraphReader.HistoryRun()
-  private let owner: MailboxOwner
+  let owner: MailboxOwner
   private let now: @Sendable () -> Int64
   private var windows: [UUID: AsyncStream<Snapshot>.Continuation] = [:]
   private var searches = [UUID: UUID]()

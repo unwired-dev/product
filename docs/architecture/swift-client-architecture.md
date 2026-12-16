@@ -677,6 +677,30 @@ host controls remain with the corresponding migration steps.
 Keep the [maintained reader contract](../gmail-inbox.md#mime-inline-images)
 and [IMAP recovery behavior](../imap-mailboxes.md#reading) for qualification.
 
+### Message actions
+
+[MessageReader](../../native/mail-client/Sources/MailEngine/Reader/MessageReader.swift)
+binds actions to the open row, window and connection. It forwards organization
+commands to the same worker as the Inbox. The native host supplies the
+confirmation, export and print panels. Export rechecks a downloaded attachment
+and releases the protected copy when the panel finishes or cancels. Print uses
+the passive reader document or escaped text without fetching resources.
+
+[Invitation responses](../../native/mail-client/Sources/MailEngine/Reader/InvitationResponses.swift)
+use the [maintained revision key](../invitation-responses.md). Gmail and Graph
+save an unknown result before submitting the reply directly. Check Again
+looks for the frozen boundary in Gmail Sent or the Message-ID in Sent Items.
+IMAP needs SMTP and an unambiguous Sent folder. Its replies and
+[emailed unsubscribe requests](../../native/mail-client/Sources/MailEngine/Delivery/MessageRequests.swift)
+use the existing Outbox claim, Undo window and recovery. Their rows are never
+editable Drafts. One-click requests use the vault's isolated
+[unsubscribe transport](../unsubscribe.md) only after confirmation.
+
+[Swift replays](../../native/mail-client/Tests/MailClientTests/MessageActionTests.swift)
+exercise these operations with synthetic providers. Native panels, signed
+live-account journeys and upgrade and rollback qualification remain separate
+from the engine tests. The maintained readers still own the shipping controls.
+
 ### Draft persistence
 
 For [#4279](https://github.com/unwired-dev/product/issues/4279), share one
@@ -792,6 +816,7 @@ accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) 
 
 | Ledger entry              | Last consumers to check                                                                                              | Shared owner and evidence to keep                                                                                                                                                                                                                                                                     |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reader actions            | Both maintained invitation cards, unsubscribe banners, Outbox rows and native print and export bridges               | [Message actions](#message-actions). Keep malformed input, interrupted response, confirmation, Undo, cancellation and connection replacement tests.                                                                                                                                                   |
 | On-device assistance      | Both maintained readers, composers, Settings and the qualification runner                                            | [Shared session and Apple providers](#on-device-assistance-and-translation). Keep consent, stale result, input privacy, installed-language and Undo checks.                                                                                                                                           |
 | Settings and reporting    | Both maintained Settings hosts, localization bundle, reporting bootstrap and collector                               | [Shared owners and evidence](#settings-language-and-diagnostics). Keep native projection and cancellation checks.                                                                                                                                                                                     |
 | Private Sync and Profiles | Expo and React Native macOS registration, devices and Profile settings                                               | [Shared coordinators](#trusted-devices-private-sync-and-profile-assignment) and hosted Keychain scenarios cover admission, recovery, rotation, stale reads and ownership conflicts. Keep vault and older-ciphertext tests.                                                                            |

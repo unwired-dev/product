@@ -4,13 +4,19 @@ import MailDomain
 /// The tree lives only while selecting or extracting parts. No descriptor holds a body slice.
 package struct MIMEMessage {
   private let root: MIMEPart
+  package var headers: ActionHeaders { root.fields.actions }
   package var sender: String? { root.fields.sender }
   private let html: MIMEPart?
   private let images: [String: MIMEPart]
 
   package init(_ input: MIMEInput) throws {
-    var parser = MIMEParser(bytes: input.bytes)
-    root = try parser.parse(input.bytes.indices)
+    try self.init(bytes: input.bytes)
+  }
+
+  package init(bytes: Data) throws {
+    guard bytes.count <= 40 * 1024 * 1024 else { throw MIMEFailure.limit }
+    var parser = MIMEParser(bytes: bytes)
+    root = try parser.parse(bytes.indices)
     let path = root.readable("text/html") ?? []
     html = path.last
     var found: [String: MIMEPart] = [:]

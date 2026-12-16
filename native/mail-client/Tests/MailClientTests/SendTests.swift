@@ -11,8 +11,29 @@ import Testing
 
 // Only storage, time, Convex and providers are synthetic. Each restart discards
 // every engine object. The provider accepts duplicates so the trace exposes them.
-@MainActor final class DeliveryFixture: DraftFixture, SMTPDelivery {
-  let server = IMAPFixture()
+@MainActor final class DeliveryFixture: DraftFixture, SMTPDelivery, UnsubscribeOperations {
+  var requestsDocument: String?
+  var requestsRevision = 0
+  var clicks = [URL]()
+  var clickResult = UnsubscribeOutcome.sent
+  var refuseReceipt = false
+  func receivingAddress(_ scope: MailboxScope) throws -> String {
+    guard !removed, scope.connection.epoch == epoch else { throw DeliveryFailure.mailbox }
+    return "from@example.org"
+  }
+  func requests() -> (revision: Int, document: String?) { (requestsRevision, requestsDocument) }
+  func saveRequests(_ document: String, expected: Int) throws {
+    guard !refuseReceipt, requestsRevision == expected else { throw DraftFailure.unavailable }
+    requestsDocument = document
+    requestsRevision += 1
+  }
+  func oneClick(_ url: URL, scope: MailboxScope) async -> UnsubscribeOutcome {
+    guard !removed, scope.connection.epoch == epoch else { return .failed }
+    clicks.append(url)
+    return clickResult
+  }
+
+  let server = IMAPFixture(account: "account")
   var recipients = [String]()
   var appended = [FrozenMessage]()
 
@@ -50,6 +71,7 @@ import Testing
   var access = SessionMailbox.Access.verified
   var epoch = "original"
   var removed = false
+  var receiveOnly = false
   var verifications = 0
   var claims = [String]()
   var claimedElsewhere = false
@@ -81,7 +103,7 @@ import Testing
   }
 
   func sender(_ connection: String) throws -> DeliveryMailbox? {
-    guard !removed else { return nil }
+    guard !removed, !receiveOnly else { return nil }
     return DeliveryMailbox(connection: connection, address: "from@example.org", epoch: epoch,
       generation: "session", provider: provider, access: access)
   }

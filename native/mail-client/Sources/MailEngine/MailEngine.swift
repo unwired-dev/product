@@ -2,6 +2,8 @@ import Foundation
 import MailContent
 import MailDomain
 
+typealias ReaderContent = (ReaderBody, [ReceivedAttachment], MailboxFailure?, String?, ActionHeaders?)
+
 struct CachedBody: Codable {
   struct Image: Codable {
     let contentId, mimeType, data: String
@@ -17,6 +19,8 @@ struct CachedBody: Codable {
   let excluded: Bool?
   let images: Images?
   let attachments: [ReceivedAttachment]?
+  var calendar: String?
+  var headers: ActionHeaders?
 
   func presentation() -> (body: ReaderBody, complete: Bool) {
     let admitted = images?.admitted ?? []
@@ -65,7 +69,7 @@ extension MailboxWorker {
     return body
   }
 
-  private func content(_ row: Row, in inbox: Inbox) async throws -> (ReaderBody, [ReceivedAttachment], MailboxFailure?) {
+  private func content(_ row: Row, in inbox: Inbox) async throws -> ReaderContent {
     try validate(row, in: inbox)
     let id = row.message.id
     guard graph == nil || GraphReader.valid(id) else { throw MailboxFailure.invalidated }
@@ -75,8 +79,15 @@ extension MailboxWorker {
     let saved = cached?.presentation()
     try Task.checkCancellation()
     guard let graph else {
-      guard let saved else { throw MailboxFailure.unavailable }
-      return (saved.body, [], nil)
+      if let saved { return (saved.body, cached?.attachments ?? [], nil, cached?.calendar, cached?.headers) }
+      guard imap == nil, let source = mailbox as? any GmailSource, try await !bodyAccess(row, in: inbox).cacheOnly else {
+        throw MailboxFailure.unavailable
+      }
+      let mime = try await BodyReads.shared.load(scope) {
+        try await MIMEMessage(bytes: source.source(id: id))
+      }
+      guard try await !bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
+      return try (mime.presentation(), mime.attachments(), nil, try? mime.calendar(), mime.headers)
     }
     let access = try await bodyAccess(row, in: inbox)
     // Older v2 descriptors have only the MIME path. Refresh them before
@@ -85,7 +96,7 @@ extension MailboxWorker {
     let files = identified ? (cached?.attachments ?? []) : []
     let fallback = saved?.body
     let readable = fallback?.rich != nil || fallback?.plainText.isEmpty == false || !files.isEmpty
-    if let fallback, readable, access.cacheOnly || identified && saved?.complete == true { return (fallback, files, nil) }
+    if let fallback, readable, access.cacheOnly || identified && saved?.complete == true { return (fallback, files, nil, cached?.calendar, cached?.headers) }
     guard !access.cacheOnly else { throw MailboxFailure.unavailable }
     do {
       let result = try await BodyReads.shared.load(scope) {
@@ -96,30 +107,37 @@ extension MailboxWorker {
     } catch let failure as MailboxFailure where failure == .unavailable || failure == .authorizationRequired {
       guard let fallback, readable else { throw failure }
       _ = try await bodyAccess(row, in: inbox)
-      return (fallback, files, failure)
+      return (fallback, files, failure, cached?.calendar, cached?.headers)
     }
   }
 
   public func presentation(
     _ row: Row, in inbox: Inbox, transfer: @escaping @Sendable () -> any RemoteImages
   ) async throws -> MessageReader {
+    let context = MessageReader.Context(worker: self, row: row, inbox: inbox, profile: owner.profile)
     if imap != nil, let store = mailbox as? any IMAPBodyStore, try await !bodyAccess(row, in: inbox).cacheOnly {
       let id = try imapID(row, in: inbox)
       let source = try await store.source()
       return try await BodyReads.shared.load(scope) {
-        try await MessageReader.open(id, from: source, transfer: transfer) {
+        try await MessageReader.open(id, from: source, context: context, transfer: transfer) {
           guard try await !self.bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
         }
       }
     }
-    let (body, files, failure) = try await content(row, in: inbox)
+    let (body, files, failure, calendar, headers) = try await content(row, in: inbox)
     try validate(row, in: inbox)
-    let downloads = graph.map { graph in
-      MessageReader.Downloads(store: graph.transport) { try await graph.download($0, message: row.message.id) }
+    var downloads: MessageReader.Downloads?
+    if let graph {
+      downloads = .init(store: graph.transport) { try await graph.download($0, message: row.message.id) }
+    } else if imap == nil, let source = mailbox as? any GmailSource {
+      downloads = .init(store: source) { descriptor in
+        let mime = try await MIMEMessage(bytes: source.source(id: row.message.id))
+        return try mime.download(descriptor)
+      }
     }
     return MessageReader(body: body, sender: row.message.address, attachments: files,
-      attachmentFailure: failure, downloads: downloads, transfer: transfer) {
-      try await self.validate(row, in: inbox)
+      attachmentFailure: failure, downloads: downloads, context: context, calendar: calendar, headers: headers, transfer: transfer) {
+      _ = try await self.bodyAccess(row, in: inbox)
     }
   }
 }

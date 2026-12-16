@@ -91,7 +91,15 @@ func failure(_ error: any Error) -> MailboxFailure {
   }
 }
 
-extension AppleMailbox {
+extension AppleMailbox: GmailSource, AttachmentExport {
+  public func exportURL(_ file: String) async throws -> URL {
+    do { return try await access.exportURL(file) } catch { throw failure(error) }
+  }
+
+  public func source(id: String) async throws -> Data {
+    do { return try await access.source(id: id) } catch { throw failure(error) }
+  }
+
   public func graph(_ request: GraphRequest) async throws(MailboxFailure) -> GmailReply {
     let operation: GmailMailboxAccess.GraphRequest
     switch request {

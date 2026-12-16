@@ -2,8 +2,7 @@ import Foundation
 import MailContent
 import MailDomain
 
-// The ordinary delivery subset of draft-model.ts. Keep special
-// requests and newer shapes opaque to this processor and intact on every CAS.
+// Keep unsupported shapes opaque and intact on every CAS.
 public struct OutboxEntry: Codable, Equatable, Sendable {
   public enum State: String, Codable, Sendable { case waiting, queued, sending, filing, unknown, failed }
   enum Claim: String, Codable { case requested, held }
@@ -13,11 +12,14 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
   public let sendAt: Double
   let epoch: String?
   public internal(set) var state: State
+  public internal(set) var invitation: InvitationRecord?
+  public internal(set) var unsubscribe: ListRequest?
+  public var editable: Bool { invitation == nil && unsubscribe == nil }
   var claim: Claim?
   public internal(set) var problem: DeliveryFailure?
 
   func matches(_ other: Self) -> Bool {
-    id == other.id && message == other.message && epoch == other.epoch && sendAt == other.sendAt && draft == other.draft
+    invitation == other.invitation && unsubscribe == other.unsubscribe && id == other.id && message == other.message && epoch == other.epoch && sendAt == other.sendAt && draft == other.draft
   }
 
   func moving(to state: State, _ problem: DeliveryFailure? = nil) -> Self {
@@ -78,7 +80,7 @@ extension DraftDocument {
       try rows.compactMap { row in
         let data = try JSONSerialization.data(withJSONObject: row)
         guard let entry = try? decodeDraftValue(OutboxEntry.self, data),
-          entry.id == entry.draft.id, entry.sendAt.isFinite, entry.message.size >= 0,
+          entry.validPurpose, entry.id == entry.draft.id, entry.sendAt.isFinite, entry.message.size >= 0,
           entry.boundary != nil || entry.messageId != nil,
           entry.state != .filing || entry.messageId != nil,
           entry.state != .waiting || entry.claim == nil,

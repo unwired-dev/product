@@ -62,6 +62,12 @@
               graph.deliver({subject:'Photo',body:{contentType:'html',content:'<img src="cid:picture">'},
                 attachments:[{name:'photo.png',contentType:'image/png',isInline:true,contentId:'picture',
                   bytes:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==','base64')}]})
+              graph.deliver({subject:'Meeting',calendar:[
+                'BEGIN:VCALENDAR','VERSION:2.0','METHOD:REQUEST','BEGIN:VEVENT','UID:project',
+                'DTSTART:20261103T120000Z','ORGANIZER:mailto:pat@example.org',
+                'ATTENDEE:mailto:from@example.org','END:VEVENT','END:VCALENDAR'].join('\\r\\n'),
+                headers:[{name:'List-Id',value:'Team <team.example.org>'},
+                 {name:'List-Unsubscribe',value:'<mailto:unsubscribe@example.org>'}]})
               graph.deliver({subject:'Transient',folder:'archive'})
             }
             if (command === 'expire') {graph.expireDelta(); graph.deliver({subject:'Arrival'})}
@@ -302,6 +308,10 @@
     let inbox = try await worker.open(profile: "personal")
     try await worker.refresh(allowBackfill: { false })
     let rows = try await snapshot(inbox).rows
+    let meeting = try #require(rows.first { $0.message.subject == "Meeting" })
+    let request = try await worker.presentation(meeting, in: inbox) { NoImages() }
+    #expect(request.invitation?.uid == "project")
+    #expect(request.unsubscribe?.identity == "team.example.org")
     let styled = try #require(rows.first { $0.message.subject == "Styled" })
     #expect(try await worker.reader(styled, in: inbox).plainText == "Hello & welcome")
     let hit = try #require(try await worker.search("Transient", in: inbox).first)

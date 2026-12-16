@@ -7,7 +7,13 @@ extension GraphReader {
     struct Content: Decodable { let contentType, content: String }
     let id: String
     let body: Content
+    struct Header: Decodable { let name, value: String }
     let hasAttachments: Bool?
+    let type, internetMessageId: String?
+    let internetMessageHeaders: [Header]?
+    enum CodingKeys: String, CodingKey {
+      case id, body, hasAttachments, internetMessageId, internetMessageHeaders, type = "@odata.type"
+    }
   }
 
   private struct File: Decodable {
@@ -68,8 +74,8 @@ extension GraphReader {
     return try await bytes(message, file: file, limit: 25 * 1024 * 1024)
   }
 
-  func body(_ id: String, revision: MailboxRevision?) async throws -> (ReaderBody, [ReceivedAttachment], MailboxFailure?) {
-    let url = Self.root + "messages/\(id)?$select=id,body,hasAttachments"
+  func body(_ id: String, revision: MailboxRevision?) async throws -> ReaderContent {
+    let url = Self.root + "messages/\(id)?$select=id,body,hasAttachments,internetMessageId,internetMessageHeaders"
     let message: Body = try decode(await request(.read(url)))
     guard message.id == id, ["html", "text"].contains(message.body.contentType) else {
       throw MailboxFailure.unavailable
@@ -84,6 +90,25 @@ extension GraphReader {
     if message.hasAttachments == true || !references.isEmpty {
       do { metadata = try await files(id) }
       catch MailboxFailure.unavailable { failure = .unavailable }
+      catch MailboxFailure.authorizationRequired { failure = .authorizationRequired }
+    }
+    var headers = ActionHeaders(Dictionary(grouping: message.internetMessageHeaders ?? []) {
+      $0.name.lowercased()
+    }.mapValues { $0.map(\.value) })
+    if let id = message.internetMessageId, id.utf8.count <= 998 { headers.messageId = id }
+    var calendar: String?
+    if failure == nil {
+      do {
+        if let file = metadata.first(where: { $0.contentType?.lowercased() == "text/calendar" })
+          ?? metadata.first(where: { $0.contentType?.lowercased() == "application/ics" }), file.size <= 256 * 1024 {
+          calendar = String(decoding: try await bytes(id, file: file, limit: 256 * 1024), as: UTF8.self)
+        } else if ["#microsoft.graph.eventMessageRequest", "#microsoft.graph.eventMessage", "#microsoft.graph.eventMessageCancellation"].contains(message.type),
+          metadata.reduce(0, { $0 + min($1.size, 4_194_305) }) <= 4_194_304 {
+          let reply = try await request(.read(Self.root + "messages/\(id)/$value"))
+          guard reply.status == 200 else { throw MailboxFailure.unavailable }
+          calendar = try? MIMEMessage(bytes: Data(reply.body.utf8)).calendar()
+        }
+      } catch MailboxFailure.unavailable { failure = .unavailable }
       catch MailboxFailure.authorizationRequired { failure = .authorizationRequired }
     }
     let listed = failure == nil
@@ -116,11 +141,11 @@ extension GraphReader {
     }
     if let revision, let store = transport as? any GraphBodyStore {
       let cached = CachedBody(version: 2, id: id, text: text, html: html, excluded: nil,
-        images: listed ? resolved : nil, attachments: listed ? attachments : nil)
+        images: listed ? resolved : nil, attachments: listed ? attachments : nil, calendar: calendar, headers: headers)
       let data = try JSONEncoder().encode(cached)
       do { try await store.cache(String(decoding: data, as: UTF8.self), id: id, revision: revision) }
       catch MailboxFailure.conflict { } // The worker revalidates the row before presenting these bytes.
     }
-    return (rendered, attachments, failure)
+    return (rendered, attachments, failure, calendar, headers)
   }
 }

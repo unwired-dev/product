@@ -231,8 +231,25 @@ extension GmailMailboxAccess {
     }
   }
 
+  public func source(id: String) async throws -> Data {
+    guard provider == .gmail, Self.validMessage(id) else { throw PrivateInboxError.mailboxInvalidated }
+    return try await perform(preflight: false) {
+      let result = try await store.gmail(path: "messages/\(id)", query: [.init(name: "format", value: "raw")],
+        connection: connection, address: owner.address, generation: generation, gate: gate)
+      struct Message: Decodable { let id, raw: String }
+      guard result["status"] as? Int == 200, let text = result["body"] as? String,
+        let message = try? JSONDecoder().decode(Message.self, from: Data(text.utf8)),
+        message.id == id, message.raw.utf8.count <= 4 * ((40 * 1024 * 1024 + 2) / 3)
+      else { throw PrivateInboxError.unavailable }
+      var base64 = message.raw.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+      while !base64.utf8.count.isMultiple(of: 4) { base64 += "=" }
+      guard let bytes = Data(base64Encoded: base64), bytes.count <= 40 * 1024 * 1024 else { throw PrivateInboxError.unavailable }
+      return bytes
+    }
+  }
+
   public func save(name: String, bytes: Data, protecting files: Set<String>) async throws -> String {
-    guard isMicrosoft else { throw PrivateInboxError.mailboxInvalidated }
+    guard !isIMAP else { throw PrivateInboxError.mailboxInvalidated }
     var saved: String?
     do {
       return try await perform(preflight: false) {
@@ -250,6 +267,12 @@ extension GmailMailboxAccess {
     } catch {
       if let saved { try await discard(saved) }
       throw error
+    }
+  }
+
+  public func exportURL(_ file: String) async throws -> URL {
+    try await perform(preflight: true) {
+      try await store.attachmentFile(connection: connection, address: owner.address, generation: generation, file: file)
     }
   }
 

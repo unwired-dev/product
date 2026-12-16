@@ -242,3 +242,14 @@ private func destination(_ raw: String) -> URLComponents? {
   }
   return url
 }
+
+package func printedMessage(_ message: InboxMessage, body: ReaderBody) -> String {
+  let heading = """
+    <header><h1>\(escaped(message.subject))</h1>
+    <p>\(escaped(message.sender)) &lt;\(escaped(message.address))&gt;<br>\(escaped(message.receivedAt))</p></header>
+    """
+  if let rich = body.rich, let tag = rich.document.range(of: "<body>") {
+    return rich.document[..<tag.upperBound] + heading + rich.document[tag.upperBound...]
+  }
+  return "<!doctype html><meta charset=\"utf-8\">" + heading + "<pre>" + escaped(body.plainText) + "</pre>"
+}

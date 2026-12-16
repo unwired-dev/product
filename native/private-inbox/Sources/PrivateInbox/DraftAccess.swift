@@ -58,6 +58,39 @@ import Foundation
     try await local { try $0.openDraftDocument(owner: $1) }
   }
 
+  public func unsubscribeRequests() async throws -> (revision: Int, document: String?) {
+    try await local { try $0.openUnsubscribeRequestDocument(owner: $1) }
+  }
+
+  public func saveUnsubscribeRequests(_ document: String, expected: Int) async throws {
+    _ = try await local { try $0.commitUnsubscribeRequestDocument(owner: $1, expectedRevision: expected, document: document) }
+  }
+
+  public func receivingAddress(connection: String, generation: String, epoch: String?) throws -> String {
+    try validate()
+    guard let mailbox = try store.saved().connection(connection), mailbox.epoch == epoch,
+      store.mailboxGeneration(connection).uuidString == generation else { throw PrivateInboxError.mailboxInvalidated }
+    return mailbox.receipt.address
+  }
+
+  public func oneClick(_ url: URL, connection: String, generation: String) async -> String {
+    #if UNWIRED_REGISTRATION_MOCK || UNWIRED_ASSISTANCE_MOCK || UNWIRED_ASSISTANCE_QUALIFICATION
+      return "failed"
+    #else
+      let budget = RemoteContentBudget(bytes: 1024 * 1024)
+      let fetcher = RemoteContentFetcher(exchange: { [self] destination in
+        guard await current(connection, generation: generation) else { throw RemoteContentError.unavailable }
+        return try await RemoteTransport(budget: budget).exchange(destination)
+      }, budget: budget)
+      return await OneClickUnsubscribe(fetcher: fetcher).send(url).rawValue
+    #endif
+  }
+
+  private func current(_ connection: String, generation: String) -> Bool {
+    guard !Task.isCancelled, (try? validate()) != nil, (try? store.saved().connection(connection)) != nil else { return false }
+    return store.mailboxGeneration(connection).uuidString == generation
+  }
+
   public func reminders() async throws -> (revision: Int, document: String?) {
     try await local { try $0.openSendReminderDocument(owner: $1) }
   }
