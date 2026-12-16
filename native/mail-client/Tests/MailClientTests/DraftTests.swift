@@ -320,7 +320,8 @@ func ambiguousCopyCannotTakeOverTheDeletedDraft(tag: String, timestamps: [Double
   #expect(try await reader.bytes(for: complete) == data)
 }
 
-@Test @MainActor func pendingDraftOpenKeepsBytesAcrossPeerDeletion() async throws {
+@Test(arguments: [false, true]) @MainActor
+func pendingDraftReadKeepsBytesAcrossPeerDeletion(adopting: Bool) async throws {
   let vault = DraftFixture()
   let repo = DraftRepository(vault)
   var file = DraftAsset(name: "report", type: "text/plain")
@@ -329,19 +330,35 @@ func ambiguousCopyCannotTakeOverTheDeletedDraft(tag: String, timestamps: [Double
   file.size = bytes.count
   file.state = .complete
   var draft = Draft(connection: "one", from: "a@example.org", updatedAt: 1)
+  var editor: DraftSession?
+  if adopting {
+    let original = String(decoding: try JSONEncoder().encode(draft), as: UTF8.self)
+    vault.cloud[draft.id] = (draft.id, 1, 1, original)
+    try await repo.synchronize()
+    editor = try await repo.open(id: draft.id, profile: "personal")
+  }
   draft.attachments = [file]
   let text = String(decoding: try JSONEncoder().encode(draft), as: UTF8.self)
-  vault.cloud[draft.id] = (draft.id, 1, 1, text)
+  vault.cloud[draft.id] = (draft.id, 2, 2, text)
   try await repo.synchronize()
-  vault.cloud[draft.id] = (draft.id, 2, 2, nil)
+  // Publishing another Draft makes the same sync commit again after deletion.
+  let other = Draft(connection: "one", from: "a@example.org", updatedAt: 2)
+  _ = try await repo.create(other, profile: "personal")
+  vault.cloud[draft.id] = (draft.id, 3, 3, nil)
   // Suspend the first read after it sees the file. A second, failed open
   // must not release the first reader's hold before the deletion commits.
   vault.beforeRead = {
     await #expect(throws: DraftFailure.stale) { try await repo.open(id: draft.id, profile: "other") }
     try await repo.synchronize()
   }
-  let reader = try await repo.open(id: draft.id, profile: "personal")
-  #expect(try await repo.list(profile: "personal").isEmpty)
+  let reader: DraftSession
+  if let editor {
+    _ = try await editor.save()
+    reader = editor
+  } else {
+    reader = try await repo.open(id: draft.id, profile: "personal")
+  }
+  #expect(try await repo.list(profile: "personal").map(\.draft) == [other])
   #expect(try await reader.bytes(for: file) == bytes)
   try await reader.close()
   _ = try await repo.create(Draft(connection: "one", from: "a@example.org", updatedAt: 2), profile: "personal")

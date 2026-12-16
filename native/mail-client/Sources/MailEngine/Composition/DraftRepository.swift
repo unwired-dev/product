@@ -20,12 +20,24 @@ struct Recovery: Codable {
   let vault: any DraftOperations
   private var previous: [String: Recovery]?
   private var editors = [WeakEditor]()
-  private var opening = [String: Int]()
+  private var readers = [String: PendingReads]()
   var scheduled: Task<Void, Never>?
   var synchronizing: Task<Void, Error>?
   var requested = false
 
   private struct WeakEditor { weak var value: DraftSession? }
+
+  // Open and an unchanged Save can both adopt a snapshot. A sync may
+  // delete it and commit again before the reader registers its assets.
+  private struct PendingReads {
+    var count = 0
+    var assets = Set<String>()
+  }
+
+  private func finishRead(_ id: String) {
+    readers[id]?.count -= 1
+    if readers[id]?.count == 0 { readers[id] = nil }
+  }
 
   public init(_ vault: any DraftOperations) { self.vault = vault }
 
@@ -47,11 +59,14 @@ struct Recovery: Codable {
       // A no-op Save can adopt the stored version while this commit waits
       // without changing its revision. Protect that version as well as Undo.
       let active = editors.compactMap(\.value).filter { !$0.closed }
-      let openIDs = Set(active.map { $0.value.id }).union(opening.keys)
+      let openIDs = Set(active.map { $0.value.id }).union(readers.keys)
       var held = Set(active.flatMap(\.retainedAssets))
       for draft in opened.document.drafts where openIDs.contains(draft.id) {
-        held.formUnion(draft.assets.map(\.id))
+        let assets = draft.assets.map(\.id)
+        held.formUnion(assets)
+        readers[draft.id]?.assets.formUnion(assets)
       }
+      for pending in readers.values { held.formUnion(pending.assets) }
       do {
         let revision = try await vault.commit(
           encoded.text, expected: opened.revision, keep: encoded.keep + held, consuming: consuming)
@@ -121,13 +136,8 @@ struct Recovery: Codable {
 
   public func open(id: String, profile: String, restoring: Bool = false) async throws -> DraftSession {
     try await loadRecovery()
-    // A deletion can queue behind our read before the session registers.
-    // Keep each reader's hold independent until registration or failure.
-    opening[id, default: 0] += 1
-    defer {
-      opening[id]? -= 1
-      if opening[id] == 0 { opening[id] = nil }
-    }
+    readers[id, default: PendingReads()].count += 1
+    defer { finishRead(id) }
     let document = try await read().document
     let base: Draft
     let value: Draft
@@ -171,6 +181,8 @@ struct Recovery: Codable {
 
   func save(_ edit: Draft, base: Draft, profile: String, consuming: String?) async throws -> DraftRevision {
     try edit.validate()
+    readers[edit.id, default: PendingReads()].count += 1
+    defer { finishRead(edit.id) }
     let (revision, saved) = try await update(consuming: consuming) { document -> Draft in
       guard edit.id == base.id, try vault.profile(edit.connection) == profile,
         try vault.profile(base.connection) == profile else { throw DraftFailure.stale }
