@@ -1198,7 +1198,7 @@ describe('organizing IMAP mail', () => {
     });
   });
 
-  it('resumes a Swift partial copy only on an explicit move by the original Profile', async () => {
+  it('rechecks the role and UIDVALIDITY before resuming a Swift partial copy', async () => {
     expect.hasAssertions();
     const imap = organizedServer();
     imap.deliver('INBOX', { subject: 'Hello' });
@@ -1226,13 +1226,38 @@ describe('organizing IMAP mail', () => {
     });
     await other.load();
     other.forget();
-    const inbox = createImapInbox(imap.native, { queueOwner: owner });
+    const imapExamine = vi.fn<NativeImapMailbox['imapExamine']>(
+      imap.native.imapExamine,
+    );
+    const inbox = createImapInbox(
+      { ...imap.native, imapExamine },
+      { queueOwner: owner },
+    );
     await inbox.load();
     expect(imap.server.changes).toStrictEqual([]);
-    await inbox.organize(inboxMessage(inbox.getSnapshot(), 'Hello'), {
-      kind: 'archive',
-      destination: 'Archive',
+    const retry = () =>
+      inbox.organize(inboxMessage(inbox.getSnapshot(), 'Hello'), {
+        kind: 'archive',
+        destination: 'Archive',
+      });
+    imap.server.failure = 'offline';
+    await retry();
+    imap.addFolder('Other Archive', ['archive']);
+    imap.server.failure = undefined;
+    await inbox.load();
+    expect(imap.server.changes).toStrictEqual([]);
+    expect(ready(inbox.getSnapshot())).toMatchObject({
+      pending: 0,
+      notice: { kind: 'rejected' },
     });
+    imap.removeFolder('Other Archive');
+    await inbox.load();
+    imapExamine.mockRejectedValueOnce(
+      Object.assign(new Error('Missing UIDVALIDITY'), { code: 'imap-changed' }),
+    );
+    await retry();
+    expect(ready(inbox.getSnapshot()).pending).toBe(1);
+    await inbox.load();
     expect(imap.server.changes).toStrictEqual(['delete INBOX 1']);
     inbox.forget();
   });

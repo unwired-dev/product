@@ -712,7 +712,6 @@ const roleChanged = (change: ImapPending, folders: readonly ImapFolder[]) => {
   return (
     (role === 'archive' || role === 'trash' || role === 'junk') &&
     moves(change.action) &&
-    change.attempts === 0 &&
     change.undoing !== true &&
     imapRoleFolder(folders, role) !== change.action.destination
   );
@@ -2923,6 +2922,13 @@ export function createImapInbox(
                 ? native.imapExamine(scope, { ...session, folder })
                 : native.imapSelect(scope, { ...session, folder }),
             read ? decodeSelection : decodeSelected,
+          ).pipe(
+            // A native selection failure can mean UIDVALIDITY was omitted.
+            // Only a decoded mismatch proves that the saved UID is stale.
+            Effect.catchIf(
+              ({ kind }) => copied !== undefined && kind === 'changed',
+              () => Effect.fail(refusal('interrupted', 'Missing UIDVALIDITY')),
+            ),
           );
           if (entered.uidValidity !== uidValidity) {
             return yield* refusal('changed', 'Folder UIDVALIDITY changed');
@@ -3272,7 +3278,12 @@ export function createImapInbox(
       render();
       return undefined;
     }
-    const remapped = roleChanged(head, roleFolders(document?.folders ?? []));
+    // A user retry carries a previous COPYUID, but its destination role
+    // must still match. An interrupted original COPY is already underway.
+    const remapped =
+      (head.attempts === 0 ||
+        initialAttempt(head.message.id, head.action).copied !== undefined) &&
+      roleChanged(head, roleFolders(document?.folders ?? []));
     const answered = Effect.gen(function* () {
       const answer = remapped
         ? ({
