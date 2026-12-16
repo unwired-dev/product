@@ -216,7 +216,10 @@ const reauthorizedMailboxes = (
     connected: 'connected',
     authorization: 'mailbox-needed',
   } as const;
-  const registered = (state: 'connected' | 'authorization') => ({
+  const registered = (
+    state: 'connected' | 'authorization',
+    profile?: string,
+  ) => ({
     busy: false,
     failed: false,
     snapshot: {
@@ -228,6 +231,7 @@ const reauthorizedMailboxes = (
           id: 'imap-connection',
           address: 'alex@example.invalid',
           provider: 'imap',
+          profile,
           imap: { host: 'imap.example.invalid', port: 993, username: 'alex' },
           state,
         },
@@ -270,8 +274,8 @@ const reauthorizedMailboxes = (
     release: () => {
       release.resolve(undefined);
     },
-    register: (state: 'connected' | 'authorization') => {
-      current = registered(state);
+    register: (state: 'connected' | 'authorization', profile?: string) => {
+      current = registered(state, profile);
       for (const listener of changed) {
         listener();
       }
@@ -938,7 +942,7 @@ describe('organizing IMAP mail', () => {
     relaunched.forget();
   });
 
-  it('carries a Pin through a move whose answer comes after its Inbox closed and the reopened Inbox moved the message on', async () => {
+  it('carries a Pin through a late move reply across Profile and authorization changes', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
     imap.addFolder('C');
@@ -955,13 +959,17 @@ describe('organizing IMAP mail', () => {
     const message = first(ready(closing.getSnapshot()).messages);
     pin.state.pinned = message.id;
 
-    // The server applies the move to C, whose answer waits while authorization closes the Inbox
-    // and its replacement moves the message on to D.
+    // The server applies the move to C. Its reply waits until Default moves it on to D.
     const moving = closing.organize(message, {
       kind: 'move',
       destination: 'C',
     });
     await applied;
+    // Work cannot take over Default's pending move, but the connection keeps its receipt.
+    register('connected', 'work');
+    const work = imapInbox(mailboxes);
+    await work.load();
+    expect(work.getSnapshot().kind).toBe('failed');
     register('authorization');
     register('connected');
     const reopened = imapInbox(mailboxes);
