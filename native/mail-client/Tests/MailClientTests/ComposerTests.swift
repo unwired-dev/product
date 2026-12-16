@@ -60,13 +60,14 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
   }
 
   @MainActor private func openComposer(_ vault: DraftFixture, draft: Draft = sender.message(),
+    senders: [Draft.Sender] = [sender],
     admit: @escaping (DraftRevision) async throws -> Void = { _ in Issue.record("Unexpected Send") }
   ) async throws -> ComposerModel {
     _ = NSApplication.shared
     let repository = DraftRepository(vault)
     _ = try await repository.create(draft, profile: "personal")
     let session = try await repository.open(id: draft.id, profile: "personal")
-    let model = ComposerModel(session: session, senders: [sender], admit: admit)
+    let model = ComposerModel(session: session, senders: senders, admit: admit)
     model.editor.mount()
     return model
   }
@@ -109,6 +110,12 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
 
   @Test @MainActor func sendReadsFinalInputOnlyOnceAndRejectsLateAcknowledgements() async throws {
     let vault = DraftFixture()
+    let international = Draft.Sender(connection: "home", address: "josé@example.org")
+    let unsupported = try await openComposer(vault, draft: international.message(), senders: [international])
+    unsupported.enter("a@example.org", in: .to)
+    #expect(unsupported.sendProblem == .address)
+    await unsupported.perform(.send)
+    #expect(unsupported.problem == .address && !unsupported.closed)
     var submissions = [DraftRevision]()
     let model = try await openComposer(vault) { saved in
       submissions.append(saved)
@@ -159,10 +166,15 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
     draft.enter("two@example.org", in: .to, finish: true)
     try peer.edit(draft)
     _ = try await peer.save()
+    draft.subject = "Newer unsaved edits"
+    try peer.edit(draft)
+    try await peer.checkpoint()
     await model.perform(.expand)
     #expect(model.draft.to.first?.address == "one@example.org" && model.draft.body.text.isEmpty)
     await model.perform(.send)
     #expect(!model.closed && model.editor.view.isEditable && model.draft.subject.isEmpty)
+    let restored = try await DraftRepository(vault).open(id: draft.id, profile: "personal", restoring: true)
+    #expect(restored.value == draft)
   }
 
   @Test @MainActor func nativeUndoAndPlainPasteStayWithTheFocusedComposer() async throws {

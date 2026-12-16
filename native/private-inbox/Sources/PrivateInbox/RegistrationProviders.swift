@@ -11,10 +11,20 @@ import GoogleSignIn
 typealias RegistrationWindow = @MainActor () -> ASPresentationAnchor?
 
 extension SessionVault {
+  #if os(iOS)
+    // Match the bridge's launch cleanup. A second window must not delete active imports.
+    private static let clearAbandonedPicks: Void = {
+      try? FileManager.default.removeItem(at: RegistrationStore.pickedDraftFiles)
+    }()
+  #endif
+
   public static func application(
     window: @escaping @MainActor () -> ASPresentationAnchor?,
     withdrawNotifications: @escaping @MainActor (String?) -> Void
   ) throws -> SessionVault {
+    #if os(iOS)
+      _ = clearAbandonedPicks
+    #endif
     let store = try RegistrationStore.application(
       mailCache: PrivateInboxStore.applicationStore(), presentation: window)
     store.stopErrorReporting = { try ErrorReportingRuntime.shared.disableForAccountRemoval() }

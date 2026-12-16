@@ -35,7 +35,8 @@ import Observation
     do { try value.finishEntries() } catch { return .recipient }
     let recipients = value.to + value.cc + value.bcc
     if recipients.isEmpty { return .missing }
-    if !recipients.allSatisfy({ Draft.Recipient.sendable($0.address) }) { return .address }
+    guard Draft.Recipient.sendable(value.from), recipients.allSatisfy({ Draft.Recipient.sendable($0.address) })
+    else { return .address }
     if !senders.contains(where: { $0.connection == value.connection && $0.address == value.from }) { return .sender }
     if !reading.isEmpty || value.assets.contains(where: { $0.state != .complete }) { return .attachment }
     return value.body.supportsNativeEditing ? nil : .editor

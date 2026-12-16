@@ -187,7 +187,14 @@ private struct ComposeForm: View {
           }
           if let problem = model.problem {
             Text(reason(problem)).foregroundStyle(.secondary)
-            if case .save(let action) = problem { Button(label("templates.tryAgain")) { perform(action) } }
+            if case .save(let action) = problem {
+              switch action {
+              case .discard: Button(label("discardDraft"), role: .destructive) { perform(.discard) }
+              case .save: Button(label("saveDraft")) { perform(.save) }
+              case .close: Button(label("close")) { perform(.close) }
+              case .send, .expand: EmptyView() // The toolbar already offers these actions.
+              }
+            }
           }
           Divider()
           TextField(label("subject"), text: Binding(get: { draft.subject }, set: { text in
@@ -311,8 +318,10 @@ private struct ComposeForm: View {
     case .address: label("sendRefused.addresses")
     case .attachment: label("sendRefused.assets")
     case .sender: label("sendRefused.sender")
-    case .editor, .save: label("save.failed")
-    case .send: label("sendRefused.storage")
+    case .editor: label("save.failed")
+    case .save(.discard): label("discardBlocked")
+    case .send, .save(.send): label("sendRefused.storage")
+    case .save: label("saveBlocked")
     }
   }
 }

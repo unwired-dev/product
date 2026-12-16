@@ -115,7 +115,7 @@ import Observation
     let saved: DraftRevision
     do { saved = try await repository.save(value, base: base, profile: profile, consuming: token, requireCurrent: requireCurrent) }
     catch {
-      if let written = try? await repository.journal(value, base: base, profile: profile) {
+      if changed, let written = try? await repository.journal(value, base: base, profile: profile) {
         token = written
       }
       throw error
