@@ -55,12 +55,13 @@ public actor MailboxWorker {
       return undo.items.allSatisfy { imap.permits($0.id, original: $0.message) }
     }
     public let canMove, canArchive, canTrash: Bool
-    public let failedFolders: Set<String>
-    public let downloaded: Int
-    public let total: Int?
-    public let complete: Bool
-    public let paused: Bool
-    public let cacheOnly: Bool
+    public let coverage: MailboxProjection.Coverage
+    public var failedFolders: Set<String> { coverage.failedFolders }
+    public var downloaded: Int { coverage.downloaded }
+    public var total: Int? { coverage.total }
+    public var complete: Bool { coverage.complete }
+    public var paused: Bool { coverage.paused }
+    public var cacheOnly: Bool { coverage.cacheOnly }
   }
 
   public struct Inbox: Sendable {
@@ -104,9 +105,16 @@ public actor MailboxWorker {
   private var gmail: GmailReader {
     get throws {
       guard graph == nil, imap == nil, let transport = mailbox as? any GmailTransport else { throw MailboxFailure.invalidated }
+      try checkGmailLimit()
       return GmailReader(transport: transport, reads: reads)
     }
   }
+  private func checkGmailLimit() throws {
+    for failure in [syncFailure, backfillFailure] {
+      if case .gmailLimit(let until?) = failure, now() < until { throw MailboxFailure.gmailLimit(until: until) }
+    }
+  }
+
   private var rejected: UUID? {
     didSet {
       if let rejected {
@@ -114,7 +122,12 @@ public actor MailboxWorker {
       }
     }
   }
-  private var paused = false
+  private var paused = false {
+    didSet { if !paused { backfillFailure = nil } }
+  }
+  private var refreshing = false
+  private var syncFailure: MailboxFailure?
+  private var backfillFailure: MailboxFailure?
   private let arrived: @Sendable ([InboxMessage]) async -> Void
 
   public init(
@@ -147,26 +160,47 @@ public actor MailboxWorker {
     return Inbox(id: id, snapshots: stream)
   }
 
-  public struct Coverage: Sendable {
-    public let downloaded: Int
-    public let total: Int?
-    public let complete, paused, cacheOnly: Bool
-    public let failedFolders: Set<String>
+  private func coverage(_ state: InboxState, cacheOnly: Bool, view: MailView = .inboxes) -> MailboxProjection.Coverage {
+    let choices = imap?.transport.imapChoices ?? [:]
+    var result = MailboxProjection.Coverage(scope: scope)
+    result.folders = state.route(view, roles: Set(roles.values), choices: choices)
+    if case .folder(_, let requested) = view {
+      result.dropped = result.folders.first?.utf8.elementsEqual(requested.utf8) != true
+    }
+    result.cacheOnly = cacheOnly
+    result.pending = state.imap?.pending?.count ?? state.pending?.count ?? 0
+    result.failedFolders = failedFolders
+    result.paused = paused
+    result.refreshing = refreshing
+    result.syncFailure = syncFailure ?? backfillFailure
+    (result.canArchive, result.canTrash) = moves(state.imap)
+    if let folders = state.imap?.folders.resolving(choices) {
+      result.excludedFromTrash = Set(folders.filter {
+        $0.roles.contains("trash") || $0.roles.contains("junk")
+      }.map(\.name))
+    }
+    result.measure(state)
+    return result
   }
 
-  private func coverage(_ state: InboxState, cacheOnly: Bool) -> Coverage {
-    let history = state.imap?.progress ?? state.graphHistory?.progress(limited: state.labelsLimited == true)
-    let inboxCovered = state.graphHistory?.folders.contains { $0.folder == "INBOX" } ?? true
-    return Coverage(
-      downloaded: history?.downloaded ?? state.history?.current.segments.reduce(0) { $0 + $1.count } ?? 0,
-      total: history?.total ?? state.history?.total,
-      complete: inboxCovered && (history?.complete ?? (state.history?.current.complete == true)),
-      paused: paused, cacheOnly: cacheOnly, failedFolders: failedFolders)
-  }
-
-  func savedInbox() async throws -> (coverage: Coverage, unread: Int) {
-    let (base, state) = try await read(displayOnly: true)
-    return (coverage(state, cacheOnly: base.cacheOnly), state.projected.count { $0.unread })
+  func savedInbox() async -> (coverage: MailboxProjection.Coverage, unread: Int?) {
+    do {
+      let (base, state) = try await read(displayOnly: true)
+      let status = coverage(state, cacheOnly: base.cacheOnly)
+      if !windows.isEmpty { publish(state, revision: base.revision, cacheOnly: base.cacheOnly, status: status) }
+      return (status, state.projected.count { $0.unread })
+    } catch {
+      // A scheduled read can lose protected storage after a window opened.
+      // Withdraw its rows, even when no new revision could be committed.
+      var status = MailboxProjection.Coverage(scope: scope)
+      status.failure = error as? MailboxFailure ?? .unavailable
+      status.syncFailure = syncFailure ?? backfillFailure
+      if !windows.isEmpty {
+        let revision = MailboxRevision(scope: scope, number: latest.revision)
+        publish(.init(checkpoint: .init()), revision: revision, cacheOnly: true, status: status)
+      }
+      return (status, nil)
+    }
   }
 
   func notification(_ action: RefreshCoordinator.Action, message: String) async throws {
@@ -195,23 +229,8 @@ public actor MailboxWorker {
     if latest.revision != base.revision.number || latest.cacheOnly != base.cacheOnly {
       publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
     }
-    var coverage = MailboxProjection.Coverage(scope: scope)
-    coverage.cacheOnly = base.cacheOnly
-    coverage.paused = paused
-    coverage.pending = state.imap?.pending?.count ?? state.pending?.count ?? 0
-    coverage.failedFolders = failedFolders
-    let choices = imap?.transport.imapChoices ?? [:]
-    coverage.folders = state.route(view, roles: Set(roles.values), choices: choices)
-    if case .folder(_, let requested) = view {
-      coverage.dropped = coverage.folders.first?.utf8.elementsEqual(requested.utf8) != true
-      if coverage.dropped && base.document == nil { throw MailboxFailure.unavailable }
-    }
-    (coverage.canArchive, coverage.canTrash) = moves(state.imap)
-    if let folders = state.imap?.folders.resolving(choices) {
-      coverage.excludedFromTrash = Set(folders.filter {
-        $0.roles.contains("trash") || $0.roles.contains("junk")
-      }.map(\.name))
-    }
+    let coverage = coverage(state, cacheOnly: base.cacheOnly, view: view)
+    if coverage.dropped && base.document == nil { throw MailboxFailure.unavailable }
     return (base, state, coverage)
   }
 
@@ -224,12 +243,14 @@ public actor MailboxWorker {
     return (folders.unique("archive") != nil, folders.unique("trash") != nil)
   }
 
-  private func publish(_ state: InboxState, revision: MailboxRevision, cacheOnly: Bool) {
+  private func publish(_ state: InboxState, revision: MailboxRevision, cacheOnly: Bool,
+    status: MailboxProjection.Coverage? = nil)
+  {
     guard revision.number >= latest.revision else { return }
     latest = (revision.number, cacheOnly, latest.publication + 1)
     published = state
     let visible = state.projected
-    let progress = coverage(state, cacheOnly: cacheOnly)
+    let progress = status ?? coverage(state, cacheOnly: cacheOnly)
     let folderState = state.imap
     if let head = folderState?.pending?.first, head.blocked {
       if blockedMove?.id != head.id { blockedMove = (head.id, UUID()) }
@@ -240,20 +261,17 @@ public actor MailboxWorker {
       imapRoles[role] = resolved?.unique(role)
     }
     let inbox = folderState?.cache("INBOX")?.messages
-    let allowed = moves(folderState)
     for (id, window) in windows {
       window.yield(Snapshot(
         revision: revision, rows: visible.map { row in
           Row(window: id, message: row, imap: inbox?.first { $0.id == row.id })
         },
-        pending: folderState?.pending?.count ?? state.pending?.count ?? 0,
+        pending: progress.pending,
         blocked: blockedMove?.token ?? state.pending?.first.flatMap { $0.count >= 5 ? $0.id : nil },
         rejected: rejected, labels: state.labels ?? [],
         labelsLimited: state.labelsLimited == true, graphRoles: Set(roles.values),
         imapRoles: imapRoles, imap: folderState, canMove: folderState?.capabilities?.moves ?? (imap == nil),
-        canArchive: allowed.archive, canTrash: allowed.trash, failedFolders: failedFolders,
-        downloaded: progress.downloaded, total: progress.total, complete: progress.complete,
-        paused: paused, cacheOnly: cacheOnly))
+        canArchive: progress.canArchive, canTrash: progress.canTrash, coverage: progress))
     }
   }
 
@@ -576,6 +594,22 @@ public actor MailboxWorker {
     }
   }
 
+  // The account scheduler owns the pass. Publish its state to all subscribed windows.
+  func scheduledRefresh() async throws {
+    try checkGmailLimit()
+    refreshing = true
+    defer { refreshing = false }
+    do {
+      try await refresh(allowBackfill: { false })
+      try Task.checkCancellation()
+      try await reconnect()
+      syncFailure = nil
+    } catch {
+      syncFailure = error as? MailboxFailure ?? .unavailable
+      throw error
+    }
+  }
+
   public func refresh(allowBackfill: @Sendable () -> Bool = { true }) async throws {
     try await reads.refresh { try await self.synchronize() }
     guard mailbox is any GmailHistoryStore else { return }
@@ -631,6 +665,7 @@ public actor MailboxWorker {
       return try await reads.background(scope.account.id) { try await self.download() }
     } catch {
       if let (base, state) = try? await read(displayOnly: true) {
+        backfillFailure = error as? MailboxFailure ?? .unavailable
         paused = true
         publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
       }
@@ -705,7 +740,7 @@ public actor MailboxWorker {
     }
     let (base, state) = try await read(displayOnly: true)
     if let current = state.imap {
-      guard let history = current.history?.first(where: { $0.folder.utf8.elementsEqual(folder.utf8) }) else { return [] }
+      guard let history = current.pass(folder) else { return [] }
       let messages = try await history.page(index, from: store)
       try await checkRevision()
       return imapRows(messages, state: current, inbox: inbox, revision: base.revision.number)

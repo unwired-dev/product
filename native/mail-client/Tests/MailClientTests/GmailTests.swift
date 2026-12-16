@@ -44,6 +44,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
 
   func worker() -> MailboxWorker { MailboxWorker(mailbox: self, profile: "personal") }
 
+  private var labelFailure: GmailReply?
+  func failLabels(_ reply: GmailReply?) { labelFailure = reply }
   private var locked = false
   func lock(_ value: Bool) { locked = value }
 
@@ -145,6 +147,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
       return json(["id": message.id, "threadId": message.threadId, "payload": payload])
     case .profile: return json(["historyId": String(head), "messagesTotal": labels.count])
     case .labels:
+      if let labelFailure { return labelFailure }
       return json(["labels": [["id": destination, "name": "Travel", "type": "user"],
         ["id": "Label_2", "name": "Work", "type": "user"]]])
     case .list(let label, let token):

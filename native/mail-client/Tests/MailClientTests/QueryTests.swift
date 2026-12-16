@@ -84,6 +84,109 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   throw CancellationError()
 }
 
+@Test(.timeLimit(.minutes(1))) @MainActor func historyFollowsTheWindowAndProfile() async throws {
+  let a = Gmail(count: 310), b = Gmail(count: 1)
+  let personal = [await a.worker(), await b.worker()]
+  for worker in personal { try await worker.refresh() }
+  let work = MailboxWorker(mailbox: b, profile: "work")
+  let list = InboxModel(workers: personal + [work]), pins = InboxModel(workers: personal)
+  let browsing = Task { await list.observe(profile: "personal") }
+  defer { browsing.cancel() }
+  try await waitFor { list.snapshot != nil }
+  #expect(list.snapshot?.rows.count == 201)
+  let one = try #require(list.snapshot?.rows.first { $0.id.thread.scope == b.scope })
+  let pinned = Task { await pins.observe(profile: "personal", view: .pins, pins: [one.pin]) }
+  defer { pinned.cancel() }
+  try await waitFor { pins.snapshot != nil }
+  pins.select(one.id)
+  list.select(list.snapshot?.rows.first?.id)
+  let selected = try #require(list.selection)
+  let pages = await a.pages
+  for index in 1...4 {
+    let page = try #require(list.snapshot?.nextPage)
+    #expect(page.index == index)
+    await list.showOlder(page)
+    await list.showOlder(page)
+    try await waitFor { list.snapshot?.nextPage != page }
+  }
+  #expect(await a.pages == pages)
+  #expect(list.snapshot?.rows.count == 311)
+  #expect(list.snapshot?.rows.filter { $0.message.id == "1" }.count == 2)
+  #expect(list.selection == selected && pins.selection == one.id)
+  #expect(pins.snapshot?.rows.map(\.id) == [one.id] && pins.snapshot?.nextPage == nil)
+
+  // Two callbacks for one command, plus a commit while the other window is paged.
+  pins.archive()
+  pins.archive()
+  try await waitFor { !pins.saving && list.snapshot?.rows.count == 310 }
+  #expect(await b.effects == 1)
+  #expect(list.selection == selected && list.snapshot?.nextPage == nil)
+  let replacement = Task { await list.observe(profile: "work") }
+  defer { replacement.cancel() }
+  await browsing.value
+  try await waitFor { list.snapshot != nil }
+  #expect(list.selection == nil && list.body == nil && list.snapshot?.rows.isEmpty == true)
+  #expect(list.snapshot?.coverage.map(\.scope) == [b.scope])
+  #expect(pins.selection == one.id && !pins.canArchive)
+}
+
+@Test(.timeLimit(.minutes(1)), arguments: [MailboxFailure.locked, .unavailable])
+@MainActor func gmailPauseCannotHideStorageFailure(_ failure: MailboxFailure) async throws {
+  let store = Gmail(count: 1)
+  let gmail = MailboxWorker(mailbox: store, profile: "personal", now: { 0 })
+  try await gmail.refresh()
+  let broken = Offline("broken", account: "account", failure: failure).worker()
+  let vault = DeliveryFixture()
+  let runtime = RefreshCoordinator(outbox: vault.reopen(), workers: [gmail, broken],
+    hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
+  defer { runtime.retire() }
+  let all = InboxModel(workers: runtime.workers), folder = InboxModel(workers: runtime.workers)
+  let first = Task { await all.observe(profile: "personal") }
+  let second = Task { await folder.observe(profile: "personal", view: .folder(connection: store.scope.connection.id, name: "removed")) }
+  defer { first.cancel(); second.cancel() }
+  try await waitFor { all.snapshot != nil && folder.snapshot != nil }
+  #expect(folder.snapshot?.coverage.first?.dropped == true && folder.snapshot?.rows.count == 1)
+  let reply = GmailReply(status: failure == .locked ? 429 : 403, body:
+    #"{"error":{"message":"Retry after 2030-01-01T00:00:00.000Z","errors":[{"reason":"userRateLimitExceeded"}]}}"#)
+  await store.failLabels(reply)
+  #expect(await runtime.handleWake(.foreground) == .failed)
+  let limit = MailboxFailure.gmailLimit(until: 1_893_456_000_000)
+  #expect(runtime.progress[store.scope.connection.id]?.syncFailure == limit)
+  try await waitFor { all.snapshot?.coverage.first?.syncFailure == limit && folder.snapshot?.coverage.first?.syncFailure == limit }
+  #expect(all.snapshot?.syncStatus == .attention(count: 2))
+  #expect(all.actionFailed && all.snapshot?.coverage.last?.failure == failure)
+  #expect(folder.snapshot?.syncStatus == .paused(count: 1, until: 1_893_456_000_000))
+  #expect(!folder.actionFailed && folder.snapshot?.rows.count == 1)
+  folder.select(folder.snapshot?.rows.first?.id)
+  await store.failLabels(nil)
+  await store.lock(true)
+  #expect(await runtime.handleWake(.background) == .failed)
+  try await waitFor { folder.selection == nil }
+  #expect(folder.snapshot?.rows.isEmpty == true && folder.snapshot?.syncStatus == .attention(count: 1))
+  await store.lock(false)
+  #expect(await runtime.handleWake(.foreground) == .failed)
+  try await waitFor { folder.snapshot?.rows.count == 1 }
+  #expect(folder.snapshot?.syncStatus == .paused(count: 1, until: 1_893_456_000_000))
+}
+
+@Test func combinedHistoryCountsOnlyIncompletePasses() async throws {
+  let a = Gmail(count: 250), b = Gmail(count: 350)
+  let workers = [await a.worker(), await b.worker()]
+  for worker in workers {
+    try await worker.refresh(allowBackfill: { false })
+    try await worker.backfillStep()
+  }
+  let window = try SearchCoordinator(account: a.scope.account, profile: "personal", workers: workers)
+  let partial = try await window.project(.inboxes, query: "is:unread")
+  #expect(partial.syncStatus == .updating(count: 2, percent: 33))
+  #expect(partial.coverage.allSatisfy { !$0.complete && $0.downloaded == 100 })
+  while try await workers[0].backfillStep() {}
+  #expect(try await window.project(.inboxes).syncStatus == .updating(count: 1, percent: 28))
+  while try await workers[1].backfillStep() {}
+  #expect(try await window.project(.inboxes).syncStatus == .idle)
+  await window.close()
+}
+
 @Test(.timeLimit(.minutes(1))) @MainActor func revocationInvalidatesEveryConnection() async throws {
   let first = Offline("a", account: "revoked"), revoked = Offline("b", account: "revoked", failure: .deviceRevoked)
   let worker = first.worker()
