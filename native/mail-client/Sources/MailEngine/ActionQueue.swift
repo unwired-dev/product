@@ -133,6 +133,7 @@ struct InboxState: Codable, Sendable {
   var history: GmailHistory?
   var labelsLimited: Bool?
   var graphHistory: GraphHistory?
+  var imap: IMAPState?
   var isGraph: Bool { checkpoint.kind.hasPrefix("graph-") }
 
   private func validCheckpoint(graph: Bool) -> Bool {

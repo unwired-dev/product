@@ -690,6 +690,11 @@ the server in order:
 - COPY fallback must save the server's destination identity before deleting its source.
   A later attempt finishes that recorded copy without copying again. A destination whose
   UIDVALIDITY changed, or whose copied message disappeared, refuses source deletion.
+  After UID EXPUNGE the worker checks that the source UID is gone before recording
+  a move. If the source remains marked for deletion, the saved copy stays pending.
+  If removal fails for a copy saved before the queue recorded its Profile, the
+  maintained client keeps the receipt on the original change. **Discard Change**
+  rechecks the source and releases later changes only when no deletion is outstanding.
 - When a move's result is uncertain and no destination identity was saved, it is never
   sent again automatically, even if the source disappeared. The Inbox asks the person to
   check the folders and **Discard Change** to let later changes continue. This state

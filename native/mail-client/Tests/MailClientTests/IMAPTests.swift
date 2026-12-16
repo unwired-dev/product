@@ -1,0 +1,543 @@
+import Foundation
+import MailDomain
+@testable import MailEngine
+import Testing
+
+// The provider accepts duplicate COPY and APPEND. Only the worker and Outbox
+// prevent repeats. A new worker sees just the encrypted-store contract.
+actor IMAPFixture: IMAPTransport, GmailHistoryStore {
+  nonisolated let scope: MailboxScope
+  nonisolated let isIMAP = true
+  nonisolated let imapChoices: [String: String]
+  init(choices: [String: String] = [:], profile: String = "personal") {
+    imapChoices = choices
+    scope = MailboxScope(account: "a", connection: "imap", epoch: "original", generation: "session", profile: profile)
+  }
+  private var document: String?
+  private var revision = 0
+  private var files = [String: String]()
+  private var validity = 7
+  private var archiveValidity = 9
+  private var mode = "MOVE"
+  private var closed = 0
+  nonisolated let idle = AsyncStream.makeStream(of: Void.self)
+  private var sent = 0
+  private var ambiguous = false
+  private var combined = false
+  private var skipped = false
+  private var absent = false
+  private var next = 4
+  private var flags = [String]()
+  private var selected = [String: String]()
+  private var overrides = [String: [String]]()
+  private var expunged = Set<String>()
+  private var clearBeforeExpunge = false
+  private var uid = 3
+  private var acceptsMoves = false
+  private var failRefresh = false
+  private var cancelReply = false
+  private var rejectDeletion = false
+  private var interruptRead = false
+  private var failSegment = false
+  func interruptSegment() { failSegment = true }
+  func refuseDeletion(_ value: Bool) { rejectDeletion = value }
+  private(set) var changes = [String]()
+
+  func cancelOnReply() { cancelReply = true }
+  func setFlags(_ values: [String]) { flags = values }
+  func setFlags(_ values: [String], in folder: String, uid: UInt32) { overrides["\(uid).\(folder)"] = values }
+  func undeleteBeforeExpunge() { clearBeforeExpunge = true }
+  func allowMoves() { acceptsMoves = true }
+  func interruptRefresh() { failRefresh = true }
+  func reset() { validity += 1 }
+  func resetArchive() { archiveValidity += 1 }
+  func useCopy() { mode = "UIDPLUS" }
+  func copies(_ count: Int) { sent = count }
+  func duplicateRole() { ambiguous = true }
+  func combineSentAndAll(_ value: Bool) { combined = value }
+  func skipShared(_ value: Bool = true) { skipped = value }
+  func expungeSource() { absent = true }
+  func loseSegments() { files.removeAll() }
+  func reportNext(_ uid: Int) { next = uid }
+  func closes() -> Int { closed }
+
+  func read() -> MailboxDocument {
+    defer { interruptRead = false }
+    return MailboxDocument(revision: .init(scope: scope, number: revision), document: interruptRead ? nil : document, cacheOnly: false)
+  }
+
+  func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure) -> MailboxRevision {
+    guard expectedRevision == read().revision else { throw .conflict }
+    revision += 1
+    self.document = document
+    // Fail the next read after the rejection is persisted, before the tail drains.
+    interruptRead = rejectDeletion && changes.count == 2
+    return .init(scope: scope, number: revision)
+  }
+
+  func segment(_ name: String) throws(MailboxFailure) -> String {
+    if failSegment {
+      failSegment = false
+      throw .unavailable
+    }
+    guard let file = files[name] else { throw .unavailable }
+    return file
+  }
+
+  func commit(document: String, expectedRevision: MailboxRevision, segments: [String: String],
+    keep: Set<String>) throws(MailboxFailure) -> MailboxRevision
+  {
+    let next = try commit(document: document, expectedRevision: expectedRevision)
+    files.merge(segments) { _, value in value }
+    files = files.filter { keep.contains($0.key) }
+    return next
+  }
+
+  func closeIMAP(_ session: String) {
+    selected[session] = nil
+    closed += 1
+  }
+
+  func imap(_ request: IMAPRequest, session: String) async throws -> Data {
+    func json(_ value: [String: Any]) throws -> Data { try JSONSerialization.data(withJSONObject: value) }
+    let row: [String: Any] = ["uid": uid, "flags": flags, "received": 2000,
+      "references": ["<bad..id@invalid>", "<root+tag=42@[127.0.0.1]>"], "messageId": "<reply@example.org>",
+      "sender": "Pat", "address": "pat@example.org",
+      "subject": "status", "recipients": ["sam@example.org"]]
+    switch request {
+    case .open: return try json(["session": UUID().uuidString])
+    case .capabilities: return try json(["capabilities": [mode, "idle"]])
+    case .list:
+      var folders: [[String: Any]] = [
+        ["name": "inbox", "attributes": []], ["name": "Saved", "attributes": ["\\Archive"]],
+        ["name": "Filed", "attributes": ["\\Sent"]], ["name": "Bin", "attributes": ["\\Trash"]],
+        ["name": "Other", "attributes": ["\\Sent", "\\Noselect"]],
+      ]
+      if ambiguous { folders.append(["name": "Second", "attributes": ["\\Sent"]]) }
+      if combined { folders[2]["attributes"] = ["\\Sent", "\\All"] }
+      if skipped {
+        folders.remove(at: 1)
+        return try json(["folders": folders, "skippable": ["s%v*D"]])
+      }
+      return try json(["folders": folders, "skippable": []])
+    case .examine where failRefresh:
+      failRefresh = false
+      throw MailboxFailure.unavailable
+    case .examine(let name), .select(let name):
+      selected[session] = name
+      return try json(["uidValidity": name == "Saved" ? archiveValidity : validity, "uidNext": next, "messages": 450])
+    case .from:
+      var arrival = row
+      arrival["uid"] = acceptsMoves ? uid : next
+      return try json(["messages": [arrival]])
+    case .newest(let count, _):
+      #expect(count == 200)
+      return try json(["messages": absent ? [] : [row]])
+    case .envelopes(let uids):
+      #expect(uids == [3])
+      return try json(["messages": [row]])
+    case .history(let folder, _, _, _):
+      return try json(["uidValidity": folder == "Saved" ? archiveValidity : validity, "uidNext": 4, "total": 1,
+        "messages": [row], "below": 1, "present": []])
+    case .search(let folder, let text, let fields):
+      #expect(text == "status before:2026-02-30")
+      #expect(fields.map(\.key) == ["from", "since"])
+      #expect(fields.map(\.value) == ["pat", "2026-01-01"])
+      #expect(["INBOX", "Filed", "Saved"].contains(folder))
+      return try json(["uidValidity": folder == "Saved" ? archiveValidity : validity, "uids": [3], "total": 1])
+    case .sent(let folder, _):
+      #expect(folder == "Filed")
+      return try json(["uidValidity": 8, "uids": Array(0..<min(sent, 2)).map { $0 + 1 }, "total": sent])
+    case .idle:
+      idle.continuation.yield(())
+      try await Task.sleep(for: .seconds(600))
+      throw MailboxFailure.unavailable
+    case .flags(let uids):
+      let folder = try #require(selected[session])
+      let current = uids.compactMap { uid -> [String: Any]? in
+        let key = "\(uid).\(folder)"
+        guard !absent, !expunged.contains(key) else { return nil }
+        return ["uid": uid, "flags": overrides[key] ?? flags]
+      }
+      return try json(["flags": current])
+    case .receipt: return try json([:])
+    case .move(_, let destination, _):
+      changes.append("move")
+      if cancelReply { withUnsafeCurrentTask { $0?.cancel() } }
+      if acceptsMoves {
+        uid += 1
+        next = uid + 1
+        return try json(["uidValidity": destination == "Saved" ? archiveValidity : validity, "uid": uid])
+      }
+      if destination == imapChoices["junk"] { return try json([:]) }
+      throw MailboxFailure.unavailable
+    case .copy:
+      changes.append("copy")
+      if cancelReply { withUnsafeCurrentTask { $0?.cancel() } }
+      return try json(["uidValidity": archiveValidity, "uid": 20])
+    case .mark(let uid, .deleted, _):
+      changes.append("delete \(uid)")
+      if rejectDeletion { throw IMAPFailure.rejected }
+      if changes.count == 2 { throw MailboxFailure.unavailable }
+      setFlags(["\\Deleted"], in: try #require(selected[session]), uid: uid)
+    case .mark: changes.append("flag")
+    case .expunge(let uid):
+      changes.append("expunge \(uid)")
+      let folder = try #require(selected[session])
+      let key = "\(uid).\(folder)"
+      if clearBeforeExpunge { overrides[key] = [] }
+      if overrides[key]?.contains("\\Deleted") == true { expunged.insert(key) }
+    }
+    return try json([:])
+  }
+}
+
+@Test func imapRefreshRevisesDownloadedSent() async throws {
+  let store = IMAPFixture()
+  await store.setFlags(["\\Draft"])
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let initial = try #require(try await worker.folder("Filed", in: inbox).first)
+  #expect(initial.message.draft == true)
+  #expect(initial.message.threadId == "<root+tag=42@[127.0.0.1]>")
+  await store.setFlags([])
+  _ = try await worker.folder("Filed", in: inbox)
+  let updated = try #require(try await worker.historyPage(0, in: inbox, folder: "Filed").first)
+  #expect(updated.message.draft != true)
+  await store.setFlags(["\\Seen", "\\Flagged"])
+  _ = try await worker.folder("Filed", in: inbox)
+  let changed = try #require(try await worker.historyPage(0, in: inbox, folder: "Filed").first)
+  #expect(!changed.message.unread && changed.message.labels.contains("STARRED"))
+  await store.expungeSource()
+  await store.interruptSegment()
+  _ = try await worker.folder("Filed", in: inbox)
+  #expect(try await worker.historyPage(0, in: inbox, folder: "Filed").isEmpty)
+  _ = try await worker.folder("Filed", in: inbox)
+  let saved = try IMAPState.decode(await store.read().document)
+  let pass = try #require(saved.history?.first { $0.folder == "Filed" })
+  #expect(pass.departed == nil)
+  #expect(try await pass.page(0, from: store).first?.left == true)
+}
+
+@Test(arguments: [true, false]) func imapUndoRequiresConfirmedMapping(mapped: Bool) async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved"])
+  if mapped { await store.allowMoves() }
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  let undo = try await worker.archive(row, in: inbox)
+  #expect(await updates.next()?.permits(undo) == true)
+  try await worker.reconnect()
+  #expect(await updates.next()?.permits(undo) == mapped)
+  guard mapped else { return }
+  try await worker.undo(undo, in: inbox)
+  await store.interruptRefresh()
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+  try await worker.reconnect()
+  #expect(await updates.next()?.rows.first?.message.id == "7.5.INBOX")
+  #expect(await store.changes == ["move", "move"])
+}
+
+@Test func imapHistorySettlementAndChosenSpam() async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved", "trash": "Filed"])
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let query = "from:pat after:2026/01/01 status before:2026-02-30"
+  #expect(try await worker.search(query, in: inbox).count == 2)
+  func sent() async throws -> MailboxWorker.Row {
+    try #require(try await worker.historyPage(0, in: inbox, folder: "Filed").first)
+  }
+  let first = try await sent()
+  #expect(first.message.recipients == ["sam@example.org"])
+  try await worker.organize(.read, first, in: inbox)
+  try await worker.reconnect()
+  let fresh = try await sent()
+  #expect(!fresh.message.unread)
+  try await worker.organize(.spam, fresh, in: inbox)
+  try await worker.reconnect()
+  #expect(await store.changes == ["flag", "move"])
+  #expect(try await worker.historyPage(0, in: inbox, folder: "Filed").isEmpty)
+  await store.skipShared()
+  try await worker.refresh(allowBackfill: { false })
+  #expect(try await worker.historyPage(0, in: inbox, folder: "Saved").count == 1)
+  var stream = inbox.snapshots.makeAsyncIterator()
+  let visible = try #require(await stream.next())
+  #expect(visible.downloaded == 3 && visible.total == 3)
+}
+
+@Test(arguments: [true, false]) func imapSettlementAfterExternalLoss(sourceGone: Bool) async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved"])
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await worker.historyPage(0, in: inbox, folder: "Filed").first)
+  try await worker.organize(sourceGone ? .read : .spam, row, in: inbox)
+  if sourceGone { await store.expungeSource() } else { await store.loseSegments() }
+  try await worker.reconnect()
+  let saved = try IMAPState.decode(await store.read().document)
+  #expect(saved.pending?.isEmpty == true)
+  if sourceGone {
+    let pass = try #require(saved.history?.first { $0.folder == "Filed" })
+    let departed = try #require(try await pass.page(0, from: store).first)
+    #expect(departed.left == true && departed.recipients == [] && saved.relocations == nil)
+    #expect(await store.changes.isEmpty)
+  } else {
+    #expect(await store.changes == ["move"])
+    #expect(saved.relocations?.first?.from == row.message.id)
+  }
+}
+
+@Test func imapCombinedSentAndAllOmitsRecipients() async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  #expect(try await worker.folder("Filed", in: inbox).first?.message.recipients != nil)
+  await store.combineSentAndAll(true)
+  let search = try await worker.search("from:pat after:2026/01/01 status before:2026-02-30", in: inbox)
+  try await worker.refresh()
+  let rows = try await worker.folder("Filed", in: inbox)
+  let history = try await worker.historyPage(0, in: inbox, folder: "Filed")
+  #expect(rows.count == 1 && history.count == 1 && search.count == 3)
+  #expect((rows + history + search).allSatisfy { $0.message.recipients == nil })
+  await store.combineSentAndAll(false)
+  let fresh = try await worker.search("from:pat after:2026/01/01 status before:2026-02-30", in: inbox)
+  #expect(fresh.compactMap { $0.message.recipients } == [["sam@example.org"]])
+}
+
+@Test(.timeLimit(.minutes(1))) func imapResetSearchAndCancellation() async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 1_000 })
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let snapshot = try #require(await updates.next())
+  let row = try #require(snapshot.rows.first)
+  #expect(snapshot.imapRoles["sent"] == "Filed")
+  #expect(snapshot.downloaded == 4 && snapshot.complete)
+  #expect(try await worker.historyPage(0, in: inbox).first?.message.id == "7.3.INBOX")
+  #expect(try await worker.search("from:pat after:2026/01/01 status before:2026-02-30", in: inbox).count == 3)
+  let before = await store.closes()
+  let watch = Task {
+    defer { store.idle.continuation.finish() }
+    try await worker.watchIMAP()
+  }
+  defer { watch.cancel() }
+  var events = store.idle.stream.makeAsyncIterator()
+  try #require(await events.next() != nil)
+  watch.cancel()
+  await #expect(throws: CancellationError.self) { try await watch.value }
+  #expect(await store.closes() == before + 1)
+  // Retrying an older refresh over a newer commit preserves the notification
+  // cutoff only within the same UIDVALIDITY.
+  let newer = MailboxWorker(mailbox: store, profile: "personal", now: { 2_000 })
+  try await newer.refresh(allowBackfill: { false })
+  try await worker.refresh(allowBackfill: { false })
+  let beforeReset = try IMAPState.decode(await store.read().document)
+  #expect(beforeReset.cache("INBOX")?.synchronizedAt == "1970-01-01T00:00:02.000Z")
+  try await worker.organize(.read, row, in: inbox)
+  await store.reset()
+  try await worker.refresh(allowBackfill: { false })
+  let afterReset = try IMAPState.decode(await store.read().document)
+  #expect(afterReset.cache("INBOX")?.synchronizedAt == "1970-01-01T00:00:01.000Z")
+  #expect(try await worker.historyPage(0, in: inbox).isEmpty)
+  await #expect(throws: MailboxFailure.invalidated) { try await worker.imapID(row, in: inbox) }
+  try await worker.reconnect()
+  #expect(await store.changes.isEmpty)
+  let current = try #require(await updates.next())
+  #expect(current.rows.first?.message.id == "8.3.INBOX" && current.pending == 0)
+  // The range FETCH sees UID 5 after EXAMINE. Neither that race nor a
+  // subsequent missing UIDNEXT may cause a repeated arrival.
+  for next in [5, 0] {
+    await store.reportNext(next)
+    try await worker.refresh(allowBackfill: { false })
+    let state = try IMAPState.decode(await store.read().document)
+    #expect(state.cache("INBOX")?.uidNext == 6)
+  }
+}
+
+@Test(arguments: [true, false]) func imapCancellationKeepsDefinitiveReceipt(copy: Bool) async throws {
+  let store = IMAPFixture()
+  if copy { await store.useCopy() } else { await store.allowMoves() }
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  _ = try await worker.archive(row, in: inbox)
+  await store.cancelOnReply()
+  let dispatch = Task { try await worker.reconnect() }
+  await #expect(throws: CancellationError.self) { try await dispatch.value }
+  let saved = try IMAPState.decode(await store.read().document)
+  if copy {
+    #expect(saved.pending?.first?.copied?.uid == 20)
+  } else {
+    #expect(saved.relocations?.first?.to == "9.4.Saved")
+  }
+}
+
+@Test func imapRestartsOnlyTheDamagedHistoryPass() async throws {
+  let store = IMAPFixture()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let base = await store.read()
+  var state = try IMAPState.decode(base.document)
+  let i = try #require(state.history?.firstIndex { $0.folder == "INBOX" })
+  state.history?[i].checking = 0
+  let missing = try #require(state.history?[i].segments.first?.name)
+  _ = try await store.commit(document: state.encoded(over: base.document),
+    expectedRevision: base.revision, segments: [:], keep: state.names.subtracting([missing]))
+  let reopened = MailboxWorker(mailbox: store, profile: "personal")
+  _ = try await reopened.backfillStep()
+  let rebuilt = try IMAPState.decode(await store.read().document)
+  #expect(rebuilt.names.subtracting(state.names).count == 1)
+  #expect(state.names.subtracting(rebuilt.names) == [missing])
+}
+
+@Test(arguments: [true, false]) func imapRejectedDeletionPublishesBeforeDrainingTheTail(reset: Bool) async throws {
+  let store = IMAPFixture()
+  await store.useCopy()
+  await store.refuseDeletion(true)
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  let other = try #require(try await worker.folder("Filed", in: inbox).first)
+  _ = try await worker.archive(row, in: inbox)
+  try await worker.organize(.read, other, in: inbox)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  let refusal = try #require(await updates.next())
+  #expect(refusal.rejected != nil && refusal.pending == 1 && refusal.rows.first?.message.id == row.message.id)
+  try await worker.reconnect()
+  #expect(await store.changes == ["copy", "delete 3", "flag"])
+  #expect(await updates.next()?.pending == 0)
+
+  await store.refuseDeletion(false)
+  if reset { await store.resetArchive() }
+  let reopened = MailboxWorker(mailbox: store, profile: "personal")
+  let window = try await reopened.open(profile: "personal")
+  var snapshots = window.snapshots.makeAsyncIterator()
+  let retry = try #require(await snapshots.next()?.rows.first)
+  _ = try await reopened.archive(retry, in: window)
+  try await reopened.reconnect()
+  if reset {
+    // A changed generation cannot prove whether the destination copy survived.
+    _ = try await reopened.archive(retry, in: window)
+    try await reopened.reconnect()
+    #expect(await store.changes == ["copy", "delete 3", "flag"])
+    #expect(try IMAPState.decode(await store.read().document).partialCopies?.first?.copied.uidValidity == 9)
+  } else {
+    #expect(await store.changes == ["copy", "delete 3", "flag", "delete 3", "expunge 3"])
+  }
+}
+
+@Test func imapExpungeCanSucceedWithoutRemovingTheSource() async throws {
+  let store = IMAPFixture()
+  await store.useCopy()
+  await store.undeleteBeforeExpunge()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  _ = try await worker.archive(row, in: inbox)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  try await worker.reconnect()
+  let state = try IMAPState.decode(await store.read().document)
+  #expect(state.partialCopies?.first?.copied.uid == 20)
+  #expect(state.relocations?.first == nil)
+  #expect(state.cache("INBOX")?.messages.first?.id == row.message.id)
+}
+
+@Test(arguments: [true, false]) func imapInterruptedMove(copy: Bool) async throws {
+  let store = IMAPFixture()
+  if copy { await store.useCopy() }
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  _ = try await worker.archive(row, in: inbox)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  let restarted = MailboxWorker(mailbox: store, profile: "personal")
+  let reopened = try await restarted.open(profile: "personal")
+  var results = reopened.snapshots.makeAsyncIterator()
+  if copy {
+    // Deletion may have reached the server. Missing destination proof must
+    // preserve the recorded copy while the source still carries the flag.
+    await store.setFlags(["\\Deleted"], in: "INBOX", uid: 3)
+    await store.skipShared()
+    await #expect(throws: MailboxFailure.unavailable) { try await restarted.reconnect() }
+    #expect(try IMAPState.decode(await store.read().document).pending?.first?.copied?.uid == 20)
+    // A verified, live destination lets recovery finish the marked source.
+    await store.skipShared(false)
+    try await restarted.reconnect()
+    #expect(await store.changes == ["copy", "delete 3", "delete 3", "expunge 3"])
+    #expect(await results.next()?.pending == 0)
+  } else {
+    let token = try #require(await results.next()?.blocked)
+    await #expect(throws: MailboxFailure.unavailable) { try await restarted.reconnect() }
+    await #expect(throws: MailboxFailure.invalidated) { try await restarted.recover(token, .retry) }
+    try await restarted.recover(token, .discard)
+    #expect(await store.changes == ["move"])
+    #expect(await results.next()?.pending == 0)
+  }
+}
+
+#if os(macOS)
+  // Rollback must preserve the no-replay marker and the exact COPYUID even
+  // if the maintained client is the next process to open the document.
+  @Test func imapRollbackReadsTheInterruptedCopy() async throws {
+    let store = IMAPFixture()
+    await store.useCopy()
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh()
+    let inbox = try await worker.open(profile: "personal")
+    var updates = inbox.snapshots.makeAsyncIterator()
+    let row = try #require(await updates.next()?.rows.first)
+    _ = try await worker.archive(row, in: inbox)
+    await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+    let text = try #require(await store.read().document)
+    let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../packages/mail-core")
+    let process = Process()
+    process.executableURL = URL(filePath: "/usr/bin/env")
+    process.currentDirectoryURL = root.standardizedFileURL
+    process.arguments = ["node", "--input-type=module", "-e", """
+      import {readFileSync} from 'node:fs'
+      import {deepStrictEqual, strictEqual} from 'node:assert'
+      import * as Effect from 'effect/Effect'
+      import {decodeDocument, encodeDocument} from './src/imap-model.ts'
+      const document = Effect.runSync(decodeDocument(readFileSync(0, 'utf8')))
+      strictEqual(document.history.length, 4)
+      strictEqual(document.pending[0].attempts, 1)
+      deepStrictEqual(document.pending[0].copied, {uidValidity: 9, uid: 20})
+      strictEqual(document.pending[0].owner.profile, 'personal')
+      process.stdout.write(Effect.runSync(encodeDocument(document)))
+      """]
+    let input = Pipe()
+    let output = Pipe()
+    process.standardOutput = output
+    process.standardInput = input
+    try process.run()
+    try input.fileHandleForWriting.write(contentsOf: Data(text.utf8))
+    try input.fileHandleForWriting.close()
+    let rewritten = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    process.waitUntilExit()
+    #expect(process.terminationStatus == 0)
+    let moved = IMAPFixture(profile: "work")
+    _ = try await moved.commit(document: rewritten, expectedRevision: moved.read().revision)
+    let other = MailboxWorker(mailbox: moved, profile: "work")
+    let window = try await other.open(profile: "work")
+    var snapshots = window.snapshots.makeAsyncIterator()
+    let snapshot = try #require(await snapshots.next())
+    #expect(snapshot.rows.count == 1 && snapshot.pending == 0 && snapshot.cacheOnly)
+    await #expect(throws: MailboxFailure.invalidated) { try await other.reconnect() }
+    #expect(await moved.changes.isEmpty)
+  }
+#endif

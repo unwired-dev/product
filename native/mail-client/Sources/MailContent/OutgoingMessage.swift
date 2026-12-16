@@ -158,11 +158,11 @@ private struct Writer {
   }
 }
 
-@concurrent package func freezeMessage(_ draft: Draft, at date: Date, provider: ConsentProvider) async throws -> FrozenMessage {
+@concurrent package func freezeMessage(_ draft: Draft, at date: Date, provider: DeliveryProvider) async throws -> FrozenMessage {
   try draft.validate()
   let boundary = UUID().uuidString.lowercased()
   var messageId: String?
-  if provider == .microsoft {
+  if provider != .gmail {
     guard let domain = draft.from.split(separator: "@").last,
       domain.wholeMatch(of: #/[a-zA-Z0-9_.-]{1,200}/#) != nil else { throw DraftFailure.invalid }
     messageId = boundary + "@" + domain
@@ -206,7 +206,7 @@ private struct Writer {
     writer.segments = [.init(head + alternativePart)]
   } else if writer.size > 35 * 1024 * 1024 { throw DeliveryFailure.tooLarge }
   let thread = draft.response?.thread
-  let id = thread?.connection == draft.connection ? thread?.id : nil
+  let id = provider != .imap && thread?.connection == draft.connection ? thread?.id : nil
   guard provider == .microsoft || id == nil || id?.wholeMatch(of: #/[0-9A-Za-z]{1,100}/#) != nil else { throw DraftFailure.invalid }
   return FrozenMessage(segments: writer.segments, size: writer.size, threadId: id)
 }

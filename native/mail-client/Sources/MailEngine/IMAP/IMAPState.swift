@@ -1,0 +1,166 @@
+import Foundation
+import MailDomain
+
+// Same encrypted v1 document and segment format as imap-model.ts. Unknown
+// top-level fields (including invitation responses) survive every commit.
+struct IMAPState: Codable, Sendable {
+  struct Folder: Codable {
+    let name: String
+    var roles: [String]
+    let selectable: Bool
+    let delimiter: String?
+    var priority: Int { name == "INBOX" ? 0 : roles.isEmpty ? 2 : 1 }
+  }
+
+  struct Message: Codable, Equatable {
+    let id, folder: String
+    let uidValidity, uid: UInt32
+    let sender, address, subject, preview, receivedAt: String
+    var unread: Bool
+    var flagged: Bool?
+    var recipients: [String]?
+    var sentAt: String?
+    var draft: Bool?
+    var thread: String?
+    var attachment: Bool?
+    var list: String?
+    var left: Bool?
+
+    var valid: Bool {
+      uidValidity > 0 && uid > 0 && !folder.isEmpty && id.utf8.elementsEqual("\(uidValidity).\(uid).\(folder)".utf8)
+    }
+
+    var row: InboxMessage {
+      var labels = [folder == "INBOX" ? folder : "imap:" + folder]
+      if unread { labels.append("UNREAD") }
+      if flagged == true { labels.append("STARRED") }
+      return InboxMessage(id: id, threadId: thread ?? id, sender: sender, address: address, subject: subject,
+        preview: preview, receivedAt: receivedAt, labels: labels, recipients: recipients,
+        attachment: attachment, list: list, draft: draft, sentAt: sentAt)
+    }
+  }
+
+  struct Cache: Codable {
+    let uidValidity: UInt32
+    let uidNext: UInt64
+    var messages: [Message]
+    let whole: Bool?
+    let synchronizedAt: String?
+  }
+
+  struct Mailbox: Codable { let name: String; var cache: Cache }
+  struct Capabilities: Codable { let moves, idle: Bool }
+  struct Relocation: Codable { let from: String; let to: String? }
+  var version = 1
+  var folders = [Folder]()
+  var mailboxes = [Mailbox]()
+  var capabilities: Capabilities?
+  var pending: [Intent]?
+  var partialCopies: [PartialCopy]?
+  var relocations: [Relocation]?
+  var history: [History]?
+
+  static func decode(_ text: String?) throws -> Self {
+    guard let text else { return Self() }
+    guard let state = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)), state.version == 1,
+      Set(state.mailboxes.map(\.name)).count == state.mailboxes.count,
+      Set(state.folders.map(\.name)).count == state.folders.count,
+      Set((state.history ?? []).map(\.folder)).count == (state.history ?? []).count,
+      Set((state.pending ?? []).map(\.id)).count == (state.pending ?? []).count,
+      state.mailboxes.allSatisfy({ box in
+        box.cache.uidValidity > 0 && box.cache.messages.count <= 200 &&
+        Set(box.cache.messages.map(\.id)).count == box.cache.messages.count &&
+        box.cache.messages.allSatisfy { $0.valid && $0.folder.utf8.elementsEqual(box.name.utf8) && $0.uidValidity == box.cache.uidValidity }
+      }), state.pending?.allSatisfy(\.valid) != false, state.history?.allSatisfy(\.valid) != false
+    else { throw MailboxFailure.unavailable }
+    return state
+  }
+
+  func encoded(over text: String?) throws -> String {
+    var values = try JSONSerialization.jsonObject(with: JSONEncoder().encode(self)) as? [String: Any] ?? [:]
+    if let text, let old = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] {
+      for (key, value) in old where values[key] == nil && !["pending", "partialCopies", "history", "relocations"].contains(key) {
+        values[key] = value
+      }
+    }
+    return String(decoding: try JSONSerialization.data(withJSONObject: values), as: UTF8.self)
+  }
+
+  func cache(_ folder: String) -> Cache? {
+    mailboxes.first { $0.name.utf8.elementsEqual(folder.utf8) }?.cache
+  }
+
+  func snapshot() -> InboxState {
+    var state = InboxState(checkpoint: .init(kind: "imap"))
+    state.imap = self
+    state.messages = visible(cache("INBOX")?.messages ?? [])
+    state.labels = folders.filter { $0.selectable && $0.name != "INBOX" }.map { .init(id: $0.name, name: $0.name) }
+    state.views = mailboxes.filter { $0.name != "INBOX" }.map { .init(label: $0.name, messages: visible($0.cache.messages)) }
+    return state
+  }
+
+  func visible(_ messages: [Message]) -> [InboxMessage] {
+    messages.compactMap { original in
+      var message = original
+      guard message.left != true, relocations?.contains(where: { $0.from == message.id }) != true else { return nil }
+      for item in pending ?? [] where item.message.id == message.id {
+        guard item.action.destination == nil else { return nil }
+        item.action.apply(to: &message)
+      }
+      if message.recipients != nil && !folders.retainsRecipients(in: message.folder) {
+        message.recipients = nil
+        message.sentAt = nil
+      }
+      return message.row
+    }
+  }
+
+  static func rows(_ page: [IMAPReader.Envelope], folder: String, validity: UInt32, limit: Int, sent: Bool = false) throws -> [Message] {
+    guard validity > 0, page.count <= limit, Set(page.map(\.uid)).count == page.count else { throw MailboxFailure.unavailable }
+    func date(_ milliseconds: Double) -> String {
+      Date(timeIntervalSince1970: milliseconds / 1000).ISO8601Format(.init(includingFractionalSeconds: true))
+    }
+    return try page.sorted { $0.uid > $1.uid }.map { item in
+      guard item.uid > 0, (0...253402300799999).contains(item.received) else { throw MailboxFailure.unavailable }
+      let flags = Set(item.flags.map { $0.lowercased() })
+      let ids = (item.references ?? []) + [item.inReplyTo, item.messageId].compactMap { $0 }
+      let thread = ids.first(where: isMessageID)
+      let mixed = item.contentTypes?.contains {
+        $0.split(separator: ";", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces).lowercased() == "multipart/mixed"
+      } == true
+      let list = item.listIds.map { $0.first?.firstMatch(of: #/<([^<>\s]+)>/#)?.1.lowercased() ?? "" }
+      var seen = Set<String>()
+      let recipients = sent ? item.recipients.map { $0.lowercased() }.filter { !$0.isEmpty && seen.insert($0).inserted } : nil
+      let when = item.sent.flatMap { (0...253402300799999).contains($0) ? $0 : nil } ?? item.received
+      return Message(id: "\(validity).\(item.uid).\(folder)", folder: folder, uidValidity: validity, uid: item.uid,
+        sender: item.sender.isEmpty ? item.address : item.sender, address: item.address, subject: item.subject,
+        preview: "", receivedAt: date(item.received), unread: !flags.contains("\\seen"), flagged: flags.contains("\\flagged"),
+        recipients: recipients, sentAt: sent ? date(when) : nil, draft: flags.contains("\\draft") ? true : nil,
+        thread: thread, attachment: mixed ? true : nil, list: list)
+    }
+  }
+}
+
+extension [IMAPState.Folder] {
+  // Choices are specific to this connection incarnation. Never persist them as LIST attributes.
+  func resolving(_ choices: [String: String]) -> Self {
+    var result = self
+    for role in ["junk", "trash"] {
+      guard let name = choices[role], !contains(where: { $0.selectable && $0.roles.contains(role) }),
+        let index = firstIndex(where: { $0.selectable && $0.name.utf8.elementsEqual(name.utf8) }) else { continue }
+      result[index].roles.append(role)
+    }
+    return result
+  }
+
+  func retainsRecipients(in name: String) -> Bool {
+    unique("sent")?.utf8.elementsEqual(name.utf8) == true && !contains {
+      $0.name.utf8.elementsEqual(name.utf8) && $0.roles.contains("all")
+    }
+  }
+
+  func unique(_ role: String) -> String? {
+    let matches = filter { $0.selectable && $0.roles.contains(role) }
+    return matches.count == 1 ? matches[0].name : nil
+  }
+}

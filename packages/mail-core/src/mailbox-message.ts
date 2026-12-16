@@ -2,6 +2,14 @@ import * as DateTime from 'effect/DateTime';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 
+// Keep the Swift queue's connection and Profile binding across a maintained-client save.
+export const MailboxOwnerSchema = Schema.Struct({
+  account: Schema.String,
+  connection: Schema.String,
+  profile: Schema.String,
+  epoch: Schema.optionalKey(Schema.String),
+});
+
 // Persisted synchronization times must be parseable before newMailSince uses them.
 export const SynchronizationTime = Schema.String.check(
   Schema.makeFilter((value) => Option.isSome(DateTime.make(value))),

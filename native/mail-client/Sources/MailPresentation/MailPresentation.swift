@@ -37,7 +37,7 @@ import Observation
   }
   var unread: Int { snapshot?.rows.filter { $0.message.unread }.count ?? 0 }
   var canArchive: Bool { selected != nil && canChange }
-  var canUndo: Bool { undo != nil && canChange }
+  var canUndo: Bool { canChange && undo.map { snapshot?.permits($0) == true } == true }
   private var canChange: Bool { !saving && snapshot?.cacheOnly == false }
 
   func observe(profile: String) async {

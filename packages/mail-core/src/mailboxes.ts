@@ -521,6 +521,7 @@ type OpenMailbox = Readonly<{
   provider: MailProvider;
   address: string;
   profile: string;
+  connectionOwner: string;
   owner: string;
   folders: MailboxConnection['folders'];
   state: MailboxConnection['state'];
@@ -534,22 +535,30 @@ const listedMailboxes = (
   account.kind === 'signed-out'
     ? []
     : mailboxesOf(account).map(
-        ({ id, provider, address, profile, epoch, folders, state }) => ({
-          account: account.productAccountId,
-          epoch: epoch ?? 'legacy',
-          id,
-          provider,
-          address,
-          profile,
-          folders,
-          state,
-          owner: [
+        ({ id, provider, address, profile, epoch, folders, state }) => {
+          const connectionOwner = [
             account.productAccountId,
             id,
             address,
             epoch ?? 'legacy',
-          ].join('\n'),
-        }),
+          ].join('\n');
+          return {
+            account: account.productAccountId,
+            epoch: epoch ?? 'legacy',
+            id,
+            provider,
+            address,
+            profile,
+            folders,
+            state,
+            connectionOwner,
+            // A transfer replaces the IMAP Inbox and its queue, but keeps late move replies.
+            owner:
+              provider === 'imap'
+                ? `${connectionOwner}\n${profile}`
+                : connectionOwner,
+          };
+        },
       );
 // The connections whose Inbox can open.
 const openMailboxes = (account: RegistrationSnapshot) =>
@@ -718,7 +727,9 @@ export function createMailboxes(
   };
   // Retires the moves of each owner the account no longer lists.
   const retireReceipts = (account: RegistrationSnapshot) => {
-    const owners = new Set(listedMailboxes(account).map(({ owner }) => owner));
+    const owners = new Set(
+      listedMailboxes(account).map(({ connectionOwner }) => connectionOwner),
+    );
     for (const [owner, kept] of receipts) {
       if (!owners.has(owner)) {
         kept.retire();
@@ -829,7 +840,7 @@ export function createMailboxes(
                 connection: id,
                 epoch,
                 address,
-                // A connection moved to another Profile keeps its Inbox.
+                // Check the connection's current Profile at delivery.
                 profile: () =>
                   mailboxesOf(registration.getSnapshot().snapshot).find(
                     (mailbox) => mailbox.id === id,
@@ -856,6 +867,12 @@ export function createMailboxes(
               provider,
               inbox: createImapInbox(boundImap(native, id), {
                 removed,
+                queueOwner: {
+                  account: productAccount,
+                  connection: id,
+                  profile: opening.profile,
+                  ...(epoch === 'legacy' ? {} : { epoch }),
+                },
                 // Only a server that moves messages, to the Trash folder it declares or the
                 // person chose.
                 arrived: report<ImapMessage>(() => {
@@ -881,7 +898,7 @@ export function createMailboxes(
                 shared,
                 connection: id,
                 chosen: folders,
-                receipts: receiptsOf(owner, id),
+                receipts: receiptsOf(opening.connectionOwner, id),
               }),
             }
           : {
@@ -968,7 +985,7 @@ export function createMailboxes(
       inbox.resume();
     }
   };
-  // A connection moved to another Profile keeps its Inbox and changes only its owner here.
+  // IMAP reopens on a Profile change to recheck the owner of saved actions.
   const follow = (
     mailboxLoading: 'automatic' | 'explicit' = 'automatic',
     repairedImap?: string,

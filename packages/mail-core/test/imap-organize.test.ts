@@ -137,6 +137,37 @@ const heldCommit = (native: NativeImapMailbox) => {
     },
   };
 };
+// Hold SELECT or the next cache reply after SELECT, once the attempt is durable.
+const pauseBeforeMove = (native: NativeImapMailbox, step: string) => {
+  const paused = Promise.withResolvers<undefined>();
+  const resume = Promise.withResolvers<undefined>();
+  const pause = async (result: Promise<unknown>) => {
+    const reply = await result;
+    paused.resolve(undefined);
+    await resume.promise;
+    return reply;
+  };
+  const commitMailbox = vi.fn<NativeImapMailbox['commitMailbox']>(
+    native.commitMailbox,
+  );
+  return {
+    paused,
+    resume,
+    native: {
+      ...native,
+      commitMailbox,
+      imapSelect: (...args) => {
+        if (step === 'SELECT') {
+          return pause(native.imapSelect(...args));
+        }
+        commitMailbox.mockImplementationOnce((...write) =>
+          pause(native.commitMailbox(...write)),
+        );
+        return native.imapSelect(...args);
+      },
+    } satisfies NativeImapMailbox,
+  };
+};
 // Once armed, pauses a refresh after it chose the move to send and before it sends it.
 const pausedDispatch = () => {
   const base = createImapReceipts();
@@ -216,7 +247,10 @@ const reauthorizedMailboxes = (
     connected: 'connected',
     authorization: 'mailbox-needed',
   } as const;
-  const registered = (state: 'connected' | 'authorization') => ({
+  const registered = (
+    state: 'connected' | 'authorization',
+    profile?: string,
+  ) => ({
     busy: false,
     failed: false,
     snapshot: {
@@ -228,6 +262,7 @@ const reauthorizedMailboxes = (
           id: 'imap-connection',
           address: 'alex@example.invalid',
           provider: 'imap',
+          profile,
           imap: { host: 'imap.example.invalid', port: 993, username: 'alex' },
           state,
         },
@@ -270,8 +305,8 @@ const reauthorizedMailboxes = (
     release: () => {
       release.resolve(undefined);
     },
-    register: (state: 'connected' | 'authorization') => {
-      current = registered(state);
+    register: (state: 'connected' | 'authorization', profile?: string) => {
+      current = registered(state, profile);
       for (const listener of changed) {
         listener();
       }
@@ -322,6 +357,12 @@ const action = (state: ImapInboxState, message: ImapMessage, name: string) => {
 };
 
 describe('organizing IMAP mail', () => {
+  const queueOwner = {
+    account: 'account',
+    connection: 'imap-connection',
+    profile: 'work',
+  };
+
   it('maps archive, Trash and Spam to declared folder roles and offers moves only when the server can move', async () => {
     expect.hasAssertions();
     const imap = organizedServer();
@@ -714,6 +755,39 @@ describe('organizing IMAP mail', () => {
     }
   });
 
+  it.each(['SELECT', 'dispatch save'])(
+    'leaves a move retryable if its Profile loses the mailbox during %s',
+    async (step) => {
+      expect.hasAssertions();
+      const imap = organizedServer();
+      imap.deliver('INBOX', { subject: 'Hello' });
+      const { native, paused, resume } = pauseBeforeMove(imap.native, step);
+      const inbox = createImapInbox(native, { queueOwner });
+      await inbox.load();
+      const moving = inbox.organize(
+        inboxMessage(inbox.getSnapshot(), 'Hello'),
+        {
+          kind: 'archive',
+          destination: 'Archive',
+        },
+      );
+      await paused.promise;
+      inbox.forget();
+      const other = createImapInbox(imap.native, {
+        queueOwner: { ...queueOwner, profile: 'personal' },
+      });
+      await other.load();
+      other.forget();
+      resume.resolve(undefined);
+      await moving;
+      expect(imap.server.changes).toStrictEqual([]);
+      const reopened = createImapInbox(imap.native, { queueOwner });
+      await reopened.load();
+      expect(imap.server.changes).toStrictEqual(['move INBOX 1 Archive']);
+      reopened.forget();
+    },
+  );
+
   it('blocks a lost move reply across relaunch until it is explicitly discarded, without replaying', async () => {
     expect.hasAssertions();
     const imap = organizedServer();
@@ -938,7 +1012,7 @@ describe('organizing IMAP mail', () => {
     relaunched.forget();
   });
 
-  it('carries a Pin through a move whose answer comes after its Inbox closed and the reopened Inbox moved the message on', async () => {
+  it('carries a Pin through a late move reply across Profile and authorization changes', async () => {
     expect.hasAssertions();
     const imap = createSyntheticImap();
     imap.addFolder('C');
@@ -955,13 +1029,17 @@ describe('organizing IMAP mail', () => {
     const message = first(ready(closing.getSnapshot()).messages);
     pin.state.pinned = message.id;
 
-    // The server applies the move to C, whose answer waits while authorization closes the Inbox
-    // and its replacement moves the message on to D.
+    // The server applies the move to C. Its reply waits until Default moves it on to D.
     const moving = closing.organize(message, {
       kind: 'move',
       destination: 'C',
     });
     await applied;
+    // Work cannot take over Default's pending move, but the connection keeps its receipt.
+    register('connected', 'work');
+    const work = imapInbox(mailboxes);
+    await work.load();
+    expect(work.getSnapshot().kind).toBe('failed');
     register('authorization');
     register('connected');
     const reopened = imapInbox(mailboxes);
@@ -1121,15 +1199,80 @@ describe('organizing IMAP mail', () => {
     });
   });
 
+  it('rechecks the role and UIDVALIDITY before resuming a Swift partial copy', async () => {
+    expect.hasAssertions();
+    const imap = organizedServer();
+    imap.deliver('INBOX', { subject: 'Hello' });
+    imap.deliver('INBOX', { subject: 'Other' });
+    const uid = imap.deliver('Archive', { subject: 'Hello' });
+    imap.cache.document = JSON.stringify({
+      version: 1,
+      folders: [],
+      mailboxes: [],
+      partialCopies: [
+        {
+          owner: queueOwner,
+          from: '7.1.INBOX',
+          destination: 'Archive',
+          copied: { uidValidity: 3, uid },
+        },
+      ],
+    });
+    const other = createImapInbox(imap.native, {
+      queueOwner: { ...queueOwner, profile: 'personal' },
+    });
+    await other.load();
+    other.forget();
+    const imapExamine = vi.fn<NativeImapMailbox['imapExamine']>(
+      imap.native.imapExamine,
+    );
+    const inbox = createImapInbox(
+      { ...imap.native, imapExamine },
+      { queueOwner },
+    );
+    await inbox.load();
+    expect(imap.server.changes).toStrictEqual([]);
+    const retry = () =>
+      inbox.organize(inboxMessage(inbox.getSnapshot(), 'Hello'), {
+        kind: 'archive',
+        destination: 'Archive',
+      });
+    imap.server.failure = 'offline';
+    await retry();
+    imap.addFolder('Other Archive', ['archive']);
+    imap.server.failure = undefined;
+    await inbox.organize(inboxMessage(inbox.getSnapshot(), 'Other'), {
+      kind: 'read',
+    });
+    expect(imap.server.changes).toStrictEqual(['read INBOX 2']);
+    expect(ready(inbox.getSnapshot())).toMatchObject({
+      pending: 0,
+      notice: { kind: 'rejected' },
+    });
+    imap.removeFolder('Other Archive');
+    await inbox.load();
+    imapExamine.mockRejectedValueOnce(
+      Object.assign(new Error('Missing UIDVALIDITY'), { code: 'imap-changed' }),
+    );
+    await retry();
+    expect(ready(inbox.getSnapshot()).pending).toBe(1);
+    await inbox.load();
+    expect(imap.server.changes).toStrictEqual([
+      'read INBOX 2',
+      'delete INBOX 1',
+    ]);
+    inbox.forget();
+  });
+
   it('reuses a durable COPYUID after interrupted deletion instead of copying again', async () => {
     expect.hasAssertions();
     const imap = organizedServer();
     imap.server.copyOnly = true;
     imap.deliver('INBOX', { subject: 'Hello' });
-    const inbox = createImapInbox({
-      ...imap.native,
-      imapExpunge: interruptDeletion(imap.native),
-    });
+    const inbox = createImapInbox(
+      { ...imap.native, imapExpunge: interruptDeletion(imap.native) },
+      { queueOwner },
+    );
     await inbox.load();
     const message = inboxMessage(inbox.getSnapshot(), 'Hello');
     await inbox.organize(message, {
@@ -1138,7 +1281,16 @@ describe('organizing IMAP mail', () => {
     });
     expect(ready(inbox.getSnapshot()).pending).toBe(1);
     inbox.forget();
-    const reopened = createImapInbox(imap.native);
+    // A rollback into Default cannot finish Work's source deletion or
+    // overwrite the pending continuation while opening the mailbox.
+    const saved = imap.cache.document;
+    const { mailboxes } = reauthorizedMailboxes(imap, pinFollower(''));
+    await mailboxes.load();
+    expect([
+      imapInbox(mailboxes).getSnapshot().kind,
+      imap.cache.document,
+    ]).toStrictEqual(['failed', saved]);
+    const reopened = createImapInbox(imap.native, { queueOwner });
     await reopened.load();
     await reopened.openFolder('Archive');
     expect(imap.server.changes).toStrictEqual([
@@ -1151,47 +1303,210 @@ describe('organizing IMAP mail', () => {
     expect(ready(reopened.getSnapshot()).pending).toBe(0);
   });
 
+  it('rechecks the source after EXPUNGE and the chosen folder before retrying deletion', async () => {
+    expect.hasAssertions();
+    const imap = createSyntheticImap();
+    imap.server.copyOnly = true;
+    imap.addFolder('Bin');
+    imap.addFolder('Old Bin');
+    imap.deliver('INBOX', { subject: 'Hello' });
+    const expunge = vi
+      .fn<NativeImapMailbox['imapExpunge']>(imap.native.imapExpunge)
+      .mockImplementationOnce((...args) => {
+        imap.setFlags('INBOX', 1, []);
+        return imap.native.imapExpunge(...args);
+      });
+    const select = vi.fn<NativeImapMailbox['imapSelect']>(
+      imap.native.imapSelect,
+    );
+    const inbox = createImapInbox(
+      { ...imap.native, imapExpunge: expunge, imapSelect: select },
+      { queueOwner },
+    );
+    inbox.choose({ trash: 'Bin' });
+    await inbox.load();
+    const retry = () =>
+      inbox.organize(inboxMessage(inbox.getSnapshot(), 'Hello'), {
+        kind: 'trash',
+        destination: 'Bin',
+      });
+    await retry();
+    expect(ready(inbox.getSnapshot())).toMatchObject({
+      pending: 0,
+      notice: { kind: 'rejected' },
+    });
+    select.mockImplementationOnce((...args) => {
+      inbox.choose({ trash: 'Old Bin' });
+      return imap.native.imapSelect(...args);
+    });
+    await retry();
+    expect(imap.server.changes).toStrictEqual(['copy INBOX 1 Bin']);
+    inbox.choose({ trash: 'Bin' });
+    await retry();
+    expect(imap.server.changes).toStrictEqual([
+      'copy INBOX 1 Bin',
+      'delete INBOX 1',
+    ]);
+    inbox.forget();
+  });
+
+  it('requires safe discard of an ownerless COPYUID when its destination is renumbered', async () => {
+    expect.hasAssertions();
+    const imap = organizedServer();
+    imap.server.copyOnly = true;
+    imap.deliver('INBOX', { subject: 'Hello' });
+    imap.deliver('INBOX', { subject: 'Other' });
+    const legacy = createImapInbox({
+      ...imap.native,
+      imapExpunge: interruptDeletion(imap.native),
+    });
+    await legacy.load();
+    await legacy.organize(inboxMessage(legacy.getSnapshot(), 'Hello'), {
+      kind: 'archive',
+      destination: 'Archive',
+    });
+    legacy.forget();
+    imap.setFlags('INBOX', 1, []);
+    imap.renumber('Archive');
+    const reopened = createImapInbox(imap.native, {
+      queueOwner,
+    });
+    await reopened.load();
+    const blocked = blockedId(reopened.getSnapshot());
+    await reopened.organize(inboxMessage(reopened.getSnapshot(), 'Other'), {
+      kind: 'read',
+    });
+    imap.setFlags('INBOX', 1, [String.raw`\Deleted`]);
+    await reopened.discardPending(blocked);
+    expect(ready(reopened.getSnapshot()).pending).toBe(2);
+    reopened.forget();
+    const restarted = createImapInbox(imap.native, { queueOwner });
+    imap.setFlags('INBOX', 1, []);
+    await restarted.load();
+    expect(blockedId(restarted.getSnapshot())).toBe(blocked);
+    await restarted.discardPending(blocked);
+    expect(ready(restarted.getSnapshot()).pending).toBe(0);
+    expect(imap.server.changes).toStrictEqual([
+      'copy INBOX 1 Archive',
+      'read INBOX 2',
+    ]);
+    restarted.forget();
+  });
+
+  it.each([
+    ['Projects', false],
+    ['Archive', false],
+    ['Projects', true],
+    ['Archive', true],
+  ] as const)(
+    'drains the tail after a copied move loses %s (container retained: %s)',
+    async (removed, keepContainer) => {
+      expect.hasAssertions();
+      const imap = organizedServer();
+      imap.server.copyOnly = true;
+      imap.deliver('Projects', { subject: 'Move' });
+      imap.deliver('INBOX', { subject: 'Other' });
+      const inbox = createImapInbox(
+        {
+          ...imap.native,
+          imapExpunge: interruptDeletion(imap.native),
+        },
+        { queueOwner },
+      );
+      await inbox.load();
+      await inbox.openFolder('Projects');
+      await inbox.organize(first(folderMessages(inbox.folder('Projects'))), {
+        kind: 'archive',
+        destination: 'Archive',
+      });
+      imap.server.failure = 'offline';
+      await inbox.organize(inboxMessage(inbox.getSnapshot(), 'Other'), {
+        kind: 'read',
+      });
+      inbox.forget();
+      imap.server.failure = undefined;
+      imap.setFlags('Projects', 1, []);
+      imap.removeFolder(removed, keepContainer);
+      // A skipped namespace can hide a folder from LIST. Keep recovery until
+      // the listing that follows the EXAMINE failure covers that folder.
+      const listing = vi
+        .spyOn(imap.native, 'imapListFolders')
+        .mockResolvedValue({
+          folders: [{ name: 'INBOX', attributes: [] }],
+          skippable: ['*'],
+        });
+      const reopened = createImapInbox(imap.native, { queueOwner });
+      await reopened.load();
+      expect(ready(reopened.getSnapshot()).pending).toBe(2);
+      listing.mockRestore();
+      await reopened.load();
+      expect(ready(reopened.getSnapshot()).pending).toBe(0);
+      expect(imap.server.changes).toStrictEqual([
+        'copy Projects 1 Archive',
+        'read INBOX 1',
+      ]);
+      reopened.forget();
+    },
+  );
+
   it.each([
     {
       name: 'destination UIDVALIDITY changed',
+      afterRetry: ['copy INBOX 1 Archive'],
       corrupt: (imap: ReturnType<typeof organizedServer>) => {
         imap.renumber('Archive');
       },
     },
     {
       name: 'copied UID disappeared without renumbering',
+      afterRetry: [
+        'copy INBOX 1 Archive',
+        'copy INBOX 1 Archive',
+        'delete INBOX 1',
+      ],
       corrupt: (imap: ReturnType<typeof organizedServer>) => {
         imap.expunge('Archive', 1);
       },
     },
   ])(
     'preserves the source when resuming a copied move after $name',
-    async ({ corrupt }) => {
+    async ({ corrupt, afterRetry }) => {
       expect.hasAssertions();
       const imap = organizedServer();
       imap.server.copyOnly = true;
       imap.deliver('INBOX', { subject: 'Hello' });
-      const inbox = createImapInbox({
-        ...imap.native,
-        imapExpunge: interruptDeletion(imap.native),
-      });
+      const inbox = createImapInbox(
+        {
+          ...imap.native,
+          imapExpunge: interruptDeletion(imap.native),
+        },
+        { queueOwner },
+      );
       await inbox.load();
       await inbox.organize(inboxMessage(inbox.getSnapshot(), 'Hello'), {
         kind: 'archive',
         destination: 'Archive',
       });
-      expect(ready(inbox.getSnapshot()).pending).toBe(1);
       inbox.forget();
       corrupt(imap);
 
-      const reopened = createImapInbox(imap.native);
+      const reopened = createImapInbox(imap.native, { queueOwner });
+      await reopened.load();
+      // STORE succeeded before EXPUNGE was interrupted. Only a separate
+      // client can safely resolve its outstanding deletion flag.
+      expect(ready(reopened.getSnapshot()).pending).toBe(1);
+      imap.setFlags('INBOX', 1, []);
       await reopened.load();
       expect(ready(reopened.getSnapshot())).toMatchObject({
         pending: 0,
         notice: { kind: 'rejected' },
       });
-      expect(subjects(reopened.getSnapshot())).toStrictEqual(['Hello']);
       expect(imap.server.changes).toStrictEqual(['copy INBOX 1 Archive']);
+      await reopened.organize(inboxMessage(reopened.getSnapshot(), 'Hello'), {
+        kind: 'archive',
+        destination: 'Archive',
+      });
+      expect(imap.server.changes).toStrictEqual(afterRetry);
       expect(imap.server.sessions.size).toBe(0);
       reopened.forget();
     },

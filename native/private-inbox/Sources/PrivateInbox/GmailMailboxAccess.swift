@@ -29,11 +29,14 @@ public struct MailboxSnapshot: Sendable {
   private let gate: RegistrationOperationGate
   public let connection: String
   public var profile: String { owner.profile }
+  public var imapChoices: [String: String] { owner.choices }
   public var account: String { owner.account }
   public var epoch: String? { owner.epoch }
   public var generation: String { owner.generation }
   private let owner: Owner
-  public let isMicrosoft: Bool
+  private let provider: MailProvider
+  public var isMicrosoft: Bool { provider == .microsoftGraph }
+  public var isIMAP: Bool { provider == .imap }
 
   // Keep the Profile projection inside the vault. If it changes, the worker must obtain a
   // new handle after resolving the assignment, even when the connection itself survived.
@@ -45,6 +48,7 @@ public struct MailboxSnapshot: Sendable {
     let generation: String
     let profile: String
     let profiles: Data?
+    let choices: [String: String]
 
     @MainActor init(
       _ store: RegistrationStore, account: String, connection: String, provider: MailProvider = .gmail,
@@ -61,6 +65,7 @@ public struct MailboxSnapshot: Sendable {
       generation = store.mailboxGeneration(connection).uuidString
       profile = try store.profile(of: mailbox, saved: saved)
       profiles = saved.profiles
+      choices = provider == .imap ? try store.imapChoices(for: mailbox, saved: saved) : [:]
       // Stale work must not start authorization recovery for a replacement connection.
       if let expected, self != expected { throw PrivateInboxError.mailboxInvalidated }
       guard mailbox.authorizationNeeded != true else { throw AuthorizationFailure.grantRefused }
@@ -75,13 +80,13 @@ public struct MailboxSnapshot: Sendable {
     self.store = store
     self.gate = gate
     self.connection = connection
-    isMicrosoft = provider == .microsoftGraph
+    self.provider = provider
     owner = try Owner(store, account: account, connection: connection, provider: provider)
   }
 
   private func validate() throws {
     _ = try Owner(store, account: account, connection: connection,
-      provider: isMicrosoft ? .microsoftGraph : .gmail, matching: owner)
+      provider: provider, matching: owner)
   }
 
   private func perform<Value>(
@@ -143,7 +148,7 @@ public struct MailboxSnapshot: Sendable {
   }
 
   public func request(_ request: Request) async throws -> (status: Int, body: String) {
-    guard !isMicrosoft else { throw PrivateInboxError.mailboxInvalidated }
+    guard provider == .gmail else { throw PrivateInboxError.mailboxInvalidated }
     return try await perform(preflight: false) {
       let result: [String: Any]
       @MainActor func read(_ path: String, _ query: [URLQueryItem] = []) async throws -> [String: Any] {
@@ -268,5 +273,143 @@ extension GmailMailboxAccess {
         generation: generation, id: id, admission: ["document": document, "tier": "opened",
           "protectedIds": [String](), "expectedRevision": Double(revision)])
     }
+  }
+}
+
+extension GmailMailboxAccess {
+  public enum IMAPFailure: Error { case missingFolder, rejected }
+
+  public enum IMAPRequest: Sendable {
+    case open, capabilities, list
+    case examine(String), select(String)
+    case newest(Int, Int), from(UInt32), envelopes([UInt32]), flags([UInt32])
+    case search(String, String, [(key: String, value: String)]), sent(String, String), idle(String, Int)
+    case mark(UInt32, String, Bool)
+    case move(UInt32, String, String), copy(UInt32, String, String), expunge(UInt32), receipt(String)
+    case history(String, UInt32, UInt32?, [UInt32])
+  }
+
+  // Only one queue head can be in flight per connection. Hold its answer before
+  // handle revalidation, without granting a stale worker access to the mailbox.
+  struct MoveReply {
+    let generation, profile, intent: String
+    let copied: Bool
+    let mapping: ImapCopy?
+  }
+
+  private func remember(_ intent: String, copied: Bool) -> @MainActor (ImapCopy?) -> Void {
+    { [self] mapping in
+      guard store.mailboxGenerations[connection]?.uuidString == generation else { return }
+      store.imapReplies[connection] = MoveReply(generation: generation, profile: profile,
+        intent: intent, copied: copied, mapping: mapping)
+    }
+  }
+
+  public func closeIMAP(_ session: String) {
+    if isIMAP { store.imapClose(connection: connection, session: session) }
+  }
+
+  // Reuse the bounded bridge primitives, including their command and handle limits.
+  // A watch must never hold the registration gate while waiting for the server.
+  public func imap(_ request: IMAPRequest, session: String) async throws -> Data {
+    guard isIMAP else { throw PrivateInboxError.mailboxInvalidated }
+    var opened: String?
+    do {
+      return try await perform(preflight: false) {
+        let data = try await withTaskCancellationHandler {
+          try await gate.released {
+            let value = try await command(request, session: session)
+            opened = value["session"] as? String
+            return try JSONSerialization.data(withJSONObject: value)
+          }
+        } onCancel: {
+          Task { @MainActor in self.closeIMAP(session) }
+        }
+        switch request {
+        case .move, .copy, .mark, .expunge: break
+        default: try Task.checkCancellation()
+        }
+        return data
+      }
+    } catch {
+      if let opened { closeIMAP(opened) }
+      switch error {
+      case ImapFailure.changed:
+        // EXAMINE can omit UIDVALIDITY. That does not prove a copied source is gone.
+        if case .examine = request { throw PrivateInboxError.unavailable }
+        throw IMAPFailure.missingFolder
+      case ImapFailure.missing: throw IMAPFailure.missingFolder
+      case ImapFailure.rejected, ImapFailure.unsupported: throw IMAPFailure.rejected
+      default: throw error
+      }
+    }
+  }
+
+  private func command(_ request: IMAPRequest, session: String) async throws -> [String: Any] {
+    let address = owner.address
+    switch request {
+    case .open:
+      return try await store.imapOpen(connection: connection, address: address, generation: generation)
+    case .history(let folder, let above, let below, let known):
+      return try await store.imapHistory(connection: connection, address: address, generation: generation,
+        request: .init(folder: folder, above: above, below: below, limit: 500, known: known))
+    case .capabilities:
+      return try await store.imapCapabilities(connection: connection, address: address, generation: generation, session: session)
+    case .list:
+      return try await store.imapListFolders(connection: connection, address: address, generation: generation, session: session)
+    case .examine(let folder):
+      return try await store.imapExamine(connection: connection, address: address, generation: generation, session: session, folder: folder)
+    case .select(let folder):
+      return try await store.imapSelect(connection: connection, address: address, generation: generation, session: session, folder: folder)
+    case .from(let uid):
+      return try await store.imapEnvelopes(connection: connection, address: address, generation: generation,
+        session: session, read: .from(uid))
+    case .newest(let count, let total):
+      return try await store.imapEnvelopes(connection: connection, address: address, generation: generation,
+        session: session, read: .newest(count: count, total: total))
+    case .envelopes(let uids):
+      return try await store.imapEnvelopes(connection: connection, address: address, generation: generation, session: session, read: .uids(uids))
+    case .flags(let uids):
+      return try await store.imapFlags(connection: connection, address: address, generation: generation, session: session, uids: uids)
+    case .search(let folder, let text, let fields):
+      let keys = try fields.map { key, value in
+        guard let field = ImapSearchField(field: key, value: value) else { throw RegistrationError.unavailable }
+        return field
+      }
+      return try await store.imapSearch(connection: connection, address: address, generation: generation,
+        session: session, folder: folder, for: .text(text, fields: keys), newest: 50)
+    case .sent(let folder, let id):
+      return try await store.imapSearch(connection: connection, address: address, generation: generation,
+        session: session, folder: folder, for: .messageId(id), newest: 2)
+    case .idle(let folder, let seconds):
+      return try await store.imapIdle(connection: connection, address: address, generation: generation,
+        session: session, folder: folder, seconds: seconds)
+    case .mark(let uid, let flag, let set):
+      guard let flag = ImapStoredFlag(rawValue: flag) else { throw RegistrationError.unavailable }
+      return try await store.imapStore(connection: connection, address: address, generation: generation,
+        session: session, uid: uid, flag: flag, set: set)
+    case .receipt(let id):
+      guard let reply = store.imapReplies[connection], reply.generation == generation,
+        reply.profile == profile, reply.intent == id else { return [:] }
+      var result = RegistrationStore.receiptReply(reply.mapping)
+      result["copied"] = reply.copied
+      return result
+    case .move(let uid, let folder, let id):
+      return try await store.imapMove(connection: connection, address: address, generation: generation,
+        session: session, uid: uid, destination: folder, received: remember(id, copied: false))
+    case .copy(let uid, let folder, let id):
+      return try await store.imapCopy(connection: connection, address: address, generation: generation,
+        session: session, uid: uid, destination: folder, received: remember(id, copied: true))
+    case .expunge(let uid):
+      return try await store.imapExpunge(connection: connection, address: address, generation: generation, session: session, uid: uid)
+    }
+  }
+}
+
+extension GmailMailboxAccess {
+  public func imapSource() throws -> IMAPMailboxAccess {
+    guard isIMAP else { throw PrivateInboxError.mailboxInvalidated }
+    try validate()
+    return try IMAPMailboxAccess(store: store, gate: gate, account: account, connection: connection)
   }
 }

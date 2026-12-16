@@ -155,7 +155,7 @@ extension DraftAccess {
   )? {
     try validate()
     guard let mailbox = try store.saved().connection(id) else { return nil }
-    guard mailbox.receipt.mailProvider != .imap else { return nil }
+    guard mailbox.receipt.mailProvider != .imap || mailbox.smtp != nil else { return nil }
     return (mailbox.receipt.address, mailbox.epoch ?? "legacy", store.mailboxGeneration(id).uuidString,
       store.verifiedMailboxes.contains(id), mailbox.authorizationNeeded == true, mailbox.receipt.mailProvider)
   }
@@ -315,5 +315,37 @@ extension DraftAccess {
     cloud.removeAll { withdrawing.contains($0) }
     if let profile, !profiles.contains(profile) { profiles.append(profile) }
     _ = try store.setMailAssistance(owner: account, profiles: profiles, privateCloud: cloud)
+  }
+}
+
+extension DraftAccess {
+  public func imap(connection: String, generation: String) throws -> GmailMailboxAccess {
+    _ = try verified(connection, generation: generation, provider: .imap)
+    return try GmailMailboxAccess(store: store, gate: gate, account: account, connection: connection, provider: .imap)
+  }
+
+  public func smtp(_ segments: [Segment], recipients: [String], connection: String, generation: String,
+    permitted: @escaping @MainActor () -> Bool) async throws
+  {
+    try await gate.perform {
+      let address = try verified(connection, generation: generation, provider: .imap)
+      do {
+        _ = try await store.imapSend(segments: values(segments), recipients: recipients,
+          connection: connection, address: address, generation: generation, permitted: permitted)
+      } catch SmtpFailure.authentication { throw RegistrationError.gmailUnavailable }
+      catch SmtpFailure.rejected { throw Refusal.rejected }
+    }
+  }
+
+  public enum Refusal: Error { case rejected }
+
+  public func append(_ segments: [Segment], folder: String, session: String, connection: String, generation: String,
+    permitted: @escaping @MainActor () -> Bool) async throws
+  {
+    try await gate.perform {
+      let address = try verified(connection, generation: generation, provider: .imap)
+      _ = try await store.imapAppend(connection: connection, address: address, generation: generation,
+        session: session, folder: folder, segments: values(segments), permitted: permitted)
+    }
   }
 }

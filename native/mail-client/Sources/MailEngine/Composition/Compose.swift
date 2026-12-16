@@ -149,14 +149,7 @@ extension Draft.Sender {
       }
     }
     func ids(_ key: String) -> [String] {
-      // Same dot-atoms and domain literals as mailbox-message.ts, within one header line.
-      clean(key).matches(of: #/<[^<>\s]+>/#).map { String($0.0) }.filter { id in
-        guard id.utf8.count <= 998 else { return false }
-        let atom = #"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"#
-        let dotAtom = #"\#(atom)(?:\.\#(atom))*"#
-        return id.range(of: #"^<\#(dotAtom)@(?:\#(dotAtom)|\[[!-Z^-~]*\])>$"#,
-          options: .regularExpression) != nil
-      }
+      clean(key).matches(of: #/<[^<>\s]+>/#).map { String($0.0) }.filter(isMessageID)
     }
     let parent = ids("message-id").first
     var ancestry = ids("references")
@@ -169,4 +162,13 @@ extension Draft.Sender {
       inReplyTo: parent, references: references)
     return draft
   }
+}
+
+// Shared with IMAP threading. Match mailbox-message.ts dot-atoms and domain literals.
+func isMessageID(_ id: String) -> Bool {
+  guard id.utf8.count <= 998 else { return false }
+  let atom = #"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"#
+  let dotAtom = #"\#(atom)(?:\.\#(atom))*"#
+  return id.range(of: #"\A<\#(dotAtom)@(?:\#(dotAtom)|\[[!-Z^-~]*\])>\z"#,
+    options: .regularExpression) != nil
 }

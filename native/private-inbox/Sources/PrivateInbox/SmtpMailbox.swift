@@ -151,7 +151,7 @@ extension RegistrationStore {
   // have reached the server is deliveryUnknown; nothing here retries a submission.
   func imapSend(
     segments: [Any], recipients: [String], connection id: String, address: String,
-    generation: String
+    generation: String, permitted: @MainActor () -> Bool = { true }
   ) async throws -> [String: Any] {
     let product = try mailboxAccount(id)
     guard (1...1_000).contains(recipients.count), recipients.allSatisfy(Self.envelopeAddress),
@@ -172,7 +172,7 @@ extension RegistrationStore {
     }
     let (account, password) = try smtpConnection(id)
     _ = try mailboxAccount(id)
-    guard deliveryAllowed() else { throw RegistrationError.unavailable }
+    guard permitted(), deliveryAllowed() else { throw RegistrationError.unavailable }
     try await smtp.send(account, password: password, from: address, to: recipients, message: message)
     return ["accepted": true]
   }

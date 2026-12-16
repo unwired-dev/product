@@ -8,7 +8,7 @@ or cause another window to send it again.
 
 The [pilot build](#build-the-pilot) implements the target graph and entry
 points. The [mailbox adapter](#pilot-mailbox-access) implements the first vault
-operations and the [Inbox worker](#pilot-inbox-worker) uses them for Gmail and [Microsoft mail](#microsoft-mail) synchronization and durable actions.
+operations and the [Inbox worker](#pilot-inbox-worker) uses them for Gmail, [Microsoft mail](#microsoft-mail) and [IMAP](#imap-and-smtp) synchronization and durable actions.
 The [session coordinator](#product-sign-in-and-removal) runs registration and
 account removal. The [message reader](#bounded-message-reads) shares MIME and resource policy.
 The remaining runtime contracts and feature folders are proposals. The
@@ -339,6 +339,80 @@ exercise these boundaries. The [8 December waiver](../microsoft-mail.md#certific
 leaves the listed personal Outlook.com checks unrun, including live Message-ID
 preservation. Work and school tenants also lack live qualification. Neither Swift
 host adds a separate Graph client or changes release routing.
+
+### IMAP and SMTP
+
+Open the assigned Profile through `AppleSession.mailbox`. The shared worker
+uses [IMAPReader](../../native/mail-client/Sources/MailEngine/IMAP/IMAPReader.swift)
+with the existing [PrivateInbox sessions](../../native/private-inbox/Sources/PrivateInbox/ImapSessions.swift).
+The vault owns passwords, connection generations, verified TLS and the
+[exact dependency pins](imap-mailboxes.md#library-evaluation-and-decision).
+After password repair, reopen the handle even if the connection ID stayed
+the same. Use the row’s `imapID` with the [bounded message reader](#bounded-message-reads).
+
+The encrypted [v1 mailbox](../../packages/mail-core/src/imap-model.ts) retains
+the Inbox and eight recent folder windows of up to 200 envelopes each.
+[History](../../native/mail-client/Sources/MailEngine/IMAP/IMAPHistory.swift)
+commits up to 500 rows with each cursor and checks saved UIDs for expunges.
+A UIDVALIDITY change retires that folder’s old windows and history. Online
+search takes at most 50 matches in each of 50 selectable folders outside
+Junk and Trash. Use the connection’s saved folder choices only for roles
+the server leaves unassigned. A combined Sent and All Mail folder never
+supplies recipient history. Search uses its live folder listing through
+projection, even when the cached roles differ. Check `searchLimited` before presenting a complete result.
+The active connection owns one cancellable `watchIMAP()` task. Cancel it
+on background or removal. Keep foreground refresh and polling available
+when the server lacks IDLE.
+
+The [action queue](../../native/mail-client/Sources/MailEngine/IMAP/IMAPActions.swift)
+checks the current destination role and the source generation and UID.
+Only a MOVE or COPY whose outcome remains unknown after the receipt
+lookup needs explicit discard.
+The vault keeps the connection generation's latest move reply in memory
+so the originating Profile can settle it after a handle change. A confirmed
+MOVE without a mapping ends Undo. Only an unattempted move or a known
+destination UID permits Undo.
+With UIDPLUS the worker saves COPYUID before checking the destination and
+deleting just the source UID. It verifies the source is gone after UID
+EXPUNGE before recording a move. Reopening this step cannot repeat COPY.
+If the destination disappears and the source still has `\Deleted`, the
+worker keeps the receipt pending. It cannot safely clear another client's
+flag or expunge the source without proof of a surviving copy.
+If deletion is refused and the source is confirmed undeleted, later actions
+can proceed. The encrypted cache keeps the COPYUID separately. An explicit
+retry by the original Profile to the same folder rechecks the copy before
+resuming source deletion. Missing UIDVALIDITY during EXAMINE leaves the
+result uncertain. A change of destination UIDVALIDITY invalidates the UID
+without proving the copy is gone. Both clients keep the receipt in that
+case. With the source confirmed undeleted, only a missing UID in the
+original destination generation permits a fresh COPY on explicit retry.
+Folder refresh and queue settlement update affected history segments in
+the same commit as the cache. A refresh carries read, star and `\Draft` changes
+into history and retires confirmed departures. When a segment is unavailable,
+the folder checkpoint keeps the departed UIDs hidden until the worker can
+rewrite that segment. After a move the worker
+rereads cached destinations so Undo shows the new UID. A failed read can
+retry on reconnect without repeating the move.
+Swift and the maintained client preserve each action’s Profile and connection
+binding. Swift permits cached display only for a queue with missing or
+mismatched ownership. The maintained worker reopens on Profile changes
+and refuses a revision bound to another owner before projecting its queue.
+
+The [Outbox](#gmail-outbox) freezes the Message-ID and all recipients.
+Admission can use the cached listing offline. A verified sender needs a
+unique selectable Sent folder at handoff. Removing the connection retires
+an accepted copy and leaves unsent mail editable.
+SMTP receives To, Cc and Bcc in the envelope and no Bcc header.
+Acceptance commits `filing` before a Sent lookup and optional APPEND of the
+original MIME. If APPEND loses its reply, the next pass searches first.
+Supply the account’s worker through `OutboxProcessor.activeMailbox` so
+a saved Sent folder refreshes before the Outbox removes the row. A failed
+refresh after confirmed filing never repeats APPEND.
+An uncertain SMTP outcome permits only a Message-ID lookup and requires
+exactly one match to confirm delivery. Keep the
+[controlled and provider checks](../imap-mailboxes.md#validate)
+and [signed storage probe](../../native/private-inbox/integration/MailboxAdapterTests.swift)
+through rollback qualification.
 
 ### Gmail Outbox
 
@@ -688,6 +762,7 @@ accepts rollout and [#4300](https://github.com/unwired-dev/product/issues/4300) 
 | MIME and reader resources | Both maintained Inbox stores still use mail-core MIME selection, attachments, remote settings and the native bridge. | [MessageReader](#bounded-message-reads) and [MIMETests](../../native/mail-client/Tests/MailClientTests/MIMETests.swift) cover bounded bytes, header conflicts, explicit downloads, CID scope, link inspection and withdrawal. Retain the vault, TLS fixtures and host recovery tests through rollout. |
 | Cached reader             | Both message views use the sanitizer and remote consent policy. Both composers also import `react-native-webview`.   | `MailContent.readerBody` and `ReaderTests` cover passive output and plain fallback. Keep consent tests and each host's WebView dependency through its last importer. The [signed pilot](#signed-inbox-pilot) exercises WebKit and the scoped reader.                                                  |
 | Gmail beta                | Both maintained registration bridges, Inbox stores, composers and Outboxes                                           | [Hosted journey](#gmail-beta-qualification) joins SessionCoordinator, MailboxWorker, ComposerModel and OutboxProcessor. Retain the signed pilot, warm-cache comparison and maintained authorization and recovery tests through qualification and rollback.                                            |
+| IMAP and SMTP             | Expo and React Native macOS IMAP Inbox, history, actions, Outbox and the controlled and certification servers        | [IMAP and SMTP](#imap-and-smtp) keep UID identity, IDLE cancellation, move recovery, envelope privacy and separate Sent filing. Retain the shared SwiftMail engine.                                                                                                                                   |
 | Microsoft mail            | Expo and React Native macOS Inbox, search, attachments and Outbox, plus the synthetic Graph provider                 | [Graph reader and shared worker](#microsoft-mail) cover expiry, moves and stale pages. Keep the provider, vault and delivery recovery tests through rollout and rollback qualification.                                                                                                               |
 | Comparison builds         | Expo and React Native macOS release and journey runners                                                              | Retain each host's `native:build` and the `open-read-relaunch` build and journey fixture. Keep synthetic selection outside distribution builds.                                                                                                                                                       |
 

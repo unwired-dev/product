@@ -38,7 +38,16 @@ struct CachedBody: Codable {
 
 extension MailboxWorker {
   public func reader(_ row: Row, in inbox: Inbox) async throws -> ReaderBody {
-    try await content(row, in: inbox).0
+    if imap != nil, let store = mailbox as? any IMAPBodyStore, try await !bodyAccess(row, in: inbox).cacheOnly {
+      let id = try imapID(row, in: inbox)
+      let source = try await store.source()
+      let body = try await BodyReads.shared.load(scope) {
+        try await MessageReader.read(id, from: source).presentation()
+      }
+      guard try await !bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
+      return body
+    }
+    return try await content(row, in: inbox).0
   }
 
   private func cachedBody(_ id: String) async throws -> CachedBody? {
@@ -94,6 +103,15 @@ extension MailboxWorker {
   public func presentation(
     _ row: Row, in inbox: Inbox, transfer: @escaping @Sendable () -> any RemoteImages
   ) async throws -> MessageReader {
+    if imap != nil, let store = mailbox as? any IMAPBodyStore, try await !bodyAccess(row, in: inbox).cacheOnly {
+      let id = try imapID(row, in: inbox)
+      let source = try await store.source()
+      return try await BodyReads.shared.load(scope) {
+        try await MessageReader.open(id, from: source, transfer: transfer) {
+          guard try await !self.bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
+        }
+      }
+    }
     let (body, files, failure) = try await content(row, in: inbox)
     try validate(row, in: inbox)
     let downloads = graph.map { graph in
