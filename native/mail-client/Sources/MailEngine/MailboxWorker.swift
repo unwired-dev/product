@@ -212,7 +212,7 @@ public actor MailboxWorker {
   }
 
   private func commit(
-    _ state: InboxState, over base: MailboxDocument, files: [String: String]? = nil
+    _ state: InboxState, over base: MailboxDocument, files: [String: String]? = nil, rejection: UUID? = nil
   ) async throws {
     guard !base.cacheOnly else { throw MailboxFailure.unavailable }
     for item in state.pending ?? [] { try state.validate(item.message) }
@@ -228,11 +228,13 @@ public actor MailboxWorker {
       revision = try await mailbox.commit(document: text, expectedRevision: base.revision)
     }
     guard revision.scope == scope else { throw MailboxFailure.invalidated }
+    if let rejection { rejected = rejection }
     publish(state, revision: revision, cacheOnly: false)
   }
 
   // Reapply just this transition to the winning document. Never replay a provider call.
   private func update<Value>(expectedRevision: Int? = nil, settling: IMAPState.Settlement? = nil,
+    rejection: UUID? = nil,
     _ change: (inout InboxState) throws -> Value) async throws -> Value {
     var conflicts = 0
     while true {
@@ -244,7 +246,7 @@ public actor MailboxWorker {
         if let settling, let store = mailbox as? any GmailHistoryStore {
           files = try await state.imap?.settleHistory(settling, store: store)
         }
-        try await commit(state, over: base, files: files)
+        try await commit(state, over: base, files: files, rejection: rejection)
         return result
       } catch MailboxFailure.conflict where conflicts < 2 { conflicts += 1 }
     }
@@ -887,8 +889,9 @@ extension MailboxWorker {
   }
 
   private func changeIMAP(expectedRevision: Int? = nil, settling: IMAPState.Settlement? = nil,
+    rejection: UUID? = nil,
     _ operation: (inout IMAPState) throws -> Void) async throws {
-    try await update(expectedRevision: expectedRevision, settling: settling) { state in
+    try await update(expectedRevision: expectedRevision, settling: settling, rejection: rejection) { state in
       guard var current = state.imap else { throw MailboxFailure.invalidated }
       try operation(&current)
       state = current.snapshot()
@@ -957,8 +960,7 @@ extension MailboxWorker {
           }
         }
       } catch is IMAPFailure {
-        guard head.copied == nil else { throw MailboxFailure.unavailable }
-        outcome = .refused
+        outcome = try await imap.refusal(head)
       }
       // A definitive provider answer must reach the owner-checked commit
       // even if the caller cancelled while waiting for it.
@@ -972,7 +974,11 @@ extension MailboxWorker {
     case .absent: .init(item: head, absent: true, moved: nil)
     case .copied, .refused: nil
     }
-    try await changeIMAP(settling: settling) { current in
+    let rejection: UUID? = switch outcome {
+    case .absent, .refused: head.quiet == true ? nil : UUID(uuidString: head.id) ?? UUID()
+    default: nil
+    }
+    try await changeIMAP(settling: settling, rejection: rejection) { current in
       var expected = head
       if head.action.destination != nil && current.pending?.first?.attempts == 1 { expected.attempts = 1 }
       guard current.pending?.first == expected else { throw MailboxFailure.conflict }
@@ -983,8 +989,6 @@ extension MailboxWorker {
       if let settling { current.finish(settling) }
       else { current.pending?.removeFirst() }
     }
-    if case .copied = outcome { return }
-    if settling?.absent != false, head.quiet != true { rejected = UUID(uuidString: head.id) ?? UUID() }
     if settling?.absent == false, let destination = head.action.destination {
       movedInto.insert(destination)
     }

@@ -31,6 +31,9 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   private var acceptsMoves = false
   private var failRefresh = false
   private var cancelReply = false
+  private var rejectDeletion = false
+  private var interruptRead = false
+  func refuseDeletion() { rejectDeletion = true }
   private(set) var changes = [String]()
 
   func cancelOnReply() { cancelReply = true }
@@ -49,14 +52,17 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   func closes() -> Int { closed }
 
   func read() -> MailboxDocument {
-    MailboxDocument(revision: .init(scope: scope, number: revision), document: document, cacheOnly: false)
+    defer { interruptRead = false }
+    return MailboxDocument(revision: .init(scope: scope, number: revision), document: interruptRead ? nil : document, cacheOnly: false)
   }
 
   func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure) -> MailboxRevision {
     guard expectedRevision == read().revision else { throw .conflict }
     revision += 1
     self.document = document
-    return read().revision
+    // Fail the next read after the rejection is persisted, before the tail drains.
+    interruptRead = rejectDeletion && changes.count == 2
+    return .init(scope: scope, number: revision)
   }
 
   func segment(_ name: String) throws(MailboxFailure) -> String {
@@ -146,6 +152,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       return try json(["uidValidity": 9, "uid": 20])
     case .mark(let uid, .deleted, _):
       changes.append("delete \(uid)")
+      if rejectDeletion { throw IMAPFailure.rejected }
       if changes.count == 2 { throw MailboxFailure.unavailable }
     case .mark: changes.append("flag")
     case .expunge(let uid): changes.append("expunge \(uid)")
@@ -337,6 +344,26 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   let rebuilt = try IMAPState.decode(await store.read().document)
   #expect(rebuilt.names.subtracting(state.names).count == 1)
   #expect(state.names.subtracting(rebuilt.names) == [missing])
+}
+
+@Test func imapRejectedDeletionPublishesBeforeDrainingTheTail() async throws {
+  let store = IMAPFixture()
+  await store.useCopy()
+  await store.refuseDeletion()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh(allowBackfill: { false })
+  let inbox = try await worker.open(profile: "personal")
+  var updates = inbox.snapshots.makeAsyncIterator()
+  let row = try #require(await updates.next()?.rows.first)
+  let other = try #require(try await worker.folder("Filed", in: inbox).first)
+  _ = try await worker.archive(row, in: inbox)
+  try await worker.organize(.read, other, in: inbox)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  let refusal = try #require(await updates.next())
+  #expect(refusal.rejected != nil && refusal.pending == 1 && refusal.rows.first?.message.id == row.message.id)
+  try await worker.reconnect()
+  #expect(await store.changes == ["copy", "delete 3", "flag"])
+  #expect(await updates.next()?.pending == 0)
 }
 
 @Test(arguments: [true, false]) func imapInterruptedMove(copy: Bool) async throws {

@@ -125,6 +125,23 @@ extension IMAPReader {
     return reply.mapping.map(Outcome.copied)
   }
 
+  // A STORE refusal need not block the rest of the queue. After COPY,
+  // verify that no deletion is outstanding before retiring its receipt.
+  func refusal(_ item: IMAPState.Intent) async throws -> Outcome {
+    guard item.copied != nil else { return .refused }
+    let source = item.message
+    return try await session { session in
+      let selected: Selected
+      do { selected = try await session.read(.examine(source.folder)) }
+      catch IMAPFailure.missingFolder { return .refused }
+      guard selected.uidValidity == source.uidValidity else { return .refused }
+      let reply: Flags = try await session.read(.flags([source.uid]))
+      guard let current = reply.flags.first(where: { $0.uid == source.uid }) else { return .absent }
+      if current.flags.contains(where: { $0.lowercased() == "\\deleted" }) { throw MailboxFailure.unavailable }
+      return .refused
+    }
+  }
+
   // Commit a move attempt only once SELECT and LIST have confirmed its target.
   // Never replay it unless a durable COPYUID narrows the work to source deletion.
   func apply(_ item: IMAPState.Intent, prepare: @Sendable () async throws -> Void) async throws -> Outcome {
@@ -145,7 +162,7 @@ extension IMAPReader {
         destinationValid = listing.folders.contains { $0.selectable && $0.name.utf8.elementsEqual(destination.utf8) }
           && (item.action.role.map { listing.folders.resolving(transport.imapChoices).unique($0) == destination } ?? true)
         if let copy = item.copied {
-          guard capabilities.contains("UIDPLUS") else { throw MailboxFailure.unavailable }
+          if !capabilities.contains("UIDPLUS") { destinationValid = false }
           if destinationValid {
             do {
               let target: Selected = try await session.read(.examine(destination))
