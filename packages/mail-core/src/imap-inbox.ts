@@ -1221,11 +1221,6 @@ export function createImapInbox(
     );
   let forgotten = false;
   let lifetime = 0;
-  // Still the cache generation the caller read from; commits change only its revision.
-  const current = (scope: Scope) =>
-    !forgotten && scope.lifetime === lifetime && currentGeneration(scope);
-  const requireCurrent = (scope: Scope) =>
-    current(scope) ? Effect.void : Effect.fail(changedOwner);
   const binding = queueOwner === undefined ? {} : { owner: queueOwner };
   // Reject the whole revision before projection, dispatch or discard. A
   // filtered queue could otherwise erase the other Profile's actions.
@@ -2858,6 +2853,12 @@ export function createImapInbox(
     };
     noticed = undefined;
   };
+
+  // Still the cache generation the caller read from; commits change only its revision.
+  const current = (scope: Scope) =>
+    !forgotten && scope.lifetime === lifetime && currentGeneration(scope);
+  const requireCurrent = (scope: Scope) =>
+    current(scope) ? Effect.void : Effect.fail(changedOwner);
 
   // Applies one saved change in a session of its own. A change command is sent only once SELECT
   // confirms the folder's UIDVALIDITY and the message is still there; a saved copy receipt
