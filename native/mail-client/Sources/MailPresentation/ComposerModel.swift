@@ -15,6 +15,7 @@ import Observation
   private let admit: (DraftRevision) async throws -> Void
   private let expand: ((DraftRevision) throws -> Void)?
   private let opening: Placement
+  private let openedID: String
   var expanded = false
   public private(set) var closed = false
   public private(set) var busy = false
@@ -23,7 +24,6 @@ import Observation
   private(set) var notices: [Draft.Field: Draft.EntryNotice] = [:]
   private(set) var offered: Draft.Sender?
   private var detached = false
-  private var sendID: String?
   private var reading = Set<String>()
   @ObservationIgnored lazy var editor = BodyEditor(self)
 
@@ -31,19 +31,19 @@ import Observation
   public var sheet: Bool { opening == .sheet }
   var canExpand: Bool { expand != nil }
 
-  // Sync may move this editor to a conflict copy after a refused Send. Only reopening
-  // that copy can start a new delivery under its ID.
-  private var movedAfterSend: Bool { sendID != nil && sendID != draft.id }
+  // Sync can move every open editor to a conflict copy. Only a composer opened
+  // on that copy can start a delivery under its ID.
+  private var moved: Bool { draft.id != openedID }
 
   var notice: Problem? {
     switch problem {
-    case nil, .send, .save(.send): movedAfterSend ? .moved : problem
+    case nil, .send, .save(.send): moved ? .moved : problem
     default: problem
     }
   }
 
   var sendProblem: Problem? {
-    if movedAfterSend { return .moved }
+    if moved { return .moved }
     var value = draft
     do { try value.finishEntries() } catch { return .recipient }
     let recipients = value.to + value.cc + value.bcc
@@ -60,6 +60,7 @@ import Observation
     admit: @escaping (DraftRevision) async throws -> Void)
   {
     self.session = session
+    openedID = session.value.id
     self.senders = senders
     self.templates = templates
     self.admit = admit
@@ -219,10 +220,7 @@ import Observation
         try apply(value)
         notices.removeAll()
         failure = .save(action)
-        if action == .send {
-          guard !movedAfterSend else { return }
-          sendID = value.id
-        }
+        if action == .send && moved { return }
         let saved = try await session.save(action == .send ? .send : .displayed)
         guard !detached, !Task.isCancelled, saved.draft == draft else { return }
         if action == .send {

@@ -165,16 +165,23 @@ func retryAfterSyncCannotDuplicateDelivery(syncDuringAdmission: Bool) async thro
   local.cloud = remote.cloud
   if !syncDuringAdmission { local.access = .authorizationRequired }
   let sender = Draft.Sender(connection: draft.connection, address: draft.from)
-  let model = ComposerModel(session: session, senders: [sender]) { revision in
-    if syncDuringAdmission { try await repository.synchronize() }
-    _ = try await processor.admit(revision, profile: "personal")
+  func composer(_ session: DraftSession) -> ComposerModel {
+    let model = ComposerModel(session: session, senders: [sender]) { revision in
+      if syncDuringAdmission { try await repository.synchronize() }
+      _ = try await processor.admit(revision, profile: "personal")
+    }
+    model.editor.mount()
+    return model
   }
-  model.editor.mount()
+  let model = composer(session)
   await model.perform(.send)
   if !syncDuringAdmission {
     #expect(model.problem == .send)
     local.access = .verified
+    let other = composer(try await repository.open(id: draft.id, profile: "personal"))
     try await repository.synchronize()
+    await other.perform(.send)
+    #expect(other.notice == .moved && !other.closed)
   }
   #expect(model.draft.id != draft.id && model.draft.conflict == true)
   #expect(model.notice == .moved && model.sendProblem == .moved)
@@ -187,7 +194,7 @@ func retryAfterSyncCannotDuplicateDelivery(syncDuringAdmission: Bool) async thro
   await model.perform(.save)
   #expect(model.closed)
   let reopened = try await repository.open(id: model.draft.id, profile: "personal")
-  #expect(reopened.value.subject == draft.subject)
+  #expect(reopened.value.subject == draft.subject && composer(reopened).sendProblem == nil)
 }
 
 @Test @MainActor func unchangedEditorCannotSendAnotherWindowsRecipients() async throws {
