@@ -70,10 +70,13 @@ extension MailboxWorker {
       return (saved.body, [], nil)
     }
     let access = try await bodyAccess(row, in: inbox)
-    let files = cached?.attachments ?? []
+    // Older v2 descriptors have only the MIME path. Refresh them before
+    // offering a download so a replacement at that path cannot be opened.
+    let identified = cached?.attachments?.allSatisfy { GraphReader.valid($0.providerID ?? "") } == true
+    let files = identified ? (cached?.attachments ?? []) : []
     let fallback = saved?.body
     let readable = fallback?.rich != nil || fallback?.plainText.isEmpty == false || !files.isEmpty
-    if let fallback, readable, access.cacheOnly || saved?.complete == true { return (fallback, files, nil) }
+    if let fallback, readable, access.cacheOnly || identified && saved?.complete == true { return (fallback, files, nil) }
     guard !access.cacheOnly else { throw MailboxFailure.unavailable }
     do {
       let result = try await BodyReads.shared.load(scope) {
@@ -83,7 +86,7 @@ extension MailboxWorker {
       return result
     } catch let failure as MailboxFailure where failure == .unavailable || failure == .authorizationRequired {
       guard let fallback, readable else { throw failure }
-      try validate(row, in: inbox)
+      _ = try await bodyAccess(row, in: inbox)
       return (fallback, files, failure)
     }
   }

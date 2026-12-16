@@ -20,7 +20,9 @@ enum HTML {
         context, source, Int32(source.utf8.count), nil, "UTF-8", Int32(options))
     else { throw Refused() }
     defer { xmlFreeDoc(document) }
-    guard context.pointee.wellFormed != 0 else { throw Refused() }
+    // Outlook's Office tags (e.g. <o:p>) can mark the document malformed.
+    // Only the plain text fallback may use the recovered tree.
+    guard textOnly || context.pointee.wellFormed != 0 else { throw Refused() }
 
     var remaining = 10_000
     func copy(_ first: xmlNodePtr?, depth: Int) throws -> [HTML] {

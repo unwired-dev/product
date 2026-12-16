@@ -45,6 +45,7 @@
             {name:'ordinary.png', contentType:'image/png', contentId:'ordinary', bytes:[4,5]}]})
         let failingArchive = false
         let refuseFiles = false
+        let replaceFile = false
         let deliverAfterDelta = false
         for await (const line of createInterface({input:process.stdin})) {
           const {url,change,command,document,cache} = JSON.parse(line)
@@ -53,7 +54,9 @@
             if (cache && decodeBodyDocument(cache)._tag !== 'Some') throw Error('Invalid body cache')
             if (command === 'bodies') {
               graph.deliver({subject:'Styled',body:{contentType:'html',
-                content:'<p style="color:red">Hello &amp; welcome</p><p hidden>Secret</p>'}})
+                content:'<html><head><style>p {color:red}</style></head><body style="word-wrap:break-word">' +
+                  '<p style="color:red"><span style="font-size:12pt;mso-fareast-font-family:Calibri">Hello &amp; welcome<o:p></o:p></span></p>' +
+                  '<p hidden>Secret</p><p style="display:none">Secret</p></body></html>'}})
               graph.deliver({subject:'Photo',body:{contentType:'html',content:'<img src="cid:picture">'},
                 attachments:[{name:'photo.png',contentType:'image/png',isInline:true,contentId:'picture',
                   bytes:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==','base64')}]})
@@ -74,6 +77,7 @@
             if (command === 'read') graph.markRead(item)
             if (command === 'refill') {graph.remove(item); deliverAfterDelta = true}
             if (command === 'denyFiles') refuseFiles = true
+            if (command === 'replaceFile') replaceFile = true
             if (refuseFiles && url?.includes('/attachments?')) {
               refuseFiles = false
               console.log(JSON.stringify({status:403,body:''}))
@@ -81,6 +85,11 @@
             }
             const result = url ? await graph.native.graphRequest(url,{})
               : change ? await graph.native.graphModify(change,{}) : {status:200,body:''}
+            if (replaceFile && url?.includes('/attachments?')) {
+              const listing = JSON.parse(result.body)
+              listing.value[0].id = 'replacement'
+              result.body = JSON.stringify(listing)
+            }
             if (deliverAfterDelta && url?.includes('$deltatoken')) {
               deliverAfterDelta = false
               graph.deliver({subject:'New arrival'})
@@ -302,6 +311,16 @@
     #expect(try await worker.reader(photo, in: inbox).rich?.inlineImages[0]?.source == online.source)
     #expect(await store.bodyReads == count)
     #expect(await store.fileReads == 1)
+    // An older cached result needs completion, but its search revision loses
+    // authority while the failed provider request is in flight.
+    let id = hit.message.id
+    try await store.cache(#"{"version":2,"id":"\#(id)","text":"Earlier"}"#, id: id, revision: store.read().revision)
+    let competing = MailboxWorker(mailbox: store, profile: "personal")
+    await store.raceRead("id,body") {
+      try await competing.refresh(allowBackfill: { false })
+      throw MailboxFailure.unavailable
+    }
+    await #expect(throws: MailboxFailure.invalidated) { try await worker.reader(hit, in: inbox) }
     await store.offline()
     #expect(try await worker.reader(photo, in: inbox).rich?.inlineImages[0]?.source == online.source)
   }
@@ -364,6 +383,9 @@
     #expect(await store.fileReads == 1)
     #expect(try await reader.download(at: 0) == "plan.pdf")
     #expect(await store.bytes == Data([1, 2, 3]))
+    try await store.command("replaceFile")
+    await #expect(throws: MailboxFailure.invalidated) { try await reopenedReader.download(at: 0) }
+    #expect(await store.fileReads == 2)
     let label = try #require(GraphCategory.label("Trip"))
     try await worker.organize(.label(label), row, in: inbox)
     try await store.command("categorize")

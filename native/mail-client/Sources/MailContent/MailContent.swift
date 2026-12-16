@@ -13,9 +13,12 @@ package func plainHTMLText(_ html: String) -> String? {
       case .text(let value): reader.appendText(value)
       case .element(let tag, let attributes, let children):
         guard attributes["hidden"] == nil else { continue }
-        if let style = attributes["style"], !style.lowercased().split(separator: ";").allSatisfy({
-          $0.prefixMatch(of: #/\s*(color|background-color|font-family|font-weight|font-style|text-align|text-decoration)\s*:/#) != nil
-        }) { continue }
+        if let style = attributes["style"] {
+          let css = style.lowercased().replacing(#/\/\*.*?\*\//#, with: "")
+          if css.contains(#/(^|;)\s*(display\s*:\s*none|visibility\s*:\s*(hidden|collapse)|mso-hide\s*:\s*all)/#)
+            || css.contains(#/(^|;)\s*(font-size|opacity)\s*:\s*(0+(\.0+)?([a-z%]+)?\s*(!important)?\s*(;|$)|[a-z]+\()/#)
+          { continue }
+        }
         let block = ["br", "hr", "p", "div", "li", "tr", "td", "blockquote", "h1", "h2", "h3"].contains(tag)
         if block { reader.appendBreak() }
         visit(children)

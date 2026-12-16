@@ -21,7 +21,7 @@ extension GraphReader {
 
     func descriptor(_ index: Int) -> ReceivedAttachment {
       let mime = contentType?.lowercased().prefixMatch(of: #/[\w.+-]+\/[\w.+-]+/#)
-      return ReceivedAttachment(locator: "0.\(index + 1)", name: safeFilename(name ?? ""),
+      return ReceivedAttachment(locator: "0.\(index + 1)", providerID: id, name: safeFilename(name ?? ""),
         mimeType: mime.map { String($0.output) } ?? "application/octet-stream", size: size)
     }
   }
@@ -59,8 +59,8 @@ extension GraphReader {
   }
 
   func download(_ descriptor: ReceivedAttachment, message: String) async throws -> Data {
-    // Match graphPayload's mixed-part path. Resolve the current provider ID
-    // only after rechecking the file at that position on explicit download.
+    // Both graphPayload's mixed-part path and the provider ID must still
+    // identify this file, even if a lookalike took its place.
     let files = try await files(message).filter { $0.isInline != true }
     guard let index = files.indices.first(where: { files[$0].descriptor($0) == descriptor }),
       descriptor.downloadable else { throw MailboxFailure.invalidated }

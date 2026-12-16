@@ -46,12 +46,14 @@ public protocol RemoteImages: Sendable {
 
 public struct ReceivedAttachment: Codable, Equatable, Sendable {
   package let locator: String
+  package let providerID: String?
   public let name, mimeType: String
   public let size: Int
   public var downloadable: Bool { (0...25 * 1024 * 1024).contains(size) }
 
-  package init(locator: String, name: String, mimeType: String, size: Int) {
+  package init(locator: String, providerID: String? = nil, name: String, mimeType: String, size: Int) {
     self.locator = locator
+    self.providerID = providerID
     self.name = name
     self.mimeType = mimeType
     self.size = size
