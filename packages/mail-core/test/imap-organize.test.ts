@@ -1148,8 +1148,10 @@ describe('organizing IMAP mail', () => {
     const saved = imap.cache.document;
     const { mailboxes } = reauthorizedMailboxes(imap, pinFollower(''));
     await mailboxes.load();
-    expect(imapInbox(mailboxes).getSnapshot().kind).toBe('failed');
-    expect(imap.cache.document).toBe(saved);
+    expect([
+      imapInbox(mailboxes).getSnapshot().kind,
+      imap.cache.document,
+    ]).toStrictEqual(['failed', saved]);
     const reopened = createImapInbox(imap.native, { queueOwner: owner });
     await reopened.load();
     await reopened.openFolder('Archive');

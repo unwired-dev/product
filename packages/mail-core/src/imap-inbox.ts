@@ -1221,6 +1221,26 @@ export function createImapInbox(
     );
   let forgotten = false;
   let lifetime = 0;
+  // Still the cache generation the caller read from; commits change only its revision.
+  const current = (scope: Scope) =>
+    !forgotten && scope.lifetime === lifetime && currentGeneration(scope);
+  const requireCurrent = (scope: Scope) =>
+    current(scope) ? Effect.void : Effect.fail(changedOwner);
+  const binding = queueOwner === undefined ? {} : { owner: queueOwner };
+  // Reject the whole revision before projection, dispatch or discard. A
+  // filtered queue could otherwise erase the other Profile's actions.
+  const checkQueue = (stored: ImapDocument) =>
+    stored.pending?.some(
+      ({ owner }) =>
+        owner !== undefined &&
+        (queueOwner === undefined ||
+          owner.account !== queueOwner.account ||
+          owner.connection !== queueOwner.connection ||
+          owner.profile !== queueOwner.profile ||
+          owner.epoch !== queueOwner.epoch),
+    )
+      ? Effect.fail(changedOwner)
+      : Effect.void;
   const closedFolder = { kind: 'failed' } as const;
   // Folder snapshots read before any view is recorded stay the same object across reads, as
   // React's external stores require; a cached listing keeps its view while its messages do.
@@ -2122,20 +2142,7 @@ export function createImapInbox(
         : yield* decodeDocument(cache.document).pipe(
             Effect.mapError(malformed),
           );
-    // Reject the whole revision before projection, dispatch or discard. A
-    // filtered queue could otherwise erase the other Profile's actions.
-    if (
-      stored.pending?.some(
-        ({ owner }) =>
-          owner !== undefined &&
-          (owner.account !== queueOwner?.account ||
-            owner.connection !== queueOwner.connection ||
-            owner.profile !== queueOwner.profile ||
-            owner.epoch !== queueOwner.epoch),
-      )
-    ) {
-      return yield* changedOwner;
-    }
+    yield* checkQueue(stored);
     const scope = {
       address: cache.address,
       generation: cache.generation,
@@ -2905,9 +2912,7 @@ export function createImapInbox(
           const advertised = new Set(
             capabilities.map((name) => name.toUpperCase()),
           );
-          if (!current(scope)) {
-            return yield* changedOwner;
-          }
+          yield* requireCurrent(scope);
           // Without MOVE, only UIDPLUS can delete the source alone after its copy.
           if (
             !advertised.has('UIDPLUS') &&
@@ -2920,9 +2925,7 @@ export function createImapInbox(
           }
           if (copied !== undefined) {
             yield* store('deleted', true);
-            if (!current(scope)) {
-              return yield* changedOwner;
-            }
+            yield* requireCurrent(scope);
             yield* decoded(
               () => native.imapExpunge(scope, { ...session, uid: message.uid }),
               decodeEmpty,
@@ -2968,9 +2971,7 @@ export function createImapInbox(
             ? ({ outcome: 'absent' } as const)
             : ({ outcome: 'moved', ...copied } as const);
         }
-        if (!current(scope)) {
-          return yield* changedOwner;
-        }
+        yield* requireCurrent(scope);
         if (!moves(action)) {
           const { flag, set } = flagStores[action.kind];
           yield* store(flag, set);
@@ -3311,7 +3312,7 @@ export function createImapInbox(
               action,
               message,
               attempts: 0,
-              ...(queueOwner === undefined ? {} : { owner: queueOwner }),
+              ...binding,
               ...(quiet ? { quiet: true as const } : {}),
               ...undo,
             },
@@ -3597,9 +3598,6 @@ export function createImapInbox(
     );
   };
 
-  // Still the cache generation the caller read from; commits change only its revision.
-  const current = (scope: Scope) =>
-    !forgotten && scope.lifetime === lifetime && currentGeneration(scope);
   function historyAccessFailed(scope: Scope, failure: Failure) {
     return current(scope) && closesAccess(failure.kind)
       ? loadFailed(failure)
