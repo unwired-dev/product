@@ -53,9 +53,11 @@ import MailDomain
       } else {
         try await repository.journal(value, base: base, profile: profile)
       }
-      // A retry that wrote a newer record supersedes a refused removal.
+      // A move during this write still needs the old record until its
+      // replacement is durable. Only the current identity can retire it.
+      guard self.value.id == value.id else { return }
       oldJournals.remove(value.id)
-      if self.value.id == value.id { try await clearOldJournal() }
+      try await clearOldJournal()
     }
     writing = task
     defer { if writing == task { writing = nil } }
@@ -70,7 +72,7 @@ import MailDomain
   }
 
   func follow(_ original: Draft, to copy: Draft) {
-    guard !closed, !busy, base.sameContent(as: original) else { return }
+    guard !closed, !busy, base == original else { return }
     oldJournals.insert(base.id)
     base = copy
     value.id = copy.id

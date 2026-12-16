@@ -81,34 +81,54 @@ struct Recovery: Codable {
     previous = records
   }
 
+  // A peer tombstone can commit before an editor checkpoints under its new
+  // identity. Keep the acknowledged edit recoverable against its original
+  // base. Saving it preserves a conflict instead of resurrecting the deletion.
+  private func recoveryBase(_ record: Recovery, in document: DraftDocument, profile: String) -> Draft? {
+    guard (try? vault.profile(record.version.connection)) == profile else { return nil }
+    let id = record.version.id
+    let stored = document.drafts.first { $0.id == id }
+    if let stored {
+      guard (try? vault.profile(stored.connection)) == profile,
+        !record.version.sameContent(as: stored) else { return nil }
+    } else {
+      guard document.synced.contains(where: {
+        $0.id == id && $0.draft == nil && $0.updatedAt != nil && $0.removedHere != true
+      }) else { return nil }
+    }
+    guard let base = record.base ?? stored, (try? vault.profile(base.connection)) == profile else { return nil }
+    return base
+  }
+
   public func recovered(profile: String) async throws -> [Draft] {
     try await loadRecovery()
-    let listed = try await list(profile: profile)
+    let document = try await read().document
     return previous?.values.compactMap { record in
-      guard (try? vault.profile(record.version.connection)) == profile,
-        let stored = listed.first(where: { $0.draft.id == record.version.id }),
-        !record.version.sameContent(as: stored.draft)
-      else { return nil }
-      return record.version
+      recoveryBase(record, in: document, profile: profile) == nil ? nil : record.version
     } ?? []
   }
 
   public func open(id: String, profile: String, restoring: Bool = false) async throws -> DraftSession {
     try await loadRecovery()
-    guard let stored = try await list(profile: profile).first(where: { $0.draft.id == id })
-    else { throw DraftFailure.stale }
-    var base = stored.draft
-    var value = base
-    // A crash between saving and removing a checkpoint may leave a redundant record.
-    if previous?[id]?.version.sameContent(as: base) == true { previous?[id] = nil }
+    let document = try await read().document
+    let base: Draft
+    let value: Draft
     if restoring {
-      guard let recovery = previous?[id], try vault.profile(recovery.version.connection) == profile
-      else { throw DraftFailure.stale }
+      guard let recovery = previous?[id],
+        let original = recoveryBase(recovery, in: document, profile: profile) else { throw DraftFailure.stale }
+      base = original
       value = recovery.version
-      base = recovery.base ?? base
       previous?[id] = nil
-    } else if previous?[id] != nil {
-      throw DraftFailure.busy
+    } else {
+      guard let stored = document.drafts.first(where: { $0.id == id }),
+        try vault.profile(stored.connection) == profile else { throw DraftFailure.stale }
+      // A crash between saving and removing a checkpoint may leave a redundant record.
+      if let record = previous?[id] {
+        guard record.version.sameContent(as: stored) else { throw DraftFailure.busy }
+        previous?[id] = nil
+      }
+      base = stored
+      value = stored
     }
     let editor = DraftSession(self, profile: profile, base: base, value: value)
     editors.removeAll { $0.value == nil }

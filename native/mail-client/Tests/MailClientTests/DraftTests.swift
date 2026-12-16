@@ -167,15 +167,54 @@ import Testing
   try await author.synchronize()
   right.cloud = left.cloud
   try await peer.synchronize()
+  var unsaved = edit
+  unsaved.subject = "checkpoint before the move"
+  try editor.edit(unsaved)
+  try await editor.checkpoint()
   left.cloud = right.cloud
   try await author.synchronize()
   let copy = try #require(try await peer.list(profile: "personal").first?.draft)
   #expect(editor.value.id == copy.id && copy.conflict == true)
+  let interrupted = DraftFixture()
+  interrupted.document = left.document
+  interrupted.recovery = left.recovery
+  let relaunched = DraftRepository(interrupted)
+  let offered = try #require(try await relaunched.recovered(profile: "personal").first)
+  let restored = try await relaunched.open(id: offered.id, profile: "personal", restoring: true)
+  let saved = try await restored.save().draft
+  #expect(saved.subject == unsaved.subject && saved.conflict == true && saved.id != edit.id)
+  #expect(try await relaunched.list(profile: "personal").map(\.draft) == [copy, saved])
+  #expect(interrupted.recovery.isEmpty)
   var next = editor.value
   next.subject = "continued"
   try editor.edit(next)
   _ = try await editor.save()
   #expect(try await author.list(profile: "personal").map(\.draft) == [next])
+  #expect(left.recovery.isEmpty)
   try await editor.close(discard: true)
   #expect(try await author.list(profile: "personal").isEmpty)
+}
+
+@Test(arguments: [[1.0], [2.0, 2.0]]) @MainActor
+func ambiguousCopyCannotTakeOverTheDeletedDraft(_ timestamps: [Double]) async throws {
+  let vault = DraftFixture()
+  let repo = DraftRepository(vault)
+  let original = Draft(connection: "one", from: "a@example.org", updatedAt: 2)
+  _ = try await repo.create(original, profile: "personal")
+  try await repo.synchronize()
+  let editor = try await repo.open(id: original.id, profile: "personal")
+  for (index, timestamp) in timestamps.enumerated() {
+    var sibling = original
+    sibling.id += "-conflict-\(index)"
+    sibling.conflict = true
+    sibling.updatedAt = timestamp
+    let text = String(decoding: try JSONEncoder().encode(sibling), as: UTF8.self)
+    vault.cloud[sibling.id] = (sibling.id, 1, 1, text)
+  }
+  try await repo.synchronize()
+  vault.cloud[original.id] = (original.id, 2, 2, nil)
+  try await repo.synchronize()
+  #expect(editor.value.id == original.id)
+  try await editor.close(discard: true)
+  #expect(try await repo.list(profile: "personal").count == timestamps.count)
 }

@@ -84,10 +84,12 @@ extension DraftDocument {
     }
 
     // A peer may have copied our published edit before tombstoning its
-    // original. Follow only a unique removed source with the same content.
+    // original. A copy can arrive a pass earlier. Match the exact authored
+    // version in both directions before giving an editor a new Discard target.
+    var matches = [String: [(Draft, Draft)]]()
     let removed = Dictionary(grouping: drafts.filter { listed[$0.id] == nil }, by: \.conflictRoot)
     for record in bases.values where !skipped.contains(record.id) {
-      guard let copy = record.draft, copy.conflict == true, copy.sameContent(as: listed[copy.id]),
+      guard let copy = record.draft, copy.conflict == true, copy == listed[copy.id],
         let marker = copy.id.range(of: "-conflict-", options: .backwards),
         let candidates = removed[String(copy.id[..<marker.lowerBound])]
       else { continue }
@@ -95,13 +97,14 @@ extension DraftDocument {
         var rebound = source
         rebound.id = copy.id
         rebound.conflict = true
-        return rebound.sameContent(as: copy)
+        return rebound == copy
       }
-      if sources.count == 1, let source = sources.first,
-        !result.moved.contains(where: { $0.0.id == source.id })
-      {
-        result.moved.append((source, copy))
+      if sources.count == 1, let source = sources.first {
+        matches[source.id, default: []].append((source, copy))
       }
+    }
+    for (id, targets) in matches where targets.count == 1 && !result.moved.contains(where: { $0.0.id == id }) {
+      result.moved.append(contentsOf: targets)
     }
 
     drafts = listed.values.sorted { $0.id < $1.id }
