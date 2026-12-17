@@ -63,12 +63,60 @@
       .background(alignment: .leading) {
         // The system centers its popover on the source. Align their leading edges beside the sidebar.
         Color.clear
-          .frame(width: wideSummary && scene.sidebarWidth > 0 ? filterPopoverWidth : nil)
+          .frame(width: wideSummary && scene.sidebarWidth > 0 ? filterPopoverWidth : nil,
+            height: wideSummary ? 40 : diameter)
           .allowsHitTesting(false)
           .popover(isPresented: $scene.editingFilters) {
             FilterChoices(scene: scene, compact: compact, draft: scene.filter)
+              .background { if !compact { FilterPopoverPlacement() } }
               .presentationCompactAdaptation(.sheet)
           }
+      }
+    }
+  }
+
+  // SwiftUI exposes the arrow edge but cannot hide the arrow. As in the Expo popover,
+  // UIKit centers an arrowless presentation on its source rect above the bottom bar.
+  private struct FilterPopoverPlacement: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> PlacementController { PlacementController() }
+    func updateUIViewController(_ controller: PlacementController, context: Context) {}
+
+    final class PlacementController: UIViewController {
+      private var observations: [NSKeyValueObservation] = []
+      private var anchor = CGRect.null
+      private var placed = CGRect.null
+      private var placing = false
+
+      override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        var host: UIViewController = self
+        while let parent = host.parent { host = parent }
+        guard let popover = host.popoverPresentationController else { return }
+        (host as? UIHostingController<AnyView>)?.safeAreaRegions = []
+        place(popover)
+        // SwiftUI resets the source when the split changes. The content can resize independently.
+        observations = [
+          host.observe(\.preferredContentSize) { [weak self, weak popover] _, _ in
+            MainActor.assumeIsolated { if let popover { self?.place(popover) } }
+          },
+          popover.observe(\.sourceRect) { [weak self] popover, _ in
+            MainActor.assumeIsolated { self?.place(popover) }
+          },
+        ]
+      }
+
+      private func place(_ popover: UIPopoverPresentationController) {
+        guard !placing else { return }
+        if popover.sourceRect != placed { anchor = popover.sourceRect }
+        let height = popover.presentedViewController.preferredContentSize.height
+        guard !anchor.isNull, height > 0 else { return }
+        let rect = CGRect(x: anchor.minX, y: anchor.minY - 13 - height, width: anchor.width, height: height)
+        guard rect != popover.sourceRect || !popover.permittedArrowDirections.isEmpty else { return }
+        placing = true
+        popover.permittedArrowDirections = []
+        popover.sourceRect = rect
+        placed = popover.sourceRect
+        placing = false
       }
     }
   }
