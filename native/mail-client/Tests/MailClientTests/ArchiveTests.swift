@@ -248,6 +248,18 @@
     #expect(await provider.effects == 1)
   }
 
+  @Test func commandQueriesStartAtWordBoundariesInTitlesAndSynonyms() {
+    func move(_ query: String) -> Bool {
+      commandMatches(query, title: "Move to…", keywords: "folder label file")
+    }
+    #expect(move("mv"))
+    #expect(move("folder"))
+    #expect(move("MÓVE-to"))
+    #expect(!move("old"))
+    #expect(!move("folder old"))
+    #expect(!commandMatches("arch", title: "Search Mail"))
+  }
+
   @Test @MainActor func searchRowDatesUseLocalDaysAndSpeakTheFullTimestamp() throws {
     let directory = URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL

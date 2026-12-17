@@ -1,3 +1,22 @@
+import Foundation
+
+// As in mail-core, each query word starts a title word or synonym and can skip later letters.
+nonisolated func commandMatches(_ query: String, title: String, keywords: String = "") -> Bool {
+  func words(_ text: String) -> [Substring] {
+    text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+      .split { !$0.isLetter && !$0.isNumber }
+  }
+  let names = words(title + " " + keywords)
+  return words(query).allSatisfy { part in
+    names.contains { word in
+      guard word.first == part.first else { return false }
+      var rest = part
+      for letter in word where rest.first == letter { rest.removeFirst() }
+      return rest.isEmpty
+    }
+  }
+}
+
 #if os(iOS)
   import MailDomain
   import MailEngine
@@ -365,18 +384,6 @@
       let shortcut: String?
       let action: (() -> Void)?
       var keywords = ""
-
-      func matches(_ query: String) -> Bool {
-        let words = (title + " " + keywords).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).split(separator: " ")
-        return query.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
-          .split(separator: " ").allSatisfy { part in
-            words.contains { word in
-              var rest = part
-              for letter in word where rest.first == letter { rest.removeFirst() }
-              return rest.isEmpty
-            }
-          }
-      }
     }
 
     private var commands: [Command] {
@@ -414,7 +421,7 @@
       add("Go To", "Inbox", "tray") { scene.navigate(.inbox) }
       add("Go To", "Drafts", "doc") { scene.navigate(.drafts) }
       if scene.hasAccount && !scene.account { add("Go To", "Account", "person.crop.circle") { scene.navigate(.account) } }
-      return rows.filter { $0.matches(query) }
+      return rows.filter { commandMatches(query, title: $0.title, keywords: $0.keywords) }
     }
 
     private func run(_ row: Command) {
