@@ -253,13 +253,22 @@ extension DraftAccess {
     return record + "\n" + epoch + "\n"
   }
 
-  private func publishAlias(_ alias: String, connection: String, generation: String) async throws {
+  private func requireAliasSession() throws {
+    let saved = try store.saved()
+    guard let session = store.session, session.provider == saved.provider, session.subject == saved.subject,
+      session.tokenExpiresAt.map({ $0 > Date().timeIntervalSince1970 }) ?? true
+    else { throw RegistrationError.staleAuthentication }
+    _ = try store.draftSync(owner: account)
+  }
+
+  private func publishAlias(_ alias: String, connection: String, generation: String, token: UUID) async throws {
     let scope = try aliasScope(connection, generation: generation)
     let id = scope + alias.lowercased()
     try await remote { sync in
       try Task.checkCancellation()
       let record = VerifiedAliasRecord(id: id, version: 1, content: alias)
-      guard try aliasScope(connection, generation: generation) == scope else {
+      try requireAliasSession()
+      guard store.aliasChallenges[connection] == token, try aliasScope(connection, generation: generation) == scope else {
         throw PrivateInboxError.mailboxInvalidated
       }
       if try await sync.writeRecord(record, expected: nil) == nil {
@@ -292,8 +301,8 @@ extension DraftAccess {
   @MainActor public final class AliasChallenge {
     fileprivate let token = UUID()
     private let access: DraftAccess
-    private let connection, generation, alias, code: String
-    private var submitted = false
+    private let connection, generation, alias: String
+    private var code: String?
     private var attempts = 0
     private let deadline = ContinuousClock.now.advanced(by: .seconds(600))
 
@@ -302,7 +311,6 @@ extension DraftAccess {
       self.connection = connection
       self.generation = generation
       self.alias = alias
-      code = String(Int.random(in: 100_000...999_999))
     }
 
     private func current() throws -> String {
@@ -314,9 +322,11 @@ extension DraftAccess {
       try await access.gate.perform {
         try Task.checkCancellation()
         let address = try current()
+        try access.requireAliasSession()
         guard let sender = try access.sender(connection), sender.provider != .gmail,
           RegistrationStore.envelopeAddress(alias), alias.lowercased() != address.lowercased()
         else { throw PrivateInboxError.mailboxInvalidated }
+        let code = String(Int.random(in: 100_000...999_999))
         let date = DateFormatter()
         date.locale = Locale(identifier: "en_US_POSIX")
         date.timeZone = .gmt
@@ -325,7 +335,7 @@ extension DraftAccess {
           "Message-ID: <\(UUID().uuidString)@unwired.invalid>", "Subject: Unwired Mail verification code",
           "Content-Type: text/plain; charset=us-ascii", "", code, ""].joined(separator: "\r\n")
         let permitted: @MainActor () -> Bool = { [self] in
-          !Task.isCancelled && (try? current()) == address
+          !Task.isCancelled && (try? current()) == address && (try? access.requireAliasSession()) != nil
         }
         switch sender.provider {
         case .gmail: throw PrivateInboxError.mailboxInvalidated
@@ -340,25 +350,26 @@ extension DraftAccess {
         }
         try Task.checkCancellation()
         _ = try current()
-        submitted = true
+        self.code = code
       }
     }
 
     public func verify(_ input: String) async throws -> Bool {
-      guard submitted, ContinuousClock.now < deadline, attempts < 5 else {
+      guard let code, ContinuousClock.now < deadline, attempts < 5 else {
         cancel()
         throw PrivateInboxError.mailboxInvalidated
       }
       _ = try current()
       attempts += 1
       guard input == code else { return false }
-      submitted = false
+      self.code = nil
       defer { cancel() }
-      try await access.publishAlias(alias, connection: connection, generation: generation)
+      try await access.publishAlias(alias, connection: connection, generation: generation, token: token)
       return true
     }
 
     public func cancel() {
+      code = nil
       if access.store.aliasChallenges[connection] == token { access.store.aliasChallenges[connection] = nil }
     }
   }

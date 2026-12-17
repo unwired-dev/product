@@ -1069,8 +1069,8 @@ Email Accounts
 shows mailbox access, configured sending defaults and consent actions.
 The Swift alias service reads accepted Gmail Send As addresses. For
 Microsoft and SMTP, it sends a single message from the proposed address
-to itself. The six-digit code stays in memory on this device for up to
-ten minutes and five attempts. Sending another code on the same connection
+to itself. A code is valid on the requesting device for up to ten minutes
+and five attempts. Sending another code on the same connection
 invalidates the old one. Only the verified address and mailbox binding
 enter encrypted Product Sync. The verification message bypasses Drafts
 and the Outbox so it cannot be retried on another device.

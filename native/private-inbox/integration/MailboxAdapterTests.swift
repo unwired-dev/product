@@ -371,15 +371,29 @@ extension PrivateInboxTests {
     return code
   }
   let primary = try adapter.identity(in: scope).address
+  let identity = store.session
+  store.session = nil
+  await #expect(throws: SessionFailure.staleAuthentication) { try await adapter.verifyAlias(alias, in: scope) }
+  store.session = identity
+  store.session?.tokenExpiresAt = 1
+  await #expect(throws: SessionFailure.staleAuthentication) { try await adapter.verifyAlias(alias, in: scope) }
+  store.session = identity
   for bad in [primary, "a@b.invalid\r\nBcc: other@example.invalid"] {
     await #expect(throws: SessionFailure.self) { try await adapter.verifyAlias(bad, in: scope) }
   }
   #expect(submitted().isEmpty)
+  let interrupted = try await adapter.verifyAlias(alias, in: scope)
+  let interruptedCode = try latestCode()
+  fixture.onRevocationCheck = { interrupted.cancel() }
+  defer { fixture.onRevocationCheck = nil }
+  await #expect(throws: SessionFailure.self) { try await interrupted.verify(interruptedCode) }
+  fixture.onRevocationCheck = nil
+  #expect(fixture.backend.records[account.id, default: [:]].keys.allSatisfy { !$0.hasPrefix("mailbox-alias.") })
   let first = try await adapter.verifyAlias(alias, in: scope)
   let stale = try latestCode()
   let second = try await adapter.verifyAlias(alias, in: scope)
   let code = try latestCode()
-  #expect(submitted().count == 2)
+  #expect(submitted().count == 3)
   #expect(smtp.submissions().allSatisfy { $0.from == alias && $0.to == [alias] })
   await #expect(throws: SessionFailure.self) { try await first.verify(stale) }
   let mismatch = try await second.verify("wrong")

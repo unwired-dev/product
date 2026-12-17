@@ -32,6 +32,7 @@ import Testing
   var fractionalSchemas = Set<String>()
   var loseReplacementReply = false
   var recoveryUnavailable = false
+  var onRevocationCheck: (() -> Void)?
   var replacements = 0
   var staleWrites = 0
   var conflict: StoredPayload?
@@ -60,7 +61,10 @@ import Testing
     let store = RegistrationStore(
       keys: keys, deployment: "https://synthetic.example.invalid", clientID: "synthetic-client",
       provider: google, apple: apple, microsoft: microsoft, imap: imap, smtp: smtp, productSync: backend.backend,
-      deviceRevoked: { [self] in backend.revoked.contains($0.trustedDeviceId) },
+      deviceRevoked: { [self] in
+        onRevocationCheck?()
+        return backend.revoked.contains($0.trustedDeviceId)
+      },
       transport: { [self] request in try await send(request, keys: keys) },
       mailCache: cache,
       connect: { [self] _, device, _ in try backend.connect(account, device: device) })
