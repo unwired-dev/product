@@ -16,6 +16,7 @@ private struct ComposerHost: ViewModifier {
   let catalog: InterfaceCatalog
   #if os(iOS)
     @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.colorScheme) private var scheme
     var compact: Bool { size == .compact }
   #else
     var compact: Bool { false }
@@ -34,7 +35,13 @@ private struct ComposerHost: ViewModifier {
           #else
             let dockHeight = min(720, height * 2 / 3)
           #endif
-          if card { Color.black.opacity(0.22).allowsHitTesting(false) }
+          if card {
+            #if os(iOS)
+              Color.black.opacity(scheme == .dark ? 0.4 : 0.22).ignoresSafeArea(.container).allowsHitTesting(false)
+            #else
+              Color.black.opacity(0.22).allowsHitTesting(false)
+            #endif
+          }
           ComposeForm(model: model, catalog: catalog, placement: placement)
             .id(model.id)
             .frame(width: dock ? min(readerWidth, bounds.size.width) : nil, height: dock ? dockHeight : nil)

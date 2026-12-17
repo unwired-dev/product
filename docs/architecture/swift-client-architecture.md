@@ -893,7 +893,9 @@ mail in its visible connections. Results name their mailbox, appear newest
 first and bypass the filter. Replies use the mailbox that owns the result.
 Refreshing the same visible mailboxes preserves selection and Undo. Close
 Search restores the original mailbox and filter. The unread count covers
-the entire mailbox.
+the entire mailbox. Mobile rows use the device’s local calendar to show
+the time today, Yesterday, the weekday or a short date. VoiceOver gets
+the full date and time, including in Search without day dividers.
 
 New Message in the Inbox requires its mailbox to support sending. A reader
 covering the list prefers its own mailbox. For receive-only mail it uses
@@ -906,7 +908,9 @@ The Inbox shows one mailbox at a time, so the All Inboxes filter checklist
 is unavailable.
 The regular iPad palette follows the
 [approved wide input](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T/Unwired-Mail?node-id=113-32785).
-It shows ⌘K and anchors commands to the input that opened them. Move, Snooze
+It shows ⌘K and anchors commands to the input that opened them. With a
+message selected and no field focused, Delete moves it to Trash and
+Shift-Command-U toggles its read state when the mailbox permits. Move, Snooze
 and Pin are absent from this Swift command list. The pilot has no delivery
 service or access to personal files.
 

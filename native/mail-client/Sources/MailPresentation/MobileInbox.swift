@@ -3,6 +3,16 @@
   import MailEngine
   import SwiftUI
 
+  // The segmented Picker ignores tint. Set its native appearance before the first window renders.
+  @MainActor private let searchAppearance: Void = {
+    let control = UISegmentedControl.appearance()
+    control.selectedSegmentTintColor = UIColor { traits in
+      UIColor(MailColors(scheme: traits.userInterfaceStyle == .dark ? .dark : .light).accent)
+    }
+    control.setTitleTextAttributes([.foregroundColor: UIColor.white], for: .selected)
+    control.setTitleTextAttributes([.foregroundColor: UIColor.label.withAlphaComponent(0.85)], for: .normal)
+  }()
+
   public struct MobileInbox<Document: View, Account: View>: View {
     @Bindable var scene: MobileScene
     let render: (ReaderBody.Rich, Binding<Bool>) -> Document
@@ -25,6 +35,7 @@
     public init(scene: MobileScene, @ViewBuilder account: @escaping () -> Account,
       render: @escaping (ReaderBody.Rich, Binding<Bool>) -> Document)
     {
+      _ = searchAppearance
       self.scene = scene
       self.account = account
       self.render = render
@@ -382,11 +393,11 @@
         add(group, "Archive", "archivebox", "E", enabled: current && inbox.canArchive) { inbox.archive() }
         if current, let target, !inbox.readOnly {
           if let row = inbox.selected, inbox.snapshot?.canTrash(row) == true {
-            add(group, "Delete", "trash") { inbox.change(.trash, target) }
+            add(group, "Delete", "trash", "⌫", enabled: !inbox.saving) { inbox.change(.trash, target) }
           }
           if let row = inbox.selected, inbox.canMarkRead(row) {
             let unread = row.message.unread
-            add(group, unread ? "Mark as Read" : "Mark as Unread", unread ? "envelope" : "envelope.badge") {
+            add(group, unread ? "Mark as Read" : "Mark as Unread", unread ? "envelope" : "envelope.badge", "⇧⌘U") {
               inbox.change(.toggleRead, target)
             }
           }
@@ -446,7 +457,7 @@
               if i == 0 || rows[i - 1].group != row.group {
                 if i > 0 { colors.rule.frame(height: 1).padding(.horizontal, compact ? 14 : 10).padding(.vertical, 6) }
                 Text(row.group).font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
-                  .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                  .lineLimit(1).frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
                   .padding(.horizontal, compact ? 14 : 12).padding(.top, 12).padding(.bottom, 4)
               }
               let selected = showsSelection && i == highlight

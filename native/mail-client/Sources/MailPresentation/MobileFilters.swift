@@ -28,6 +28,7 @@
             .foregroundStyle(scene.filtering ? .white : colors.primary)
             .frame(width: activeSize, height: activeSize)
             .background(scene.filtering ? colors.accent : .clear, in: Circle())
+            .padding(.trailing, wideSummary ? 4 : 0)
             .frame(width: wideSummary ? 44 : diameter, height: diameter)
             .contentShape(Circle())
         }
@@ -53,6 +54,7 @@
           .accessibilityHint(scene.catalog.text("filters.openHint"))
         }
       }
+      .frame(minWidth: wideSummary ? 126 : nil, alignment: .leading)
       .background {
         Color.clear.frame(height: wideSummary ? 40 : diameter).glassEffect()
       }
@@ -73,7 +75,7 @@
       let colors = MailColors(scheme: scheme)
       let catalog = scene.catalog
       let inset: CGFloat = compact ? 16 : 14
-      let corner: CGFloat = compact ? 20 : 14
+      let corner: CGFloat = compact ? 20 : 10
       VStack(spacing: 0) {
         Text(catalog.text("filters.title")).font(.headline).accessibilityAddTraits(.isHeader)
           .frame(maxWidth: .infinity, minHeight: 44)
@@ -95,7 +97,7 @@
             } label: {
               HStack(spacing: compact ? 12 : 9) {
                 Image(systemName: "envelope.badge").foregroundStyle(colors.ink)
-                  .font(compact ? .body : .system(size: 18)).frame(width: 20).accessibilityHidden(true)
+                  .font(.body).imageScale(compact ? .medium : .small).frame(width: 20).accessibilityHidden(true)
                 Text(catalog.text("filters.unread"))
                 Spacer()
                 if draft.unread { Image(systemName: "checkmark").foregroundStyle(colors.ink) }

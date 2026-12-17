@@ -248,6 +248,29 @@
     #expect(await provider.effects == 1)
   }
 
+  @Test @MainActor func searchRowDatesUseLocalDaysAndSpeakTheFullTimestamp() throws {
+    let directory = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let catalog = InterfaceCatalog(directory: directory, defaults: defaults)
+    catalog.override = "en"
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(identifier: "America/New_York"))
+    let now = try Date("2026-03-09T04:30:00Z", strategy: .iso8601)
+    func stamp(_ instant: String) throws -> (visible: String, spoken: String) {
+      catalog.rowDate(try Date(instant, strategy: .iso8601), now: now, calendar: calendar)
+    }
+    #expect(try stamp("2026-03-09T04:10:00Z").visible.contains(":10"))
+    let prior = try stamp("2026-03-09T03:45:00Z")
+    #expect(prior.visible == "Yesterday")
+    #expect(prior.spoken.contains("Sunday") && prior.spoken.contains("2026") && prior.spoken.contains(":45"))
+    #expect(try stamp("2026-03-08T04:55:00Z").visible == "Saturday")
+    #expect(try stamp("2026-03-03T05:30:00Z").visible == "Tuesday")
+    #expect(try stamp("2026-03-02T05:30:00Z").visible.contains("Mar"))
+  }
+
   @Test @MainActor func inboxFilterCombinesUnreadWithTheLocalCalendarDay() throws {
     var row = try JSONDecoder().decode(InboxMessage.self, from: Data(message("132").utf8))
     let now = try Date("2026-12-14T12:00:00Z", strategy: .iso8601)

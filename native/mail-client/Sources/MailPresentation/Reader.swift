@@ -110,10 +110,20 @@ struct Reader<Document: View>: View {
       .background {
         if let mobile, UIDevice.current.userInterfaceIdiom == .pad,
           !mobile.palette, !mobile.account, !mobile.draftList, !mobile.editingFilters, !mobile.searchFocused, !mobile.failure,
-          mobile.canRespond {
-          Button("Reply") { mobile.respond(.reply) }.keyboardShortcut("r", modifiers: []).hiddenShortcut()
-          Button("Reply All") { mobile.respond(.replyAll) }.keyboardShortcut("r", modifiers: .shift).hiddenShortcut()
-          Button("Forward") { mobile.respond(.forward) }.keyboardShortcut("f", modifiers: []).hiddenShortcut()
+          mobile.composer == nil, !mobile.opening, let row = model.selected {
+          if mobile.canRespond {
+            Button("Reply") { mobile.respond(.reply) }.keyboardShortcut("r", modifiers: []).hiddenShortcut()
+            Button("Reply All") { mobile.respond(.replyAll) }.keyboardShortcut("r", modifiers: .shift).hiddenShortcut()
+            Button("Forward") { mobile.respond(.forward) }.keyboardShortcut("f", modifiers: []).hiddenShortcut()
+          }
+          if model.canMarkRead(row) {
+            Button(row.message.unread ? "Mark as Read" : "Mark as Unread") { model.change(.toggleRead, row.id) }
+              .keyboardShortcut("u", modifiers: [.command, .shift]).hiddenShortcut()
+          }
+          if !model.saving, !model.readOnly, model.snapshot?.canTrash(row) == true {
+            Button("Delete", role: .destructive) { model.change(.trash, row.id) }
+              .keyboardShortcut(.delete, modifiers: []).hiddenShortcut()
+          }
         }
       }
     #endif

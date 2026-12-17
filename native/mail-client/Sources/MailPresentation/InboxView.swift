@@ -16,8 +16,24 @@ extension InboxMessage {
   }
 }
 
+extension InterfaceCatalog {
+  func rowDate(_ date: Date, now: Date, calendar: Calendar = .autoupdatingCurrent) -> (visible: String, spoken: String) {
+    let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date),
+      to: calendar.startOfDay(for: now)).day ?? 0
+    var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+    let spoken = date.formatted(style.weekday(.wide).year().month(.wide).day().hour().minute())
+    switch days {
+    case ...0: style = style.hour().minute()
+    case 1: return (text("inbox.yesterday"), spoken)
+    case 2..<7: style = style.weekday(.wide)
+    default: style = style.month(.abbreviated).day()
+    }
+    return (date.formatted(style), spoken)
+  }
+}
+
 // Shared mail-core content and graphite tokens, in sRGB.
-struct MailColors {
+nonisolated struct MailColors {
   let scheme: ColorScheme
   private func token(_ light: Int, _ dark: Int) -> Color {
     let rgb = scheme == .light ? light : dark
@@ -385,9 +401,9 @@ struct MailWindow<Document: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
         #if os(iOS)
-          .padding(.top, !compact && mobile != nil ? 0 : 11)
+          .padding(.top, searching || (!compact && mobile != nil) ? 0 : 11)
         #endif
-        .padding(.bottom, 10).padding(.horizontal, 14 * scale)
+        .padding(.bottom, searching && compact ? 4 : 10).padding(.horizontal, 14 * scale)
         #if os(iOS)
           if searching, let mobile, mobile.profileMailboxes.count > 1 {
             @Bindable var scene = mobile
@@ -395,7 +411,8 @@ struct MailWindow<Document: View>: View {
               Text(scene.catalog.text("search.allMailboxes")).tag(true)
               Text(scene.catalog.text("search.currentMailbox")).tag(false)
             }
-            .pickerStyle(.segmented).padding(.horizontal, 16).padding(.bottom, compact ? 28 : 8)
+            .pickerStyle(.segmented).controlSize(.extraLarge)
+            .frame(minHeight: 44).padding(.horizontal, 16).padding(.bottom, compact ? 28 : 8)
           }
         #endif
         ScrollView {
@@ -415,7 +432,7 @@ struct MailWindow<Document: View>: View {
                 let scope = mobile.searchAll ? mobile.catalog.text("search.allMailboxes") : mobile.connection.address
                 Text(mobile.catalog.text("search.topResults"))
                   .font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
-                  .frame(maxWidth: .infinity, minHeight: compact ? 36 : 24, alignment: .leading)
+                  .frame(maxWidth: .infinity, minHeight: compact ? 30 : 24, alignment: .leading)
                   .padding(.leading, compact ? 18 : 10)
                   .accessibilityAddTraits(.isHeader)
                   .accessibilityLabel(mobile.catalog.text("search.topResultsLabel", count: rows.count, values: ["scope": scope]))
@@ -516,11 +533,16 @@ struct MailWindow<Document: View>: View {
     let rowHeight: CGFloat = scale > 1 && !selected && separator ? 69 : 68
     var label = (message.unread ? "Unread, " : "") + message.sender + ", " + message.subject
     #if os(iOS)
+      let stamp = message.received.flatMap { mobile?.catalog.rowDate($0, now: today) }
+      let time = stamp?.visible ?? message.time
+      if let stamp { label += ", " + stamp.spoken }
       let mailbox = mobile?.mailboxLabel(for: row.id)
       if let mailbox { label += ", " + mailbox }
       if let mobile, mobile.searching, let saved = row.savedBody {
         label += ", " + mobile.catalog.text(saved ? "search.saved" : "search.download")
       }
+    #else
+      let time = message.time
     #endif
     return Button {
       model.select(row.id)
@@ -535,7 +557,10 @@ struct MailWindow<Document: View>: View {
               .font(compact || scale == 1 ? .body : .subheadline)
               .fontWeight(model.loadedQuery == "" && (message.unread || compact) ? .semibold : .regular)
             Spacer()
-            Text(message.time).font(compact || scale == 1 ? .subheadline : .footnote)
+            Text(time).font(compact || scale == 1 ? .subheadline : .footnote)
+              #if os(iOS)
+                .layoutPriority(1)
+              #endif
               .foregroundStyle(selected ? .white : colors.secondary)
           }
           .frame(minHeight: compact ? 22 : nil)
