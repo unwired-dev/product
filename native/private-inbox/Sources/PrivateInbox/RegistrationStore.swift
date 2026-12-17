@@ -401,6 +401,8 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   var imapReplies: [String: GmailMailboxAccess.MoveReply] = [:]
   // Connections whose Gmail access verified in this process, and those open from cache only.
   var verifiedMailboxes: Set<String> = [] { didSet { closeStaleImapSessions() } }
+  // The challenge holds its own code. Only its most recent handle may verify.
+  var aliasChallenges: [String: UUID] = [:]
   // Open IMAP sessions by their opaque handle, and the task closing abandoned ones.
   var imapHandles: [String: ImapHandle] = [:]
   var imapSessionLimits = ImapSessionLimits()
@@ -693,6 +695,7 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   // Forgets which connections verified, invalidating all suspended mailbox work, except for the
   // connections `keeping` names, which keep this process's access and work.
   func forgetMailboxAccess(keeping: Set<String> = []) {
+    aliasChallenges = aliasChallenges.filter { keeping.contains($0.key) }
     mailboxGenerations = mailboxGenerations.filter { keeping.contains($0.key) }
     verifiedMailboxes = verifiedMailboxes.intersection(keeping)
     cacheOnlyMailboxes = cacheOnlyMailboxes.intersection(keeping)

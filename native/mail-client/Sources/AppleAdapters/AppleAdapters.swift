@@ -58,6 +58,11 @@ public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
     } catch { throw failure(error) }
   }
 
+  public func acceptedGmailAliases() async throws(MailboxFailure) -> [String] {
+    do { return try await access.acceptedAliases() }
+    catch { throw failure(error) }
+  }
+
   public func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
     let operation: GmailMailboxAccess.Request
     switch request {

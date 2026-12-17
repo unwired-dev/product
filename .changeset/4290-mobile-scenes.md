@@ -11,4 +11,6 @@ Set quiet hours for a Mail Profile on iPhone or iPad. New mail and reminder aler
 
 The Swift storage service can measure and clear downloaded mail without deleting message lists, Pins, Drafts, the Outbox or changes waiting to sync.
 
+The Swift client can discover accepted Gmail aliases and verify a Microsoft or SMTP alias with a one-time code sent from the address to itself.
+
 The Swift export service can save cached mail as readable EML files with a JSON manifest. It requires confirmation that the files will be unencrypted and never requests missing mail from a server.

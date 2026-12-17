@@ -190,6 +190,16 @@ public struct MailboxSnapshot: Sendable {
     case modify(message: String, add: [String], remove: [String])
   }
 
+  public func acceptedAliases() async throws -> [String] {
+    guard provider == .gmail else { throw PrivateInboxError.mailboxInvalidated }
+    return try await perform(preflight: true) {
+      let aliases = try await store.acceptedAliases(connection: connection, address: owner.address,
+        generation: generation, gate: gate)
+      try Task.checkCancellation()
+      return aliases
+    }
+  }
+
   public func request(_ request: Request) async throws -> (status: Int, body: String) {
     guard provider == .gmail else { throw PrivateInboxError.mailboxInvalidated }
     return try await perform(preflight: false) {

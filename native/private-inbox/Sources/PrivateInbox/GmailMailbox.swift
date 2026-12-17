@@ -179,6 +179,37 @@ extension RegistrationStore {
       address: address, generation: generation, gate: gate, progress: progress)
   }
 
+  // This read is native-only. Ask for the minimum fields, excluding signatures
+  // and outbound relay settings, and keep the bridge's path allowlist unchanged.
+  func acceptedAliases(connection: String, address: String, generation: String,
+    gate: RegistrationOperationGate) async throws -> [String]
+  {
+    struct Alias: Decodable {
+      let sendAsEmail: String
+      let isPrimary: Bool?
+      let verificationStatus: String?
+    }
+    struct List: Decodable { let sendAs: [Alias] }
+    guard let url = URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/settings/sendAs"
+      + "?fields=sendAs(sendAsEmail,isPrimary,verificationStatus)") else { throw RegistrationError.unavailable }
+    let response = try await gmail(url: url, body: nil, method: "GET", connection: connection,
+      address: address, generation: generation, gate: gate)
+    guard response["status"] as? Int == 200, let body = response["body"] as? String,
+      let list = try? JSONDecoder().decode(List.self, from: Data(body.utf8)) else {
+      throw RegistrationError.unavailable
+    }
+    let primary = list.sendAs.filter { $0.isPrimary == true }
+    guard primary.count == 1, primary.first?.sendAsEmail.lowercased() == address.lowercased() else {
+      throw PrivateInboxError.mailboxInvalidated
+    }
+    var seen = Set([address.lowercased()])
+    return list.sendAs.compactMap { alias in
+      guard alias.verificationStatus == "accepted", Self.envelopeAddress(alias.sendAsEmail),
+        seen.insert(alias.sendAsEmail.lowercased()).inserted else { return nil }
+      return alias.sendAsEmail
+    }
+  }
+
   // A message's label change. This file writes the body, so only label identifiers cross from
   // TypeScript.
   func gmailModify(

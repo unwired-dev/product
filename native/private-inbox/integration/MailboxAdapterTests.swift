@@ -79,6 +79,45 @@ extension PrivateInboxTests {
     try await access.discard(active)
   }
 
+  @Test @MainActor func gmailAliasesRequireAnAcceptedAddressAndCurrentOwner() async throws {
+    let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
+    let keys = DeviceKeychain(service: service)
+    defer { try? keys.remove("registration") }
+    let google = SyntheticGoogleRegistrationProvider()
+    google.scopes = [RegistrationStore.gmailScope]
+    let store = google.store(keys: keys, deviceRevoked: { _ in false })
+    _ = try await store.signIn()
+    _ = try await store.authorizeGmail()
+    let id = MailboxConnection.id(subject: google.subject)
+    let account = try store.mailboxAccount(id).productAccountId
+    let session = SessionVault(store)
+    let mailbox = AppleMailbox(try session.mailbox(account: account, connection: id,
+      profile: session.assignedProfile(id)))
+    let response = #"""
+      {"sendAs":[
+        {"sendAsEmail":"same@example.invalid","isPrimary":true},
+        {"sendAsEmail":"work@example.invalid","verificationStatus":"accepted"},
+        {"sendAsEmail":"WORK@example.invalid","verificationStatus":"accepted"},
+        {"sendAsEmail":"other@example.invalid","verificationStatus":"pending"},
+        {"sendAsEmail":"unknown@example.invalid"},
+        {"sendAsEmail":"invalid\r\nBcc: extra@example.invalid","verificationStatus":"accepted"}
+      ]}
+      """#
+    google.gmailResponse = (200, Data(response.utf8))
+    let accepted = try await mailbox.acceptedGmailAliases()
+    #expect(accepted == ["work@example.invalid"])
+    #expect(google.gmailRequests.last?.path.hasSuffix("/settings/sendAs") == true)
+    #expect(google.gmailMethods.last == "GET")
+    #expect(google.gmailBodies.count == 1 && google.gmailBodies.allSatisfy { $0 == nil })
+    google.gmailResponse = (200, Data(response.replacingOccurrences(of: "same@", with: "foreign@").utf8))
+    await #expect(throws: MailboxFailure.invalidated) { try await mailbox.acceptedGmailAliases() }
+    google.gmailResponse = (403, Data())
+    await #expect(throws: MailboxFailure.unavailable) { try await mailbox.acceptedGmailAliases() }
+    google.gmailResponse = (200, Data(response.utf8))
+    google.beforeGmail = { try? store.markMailbox(id, access: "authorization") }
+    await #expect(throws: MailboxFailure.invalidated) { try await mailbox.acceptedGmailAliases() }
+  }
+
   @Test @MainActor func swiftAndBridgeShareOneEncryptedMailbox() async throws {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -285,6 +324,94 @@ extension PrivateInboxTests {
     #expect(try store.load() == nil)
     #expect(google.gmailRequests.count == 9)
   }
+}
+
+@Test(arguments: [false, true])
+@MainActor func onlyLatestSelfAddressedCodeVerifiesAnAlias(graph: Bool) async throws {
+  let fixture = SyncFixture()
+  defer { fixture.cleanup() }
+  let microsoft = SyntheticMicrosoftMailProvider()
+  microsoft.scopes = ["Mail.ReadWrite", "Mail.Send", "User.Read"]
+  let smtp = ControlledSmtp()
+  let (store, adapter, session) = fixture.device(microsoft: microsoft, imap: ControlledImap(), smtp: smtp)
+  store.deliveryAllowed = { true }
+  guard case .account(let signedIn) = try await session.signIn(.google) else {
+    Issue.record("Missing account")
+    return
+  }
+  let account = signedIn.account
+  let recovery = try #require(adapter.backupPrompt(account: account).recovery)
+  _ = try await session.synchronize(.confirmBackup(String(recovery.suffix(4))), for: account)
+  if graph {
+    _ = try await session.authorize(.microsoft)
+  } else {
+    let login = AppleSession.imapLogin(.iCloud(address: "alex@icloud.com"), password: "synthetic")
+    _ = try await session.connectIMAP(login, for: account)
+  }
+  let mailboxes = try adapter.localMailboxes()
+  let connection = try #require(mailboxes.connections.first).id
+  let scope = try adapter.mailbox(account: account, connection: connection, profile: "default").scope
+  let alias = "work@example.invalid"
+  var messages = [Data]()
+  var status = 202
+  microsoft.graphReply = { method, url, bytes in
+    #expect(method == "POST" && url.path == "/v1.0/me/sendMail")
+    #expect(GmailTransport.submissionAllowed?() == true)
+    messages.append(try #require(bytes.flatMap { Data(base64Encoded: $0) }))
+    return (status, Data())
+  }
+  func submitted() -> [Data] { graph ? messages : smtp.submissions().map(\.message) }
+  func latestCode(for address: String = "work@example.invalid") throws -> String {
+    let email = try #require(submitted().last)
+    let message = String(decoding: email, as: UTF8.self)
+    #expect(message.hasPrefix("From: \(address)\r\nTo: \(address)\r\n"))
+    let code = try #require(message.components(separatedBy: "\r\n\r\n").last)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    #expect(code.count == 6 && code.allSatisfy(\.isNumber))
+    return code
+  }
+  let primary = try adapter.identity(in: scope).address
+  for bad in [primary, "a@b.invalid\r\nBcc: other@example.invalid"] {
+    await #expect(throws: SessionFailure.self) { try await adapter.verifyAlias(bad, in: scope) }
+  }
+  #expect(submitted().isEmpty)
+  let first = try await adapter.verifyAlias(alias, in: scope)
+  let stale = try latestCode()
+  let second = try await adapter.verifyAlias(alias, in: scope)
+  let code = try latestCode()
+  #expect(submitted().count == 2)
+  #expect(smtp.submissions().allSatisfy { $0.from == alias && $0.to == [alias] })
+  await #expect(throws: SessionFailure.self) { try await first.verify(stale) }
+  let mismatch = try await second.verify("wrong")
+  #expect(!mismatch)
+  let unverified = try await adapter.manualAliases(in: scope)
+  #expect(unverified.isEmpty)
+  let verified = try await second.verify(code)
+  #expect(verified)
+  await #expect(throws: SessionFailure.self) { try await second.verify(code) }
+  let aliases = try await adapter.manualAliases(in: scope)
+  #expect(aliases == [alias])
+  let rows = fixture.backend.records[account.id, default: [:]].filter { $0.key.hasPrefix("mailbox-alias.") }
+  #expect(rows.count == 1)
+  let row = try #require(rows.values.first)
+  #expect(!row.payloadIdentifier.contains(alias))
+  let sealed = try JSONEncoder().encode(row.encryptedPayload)
+  #expect(sealed.range(of: Data(alias.utf8)) == nil)
+  #expect(!fixture.backend.records[account.id, default: [:]].keys.contains { $0.hasPrefix("draft.") })
+  let cancelled = try await adapter.verifyAlias(alias, in: scope)
+  cancelled.cancel()
+  let cancelledCode = try latestCode()
+  await #expect(throws: SessionFailure.self) { try await cancelled.verify(cancelledCode) }
+  status = 403
+  smtp.failure = SmtpFailure.rejected
+  await #expect(throws: SessionFailure.self) { try await adapter.verifyAlias(alias, in: scope) }
+  status = 202
+  smtp.failure = nil
+  let old = try await adapter.verifyAlias("new@example.invalid", in: scope)
+  let oldCode = try latestCode(for: "new@example.invalid")
+  try store.markMailbox(connection, access: "authorization")
+  await #expect(throws: SessionFailure.self) { try await old.verify(oldCode) }
+  #expect(fixture.backend.records[account.id, default: [:]].keys.filter { $0.hasPrefix("mailbox-alias.") }.count == 1)
 }
 
 @Test @MainActor func encryptedGraphMailboxAndInterruptedSend() async throws {

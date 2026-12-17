@@ -3,6 +3,39 @@ import MailDomain
 import PrivateInbox
 
 extension AppleSession {
+  @MainActor public struct AliasVerification {
+    fileprivate let challenge: DraftAccess.AliasChallenge
+    fileprivate let session: AppleSession
+
+    public func verify(_ code: String) async throws -> Bool {
+      try await session.run { try await challenge.verify(code) }
+    }
+
+    public func cancel() { challenge.cancel() }
+  }
+
+  private func aliasAccess(_ scope: MailboxScope) throws -> DraftAccess {
+    let access = try vault.drafts(account: scope.account.id)
+    guard try access.profile(scope.connection.id) == scope.profile else { throw PrivateInboxError.mailboxInvalidated }
+    _ = try access.receivingAddress(connection: scope.connection.id, generation: scope.generation,
+      epoch: scope.connection.epoch)
+    return access
+  }
+
+  public func verifyAlias(_ alias: String, in scope: MailboxScope) async throws -> AliasVerification {
+    try await run {
+      let challenge = try await aliasAccess(scope).startVerification(connection: scope.connection.id,
+        generation: scope.generation, alias: alias)
+      return AliasVerification(challenge: challenge, session: self)
+    }
+  }
+
+  public func manualAliases(in scope: MailboxScope) async throws -> [String] {
+    try await run {
+      try await aliasAccess(scope).manualAliases(connection: scope.connection.id, generation: scope.generation)
+    }
+  }
+
   public func identity(in scope: MailboxScope) throws -> (address: String, canSend: Bool) {
     try read {
       let access = try vault.drafts(account: scope.account.id)
