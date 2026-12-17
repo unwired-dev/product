@@ -185,7 +185,8 @@
         Reference("apps/apple/iOS/UnwiredMobile.swift", "MobileWindow()"),
         Reference("apps/apple/iOS/MobileWindow.swift", "MobileInbox(scene: scene)"),
         Reference(
-          "\(client)/Sources/MailPresentation/MobileInbox.swift", "MailWindow(model: scene.inbox"),
+          "\(client)/Sources/MailPresentation/MobileInbox.swift",
+          "model: scene.inbox, connections: scene.connections"),
         Reference("apps/apple/macOS/UnwiredMac.swift", "PilotScene()"),
         Reference("apps/apple/Shared/PilotScene.swift", "InboxView(connections: mailboxes)"),
         Reference("\(client)/Sources/MailPresentation/InboxView.swift", "model.showOlder(page)"),
