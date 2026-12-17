@@ -26,8 +26,10 @@ public actor SearchCoordinator {
   private enum Update: Sendable {
     case subscribe(MailboxWorker.Inbox)
     case snapshot(MailboxWorker.Snapshot)
+    case older(MailboxProjection.Page)
   }
 
+  private var view: MailView = .inboxes
   private var observer: AsyncStream<Update>.Continuation?
   private let workers: [MailboxWorker]
   private nonisolated let account: MailboxScope.Account
@@ -100,6 +102,26 @@ public actor SearchCoordinator {
     return source
   }
 
+  private func includes(_ worker: MailboxWorker, in view: MailView) -> Bool {
+    if case .folder(let connection, _) = view { return worker.scope.connection.id == connection }
+    return true
+  }
+
+  private func localMail(_ view: MailView, source: Source, filter: SavedQuery?, pins: Set<MailboxProjection.PinID>,
+    token: UUID, pages: Int = 0, previous: MailboxProjection? = nil) async throws -> MailboxProjection
+  {
+    let scope = source.worker.scope
+    let threads = Set(pins.filter { $0.scope == scope && $0.profile == profile }.map(\.key))
+    for attempt in 0...1 {
+      try check(token)
+      do {
+        return try await source.worker.saved(view, in: source.inbox, query: filter, pins: threads,
+          pages: pages, previous: previous)
+      } catch MailboxFailure.conflict where attempt == 0 { continue }
+    }
+    throw MailboxFailure.conflict
+  }
+
   public func project(_ search: SavedSearch, online: Bool, pins: Set<MailboxProjection.PinID> = [],
     saved: @Sendable (MailboxProjection) -> Void = { _ in }) async throws -> MailboxProjection
   {
@@ -123,18 +145,11 @@ public actor SearchCoordinator {
     var remote = [Source]()
     let start = ContinuousClock.now
     for worker in workers {
-      if case .folder(let connection, _) = view, connection != worker.scope.connection.id { continue }
+      guard includes(worker, in: view) else { continue }
       let scope = worker.scope
       do {
         let source = try await open(worker, token: token)
-        let threads = Set(pins.filter { $0.scope == scope && $0.profile == profile }.map(\.key))
-        var local: MailboxProjection
-        do {
-          local = try await worker.saved(view, in: source.inbox, query: filter, pins: threads)
-        } catch MailboxFailure.conflict {
-          try check(token)
-          local = try await worker.saved(view, in: source.inbox, query: filter, pins: threads)
-        }
+        let local = try await localMail(view, source: source, filter: filter, pins: pins, token: token)
         guard var coverage = local.coverage.first else { throw MailboxFailure.unavailable }
         if online, filter != nil, !coverage.cacheOnly, !coverage.folders.isEmpty, view != .pins {
           coverage.server = .searching
@@ -237,7 +252,7 @@ public actor SearchCoordinator {
     for row in selected {
       guard let status = current.coverage.first(where: { $0.scope == row.id.thread.scope }),
         !status.cacheOnly, status.failure == nil, row.message.draft != true else { return nil }
-      if action == .archive && (!status.canArchive || !row.message.inView("INBOX")) { return nil }
+      if action == .archive && !current.canArchive(row) { return nil }
       if action == .trash && !current.canTrash(row) { return nil }
     }
     return (change, selected)
@@ -314,9 +329,15 @@ public actor SearchCoordinator {
 }
 
 extension SearchCoordinator {
-  /// Live Inbox subscriptions for both pilot hosts. Keep accepting commits from the other windows.
-  package func observeInboxes(_ show: @MainActor @Sendable (MailboxProjection, Bool) -> Void) async throws {
+  /// The page belongs to this subscription. Repeated callbacks from the same
+  /// list end cannot advance the window twice.
+  package func showOlder(_ page: MailboxProjection.Page) { observer?.yield(.older(page)) }
+
+  package func observe(_ view: MailView, pins: Set<MailboxProjection.PinID>,
+    show: @MainActor @Sendable (MailboxProjection, Bool) -> Void) async throws
+  {
     guard observer == nil else { throw MailboxFailure.conflict }
+    self.view = view
     let token = UUID()
     request = token
     try check(token)
@@ -326,15 +347,14 @@ extension SearchCoordinator {
       observer = nil
       sink.finish()
     }
-    var failures = [MailboxScope: MailboxProjection.Coverage]()
-    for worker in workers {
+    let shown = workers.filter { includes($0, in: view) }
+    var parts = [MailboxScope: MailboxProjection]()
+    for worker in shown {
       do { sink.yield(.subscribe(try await open(worker, token: token).inbox)) }
       catch MailboxFailure.deviceRevoked {
         throw await revoke()
       } catch {
-        var coverage = MailboxProjection.Coverage(scope: worker.scope)
-        coverage.failure = error as? MailboxFailure ?? .unavailable
-        failures[worker.scope] = coverage
+        parts[worker.scope] = .init(failure: error as? MailboxFailure ?? .unavailable, scope: worker.scope)
       }
     }
     try check(token)
@@ -342,9 +362,10 @@ extension SearchCoordinator {
     try await withThrowingTaskGroup(of: Void.self) { group in
       defer { group.cancelAll() }
       var subscribed = Set<UUID>()
-      var latest = [MailboxScope: MailboxWorker.Snapshot]()
+      var pages = 0
       for await update in updates {
         try check(token)
+        let reload: [MailboxScope]
         switch update {
         case .subscribe(let inbox):
           guard subscribed.insert(inbox.id).inserted else { continue }
@@ -352,16 +373,40 @@ extension SearchCoordinator {
             for await snapshot in inbox.snapshots { sink.yield(.snapshot(snapshot)) }
             sink.finish()
           }
+          continue
         case .snapshot(let snapshot):
           let scope = snapshot.revision.scope
-          latest[scope] = snapshot
-          failures[scope] = nil
-          guard latest.count + failures.count == workers.count else { continue }
-          current = MailboxProjection(inboxes: Array(latest.values), profile: profile, failures: Array(failures.values))
-          let ready = await canUndo()
-          try check(token)
-          await show(current, ready)
+          if snapshot.coverage.failure == .deviceRevoked { throw await revoke() }
+          if snapshot.coverage.failure != nil || (view == .inboxes && pages == 0) {
+            parts[scope] = .init(inbox: snapshot, profile: profile)
+            reload = []
+          } else { reload = [scope] }
+        case .older(let page):
+          guard page == current.nextPage else { continue }
+          pages = page.index
+          reload = Array(sources.keys)
         }
+        for scope in reload {
+          guard let source = sources[scope] else { continue }
+          do {
+            parts[scope] = try await localMail(view, source: source, filter: nil, pins: pins, token: token,
+              pages: pages, previous: parts[scope])
+          } catch MailboxFailure.conflict where parts[scope] != nil {
+            // A newer snapshot will rebuild the revealed range. Don't clear
+            // the window's selection while commits overtake the segment reads.
+            continue
+          } catch MailboxFailure.deviceRevoked {
+            throw await revoke()
+          } catch {
+            parts[scope] = .init(failure: error as? MailboxFailure ?? .unavailable, scope: scope)
+          }
+          try check(token)
+        }
+        guard parts.count == shown.count else { continue }
+        current = MailboxProjection(parts: shown.compactMap { parts[$0.scope] }, subscription: token, pages: pages)
+        let ready = await canUndo()
+        try check(token)
+        await show(current, ready)
       }
     }
     try check(token)
@@ -369,7 +414,7 @@ extension SearchCoordinator {
 
   public func reconnect() async throws -> [MailboxScope: MailboxFailure] {
     var failures = [MailboxScope: MailboxFailure]()
-    for worker in workers {
+    for worker in workers where includes(worker, in: view) {
       try check(request)
       do {
         try await worker.reconnect()

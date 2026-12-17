@@ -14,7 +14,7 @@ import Observation
   private(set) var saving = false
   private(set) var readerFailed = false
   private var failed = false
-  var actionFailed: Bool { failed || snapshot?.coverage.contains { $0.failure != nil } == true }
+  var actionFailed: Bool { failed || snapshot?.needsAttention == true }
   private var archived = false
   private let comparison: Bool
   var readOnly: Bool { comparison || snapshot?.cacheOnly != false }
@@ -38,25 +38,33 @@ import Observation
 
   var selected: MailboxProjection.Row? { snapshot?.rows.first { $0.id == selection } }
   var unread: Int { snapshot?.unread ?? 0 }
-  var canArchive: Bool { canChange && selected.map { snapshot?.canArchive($0.id) == true } == true }
+  var canArchive: Bool { canChange && selected.map { snapshot?.canArchive($0) == true } == true }
   var canUndo: Bool { archived && canChange }
   private var canChange: Bool { !saving && !readOnly }
 
-  func observe(profile: String,
+  func showOlder(_ page: MailboxProjection.Page) async { await window?.showOlder(page) }
+
+  func observe(profile: String, view: MailView = .inboxes, pins: Set<MailboxProjection.PinID> = [],
     restoring: @escaping @MainActor ([MailboxProjection.Row]) -> MailboxProjection.ID? = { _ in nil }
   ) async {
     let coordinator: SearchCoordinator
     do {
       guard let account = workers.first?.scope.account else { throw MailboxFailure.unavailable }
       coordinator = try SearchCoordinator(account: account, profile: profile, workers: workers)
-    } catch { unavailable = true; return }
+    } catch {
+      let previous = window
+      reset()
+      unavailable = true
+      await previous?.close()
+      return
+    }
     let previous = window
     reset()
     window = coordinator
     unavailable = false
     await previous?.close()
     do {
-      try await coordinator.observeInboxes { [weak self] value, ready in
+      try await coordinator.observe(view, pins: pins) { [weak self] value, ready in
         guard let self, window === coordinator else { return }
         let subject = selected?.message.subject
         let first = snapshot == nil
