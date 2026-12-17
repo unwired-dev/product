@@ -30,6 +30,9 @@
   }
 
   struct MobileAccount: View {
+    #if REGISTRATION
+      let anchor: UIView
+    #endif
     let state: SessionState?
     let firstMailbox: (MailboxScope) -> Void
     let retry: () -> Void
@@ -45,7 +48,6 @@
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var size
     @Environment(\.scenePhase) private var phase
-    @State private var anchor = UIView()
     @State private var busy = false
     @State private var failed = false
     @State private var signingOut = false
@@ -56,15 +58,14 @@
     @State private var query = ""
     @State private var languageOverride = catalog.override
     @State private var trusted: [TrustedDeviceSummary]?
-    @State private var rosterFailed = false
-    private var regular: Bool { size == .regular }
+    @State private var rosterFailure: SessionFailure?
+    private var regular: Bool { size == .regular && UIDevice.current.userInterfaceIdiom == .pad }
 
     var body: some View {
       Group {
         if inPhoneStack { content }
         else { NavigationStack { content } }
       }
-      .background(WindowAnchor(view: anchor))
       .disabled(busy)
       .overlay {
         if busy {
@@ -88,11 +89,12 @@
         signingOut = false
         deleting = false
         trusted = nil
+        rosterFailure = nil
         page = nil
       }
     }
 
-    private var inPhoneStack: Bool { scene != nil && UIDevice.current.userInterfaceIdiom == .phone }
+    private var inPhoneStack: Bool { scene != nil && size == .compact && UIDevice.current.userInterfaceIdiom == .phone }
 
     @ViewBuilder private var content: some View {
       switch state {
@@ -552,8 +554,12 @@
                 if device.current { Text("Current Device").foregroundStyle(colors.secondary) }
               }
             }
-          } else if rosterFailed {
-            Button(text("common.retry")) { Task { await loadDevices(account) } }.frame(minHeight: 52)
+          } else if let rosterFailure {
+            let renew = rosterFailure == .staleAuthentication
+            let title = renew
+              ? text("registration.signInAgain", ["provider": text("providers." + account.provider.rawValue)])
+              : text("common.retry")
+            Button(title) { Task { await loadDevices(account, renew: renew) } }.frame(minHeight: 52)
           } else { ProgressView().frame(minHeight: 52) }
         }.task(id: account.account) { await loadDevices(account) }
         Text("Your devices hold the keys for sync. Approve a new device from one you already trust.")
@@ -578,20 +584,24 @@
       }
     }
 
-    private func loadDevices(_ account: AccountSession) async {
-      rosterFailed = false
+    private func loadDevices(_ account: AccountSession, renew: Bool = false) async {
+      trusted = nil
+      rosterFailure = nil
       #if REGISTRATION
-        guard let window = anchor.window else { rosterFailed = true; return }
+        guard let window = anchor.window else { rosterFailure = .unavailable; return }
         do {
           var devices: [TrustedDeviceSummary]?
           let current = try await session.perform(in: window) { coordinator in
-            devices = try await coordinator.devices(for: account.account).trusted
+            devices = try await coordinator.devices(for: account.account, renew: renew).trusted
             guard let state = try session.adapter?.state() else { throw SessionFailure.unavailable }
             return state
           }
           guard current == state, !Task.isCancelled else { return }
           trusted = devices
-        } catch { rosterFailed = true }
+        } catch {
+          guard !Task.isCancelled else { return }
+          rosterFailure = error as? SessionFailure ?? .unavailable
+        }
       #else
         let tablet = UIDevice.current.userInterfaceIdiom == .pad
         let now = Date.now.timeIntervalSince1970 * 1000
@@ -749,7 +759,8 @@
 
     private func perform(_ operation: @escaping (SessionCoordinator) async throws -> SessionState) {
       #if REGISTRATION
-        guard !busy, let window = anchor.window else { return }
+        guard !busy else { return }
+        guard let window = anchor.window else { failed = true; return }
         busy = true
         Task {
           defer { busy = false }
@@ -782,12 +793,6 @@
         failed = true
       #endif
     }
-  }
-
-  private struct WindowAnchor: UIViewRepresentable {
-    let view: UIView
-    func makeUIView(context: Context) -> UIView { view }
-    func updateUIView(_ uiView: UIView, context: Context) {}
   }
 
   private struct AppleButton: UIViewRepresentable {

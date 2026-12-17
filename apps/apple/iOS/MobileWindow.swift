@@ -59,6 +59,7 @@
 
     private struct WindowIdentity: UIViewRepresentable {
       @Binding var identifier: String?
+      let view: Probe
       final class Probe: UIView {
         var identify: ((String?) -> Void)?
         override func didMoveToWindow() {
@@ -68,8 +69,8 @@
       }
 
       func makeUIView(context: Context) -> Probe {
-        let view = Probe()
-        view.identify = { value in Task { identifier = value } }
+        let binding = $identifier
+        view.identify = { value in Task { binding.wrappedValue = value } }
         return view
       }
       func updateUIView(_ uiView: Probe, context: Context) {}
@@ -85,6 +86,7 @@
       private let session = ApplicationSession.shared
       private var installation: MobileInstallation { session.mobile }
       @State private var identifier: String?
+      @State private var anchor = WindowIdentity.Probe()
       @State private var repeatLink = false
       @State private var offer: MailboxScope?
       @State private var notificationFailed = false
@@ -165,7 +167,7 @@
       }
       .onChange(of: scene.map(ObjectIdentifier.init)) { route() }
       #if REGISTRATION
-        .background(WindowIdentity(identifier: $identifier))
+        .background(WindowIdentity(identifier: $identifier, view: anchor))
         .onChange(of: identifier) { route() }
         .onChange(of: installation.revision) { route() }
         .onChange(of: installation.runtime.map(ObjectIdentifier.init), initial: true) { load() }
@@ -200,7 +202,7 @@
       }
 
       private var account: some View {
-        MobileAccount(state: installation.state, firstMailbox: { offer = $0 }) {
+        MobileAccount(anchor: anchor, state: installation.state, firstMailbox: { offer = $0 }) {
           scene?.account = false
           session.activate()
         }

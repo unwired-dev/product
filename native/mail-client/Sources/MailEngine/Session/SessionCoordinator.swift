@@ -262,13 +262,14 @@ extension SessionCoordinator {
     case move(MailboxScope.Connection, from: String, to: String)
   }
 
-  public func devices(for account: MailboxScope.Account) async throws -> (
+  public func devices(for account: MailboxScope.Account, renew: Bool = false) async throws -> (
     pending: [String], trusted: [TrustedDeviceSummary]
   ) {
     var devices: (pending: [String], trusted: [TrustedDeviceSummary])?
     _ = try await perform { state in
       guard case .account(let current) = state, current.account == account, !current.pendingDevice
       else { throw SessionFailure.invalidIdentity }
+      if renew { try await renewSignIn(current.provider) }
       try vault.beginSync()
       devices = try await vault.roster()
       return state

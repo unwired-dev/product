@@ -32,6 +32,12 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     control.setTitleTextAttributes([.foregroundColor: UIColor.label.withAlphaComponent(0.85)], for: .normal)
   }()
 
+  private extension MobileScene {
+    var presentsSettingsCover: Bool {
+      account && (!compact || UIDevice.current.userInterfaceIdiom == .pad)
+    }
+  }
+
   public struct MobileInbox<Document: View, Account: View>: View {
     @Bindable var scene: MobileScene
     let render: (ReaderBody.Rich, Binding<Bool>) -> Document
@@ -198,7 +204,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     public var body: some View {
       mailboxWindow
         .fullScreenCover(isPresented: Binding(
-          get: { UIDevice.current.userInterfaceIdiom == .pad && scene.account },
+          get: { scene.presentsSettingsCover },
           set: { scene.account = $0 }
         )) {
           account().commandsOverlay(scene, sheet: true)
@@ -368,7 +374,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     }
 
     func commandsOverlay(_ scene: MobileScene, sheet: Bool) -> some View {
-      let active = (scene.composer?.sheet == true || (scene.account && UIDevice.current.userInterfaceIdiom == .pad)) == sheet
+      let active = (scene.composer?.sheet == true || scene.presentsSettingsCover) == sheet
       return self
         .accessibilityHidden(scene.palette && active)
         .background {

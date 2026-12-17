@@ -432,7 +432,11 @@ private struct ComposeForm: View {
   private func sendButton<Content: View>(@ViewBuilder label: () -> Content) -> some View {
     let refusal = model.sendProblem
     return Button { perform(.send) } label: { label() }
-      .keyboardShortcut(.return, modifiers: .command)
+      #if os(iOS)
+        .keyboardShortcut(mobile?.searchFocused == true || mobile?.palette == true ? nil : KeyboardShortcut(.return, modifiers: .command))
+      #else
+        .keyboardShortcut(.return, modifiers: .command)
+      #endif
       .disabled(refusal != nil || model.question)
       .accessibilityHint(refusal.map(reason) ?? "")
   }

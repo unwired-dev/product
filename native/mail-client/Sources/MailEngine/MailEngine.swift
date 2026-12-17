@@ -109,7 +109,12 @@ extension MailboxWorker {
     let saved = cached?.presentation()
     try Task.checkCancellation()
     guard let graph else {
-      let fallback: ReaderContent? = saved.map { ($0.body, cached?.attachments ?? [], nil, cached?.calendar, cached?.headers) }
+      // A missing list means the provider has not finished resolving files.
+      // Keep the text readable but prevent Forward from silently dropping them.
+      func content(_ body: ReaderBody, _ cache: CachedBody) -> ReaderContent {
+        (body, cache.attachments ?? [], cache.attachments == nil ? .unavailable : nil, cache.calendar, cache.headers)
+      }
+      let fallback = cached.flatMap { cache in saved.map { content($0.body, cache) } }
       // Text-only entries can be read offline. Retry missing parts on newer
       // entries, and refresh legacy addressing before enabling responses.
       if let fallback {
@@ -127,7 +132,7 @@ extension MailboxWorker {
           let body = try await reads.body(key, scope: scope) { try await self.gmailBody(message) }
           try Task.checkCancellation()
           guard let body, try await !bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
-          return (body.presentation().body, body.attachments ?? [], nil, body.calendar, body.headers)
+          return content(body.presentation().body, body)
         } catch let failure as MailboxFailure {
           switch failure {
           case .unavailable, .authorizationRequired, .gmailLimit: break

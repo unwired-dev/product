@@ -67,17 +67,20 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   await store.supplyMessage("""
     {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
       {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}},
+      {"mimeType":"text/plain","filename":"attached.txt","body":{"attachmentId":"file","size":20}},
       {"mimeType":"text/calendar","body":{"size":12,"attachmentId":"\(failure)"}},
       {"mimeType":"image/png","headers":[{"name":"Content-ID","value":"<local>"}],
        "body":{"size":42,"attachmentId":"must-not-fetch"}}
     ]}}
     """)
-  #expect(try await worker.reader(row, in: inbox).plainText == "Hi")
+  let live = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(live.body.plainText == "Hi" && live.attachmentFailure == .unavailable)
   if failure == "limited" {
     await #expect(throws: MailboxFailure.gmailLimit(until: nil)) { try await worker.backfillStep() }
   }
   await store.useCache(true)
-  #expect(try await worker.reader(row, in: inbox).plainText == "Hi")
+  let saved = try await worker.presentation(row, in: inbox) { Transfer() }
+  #expect(saved.body.plainText == "Hi" && saved.attachmentFailure == .unavailable)
   #expect(await store.bodyRequests == 2)
 }
 

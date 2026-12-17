@@ -297,6 +297,10 @@ extension PrivateInboxTests {
     await #expect(throws: SessionFailure.staleAuthentication) {
       try await creator.devices(for: session.account)
     }
+    let beforeRenewal = fixture.apple.signIns
+    let renewed = try await creator.devices(for: session.account, renew: true)
+    #expect(fixture.apple.signIns == beforeRenewal + 1)
+    #expect(renewed.trusted.contains(where: \.current))
     let old = try #require(store.saved().product?.trustedDeviceId)
     let signIns = fixture.apple.signIns
     store.session?.tokenExpiresAt = 0
