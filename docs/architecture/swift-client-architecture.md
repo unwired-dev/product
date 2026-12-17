@@ -987,10 +987,8 @@ Privacy & Data holds the on-device assistance controls. The Swift pilot
 does not yet offer every maintained Settings destination, alias verification,
 Recovery Key replacement or quiet schedules. While a device is pending,
 the approval code is available only in the active scene. Leaving the scene
-clears the Recovery Key entry. Unlock stays enabled with an empty field.
-Submitting a blank key shows a local error before starting a recovery
-request. Sign In keeps the native Back control when pushed from another
-page and hides it at a cold signed-out start.
+clears the Recovery Key entry. Sign In keeps the native Back control when
+pushed from another page and hides it at a cold signed-out start.
 
 Filter starts with unread mail. Tap **Filtered by** to edit Unread and Only
 Mail from Today, then apply the choices or dismiss to cancel. The list uses

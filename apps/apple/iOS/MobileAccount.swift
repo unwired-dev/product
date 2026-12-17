@@ -78,7 +78,6 @@
     @State private var signingOut = false
     @State private var selected = ConsentProvider.gmail
     @State private var recovery = ""
-    @State private var recoveryRejected = false
     @State private var deleting = false
     @State private var page: Page?
     @State private var query = ""
@@ -112,7 +111,6 @@
       .onChange(of: phase) { if phase != .active { recovery = "" } }
       .onChange(of: state) {
         recovery = ""
-        recoveryRejected = false
         signingOut = false
         deleting = false
         trusted = nil
@@ -301,12 +299,8 @@
           approvalButton("recovery.unlock") {
             let entry = recovery
             recovery = ""
-            guard entry.contains(where: { !$0.isWhitespace }) else { recoveryRejected = true; return }
             perform { try await $0.synchronize(.recover(entry), for: account.account) }
-          }
-          .alert(text("recovery.title"), isPresented: $recoveryRejected) {
-            Button(text("common.ok")) {}
-          } message: { Text(text("recovery.rejected")) }
+          }.disabled(recovery.isEmpty)
           Label(text("recovery.lost"), systemImage: "info.circle")
             .font(regular ? .subheadline : .footnote).foregroundStyle(colors.secondary)
             .padding(regular ? 14 : 12).background(colors.quiet, in: .rect(cornerRadius: 10))
