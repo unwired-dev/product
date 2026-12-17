@@ -49,6 +49,7 @@ nonisolated struct MailColors {
   var content: Color { token(0xFFFFFF, 0x1E1E1E) }
   var primary: Color { (scheme == .light ? Color.black : .white).opacity(0.85) }
   var secondary: Color { token(0x4F4F54, 0xB0B0B5) }
+  var quiet: Color { scheme == .light ? .black.opacity(0.05) : .white.opacity(0.06) }
   var filterSheet: Color { token(0xF8F8F8, 0x1A1A1A) }
   var filterRow: Color { token(0xEBEBEB, 0x272727) }
   var commandField: Color { token(0xF2F2F2, 0x2B2B2B) }
@@ -402,11 +403,37 @@ struct MailWindow<Document: View>: View {
     #endif
   }
 
+  #if os(iOS)
+    private func commandHint(_ catalog: InterfaceCatalog) -> some View {
+      let stacked = type.isAccessibilitySize
+      let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+      return layout {
+        Image(systemName: "hand.draw").font(.title3).foregroundStyle(colors.ink)
+          .frame(width: 26).accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(catalog.text("commands.hint")).font(.subheadline.weight(.semibold))
+          Text(catalog.text("commands.hintDetail")).font(.footnote).foregroundStyle(colors.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        Button { hint = "seen" } label: {
+          Image(systemName: "xmark").font(.footnote).foregroundStyle(colors.secondary)
+            .frame(width: 44, height: 44).background(colors.quiet, in: Circle()).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(catalog.text("commands.dismissHint"))
+        .frame(maxWidth: stacked ? .infinity : nil, alignment: .trailing)
+      }
+      .padding(.leading, 16).padding(.trailing, stacked ? 8 : -8).padding(.vertical, 12)
+      .background(colors.quiet, in: .rect(cornerRadius: 10)).padding(.bottom, 8)
+    }
+  #endif
+
   @ViewBuilder private func listContents(narrow: Bool) -> some View {
     if let snapshot = model.snapshot {
       #if os(iOS)
         let rows = mobile?.visibleRows(snapshot.rows, now: today) ?? snapshot.rows
         let searching = mobile?.searching == true
+        let showHint = compact && !searching && mobile != nil && hint != "seen" && UIDevice.current.userInterfaceIdiom == .phone
         let showDays = !searching || UIDevice.current.userInterfaceIdiom == .pad
       #else
         let rows = snapshot.rows
@@ -437,7 +464,7 @@ struct MailWindow<Document: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
         #if os(iOS)
-          .padding(.top, searching || (!compact && mobile != nil) ? 0 : 11)
+          .padding(.top, searching || showHint || (!compact && mobile != nil) ? 0 : 11)
         #endif
         .padding(.bottom, searching ? (compact ? 4 : 3) : 10).padding(.horizontal, 14 * scale)
         #if os(iOS)
@@ -454,14 +481,7 @@ struct MailWindow<Document: View>: View {
         ScrollView {
           LazyVStack(spacing: 0) {
             #if os(iOS)
-              if compact, !searching, mobile != nil, hint != "seen", UIDevice.current.userInterfaceIdiom == .phone {
-                HStack {
-                  Text("Swipe down on the header for commands").font(.subheadline)
-                  Spacer()
-                  Button("Dismiss", systemImage: "xmark") { hint = "seen" }
-                    .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
-                }.padding(.leading, 12).background(colors.avatar, in: .rect(cornerRadius: 12))
-              }
+              if showHint, let mobile { commandHint(mobile.catalog) }
             #endif
             #if os(iOS)
               if searching, !rows.isEmpty, let mobile {
