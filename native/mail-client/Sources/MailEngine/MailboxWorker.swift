@@ -195,7 +195,7 @@ public actor MailboxWorker {
       var status = MailboxProjection.Coverage(scope: scope)
       status.failure = error as? MailboxFailure ?? .unavailable
       status.syncFailure = syncFailure ?? backfillFailure
-      if !windows.isEmpty {
+      if status.failure != .cancelled && !windows.isEmpty {
         let revision = MailboxRevision(scope: scope, number: latest.revision)
         publish(.init(checkpoint: .init()), revision: revision, cacheOnly: true, status: status)
       }
@@ -606,6 +606,11 @@ public actor MailboxWorker {
       try await reconnect()
       syncFailure = nil
     } catch {
+      if error is CancellationError || error as? MailboxFailure == .cancelled {
+        refreshing = false
+        if !windows.isEmpty { _ = await savedInbox() }
+        throw error
+      }
       syncFailure = error as? MailboxFailure ?? .unavailable
     }
     refreshing = false
@@ -669,6 +674,9 @@ public actor MailboxWorker {
     do {
       return try await reads.background(scope.account.id) { try await self.download() }
     } catch {
+      // Suspension can cancel a wait for the open reader. A real provider
+      // response still applies even when the caller has since been cancelled.
+      if error is CancellationError || error as? MailboxFailure == .cancelled { throw error }
       // Keep Gmail's deadline even if protected storage locked during the request.
       backfillFailure = error as? MailboxFailure ?? .unavailable
       paused = true

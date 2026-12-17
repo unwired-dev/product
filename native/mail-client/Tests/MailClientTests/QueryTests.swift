@@ -147,6 +147,36 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   #expect(pins.selection == one.id && !pins.canArchive)
 }
 
+@Test(.timeLimit(.minutes(1))) @MainActor func cancelledBackfillKeepsTheOpenReader() async throws {
+  let store = Gmail(count: 1, account: "suspension")
+  let worker = await store.worker()
+  try await worker.refresh()
+  let list = InboxModel(workers: [worker])
+  let browsing = Task {
+    await list.observe(profile: "personal", view: .folder(connection: store.scope.connection.id, name: "INBOX"))
+  }
+  defer { browsing.cancel() }
+  try await waitFor { list.snapshot != nil }
+  let id = try #require(list.snapshot?.rows.first?.id)
+  let (pending, started) = AsyncStream.makeStream(of: Void.self)
+  let (gate, release) = AsyncStream.makeStream(of: Void.self)
+  defer { release.finish() }
+  await store.beforeReply {
+    started.finish()
+    for await _ in gate {}
+  }
+  list.select(id)
+  for await _ in pending {}
+  let backfill = Task { try await worker.backfillStep() }
+  backfill.cancel()
+  release.finish()
+  await #expect(throws: CancellationError.self) { try await backfill.value }
+  let saved = await worker.savedInbox()
+  #expect(!saved.coverage.paused && saved.coverage.syncFailure == nil)
+  try await waitFor { list.body != nil || list.selection == nil || list.readerFailed }
+  #expect(list.selection == id && list.body?.plainText == "Invoice 1")
+}
+
 @Test(.timeLimit(.minutes(1))) @MainActor func backfillLimitSurvivesAStorageLock() async throws {
   let store = Gmail(count: 1)
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 0 })

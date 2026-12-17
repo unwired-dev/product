@@ -58,6 +58,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   func lock(_ value: Bool) { locked = value }
 
   func read() throws(MailboxFailure) -> MailboxDocument {
+    if Task.isCancelled { throw .cancelled }
     mailboxReads += 1
     guard !locked else { throw .locked }
     return MailboxDocument(revision: .init(scope: scope, number: revision), document: document, cacheOnly: cacheOnly)
