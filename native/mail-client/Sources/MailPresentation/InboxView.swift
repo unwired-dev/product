@@ -237,8 +237,23 @@ struct MailWindow<Document: View>: View {
           Text(scale == 1 ? "Gmail" : "Mailboxes").font(scale == 1 ? .subheadline : .footnote)
             .fontWeight(.semibold).foregroundStyle(colors.secondary)
             .padding(.leading, 8).padding(.top, 14).padding(.bottom, 4)
+          #if os(iOS)
+            if let mobile {
+              Button(mobile.catalog.text("inbox.allInboxes"), systemImage: "tray.2") {
+                mobile.navigate(.allInboxes)
+              }
+              .buttonStyle(.plain).padding(.horizontal, 8)
+              .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+              .background(mobile.allInboxes ? colors.ink.opacity(0.12) : .clear, in: .rect(cornerRadius: 7))
+              .accessibilityAddTraits(mobile.allInboxes ? .isSelected : [])
+            }
+          #endif
           ForEach(connections.indices, id: \.self) { index in
-            let active = index == connection
+            #if os(iOS)
+              let active = index == connection && mobile?.allInboxes != true
+            #else
+              let active = index == connection
+            #endif
             Button {
               connection = index
             } label: {
@@ -295,7 +310,7 @@ struct MailWindow<Document: View>: View {
 
   private func refresh() async {
     #if os(iOS)
-      if let mobile, mobile.searchAll {
+      if let mobile, mobile.combined {
         if await model.refreshSearch(profile: mobile.connection.profile, connections: mobile.profileMailboxes),
           mobile.inbox === model { attempt += 1 }
         return
@@ -322,12 +337,19 @@ struct MailWindow<Document: View>: View {
     Menu("Mailboxes", systemImage: "tray") {
       #if os(iOS)
         mobileMenu
-      #endif
-      Picker("Inbox", selection: $connection) {
-        ForEach(connections.indices, id: \.self) { index in
-          Text(connections[index].address).tag(index)
+        if let mobile {
+          Button(mobile.catalog.text("inbox.allInboxes"), systemImage: "tray.2") { mobile.navigate(.allInboxes) }
         }
-      }
+        ForEach(connections.indices, id: \.self) { index in
+          Button(connections[index].address) { connection = index }
+        }
+      #else
+        Picker("Inbox", selection: $connection) {
+          ForEach(connections.indices, id: \.self) { index in
+            Text(connections[index].address).tag(index)
+          }
+        }
+      #endif
     }
   }
 
@@ -343,7 +365,12 @@ struct MailWindow<Document: View>: View {
   }
 
   private var subtitle: String {
-    "\(connections[connection].address) · \(model.unread) unread"
+    #if os(iOS)
+      if let mobile, mobile.allInboxes {
+        return compact ? "\(mobile.catalog.text("inbox.allInboxes")) · \(model.unread) unread" : "\(model.unread) unread"
+      }
+    #endif
+    return "\(connections[connection].address) · \(model.unread) unread"
   }
 
   @ViewBuilder private func list(narrow: Bool = false) -> some View {
@@ -386,7 +413,8 @@ struct MailWindow<Document: View>: View {
         VStack(alignment: compact ? .center : .leading, spacing: 1) {
           if !compact && !searching {
             #if os(iOS)
-              Text("Inbox").font(.headline).frame(minHeight: 23).padding(.top, narrow ? 0 : 7)
+              Text(mobile.map { $0.catalog.text($0.allInboxes ? "inbox.allInboxes" : "inbox.title") } ?? "Inbox")
+                .font(.headline).frame(minHeight: 23).padding(.top, narrow ? 0 : 7)
             #endif
             Text(subtitle).font(scale == 1 ? .subheadline : .footnote).foregroundStyle(colors.secondary)
           }
@@ -409,7 +437,7 @@ struct MailWindow<Document: View>: View {
         #endif
         .padding(.bottom, searching && compact ? 4 : 10).padding(.horizontal, 14 * scale)
         #if os(iOS)
-          if searching, let mobile, mobile.profileMailboxes.count > 1 {
+          if searching, let mobile, !mobile.allInboxes, mobile.profileMailboxes.count > 1 {
             @Bindable var scene = mobile
             Picker(scene.catalog.text("search.title"), selection: $scene.searchAll) {
               Text(scene.catalog.text("search.allMailboxes")).tag(true)
@@ -433,7 +461,7 @@ struct MailWindow<Document: View>: View {
             #endif
             #if os(iOS)
               if searching, !rows.isEmpty, let mobile {
-                let scope = mobile.searchAll ? mobile.catalog.text("search.allMailboxes") : mobile.connection.address
+                let scope = mobile.combined ? mobile.catalog.text("search.allMailboxes") : mobile.connection.address
                 Text(mobile.catalog.text("search.topResults"))
                   .font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
                   .frame(maxWidth: .infinity, minHeight: compact ? 21 : 24, alignment: .leading)

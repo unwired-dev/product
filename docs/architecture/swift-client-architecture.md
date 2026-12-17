@@ -711,12 +711,13 @@ or replace `inbox` with `search`. Build the same Debug simulator scheme. The two
 variants append `.inbox` and `.search` to the mock mobile bundle identifier.
 Start with a fresh install to reset the local dates and encrypted mailbox.
 The Inbox variant gives Personal two mailboxes with nine and three unread
-messages. Open Ana’s Lisbon message for Commands, or open “Signing the lease
+messages. Choose All Inboxes to see both in Filters.
+Open Ana’s Lisbon message for Commands, or open “Signing the lease
 on Thursday” in Drafts for the local PDF. The unsent draft resets at launch.
 Search for `lisbon` in the Search variant for four matches. The iPhone has a
 second mailbox for widening the search. The iPad uses one mailbox for the
-scope-free search state. Neither variant supplies a unified Inbox, registration,
-provider delivery or access to personal files.
+scope-free search state. Neither variant supplies registration, provider
+delivery or access to personal files.
 
 Run the [signed journey](../native-journeys.md#swift-inbox-pilot) separately from the
 package replay. The controlled session does not qualify live authorization, release
@@ -900,7 +901,8 @@ It cannot submit messages or import personal files.
 
 Filter starts with unread mail. Tap **Filtered by** to edit Unread and Only
 Mail from Today, then apply the choices or dismiss to cancel. The list uses
-the device’s local day. Search starts with an empty list in Current Mailbox.
+the device’s local day. Search starts with an empty list in Current Mailbox
+or across the visible mailboxes when opened from All Inboxes.
 All Mailboxes reads the Profile’s Inbox preferences before searching saved
 mail in its visible connections. Results name their mailbox, appear newest
 first and bypass the filter. Replies use the mailbox that owns the result.
@@ -917,11 +919,15 @@ default awaiting authorization stays in From and blocks Send until the
 user selects a usable sender. During Search only the covering iPhone reader
 offers New Message.
 
-The Inbox shows one mailbox at a time, so the All Inboxes filter checklist
-is unavailable.
+The All Inboxes command opens the current Profile’s visible Inboxes.
+Filters offers Include Mail From when more than one mailbox is visible.
+The checklist affects the list without changing Search or the Profile’s
+default sender. Inbox returns to the individual mailbox.
 The regular iPad palette follows the
 [approved wide input](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T/Unwired-Mail?node-id=113-32785).
-It shows ⌘K and anchors commands to the input that opened them. With a
+It shows ⌘K in the Inbox heading and anchors commands to the input that
+opened them. The regular composer card places Commands between New Message
+and From without a ⌘K key cap. With a
 message selected and no field focused, Delete moves it to Trash and
 Shift-Command-U toggles its read state when the mailbox permits. Move to…
 stays visible with a reason while the reader has no folder picker. Snooze

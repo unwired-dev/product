@@ -611,7 +611,11 @@ form accessories, keyboards, status bar).
   Selected Message · subject, App and Go To, and a footer names the keys. iPhone
   and iPad show a panel attached to the top with the input, Cancel and 44pt rows;
   iPad keeps the command input in the Inbox heading and in the reader and
-  composer headers too; a compact window's reader shows it in the navigation
+  composer headers too. The [regular-width iPad composer](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3137-794)
+  orders its top bar Close, New Message, Commands, From and Send. The 200 × 32.2pt
+  input omits the ⌘K key cap. It focuses in place with an esc key cap and a
+  460pt palette aligned to its leading edge 8pt below it. The format bar and
+  fields stay in place. A compact window's reader shows the input in the navigation
   bar and its composer sheet on the From row, both ending in the ⌘K key cap. The [Command Palette guide](docs/command-palette.md) owns
   its entry points, including iPhone's header swipe.
 - **Toolbar:** one fixed reader toolbar of glass button groups over the reading

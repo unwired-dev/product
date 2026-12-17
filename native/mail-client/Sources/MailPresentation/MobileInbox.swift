@@ -39,6 +39,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     @Environment(\.horizontalSizeClass) private var size
     @Environment(\.colorScheme) private var scheme
     @SceneStorage("mailbox") private var mailbox: String?
+    @SceneStorage("unified") private var unified = false
     @SceneStorage("reader") private var reader: String?
     private struct Recovery: Identifiable {
       let id, profile: String
@@ -165,9 +166,14 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         .onAppear {
           guard !started else { return }
           started = true
-          scene.restore(mailbox: mailbox, message: reader)
+          scene.restore(mailbox: mailbox, message: reader, unified: unified)
         }
         .onChange(of: scene.inbox.loadedQuery, initial: true) { scene.loaded() }
+        .onChange(of: scene.allInboxes) {
+          unified = scene.allInboxes
+          mailbox = scene.connection.bookmark()
+          reader = nil
+        }
         .onChange(of: scene.index) {
           mailbox = scene.connection.bookmark()
           reader = nil
@@ -274,6 +280,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     struct Source {
       let id: UUID
       let bounds: Anchor<CGRect>
+      let composer: Bool
     }
     static var defaultValue: [Source] { [] }
     static func reduce(value: inout [Source], nextValue: () -> [Source]) {
@@ -295,6 +302,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
 
   struct CommandInput: View {
     let scene: MobileScene
+    var composer = false
     @State private var id = UUID()
     @Environment(\.colorScheme) private var scheme
 
@@ -310,12 +318,14 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
             Text("Commands").lineLimit(1)
             Spacer(minLength: 0)
           }
-          KeyCap("⌘K")
+          if !composer { KeyCap("⌘K") }
         }
         .font(.subheadline).foregroundStyle(colors.secondary)
-        .padding(.leading, 14).padding(.trailing, 8).frame(maxWidth: scene.compact ? nil : 278, minHeight: 36)
+        .padding(.leading, composer ? 16 : 14).padding(.trailing, 8)
+        .frame(maxWidth: scene.compact ? nil : 278, minHeight: composer ? 32.2 : 36)
         .glassEffect()
-        .anchorPreference(key: CommandAnchor.self, value: .bounds) { [.init(id: id, bounds: $0)] }
+        .opacity(scene.palette && scene.commandSource == id ? 0 : 1)
+        .anchorPreference(key: CommandAnchor.self, value: .bounds) { [.init(id: id, bounds: $0, composer: composer)] }
         .frame(minHeight: 44).contentShape(Rectangle())
       }
       .buttonStyle(.plain).accessibilityLabel("Open Command Palette")
@@ -355,7 +365,9 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
                 return !frame.isEmpty && viewport.intersects(frame)
               }
               let source = visible.first { $0.id == scene.commandSource } ?? visible.last
-              CommandPalette(scene: scene, anchor: source.map { proxy[$0.bounds] }, size: proxy.size)
+              CommandPalette(scene: scene, anchor: source.map { proxy[$0.bounds] }, size: proxy.size,
+                composer: source?.composer == true)
+                .onAppear { if scene.commandSource == nil { scene.commandSource = source?.id } }
             }
           }
         }
@@ -370,6 +382,8 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     let scene: MobileScene
     let anchor: CGRect?
     let size: CGSize
+    let composer: Bool
+    @State private var contentHeight: CGFloat = 0
     @Environment(\.colorScheme) private var scheme
     private var colors: MailColors { MailColors(scheme: scheme) }
     @State private var query = ""
@@ -419,6 +433,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         scene.navigate(.search)
       }
       add("Go To", "Inbox", "tray") { scene.navigate(.inbox) }
+      add("Go To", scene.catalog.text("inbox.allInboxes"), "tray.2") { scene.navigate(.allInboxes) }
       add("Go To", "Drafts", "doc") { scene.navigate(.drafts) }
       if scene.hasAccount && !scene.account { add("Go To", "Account", "person.crop.circle") { scene.navigate(.account) } }
       return rows.filter { commandMatches(query, title: $0.title, keywords: $0.keywords) }
@@ -433,7 +448,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
     private func field(_ rows: [Command]) -> some View {
       HStack(spacing: 12) {
         Image(systemName: "command").font(.footnote).foregroundStyle(scene.compact ? colors.secondary : colors.primary)
-          .padding(.trailing, scene.compact ? 0 : 10)
+          .padding(.trailing, scene.compact || composer ? 0 : 10)
         TextField("Type a command", text: $query,
           prompt: Text("Type a command").foregroundColor(colors.secondary))
           .focused($focused)
@@ -495,6 +510,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
               .id(i)
             }
           }.padding(.horizontal, 8).padding(.top, compact ? 2 : 8)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         }
         .onChange(of: highlight) { reader.scrollTo(highlight) }
       }
@@ -546,18 +562,25 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
           let width = min(460, max(0, size.width - 16))
           let x = min(max(anchor?.minX ?? 8, 8), size.width - width - 8)
           let y = min(max(anchor?.minY ?? 8, 0), max(0, size.height - 230))
-          VStack(alignment: .leading, spacing: 4) {
+          let height = anchor?.height ?? 36
+          let inset = max(0, (44 - height) / 2)
+          let available = max(0, size.height - y - height - 16)
+          let limit = composer && contentHeight > 0 ? contentHeight + 47 : 658
+          VStack(alignment: .leading, spacing: 8 - inset) {
             field(rows)
               .frame(width: min(anchor?.width ?? 278, width))
               .background {
-                Color.clear.frame(height: 36).glassEffect()
-                  .overlay { Capsule().stroke(colors.accent.opacity(0.45), lineWidth: 3).padding(.leading, -2).padding(.trailing, -10).padding(.vertical, -2) }
+                colors.content.frame(height: height).clipShape(Capsule()).glassEffect()
+                  .overlay {
+                    Capsule().stroke(colors.accent.opacity(0.45), lineWidth: 3)
+                      .padding(.leading, -2).padding(.trailing, composer ? -2 : -10).padding(.vertical, -2)
+                  }
               }
             panel(rows)
-              .frame(width: width, height: min(658, max(0, size.height - y - 52)))
+              .frame(width: width, height: min(limit, available))
               .glassEffect(in: .rect(cornerRadius: 14))
               .shadow(color: .black.opacity(0.12), radius: 12, y: 6)
-          }.offset(x: x, y: y - 4)
+          }.offset(x: x, y: y - inset)
         }
       }
       .onAppear { target = inbox.selection; focused = true }

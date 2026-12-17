@@ -9,8 +9,12 @@
     @Environment(\.colorScheme) private var scheme
 
     private var summary: String {
-      if scene.filter.unread && scene.filter.today {
-        return scene.catalog.text("filters.several", count: 2)
+      let filter = scene.filter
+      let count = [filter.unread, filter.today, !filter.excluded.isEmpty].count { $0 }
+      if count > 1 { return scene.catalog.text("filters.several", count: count) }
+      if !filter.excluded.isEmpty {
+        let included = scene.filterMailboxes.count { !filter.excluded.contains($0.worker.scope) }
+        return included == 0 ? scene.catalog.text("filters.none") : scene.catalog.text("filters.mailboxes", count: included)
       }
       return scene.catalog.text(scene.filter.today ? "filters.today" : "filters.unread")
     }
@@ -145,9 +149,32 @@
           }
         ScrollView {
           VStack(alignment: .leading, spacing: compact ? 10 : 8) {
-            // Each mobile Inbox observes one mailbox. Only All Inboxes offers a mailbox checklist.
+            let mailboxes = scene.filterMailboxes
+            if mailboxes.count > 1 {
+              Text(catalog.text("filters.includeFrom")).font((compact ? Font.footnote : .subheadline).weight(.semibold))
+                .foregroundStyle(colors.secondary).padding(.horizontal, inset).padding(.top, compact ? 25 : 8)
+              VStack(spacing: 0) {
+                ForEach(mailboxes, id: \.worker.scope) { mailbox in
+                  let scope = mailbox.worker.scope
+                  let included = !draft.excluded.contains(scope)
+                  if scope != mailboxes.first?.worker.scope { Divider() }
+                  Button {
+                    if included { draft.excluded.insert(scope) } else { draft.excluded.remove(scope) }
+                  } label: {
+                    HStack(spacing: compact ? 12 : 9) {
+                      Image(systemName: "tray").foregroundStyle(colors.ink).frame(width: 20).accessibilityHidden(true)
+                      Text(mailbox.address).lineLimit(1).truncationMode(.middle)
+                      Spacer()
+                      if included { Image(systemName: "checkmark").foregroundStyle(colors.ink) }
+                    }.padding(.horizontal, inset).frame(minHeight: compact ? 48 : 47).contentShape(Rectangle())
+                  }
+                  .accessibilityAddTraits(included ? .isSelected : [])
+                }
+              }.background(colors.filterRow, in: .rect(cornerRadius: corner))
+            }
             Text(catalog.text("filters.include")).font((compact ? Font.footnote : .subheadline).weight(.semibold))
-              .foregroundStyle(colors.secondary).padding(.horizontal, inset).padding(.top, 24)
+              .foregroundStyle(colors.secondary).padding(.horizontal, inset)
+              .padding(.top, mailboxes.count > 1 ? (compact ? 14 : 6) : 24)
             Button {
               draft.unread.toggle()
             } label: {

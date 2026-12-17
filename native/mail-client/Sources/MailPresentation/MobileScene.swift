@@ -66,7 +66,8 @@ struct InboxFilter: Equatable {
   var unread = true
   var today = false
 
-  var active: Bool { unread || today }
+  var excluded = Set<MailboxScope>()
+  var active: Bool { unread || today || !excluded.isEmpty }
 
   func includes(_ message: InboxMessage, now: Date, calendar: Calendar = .autoupdatingCurrent) -> Bool {
     guard !unread || message.unread else { return false }
@@ -113,12 +114,23 @@ struct InboxFilter: Equatable {
   var profileMailboxes: [InboxConnection] {
     connections.filter { $0.worker.scope.account == connection.worker.scope.account && $0.profile == connection.profile }
   }
+  private(set) var allInboxes = false
+  var combined: Bool { allInboxes || searchAll }
+  var filterMailboxes: [InboxConnection] {
+    guard allInboxes, let snapshot = inbox.snapshot else { return [] }
+    let visible = Set(snapshot.coverage.map(\.scope))
+    return profileMailboxes.filter { visible.contains($0.worker.scope) }
+  }
+
+  private func replaceInbox() {
+    inbox.select(nil)
+    inbox = combined ? InboxModel(workers: profileMailboxes.map(\.worker), preferences: preferences) : connection.model()
+    inbox.transfer = transfer
+  }
+
   var searchAll = false {
     didSet {
-      guard oldValue != searchAll else { return }
-      inbox.select(nil)
-      inbox = searchAll ? InboxModel(workers: profileMailboxes.map(\.worker), preferences: preferences) : connection.model()
-      inbox.transfer = transfer
+      if oldValue != searchAll && !allInboxes { replaceInbox() }
     }
   }
   var readerMailbox: InboxConnection? {
@@ -126,13 +138,16 @@ struct InboxFilter: Equatable {
     return profileMailboxes.first { $0.worker.scope == id.thread.scope }
   }
   var newMessageSender: Draft.Sender? {
-    guard compact, let readerMailbox else { return connection.canSend ? connection.sender : nil }
-    if readerMailbox.canSend { return readerMailbox.sender }
+    if compact, let readerMailbox {
+      if readerMailbox.canSend { return readerMailbox.sender }
+    } else if !allInboxes {
+      return connection.canSend ? connection.sender : nil
+    }
     return defaultSenders[connection.profile] ?? profileMailboxes.first(where: \.canSend)?.sender
   }
 
   func mailboxLabel(for id: MailboxProjection.ID) -> String? {
-    guard searchAll, let mailbox = profileMailboxes.first(where: { $0.worker.scope == id.thread.scope }) else { return nil }
+    guard combined, let mailbox = profileMailboxes.first(where: { $0.worker.scope == id.thread.scope }) else { return nil }
     return catalog.text("inbox.inMailbox", values: ["mailbox": mailbox.address])
   }
   var failure = false
@@ -184,9 +199,9 @@ struct InboxFilter: Equatable {
     inbox.select(nil)
   }
 
-  func restore(mailbox: String?, message: String?) {
+  func restore(mailbox: String?, message: String?, unified: Bool = false) {
     guard !routed, composer == nil, !opening, let mailbox, let target = connections.firstIndex(where: { $0.bookmark() == mailbox }) else { return }
-    switchTo(target)
+    switchTo(target, unified: unified)
     restored = message
   }
 
@@ -200,7 +215,7 @@ struct InboxFilter: Equatable {
       failure = row == nil
     } else if let restored {
       self.restored = nil
-      inbox.select(snapshot.rows.first { connection.bookmark($0.id.message) == restored }?.id)
+      inbox.select(snapshot.rows.first { $0.id.thread.scope == connection.worker.scope && connection.bookmark($0.id.message) == restored }?.id)
     }
   }
 
@@ -211,7 +226,7 @@ struct InboxFilter: Equatable {
   func visibleRows(_ rows: [MailboxProjection.Row], now: Date) -> [MailboxProjection.Row] {
     guard showsCurrentResults else { return [] }
     guard filtering && !searching else { return rows }
-    return rows.filter { filter.includes($0.message, now: now) }
+    return rows.filter { !filter.excluded.contains($0.id.thread.scope) && filter.includes($0.message, now: now) }
   }
 
   func applyFilter(_ value: InboxFilter) {
@@ -220,26 +235,25 @@ struct InboxFilter: Equatable {
     editingFilters = false
   }
 
-  private func switchTo(_ target: Int) {
+  private func switchTo(_ target: Int, unified: Bool = false) {
     applyFilter(InboxFilter(unread: false))
     requested = nil
     restored = nil
     searching = false
-    if target != index {
+    if target != index || unified != allInboxes {
       undo = nil
-      inbox.select(nil)
       index = target
-      inbox = connection.model()
-      inbox.transfer = transfer
+      allInboxes = unified
+      replaceInbox()
     }
   }
 
   enum Route {
-    case mailbox(Int), inbox, search, drafts, account, incoming(MailDestination)
+    case mailbox(Int), inbox, allInboxes, search, drafts, account, incoming(MailDestination)
   }
 
   func choose(_ target: Int) {
-    if index != target { navigate(.mailbox(target)) }
+    if allInboxes || index != target { navigate(.mailbox(target)) }
   }
 
   func navigate(_ route: Route) {
@@ -271,9 +285,14 @@ struct InboxFilter: Equatable {
     draftList = false
     switch route {
     case .mailbox(let index): switchTo(index)
+    case .allInboxes:
+      inbox.select(nil)
+      if !allInboxes { switchTo(index, unified: true) } else { searching = false }
     case .inbox, .search:
       inbox.select(nil)
-      if case .search = route { searching = true } else { searching = false }
+      if case .search = route { searching = true }
+      else if allInboxes { switchTo(index) }
+      else { searching = false }
     case .account: account = true
     case .drafts: draftList = true
     case .incoming(let destination): handle(destination)

@@ -77,6 +77,10 @@
       @State private var offer: MailboxScope?
       @State private var notificationFailed = false
     #else
+      private struct OfflineImages: RemoteImages {
+        func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
+      }
+
       private static let store = ScenarioDrafts()
       private static let drafts = DraftRepository(store)
 
@@ -220,7 +224,10 @@
           do {
             let mailboxes = try await connections()
             guard !mailboxes.isEmpty else { throw MailboxFailure.unavailable }
-            scene = MobileScene(connections: mailboxes, drafts: Self.drafts, outbox: nil, catalog: InterfaceCatalog())
+            let fixture = Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") != nil
+            let offline: @Sendable () -> any RemoteImages = { OfflineImages() }
+            scene = MobileScene(connections: mailboxes, drafts: Self.drafts, outbox: nil, catalog: InterfaceCatalog(),
+              transfer: fixture ? offline : nil)
           } catch { unavailable = true }
         }
       #endif

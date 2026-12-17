@@ -124,55 +124,112 @@ private struct ComposeForm: View {
   private func label(_ name: String) -> String { catalog.text("drafts." + name) }
   private func perform(_ action: ComposerModel.Action) { Task { await model.perform(action) } }
 
+  private var close: some View {
+    Button(label("close"), systemImage: "xmark") { perform(.close) }
+      .buttonStyle(.glass)
+      #if os(iOS)
+        .confirmationDialog(label("saveQuestion"), isPresented: question) {
+          Button(label("deleteDraft"), role: .destructive) { perform(.discard) }
+          Button(label("saveDraft")) { perform(.save) }
+          Button(label("keepEditing"), role: .cancel) { model.keepEditing() }
+        }
+      #endif
+  }
+
+  @ViewBuilder private var tools: some View {
+    Button(label("assets.attachFile"), systemImage: "paperclip") { picking = true }
+    Menu(label("actions"), systemImage: "ellipsis") {
+      if !model.templates.isEmpty {
+        Menu(label("templates.menu")) {
+          ForEach(model.templates.indices, id: \.self) { i in
+            Button(model.templates[i].name) { model.insert(model.templates[i]) }
+          }
+        }
+      }
+      Button(label("discard"), role: .destructive) { discard = true }
+    }
+    #if os(iOS)
+      if placement != .sheet {
+        Button(label(model.expanded ? "collapse" : "expand"),
+          systemImage: model.expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+        ) { model.expanded.toggle() }
+      }
+    #elseif os(macOS)
+      if model.canExpand && placement != .window {
+        Button(label("expand"), systemImage: "arrow.up.left.and.arrow.down.right") { perform(.expand) }
+      }
+    #endif
+  }
+
+  private var standardHeader: some View {
+    HStack {
+      if placement != .window { close }
+      Text(title).font(.headline).lineLimit(1)
+      Spacer()
+      if placement == .window { sender }
+      tools
+      #if os(iOS)
+        send
+      #else
+        if placement == .window { send }
+      #endif
+    }
+    .labelStyle(.iconOnly).padding(12)
+  }
+
+  #if os(iOS)
+    private struct CardTool: LabelStyle {
+      func makeBody(configuration: Configuration) -> some View {
+        Label(configuration).labelStyle(.iconOnly)
+          .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+      }
+    }
+
+    private func cardHeader(_ scene: MobileScene) -> some View {
+      let colors = MailColors(scheme: scheme)
+      return VStack(spacing: 0) {
+        HStack(spacing: 11.5) {
+          close.labelStyle(.iconOnly).frame(width: 40, height: 44)
+          Text(label("newMessage")).fontWeight(.semibold).lineLimit(1)
+            .frame(maxWidth: .infinity)
+          CommandInput(scene: scene, composer: true).frame(width: 200)
+          senderMenu(card: true).buttonStyle(.plain).frame(maxWidth: 247.7).layoutPriority(1)
+          sendButton {
+            Text(label("send")).fontWeight(.semibold).foregroundStyle(.white)
+              .frame(minWidth: 65.6, minHeight: 32.2)
+              .background(colors.accent, in: .rect(cornerRadius: 6))
+              .frame(minHeight: 44).contentShape(Rectangle())
+          }.buttonStyle(.plain).opacity(model.sendProblem == nil ? 1 : 0.5)
+        }
+        .font(.subheadline)
+        .padding(.leading, 24).padding(.trailing, 17)
+        .padding(.top, 6).frame(minHeight: 64)
+        colors.rule.frame(height: 1)
+        HStack(spacing: 0) {
+          Spacer()
+          tools
+        }
+        .labelStyle(CardTool()).buttonStyle(.plain).padding(.horizontal, 17)
+        .frame(minHeight: 44)
+      }
+    }
+  #endif
+
   var body: some View {
     VStack(spacing: 0) {
-      HStack {
-        if placement != .window {
-          Button(label("close"), systemImage: "xmark") { perform(.close) }
-            .buttonStyle(.glass)
-            #if os(iOS)
-              .confirmationDialog(label("saveQuestion"), isPresented: question) {
-                Button(label("deleteDraft"), role: .destructive) { perform(.discard) }
-                Button(label("saveDraft")) { perform(.save) }
-                Button(label("keepEditing"), role: .cancel) { model.keepEditing() }
-              }
-            #endif
-        }
-        Text(title).font(.headline).lineLimit(1)
-        Spacer()
-        if placement == .window { sender }
-        Button(label("assets.attachFile"), systemImage: "paperclip") { picking = true }
-        Menu(label("actions"), systemImage: "ellipsis") {
-          if !model.templates.isEmpty {
-            Menu(label("templates.menu")) {
-              ForEach(model.templates.indices, id: \.self) { i in
-                Button(model.templates[i].name) { model.insert(model.templates[i]) }
-              }
-            }
-          }
-          Button(label("discard"), role: .destructive) { discard = true }
-        }
-        #if os(iOS)
-          if placement != .sheet {
-            Button(label(model.expanded ? "collapse" : "expand"),
-              systemImage: model.expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
-            ) { model.expanded.toggle() }
-          }
-          send
-        #else
-          if model.canExpand && placement != .window {
-            Button(label("expand"), systemImage: "arrow.up.left.and.arrow.down.right") { perform(.expand) }
-          }
-          if placement == .window { send }
-        #endif
-      }
-      .labelStyle(.iconOnly).padding(12)
       #if os(iOS)
-        HStack {
-          sender
-          Spacer()
-          if let mobile, UIDevice.current.userInterfaceIdiom == .pad { CommandInput(scene: mobile) }
-        }.padding(.horizontal)
+        if let mobile, !mobile.compact, placement == .card || placement == .full {
+          cardHeader(mobile)
+        } else {
+          standardHeader
+          HStack {
+            sender
+            Spacer()
+            if let mobile, UIDevice.current.userInterfaceIdiom == .pad { CommandInput(scene: mobile) }
+          }.padding(.horizontal)
+        }
+      #else
+        standardHeader
       #endif
       Divider()
       ScrollView {
@@ -328,21 +385,44 @@ private struct ComposeForm: View {
   }
 
   private var sender: some View {
-    Menu {
+    senderMenu(card: false)
+  }
+
+  private func senderMenu(card: Bool) -> some View {
+    let colors = MailColors(scheme: scheme)
+    return Menu {
       #if os(iOS)
         if !model.senderAvailable { Text(reason(.sender)) }
       #endif
       ForEach(model.senders, id: \.connection) { sender in
         Button(sender.address) { model.choose(sender) }
       }
-    } label: { Text(label("fromLabel") + "  " + draft.from).lineLimit(1) }
+    } label: {
+      if card {
+        HStack(spacing: 7) {
+          Text(label("fromLabel")).foregroundStyle(colors.secondary)
+          Text(draft.from).lineLimit(1).truncationMode(.middle)
+          Spacer(minLength: 0)
+          Image(systemName: "chevron.up.chevron.down").font(.caption2).foregroundStyle(colors.secondary)
+        }
+        .padding(.horizontal, 12).frame(minHeight: 32.2)
+        .background(colors.primary.opacity(0.07), in: .rect(cornerRadius: 6))
+        .frame(minHeight: 44).contentShape(Rectangle())
+      } else {
+        Text(label("fromLabel") + "  " + draft.from).lineLimit(1)
+      }
+    }
   }
 
   private var send: some View {
+    sendButton { Label(label("send"), systemImage: "arrow.up") }.buttonStyle(.borderedProminent)
+  }
+
+  private func sendButton<Content: View>(@ViewBuilder label: () -> Content) -> some View {
     let refusal = model.sendProblem
-    return Button(label("send"), systemImage: "arrow.up") { perform(.send) }
+    return Button { perform(.send) } label: { label() }
       .keyboardShortcut(.return, modifiers: .command)
-      .buttonStyle(.borderedProminent).disabled(refusal != nil || model.question)
+      .disabled(refusal != nil || model.question)
       .accessibilityHint(refusal.map(reason) ?? "")
   }
 

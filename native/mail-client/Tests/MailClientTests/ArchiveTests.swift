@@ -381,6 +381,45 @@
     #expect(scene.visibleRows(rows, now: .now).count == 1)
   }
 
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func allInboxesScopesFiltersAndRestorationToTheOwningMailbox() async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    try seed(url, target: "132")
+    let connections = ["first", "second", "work", "other"].map { id in
+      let profile = id == "work" ? "work" : "personal"
+      let owner = MailboxScope(account: id == "other" ? "other" : "test", connection: id,
+        epoch: "1", generation: "g", profile: profile)
+      let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
+      let mailbox = Mailbox(scope: owner, provider: provider, url: url)
+      return InboxConnection(address: id + "@example.org", worker: MailboxWorker(mailbox: mailbox, profile: profile)) {}
+    }
+    let scene = MobileScene(connections: connections, drafts: DraftRepository(DraftFixture()),
+      outbox: nil, defaultSenders: ["personal": connections[0].sender], catalog: InterfaceCatalog())
+    scene.restore(mailbox: connections[1].bookmark(), message: connections[1].bookmark("132"), unified: true)
+    let combined = scene.inbox
+    let observing = Task { await combined.observe(profile: "personal") }
+    defer { observing.cancel() }
+    while combined.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    scene.loaded()
+    #expect(scene.readerMailbox?.address == "second@example.org")
+    #expect(scene.newMessageSender == connections[0].sender)
+    #expect(scene.filterMailboxes.map(\.address) == ["first@example.org", "second@example.org"])
+    let rows = try #require(combined.snapshot).rows
+    #expect(rows.count == 2)
+    scene.applyFilter(InboxFilter(unread: false, excluded: [connections[0].worker.scope]))
+    #expect(scene.visibleRows(rows, now: .now).map(\.id.thread.scope) == [connections[1].worker.scope])
+    scene.navigate(.search)
+    #expect(scene.combined && scene.searching && scene.visibleRows(rows, now: .now).isEmpty)
+    scene.searching = false
+    #expect(scene.allInboxes && scene.filtering && scene.visibleRows(rows, now: .now).count == 1)
+    scene.navigate(.inbox)
+    #expect(!scene.combined && !scene.filtering && scene.index == 1 && scene.inbox !== combined)
+    scene.navigate(.allInboxes)
+    scene.choose(1)
+    #expect(!scene.allInboxes && scene.index == 1)
+  }
+
   @Test(.timeLimit(.minutes(1)), arguments: [false, true]) @MainActor
   func searchScopeKeepsTheSelectedMailboxForReplies(receiveOnly: Bool) async throws {
     _ = NSApplication.shared
