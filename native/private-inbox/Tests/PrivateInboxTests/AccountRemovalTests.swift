@@ -198,9 +198,9 @@ extension PrivateInboxTests {
     let shown = try #require(try await store.signIn()["recoveryKey"])
     _ = try await store.signInIdentity(.google, hint: true)
     // Signing out cannot discard the only Recovery Key before its backup is confirmed.
-    #expect(try await store.prepareSignOut() == false)
+    #expect(try store.prepareSignOut() == false)
     _ = try store.flowConfirmRecoveryKey(String(shown.suffix(4)))
-    #expect(try await store.prepareSignOut() == true)
+    #expect(try store.prepareSignOut() == true)
     // Another identity cannot sign this account out.
     google.subject = "synthetic-other-subject"
     _ = try await store.signInIdentity(.google, hint: false)

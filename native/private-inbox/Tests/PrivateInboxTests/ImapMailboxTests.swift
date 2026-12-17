@@ -706,7 +706,7 @@ extension PrivateInboxTests {
       connection.start(queue: .global())
       connection.send(
         content: Data("* OK IMAP4rev1 plaintext\r\n".utf8), completion: .contentProcessed { _ in })
-      func receive() {
+      @Sendable func receive() {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, done, _ in
           if let data { received.append(data) }
           if !done { receive() }

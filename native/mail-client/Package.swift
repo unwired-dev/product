@@ -31,3 +31,8 @@ let package = Package(
       ]),
   ]
 )
+
+// A warning fails the build.
+for target in package.targets {
+  target.swiftSettings = [.treatAllWarnings(as: .error)] + (target.swiftSettings ?? [])
+}

@@ -81,7 +81,8 @@ bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_pr
       'MARKETING_VERSION' => '1.0',
       'SWIFT_VERSION' => '6.0',
       'SWIFT_DEFAULT_ACTOR_ISOLATION' => 'MainActor',
-      'SWIFT_APPROACHABLE_CONCURRENCY' => 'YES'
+      'SWIFT_APPROACHABLE_CONCURRENCY' => 'YES',
+      'SWIFT_TREAT_WARNINGS_AS_ERRORS' => 'YES'
     )
     if registration
       settings['INFOPLIST_FILE'] = info

@@ -367,7 +367,7 @@ extension RegistrationStore {
       }
       return try opened.identifier(vault.ring) == identifier ? try opened.object() : nil
     }
-    return try records.map { try open($0) ?? NSNull() }
+    return try records.map { record -> Any in try open(record) ?? NSNull() }
   }
 
   // Saves TypeScript's Profile state in the protected registration, independently of replaceable

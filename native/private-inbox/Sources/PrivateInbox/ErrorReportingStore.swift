@@ -1,6 +1,7 @@
 import Foundation
 import Security
 
+// Stateless: it only refuses redirects.
 private final class ReportingHTTPDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
   func urlSession(
     _ session: URLSession, task: URLSessionTask,

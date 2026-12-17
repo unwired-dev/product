@@ -503,7 +503,8 @@ private actor Transfer: RemoteImages {
   let request = Task { try await reader.remoteImage(at: 0) }
   _ = await requests.next()
   await reader.visibleImages([1])
-  await transport.respond(Data([0]), then: try #require(Data(base64Encoded: png)))
+  let bytes = try #require(Data(base64Encoded: png))
+  await transport.respond(Data([0]), then: bytes)
   #expect(try await request.value == nil)
   #expect(try await reader.remoteImage(at: 1) == nil)
   #expect(await transport.count == 1)
