@@ -19,6 +19,8 @@ public actor MessageReader {
   package nonisolated let correspondence: [String: String]?
   nonisolated let messageID: String?
   public nonisolated let invitation: Invitation?
+  // Presentation reads the parsed event without depending on MailContent.
+  public typealias Event = Invitation
   public nonisolated let unreadableInvitation: Bool
   public nonisolated let unsubscribe: UnsubscribeOffer?
   private var presenting = false

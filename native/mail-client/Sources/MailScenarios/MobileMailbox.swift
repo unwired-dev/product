@@ -5,7 +5,13 @@ import MailDomain
 public enum MobileMailbox: String, Sendable {
   case gmail, icloud
 
-  public enum Sample: String, Sendable { case inbox, search, reading, invitation }
+  public enum Sample: String, Sendable {
+    case inbox, search, reading, invitation
+    // The approved S16, S17 and S18 states of the same meeting.
+    case series, meeting, ambiguous
+
+    var invites: Bool { [.invitation, .series, .meeting, .ambiguous].contains(self) }
+  }
 
   private enum Sender: Int {
     case tomas, ana, booking, jonas, mum, apple, lukas, notes
@@ -100,14 +106,20 @@ public enum MobileMailbox: String, Sendable {
         "html": paragraphs.map { "<p>\($0)</p>" }.joined(),
       ]
       if example == .lena {
+        let day = sample == .meeting ? "20261113" : "20261106"
+        let repeats = [Sample.series, .ambiguous].contains(sample)
+        let recurrence =
+          (repeats ? "\nRRULE:FREQ=WEEKLY;COUNT=7" : "")
+          + ([.meeting, .ambiguous].contains(sample)
+            ? "\nRECURRENCE-ID;TZID=Europe/Lisbon:\(day)T130000" : "")
         body["calendar"] = """
           BEGIN:VCALENDAR
           VERSION:2.0
           METHOD:REQUEST
           BEGIN:VEVENT
           UID:roadmap@northwind.example
-          DTSTART;TZID=Europe/Lisbon:20261106T130000
-          DURATION:PT1H
+          DTSTART;TZID=Europe/Lisbon:\(day)T130000
+          DURATION:PT1H\(recurrence)
           ORGANIZER;CN=Lena Fischer:mailto:\(from)
           ATTENDEE;RSVP=TRUE:mailto:\(address)
           SUMMARY:Q4 roadmap review
@@ -146,14 +158,14 @@ public enum MobileMailbox: String, Sendable {
           "october", .jonas, 3, 12, 0, subject: "Lisbon at the end of October?",
           preview: "Who is in for Lisbon at the end of October? Flights are still available.")
       } else {
-        if sample == .invitation {
+        if sample.invites {
           try add("roadmap", .lena, 0, 9, 41, read: true)
         } else {
           try add("lease", .tomas, 0, 9, 41)
         }
         try add("climbing", .jonas, tablet ? 1 : 0, 7, 58)
         try add("wedding", .lukas, tablet ? 4 : 0, 10, 30)
-        try add("notes", .notes, tablet ? 5 : 0, 9, 0, read: sample != .invitation)
+        try add("notes", .notes, tablet ? 5 : 0, 9, 0, read: !sample.invites)
         try add("lunch", .mum, tablet ? 4 : 1, 17, 0, read: true)
         try add("receipt", .apple, 4, 11, 0, read: true)
         try add(

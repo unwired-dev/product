@@ -840,7 +840,8 @@ measures the cost across both connections.
 
 For populated mobile fixtures, generate the testing project with
 `mise exec -- ruby apps/apple/create-project.rb --testing --mobile-fixtures=inbox`
-or replace `inbox` with `search`, `reading` or `invitation`. Build the same Debug simulator scheme.
+or replace `inbox` with `search`, `reading`, `invitation`, `series`, `meeting` or
+`ambiguous`. Build the same Debug simulator scheme.
 Each variant appends its name to the mock mobile bundle identifier.
 Start with a fresh install to reset the local dates and encrypted mailbox.
 The Inbox variant gives Personal two mailboxes with nine and three unread
@@ -855,6 +856,8 @@ Zoom In steps reach the approved 150% panel. In the Invitation variant, open
 Lena Fischer’s “Invitation: Q4 roadmap review” in All Inboxes. The cached
 meeting names the Gmail address alone. The reader formats the Lisbon time
 on the device. Choosing a response reports offline without queuing mail.
+The Series, Meeting and Ambiguous variants show that invitation as a weekly
+series, one meeting in a series, and an update that names no one meeting.
 No variant supplies registration, provider
 delivery or access to personal files.
 

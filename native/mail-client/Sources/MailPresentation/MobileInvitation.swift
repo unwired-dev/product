@@ -10,13 +10,15 @@ struct InvitationTime {
 
   init(
     start: MeetingTime, end: MeetingTime?, zone: String?, name: String,
-    catalog: InterfaceCatalog, device: TimeZone = .autoupdatingCurrent
+    catalog: InterfaceCatalog, device: TimeZone = .autoupdatingCurrent,
+    weeklyStarts: [Double]? = nil, year: Bool = true
   ) {
     let first = Date(timeIntervalSince1970: start.at / 1000)
     let last = end.map { Date(timeIntervalSince1970: $0.at / 1000) }
     let local = Date.FormatStyle(locale: catalog.locale, timeZone: start.allDay ? .gmt : device)
     func day(_ date: Date, _ style: Date.FormatStyle) -> String {
-      date.formatted(style.weekday(.abbreviated).day().month(.abbreviated).year())
+      let day = style.weekday(.abbreviated).day().month(.abbreviated)
+      return date.formatted(year ? day.year() : day)
     }
     func range(_ a: String, _ b: String) -> String {
       catalog.text("invitation.dateRange", values: ["start": a, "end": b])
@@ -41,7 +43,9 @@ struct InvitationTime {
       organizerTime = nil
       return
     }
-    when = describe(local, includeDay: true)
+    when =
+      Self.weekly(first, last, starts: weeklyStarts, catalog: catalog, device: device)
+      ?? describe(local, includeDay: true)
     // CLDR maps aliases to one zone, but keeps cities with the same offset distinct.
     func clock(_ id: String) -> String {
       let key = Locale.identifier(.bcp47, from: "en@timezone=" + id)
@@ -68,12 +72,123 @@ struct InvitationTime {
         "when": describe(other, includeDay: !sameDay),
       ])
   }
+
+  // Name the weekday only if every meeting keeps the same local day and time. A clock
+  // change in one zone can move some of them, so otherwise the first date is shown.
+  private static func weekly(
+    _ first: Date, _ last: Date?, starts: [Double]?, catalog: InterfaceCatalog, device: TimeZone
+  ) -> String? {
+    guard let starts else { return nil }
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = device
+    func wall(_ date: Date) -> DateComponents {
+      calendar.dateComponents([.weekday, .hour, .minute], from: date)
+    }
+    let length = last?.timeIntervalSince(first) ?? 0
+    let end = first.addingTimeInterval(length)
+    guard calendar.isDate(first, inSameDayAs: end),
+      starts.allSatisfy({
+        let start = Date(timeIntervalSince1970: $0 / 1000)
+        return wall(start) == wall(first) && wall(start.addingTimeInterval(length)) == wall(end)
+      }), let weekday = wall(first).weekday
+    else { return nil }
+    let day = catalog.text(
+      "invitation.weekdays_" + ["SU", "MO", "TU", "WE", "TH", "FR", "SA"][weekday - 1])
+    let style = Date.FormatStyle(locale: catalog.locale, timeZone: device).hour().minute()
+    guard let last else {
+      return catalog.text(
+        "invitation.dateTime", values: ["date": day, "time": first.formatted(style)])
+    }
+    return catalog.text(
+      "invitation.timeRange",
+      values: ["date": day, "start": first.formatted(style), "end": last.formatted(style)])
+  }
+}
+
+/// What the card says about the meeting, apart from the response to it.
+struct InvitationSummary {
+  let heading: String
+  let organizer: String
+  let firstName: String
+  let time: InvitationTime
+  // Which part of a series this is, and which meetings a response answers.
+  let repeats: String?
+  let scope: String?
+  // An update that names no one meeting is unanswerable even when it cancels.
+  let cancelled: Bool
+
+  init(
+    _ event: MessageReader.Event, catalog: InterfaceCatalog, device: TimeZone = .autoupdatingCurrent
+  ) {
+    cancelled = event.cancelled && !event.ambiguous
+    organizer = event.organizerName ?? event.organizer
+    // “Fischer, Lena” puts the given name after the comma.
+    firstName =
+      event.organizerName.flatMap { name in
+        let given = name.firstIndex(of: ",").map { name[name.index(after: $0)...] } ?? name[...]
+        return given.split(whereSeparator: \.isWhitespace).first.map(String.init)
+      } ?? event.organizer
+    time = InvitationTime(
+      start: event.start, end: event.end, zone: event.timeZone, name: firstName,
+      catalog: catalog, device: device, weeklyStarts: event.weeklyStarts)
+    let one = event.recurrence != nil && !event.ambiguous
+    heading = catalog.text(
+      cancelled
+        ? "invitation.cancelledBy" : one ? "invitation.fromOneMeeting" : "invitation.from",
+      values: ["name": organizer])
+    let style = Date.FormatStyle(
+      locale: catalog.locale, timeZone: event.start.allDay ? .gmt : device
+    ).day().month(.abbreviated)
+    let first = Date(timeIntervalSince1970: event.start.at / 1000)
+    if one {
+      repeats = catalog.text("invitation.oneMeeting")
+      scope = catalog.text(
+        "invitation.oneMeetingDetail",
+        values: ["date": first.formatted(style.weekday(.abbreviated))])
+    } else if !event.ambiguous, let starts = event.weeklyStarts, let end = starts.last {
+      let last = Date(timeIntervalSince1970: end / 1000)
+      let sameYear = Self.year(first, device) == Self.year(last, device)
+      repeats = catalog.text(
+        "invitation.everyWeek",
+        values: [
+          "start": first.formatted(sameYear ? style : style.year()),
+          "end": last.formatted(style.year()),
+        ])
+      scope = catalog.text("invitation.seriesDetail")
+    } else {
+      repeats = nil
+      scope = nil
+    }
+  }
+
+  private static func year(_ date: Date, _ zone: TimeZone) -> Int {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = zone
+    return calendar.component(.year, from: date)
+  }
+}
+
+/// The card's status row: what happened and what the person can do next.
+struct InvitationNotice: Equatable {
+  enum Tone { case quiet, accent, warning, destructive }
+  let icon: String
+  let tone: Tone
+  let title, detail: String
+
+  init(_ icon: String, _ tone: Tone = .quiet, _ title: String, _ detail: String) {
+    self.icon = icon
+    self.tone = tone
+    self.title = title
+    self.detail = detail
+  }
 }
 
 @Observable final class InvitationResponse {
   private(set) var status: InvitationStatus?
   private(set) var busy = false
   private(set) var failure: DeliveryFailure?
+  // The choice being sent, or the one the provider refused.
+  private(set) var choice: InvitationChoice?
 
   func update(
     reader: MessageReader, in scene: MobileScene, choice: InvitationChoice? = nil,
@@ -84,6 +199,7 @@ struct InvitationTime {
     else { return }
     busy = true
     failure = nil
+    self.choice = choice
     defer { busy = false }
     do {
       let next: InvitationStatus
@@ -105,7 +221,96 @@ struct InvitationTime {
       status = next
     } catch {
       guard scene.inbox.presentation === reader else { return }
-      failure = error as? DeliveryFailure ?? .refused
+      failure = error as? DeliveryFailure ?? .locked
+    }
+  }
+
+  func notice(
+    _ event: MessageReader.Event, summary: InvitationSummary, mailbox: String, provider: String,
+    catalog: InterfaceCatalog
+  ) -> InvitationNotice? {
+    func text(_ key: String, _ values: [String: String] = [:]) -> String {
+      catalog.text("invitation." + key, values: values)
+    }
+    func label(_ choice: InvitationChoice) -> String { text(choice.label) }
+    let warning = "exclamationmark.triangle.fill"
+    if event.ambiguous {
+      return .init(
+        warning, .warning, text("ambiguous"), text("ambiguousDetail", ["name": summary.firstName]))
+    }
+    if event.cancelled {
+      return .init("xmark", .quiet, text("meetingCancelled"), text("meetingCancelledDetail"))
+    }
+    switch failure {
+    case .offline:
+      return .init(
+        "wifi.slash", .quiet, text("offline"), text("offlineDetail"))
+    case .authorization:
+      return .init(
+        warning, .warning, text("authentication", ["provider": provider]),
+        text("authenticationDetail", ["address": mailbox]))
+    case .refused:
+      return choice.map {
+        .init(
+          warning, .destructive, text("refused"),
+          text(
+            "refusedDetail",
+            ["provider": provider, "choice": label($0), "name": summary.organizer]))
+      }
+    case nil: break
+    default: return nil
+    }
+    switch status {
+    case nil: return nil
+    case .unanswered:
+      return .init(
+        "circle", .quiet, text("unanswered"),
+        summary.scope ?? text("unansweredDetail", ["name": summary.organizer, "address": mailbox]))
+    case .updated(let prior):
+      return .init(
+        "info.circle", .quiet, text("changedTime", ["name": summary.firstName]),
+        text(prior.choice.rawValue + "Earlier"))
+    case .older:
+      return .init(
+        "info.circle", .quiet, text("older"), text("olderDetail"))
+    case .sent(let answer):
+      let time = Date(timeIntervalSince1970: (answer.at ?? 0) / 1000)
+        .formatted(Date.FormatStyle(locale: catalog.locale).hour().minute())
+      return .init(
+        "checkmark.circle.fill", .accent, text(answer.choice.rawValue),
+        text("sentDetail", ["provider": provider, "name": summary.organizer, "time": time]))
+    case .unknown(let answer):
+      return .init(
+        warning, .warning, text("unknown"),
+        text("unknownDetail", ["provider": provider, "choice": label(answer.choice)]))
+    case .pending(let entry):
+      let choice = entry.invitation.map { label($0.choice) } ?? ""
+      return entry.state == .failed
+        ? .init(
+          warning, .destructive, text("refused"),
+          text("refusedDetail_imap", ["server": text("mailServer")]))
+        : .init(
+          "clock", .quiet, text("inOutbox"),
+          text("queuedDetail", ["choice": choice, "address": mailbox]))
+    case .receiveOnly:
+      return .init(
+        "info.circle", .quiet, text("cannotSend"), text("cannotSendDetail", ["address": mailbox]))
+    case .unavailable:
+      return .init(
+        "person.crop.circle.badge.exclamationmark", .quiet, text("elsewhere"),
+        text(
+          "elsewhereDetail",
+          ["name": summary.firstName, "addresses": event.attendees.joined(separator: ", ")]))
+    }
+  }
+}
+
+extension InvitationChoice {
+  fileprivate var label: String {
+    switch self {
+    case .accepted: "accept"
+    case .tentative: "maybe"
+    case .declined: "decline"
     }
   }
 }
@@ -129,46 +334,30 @@ struct InvitationTime {
 
     var body: some View {
       if let event = reader.invitation {
-        let organizer = event.organizerName ?? event.organizer
-        let first = event.organizerName?.split(whereSeparator: \.isWhitespace).first.map(
-          String.init)
-        let time = InvitationTime(
-          start: event.start, end: event.end, zone: event.timeZone, name: first ?? event.organizer,
-          catalog: catalog)
+        let summary = InvitationSummary(event, catalog: catalog)
+        let badge = badge(summary)
         VStack(alignment: .leading, spacing: 12) {
-          Label(
-            title(event.cancelled ? "cancelledBy" : "from", ["name": organizer]),
-            systemImage: "calendar"
-          )
-          .font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
+          HStack(spacing: 8) {
+            Image(systemName: summary.cancelled ? "xmark" : "calendar")
+              .foregroundStyle(summary.cancelled ? colors.secondary : colors.ink)
+              .accessibilityHidden(true)
+            Text(summary.heading).foregroundStyle(colors.secondary)
+              .frame(maxWidth: .infinity, alignment: .leading)
+            if let badge {
+              Text(badge).foregroundStyle(colors.ink)
+                .padding(.horizontal, 8).padding(.vertical, 2)
+                .background(
+                  colors.ink.opacity(scheme == .light ? 0.12 : 0.16), in: .rect(cornerRadius: 8))
+            }
+          }
+          .font(.footnote.weight(.semibold)).accessibilityElement(children: .combine)
           Text(event.summary ?? title("untitled")).font(
             compact ? .headline : .subheadline.weight(.semibold)
           )
-          .strikethrough(event.cancelled).accessibilityAddTraits(.isHeader)
-          VStack(alignment: .leading, spacing: 6) {
-            row("when", time.when, time.organizerTime)
-            if let location = event.location, !location.isEmpty { row("where", location) }
-            row("organizer", organizer, event.organizerName == nil ? nil : event.organizer)
-            if !event.cancelled {
-              if event.invites(mailbox.address) {
-                let address =
-                  mailbox.providerLabel.map {
-                    title("yourAddress", ["address": mailbox.address, "provider": $0])
-                  } ?? mailbox.address
-                row("invited", title("you"), address)
-              } else {
-                row("invited", event.attendees.joined(separator: ", "))
-              }
-            }
-          }
+          .strikethrough(summary.cancelled).accessibilityAddTraits(.isHeader)
+          details(event, summary)
           colors.rule.frame(height: 1)
-          if event.cancelled {
-            Text(title("meetingCancelled"))
-          } else if event.ambiguous {
-            Text(title("ambiguous"))
-          } else {
-            controls(organizer)
-          }
+          response(event, summary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .font(compact ? .subheadline : .footnote)
@@ -177,11 +366,53 @@ struct InvitationTime {
       }
     }
 
-    private func row(_ key: String, _ value: String, _ detail: String? = nil) -> some View {
+    private func badge(_ summary: InvitationSummary) -> String? {
+      if summary.cancelled { return title("cancelled") }
+      return switch response.status {
+      case .updated: title("updated")
+      case .older: title("olderVersion")
+      default: nil
+      }
+    }
+
+    private func details(_ event: MessageReader.Event, _ summary: InvitationSummary) -> some View {
+      VStack(alignment: .leading, spacing: 6) {
+        row("when", summary.time.when, summary.time.organizerTime, summary.repeats, earlier)
+        if let location = event.location, !location.isEmpty { row("where", location) }
+        row("organizer", summary.organizer, event.organizerName == nil ? nil : event.organizer)
+        if !event.cancelled, !event.ambiguous, !older {
+          if event.invites(mailbox.address) {
+            let provider =
+              mailbox.canSend ? mailbox.providerLabel : title("receiveOnly")
+            row(
+              "invited", title("you"),
+              provider.map { title("yourAddress", ["address": mailbox.address, "provider": $0]) }
+                ?? mailbox.address)
+          } else {
+            row("invited", event.attendees.joined(separator: ", "), title("notYours"))
+          }
+        }
+      }
+    }
+
+    private var older: Bool {
+      if case .older = response.status { true } else { false }
+    }
+
+    private var earlier: String? {
+      guard case .updated(let prior) = response.status, let start = prior.start else { return nil }
+      let time = InvitationTime(
+        start: start, end: prior.end, zone: nil, name: "", catalog: catalog, year: false)
+      return title("was", ["when": time.when])
+    }
+
+    private func row(_ key: String, _ value: String, _ lines: String?...) -> some View {
       let label = Text(title(key)).foregroundStyle(colors.secondary)
       let content = VStack(alignment: .leading, spacing: 2) {
         Text(value)
-        if let detail { Text(detail).foregroundStyle(colors.secondary) }
+        ForEach(lines.compactMap(\.self), id: \.self) {
+          Text($0).foregroundStyle(colors.secondary)
+        }
       }
       return Group {
         if size.isAccessibilitySize {
@@ -199,68 +430,85 @@ struct InvitationTime {
       .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private func controls(_ organizer: String) -> some View {
-      if response.busy {
+    @ViewBuilder private func response(
+      _ event: MessageReader.Event, _ summary: InvitationSummary
+    ) -> some View {
+      let answerable = !event.cancelled && !event.ambiguous
+      if answerable, response.busy || (response.status == nil && response.failure == nil) {
         ProgressView()
-      } else if let failure = response.failure {
-        VStack(alignment: .leading, spacing: 2) {
-          if failure == .offline {
-            Text(title("offline")).fontWeight(.semibold)
-            Text(title("offlineDetail")).foregroundStyle(colors.secondary)
-          }
-          Button(catalog.text("common.retry")) { update() }
-        }
       } else {
-        switch response.status {
-        case nil: ProgressView()
-        case .unanswered, .updated:
-          let prompt = responsePrompt(organizer)
-          VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 8) {
-              Image(systemName: "circle").foregroundStyle(colors.secondary)
-                .frame(width: compact ? 18 : 17).accessibilityHidden(true)
-              VStack(alignment: .leading, spacing: 2) {
-                Text(prompt.heading).fontWeight(.semibold)
-                Text(prompt.detail).foregroundStyle(colors.secondary)
-              }
-            }
-            ViewThatFits(in: .horizontal) {
-              HStack(spacing: 8) { actions }
-              VStack(spacing: 8) { actions }
-            }
-            .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(colors.ink)
+        VStack(alignment: .leading, spacing: 10) {
+          if let notice = response.notice(
+            event, summary: summary, mailbox: mailbox.address,
+            provider: mailbox.providerLabel ?? mailbox.address, catalog: catalog)
+          {
+            status(notice)
           }
-        case .unknown: Button(title("checkAgain")) { update(check: true) }
-        case .sent(let answer): Text(title(answer.choice.rawValue))
-        case .pending: Text(title("inOutbox"))
-        case .older: Text(title("older"))
-        case .receiveOnly: Text(title("cannotSend"))
-        case .unavailable: Text(title("elsewhere"))
+          if answerable { actions }
         }
       }
     }
 
-    private func responsePrompt(_ organizer: String) -> (heading: String, detail: String) {
-      if case .updated(let prior) = response.status {
-        return (title("changedTime", ["name": organizer]), title(prior.choice.rawValue + "Earlier"))
+    private func status(_ notice: InvitationNotice) -> some View {
+      HStack(alignment: .top, spacing: 8) {
+        Image(systemName: notice.icon).foregroundStyle(tint(notice.tone))
+          .frame(width: compact ? 18 : 17).accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(notice.title).fontWeight(.semibold)
+          Text(notice.detail).foregroundStyle(colors.secondary)
+        }
       }
-      return (
-        title("unanswered"),
-        title("unansweredDetail", ["name": organizer, "address": mailbox.address])
-      )
+      .accessibilityElement(children: .combine)
+    }
+
+    private func tint(_ tone: InvitationNotice.Tone) -> Color {
+      switch tone {
+      case .quiet: colors.secondary
+      case .accent: colors.ink
+      case .warning: colors.warning
+      case .destructive: colors.destructive
+      }
     }
 
     @ViewBuilder private var actions: some View {
-      choice("accept", .accepted)
-      choice("maybe", .tentative)
-      choice("decline", .declined)
+      switch (response.failure, response.status) {
+      case (.refused, _) where response.choice != nil: choices(nil)
+      case (.some, _): Button(catalog.text("common.retry")) { update() }
+      case (_, .unanswered), (_, .updated): choices(nil)
+      case (_, .sent(let answer)): choices(answer.choice)
+      case (_, .pending(let entry)) where entry.state == .failed: choices(nil)
+      case (_, .unknown): Button(title("checkAgain")) { update(check: true) }
+      default: EmptyView()
+      }
     }
 
-    private func choice(_ label: String, _ action: InvitationChoice) -> some View {
-      Button {
-        update(action)
-      } label: {
-        Text(title(label)).fontWeight(.semibold).frame(maxWidth: .infinity)
+    private func choices(_ chosen: InvitationChoice?) -> some View {
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 8) { buttons(chosen) }
+        VStack(spacing: 8) { buttons(chosen) }
+      }
+      .buttonBorderShape(.capsule)
+    }
+
+    private func buttons(_ chosen: InvitationChoice?) -> some View {
+      ForEach([InvitationChoice.accepted, .tentative, .declined], id: \.self) { choice in
+        if choice == chosen {
+          Button {
+            update(choice)
+          } label: {
+            Label(title(choice.label), systemImage: "checkmark")
+              .fontWeight(.semibold).frame(maxWidth: .infinity)
+          }
+          .buttonStyle(.borderedProminent).tint(colors.accent)
+          .accessibilityLabel(title(choice.rawValue)).accessibilityAddTraits(.isSelected)
+        } else {
+          Button {
+            update(choice)
+          } label: {
+            Text(title(choice.label)).fontWeight(.semibold).frame(maxWidth: .infinity)
+          }
+          .buttonStyle(.bordered).tint(colors.ink)
+        }
       }
     }
 

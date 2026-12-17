@@ -309,6 +309,64 @@ extension Gmail: GmailSource {
   }
 }
 
+@Test @MainActor func invitationCardNamesTheMeetingsAResponseAnswers() throws {
+  let directory = URL(filePath: #filePath).deletingLastPathComponent()
+    .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let catalog = InterfaceCatalog(directory: directory, defaults: defaults, preferred: { ["en"] })
+  let prague = try #require(TimeZone(identifier: "Europe/Prague"))
+  let source = invitation.replacingOccurrences(of: "CN=Pat", with: "CN=\"Fischer, Lena\"")
+    .replacingOccurrences(
+      of: "TZID=Pacific Standard Time:20261103T120000", with: "TZID=Europe/Lisbon:20261106T130000")
+  let rule = "\nRRULE:FREQ=WEEKLY;COUNT="
+  let one = "\nRECURRENCE-ID;TZID=Europe/Lisbon:20261106T130000"
+  func summary(
+    _ extra: String, method: String = "REQUEST", device: TimeZone? = nil
+  ) throws -> (Invitation, InvitationSummary) {
+    let event = try Invitation(
+      source.replacingOccurrences(of: "DURATION:PT1H", with: "DURATION:PT1H" + extra)
+        .replacingOccurrences(of: "REQUEST", with: method))
+    return (event, InvitationSummary(event, catalog: catalog, device: device ?? prague))
+  }
+  func notice(_ shown: (event: Invitation, summary: InvitationSummary)) -> InvitationNotice? {
+    InvitationResponse().notice(
+      shown.event, summary: shown.summary, mailbox: "from@example.org", provider: "Gmail",
+      catalog: catalog)
+  }
+
+  let (_, series) = try summary(rule + "7")
+  #expect(series.time.when.hasPrefix("Fridays, "))
+  #expect(series.repeats?.hasPrefix("Every week from ") == true)
+  #expect(series.repeats?.contains("18") == true && series.repeats?.contains("2026") == true)
+  #expect(series.scope == "Your response applies to every meeting in the series.")
+  // Surname-first names still greet the organizer by the given name.
+  #expect(series.organizer == "Fischer, Lena" && series.firstName == "Lena")
+  #expect(series.time.organizerTime?.contains("For Lena in Lisbon") == true)
+  // Denver and Lisbon change clocks on different dates, so later meetings move for the device.
+  let denver = try #require(TimeZone(identifier: "America/Denver"))
+  #expect(try summary(rule + "30", device: denver).1.time.when.contains("2026"))
+
+  let (_, meeting) = try summary(one)
+  #expect(meeting.heading == "Invitation from Fischer, Lena · one meeting")
+  #expect(meeting.repeats == "One meeting in a series")
+  #expect(meeting.time.when.contains("2026") && meeting.scope?.contains("6") == true)
+  #expect(meeting.scope?.contains("2026") == false)
+
+  let cancelled = try summary(one, method: "CANCEL")
+  #expect(cancelled.1.cancelled && cancelled.1.repeats == "One meeting in a series")
+  #expect(notice(cancelled)?.title == "This meeting was cancelled")
+
+  // An update that names both a series and one meeting stays unanswerable, even as a cancellation.
+  for method in ["REQUEST", "CANCEL"] {
+    let shown = try summary(rule + "7" + one, method: method)
+    #expect(!shown.1.cancelled && shown.1.repeats == nil && shown.1.scope == nil)
+    #expect(shown.1.heading == "Invitation from Fischer, Lena")
+    #expect(notice(shown)?.title == "Unwired can’t tell which meeting this is")
+    #expect(notice(shown)?.detail.hasSuffix("Ask Lena to send it again.") == true)
+    #expect(!shown.0.invites("from@example.org"))
+  }
+}
+
 @Test @MainActor func unsupportedInvitationsHaveNoEffects() async throws {
   let vault = DeliveryFixture()
   let outbox = vault.reopen()
