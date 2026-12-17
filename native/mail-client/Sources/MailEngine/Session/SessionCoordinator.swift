@@ -7,6 +7,17 @@ extension IMAPSetup {
   }
 }
 
+extension IMAPLogin {
+  @MainActor fileprivate func verify(_ vault: any SessionOperations, account: MailboxScope.Account) async throws {
+    do {
+      try await connect(vault, account, setup.username)
+    } catch SessionFailure.imapRefused where setup == .iCloud(address: setup.address) && setup.username != setup.address {
+      try Task.checkCancellation()
+      try await connect(vault, account, setup.address)
+    }
+  }
+}
+
 // One coordinator per application. Reject a competing interaction instead of queueing a
 // second prompt that could run against a different registration.
 @MainActor public final class SessionCoordinator {
@@ -149,17 +160,43 @@ extension IMAPSetup {
     return try vault.state()
   }
 
+  // Both consent and password setup require the original, admitted Product Account.
+  private func confirmSetup(_ account: AccountSession, replacing connection: String? = nil) async throws -> AccountSession? {
+    do {
+      try await reconfirm(account.provider)
+    } catch let failure as SessionFailure where [.unavailable, .offline, .invalidIdentity].contains(failure) {
+      if failure == .offline, account.mailboxes.contains(where: {
+        $0.id != connection && $0.access != .authorizationRequired
+      }) {
+        throw failure
+      }
+      try vault.forgetAccess()
+      try vault.pauseSetup(account.provider == .apple ? "unavailable" : "interrupted")
+      return nil
+    }
+    guard case .account(let confirmed) = try vault.state(), !confirmed.pendingDevice,
+      confirmed.account == account.account else { throw SessionFailure.unavailable }
+    return confirmed
+  }
+
   public func connectIMAP(_ login: IMAPLogin, for account: MailboxScope.Account) async throws -> SessionState {
     try await perform { state in
       guard case .account(let current) = state, current.account == account, !current.pendingDevice else {
         throw SessionFailure.invalidIdentity
       }
       try await vault.retryCleanup()
-      let setup = login.setup
+      guard let confirmed = try await confirmSetup(current) else { return try vault.state() }
       do {
-        try await login.connect(vault, account, setup.username)
-      } catch SessionFailure.imapRefused where setup.host == "imap.mail.me.com" && setup.username != setup.address {
-        try await login.connect(vault, account, setup.address)
+        try await login.verify(vault, account: account)
+      } catch let failure as SessionFailure {
+        guard confirmed.mailboxes.allSatisfy({ $0.access == .authorizationRequired }) else { throw failure }
+        switch failure {
+        case .imapRefused, .imapInsecure, .smtpRefused, .smtpInsecure, .cancelled, .unavailable:
+          try vault.pauseSetup(failure.rawValue)
+        case .offline: try vault.pauseSetup("imap-offline")
+        default: throw failure
+        }
+        return try vault.state()
       }
       return try await synchronizeIfAvailable()
     }
@@ -176,27 +213,7 @@ extension IMAPSetup {
         guard account.mailboxes.contains(where: { $0.id == connection && $0.consent == provider })
         else { throw SessionFailure.unavailable }
       }
-      do {
-        try await reconfirm(account.provider)
-      } catch let failure as SessionFailure {
-        switch failure {
-        case .unavailable, .offline, .invalidIdentity:
-          if failure == .offline,
-            account.mailboxes.contains(where: {
-              $0.id != connection && $0.access != .authorizationRequired
-            })
-          {
-            throw failure
-          }
-          try vault.forgetAccess()
-          try vault.pauseSetup(account.provider == .apple ? "unavailable" : "interrupted")
-          return try vault.state()
-        default: throw failure
-        }
-      }
-      guard case .account(let confirmed) = try vault.state(), !confirmed.pendingDevice,
-        confirmed.account == account.account
-      else { throw SessionFailure.unavailable }
+      guard let confirmed = try await confirmSetup(account, replacing: connection) else { return try vault.state() }
       let suggest =
         provider == .gmail && !chooseAccount && account.mailboxes.isEmpty
         && account.provider == .google

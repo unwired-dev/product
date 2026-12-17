@@ -307,6 +307,26 @@ extension PrivateInboxTests {
   #expect(submissions == 1 && checks == 2)
 }
 
+@Test @MainActor func imapSetupChecksAppleBeforeContactingEitherServer() async throws {
+  let fixture = SyncFixture()
+  defer { fixture.cleanup() }
+  let imap = ControlledImap()
+  let smtp = ControlledSmtp()
+  let (_, _, session) = fixture.device(imap: imap, smtp: smtp)
+  guard case .account(let signedIn) = try await session.signIn(.apple) else {
+    Issue.record("Missing account")
+    return
+  }
+  fixture.apple.state = .unavailable
+  let login = AppleSession.imapLogin(.iCloud(address: "alex@icloud.com"), password: "synthetic")
+  guard case .account(let paused) = try await session.connectIMAP(login, for: signedIn.account) else {
+    Issue.record("Missing retained account")
+    return
+  }
+  #expect(paused.setupReason == "unavailable" && paused.mailboxes.isEmpty)
+  #expect(imap.requests().isEmpty && smtp.logins().isEmpty)
+}
+
 @Test @MainActor func firstIMAPLoginRequiresBothServersAndRetriesOnlyICloudRefusal() async throws {
   let fixture = SyncFixture()
   defer { fixture.cleanup() }
@@ -325,18 +345,42 @@ extension PrivateInboxTests {
   #expect(imap.requests().isEmpty)
 
   imap.failure = .offline
-  await #expect(throws: SessionFailure.offline) { try await session.connectIMAP(login, for: account) }
+  func expectPaused(_ operation: IMAPLogin, _ reason: String) async throws {
+    guard case .account(let paused) = try await session.connectIMAP(operation, for: account) else {
+      Issue.record("Missing setup state")
+      return
+    }
+    #expect(paused.setupReason == reason && paused.mailboxes.isEmpty)
+  }
+  try await expectPaused(login, "imap-offline")
   #expect(imap.requests().count == 1 && smtp.logins().isEmpty)
   imap.failure = nil
   smtp.failure = SmtpFailure.authentication
-  await #expect(throws: SessionFailure.unavailable) { try await session.connectIMAP(login, for: account) }
+  try await expectPaused(login, "smtp-refused")
   #expect(imap.requests().count == 2 && smtp.logins().count == 1)
   #expect(try store.saved().connections.isEmpty)
+  let (_, _, restored) = fixture.device(reopening: store)
+  guard case .account(let paused) = try await restored.restore() else {
+    Issue.record("Missing restored setup state")
+    return
+  }
+  #expect(paused.setupReason == "smtp-refused")
 
+  smtp.failure = nil
+  imap.refusedUsername = "other@icloud.com"
+  let manual = IMAPSetup(address: address, host: "imap.mail.me.com", port: 993, username: "other@icloud.com",
+    smtpHost: "smtp.mail.me.com", smtpPort: 587, startTLS: true, smtpUsername: address)
+  try await expectPaused(AppleSession.imapLogin(manual, password: "synthetic"), "imap-refused")
+  #expect(imap.requests().count == 3 && smtp.logins().count == 1)
+  imap.failure = .insecure
+  try await expectPaused(login, "imap-insecure")
+  imap.failure = nil
+  smtp.failure = SmtpFailure.insecure
+  try await expectPaused(login, "smtp-insecure")
   smtp.failure = nil
   imap.refusedUsername = "alex"
   _ = try await session.connectIMAP(login, for: account)
-  #expect(imap.requests().count == 4 && smtp.logins().count == 2)
+  #expect(imap.requests().count == 7 && smtp.logins().count == 3)
   let saved = try #require(store.saved().connections.first)
   #expect(try saved.imap == ImapAccount(host: "imap.mail.me.com", port: 993, username: address))
   #expect(try saved.smtp == SmtpAccount(host: "smtp.mail.me.com", port: 587, startTLS: true, username: address))
