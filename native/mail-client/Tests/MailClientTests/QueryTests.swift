@@ -10,12 +10,12 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let scope: MailboxScope
   let failure: MailboxFailure?
 
-  init(_ connection: String, account: String = "test", failure: MailboxFailure? = nil) {
+  init(_ connection: String, account: String = "test", profile: String = "personal", failure: MailboxFailure? = nil) {
     self.failure = failure
-    scope = .init(account: account, connection: connection, epoch: "1", generation: "session", profile: "personal")
+    scope = .init(account: account, connection: connection, epoch: "1", generation: "session", profile: profile)
   }
 
-  func worker() -> MailboxWorker { MailboxWorker(mailbox: self, profile: "personal") }
+  func worker() -> MailboxWorker { MailboxWorker(mailbox: self, profile: scope.profile ?? "personal") }
 
   private func row(_ id: String) -> InboxMessage {
     InboxMessage(id: id, threadId: "shared", sender: "Óliver", address: "oliver@example.org",
@@ -486,22 +486,33 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
 #endif
 
 // Simulate two installations. The v1 bytes and record versions survive reopening either store.
-@MainActor private final class Collections: CollectionOperations {
+@Observable @MainActor private final class Collections: CollectionOperations {
   let account: MailboxScope.Account
   var files = [MailCollection: StoredPreferences]()
   var records = [MailCollection: [CollectionRecord]]()
+  var offline = false
+  var rejectNext = false
+  var holdNext = false
+  var paused: CheckedContinuation<Void, Never>?
   init(_ scope: MailboxScope) { account = scope.account }
 
   func open(_ file: MailCollection) -> StoredPreferences { files[file] ?? (0, nil) }
-  func save(_ file: MailCollection, document: String, expected: Int) throws -> Int {
+  func save(_ file: MailCollection, document: String, expected: Int) async throws -> Int {
+    await Task.yield()
     guard open(file).revision == expected else { throw SyncFailure.changed }
     files[file] = (expected + 1, document)
     return expected + 1
   }
-  func pull(_ file: MailCollection, known: [String]) -> (records: [CollectionRecord], unreadable: [String]) {
-    (records[file] ?? [], [])
+  func pull(_ file: MailCollection, known: [String]) throws -> (records: [CollectionRecord], unreadable: [String]) {
+    if offline { throw MailboxFailure.unavailable }
+    return (records[file] ?? [], [])
   }
-  func push(_ file: MailCollection, id: String, version: Int, content: String, expected: Double?) throws -> Double? {
+  func push(_ file: MailCollection, id: String, version: Int, content: String, expected: Double?) async throws -> Double? {
+    if holdNext {
+      holdNext = false
+      await withCheckedContinuation { paused = $0 }
+    }
+    if rejectNext { rejectNext = false; return nil }
     guard records[file]?.first(where: { $0.id == id })?.updatedAt == expected else { return nil }
     records[file, default: []].removeAll { $0.id == id }
     records[file, default: []].append((id, version, Double(version), content))
@@ -518,17 +529,59 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let one = try #require(rows.first { $0.id.thread.scope == first.scope })
   let two = try #require(rows.first { $0.id.thread.scope == second.scope })
   let vault = Collections(first.scope)
-  let pins = MobilePins(vault: vault)
-  await pins.refresh(mailboxes)
-  try await pins.toggle(one, in: mailboxes)
+  let pins = MobilePins(vault: vault, workers: workers)
+  await pins.reconnect()
+  try await pins.set(one, pinned: true, in: mailboxes)
+  try await pins.set(one, pinned: true, in: mailboxes) // A second window invoked an old Pin menu.
+  await pins.reconnect()
   #expect(pins.state(one) == true && pins.state(two) == false)
-  let reopened = MobilePins(vault: vault)
-  await reopened.refresh(mailboxes)
+  let reopened = MobilePins(vault: vault, workers: workers)
+  await reopened.reconnect()
   #expect(reopened.state(one) == true && reopened.state(two) == false)
-  await #expect(throws: MailboxFailure.invalidated) { try await reopened.toggle(one, in: [mailboxes[1]]) }
-  try await reopened.toggle(one, in: mailboxes)
+  await #expect(throws: MailboxFailure.invalidated) { try await reopened.set(one, pinned: false, in: [mailboxes[1]]) }
+  try await reopened.set(one, pinned: false, in: mailboxes)
   #expect(reopened.state(one) == false)
   await window.close()
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func mobilePinsRetryOfflineProfilesAndEditsDuringPush() async throws {
+  let first = Offline("one"), second = Offline("two", profile: "work")
+  let workers = [first.worker(), second.worker()]
+  let mailboxes = workers.map { InboxConnection(address: $0.scope.connection.id, worker: $0) {} }
+  let personal = try SearchCoordinator(account: first.scope.account, profile: "personal", workers: workers)
+  let work = try SearchCoordinator(account: first.scope.account, profile: "work", workers: workers)
+  let one = try #require(try await personal.project(.inboxes).rows.first)
+  let two = try #require(try await work.project(.inboxes).rows.first)
+  let vault = Collections(first.scope)
+  vault.offline = true
+  let pins = MobilePins(vault: vault, workers: workers)
+  await pins.reconnect()
+  let edit = Task { try await pins.set(one, pinned: true, in: [mailboxes[0]]) }
+  try await pins.set(two, pinned: true, in: [mailboxes[1]])
+  try await edit.value
+  await pins.reconnect()
+  #expect(vault.records.isEmpty && pins.state(one) == true && pins.state(two) == true)
+
+  // The account poll retries both Profiles even with no foreground window for Work.
+  vault.offline = false
+  vault.rejectNext = true
+  await pins.reconnect()
+  #expect(Set(vault.records[.pins, default: []].map(\.id)) == ["one", "two"])
+
+  vault.holdNext = true
+  try await pins.set(one, pinned: false, in: [mailboxes[0]])
+  try await waitFor { vault.paused != nil }
+  try await pins.set(one, pinned: true, in: [mailboxes[0]])
+  vault.paused?.resume()
+  vault.paused = nil
+  try await waitFor { vault.records[.pins]?.first(where: { $0.id == "one" })?.version == 3 }
+  let remote = Collections(first.scope)
+  remote.records = vault.records
+  let other = MobilePins(vault: remote, workers: workers)
+  await other.reconnect()
+  #expect(other.state(one) == true && other.state(two) == true)
+  await personal.close()
+  await work.close()
 }
 
 @Test @MainActor func savedSearchConflictsAndPinsStayScoped() async throws {

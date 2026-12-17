@@ -936,7 +936,10 @@ message selected and no field focused, Delete moves it to Trash and
 Shift-Command-U toggles its read state when the mailbox permits. Shift-L,
 the reader toolbar, the row menu and Commands toggle the selected Thread’s
 Pin. Windows share Pins within one account runtime. Registration stores
-edits in the encrypted collection before syncing. The synthetic pilot keeps
+edits in the encrypted collection before syncing. Windows serialize local
+Pin edits and share a sync pass. An edit during that pass requests another
+pass, and foreground polling retries offline edits across all Profiles.
+The synthetic pilot keeps
 Pins in memory. Move to… stays visible with a reason while the reader has
 no folder picker. Snooze remains unavailable. The pilot has no delivery
 service or access to personal files.

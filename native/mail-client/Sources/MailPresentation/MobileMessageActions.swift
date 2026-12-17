@@ -13,7 +13,24 @@
     @State private var confirm = false
     @State private var request: OutboxEntry?
 
+    private var canMarkRead: Bool {
+      guard let row = scene.inbox.selected else { return false }
+      return !scene.inbox.readOnly && scene.inbox.canMarkRead(row)
+    }
+
+    private var canDelete: Bool {
+      guard showsDelete, !scene.inbox.readOnly, let row = scene.inbox.selected else { return false }
+      return scene.inbox.snapshot?.canTrash(row) == true
+    }
+
     var body: some View {
+      if UIDevice.current.userInterfaceIdiom == .pad || canMarkRead || canDelete
+        || reader.unsubscribe != nil || !reader.attachments.isEmpty {
+        menu
+      }
+    }
+
+    private var menu: some View {
       Menu("More", systemImage: "ellipsis") {
         if UIDevice.current.userInterfaceIdiom == .pad {
           Section {
@@ -22,15 +39,15 @@
             }
           }
         }
-        if let row = scene.inbox.selected, !scene.inbox.readOnly {
+        if let row = scene.inbox.selected, canMarkRead || canDelete {
           Section {
-            if scene.inbox.canMarkRead(row) {
+            if canMarkRead {
               Button(row.message.unread ? "Mark as Read" : "Mark as Unread",
                 systemImage: row.message.unread ? "envelope" : "envelope.badge") {
                 scene.inbox.change(.toggleRead, row.id)
               }
             }
-            if showsDelete, scene.inbox.snapshot?.canTrash(row) == true {
+            if canDelete {
               Button("Delete", systemImage: "trash", role: .destructive) { scene.inbox.change(.trash, row.id) }
             }
           }

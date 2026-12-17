@@ -84,18 +84,22 @@ struct InboxFilter: Equatable {
 
 /// One cache per signed-in runtime, shared by its windows. The offline pilot keeps pins in memory.
 @Observable public final class MobilePins {
-  private let vault: (any CollectionOperations)?
+  private let stores: [String: MailCollections]?
   private var values = [String: Set<MailboxProjection.PinID>]()
   private var saving = Set<MailboxProjection.PinID>()
   private var revisions = [String: Int]()
+  private var syncing: Task<Void, Never>?
+  private var requested = false
 
-  public init(vault: (any CollectionOperations)? = nil) {
-    self.vault = vault
+  public init() { stores = nil }
+
+  public init(vault: any CollectionOperations, workers: [MailboxWorker]) {
+    stores = MailCollections.forAccount(vault, workers: workers)
   }
 
   func state(_ row: MailboxProjection.Row) -> Bool? {
     guard !saving.contains(row.pin) else { return nil }
-    return values[row.id.thread.profile]?.contains(row.pin) ?? (vault == nil ? false : nil)
+    return values[row.id.thread.profile]?.contains(row.pin) ?? (stores == nil ? false : nil)
   }
 
   private func load(_ store: MailCollections, profile: String) async {
@@ -105,34 +109,45 @@ struct InboxFilter: Equatable {
     if revisions[profile] == revision { values[profile] = pins }
   }
 
-  func refresh(_ mailboxes: [InboxConnection]) async {
-    guard let vault, let profile = mailboxes.first?.profile else { return }
-    let store = MailCollections(vault, profile: profile, workers: mailboxes.map(\.worker))
-    await load(store, profile: profile)
-    // Local edits survive an offline sync and are retried on reconnect.
-    try? await store.synchronizePins()
-    await load(store, profile: profile)
+  // Every account poll retries offline edits, even if no window shows their Profile.
+  public func reconnect() async {
+    guard let stores else { return }
+    requested = true
+    if let syncing { await syncing.value; return }
+    let task = Task {
+      defer { syncing = nil }
+      while requested {
+        requested = false
+        for (profile, store) in stores {
+          if values[profile] == nil { await load(store, profile: profile) }
+          do { try await store.synchronizePins() }
+          catch SyncFailure.changed { try? await store.synchronizePins() }
+          catch { /* The next account poll retries from the durable document. */ }
+          await load(store, profile: profile)
+        }
+      }
+    }
+    syncing = task
+    await task.value
   }
 
-  func toggle(_ row: MailboxProjection.Row, in mailboxes: [InboxConnection]) async throws {
-    guard let prior = state(row), mailboxes.contains(where: { $0.worker.scope == row.id.thread.scope }) else {
+  func set(_ row: MailboxProjection.Row, pinned: Bool, in mailboxes: [InboxConnection]) async throws {
+    guard mailboxes.contains(where: { $0.worker.scope == row.id.thread.scope }) else {
       throw MailboxFailure.invalidated
     }
+    guard state(row) == !pinned else { return }
     let profile = row.id.thread.profile
     saving.insert(row.pin)
     defer { saving.remove(row.pin) }
-    if let vault {
-      let store = MailCollections(vault, profile: profile, workers: mailboxes.map(\.worker))
-      try await store.pin(row.pin, pinned: !prior)
+    if let stores {
+      guard let store = stores[profile] else { throw MailboxFailure.invalidated }
+      try await store.pin(row.pin, pinned: pinned)
       await load(store, profile: profile)
-      Task {
-        try? await store.synchronizePins()
-        await load(store, profile: profile)
-      }
-    } else if prior {
-      values[profile]?.remove(row.pin)
-    } else {
+      Task { await reconnect() }
+    } else if pinned {
       values[profile, default: []].insert(row.pin)
+    } else {
+      values[profile]?.remove(row.pin)
     }
   }
 }
@@ -142,12 +157,11 @@ struct InboxFilter: Equatable {
   let pins: MobilePins
   var pinError: String?
 
-  func togglePin(_ row: MailboxProjection.Row) {
-    guard !retired, let pinned = pins.state(row) else { return }
+  func setPin(_ row: MailboxProjection.Row, pinned: Bool) {
     Task {
-      guard !retired, pins.state(row) == pinned else { return }
-      do { try await pins.toggle(row, in: profileMailboxes) }
-      catch { pinError = catalog.text(pinned ? "pins.unpinFailed" : "pins.pinFailed") }
+      guard !retired, inbox.snapshot?.rows.contains(where: { $0.id == row.id }) == true else { return }
+      do { try await pins.set(row, pinned: pinned, in: profileMailboxes) }
+      catch { pinError = catalog.text(pinned ? "pins.pinFailed" : "pins.unpinFailed") }
     }
   }
 

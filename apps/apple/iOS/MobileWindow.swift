@@ -31,6 +31,7 @@
           let refresh = session.refresh, refresh.workers.first?.scope.account == current.account {
           if runtime !== refresh { pins = nil }
           runtime = refresh
+          if let pins { Task { await pins.reconnect() } }
         } else {
           runtime = nil
           pins = nil
@@ -39,9 +40,9 @@
       }
 
       func pins(for account: MailboxScope.Account, using adapter: AppleSession) throws -> MobilePins {
-        guard account == runtime?.workers.first?.scope.account else { throw SessionFailure.unavailable }
+        guard let runtime, account == runtime.workers.first?.scope.account else { throw SessionFailure.unavailable }
         if let pins { return pins }
-        let opened = MobilePins(vault: try adapter.collections(account: account))
+        let opened = MobilePins(vault: try adapter.collections(account: account), workers: runtime.workers)
         pins = opened
         return opened
       }

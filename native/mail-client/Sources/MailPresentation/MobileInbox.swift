@@ -199,7 +199,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         }
         .sheet(isPresented: $scene.draftList) { DraftList(scene: scene) }
         .task(id: phase == .active ? scene.connection.profileBookmark : nil) {
-          if phase == .active { await scene.pins.refresh(scene.profileMailboxes) }
+          if phase == .active { await scene.pins.reconnect() }
         }
         .alert(scene.pinError ?? "", isPresented: Binding(get: { scene.pinError != nil }, set: { if !$0 { scene.pinError = nil } })) {
           Button("OK") {}
@@ -438,7 +438,7 @@ nonisolated func commandMatches(_ query: String, title: String, keywords: String
         if current, let row = inbox.selected, let pinned = scene.pins.state(row) {
           let action = pinned ? "unpin" : "pin"
           rows.append(Command(group: group, title: scene.catalog.text("contextMenu." + action),
-            symbol: pinned ? "pin.slash" : "pin", shortcut: "⇧L", action: { scene.togglePin(row) },
+            symbol: pinned ? "pin.slash" : "pin", shortcut: "⇧L", action: { scene.setPin(row, pinned: !pinned) },
             keywords: scene.catalog.text("commands.keywords." + action)))
         }
         if current, let target, !inbox.readOnly, let row = inbox.selected, inbox.canMarkRead(row) {

@@ -156,6 +156,24 @@ private func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
 }
 
 @MainActor public final class MailCollections {
+  // Profiles in one account edit a single encrypted document. Hold this queue
+  // only from local read to commit, never across a network request.
+  @MainActor private final class PinWrites {
+    var busy = false
+    var pending = [CheckedContinuation<Void, Never>]()
+
+    func acquire() async {
+      if busy { await withCheckedContinuation { pending.append($0) } }
+      else { busy = true }
+    }
+
+    func release() {
+      if pending.isEmpty { busy = false }
+      else { pending.removeFirst().resume() }
+    }
+  }
+
+  private var writes = PinWrites()
   private let vault: any CollectionOperations
   private let profile: String
   private let scopes: [MailboxScope]
@@ -166,6 +184,16 @@ private func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
     scopes = workers.filter {
       $0.scope.account == vault.account && $0.owner.profile == profile && ($0.scope.profile ?? profile) == profile
     }.map(\.scope)
+  }
+
+  package static func forAccount(_ vault: any CollectionOperations, workers: [MailboxWorker]) -> [String: MailCollections] {
+    let writes = PinWrites()
+    let profiles = Set(workers.filter { $0.scope.account == vault.account }.map { $0.owner.profile })
+    return Dictionary(uniqueKeysWithValues: profiles.map { profile in
+      let store = MailCollections(vault, profile: profile, workers: workers)
+      store.writes = writes
+      return (profile, store)
+    })
   }
 
   private func read() async throws -> (Searches, Int) {
@@ -222,6 +250,9 @@ private func decode<T: Codable>(_ type: T.Type, _ text: String) throws -> T {
 
   public func pin(_ thread: MailboxProjection.PinID, pinned: Bool) async throws {
     guard scopes.contains(thread.scope), thread.profile == profile, !thread.key.isEmpty else { throw SyncFailure.rejected }
+    await writes.acquire()
+    defer { writes.release() }
+    try Task.checkCancellation()
     let connection = thread.scope.connection.id
     let stored = try await vault.open(.pins)
     var doc = try stored.document.map { try decode(Pins.self, $0) } ?? Pins()
@@ -269,9 +300,23 @@ extension MailCollections {
   package func synchronizePins() async throws {
     let known = Set(scopes.map(\.connection.id))
     let pull = try await vault.pull(.pins, known: Array(known))
+    let updates = try await mergePins(known: known, pull: pull)
+    for (record, prior) in updates {
+      guard try await vault.push(.pins, id: record.connection, version: (prior?.version ?? 0) + 1,
+        content: encoded(record), expected: prior?.updatedAt) != nil else { throw SyncFailure.changed }
+    }
+  }
+
+  private func mergePins(known: Set<String>, pull: (records: [CollectionRecord], unreadable: [String])) async throws
+    -> [(Pins.Record, CollectionRecord?)]
+  {
+    await writes.acquire()
+    defer { writes.release() }
+    try Task.checkCancellation()
     let stored = try await vault.open(.pins)
     var doc = try stored.document.map { try decode(Pins.self, $0) } ?? Pins()
-    var writes = [(Pins.Record, CollectionRecord?)]()
+    var changed = false
+    var updates = [(Pins.Record, CollectionRecord?)]()
     for id in known.subtracting(pull.unreadable) {
       let row = pull.records.first { $0.id == id }
       var remote = [Pins.Change]()
@@ -281,16 +326,15 @@ extension MailCollections {
           record.changes.allSatisfy({ !$0.thread.isEmpty }) else { continue }
         remote = record.changes
       }
+      let local = doc.changes(id).sorted { $0.thread < $1.thread }
       doc.merge(id, remote)
       let changes = doc.changes(id).sorted { $0.thread < $1.thread }
+      if local != changes { changed = true }
       if changes != remote.sorted(by: { $0.thread < $1.thread }) {
-        writes.append((.init(connection: id, changes: changes), row))
+        updates.append((.init(connection: id, changes: changes), row))
       }
     }
-    _ = try await vault.save(.pins, document: encoded(doc), expected: stored.revision)
-    for (record, prior) in writes {
-      guard try await vault.push(.pins, id: record.connection, version: (prior?.version ?? 0) + 1,
-        content: encoded(record), expected: prior?.updatedAt) != nil else { throw SyncFailure.changed }
-    }
+    if changed { _ = try await vault.save(.pins, document: encoded(doc), expected: stored.revision) }
+    return updates
   }
 }

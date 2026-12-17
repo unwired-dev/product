@@ -121,7 +121,7 @@ struct Reader<Document: View>: View {
               .keyboardShortcut("u", modifiers: [.command, .shift]).hiddenShortcut()
           }
           if let pinned = mobile.pins.state(row) {
-            Button(mobile.catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin")) { mobile.togglePin(row) }
+            Button(mobile.catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin")) { mobile.setPin(row, pinned: !pinned) }
               .keyboardShortcut("l", modifiers: .shift).hiddenShortcut()
           }
           if !model.saving, !model.readOnly, model.snapshot?.canTrash(row) == true {
@@ -171,7 +171,7 @@ struct Reader<Document: View>: View {
           if let row = model.selected, let pinned = mobile.pins.state(row) {
             ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
               Button(mobile.catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin"),
-                systemImage: pinned ? "pin.fill" : "pin") { mobile.togglePin(row) }
+                systemImage: pinned ? "pin.fill" : "pin") { mobile.setPin(row, pinned: !pinned) }
                 .disabled(mobile.composer != nil)
             }
           }

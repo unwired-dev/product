@@ -310,7 +310,7 @@ struct MailWindow<Document: View>: View {
 
   private func refresh() async {
     #if os(iOS)
-      if let mobile { Task { await mobile.pins.refresh(mobile.profileMailboxes) } }
+      if let mobile { Task { await mobile.pins.reconnect() } }
       if let mobile, mobile.combined {
         if await model.refreshSearch(profile: mobile.connection.profile, connections: mobile.profileMailboxes),
           mobile.inbox === model { attempt += 1 }
@@ -647,7 +647,7 @@ struct MailWindow<Document: View>: View {
         Button("Open", systemImage: "envelope.open") { model.select(row.id) }
         if let mobile, let pinned = mobile.pins.state(row) {
           Button(mobile.catalog.text(pinned ? "contextMenu.unpin" : "contextMenu.pin"),
-            systemImage: pinned ? "pin.slash" : "pin") { mobile.togglePin(row) }
+            systemImage: pinned ? "pin.slash" : "pin") { mobile.setPin(row, pinned: !pinned) }
         }
         if !model.readOnly {
           if model.canMarkRead(row) {
