@@ -106,8 +106,7 @@
       if let worker = reconnectDuringRead {
         reconnectDuringRead = nil
         cacheOnly = false
-        do { try await worker.reconnect() }
-        catch { throw .unavailable }
+        do { try await worker.reconnect() } catch { throw .unavailable }
       }
       return snapshot
     }
@@ -122,7 +121,9 @@
         document: file.document, cacheOnly: cacheOnly)
     }
 
-    func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure) -> MailboxRevision {
+    func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure)
+      -> MailboxRevision
+    {
       let current = try stored()
       guard !cacheOnly, current.revision.scope == expectedRevision.scope else { throw .invalidated }
       guard current.revision == expectedRevision else { throw .conflict }
@@ -132,7 +133,8 @@
         if expectedRevision.number == 0 {
           page = unread(latest)
         } else if latest.contains(#""messages":[]"#) {
-          page = latest.replacingOccurrences(of: #""messages":[]"#, with: #""messages":[\#(unread(message("132")))]"#)
+          page = latest.replacingOccurrences(
+            of: #""messages":[]"#, with: #""messages":[\#(unread(message("132")))]"#)
         } else {
           page = latest.replacingOccurrences(of: #""historyId":"2""#, with: #""historyId":"3""#)
         }
@@ -140,13 +142,16 @@
         throw .conflict
       }
       let file = File(revision: expectedRevision.number + 1, document: document)
-      do { try JSONEncoder().encode(file).write(to: url, options: .atomic) }
-      catch { throw .unavailable }
+      do { try JSONEncoder().encode(file).write(to: url, options: .atomic) } catch {
+        throw .unavailable
+      }
       return MailboxRevision(scope: scope, number: file.revision)
     }
 
     private var beforeHistory: (@Sendable () async throws -> Void)?
-    func duringHistory(_ action: @escaping @Sendable () async throws -> Void) { beforeHistory = action }
+    func duringHistory(_ action: @escaping @Sendable () async throws -> Void) {
+      beforeHistory = action
+    }
 
     func request(_ request: GmailRequest) async throws(MailboxFailure) -> GmailReply {
       guard valid, !cacheOnly else { throw .invalidated }
@@ -158,21 +163,27 @@
           do { try await action() } catch { throw .unavailable }
         }
         let next = id == "1" ? "2" : "3"
-        return GmailReply(status: 200, body: """
-          {"historyId":"\(next)","history":[{"id":"\(next)","labelsAdded":[{"message":{"id":"132"}}]}]}
-          """)
+        return GmailReply(
+          status: 200,
+          body: """
+            {"historyId":"\(next)","history":[{"id":"\(next)","labelsAdded":[{"message":{"id":"132"}}]}]}
+            """)
       case .metadata(let id) where id.threadId.isEmpty:
         let labels = await provider.inInbox ? #"["INBOX","UNREAD"]"# : "[]"
-        return GmailReply(status: 200, body: """
-          {"id":"132","threadId":"original","internalDate":"1797242400001","labelIds":\(labels)}
-          """)
+        return GmailReply(
+          status: 200,
+          body: """
+            {"id":"132","threadId":"original","internalDate":"1797242400001","labelIds":\(labels)}
+            """)
       default: break
       }
       if replaceAtDispatch, case .modify = request { await provider.recreate() }
       let reply = try await provider.request(request)
       guard restoreUnread, case .modify(_, ["INBOX"], []) = request else { return reply }
-      return GmailReply(status: reply.status, body: reply.body.replacingOccurrences(
-        of: #"["INBOX"]"#, with: #"["INBOX","UNREAD","STARRED"]"#))
+      return GmailReply(
+        status: reply.status,
+        body: reply.body.replacingOccurrences(
+          of: #"["INBOX"]"#, with: #"["INBOX","UNREAD","STARRED"]"#))
     }
   }
 
@@ -185,18 +196,24 @@
     #"{"id":"\#(id)","threadId":"original","sender":"","address":"","subject":"","preview":"","receivedAt":"2026-12-14T10:00:00.001Z","unread":false,"labels":["INBOX"]}"#
   }
 
-  private func seed(_ url: URL, target: String, count: Int = 1, initiallyUnread: Bool = false) throws {
+  private func seed(_ url: URL, target: String, count: Int = 1, initiallyUnread: Bool = false)
+    throws
+  {
     let messages = (0..<count).map { index in
       let id = index == 0 ? target : "m\(index)"
       return message(id)
     }
-    let document = #"{"version":1,"messages":[\#(messages.joined(separator: ","))],"checkpoint":{"kind":"current","historyId":"1"}}"#
+    let document =
+      #"{"version":1,"messages":[\#(messages.joined(separator: ","))],"checkpoint":{"kind":"current","historyId":"1"}}"#
     let file = Mailbox.File(revision: 0, document: initiallyUnread ? unread(document) : document)
     try JSONEncoder().encode(file).write(to: url)
   }
 
-  private func scope(_ connection: String, account: String = "test", epoch: String = "1") -> MailboxScope {
-    MailboxScope(account: account, connection: connection, epoch: epoch, generation: UUID().uuidString)
+  private func scope(_ connection: String, account: String = "test", epoch: String = "1")
+    -> MailboxScope
+  {
+    MailboxScope(
+      account: account, connection: connection, epoch: epoch, generation: UUID().uuidString)
   }
 
   private func snapshot(_ inbox: MailboxWorker.Inbox) async throws -> MailboxWorker.Snapshot {
@@ -218,7 +235,9 @@
     let a = Task { await first.observe(profile: "personal") }
     let b = Task { await second.observe(profile: "personal") }
     defer { a.cancel(); b.cancel() }
-    while first.snapshot == nil || second.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
+    while first.snapshot == nil || second.snapshot == nil {
+      try await Task.sleep(for: .milliseconds(5))
+    }
     first.select(first.snapshot?.rows.first { $0.message.id == "132" }?.id)
     second.select(second.snapshot?.rows.first { $0.message.id == "m1" }?.id)
     while first.body == nil || second.body == nil { try await Task.sleep(for: .milliseconds(5)) }
@@ -239,10 +258,14 @@
     a.cancel()
     await a.value
     #expect(!first.canUndo && !first.canArchive)
-    await #expect(throws: MailboxFailure.invalidated) { try await worker.reader(stale, in: observing) }
+    await #expect(throws: MailboxFailure.invalidated) {
+      try await worker.reader(stale, in: observing)
+    }
     let remaining = try #require(try await snapshot(observing).rows.first)
     await worker.close(observing)
-    await #expect(throws: MailboxFailure.invalidated) { try await worker.reader(remaining, in: observing) }
+    await #expect(throws: MailboxFailure.invalidated) {
+      try await worker.reader(remaining, in: observing)
+    }
     try await worker.reconnect()
     #expect(await provider.effects == 1)
   }
@@ -252,7 +275,8 @@
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: url) }
     try seed(url, target: "132", count: 2)
-    let owner = MailboxScope(account: "account", connection: "home", epoch: "1", generation: "g", profile: "personal")
+    let owner = MailboxScope(
+      account: "account", connection: "home", epoch: "1", generation: "g", profile: "personal")
     let provider = ArchiveTranscript(scope: owner, target: "132", replies: [])
     let mailbox = Mailbox(scope: owner, provider: provider, url: url)
     let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
@@ -277,7 +301,9 @@
     await session.task?.value
     fixture.resume()
     await old?.value
-    guard case .preview(let preview) = session.state else { Issue.record("Lost translation"); return }
+    guard case .preview(let preview) = session.state else {
+      Issue.record("Lost translation"); return
+    }
     #expect(fixture.cancelled && preview.text == "Hallo")
     #expect(fixture.translations == ["Letter m1"] && model.body?.plainText == "Letter m1")
     #expect(await provider.requests == 0)
@@ -287,7 +313,8 @@
 
   @Test(arguments: MacInboxFixture.allCases)
   func macDesignInboxOpensWithMoveDestinations(_ fixture: MacInboxFixture) throws {
-    let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures/archive-v1.json")
+    let file = URL(filePath: #filePath).deletingLastPathComponent().appending(
+      path: "../Fixtures/archive-v1.json")
     let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: file))
     let seed = try fixture.seed(trace: trace)
     let owner = MailboxOwner(fixture.scope, profile: fixture.rawValue)
@@ -301,14 +328,18 @@
     let empty = try fixture.seed(trace: trace, empty: true)
     #expect(try InboxState.decode(empty.document, owner: owner, graph: false).messages.isEmpty)
     #expect(empty.bodies.isEmpty)
-    #expect(inbox.labels?.map(\.name) == (fixture == .personal ? ["Receipts", "Travel"] : ["Family"]))
+    #expect(
+      inbox.labels?.map(\.name) == (fixture == .personal ? ["Receipts", "Travel"] : ["Family"]))
   }
 
   @Test func macPilotSeedsDraftsOnlyForThePopulatedDesignAccount() throws {
-    let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures/archive-v1.json")
+    let file = URL(filePath: #filePath).deletingLastPathComponent().appending(
+      path: "../Fixtures/archive-v1.json")
     let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: file))
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    let empty = try MacInboxFixture.allCases.map { try $0.provider(trace: trace, directory: directory, empty: true).scope }
+    let empty = try MacInboxFixture.allCases.map {
+      try $0.provider(trace: trace, directory: directory, empty: true).scope
+    }
     let populated = MacInboxFixture.allCases.map(\.scope)
     #expect(Set(empty.map(\.account)).isDisjoint(with: populated.map(\.account)))
     #expect(MacInboxFixture.draftScopes(for: empty) == empty)
@@ -318,8 +349,10 @@
     #expect(MacInboxFixture.seedsDrafts(for: populated))
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor func macArchiveDestinationFollowsOnlyTheSelectedConnection() async throws {
-    let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures/archive-v1.json")
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func macArchiveDestinationFollowsOnlyTheSelectedConnection() async throws {
+    let file = URL(filePath: #filePath).deletingLastPathComponent().appending(
+      path: "../Fixtures/archive-v1.json")
     let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: file))
     let seed = try MacInboxFixture.personal.seed(trace: trace)
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -346,7 +379,8 @@
     let watch = Task { await inbox.observe() }
     defer { watch.cancel() }
     while inbox.model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
-    let id = try #require(inbox.model.snapshot?.rows.first { $0.id.thread.scope.connection.id == "two" }?.id)
+    let id = try #require(
+      inbox.model.snapshot?.rows.first { $0.id.thread.scope.connection.id == "two" }?.id)
     inbox.model.select(id)
     inbox.run(.goToArchive)
     #expect(inbox.showingArchive && inbox.selectedID == nil)
@@ -360,7 +394,8 @@
     inbox.model.select(archived)
     let place = try #require(inbox.place)
     #expect(place.view.mailbox == "two" && place.view.folder == "ARCHIVED")
-    let restored = try #require(MacInbox(profile: "personal", connections: accounts, restoring: place))
+    let restored = try #require(
+      MacInbox(profile: "personal", connections: accounts, restoring: place))
     let reopened = Task { await restored.observe() }
     defer { reopened.cancel() }
     while restored.model.snapshot == nil { try await Task.sleep(for: .milliseconds(5)) }
@@ -373,11 +408,13 @@
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures/archive-v1.json")
+    let file = URL(filePath: #filePath).deletingLastPathComponent().appending(
+      path: "../Fixtures/archive-v1.json")
     let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: file))
     let fixture = MacInboxFixture.personal
     let seed = try fixture.seed(trace: trace)
-    let cached = try JSONDecoder().decode(CachedBody.self, from: Data(try #require(seed.bodies["132"]).utf8))
+    let cached = try JSONDecoder().decode(
+      CachedBody.self, from: Data(try #require(seed.bodies["132"]).utf8))
     #expect(cached.headers?.responseFields["to"]?.contains(fixture.address) == true)
     let provider = try fixture.provider(trace: trace, directory: directory)
     let id = GmailMessageID(scope: fixture.scope, id: "132", threadId: "original")
@@ -388,7 +425,9 @@
     let reopened = try fixture.provider(trace: trace, directory: directory)
     #expect(try await reopened.request(.metadata(id)).body.contains("Label_1"))
     let undone = try await reopened.request(.modify(id, add: ["INBOX"], remove: ["Label_1"]))
-    #expect(!undone.body.contains("UNREAD") && undone.body.contains("INBOX") && !undone.body.contains("Label_1"))
+    #expect(
+      !undone.body.contains("UNREAD") && undone.body.contains("INBOX")
+        && !undone.body.contains("Label_1"))
   }
 
   @Test func signedTraceKeepsUnreadThroughLostRepliesAndRestart() async throws {
@@ -400,12 +439,18 @@
     let provider = try trace.provider(for: scenario, directory: directory)
     let target = GmailMessageID(scope: provider.scope, id: "132", threadId: "original")
     // A failed write must not consume a lost reply or publish the Archive to Refresh.
-    await #expect(throws: MailboxFailure.unavailable) { try await provider.request(.modify(target, add: [], remove: ["INBOX"])) }
+    await #expect(throws: MailboxFailure.unavailable) {
+      try await provider.request(.modify(target, add: [], remove: ["INBOX"]))
+    }
     #expect(try await provider.request(.metadata(target)).body.contains("INBOX"))
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
-    await #expect(throws: MailboxFailure.unavailable) { try await provider.request(.modify(target, add: [], remove: ["INBOX"])) }
-    await #expect(throws: MailboxFailure.unavailable) { try await provider.request(.modify(target, add: ["INBOX"], remove: [])) }
+    await #expect(throws: MailboxFailure.unavailable) {
+      try await provider.request(.modify(target, add: [], remove: ["INBOX"]))
+    }
+    await #expect(throws: MailboxFailure.unavailable) {
+      try await provider.request(.modify(target, add: ["INBOX"], remove: []))
+    }
     let reopened = try trace.provider(for: scenario, directory: directory)
     let id = GmailMessageID(scope: reopened.scope, id: "132", threadId: "original")
     let reply = try await reopened.request(.metadata(id))
@@ -429,7 +474,8 @@
       defer { try? FileManager.default.removeItem(at: url) }
       try seed(url, target: trace.target, count: trace.messages)
       let owner = scope(scenario.connection, account: trace.account)
-      let provider = ArchiveTranscript(scope: owner, target: trace.target, replies: scenario.replies)
+      let provider = ArchiveTranscript(
+        scope: owner, target: trace.target, replies: scenario.replies)
       var mailbox = Mailbox(scope: owner, provider: provider, url: url)
       let clock = Mutex(trace.start)
       func worker(_ mailbox: Mailbox) -> MailboxWorker {
@@ -442,7 +488,8 @@
         let expected = try #require(trace.expected[step.expect])
         switch step.command {
         case .archive:
-          let row = try #require(try await snapshot(inbox).rows.first { $0.message.id == trace.target })
+          let row = try #require(
+            try await snapshot(inbox).rows.first { $0.message.id == trace.target })
           undo = try await engine.archive(row, in: inbox)
         case .undo:
           try await engine.undo(try #require(undo), in: inbox)
@@ -455,8 +502,9 @@
         case .reconnect:
           await mailbox.offline(false)
         }
-        do { try await engine.reconnect() }
-        catch MailboxFailure.unavailable where !expected.pending.isEmpty {}
+        do { try await engine.reconnect() } catch MailboxFailure.unavailable
+          where !expected.pending.isEmpty
+        {}
         let visible = try await snapshot(inbox)
         let saved = try await mailbox.read()
         let bytes = Data(try #require(saved.document).utf8)
@@ -609,7 +657,8 @@
     defer { try? FileManager.default.removeItem(at: url) }
     try seed(url, target: "132")
     let owner = scope("pendingUndo")
-    let provider = ArchiveTranscript(scope: owner, target: "132", replies: [lostReply ? .lost : .ok, .offline])
+    let provider = ArchiveTranscript(
+      scope: owner, target: "132", replies: [lostReply ? .lost : .ok, .offline])
     let mailbox = Mailbox(scope: owner, provider: provider, url: url)
     let worker = MailboxWorker(mailbox: mailbox, profile: "personal")
     let inbox = try await worker.open(profile: "personal")
@@ -659,11 +708,12 @@
     try await worker.reconnect()
     let result = try await snapshot(inbox)
     let restored = try #require(result.rows.first)
-    let labels = switch source {
-    case .intake: ["INBOX"]
-    case .reply: ["INBOX", "UNREAD", "STARRED"]
-    case .settlement: ["INBOX", "UNREAD"]
-    }
+    let labels =
+      switch source {
+      case .intake: ["INBOX"]
+      case .reply: ["INBOX", "UNREAD", "STARRED"]
+      case .settlement: ["INBOX", "UNREAD"]
+      }
     #expect(result.pending == 0)
     #expect(restored.message.labels == labels)
     #expect(restored.message.unread == (source != .intake))

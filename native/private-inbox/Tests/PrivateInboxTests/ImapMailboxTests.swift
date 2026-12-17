@@ -56,7 +56,8 @@ final class ControlledImap: ImapProvider, @unchecked Sendable {
   {
     try record("history \(request.folder) \(request.below ?? 0)", password)
     return ImapHistoryPage(
-      uidValidity: 7, uidNext: 12, total: Self.messages.count, messages: Self.messages, below: 1, present: request.known)
+      uidValidity: 7, uidNext: 12, total: Self.messages.count, messages: Self.messages, below: 1,
+      present: request.known)
   }
   func headers(
     _ account: ImapAccount, password: String, folder: String, uidValidity: UInt32, uids: [UInt32]
@@ -81,7 +82,9 @@ final class ControlledImapSession: ImapSession, @unchecked Sendable {
   private var issued: [String] = []
   private let sentFolder: Bool
   private let didMove: (@MainActor @Sendable () throws -> Void)?
-  init(hold: Bool, sentFolder: Bool = false, didMove: (@MainActor @Sendable () throws -> Void)? = nil) {
+  init(
+    hold: Bool, sentFolder: Bool = false, didMove: (@MainActor @Sendable () throws -> Void)? = nil
+  ) {
     self.hold = hold
     self.sentFolder = sentFolder
     self.didMove = didMove
@@ -125,7 +128,8 @@ final class ControlledImapSession: ImapSession, @unchecked Sendable {
     }
     return ImapListing(
       folders: [ImapListedFolder(name: "INBOX", attributes: ["\\HasNoChildren"], delimiter: "/")]
-        + (sentFolder ? [ImapListedFolder(name: "Filed", attributes: ["\\Sent"], delimiter: "/")] : []))
+        + (sentFolder
+          ? [ImapListedFolder(name: "Filed", attributes: ["\\Sent"], delimiter: "/")] : []))
   }
   func select(_ folder: String) async throws -> UInt32 {
     command("select \(folder)")
@@ -205,7 +209,9 @@ extension PrivateInboxTests {
   // An IMAP connection keeps its password in the device record only, never reaches Google, and its
   // reads stay with the connection generation that verified it.
   // A signed-in store over a controlled IMAP server; `cleanup` removes its device records.
-  @MainActor private func imapStore(_ imap: ControlledImap, google: SyntheticGoogleRegistrationProvider)
+  @MainActor private func imapStore(
+    _ imap: ControlledImap, google: SyntheticGoogleRegistrationProvider
+  )
     async throws -> (store: RegistrationStore, cleanup: () -> Void)
   {
     let service = "dev.unwired.registration.tests.\(UUID().uuidString)"
@@ -348,7 +354,9 @@ extension PrivateInboxTests {
     let message = try await store.imapMessage(
       connection: id, address: "alex@example.invalid", generation: generation, folder: "INBOX",
       uidValidity: 7, uid: 11)
-    #expect(message["data"] as? String == Data("Subject: Synthetic\r\n\r\nBody".utf8).base64EncodedString())
+    #expect(
+      message["data"] as? String
+        == Data("Subject: Synthetic\r\n\r\nBody".utf8).base64EncodedString())
     let vault = SessionVault(store)
     let owner = try #require(try store.saved().product?.productAccountId)
     let access = try vault.imapMailbox(account: owner, connection: id, profile: "default")
@@ -432,7 +440,8 @@ extension PrivateInboxTests {
       ("INBOX", .text("", fields: [.from("a\r\nA1 LOGOUT")]), 50),
       ("INBOX", .text(String(repeating: "a", count: 201)), 50), ("INBOX", .text("Synthetic"), 0),
       ("INBOX", .text("Synthetic"), 201), ("Sent", .messageId("m1 copy@example.invalid"), 1),
-      ("Sent", .messageId("m1.example.invalid"), 1), ("Sent", .messageId("<m1@example.invalid>"), 1),
+      ("Sent", .messageId("m1.example.invalid"), 1),
+      ("Sent", .messageId("<m1@example.invalid>"), 1),
       ("Sent", .messageId("m1@example.invalid\r\nA1 LOGOUT"), 1),
       ("Sent", .messageId(String(repeating: "a", count: 285) + "@example.invalid"), 1),
     ] {
@@ -478,7 +487,8 @@ extension PrivateInboxTests {
       smtpPassword: nil)
     #expect(try store.saved().connections.count == 1)
     #expect(try store.saved().connection(id)?.credential == Data("new-password".utf8))
-    #expect(try store.saved().connection(id)?.receipt.account == "imap:imap.example.invalid:993:alex")
+    #expect(
+      try store.saved().connection(id)?.receipt.account == "imap:imap.example.invalid:993:alex")
   }
 
   // A session answers one command at a time, only for the connection generation that opened it, and
@@ -498,7 +508,8 @@ extension PrivateInboxTests {
     var generation = store.mailboxGeneration(id).uuidString
     func open() async throws -> String {
       try #require(
-        try await store.imapOpen(connection: id, address: address, generation: generation)["session"]
+        try await store.imapOpen(connection: id, address: address, generation: generation)[
+          "session"]
           as? String)
     }
     func list(_ session: String, connection: String? = nil, address other: String? = nil)
@@ -519,7 +530,9 @@ extension PrivateInboxTests {
     // An unused session closes by itself.
     store.imapSessionLimits.idle = .milliseconds(30)
     _ = try await open()
-    for _ in 0..<100 where !store.imapHandles.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    for _ in 0..<100 where !store.imapHandles.isEmpty {
+      try await Task.sleep(for: .milliseconds(10))
+    }
     #expect(store.imapHandles.isEmpty)
     try await settled(imap.sessions())
     store.imapSessionLimits.idle = .seconds(60)
@@ -706,7 +719,7 @@ extension PrivateInboxTests {
       connection.start(queue: .global())
       connection.send(
         content: Data("* OK IMAP4rev1 plaintext\r\n".utf8), completion: .contentProcessed { _ in })
-      func receive() {
+      @Sendable func receive() {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, done, _ in
           if let data { received.append(data) }
           if !done { receive() }
@@ -738,7 +751,8 @@ extension PrivateInboxTests {
   // the unchanged native engine and verified TLS, rather than an ImapProvider substitute.
   @Test(.enabled(if: ProcessInfo.processInfo.environment["UNWIRED_IMAP_TLS_TEST_PORT"] != nil))
   func swiftMailReadsVerifiedTLSAndBoundsBodies() async throws {
-    let port = try #require(Int(ProcessInfo.processInfo.environment["UNWIRED_IMAP_TLS_TEST_PORT"] ?? ""))
+    let port = try #require(
+      Int(ProcessInfo.processInfo.environment["UNWIRED_IMAP_TLS_TEST_PORT"] ?? ""))
     let account = try JSONDecoder().decode(
       ImapAccount.self,
       from: Data(#"{"host":"localhost","port":\#(port),"username":"synthetic"}"#.utf8))
@@ -828,14 +842,18 @@ extension PrivateInboxTests {
     #expect(tilde.folders.map(\.name).last == "~")
     #expect(tilde.skippable == ["~", "~*"])
     // A re-login between LIST commands that changes the namespaces refuses the listing.
-    await #expect(throws: RegistrationError.unavailable) { _ = try await refusing("namespace-shift") }
-    #expect(Set(sharedCapabilities.map { $0.uppercased() }).isDisjoint(with: ["MOVE", "UIDPLUS", "IDLE"]))
+    await #expect(throws: RegistrationError.unavailable) {
+      _ = try await refusing("namespace-shift")
+    }
+    #expect(
+      Set(sharedCapabilities.map { $0.uppercased() }).isDisjoint(with: ["MOVE", "UIDPLUS", "IDLE"]))
     // One session examines folders and reads their envelopes and flags, as a synchronization
     // does.
     let reading = try await provider.open(account, password: "synthetic-password")
     do {
       #expect(
-        try await reading.examine("INBOX") == ImapSelection(uidValidity: 7, uidNext: 12, messages: 1))
+        try await reading.examine("INBOX")
+          == ImapSelection(uidValidity: 7, uidNext: 12, messages: 1))
       let newest = try await reading.envelopes(.newest(count: 200, total: 1))
       #expect(newest.map(\.uid) == [11] && newest.first?.subject == "Controlled IMAP")
       // The envelope's own date, an hour before INTERNALDATE.
@@ -880,11 +898,14 @@ extension PrivateInboxTests {
       #expect(try await reading.flags([11]) == [11: ["\\Flagged"]])
       // A large folder whose UIDNEXT has not moved is read by its known flags alone.
       #expect(
-        try await reading.examine("Large") == ImapSelection(uidValidity: 7, uidNext: 512, messages: 500))
+        try await reading.examine("Large")
+          == ImapSelection(uidValidity: 7, uidNext: 512, messages: 500))
       #expect(try await reading.flags([511]) == [511: ["\\Flagged"]])
       // Expunged arrivals advance UIDNEXT too: they are read by UID, never by sequence number,
       // which the server rejects. `UID 12:*` still names the newest message, below 12.
-      #expect(try await reading.examine("Sparse") == ImapSelection(uidValidity: 7, uidNext: 402, messages: 1))
+      #expect(
+        try await reading.examine("Sparse")
+          == ImapSelection(uidValidity: 7, uidNext: 402, messages: 1))
       #expect(try await reading.envelopes(.from(12)).map(\.uid) == [11])
       await reading.close()
     } catch {
@@ -990,7 +1011,8 @@ extension PrivateInboxTests {
         uidValidity: 7, uid: 11, limit: RegistrationStore.imapMessageLimit)
     }
     // The probe's Inbox holds a message once the stalled transfer has started.
-    let probe = try await provider.open(try fixtureAccount("stalled-probe"), password: "synthetic-password")
+    let probe = try await provider.open(
+      try fixtureAccount("stalled-probe"), password: "synthetic-password")
     let deadline = ContinuousClock.now + .seconds(60)
     var started = false
     while !started, ContinuousClock.now < deadline {
@@ -1014,7 +1036,8 @@ extension PrivateInboxTests {
   // servers without MOVE, and without MOVE and UIDPLUS.
   @Test(.enabled(if: ProcessInfo.processInfo.environment["UNWIRED_IMAP_TLS_TEST_PORT"] != nil))
   func swiftMailOrganizesSearchesAndWaitsOverVerifiedTLS() async throws {
-    let port = try #require(Int(ProcessInfo.processInfo.environment["UNWIRED_IMAP_TLS_TEST_PORT"] ?? ""))
+    let port = try #require(
+      Int(ProcessInfo.processInfo.environment["UNWIRED_IMAP_TLS_TEST_PORT"] ?? ""))
     func account(_ user: String) throws -> ImapAccount {
       try JSONDecoder().decode(
         ImapAccount.self,
@@ -1067,7 +1090,9 @@ extension PrivateInboxTests {
     try await organize("no-move") { session in
       _ = try await session.select("INBOX")
       #expect(try await session.copy(11, to: "Unmapped") == nil)
-      await #expect(throws: ImapFailure.unsupported) { _ = try await session.move(11, to: "Archive") }
+      await #expect(throws: ImapFailure.unsupported) {
+        _ = try await session.move(11, to: "Archive")
+      }
       #expect(try await session.copy(11, to: "Archive") == ImapCopy(uidValidity: 9, uid: 22))
     }
     await #expect(throws: ImapFailure.interrupted) {
@@ -1087,7 +1112,9 @@ extension PrivateInboxTests {
     // Without MOVE or UIDPLUS, SwiftMail refuses before sending anything.
     try await organize("namespaced") { session in
       _ = try await session.select("INBOX")
-      await #expect(throws: ImapFailure.unsupported) { _ = try await session.move(11, to: "Archive") }
+      await #expect(throws: ImapFailure.unsupported) {
+        _ = try await session.move(11, to: "Archive")
+      }
       await #expect(throws: ImapFailure.unsupported) { try await session.expunge(11) }
     }
 

@@ -41,10 +41,13 @@ extension GmailReply {
     let failure = try? JSONDecoder().decode(Response.self, from: Data(body.utf8)).error
     if status == 403 {
       guard let errors = failure?.errors, !errors.isEmpty,
-        errors.allSatisfy({ ["dailyLimitExceeded", "rateLimitExceeded", "userRateLimitExceeded"].contains($0.reason) })
+        errors.allSatisfy({
+          ["dailyLimitExceeded", "rateLimitExceeded", "userRateLimitExceeded"].contains($0.reason)
+        })
       else { return nil }
     }
-    let instant = failure?.message?.firstMatch(of: #/Retry after (\d{4}-\d{2}-\d{2}T\S+?(?:Z|[+-]\d{2}:\d{2}))/#)?.1
+    let instant = failure?.message?.firstMatch(
+      of: #/Retry after (\d{4}-\d{2}-\d{2}T\S+?(?:Z|[+-]\d{2}:\d{2}))/#)?.1
     let date = instant.flatMap { try? Date.ISO8601FormatStyle().parse(String($0)) }
     return .gmailLimit(until: date.map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) })
   }
@@ -109,7 +112,8 @@ struct GmailReader: Sendable {
     let labelIds: [String]?
 
     static func receivedAt(_ internalDate: String) throws -> String {
-      guard internalDate.wholeMatch(of: #/[0-9]{1,15}/#) != nil, let milliseconds = Int64(internalDate)
+      guard internalDate.wholeMatch(of: #/[0-9]{1,15}/#) != nil,
+        let milliseconds = Int64(internalDate)
       else { throw MailboxFailure.unavailable }
       // Formatting a fractional Date can truncate a millisecond and change row identity.
       let seconds = Date(timeIntervalSince1970: Double(milliseconds / 1000)).ISO8601Format()
@@ -120,7 +124,9 @@ struct GmailReader: Sendable {
       guard id == expected, !threadId.isEmpty else { throw MailboxFailure.unavailable }
       let received = try Self.receivedAt(internalDate)
       let headers = payload?.headers ?? []
-      func header(_ key: String) -> String { headers.first { $0.name.lowercased() == key }?.value ?? "" }
+      func header(_ key: String) -> String {
+        headers.first { $0.name.lowercased() == key }?.value ?? ""
+      }
       let from = header("from").trimmingCharacters(in: .whitespaces)
       var name = "", address = from
       if let bracket = from.firstIndex(of: "<"), from.hasSuffix(">") {
@@ -140,9 +146,11 @@ struct GmailReader: Sendable {
       let list = header("list-id").firstMatch(of: #/<([^<>\s]+)>/#)?.1
       return InboxMessage(
         id: id, threadId: threadId, sender: name.isEmpty ? address : name, address: address,
-        subject: header("subject"), preview: (snippet ?? "").replacingOccurrences(of: "&lt;", with: "<")
+        subject: header("subject"),
+        preview: (snippet ?? "").replacingOccurrences(of: "&lt;", with: "<")
           .replacingOccurrences(of: "&gt;", with: ">").replacingOccurrences(of: "&#39;", with: "'")
-          .replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&amp;", with: "&"),
+          .replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(
+            of: "&amp;", with: "&"),
         receivedAt: received,
         labels: labels, recipients: labels.contains("SENT") ? recipients : nil,
         attachment: header("content-type").lowercased().hasPrefix("multipart/mixed") ? true : nil,
@@ -167,9 +175,13 @@ struct GmailReader: Sendable {
     }
     let target = GmailMessageID(scope: transport.scope, id: message.id, threadId: message.threadId)
     let full: Full = try decode(await transport.request(.body(target, part: nil)))
-    guard full.id == target.id, full.threadId == target.threadId else { throw MailboxFailure.invalidated }
+    guard full.id == target.id, full.threadId == target.threadId else {
+      throw MailboxFailure.invalidated
+    }
     if let date = full.internalDate {
-      guard try Metadata.receivedAt(date) == message.receivedAt else { throw MailboxFailure.invalidated }
+      guard try Metadata.receivedAt(date) == message.receivedAt else {
+        throw MailboxFailure.invalidated
+      }
     }
     @Sendable func fetch(_ part: String) async throws -> GmailPart.Body {
       try decode(await transport.request(.body(target, part: part)))
@@ -189,12 +201,16 @@ struct GmailReader: Sendable {
     var text = try await payload.text("text/plain", fetch: fetch)
     var interruption: MailboxFailure?
     var calendar: String?
-    do { calendar = try await payload.text("text/calendar", fetch: fetch) }
-    catch MailboxFailure.unavailable { interruption = .unavailable }
-    catch let failure as MailboxFailure where failure.stopsOptionalReads { interruption = failure }
+    do { calendar = try await payload.text("text/calendar", fetch: fetch) } catch MailboxFailure
+      .unavailable
+    { interruption = .unavailable } catch let failure as MailboxFailure
+      where failure.stopsOptionalReads
+    { interruption = failure }
     let calendarPending = interruption != nil
     var references = [String]()
-    let fallback = readerBody(html: html, text: text) { cid in references.append(cid); return nil }
+    let fallback = readerBody(html: html, text: text) { cid in
+      references.append(cid); return nil
+    }
     if fallback.rich == nil, fallback.plainText.isEmpty {
       text = html.flatMap(plainHTMLText)
       if let value = text, value.utf8.count > 256 * 1024 { text = nil }
@@ -206,9 +222,12 @@ struct GmailReader: Sendable {
       if interruption?.stopsOptionalReads == true { imagesPending = true; break }
       do {
         guard let (type, data) = try await payload.image(cid, remaining: &remaining, fetch: fetch),
-          let image = budget.admit(data, declared: type) else { images.refused.append(cid); continue }
-        images.admitted.append(.init(contentId: cid, mimeType: type, data: data.base64EncodedString(),
-          width: image.width, height: image.height))
+          let image = budget.admit(data, declared: type)
+        else { images.refused.append(cid); continue }
+        images.admitted.append(
+          .init(
+            contentId: cid, mimeType: type, data: data.base64EncodedString(),
+            width: image.width, height: image.height))
       } catch MailboxFailure.unavailable {
         imagesPending = true
         interruption = .unavailable
@@ -218,12 +237,14 @@ struct GmailReader: Sendable {
         break
       }
     }
-    guard fallback.rich != nil || text != nil || calendar != nil
-      || (!imagesPending && !images.admitted.isEmpty) || (!calendarPending && !files.isEmpty)
+    guard
+      fallback.rich != nil || text != nil || calendar != nil
+        || (!imagesPending && !images.admitted.isEmpty) || (!calendarPending && !files.isEmpty)
     else { throw interruption ?? MailboxFailure.unavailable }
     // As in inbox-store.ts, missing images or attachment metadata allow a later
     // open to retry optional parts without losing the text on an offline restart.
-    let body = CachedBody(version: 2, id: message.id, text: text, html: html, excluded: nil,
+    let body = CachedBody(
+      version: 2, id: message.id, text: text, html: html, excluded: nil,
       images: imagesPending || references.isEmpty ? nil : images,
       attachments: calendarPending ? nil : files, calendar: calendar, headers: payload.headers)
     return (body, interruption)
@@ -301,12 +322,15 @@ struct GmailReader: Sendable {
     let page: History = try decode(reply)
     let records = page.history ?? []
     let more = page.nextPageToken != nil
-    guard let end = UInt64(page.historyId), var last = UInt64(start), let boundary = UInt64(observed),
+    guard let end = UInt64(page.historyId), var last = UInt64(start),
+      let boundary = UInt64(observed),
       end >= last, !more || !records.isEmpty
     else { throw MailboxFailure.unavailable }
     var deleted = Set<String>(), changed = Set<String>(), added = Set<String>()
     for record in records {
-      guard let id = UInt64(record.id), id > last, id <= end else { throw MailboxFailure.unavailable }
+      guard let id = UInt64(record.id), id > last, id <= end else {
+        throw MailboxFailure.unavailable
+      }
       last = id
       deleted.formUnion((record.messagesDeleted ?? []).map(\.message.id))
       let arrivals = (record.messagesAdded ?? []).map(\.message.id)
@@ -318,10 +342,12 @@ struct GmailReader: Sendable {
     let rows = try await fetch(changed.subtracting(deleted))
     return Delta(
       id: more ? String(last) : page.historyId, ids: deleted.union(changed), rows: rows,
-      arrivals: rows.filter { added.contains($0.id) && $0.unread && $0.inView("INBOX") }, more: more)
+      arrivals: rows.filter { added.contains($0.id) && $0.unread && $0.inView("INBOX") }, more: more
+    )
   }
 
-  func membership(_ message: InboxMessage, change: Pending.Change? = nil) async throws -> [String]? {
+  func membership(_ message: InboxMessage, change: Pending.Change? = nil) async throws -> [String]?
+  {
     struct Result: Decodable {
       let id, threadId: String
       let labelIds: [String]?
@@ -358,7 +384,8 @@ extension GmailReader {
       listing.seen = []
       return true
     }
-    let merged = (messages.filter { !page.ids.contains($0.id) } + page.rows.filter { $0.inView(label) })
+    let merged =
+      (messages.filter { !page.ids.contains($0.id) } + page.rows.filter { $0.inView(label) })
       .sorted(by: InboxMessage.newer)
     let seen = Set(listing.seen).union(page.ids)
     let verified = merged.filter { seen.contains($0.id) }
@@ -385,7 +412,8 @@ extension GmailReader {
       let restart = try await list("INBOX", messages: &rows, listing: &listing)
       state.replaceInbox(rows)
       state.notificationHistoryId = state.notificationHistoryId ?? id
-      state.checkpoint = restart || listing.pageToken != nil
+      state.checkpoint =
+        restart || listing.pageToken != nil
         ? .init(kind: "backfill", historyId: id, pageToken: listing.pageToken, seen: listing.seen)
         : .init(historyId: id)
       return Step(restart: restart)
@@ -410,7 +438,8 @@ extension GmailReader {
       state.history?.restart()
       state.history?.total = profile.messagesTotal
       state.checkpoint = .init(kind: "backfill", historyId: profile.historyId, seen: [])
-      state.notificationHistoryId = String(max(UInt64(observed) ?? 0, UInt64(profile.historyId) ?? 0))
+      state.notificationHistoryId = String(
+        max(UInt64(observed) ?? 0, UInt64(profile.historyId) ?? 0))
       for index in state.views?.indices ?? 0..<0 {
         state.views?[index].listing = .init(historyId: profile.historyId, seen: [])
       }
@@ -419,7 +448,8 @@ extension GmailReader {
     state.checkpoint = .init(historyId: delta.id)
     state.notificationHistoryId = String(max(UInt64(observed) ?? 0, UInt64(delta.id) ?? 0))
     state.apply(delta.ids, rows: delta.rows)
-    let refill = state.checkpoint.kind == "backfill" || state.views?.contains { $0.listing != nil } == true
+    let refill =
+      state.checkpoint.kind == "backfill" || state.views?.contains { $0.listing != nil } == true
     return Step(
       done: !delta.more && !refill,
       arrivals: delta.arrivals)

@@ -43,7 +43,8 @@ import SwiftUI
       let selection = inbox.selectedID
       Task {
         guard await finishDraft(), self.inbox === inbox, allows(action),
-          action != .goToArchive || inbox.selectedID == selection else { return }
+          action != .goToArchive || inbox.selectedID == selection
+        else { return }
         inbox.run(action)
       }
     } else {
@@ -63,12 +64,14 @@ import SwiftUI
   init(_ kind: Kind, title: String, token: UUID) {
     self.kind = kind
     self.token = token
-    let size: NSSize = switch kind {
-    case .inbox: .init(width: 1280, height: 800)
-    case .composer: .init(width: 760, height: 640)
-    case .settings: .init(width: 900, height: 732)
-    }
-    window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+    let size: NSSize =
+      switch kind {
+      case .inbox: .init(width: 1280, height: 800)
+      case .composer: .init(width: 760, height: 640)
+      case .settings: .init(width: 900, height: 732)
+      }
+    window = NSWindow(
+      contentRect: NSRect(origin: .zero, size: size),
       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
       backing: .buffered, defer: false)
     super.init()
@@ -111,7 +114,9 @@ import SwiftUI
     }
     mail = current
     guard kind == .inbox, let current else { return }
-    let place = try? current.place(token: token.uuidString).map { try JSONDecoder().decode(MacPlace.self, from: $0) }
+    let place = try? current.place(token: token.uuidString).map {
+      try JSONDecoder().decode(MacPlace.self, from: $0)
+    }
     let restored = place.flatMap { current.profiles[$0.profile] == nil ? nil : $0.profile }
     select(restored ?? current.startupProfile, place: place)
     preservingPlace = place != nil && restored == nil
@@ -121,17 +126,21 @@ import SwiftUI
     guard let mail, mail === MacRuntime.shared.mail, mail.profiles[id] != nil else { return }
     let connections = mail.connections.filter { mail.profile($0) == id }
     let identities = mail.identities.filter { $0.profile == id }
-    let outgoing = MacOutgoing(profile: id, runtime: mail.refresh, catalog: catalog) { [weak self, weak mail] draft in
+    let outgoing = MacOutgoing(profile: id, runtime: mail.refresh, catalog: catalog) {
+      [weak self, weak mail] draft in
       guard let self, self.mail === mail, profile == id else { return }
       Task {
         guard await self.finishDraft(), self.profile == id, self.mail === mail else { return }
-        do { try await self.openDraft(.existing(draft)) }
-        catch { self.showFailure() }
+        do { try await self.openDraft(.existing(draft)) } catch { self.showFailure() }
       }
     }
-    guard let next = MacInbox(profile: id, connections: connections,
-      sendable: identities.filter(\.available).map(\.id), defaultSender: identities.first(where: \.chosen)?.id,
-      profileAddresses: identities.map(\.address), outgoing: outgoing, restoring: place) else { return }
+    guard
+      let next = MacInbox(
+        profile: id, connections: connections,
+        sendable: identities.filter(\.available).map(\.id),
+        defaultSender: identities.first(where: \.chosen)?.id,
+        profileAddresses: identities.map(\.address), outgoing: outgoing, restoring: place)
+    else { return }
     next.profiles = mail.profiles
     #if PILOT_TESTING
       next.updatedAt = mail.loadedAt
@@ -179,7 +188,8 @@ import SwiftUI
         let drafts = mail.refresh.drafts
         for draft in try await drafts.recovered(profile: inbox.profile) {
           guard window.isKeyWindow, self.inbox === inbox, !blocked, composer == nil,
-            mail === MacRuntime.shared.mail else { return }
+            mail === MacRuntime.shared.mail
+          else { return }
           let alert = NSAlert()
           alert.messageText = catalog.text("drafts.recover.title")
           alert.informativeText = catalog.text("drafts.recover.detail")
@@ -203,9 +213,11 @@ import SwiftUI
   }
 
   func savePlace() {
-    guard !preservingPlace, let mail, mail === MacRuntime.shared.mail, let place = inbox?.place else { return }
-    do { try mail.savePlace(JSONEncoder().encode(place), token: token.uuidString) }
-    catch { window.invalidateRestorableState() }
+    guard !preservingPlace, let mail, mail === MacRuntime.shared.mail, let place = inbox?.place
+    else { return }
+    do { try mail.savePlace(JSONEncoder().encode(place), token: token.uuidString) } catch {
+      window.invalidateRestorableState()
+    }
   }
 
   func window(_ window: NSWindow, willEncodeRestorableState state: NSCoder) { savePlace() }
@@ -228,18 +240,21 @@ import SwiftUI
     pendingMessage = false
     Task {
       guard await finishDraft(), self.inbox === inbox else { return }
-      do { try await openDraft(.new(connection)) }
-      catch { showFailure() }
+      do { try await openDraft(.new(connection)) } catch { showFailure() }
     }
   }
 
   private func respond(_ kind: Draft.Response.Kind) {
     guard !blocked, let inbox, let selected = inbox.selectedID else { return }
     Task {
-      guard await finishDraft(), self.inbox === inbox, selected == inbox.selectedID, !blocked else { return }
+      guard await finishDraft(), self.inbox === inbox, selected == inbox.selectedID, !blocked else {
+        return
+      }
       working = true
       do {
-        let (draft, reader) = try await inbox.response(kind, selection: selected) { AppleRemoteImages() }
+        let (draft, reader) = try await inbox.response(kind, selection: selected) {
+          AppleRemoteImages()
+        }
         working = false
         defer { Task { await reader.close() } }
         guard self.inbox === inbox, selected == inbox.selectedID else { return }
@@ -255,7 +270,8 @@ import SwiftUI
 
   private func openDraft(_ source: MacMail.DraftSource) async throws {
     guard !blocked, composer == nil, let mail, mail === MacRuntime.shared.mail,
-      let profile else { throw DraftFailure.unavailable }
+      let profile
+    else { throw DraftFailure.unavailable }
     working = true
     defer { working = false }
     let editor = try await mail.composer(source, profile: profile, window: false) {
@@ -273,7 +289,8 @@ import SwiftUI
 
   private func expand(_ saved: DraftRevision) async throws {
     guard let mail, let profile, mail === MacRuntime.shared.mail else { throw DraftFailure.stale }
-    let editor = try await mail.composer(.existing(saved.draft), profile: profile, window: true, expand: nil)
+    let editor = try await mail.composer(
+      .existing(saved.draft), profile: profile, window: true, expand: nil)
     guard self.mail === mail, mail === MacRuntime.shared.mail, !closed else {
       editor.tearDown()
       throw DraftFailure.stale
@@ -334,31 +351,43 @@ import SwiftUI
     working = true
     defer { working = false }
     if returning {
-      let subject = editor.draft.subject.isEmpty ? catalog.text("drafts.noSubject") : editor.draft.subject
-      let action = await ask(catalog.text("drafts.return.title"),
+      let subject =
+        editor.draft.subject.isEmpty ? catalog.text("drafts.noSubject") : editor.draft.subject
+      let action = await ask(
+        catalog.text("drafts.return.title"),
         detail: catalog.text("drafts.return.detail", values: ["title": subject]),
         actions: ["saveDraft", "discardDraft"])
-      guard action == 0 || action == 1, let profile, mail === MacRuntime.shared.mail, !closed else { return false }
+      guard action == 0 || action == 1, let profile, mail === MacRuntime.shared.mail, !closed else {
+        return false
+      }
       if action == 0 {
         await editor.returnToInbox(prepare: { [weak self] in
           guard let self, !self.closed, self.mail === MacRuntime.shared.mail else { return false }
           guard let destination = self.returnDestination(profile) else { return true }
           guard !destination.blocked else { return false }
           guard let other = destination.composer else { return true }
-          guard await self.ask(self.catalog.text("drafts.return.busyTitle"),
-            detail: self.catalog.text("drafts.return.busyDetail", values: ["title": other.draft.subject]),
-            actions: ["return.saveOther"]) == 0, destination.composer === other,
-            destination.profile == profile, destination.mail === self.mail, !destination.blocked else { return false }
+          guard
+            await self.ask(
+              self.catalog.text("drafts.return.busyTitle"),
+              detail: self.catalog.text(
+                "drafts.return.busyDetail", values: ["title": other.draft.subject]),
+              actions: ["return.saveOther"]) == 0, destination.composer === other,
+            destination.profile == profile, destination.mail === self.mail, !destination.blocked
+          else { return false }
           await other.perform(.save)
           guard other.closed else { return false }
           destination.editorClosed(other)
           return !self.closed && self.mail === MacRuntime.shared.mail
         }) { [weak self] saved in
-          guard let self, !self.closed, self.mail === MacRuntime.shared.mail else { throw DraftFailure.stale }
+          guard let self, !self.closed, self.mail === MacRuntime.shared.mail else {
+            throw DraftFailure.stale
+          }
           let destination = self.returnDestination(profile)
           let target = destination ?? self.app.make(.inbox)
           if destination == nil { target.select(profile) }
-          guard target.profile == profile, target.mail === self.mail else { throw DraftFailure.stale }
+          guard target.profile == profile, target.mail === self.mail else {
+            throw DraftFailure.stale
+          }
           target.show()
           try await target.openDraft(.existing(saved.draft))
         }
@@ -370,7 +399,8 @@ import SwiftUI
       await editor.perform(.close)
       if editor.question {
         editor.keepEditing()
-        let action = await ask(catalog.text("drafts.saveQuestion"), detail: catalog.text("drafts.saveQuestionDetail"),
+        let action = await ask(
+          catalog.text("drafts.saveQuestion"), detail: catalog.text("drafts.saveQuestionDetail"),
           actions: ["saveAction", "dontSave"])
         guard !closed, editor === composer else { return false }
         switch action {
@@ -396,9 +426,12 @@ import SwiftUI
     guard allows(.print), let inbox, let (id, html) = inbox.printPage else { return }
     let job = MessagePrint()
     printing = job
-    job.start(html, window: window, valid: { [weak self] in
-      guard let self else { return false }
-      return self.inbox === inbox && self.mail === MacRuntime.shared.mail && inbox.printPage?.0 == id
-    }, finish: { [weak self] in self?.printing = nil })
+    job.start(
+      html, window: window,
+      valid: { [weak self] in
+        guard let self else { return false }
+        return self.inbox === inbox && self.mail === MacRuntime.shared.mail
+          && inbox.printPage?.0 == id
+      }, finish: { [weak self] in self?.printing = nil })
   }
 }

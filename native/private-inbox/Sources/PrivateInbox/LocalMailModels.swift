@@ -143,15 +143,15 @@ public enum LocalMailModels {
     }
 
     #if UNWIRED_ASSISTANCE_MOCK
-    // Compiled only for an externally selected, fixed Mock Mail Session; each matches the
-    // TypeScript session's synthetic result.
-    var synthetic: String {
-      switch self {
-      case .summary: return "Synthetic summary of local mail."
-      case .reply: return "Synthetic reply to local mail."
-      default: return "Synthetic rewrite of local mail."
+      // Compiled only for an externally selected, fixed Mock Mail Session; each matches the
+      // TypeScript session's synthetic result.
+      var synthetic: String {
+        switch self {
+        case .summary: return "Synthetic summary of local mail."
+        case .reply: return "Synthetic reply to local mail."
+        default: return "Synthetic rewrite of local mail."
+        }
       }
-    }
     #endif
   }
 

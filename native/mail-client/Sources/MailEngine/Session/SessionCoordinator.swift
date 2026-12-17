@@ -8,7 +8,8 @@ import MailDomain
   public init(_ vault: any SessionOperations) { self.vault = vault }
 
   private func perform(
-    restoring: Bool = false, removing: Removal? = nil, _ operation: (SessionState) async throws -> SessionState
+    restoring: Bool = false, removing: Removal? = nil,
+    _ operation: (SessionState) async throws -> SessionState
   ) async throws -> SessionState {
     // Activation may arrive during a cache write. Only interactive commands compete for a prompt.
     if restoring { await vault.beginRestoration() } else { try vault.beginCommand() }
@@ -332,8 +333,10 @@ extension SessionCoordinator {
       where [.deleted, .revoked, .locked, .cancelled].contains(failure)
     {
       throw failure
-    } catch is CancellationError { throw SessionFailure.cancelled } catch
-    { /* Local mailbox access survives an unavailable sync. Explicit refresh reports the failure. */
+    } catch is CancellationError {
+      throw SessionFailure.cancelled
+    } catch {
+      // Local mailbox access survives an unavailable sync. Explicit refresh reports the failure.
     }
     return try vault.state()
   }

@@ -5,7 +5,9 @@ import UniformTypeIdentifiers
 
 extension View {
   /// Install once on the window, outside branches that change with the size class.
-  public func composer(_ model: Binding<ComposerModel?>, readerWidth: CGFloat, catalog: InterfaceCatalog) -> some View {
+  public func composer(
+    _ model: Binding<ComposerModel?>, readerWidth: CGFloat, catalog: InterfaceCatalog
+  ) -> some View {
     modifier(ComposerHost(model: model, readerWidth: readerWidth, catalog: catalog))
   }
 }
@@ -37,12 +39,17 @@ private struct ComposerHost: ViewModifier {
           if card { Color.black.opacity(0.22).allowsHitTesting(false) }
           ComposeForm(model: model, catalog: catalog, placement: placement)
             .id(model.id)
-            .frame(width: dock ? min(readerWidth, bounds.size.width) : nil, height: dock ? dockHeight : nil)
+            .frame(
+              width: dock ? min(readerWidth, bounds.size.width) : nil,
+              height: dock ? dockHeight : nil
+            )
             .frame(maxWidth: card ? 874 : nil)
             .clipShape(.rect(cornerRadius: card ? 18.4 : 0))
             .shadow(color: .black.opacity(card ? 0.22 : 0), radius: 80.5, y: 25.3)
             .padding(.top, card ? 30 : 0).padding(.bottom, card ? 36 : 0)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: dock ? .bottomTrailing : .center)
+            .frame(
+              maxWidth: .infinity, maxHeight: .infinity, alignment: dock ? .bottomTrailing : .center
+            )
         }
       }
     }
@@ -68,7 +75,9 @@ private struct ComposerHost: ViewModifier {
         super.viewDidAppear(animated)
         parent?.presentationController?.delegate = self
       }
-      func presentationControllerShouldDismiss(_ controller: UIPresentationController) -> Bool { false }
+      func presentationControllerShouldDismiss(_ controller: UIPresentationController) -> Bool {
+        false
+      }
       func presentationControllerDidAttemptToDismiss(_ controller: UIPresentationController) {
         Task { await model?.perform(.close) }
       }
@@ -91,7 +100,9 @@ private struct ComposeForm: View {
   @FocusState private var field: Draft.Field?
   @State private var quoted = false
   private var draft: Draft { model.draft }
-  private var missing: Bool { draft.to.isEmpty && draft.cc.isEmpty && draft.bcc.isEmpty && draft.entries == nil }
+  private var missing: Bool {
+    draft.to.isEmpty && draft.cc.isEmpty && draft.bcc.isEmpty && draft.entries == nil
+  }
   private var title: String { draft.subject.isEmpty ? label("newMessage") : draft.subject }
   private func label(_ name: String) -> String { catalog.text("drafts." + name) }
   private func perform(_ action: ComposerModel.Action) { Task { await model.perform(action) } }
@@ -131,38 +142,55 @@ private struct ComposeForm: View {
         }
         #if os(iOS)
           if placement != .sheet {
-            Button(label(model.expanded ? "collapse" : "expand"),
-              systemImage: model.expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+            Button(
+              label(model.expanded ? "collapse" : "expand"),
+              systemImage: model.expanded
+                ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
             ) { model.expanded.toggle() }
           }
           send
         #else
           if model.canExpand && placement != .window {
-            Button(label("expand"), systemImage: "arrow.up.left.and.arrow.down.right") { perform(.expand) }
+            Button(label("expand"), systemImage: "arrow.up.left.and.arrow.down.right") {
+              perform(.expand)
+            }
           }
           if placement == .window { send }
         #endif
       }
       .labelStyle(.iconOnly).padding(12)
       #if os(iOS)
-        HStack { sender; Spacer() }.padding(.horizontal)
+        HStack {
+          sender; Spacer()
+        }.padding(.horizontal)
       #endif
       Divider()
       ScrollView {
         VStack(alignment: .leading, spacing: 10) {
           if !draft.body.supportsNativeEditing {
-            Text("This message contains a table or inline image. Open it in the full editor to edit or send it.")
+            Text(
+              "This message contains a table or inline image. Open it in the full editor to edit or send it."
+            )
           }
           NativeBody(editor: model.editor).frame(minHeight: 100)
           if let signature = draft.signature {
-            Label(draft.signatureEdit == .unedited ? catalog.text("signatures.signature", values: ["address": draft.from]) : label("signature.edited"),
-              systemImage: "signature").font(.caption).foregroundStyle(.secondary)
-            TextField(label("signature.edited"), text: Binding(get: { signature.text }, set: { text in
-              model.edit {
-                $0.signature = text.allSatisfy(\.isWhitespace) ? nil : try signature.editing(text)
-                if $0.signatureEdit != .kept { $0.signatureEdit = .edited }
-              }
-            }), axis: .vertical)
+            Label(
+              draft.signatureEdit == .unedited
+                ? catalog.text("signatures.signature", values: ["address": draft.from])
+                : label("signature.edited"),
+              systemImage: "signature"
+            ).font(.caption).foregroundStyle(.secondary)
+            TextField(
+              label("signature.edited"),
+              text: Binding(
+                get: { signature.text },
+                set: { text in
+                  model.edit {
+                    $0.signature =
+                      text.allSatisfy(\.isWhitespace) ? nil : try signature.editing(text)
+                    if $0.signatureEdit != .kept { $0.signatureEdit = .edited }
+                  }
+                }), axis: .vertical)
           }
           if let offer = model.offered {
             Text(label("signature.kept"))
@@ -172,7 +200,9 @@ private struct ComposeForm: View {
             Button(label("signature.keep")) { model.answerSignature(replace: false) }
           }
           if let quote = draft.quoted {
-            DisclosureGroup(label(quoted ? "response.hideQuoted" : "response.showQuoted"), isExpanded: $quoted) {
+            DisclosureGroup(
+              label(quoted ? "response.hideQuoted" : "response.showQuoted"), isExpanded: $quoted
+            ) {
               Text(verbatim: quote.text).foregroundStyle(.secondary)
             }
           }
@@ -180,10 +210,16 @@ private struct ComposeForm: View {
             HStack {
               Label(file.name, systemImage: "paperclip").lineLimit(1)
               if file.state != .complete {
-                Text(label(file.state == .importing ? "assets.status.importing" : "assets.status.notAdded"))
+                Text(
+                  label(
+                    file.state == .importing ? "assets.status.importing" : "assets.status.notAdded")
+                )
               }
               Spacer()
-              Button(catalog.text("drafts.assets.removeLabel", values: ["name": file.name]), systemImage: "xmark") {
+              Button(
+                catalog.text("drafts.assets.removeLabel", values: ["name": file.name]),
+                systemImage: "xmark"
+              ) {
                 model.remove(file)
               }.labelStyle(.iconOnly)
             }
@@ -192,16 +228,23 @@ private struct ComposeForm: View {
             Text(reason(problem)).foregroundStyle(.secondary)
             switch problem {
             case .save(.discard):
-              Button(label("templates.tryAgain") + " — " + label("discardDraft"), role: .destructive) { perform(.discard) }
+              Button(
+                label("templates.tryAgain") + " — " + label("discardDraft"), role: .destructive
+              ) { perform(.discard) }
             case .save(.save): Button(label("saveDraft")) { Task { await model.retrySave() } }
             case .save(.close), .moved: Button(label("close")) { perform(.close) }
             default: EmptyView()
             }
           }
           Divider()
-          TextField(label("subject"), text: Binding(get: { draft.subject }, set: { text in
-            model.edit { $0.subject = text }
-          })).frame(minHeight: rowHeight)
+          TextField(
+            label("subject"),
+            text: Binding(
+              get: { draft.subject },
+              set: { text in
+                model.edit { $0.subject = text }
+              })
+          ).frame(minHeight: rowHeight)
           ForEach(Draft.Field.allCases, id: \.self) { role in
             if role == .to || model.copies { recipients(role) }
           }
@@ -213,7 +256,9 @@ private struct ComposeForm: View {
       #if os(macOS)
         if placement != .window {
           Divider()
-          HStack { sender; Spacer(); send }.padding(12)
+          HStack {
+            sender; Spacer(); send
+          }.padding(12)
         }
       #endif
     }
@@ -222,8 +267,11 @@ private struct ComposeForm: View {
     .tint(MailColors(scheme: scheme).primary)
     .onAppear {
       #if os(macOS)
-        if missing { field = .to }
-        else { model.editor.view.window?.makeFirstResponder(model.editor.view) }
+        if missing {
+          field = .to
+        } else {
+          model.editor.view.window?.makeFirstResponder(model.editor.view)
+        }
       #else
         model.editor.view.becomeFirstResponder()
       #endif
@@ -236,7 +284,9 @@ private struct ComposeForm: View {
         Button(label("saveAction")) { perform(.save) }
         Button(label("dontSave"), role: .destructive) { perform(.discard) }
         Button("Cancel", role: .cancel) { model.keepEditing() }
-      } message: { Text(label("saveQuestionDetail")) }
+      } message: {
+        Text(label("saveQuestionDetail"))
+      }
     #endif
     .confirmationDialog(label("discardConfirm"), isPresented: $model.confirmingDiscard) {
       Button(label("discardDraft"), role: .destructive) { perform(.discard) }
@@ -244,7 +294,8 @@ private struct ComposeForm: View {
     #if os(macOS)
       .dropDestination(for: URL.self) { urls, _ in
         guard !urls.isEmpty, urls.count <= 20, urls.allSatisfy(\.isFileURL),
-          !model.busy, !model.question else { return false }
+          !model.busy, !model.question
+        else { return false }
         attach(urls)
         return true
       }
@@ -258,8 +309,12 @@ private struct ComposeForm: View {
   private func attach(_ urls: [URL]) {
     Task {
       for url in urls {
-        let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-        await model.attach(DraftAsset(name: url.lastPathComponent, type: type)) { try await model.session.pickedBytes(url) }
+        let type =
+          UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
+          ?? "application/octet-stream"
+        await model.attach(DraftAsset(name: url.lastPathComponent, type: type)) {
+          try await model.session.pickedBytes(url)
+        }
       }
     }
   }
@@ -284,20 +339,28 @@ private struct ComposeForm: View {
         Button(person.name ?? person.address, systemImage: "xmark.circle") {
           model.edit { $0[keyPath: role.recipients].removeAll { $0 == person } }
         }
-        .accessibilityLabel(catalog.text("drafts.recipientLabel", values: [
-          "field": name, "recipient": person.name.map { "\($0) <\(person.address)>" } ?? person.address,
-        ]))
+        .accessibilityLabel(
+          catalog.text(
+            "drafts.recipientLabel",
+            values: [
+              "field": name,
+              "recipient": person.name.map { "\($0) <\(person.address)>" } ?? person.address,
+            ])
+        )
         .accessibilityHint(label("removeRecipient"))
       }
       HStack {
         Text(name).foregroundStyle(.secondary)
-        TextField(name, text: Binding(get: { draft[entry: role] }, set: { model.enter($0, in: role) }), prompt: Text(""))
-          .focused($field, equals: role)
-          .autocorrectionDisabled()
-          #if os(iOS)
-            .textInputAutocapitalization(.never).keyboardType(.emailAddress)
-          #endif
-          .onSubmit { model.enter(draft[entry: role], in: role, finish: true) }
+        TextField(
+          name, text: Binding(get: { draft[entry: role] }, set: { model.enter($0, in: role) }),
+          prompt: Text("")
+        )
+        .focused($field, equals: role)
+        .autocorrectionDisabled()
+        #if os(iOS)
+          .textInputAutocapitalization(.never).keyboardType(.emailAddress)
+        #endif
+        .onSubmit { model.enter(draft[entry: role], in: role, finish: true) }
         if role == .to && !model.copies {
           Button(label("ccBcc")) { model.showCopies() }.accessibilityLabel(label("showCcBcc"))
         }
@@ -313,7 +376,9 @@ private struct ComposeForm: View {
       ForEach(model.senders, id: \.connection) { sender in
         Button(sender.address) { model.choose(sender) }
       }
-    } label: { Text(label("fromLabel") + "  " + draft.from).lineLimit(1) }
+    } label: {
+      Text(label("fromLabel") + "  " + draft.from).lineLimit(1)
+    }
   }
 
   private var send: some View {

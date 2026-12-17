@@ -27,9 +27,13 @@ struct DesktopContent: View {
               Color.clear
             }
           }
-          .composer(Binding(get: { host.composer }, set: { _ in
-            if let editor = host.composer { host.editorClosed(editor) }
-          }), readerWidth: max(360, bounds.size.width - (bounds.size.width <= 900 ? 340 : 593)), catalog: catalog)
+          .composer(
+            Binding(
+              get: { host.composer },
+              set: { _ in
+                if let editor = host.composer { host.editorClosed(editor) }
+              }), readerWidth: max(360, bounds.size.width - (bounds.size.width <= 900 ? 340 : 593)),
+            catalog: catalog)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
           if let inbox = host.inbox {
@@ -56,7 +60,13 @@ struct DesktopContent: View {
             .offset(x: leading, y: 12)
         }
         if host.palette {
-          Color.clear.contentShape(Rectangle()).onTapGesture { host.palette = false }
+          Button {
+            host.palette = false
+          } label: {
+            Color.clear.contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(catalog.text("commands.close"))
           let width = min(460, bounds.size.width - 16)
           let origin = reader ? leading : source?.minX ?? (bounds.size.width - width - 16)
           let x = min(max(8, origin), bounds.size.width - width - 8)
@@ -68,7 +78,10 @@ struct DesktopContent: View {
       .ignoresSafeArea(.container, edges: .top)
     }
     .sheet(isPresented: $host.shortcuts) { ShortcutSheet(catalog: catalog) }
-    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification, object: host.window)) { _ in
+    .onReceive(
+      NotificationCenter.default.publisher(
+        for: NSWindow.didResignKeyNotification, object: host.window)
+    ) { _ in
       host.palette = false
     }
   }
@@ -80,7 +93,9 @@ private struct ReaderCommands: View {
   let width: CGFloat
 
   private func action(_ command: MacInbox.Command, _ key: String, _ symbol: String) -> some View {
-    Button { host.run(command) } label: {
+    Button {
+      host.run(command)
+    } label: {
       Image(systemName: symbol).frame(width: 34, height: 36).contentShape(Rectangle())
     }
     .accessibilityLabel(catalog.text(key)).help(catalog.text(key)).disabled(!host.allows(command))
@@ -104,14 +119,18 @@ private struct ReaderCommands: View {
           action(.forward, "native.forward", "arrowshape.turn.up.right")
         }.frame(width: 108).glassEffect()
         HStack(spacing: 0) {
-          action(.pin, host.inbox?.pinned == true ? "contextMenu.unpin" : "contextMenu.pin",
+          action(
+            .pin, host.inbox?.pinned == true ? "contextMenu.unpin" : "contextMenu.pin",
             host.inbox?.pinned == true ? "pin.slash" : "pin")
           Spacer(minLength: 0)
           Menu {
             Button(catalog.text("native.print"), systemImage: "printer") { host.run(.print) }
               .disabled(!host.allows(.print))
-          } label: { Image(systemName: "ellipsis").frame(width: 34, height: 36) }
-          .menuStyle(.button).menuIndicator(.hidden).accessibilityLabel(catalog.text("message.more"))
+          } label: {
+            Image(systemName: "ellipsis").frame(width: 34, height: 36)
+          }
+          .menuStyle(.button).menuIndicator(.hidden).accessibilityLabel(
+            catalog.text("message.more"))
         }.frame(width: 108).glassEffect()
       }
     }.buttonStyle(.plain).font(.system(size: 14))
@@ -131,7 +150,9 @@ private struct InboxBar: View {
         .textFieldStyle(.plain)
         .focused($focused)
         .onChange(of: inbox.searchRequest) { focused = true }
-        .onExitCommand { query = ""; focused = false }
+        .onExitCommand {
+          query = ""; focused = false
+        }
         .task(id: query) {
           if !query.isEmpty {
             do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
@@ -147,7 +168,9 @@ private struct InboxBar: View {
     .padding(.horizontal, 14).frame(maxWidth: 400, minHeight: 40).glassEffect()
     .frame(maxWidth: .infinity)
     .overlay(alignment: .trailing) {
-      Button { inbox.run(.newMessage) } label: {
+      Button {
+        inbox.run(.newMessage)
+      } label: {
         Image(systemName: "square.and.pencil").frame(width: 40, height: 40).contentShape(Circle())
       }
       .accessibilityLabel(catalog.text("native.newMessage")).help(catalog.text("native.newMessage"))
@@ -156,8 +179,11 @@ private struct InboxBar: View {
     .padding(16)
     .background {
       GeometryReader { bounds in
-        LinearGradient(colors: [.clear, Color(nsColor: .textBackgroundColor)], startPoint: .top, endPoint: .bottom)
-          .padding(.leading, bounds.size.width > 900 ? 252 : 0)
+        LinearGradient(
+          colors: [.clear, Color(nsColor: .textBackgroundColor)], startPoint: .top,
+          endPoint: .bottom
+        )
+        .padding(.leading, bounds.size.width > 900 ? 252 : 0)
       }.allowsHitTesting(false)
     }
   }
@@ -169,7 +195,8 @@ private struct ShortcutSheet: View {
 
   private func group(_ name: String, _ rows: [(String, String)]) -> some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text(catalog.text("shortcuts.group." + name)).font(.headline).accessibilityAddTraits(.isHeader)
+      Text(catalog.text("shortcuts.group." + name)).font(.headline).accessibilityAddTraits(
+        .isHeader)
       ForEach(rows, id: \.0) { item, keys in
         HStack {
           Text(catalog.text("shortcuts.row." + item))
@@ -188,7 +215,12 @@ private struct ShortcutSheet: View {
         Button(catalog.text("common.done")) { dismiss() }.keyboardShortcut(.defaultAction)
       }
       HStack(alignment: .top, spacing: 32) {
-        group("navigate", [("nextMessage", "J"), ("previousMessage", "K"), ("allInboxes", "⌘1"), ("search", "⌘F"), ("commandPalette", "⌘K")])
+        group(
+          "navigate",
+          [
+            ("nextMessage", "J"), ("previousMessage", "K"), ("allInboxes", "⌘1"), ("search", "⌘F"),
+            ("commandPalette", "⌘K"),
+          ])
         VStack(spacing: 24) {
           group("act", [("archive", "E"), ("delete", "⌫"), ("undo", "⌘Z")])
           group("compose", [("newMessage", "⌘N"), ("send", "⌘↩")])
@@ -213,8 +245,13 @@ private struct DesktopSettings: View {
   var body: some View {
     NavigationSplitView {
       List(selection: $selection) {
-        ForEach(sections.filter { search.isEmpty || title($0).localizedCaseInsensitiveContains(search) }, id: \.self) { name in
-          Label(title(name), systemImage: name == "profiles" ? "person" : name == "language" ? "globe" : "envelope")
+        ForEach(
+          sections.filter { search.isEmpty || title($0).localizedCaseInsensitiveContains(search) },
+          id: \.self
+        ) { name in
+          Label(
+            title(name),
+            systemImage: name == "profiles" ? "person" : name == "language" ? "globe" : "envelope")
         }
       }
       .searchable(text: $search)
@@ -232,12 +269,16 @@ private struct DesktopSettings: View {
               catalog.override = language.isEmpty ? nil : language
               UnwiredMac.shared.installMenus()
             }
-          } footer: { Text(catalog.text("language.detail")) }
+          } footer: {
+            Text(catalog.text("language.detail"))
+          }
         } else if let mail {
           let profiles = mail.profiles.keys.sorted()
           if selection == "profiles" {
             Section(title(selection)) {
-              ForEach(profiles, id: \.self) { key in Label(mail.profiles[key] ?? "", systemImage: "person") }
+              ForEach(profiles, id: \.self) { key in
+                Label(mail.profiles[key] ?? "", systemImage: "person")
+              }
             }
             Section {
               Picker(catalog.text("profiles.startup"), selection: $startup) {
@@ -245,14 +286,19 @@ private struct DesktopSettings: View {
               }
               .onChange(of: ObjectIdentifier(mail), initial: true) { startup = mail.startupProfile }
               .onChange(of: startup) { mail.startupProfile = startup }
-            } header: { Text(catalog.text("profiles.settings.device")) }
-              footer: { Text(catalog.text("profiles.settings.deviceFooter")) }
+            } header: {
+              Text(catalog.text("profiles.settings.device"))
+            } footer: {
+              Text(catalog.text("profiles.settings.deviceFooter"))
+            }
           } else {
             ForEach(profiles, id: \.self) { key in
               Section(mail.profiles[key] ?? "") {
                 ForEach(mail.connections.indices, id: \.self) { index in
                   let connection = mail.connections[index]
-                  if mail.profile(connection) == key { Label(connection.address, systemImage: "envelope") }
+                  if mail.profile(connection) == key {
+                    Label(connection.address, systemImage: "envelope")
+                  }
                 }
               }
             }

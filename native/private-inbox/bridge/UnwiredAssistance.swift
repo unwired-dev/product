@@ -70,7 +70,8 @@ final class UnwiredAssistance: NSObject {
           try Task.checkCancellation()
           resolve(text)
         } catch {
-          reject(LocalMailModels.code(error), "On-device assistance could not create a result.", nil)
+          reject(
+            LocalMailModels.code(error), "On-device assistance could not create a result.", nil)
         }
       }
     }
@@ -132,11 +133,13 @@ final class UnwiredAssistance: NSObject {
       Self.start(request) {
         do {
           try Task.checkCancellation()
-          let result = try await LocalMailModels.translation(input, to: Locale.Language(identifier: target))
+          let result = try await LocalMailModels.translation(
+            input, to: Locale.Language(identifier: target))
           try Task.checkCancellation()
           resolve(["source": result.source, "text": result.text])
         } catch {
-          reject(LocalMailModels.translationCode(error), "The translation could not be created.", nil)
+          reject(
+            LocalMailModels.translationCode(error), "The translation could not be created.", nil)
         }
       }
     }

@@ -138,8 +138,7 @@ struct OutboxTests {
     }
     #expect(google.gmailRequests.count == requests + 4)
     // URLSession failures that prove nothing left the device are told apart from the rest.
-    for code: URLError.Code in [.notConnectedToInternet, .cannotFindHost, .secureConnectionFailed]
-    {
+    for code: URLError.Code in [.notConnectedToInternet, .cannotFindHost, .secureConnectionFailed] {
       #expect(GmailTransport.failure(URLError(code)) as? RegistrationError == .unavailable)
     }
     for code: URLError.Code in [.networkConnectionLost, .timedOut, .badServerResponse] {

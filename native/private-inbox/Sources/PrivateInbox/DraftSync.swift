@@ -219,7 +219,10 @@ struct SavedSearchRecord: SyncedRecord, Equatable {
   func pull<R: SyncedRecord>(_: R.Type, known: [String]) async throws -> [String: Any] {
     let result = try await readRecords(R.self, known: known)
     let records: [[String: Any]] = result.records.map {
-      ["id": $0.id, "version": $0.version, "updatedAt": $0.updatedAt, R.field: $0.draft as Any? ?? NSNull()]
+      [
+        "id": $0.id, "version": $0.version, "updatedAt": $0.updatedAt,
+        R.field: $0.draft as Any? ?? NSNull(),
+      ]
     }
     return ["owner": owner, "records": records, "unreadable": result.unreadable]
   }
@@ -325,7 +328,6 @@ struct SavedSearchRecord: SyncedRecord, Equatable {
     else { throw PrivateInboxError.attachmentMissing }
     return bytes
   }
-
 
 }
 

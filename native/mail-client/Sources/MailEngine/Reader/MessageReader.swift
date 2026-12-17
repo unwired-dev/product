@@ -84,10 +84,11 @@ public actor MessageReader {
     try await open(message, from: source, transfer: transfer, validate: {})
   }
 
-  static func open(_ message: IMAPMessageID, from source: any MessageSource, context: Context? = nil,
+  static func open(
+    _ message: IMAPMessageID, from source: any MessageSource, context: Context? = nil,
     transfer: @escaping @Sendable () -> any RemoteImages,
-    validate: @escaping @Sendable () async throws -> Void) async throws -> MessageReader
-  {
+    validate: @escaping @Sendable () async throws -> Void
+  ) async throws -> MessageReader {
     let mime = try await read(message, from: source)
     let reader = try MessageReader(
       body: mime.presentation(), sender: mime.sender, attachments: mime.attachments(),
@@ -95,7 +96,8 @@ public actor MessageReader {
         let mime = try await Self.read(message, from: source)
         return try mime.download(descriptor)
       },
-      context: context, calendar: try? mime.calendar(), headers: mime.headers, transfer: transfer, validate: {
+      context: context, calendar: try? mime.calendar(), headers: mime.headers, transfer: transfer,
+      validate: {
         try await validate()
         try await source.validate()
       })
@@ -128,10 +130,13 @@ public actor MessageReader {
   // this reader's own consecutive response writes, never an intervening sync.
   private var responseRevision: Int?
 
-  func saveResponse(_ next: InvitationRecord?, replacing previous: InvitationRecord?, revision: InvitationRecord) async throws {
+  func saveResponse(
+    _ next: InvitationRecord?, replacing previous: InvitationRecord?, revision: InvitationRecord
+  ) async throws {
     guard let context else { throw MailboxFailure.invalidated }
     let expected = responseRevision ?? context.row.searchRevision
-    let write = try await context.worker.mailbox.saveResponse(next, replacing: previous, revision: revision,
+    let write = try await context.worker.mailbox.saveResponse(
+      next, replacing: previous, revision: revision,
       expected: next == revision && next?.kind == "unknown" ? expected : nil)
     if expected == write.base { responseRevision = write.saved }
   }
@@ -139,16 +144,22 @@ public actor MessageReader {
   func requireCurrent() async throws {
     try check()
     if let context, let responseRevision {
-      _ = try await context.worker.bodyAccess(context.row, in: context.inbox, acknowledged: responseRevision)
-    } else { try await validate() }
+      _ = try await context.worker.bodyAccess(
+        context.row, in: context.inbox, acknowledged: responseRevision)
+    } else {
+      try await validate()
+    }
     try check()
   }
 
   /// Native panels own presentation. A temporary download belongs only to this export.
-  public func exportAttachment(at index: Int,
-    present: @MainActor @Sendable (URL, String) async throws -> Bool) async throws -> Bool
-  {
-    guard !presenting, let store = downloads?.store as? any AttachmentExport else { throw MailboxFailure.unavailable }
+  public func exportAttachment(
+    at index: Int,
+    present: @MainActor @Sendable (URL, String) async throws -> Bool
+  ) async throws -> Bool {
+    guard !presenting, let store = downloads?.store as? any AttachmentExport else {
+      throw MailboxFailure.unavailable
+    }
     presenting = true
     defer { presenting = false }
     let file = try await download(at: index)
@@ -166,20 +177,24 @@ public actor MessageReader {
     return saved
   }
 
-  public func printMessage(present: @MainActor @Sendable (String, String) async throws -> Bool) async throws -> Bool {
+  public func printMessage(present: @MainActor @Sendable (String, String) async throws -> Bool)
+    async throws -> Bool
+  {
     guard !presenting, let message = context?.row.message else { throw MailboxFailure.unavailable }
     presenting = true
     defer { presenting = false }
     let page = Self.printPage(message, body: body)
     try await requireCurrent()
-    do { return try await present(page, message.subject) }
-    catch is CancellationError { return false }
+    do { return try await present(page, message.subject) } catch is CancellationError {
+      return false
+    }
   }
 
   public func organize(_ action: GmailAction) async throws -> MailboxWorker.Undo? {
     guard let context else { throw MailboxFailure.invalidated }
     try await requireCurrent()
-    return try await context.worker.organize(action, rows: [context.row], in: context.inbox, acknowledged: responseRevision)
+    return try await context.worker.organize(
+      action, rows: [context.row], in: context.inbox, acknowledged: responseRevision)
   }
 
   public func close() {
@@ -192,7 +207,9 @@ public actor MessageReader {
     try await withAttachment(at: index) { $0 }
   }
 
-  private func withAttachment<T: Sendable>(at index: Int, consume: (Data) async throws -> T) async throws -> T {
+  private func withAttachment<T: Sendable>(at index: Int, consume: (Data) async throws -> T)
+    async throws -> T
+  {
     try check()
     guard let downloads, attachments.indices.contains(index) else {
       throw MailboxFailure.unavailable
@@ -219,7 +236,8 @@ public actor MessageReader {
   public func download(at index: Int, protecting files: Set<String> = []) async throws -> String {
     try await withAttachment(at: index) { bytes in
       guard let source = downloads?.store else { throw MailboxFailure.unavailable }
-      let file = try await source.save(name: attachments[index].name, bytes: bytes, protecting: files)
+      let file = try await source.save(
+        name: attachments[index].name, bytes: bytes, protecting: files)
       do {
         try await requireCurrent()
         return file

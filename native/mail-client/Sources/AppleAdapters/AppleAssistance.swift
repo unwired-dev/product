@@ -13,7 +13,8 @@ private struct AppleConsent: AssistanceStore {
   let access: DraftAccess
 
   func enabled(profile: String, mailbox: MailboxScope?) throws -> Bool {
-    try access.assistanceEnabled(profile: profile, connection: mailbox?.connection.id,
+    try access.assistanceEnabled(
+      profile: profile, connection: mailbox?.connection.id,
       generation: mailbox?.generation)
   }
 
@@ -36,17 +37,23 @@ public struct AppleAssistance: MailAssistanceEngine, MailTranslation {
       let name = fields["operation"], let operation = LocalMailModels.Operation(rawValue: name)
     else { throw AssistanceFailure.unavailable }
     try Task.checkCancellation()
-    do { return try await LocalMailModels.generate(operation, input) }
-    catch { throw AssistanceFailure(rawValue: LocalMailModels.code(error)) ?? .unavailable }
+    do { return try await LocalMailModels.generate(operation, input) } catch {
+      throw AssistanceFailure(rawValue: LocalMailModels.code(error)) ?? .unavailable
+    }
   }
 
   public func languages() async -> [TranslationLanguage] {
     await LocalMailModels.languages().map { TranslationLanguage(code: $0.code, name: $0.name) }
   }
 
-  public func translate(_ text: String, to target: String) async throws -> (source: String, text: String) {
+  public func translate(_ text: String, to target: String) async throws -> (
+    source: String, text: String
+  ) {
     try Task.checkCancellation()
-    do { return try await LocalMailModels.translation(text, to: Locale.Language(identifier: target)) }
-    catch { throw AssistanceFailure(rawValue: LocalMailModels.translationCode(error)) ?? .unavailable }
+    do {
+      return try await LocalMailModels.translation(text, to: Locale.Language(identifier: target))
+    } catch {
+      throw AssistanceFailure(rawValue: LocalMailModels.translationCode(error)) ?? .unavailable
+    }
   }
 }

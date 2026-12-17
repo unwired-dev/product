@@ -7,9 +7,10 @@ import MailDomain
   private let drafts: DraftRepository
   private let text: (String, [String: String]) -> String
 
-  public init(_ adapter: any NotificationOperations, account: MailboxScope.Account,
-    drafts: DraftRepository, text: @escaping (String, [String: String]) -> String)
-  {
+  public init(
+    _ adapter: any NotificationOperations, account: MailboxScope.Account,
+    drafts: DraftRepository, text: @escaping (String, [String: String]) -> String
+  ) {
     self.adapter = adapter
     self.account = account
     self.drafts = drafts
@@ -19,20 +20,27 @@ import MailDomain
   // The committed provider checkpoint owns replay protection across batches and launches.
   public func arrived(_ rows: [InboxMessage], in scope: MailboxScope) async {
     guard !rows.isEmpty, scope.account == account, let profile = scope.profile,
-      scope.connection.epoch?.isEmpty == false else { return }
+      scope.connection.epoch?.isEmpty == false
+    else { return }
     let settings = await adapter.notificationSettings()
     guard settings.authorized, !Task.isCancelled else { return }
-    try? await adapter.post(in: scope, previews: settings.previews,
+    try? await adapter.post(
+      in: scope, previews: settings.previews,
       archive: text("contextMenu.archive", [:]), read: text("contextMenu.read", [:])
     ) { rules in
-      guard rules.enabled, PreferenceStore.visible(rules, profile: profile, connection: scope.connection.id)
+      guard rules.enabled,
+        PreferenceStore.visible(rules, profile: profile, connection: scope.connection.id)
       else { return [] }
       var seen = Set<String>()
       return rows.compactMap { row in
-        guard row.unread, row.inView("INBOX"), !row.id.isEmpty, seen.insert(row.id).inserted else { return nil }
+        guard row.unread, row.inView("INBOX"), !row.id.isEmpty, seen.insert(row.id).inserted else {
+          return nil
+        }
         guard settings.previews else { return (row.id, "", text("notifications.newMail", [:])) }
-        return (row.id, row.sender.isEmpty ? row.address : row.sender,
-          row.subject.isEmpty ? text("notifications.noSubject", [:]) : row.subject)
+        return (
+          row.id, row.sender.isEmpty ? row.address : row.sender,
+          row.subject.isEmpty ? text("notifications.noSubject", [:]) : row.subject
+        )
       }
     }
   }
@@ -41,11 +49,15 @@ import MailDomain
     guard drafts.vault.accountID == account.id else { return }
     let settings = await adapter.notificationSettings()
     guard !Task.isCancelled else { return }
-    if let count = badge(unread, settings) { try? await adapter.setBadge(count, account: account.id) }
+    if let count = badge(unread, settings) {
+      try? await adapter.setBadge(count, account: account.id)
+    }
     // A locked or malformed file is not an empty schedule.
     do {
       let stored = try await adapter.reminders(account: account.id)
-      let reminders = try stored.document.map { try JSONDecoder().decode(Reminders.self, from: Data($0.utf8)) }
+      let reminders = try stored.document.map {
+        try JSONDecoder().decode(Reminders.self, from: Data($0.utf8))
+      }
       let owned = Set(reminders?.notifies ?? [])
       let listed = try await drafts.read()
       let byID = Dictionary(uniqueKeysWithValues: listed.document.drafts.map { ($0.id, $0) })
@@ -54,16 +66,22 @@ import MailDomain
       var alerts = [ReminderAlert]()
       for reminder in reminders?.reminders ?? [] {
         guard !reminder.profile.isEmpty, !reminder.draft.isEmpty,
-          TimeZone(identifier: reminder.timeZone) != nil else { return }
-        let key = String(decoding: try encoder.encode([reminder.profile, reminder.draft]), as: UTF8.self)
+          TimeZone(identifier: reminder.timeZone) != nil
+        else { return }
+        let key = String(
+          decoding: try encoder.encode([reminder.profile, reminder.draft]), as: UTF8.self)
         guard owned.contains(key), let draft = byID[reminder.draft] else { continue }
         let (title, body) = content(draft, previews: settings.previews)
         let prefix = settings.previews ? "send-reminder.preview." : "send-reminder."
-        alerts.append((prefix + "\(reminder.dueAt)." + key, reminder.profile, draft.id,
-          reminder.dueAt, title, body))
+        alerts.append(
+          (
+            prefix + "\(reminder.dueAt)." + key, reminder.profile, draft.id,
+            reminder.dueAt, title, body
+          ))
       }
       try Task.checkCancellation()
-      try await adapter.schedule(alerts, account: account.id, previews: settings.previews,
+      try await adapter.schedule(
+        alerts, account: account.id, previews: settings.previews,
         draftRevision: listed.revision, reminderRevision: stored.revision)
     } catch { return }
   }
@@ -94,8 +112,12 @@ import MailDomain
     let title = draft.subject.isEmpty ? text("notifications.noSubject", [:]) : draft.subject
     var names = (draft.to + draft.cc + draft.bcc).map { $0.name ?? $0.address }
     guard let last = names.popLast() else { return (title, text("notifications.reminderOwn", [:])) }
-    let recipients = names.isEmpty ? last : text("notifications.reminderRecipients",
-      ["names": names.joined(separator: ", "), "last": last])
+    let recipients =
+      names.isEmpty
+      ? last
+      : text(
+        "notifications.reminderRecipients",
+        ["names": names.joined(separator: ", "), "last": last])
     return (title, text("notifications.reminderTo", ["recipients": recipients]))
   }
 }

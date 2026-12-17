@@ -11,10 +11,12 @@ extension UnwiredMac: NSMenuItemValidation {
       bar.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = result
       return result
     }
-    func item(_ menu: NSMenu, _ name: String, _ key: String, _ action: Selector,
-      _ flags: NSEvent.ModifierFlags = .command, hidden: Bool = false)
-    {
-      let item = menu.addItem(withTitle: catalog.text("native." + name), action: action, keyEquivalent: key)
+    func item(
+      _ menu: NSMenu, _ name: String, _ key: String, _ action: Selector,
+      _ flags: NSEvent.ModifierFlags = .command, hidden: Bool = false
+    ) {
+      let item = menu.addItem(
+        withTitle: catalog.text("native." + name), action: action, keyEquivalent: key)
       item.keyEquivalentModifierMask = flags
       item.isHidden = hidden
       item.allowsKeyEquivalentWhenHidden = hidden
@@ -94,7 +96,9 @@ extension UnwiredMac: NSMenuItemValidation {
 
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     guard let name = item.representedObject as? String else { return true }
-    guard NSApp.modalWindow == nil, NSApp.keyWindow?.sheetParent == nil, key?.blocked != true else { return false }
+    guard NSApp.modalWindow == nil, NSApp.keyWindow?.sheetParent == nil, key?.blocked != true else {
+      return false
+    }
     switch name {
     case "showInbox", "newWindow": return true
     case "nextWindow": return !inboxes.isEmpty
@@ -104,7 +108,8 @@ extension UnwiredMac: NSMenuItemValidation {
     case "newMessage" where key?.kind != .inbox: return inboxes.first?.blocked != true
     default:
       guard let action = MacInbox.Command(rawValue: name), let key,
-        item.keyEquivalentModifierMask.contains(.command) || (!editing && !key.palette) else { return false }
+        item.keyEquivalentModifierMask.contains(.command) || (!editing && !key.palette)
+      else { return false }
       return key.allows(action)
     }
   }

@@ -12,32 +12,45 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let failure: MailboxFailure?
   var cachedResponse: String?
 
-  init(_ connection: String, account: String = "test", profile: String = "personal", failure: MailboxFailure? = nil) {
+  init(
+    _ connection: String, account: String = "test", profile: String = "personal",
+    failure: MailboxFailure? = nil
+  ) {
     self.failure = failure
-    scope = .init(account: account, connection: connection, epoch: "1", generation: "session", profile: profile)
+    scope = .init(
+      account: account, connection: connection, epoch: "1", generation: "session", profile: profile)
   }
 
-  func worker() -> MailboxWorker { MailboxWorker(mailbox: self, profile: scope.profile ?? "personal") }
+  func worker() -> MailboxWorker {
+    MailboxWorker(mailbox: self, profile: scope.profile ?? "personal")
+  }
 
   private func row(_ id: String) -> InboxMessage {
-    InboxMessage(id: id, threadId: "shared", sender: "Óliver", address: "oliver@example.org",
+    InboxMessage(
+      id: id, threadId: "shared", sender: "Óliver", address: "oliver@example.org",
       subject: "Café \(id)", preview: "", receivedAt: "2026-10-10T12:00:00.123Z",
       labels: ["INBOX", "UNREAD"], recipients: nil, attachment: true, list: nil)
   }
 
   func read() throws(MailboxFailure) -> MailboxDocument {
     if let failure { throw failure }
-    let history = GmailHistory(total: 100, current: .init(segments: [.init(name: "new", count: 1)]),
-      previous: .init(segments: [.init(name: "old", count: 2), .init(name: "missing", count: 2),
-        .init(name: "older", count: 1)]),
+    let history = GmailHistory(
+      total: 100, current: .init(segments: [.init(name: "new", count: 1)]),
+      previous: .init(segments: [
+        .init(name: "old", count: 2), .init(name: "missing", count: 2),
+        .init(name: "older", count: 1),
+      ]),
       changes: [.init(id: "gone", message: nil), .init(id: "returned", message: row("returned"))])
-    let state = InboxState(messages: [row("new"), row("returned")], checkpoint: .init(historyId: "1"), history: history)
+    let state = InboxState(
+      messages: [row("new"), row("returned")], checkpoint: .init(historyId: "1"), history: history)
     guard let text = try? state.encoded(over: nil) else { throw .unavailable }
-    return MailboxDocument(revision: .init(scope: scope, number: 1), document: text, cacheOnly: true)
+    return MailboxDocument(
+      revision: .init(scope: scope, number: 1), document: text, cacheOnly: true)
   }
 
   func segment(_ name: String) throws(MailboxFailure) -> String {
-    guard name != "missing", let data = try? JSONEncoder().encode(name == "old" ? [row("old"), row("gone")] : [row(name)])
+    guard name != "missing",
+      let data = try? JSONEncoder().encode(name == "old" ? [row("old"), row("gone")] : [row(name)])
     else { throw .unavailable }
     return String(decoding: data, as: UTF8.self)
   }
@@ -46,30 +59,45 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
     if id == "old" { throw MailboxFailure.unavailable }
     if id == "older" { return nil }
     if id == "new" { return #"{"version":2,"id":"new","excluded":true,"text":"invoice"}"# }
-    return cachedResponse ?? #"{"version":2,"id":"returned","headers":{"from":"oliver@example.org","to":"home@example.org, needs-auth@example.org, guest@example.org"},"attachments":[],"text":"plain","html":"<p>Invoice</p><p hidden>private</p>"}"#
+    return cachedResponse
+      ?? #"{"version":2,"id":"returned","headers":{"from":"oliver@example.org","to":"home@example.org, needs-auth@example.org, guest@example.org"},"attachments":[],"text":"plain","html":"<p>Invoice</p><p hidden>private</p>"}"#
   }
 
-  func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure) -> MailboxRevision {
+  func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure)
+    -> MailboxRevision
+  {
     throw .unavailable
   }
-  func commit(document: String, expectedRevision: MailboxRevision, segments: [String: String], keep: Set<String>)
-    throws(MailboxFailure) -> MailboxRevision { throw .unavailable }
+  func commit(
+    document: String, expectedRevision: MailboxRevision, segments: [String: String],
+    keep: Set<String>
+  )
+    throws(MailboxFailure) -> MailboxRevision
+  { throw .unavailable }
 }
 
 @Test func partialHistoryKeepsMetadataAndDisclosesCoverage() async throws {
   let a = Offline("a"), b = Offline("b")
-  let workers = [a.worker(), b.worker(), Offline("a", account: "other").worker(), Offline("locked", failure: .locked).worker(),
-    MailboxWorker(mailbox: b, profile: "work")]
-  let window = try SearchCoordinator(account: a.scope.account, profile: "personal", workers: workers)
-  let result = try await window.project(.inboxes, query: "from:oliver subject:cafe is:unread has:attachment after:2026/10/09 before:2026/10/12")
+  let workers = [
+    a.worker(), b.worker(), Offline("a", account: "other").worker(),
+    Offline("locked", failure: .locked).worker(),
+    MailboxWorker(mailbox: b, profile: "work"),
+  ]
+  let window = try SearchCoordinator(
+    account: a.scope.account, profile: "personal", workers: workers)
+  let result = try await window.project(
+    .inboxes,
+    query: "from:oliver subject:cafe is:unread has:attachment after:2026/10/09 before:2026/10/12")
   #expect(result.coverage.count == 3)
   #expect(result.coverage.last?.failure == .locked)
   #expect(result.threads.count == 2 && result.rows.count == 8)
   #expect(Set(result.rows.map(\.message.id)) == ["old", "older", "new", "returned"])
   let coverage = try #require(result.coverage.first)
   #expect(!coverage.complete && coverage.total == 100 && coverage.downloaded == 1)
-  #expect(coverage.bodyFailure && coverage.failedFolders == ["ALL_MAIL"] && coverage.savedBodies == 1)
-  let match = try await window.project(.folder(connection: "a", name: "INBOX"), query: "from:oliver invoice", online: true)
+  #expect(
+    coverage.bodyFailure && coverage.failedFolders == ["ALL_MAIL"] && coverage.savedBodies == 1)
+  let match = try await window.project(
+    .folder(connection: "a", name: "INBOX"), query: "from:oliver invoice", online: true)
   #expect(match.rows.map(\.message.id) == ["returned"])
   try await window.select(Set(match.rows.map(\.id)))
   #expect(await !window.offers(.archive))
@@ -155,7 +183,8 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   try await worker.refresh()
   let list = InboxModel(workers: [worker])
   let browsing = Task {
-    await list.observe(profile: "personal", view: .folder(connection: store.scope.connection.id, name: "INBOX"))
+    await list.observe(
+      profile: "personal", view: .folder(connection: store.scope.connection.id, name: "INBOX"))
   }
   defer { browsing.cancel() }
   try await waitFor { list.snapshot != nil }
@@ -184,15 +213,21 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let time = Mutex<Int64>(0)
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { time.withLock { $0 } })
   try await worker.refresh(allowBackfill: { false })
-  await store.failLabels(.init(status: 429, body: #"{"error":{"message":"Retry after 1970-01-01T00:01:00Z"}}"#))
-  await #expect(throws: MailboxFailure.gmailLimit(until: 60_000)) { try await worker.scheduledRefresh() }
+  await store.failLabels(
+    .init(status: 429, body: #"{"error":{"message":"Retry after 1970-01-01T00:01:00Z"}}"#))
+  await #expect(throws: MailboxFailure.gmailLimit(until: 60_000)) {
+    try await worker.scheduledRefresh()
+  }
   time.withLock { $0 = 60_000 }
   let window = InboxModel(workers: [worker])
   let browsing = Task { await window.observe(profile: "personal") }
   defer { browsing.cancel() }
   try await waitFor { window.snapshot?.rows.count == 1 }
-  await store.failPage(.init(status: 429, body:
-    #"{"error":{"message":"Retry after 2030-01-01T00:00:00Z"}}"#), lock: true)
+  await store.failPage(
+    .init(
+      status: 429,
+      body:
+        #"{"error":{"message":"Retry after 2030-01-01T00:00:00Z"}}"#), lock: true)
   let limit = MailboxFailure.gmailLimit(until: 1_893_456_000_000)
   await #expect(throws: limit) { try await worker.backfillStep() }
   try await waitFor { window.snapshot?.coverage.first?.failure == .locked }
@@ -214,10 +249,13 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   let clock = Mutex<Int64>(0)
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { clock.withLock { $0 } })
   let vault = DeliveryFixture()
-  let runtime = RefreshCoordinator(outbox: vault.reopen(), workers: [worker],
-    hold: { _ in false }, release: {}, route: { _ in store.scope.connection.id }, reconcile: { _ in })
+  let runtime = RefreshCoordinator(
+    outbox: vault.reopen(), workers: [worker],
+    hold: { _ in false }, release: {}, route: { _ in store.scope.connection.id },
+    reconcile: { _ in })
   defer { runtime.retire() }
-  await store.failLabels(.init(status: 403, body: #"{"error":{"errors":[{"reason":"userRateLimitExceeded"}]}}"#))
+  await store.failLabels(
+    .init(status: 403, body: #"{"error":{"errors":[{"reason":"userRateLimitExceeded"}]}}"#))
   #expect(await runtime.handleWake(.foreground) == .failed)
   await store.lock(true)
   await #expect(throws: MailboxFailure.locked) { try await worker.refresh() }
@@ -237,7 +275,8 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   try await worker.refresh(allowBackfill: { false })
   #expect(await runtime.handleWake(.foreground) == .synchronized)
   #expect(runtime.progress[store.scope.connection.id]?.syncFailure == nil)
-  await store.failLabels(.init(status: 429, body: #"{"error":{"message":"Retry after 1970-01-01T00:01:00Z"}}"#))
+  await store.failLabels(
+    .init(status: 429, body: #"{"error":{"message":"Retry after 1970-01-01T00:01:00Z"}}"#))
   #expect(await runtime.handleWake(.foreground) == .failed)
   #expect(runtime.progress[store.scope.connection.id]?.syncFailure == .gmailLimit(until: nil))
   await store.failLabels(nil)
@@ -318,10 +357,14 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   var updates = inbox.snapshots.makeAsyncIterator()
   let row = try #require(await updates.next()?.rows.first)
   _ = try await worker.archive(row, in: inbox)
-  await store.failWrite(.init(status: 429, body: #"{"error":{"message":"Retry after 1970-01-01T00:02:00Z"}}"#))
+  await store.failWrite(
+    .init(status: 429, body: #"{"error":{"message":"Retry after 1970-01-01T00:02:00Z"}}"#))
   await store.duringWrite {
-    await store.failPage(.init(status: 429, body: #"{"error":{"message":"Retry after 1970-01-01T00:01:00Z"}}"#))
-    await #expect(throws: MailboxFailure.gmailLimit(until: 60_000)) { try await worker.backfillStep() }
+    await store.failPage(
+      .init(status: 429, body: #"{"error":{"message":"Retry after 1970-01-01T00:01:00Z"}}"#))
+    await #expect(throws: MailboxFailure.gmailLimit(until: 60_000)) {
+      try await worker.backfillStep()
+    }
   }
   let limit = MailboxFailure.gmailLimit(until: 120_000)
   await #expect(throws: limit) { try await worker.scheduledRefresh() }
@@ -342,7 +385,8 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   await worker.close(inbox)
 }
 
-@Test(.timeLimit(.minutes(1))) func pauseDuringWritePreparationDoesNotSpendAnAttempt() async throws {
+@Test(.timeLimit(.minutes(1))) func pauseDuringWritePreparationDoesNotSpendAnAttempt() async throws
+{
   let store = Gmail(count: 1)
   let worker = await store.worker()
   try await worker.refresh(allowBackfill: { false })
@@ -379,7 +423,9 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   await worker.close(inbox)
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func refreshPublishesProgressAndClearsRecoveredBackfill() async throws {
+@Test(.timeLimit(.minutes(1))) @MainActor func refreshPublishesProgressAndClearsRecoveredBackfill()
+  async throws
+{
   let store = Gmail(count: 1)
   let worker = await store.worker()
   try await worker.refresh()
@@ -411,22 +457,32 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   try await gmail.refresh()
   let broken = Offline("broken", account: "account", failure: failure).worker()
   let vault = DeliveryFixture()
-  let runtime = RefreshCoordinator(outbox: vault.reopen(), workers: [gmail, broken],
+  let runtime = RefreshCoordinator(
+    outbox: vault.reopen(), workers: [gmail, broken],
     hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
   defer { runtime.retire() }
   let all = InboxModel(workers: runtime.workers), folder = InboxModel(workers: runtime.workers)
   let first = Task { await all.observe(profile: "personal") }
-  let second = Task { await folder.observe(profile: "personal", view: .folder(connection: store.scope.connection.id, name: "removed")) }
+  let second = Task {
+    await folder.observe(
+      profile: "personal", view: .folder(connection: store.scope.connection.id, name: "removed"))
+  }
   defer { first.cancel(); second.cancel() }
   try await waitFor { all.snapshot != nil && folder.snapshot != nil }
   #expect(folder.snapshot?.coverage.first?.dropped == true && folder.snapshot?.rows.count == 1)
-  let reply = GmailReply(status: failure == .locked ? 429 : 403, body:
-    #"{"error":{"message":"Retry after 2030-01-01T00:00:00.000Z","errors":[{"reason":"userRateLimitExceeded"}]}}"#)
+  let reply = GmailReply(
+    status: failure == .locked ? 429 : 403,
+    body:
+      #"{"error":{"message":"Retry after 2030-01-01T00:00:00.000Z","errors":[{"reason":"userRateLimitExceeded"}]}}"#
+  )
   await store.failLabels(reply)
   #expect(await runtime.handleWake(.foreground) == .failed)
   let limit = MailboxFailure.gmailLimit(until: 1_893_456_000_000)
   #expect(runtime.progress[store.scope.connection.id]?.syncFailure == limit)
-  try await waitFor { all.snapshot?.coverage.first?.syncFailure == limit && folder.snapshot?.coverage.first?.syncFailure == limit }
+  try await waitFor {
+    all.snapshot?.coverage.first?.syncFailure == limit
+      && folder.snapshot?.coverage.first?.syncFailure == limit
+  }
   #expect(all.snapshot?.syncStatus == .attention(count: 2))
   #expect(all.actionFailed && all.snapshot?.coverage.last?.failure == failure)
   #expect(folder.snapshot?.syncStatus == .paused(count: 1, until: 1_893_456_000_000))
@@ -436,7 +492,8 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   await store.lock(true)
   #expect(await runtime.handleWake(.background) == .failed)
   try await waitFor { folder.selection == nil }
-  #expect(folder.snapshot?.rows.isEmpty == true && folder.snapshot?.syncStatus == .attention(count: 1))
+  #expect(
+    folder.snapshot?.rows.isEmpty == true && folder.snapshot?.syncStatus == .attention(count: 1))
   await store.lock(false)
   #expect(await runtime.handleWake(.foreground) == .failed)
   try await waitFor { folder.snapshot?.rows.count == 1 }
@@ -450,7 +507,8 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     try await worker.refresh(allowBackfill: { false })
     try await worker.backfillStep()
   }
-  let window = try SearchCoordinator(account: a.scope.account, profile: "personal", workers: workers)
+  let window = try SearchCoordinator(
+    account: a.scope.account, profile: "personal", workers: workers)
   let partial = try await window.project(.inboxes, query: "is:unread")
   #expect(partial.syncStatus == .updating(count: 2, percent: 33))
   #expect(partial.coverage.allSatisfy { !$0.complete && $0.downloaded == 100 })
@@ -462,14 +520,16 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
 }
 
 @Test(.timeLimit(.minutes(1))) @MainActor func revocationInvalidatesEveryConnection() async throws {
-  let first = Offline("a", account: "revoked"), revoked = Offline("b", account: "revoked", failure: .deviceRevoked)
+  let first = Offline("a", account: "revoked"),
+    revoked = Offline("b", account: "revoked", failure: .deviceRevoked)
   let worker = first.worker()
   let other = InboxModel(workers: [worker])
   async let observing: Void = other.observe(profile: "personal")
   try await waitFor { other.snapshot != nil }
   other.select(try #require(other.snapshot?.rows.first { $0.message.id == "returned" }?.id))
   try await waitFor { other.body != nil }
-  let window = try SearchCoordinator(account: first.scope.account, profile: "personal",
+  let window = try SearchCoordinator(
+    account: first.scope.account, profile: "personal",
     workers: [worker, revoked.worker()])
   let inbox = MailView.folder(connection: "a", name: "INBOX")
   let row = try #require(try await window.project(inbox).rows.first)
@@ -487,8 +547,10 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   let workers = [await first.worker(), await second.worker()]
   for worker in workers { try await worker.refresh() }
   let locked = Offline("locked", account: "account", failure: .locked)
-  let window = try SearchCoordinator(account: first.scope.account, profile: "personal", workers: [locked.worker()] + workers)
-  let other = try SearchCoordinator(account: first.scope.account, profile: "personal", workers: workers)
+  let window = try SearchCoordinator(
+    account: first.scope.account, profile: "personal", workers: [locked.worker()] + workers)
+  let other = try SearchCoordinator(
+    account: first.scope.account, profile: "personal", workers: workers)
   let all = try await window.project(.inboxes)
   #expect(all.rows.count == 4 && all.threads.count == 4 && all.unread == 4)
   try await window.select(Set(all.rows.map(\.id)))
@@ -516,17 +578,20 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   await other.close()
 }
 
-@Test(.timeLimit(.minutes(1))) func gmailOpensServerMatchesAndCachesOnlyListedBodies() async throws {
+@Test(.timeLimit(.minutes(1))) func gmailOpensServerMatchesAndCachesOnlyListedBodies() async throws
+{
   let store = Gmail(count: 1)
   let worker = MailboxWorker(mailbox: store, profile: "personal", now: { 1_797_242_410_000 })
   try await worker.refresh()
   await store.change(["2"], to: ["INBOX"], event: "messagesAdded")
   await store.change(["3"], to: ["TRASH"], event: "messagesAdded")
   await store.change(["4"], to: ["SPAM"], event: "messagesAdded")
-  let window = try SearchCoordinator(account: store.scope.account, profile: "personal", workers: [worker])
+  let window = try SearchCoordinator(
+    account: store.scope.account, profile: "personal", workers: [worker])
   let result = try await window.project(.inboxes, query: "invoice", online: true)
   #expect(result.online.map(\.id.message) == ["2", "1"])
-  let other = try SearchCoordinator(account: store.scope.account, profile: "personal", workers: [worker])
+  let other = try SearchCoordinator(
+    account: store.scope.account, profile: "personal", workers: [worker])
   let listed = try #require(try await other.project(.inboxes).rows.first?.id)
   let transient = try #require(result.online.first?.id)
   #expect(try await window.reader(transient).plainText == "Invoice 2")
@@ -557,7 +622,9 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   #expect(try await window.project(.inboxes, query: "invoice").rows.map(\.id.message) == ["1"])
   await store.change((5...51).map(String.init), to: ["INBOX"], event: "messagesAdded")
   let inbox = try await worker.open(profile: "personal")
-  await #expect(throws: MailboxFailure.unavailable) { try await worker.search("invoice", in: inbox) }
+  await #expect(throws: MailboxFailure.unavailable) {
+    try await worker.search("invoice", in: inbox)
+  }
   await worker.close(inbox)
   await window.close()
 }
@@ -580,7 +647,9 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   try await waitFor { !second.saving && first.snapshot?.rows.isEmpty == true }
   try #require(first.canUndo && second.canUndo)
   first.restore()
-  try await waitFor { !first.saving && first.snapshot?.rows.count == 1 && second.snapshot?.rows.count == 1 }
+  try await waitFor {
+    !first.saving && first.snapshot?.rows.count == 1 && second.snapshot?.rows.count == 1
+  }
   #expect(second.snapshot?.rows.first?.message.id == "2")
   #expect(!first.canUndo && second.canUndo)
 
@@ -624,7 +693,8 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   let store = Gmail(count: 1)
   let worker = await store.worker()
   try await worker.refresh()
-  let window = try SearchCoordinator(account: store.scope.account, profile: "personal", workers: [worker])
+  let window = try SearchCoordinator(
+    account: store.scope.account, profile: "personal", workers: [worker])
   let (pending, started) = AsyncStream.makeStream(of: Void.self)
   let (gate, release) = AsyncStream.makeStream(of: Void.self)
   defer { release.finish() }
@@ -647,7 +717,8 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   await window.close()
 }
 
-@Test(arguments: ["TRASH", "SPAM"]) func gmailSearchAfterLeavingAllMail(folder: String) async throws {
+@Test(arguments: ["TRASH", "SPAM"]) func gmailSearchAfterLeavingAllMail(folder: String) async throws
+{
   let store = Gmail(count: 1)
   let worker = await store.worker()
   try await worker.refresh()
@@ -656,7 +727,8 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   await store.change(["1"], to: [folder, "UNREAD"], event: "labelsAdded")
   try await worker.refresh()
   await worker.close(inbox)
-  let window = try SearchCoordinator(account: store.scope.account, profile: "personal", workers: [worker])
+  let window = try SearchCoordinator(
+    account: store.scope.account, profile: "personal", workers: [worker])
   let view = MailView.folder(connection: store.scope.connection.id, name: folder)
   #expect(try await window.project(view, query: "is:unread").rows.map(\.message.id) == ["1"])
   #expect(try await window.project(.unified(.all), query: "is:unread").rows.isEmpty)
@@ -670,7 +742,8 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   let inbox = try await worker.open(profile: "personal")
   _ = try await worker.folder("Bin", in: inbox)
   await worker.close(inbox)
-  let window = try SearchCoordinator(account: store.scope.account, profile: "personal", workers: [worker])
+  let window = try SearchCoordinator(
+    account: store.scope.account, profile: "personal", workers: [worker])
   let trash = try #require(try await window.project(.unified(.trash)).rows.first)
   try await window.select([trash.id])
   #expect(await !window.offers(.trash))
@@ -693,13 +766,15 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     let row = try #require(await updates.next()?.rows.first)
     let receipt = try await worker.archive(row, in: first)
     try await worker.reconnect()
-    let archived = try #require(try await worker.folder("ARCHIVE", in: second).first { $0.message.id == row.message.id })
+    let archived = try #require(
+      try await worker.folder("ARCHIVE", in: second).first { $0.message.id == row.message.id })
     #expect(try await worker.permits(receipt, in: first))
     try await worker.organize(.trash, archived, in: second)
     #expect(try await !worker.permits(receipt, in: first))
     await #expect(throws: MailboxFailure.invalidated) { try await worker.undo(receipt, in: first) }
     try await worker.reconnect()
-    #expect(try await worker.folder("TRASH", in: second).contains { $0.message.id == row.message.id })
+    #expect(
+      try await worker.folder("TRASH", in: second).contains { $0.message.id == row.message.id })
     await worker.close(first)
     await worker.close(second)
     await store.close()
@@ -720,23 +795,32 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   @Test func graphHistoryOverridesAnOlderWindow() async throws {
     let store = try Outlook()
     let worker = MailboxWorker(mailbox: store, profile: "personal")
-    let stale = InboxMessage(id: "gone", threadId: "trip", sender: "Pat", address: "pat@example.org",
+    let stale = InboxMessage(
+      id: "gone", threadId: "trip", sender: "Pat", address: "pat@example.org",
       subject: "Trip", preview: "", receivedAt: "2026-10-10T12:00:00Z", labels: ["INBOX"],
       recipients: nil, attachment: nil, list: nil)
-    let history = GmailHistory(current: .init(complete: true), changes: [.init(id: stale.id, message: nil)],
+    let history = GmailHistory(
+      current: .init(complete: true), changes: [.init(id: stale.id, message: nil)],
       folding: .init(through: 1))
-    let state = InboxState(messages: [stale], checkpoint: .init(kind: "graph-current",
-      link: GraphReader.root + "mailFolders/inbox/messages/delta?$deltatoken=previous"),
+    let state = InboxState(
+      messages: [stale],
+      checkpoint: .init(
+        kind: "graph-current",
+        link: GraphReader.root + "mailFolders/inbox/messages/delta?$deltatoken=previous"),
       views: [.init(label: "TRASH", messages: [])],
-      graphHistory: .init(folders: ["INBOX", "SENT", "ARCHIVE"].map { .init(folder: $0, history: history) }))
-    _ = try await store.commit(document: state.encoded(over: nil), expectedRevision: store.read().revision)
-    let window = try SearchCoordinator(account: store.scope.account, profile: "personal", workers: [worker])
+      graphHistory: .init(
+        folders: ["INBOX", "SENT", "ARCHIVE"].map { .init(folder: $0, history: history) }))
+    _ = try await store.commit(
+      document: state.encoded(over: nil), expectedRevision: store.read().revision)
+    let window = try SearchCoordinator(
+      account: store.scope.account, profile: "personal", workers: [worker])
     let search = try await window.project(.inboxes, query: "Trip")
     #expect(search.rows.isEmpty && search.coverage.first?.complete == true)
     let trash = try await window.project(.unified(.trash))
     #expect(trash.coverage.first?.folders == ["TRASH"] && trash.coverage.first?.complete == false)
     #expect(try await worker.backfillStep())
-    let folded = try JSONDecoder().decode(InboxState.self, from: Data(try #require(await store.read().document).utf8))
+    let folded = try JSONDecoder().decode(
+      InboxState.self, from: Data(try #require(await store.read().document).utf8))
     #expect(folded.graphHistory?.folders.first?.history.changes.isEmpty == true)
     #expect(try await window.project(.inboxes, query: "Trip").rows.isEmpty)
     await window.close()
@@ -750,7 +834,8 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     let imap = MailboxWorker(mailbox: IMAPFixture(account: "test"), profile: "personal")
     let workers = [graph, await gmail.worker(), imap]
     for worker in workers { try await worker.refresh() }
-    let window = try SearchCoordinator(account: store.scope.account, profile: "personal", workers: workers)
+    let window = try SearchCoordinator(
+      account: store.scope.account, profile: "personal", workers: workers)
     let all = try await window.project(.inboxes)
     #expect(Set(all.rows.map(\.id.thread.scope)).count == 3)
     let unified = try await window.project(.unified(.sent), query: "status")
@@ -781,10 +866,14 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     files[file] = (expected + 1, document)
     return expected + 1
   }
-  func pull(_ file: MailCollection, known: [String]) -> (records: [CollectionRecord], unreadable: [String]) {
+  func pull(_ file: MailCollection, known: [String]) -> (
+    records: [CollectionRecord], unreadable: [String]
+  ) {
     (records[file] ?? [], [])
   }
-  func push(_ file: MailCollection, id: String, version: Int, content: String, expected: Double?) throws -> Double? {
+  func push(_ file: MailCollection, id: String, version: Int, content: String, expected: Double?)
+    throws -> Double?
+  {
     guard records[file]?.first(where: { $0.id == id })?.updatedAt == expected else { return nil }
     records[file, default: []].removeAll { $0.id == id }
     records[file, default: []].append((id, version, Double(version), content))
@@ -795,7 +884,8 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
 @Test @MainActor func savedSearchConflictsAndPinsStayScoped() async throws {
   let first = Offline("one"), second = Offline("two")
   let workers = [first.worker(), second.worker()]
-  let window = try SearchCoordinator(account: first.scope.account, profile: "personal", workers: workers)
+  let window = try SearchCoordinator(
+    account: first.scope.account, profile: "personal", workers: workers)
   let a = Collections(first.scope), b = Collections(first.scope)
   let local = MailCollections(a, profile: "personal", workers: workers)
   let remote = MailCollections(b, profile: "personal", workers: workers)
@@ -832,13 +922,18 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   b.records = a.records
   try await remote.synchronize()
   #expect(try await remote.searches().map(\.name) == ["Here"])
-  a.files[.searches] = (1, #"{"searches":[{"id":"s","profile":"personal","name":"Travel","query":"q","view":{"unknown":"one"}}]}"#)
+  a.files[.searches] = (
+    1,
+    #"{"searches":[{"id":"s","profile":"personal","name":"Travel","query":"q","view":{"unknown":"one"}}]}"#
+  )
   await #expect(throws: SyncFailure.rejected) { try await local.searches() }
   await window.close()
 }
 
 #if os(macOS)
-  @Test(.timeLimit(.minutes(1))) @MainActor func macRestoresASelectionFromOlderLocalHistory() async throws {
+  @Test(.timeLimit(.minutes(1))) @MainActor func macRestoresASelectionFromOlderLocalHistory()
+    async throws
+  {
     let source = Gmail(count: 310)
     let worker = await source.worker()
     try await worker.refresh()
@@ -858,7 +953,8 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     let place = try #require(window.place)
     observing.cancel()
     await observing.value
-    let restored = try #require(MacInbox(profile: "personal", connections: connections, restoring: place))
+    let restored = try #require(
+      MacInbox(profile: "personal", connections: connections, restoring: place))
     let reopening = Task { await restored.observe() }
     defer { reopening.cancel() }
     try await waitFor { restored.model.snapshot != nil }
@@ -876,12 +972,15 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     try editor.edit(edited)
     try await editor.checkpoint()
 
-    let runtime = RefreshCoordinator(outbox: vault.reopen(), workers: [], hold: { _ in false },
+    let runtime = RefreshCoordinator(
+      outbox: vault.reopen(), workers: [], hold: { _ in false },
       release: {}, route: { _ in nil }, reconcile: { _ in })
     defer { runtime.retire() }
     let account = Offline(draft.connection, account: vault.accountID).scope.account
     #expect(runtime.matches(account: account, scopes: []))
-    let outgoing = MacOutgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) { _ in }
+    let outgoing = MacOutgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) {
+      _ in
+    }
     #expect(MacInbox(profile: "work", connections: [], outgoing: outgoing) == nil)
     let inbox = try #require(MacInbox(profile: "personal", connections: [], outgoing: outgoing))
     await inbox.observe()
@@ -898,14 +997,19 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
 
   @Test @MainActor func macEmptyOutboxReturnsToAllInboxes() async throws {
     let vault = DeliveryFixture()
-    let runtime = RefreshCoordinator(outbox: vault.reopen(), workers: [], hold: { _ in false },
+    let runtime = RefreshCoordinator(
+      outbox: vault.reopen(), workers: [], hold: { _ in false },
       release: {}, route: { _ in nil }, reconcile: { _ in })
     defer { runtime.retire() }
-    let outgoing = MacOutgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) { _ in }
+    let outgoing = MacOutgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) {
+      _ in
+    }
     let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {}
     let other = InboxConnection(address: "other@example.org", worker: Offline("other").worker()) {}
-    let inbox = try #require(MacInbox(profile: "personal", connections: [home, other],
-      defaultSender: "other", outgoing: outgoing))
+    let inbox = try #require(
+      MacInbox(
+        profile: "personal", connections: [home, other],
+        defaultSender: "other", outgoing: outgoing))
     inbox.choose(1)
     #expect(inbox.sender == "home")
     outgoing.folder = .outbox
@@ -917,10 +1021,12 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor func macRefusesIncompleteResponseMetadata() async throws {
+  @Test(.timeLimit(.minutes(1))) @MainActor func macRefusesIncompleteResponseMetadata() async throws
+  {
     for kind in [Draft.Response.Kind.reply, .forward] {
       var mailbox = Offline("home")
-      mailbox.cachedResponse = kind == .reply
+      mailbox.cachedResponse =
+        kind == .reply
         ? #"{"version":2,"id":"returned","text":"legacy","attachments":[]}"#
         : #"{"version":2,"id":"returned","text":"partial","headers":{"from":"oliver@example.org"}}"#
       let home = InboxConnection(address: "home@example.org", worker: mailbox.worker()) {}
@@ -938,19 +1044,27 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     }
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor func macSelectionKeepsProfileSenderAndRefreshesAllMailboxes() async throws {
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func macSelectionKeepsProfileSenderAndRefreshesAllMailboxes() async throws {
     var refreshed = [String]()
-    let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) { refreshed.append("home") }
-    let other = InboxConnection(address: "other@example.org", worker: Offline("other").worker()) { refreshed.append("other") }
-    let inbox = try #require(MacInbox(profile: "personal", connections: [home, other],
-      sendable: ["home", "other"], defaultSender: "other",
-      profileAddresses: [home.address, other.address, "NEEDS-AUTH@example.org"]))
+    let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {
+      refreshed.append("home")
+    }
+    let other = InboxConnection(address: "other@example.org", worker: Offline("other").worker()) {
+      refreshed.append("other")
+    }
+    let inbox = try #require(
+      MacInbox(
+        profile: "personal", connections: [home, other],
+        sendable: ["home", "other"], defaultSender: "other",
+        profileAddresses: [home.address, other.address, "NEEDS-AUTH@example.org"]))
     let subscription = Task { await inbox.observe() }
     defer { subscription.cancel() }
     try await waitFor { inbox.model.snapshot?.coverage.count == 2 }
-    let row = try #require(inbox.model.snapshot?.rows.first {
-      $0.id.thread.scope.connection.id == "home" && $0.id.message == "returned"
-    })
+    let row = try #require(
+      inbox.model.snapshot?.rows.first {
+        $0.id.thread.scope.connection.id == "home" && $0.id.message == "returned"
+      })
     inbox.model.select(row.id)
     try await waitFor { inbox.allows(.replyAll) }
     #expect(inbox.sender == "other")
@@ -974,15 +1088,20 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     #expect(refreshed == ["home", "other"])
     inbox.choose(1)
     #expect(inbox.sender == "home")
-    let fallback = try #require(MacInbox(profile: "personal", connections: [home, other], sendable: ["other"]))
+    let fallback = try #require(
+      MacInbox(profile: "personal", connections: [home, other], sendable: ["other"]))
     #expect(fallback.sender == "other")
     fallback.choose(1)
     #expect(fallback.sender == nil)
   }
 
-  @Test(.timeLimit(.minutes(1))) @MainActor func macWindowsRestoreOnlyTheirOwnSelection() async throws {
+  @Test(.timeLimit(.minutes(1))) @MainActor func macWindowsRestoreOnlyTheirOwnSelection()
+    async throws
+  {
     let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) {}
-    let work = InboxConnection(address: "work@example.org", worker: Offline("work", profile: "work").worker()) {}
+    let work = InboxConnection(
+      address: "work@example.org", worker: Offline("work", profile: "work").worker()
+    ) {}
     #expect(MacInbox(profile: "personal", connections: [home, work]) == nil)
     let first = try #require(MacInbox(profile: "personal", connections: [home]))
     let second = try #require(MacInbox(profile: "personal", connections: [home]))
@@ -998,18 +1117,22 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     second.run(.nextMessage)
     second.run(.nextMessage)
     #expect(second.model.selection != original && first.model.selection == original)
-    first.model.select(try #require(first.model.snapshot?.rows.first { $0.message.id == "returned" }?.id))
+    first.model.select(
+      try #require(first.model.snapshot?.rows.first { $0.message.id == "returned" }?.id))
     try await waitFor { first.allows(.print) }
     #expect(first.printPage?.0 == first.model.selection)
     #expect(!first.allows(.archive) && !first.allows(.delete))
     let encoded = try JSONEncoder().encode(#require(first.place))
     let saved = try JSONDecoder().decode(MacPlace.self, from: encoded)
     #expect(saved.view.mailbox == "home")
-    let restored = try #require(MacInbox(profile: "personal", connections: [home], restoring: saved))
+    let restored = try #require(
+      MacInbox(profile: "personal", connections: [home], restoring: saved))
     let other = try #require(MacInbox(profile: "work", connections: [work], restoring: saved))
-    let stale = MacPlace(profile: "personal", view: saved.view,
+    let stale = MacPlace(
+      profile: "personal", view: saved.view,
       selected: .init(mailbox: "home", id: "returned", epoch: "old", receivedAt: nil))
-    let replaced = try #require(MacInbox(profile: "personal", connections: [home], restoring: stale))
+    let replaced = try #require(
+      MacInbox(profile: "personal", connections: [home], restoring: stale))
     let subscriptions = [restored, other, replaced].map { inbox in Task { await inbox.observe() } }
     defer { subscriptions.forEach { $0.cancel() } }
     try await waitFor { restored.place != nil && other.place != nil && replaced.place != nil }

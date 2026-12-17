@@ -92,7 +92,8 @@ struct DraftDocument {
       synced = []
     }
     delivery = fields
-    guard Set(drafts.map(\.id)).count == drafts.count, Set(synced.map(\.id)).count == synced.count else {
+    guard Set(drafts.map(\.id)).count == drafts.count, Set(synced.map(\.id)).count == synced.count
+    else {
       throw DraftFailure.invalid
     }
     for draft in drafts { try draft.validate() }

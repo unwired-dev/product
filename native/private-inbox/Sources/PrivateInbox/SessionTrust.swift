@@ -47,7 +47,9 @@ extension SessionVault {
     _ = try trust()
     if let expiry = (store.identity ?? store.session)?.tokenExpiresAt,
       expiry <= Date().timeIntervalSince1970
-    { throw RegistrationError.staleAuthentication }
+    {
+      throw RegistrationError.staleAuthentication
+    }
     try store.adoptIdentity()
   }
 

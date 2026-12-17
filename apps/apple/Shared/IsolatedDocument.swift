@@ -18,7 +18,7 @@
     // used view to the spare slot, even when two windows open messages together.
     #if os(macOS)
       @AppStorage("UnwiredMessageZoom") private var zoom = 100
-      var overrideZoom: Int? = nil
+      var overrideZoom: Int?
       private static var spare: (view: WKWebView, delegate: Coordinator)?
     #endif
 
@@ -49,7 +49,8 @@
           && action.request.url?.absoluteString == "about:blank" ? .allow : .cancel
       }
 
-      func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+      func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: any Error)
+      {
         fail()
       }
 

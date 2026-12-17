@@ -23,18 +23,21 @@ import Observation
           let workers = connections.flatMap(\.workers)
           let scopes = workers.map(\.scope)
           let draftScopes = MacInboxFixture.draftScopes(for: scopes)
-          let storage = try MacPilotDrafts(mailboxes: zip(workers, connections).map { ($0.scope, $1.address) },
+          let storage = try MacPilotDrafts(
+            mailboxes: zip(workers, connections).map { ($0.scope, $1.address) },
             draftScopes: draftScopes)
           let repository = DraftRepository(storage)
           if MacInboxFixture.seedsDrafts(for: scopes), try await storage.read().document == nil {
-            let sender = Draft.Sender(connection: "personal", address: MacInboxFixture.personal.address)
+            let sender = Draft.Sender(
+              connection: "personal", address: MacInboxFixture.personal.address)
             for subject in ["Saturday dinner", "Photos from the wedding"] {
               var draft = sender.message()
               draft.subject = subject
               _ = try await repository.create(draft, profile: "personal")
             }
           }
-          let refresh = RefreshCoordinator(outbox: try repository.outbox(), workers: workers,
+          let refresh = RefreshCoordinator(
+            outbox: try repository.outbox(), workers: workers,
             hold: { _ in false }, release: {}, route: { _ in nil }, reconcile: { _ in })
           guard await refresh.resumeDelivery(foreground: true), !Task.isCancelled else {
             refresh.retire()
@@ -42,10 +45,12 @@ import Observation
           }
           let profiles = Set(draftScopes.map { $0.profile ?? "personal" })
           let identities = zip(workers, connections).map { worker, connection in
-            MacIdentity(profile: worker.scope.profile ?? "personal", id: worker.scope.connection.id,
+            MacIdentity(
+              profile: worker.scope.profile ?? "personal", id: worker.scope.connection.id,
               address: connection.address, available: true, chosen: false)
           }
-          mail = MacMail(refresh: refresh, connections: connections, identities: identities,
+          mail = MacMail(
+            refresh: refresh, connections: connections, identities: identities,
             profiles: ["personal": "Personal", "work": "Work"].filter { profiles.contains($0.key) },
             startupProfile: "personal", places: storage.places, collections: storage)
         } catch {
@@ -78,7 +83,8 @@ import Observation
       do {
         guard let refresh = session.refresh, let adapter = session.adapter,
           case .account(let current) = try adapter.state(), !current.pendingDevice,
-          refresh.matches(account: current.account, scopes: try session.stores(current, adapter).map(\.scope))
+          refresh.matches(
+            account: current.account, scopes: try session.stores(current, adapter).map(\.scope))
         else { mail = nil; return }
         // Activation and reconnect both publish the refreshed session, including when workers are reused.
         if mail?.refresh === refresh, mail?.assistance === session.assistance {
@@ -88,16 +94,25 @@ import Observation
         let account = current.account
         let windows = try adapter.macWindows(account: account)
         var profiles = ["default": session.catalog.text("profiles.primary")]
-        for profile in try adapter.profiles(account: account.id) { profiles[profile.id] = profile.name }
+        for profile in try adapter.profiles(account: account.id) {
+          profiles[profile.id] = profile.name
+        }
         let connections = try refresh.workers.map { worker in
-          guard let profile = worker.scope.profile, profiles[profile] != nil else { throw MailboxFailure.invalidated }
-          return InboxConnection(address: try windows.address(worker.scope), worker: worker, assistance: session.assistance) {
+          guard let profile = worker.scope.profile, profiles[profile] != nil else {
+            throw MailboxFailure.invalidated
+          }
+          return InboxConnection(
+            address: try windows.address(worker.scope), worker: worker,
+            assistance: session.assistance
+          ) {
             session.activate()
           }
         }
         // Drafts from removed mailboxes still belong to the Default Profile.
-        mail = MacMail(refresh: refresh, connections: connections, identities: windows.identities,
-          profiles: profiles, startupProfile: "default", places: windows.places, collections: try adapter.collections(account: account), assistance: session.assistance)
+        mail = MacMail(
+          refresh: refresh, connections: connections, identities: windows.identities,
+          profiles: profiles, startupProfile: "default", places: windows.places,
+          collections: try adapter.collections(account: account), assistance: session.assistance)
         mail?.synchronizeCollections()
       } catch { mail = nil }
     }
@@ -123,7 +138,9 @@ import Observation
   }
   var startupProfile: String {
     get {
-      guard let id = UserDefaults.standard.string(forKey: startupKey), profiles[id] != nil else { return fallback }
+      guard let id = UserDefaults.standard.string(forKey: startupKey), profiles[id] != nil else {
+        return fallback
+      }
       return id
     }
     set {
@@ -133,12 +150,16 @@ import Observation
   }
   private let places: MacWindowPlaces
 
-  fileprivate init(refresh: RefreshCoordinator, connections: [InboxConnection], identities: [MacIdentity], profiles: [String: String],
-    startupProfile: String, places: MacWindowPlaces, collections: any CollectionOperations, assistance: AssistanceSettings? = nil)
-  {
-    self.collections = Dictionary(uniqueKeysWithValues: profiles.keys.map { profile in
-      (profile, MailCollections(collections, profile: profile, workers: refresh.workers))
-    })
+  fileprivate init(
+    refresh: RefreshCoordinator, connections: [InboxConnection], identities: [MacIdentity],
+    profiles: [String: String],
+    startupProfile: String, places: MacWindowPlaces, collections: any CollectionOperations,
+    assistance: AssistanceSettings? = nil
+  ) {
+    self.collections = Dictionary(
+      uniqueKeysWithValues: profiles.keys.map { profile in
+        (profile, MailCollections(collections, profile: profile, workers: refresh.workers))
+      })
     self.refresh = refresh
     self.connections = connections
     self.identities = identities
@@ -189,9 +210,10 @@ import Observation
     case existing(Draft, restoring: Bool = false)
   }
 
-  func composer(_ source: DraftSource, profile owner: String, window: Bool,
-    expand: ((DraftRevision) async throws -> Void)?) async throws -> ComposerModel
-  {
+  func composer(
+    _ source: DraftSource, profile owner: String, window: Bool,
+    expand: ((DraftRevision) async throws -> Void)?
+  ) async throws -> ComposerModel {
     guard MacRuntime.shared.mail === self, profiles[owner] != nil else { throw DraftFailure.stale }
     let senders = identities.filter { $0.profile == owner && $0.available }.map {
       Draft.Sender(connection: $0.id, address: $0.address)
@@ -204,20 +226,26 @@ import Observation
       draft = saved
       restoring = recover
     case .response(let response):
-      guard senders.contains(where: { $0.connection == response.connection && $0.address == response.from })
+      guard
+        senders.contains(where: {
+          $0.connection == response.connection && $0.address == response.from
+        })
       else { throw DraftFailure.unavailable }
       draft = try await refresh.drafts.create(response, profile: owner).draft
       restoring = false
     case .new(let connection):
       guard let identity = identities.first(where: { $0.profile == owner && $0.id == connection }),
-        identity.available || identity.chosen else { throw DraftFailure.unavailable }
+        identity.available || identity.chosen
+      else { throw DraftFailure.unavailable }
       let sender = Draft.Sender(connection: connection, address: identity.address)
       draft = try await refresh.drafts.create(sender.message(), profile: owner).draft
       restoring = false
     }
     let editor = try await refresh.drafts.open(id: draft.id, profile: owner, restoring: restoring)
     guard MacRuntime.shared.mail === self, editor.value == draft else { throw DraftFailure.stale }
-    return ComposerModel(session: editor, senders: senders, assistance: assistance, window: window, expand: expand) {
+    return ComposerModel(
+      session: editor, senders: senders, assistance: assistance, window: window, expand: expand
+    ) {
       [weak self] revision in
       guard let self, MacRuntime.shared.mail === self else { throw DraftFailure.stale }
       let entry = try await self.refresh.outbox.admit(revision, profile: owner)
@@ -248,7 +276,9 @@ import Observation
 #if PILOT_TESTING
   import MailScenarios
 
-  func designConnections(trace: PilotTrace, identifier: String, design: String) async throws -> [InboxConnection] {
+  func designConnections(trace: PilotTrace, identifier: String, design: String) async throws
+    -> [InboxConnection]
+  {
     // Earlier synthetic caches have no Archive view.
     let empty = design == "no-mail"
     let name = identifier + (empty ? ".design-no-mail-v2" : ".design-v4")
@@ -258,12 +288,14 @@ import Observation
     for (index, fixture) in MacInboxFixture.allCases.enumerated() {
       if fixture == .work && design == "empty" { continue }
       let provider = try fixture.provider(trace: trace, directory: directory, empty: empty)
-      let store = PilotMailbox(provider: provider, directory: directory, identifier: name, slot: index)
+      let store = PilotMailbox(
+        provider: provider, directory: directory, identifier: name, slot: index)
       let seed = try fixture.seed(trace: trace, empty: empty)
       try await store.prepare(seed: seed.document, bodies: seed.bodies)
       await store.reconnect()
       let worker = MailboxWorker(mailbox: store, profile: fixture.rawValue)
-      connections.append(InboxConnection(address: fixture.address, worker: worker) { await store.reconnect() })
+      connections.append(
+        InboxConnection(address: fixture.address, worker: worker) { await store.reconnect() })
     }
     return connections
   }

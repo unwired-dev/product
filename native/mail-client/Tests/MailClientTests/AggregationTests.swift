@@ -16,11 +16,13 @@
     init(_ index: Int, directory: URL) throws {
       isMicrosoft = index == 2 || index == 3
       isIMAP = index == 4
-      scope = .init(account: "fixture", connection: "box\(index)", epoch: "1", generation: "session")
+      scope = .init(
+        account: "fixture", connection: "box\(index)", epoch: "1", generation: "session")
       file = directory.appending(path: scope.connection.id)
       let now = Date(timeIntervalSince1970: 1_758_000_000)
       let messages = (1...50).map { number in
-        InboxMessage(id: "m\(number)", threadId: "t\(number)", sender: "Sender \(number)",
+        InboxMessage(
+          id: "m\(number)", threadId: "t\(number)", sender: "Sender \(number)",
           address: "sender@example.org", subject: "Update \(number)", preview: "Synthetic message",
           receivedAt: now.addingTimeInterval(-Double(number * 5 + index)).ISO8601Format(),
           labels: ["INBOX", "UNREAD"], recipients: nil, attachment: nil, list: nil)
@@ -28,19 +30,29 @@
       let source: Data
       if isIMAP {
         let rows = messages.enumerated().map { offset, item in
-          IMAPState.Message(id: "1.\(offset + 1).INBOX", folder: "INBOX", uidValidity: 1, uid: UInt32(offset + 1),
-            sender: item.sender, address: item.address, subject: item.subject, preview: item.preview,
+          IMAPState.Message(
+            id: "1.\(offset + 1).INBOX", folder: "INBOX", uidValidity: 1, uid: UInt32(offset + 1),
+            sender: item.sender, address: item.address, subject: item.subject,
+            preview: item.preview,
             receivedAt: item.receivedAt, unread: true)
         }
-        let cache = IMAPState.Cache(uidValidity: 1, uidNext: 51, messages: rows, whole: true, synchronizedAt: nil)
-        let state = IMAPState(folders: [.init(name: "INBOX", roles: [], selectable: true, delimiter: nil)],
+        let cache = IMAPState.Cache(
+          uidValidity: 1, uidNext: 51, messages: rows, whole: true, synchronizedAt: nil)
+        let state = IMAPState(
+          folders: [.init(name: "INBOX", roles: [], selectable: true, delimiter: nil)],
           mailboxes: [.init(name: "INBOX", cache: cache)],
-          history: [.init(folder: "INBOX", uidValidity: 1, top: 51, above: 1, below: 1, total: 50, complete: true)])
+          history: [
+            .init(
+              folder: "INBOX", uidValidity: 1, top: 51, above: 1, below: 1, total: 50,
+              complete: true)
+          ])
         source = try JSONEncoder().encode(state)
       } else {
         let history = GmailHistory(total: 50, current: .init(complete: true))
-        let state = isMicrosoft
-          ? InboxState(messages: messages, checkpoint: .init(kind: "graph-listing"),
+        let state =
+          isMicrosoft
+          ? InboxState(
+            messages: messages, checkpoint: .init(kind: "graph-listing"),
             graphHistory: GraphHistory(folders: [.init(folder: "INBOX", history: history)]))
           : InboxState(messages: messages, checkpoint: .init(historyId: "1"), history: history)
         source = try JSONEncoder().encode(state)
@@ -51,17 +63,25 @@
     func read() throws(MailboxFailure) -> MailboxDocument {
       do {
         let bytes = try AES.GCM.open(.init(combined: Data(contentsOf: file)), using: key)
-        return .init(revision: .init(scope: scope, number: 1), document: String(decoding: bytes, as: UTF8.self),
+        return .init(
+          revision: .init(scope: scope, number: 1),
+          document: String(decoding: bytes, as: UTF8.self),
           cacheOnly: true)
       } catch { throw .unavailable }
     }
-    func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure) -> MailboxRevision {
+    func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure)
+      -> MailboxRevision
+    {
       throw .unavailable
     }
     func graph(_ request: GraphRequest) throws(MailboxFailure) -> GmailReply { throw .unavailable }
-    func save(name: String, bytes: Data, protecting files: Set<String>) throws(MailboxFailure) -> String { throw .unavailable }
+    func save(name: String, bytes: Data, protecting files: Set<String>) throws(MailboxFailure)
+      -> String
+    { throw .unavailable }
     func discard(_ file: String) throws(MailboxFailure) { throw .unavailable }
-    func imap(_ request: IMAPRequest, session: String) throws -> Data { throw MailboxFailure.unavailable }
+    func imap(_ request: IMAPRequest, session: String) throws -> Data {
+      throw MailboxFailure.unavailable
+    }
     func closeIMAP(_ session: String) {}
   }
 
@@ -69,12 +89,18 @@
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let workers = try (0..<5).map { MailboxWorker(mailbox: try EncryptedInbox($0, directory: directory), profile: "personal") }
-    let window = try SearchCoordinator(account: workers[0].scope.account, profile: "personal", workers: workers)
+    let workers = try (0..<5).map {
+      MailboxWorker(mailbox: try EncryptedInbox($0, directory: directory), profile: "personal")
+    }
+    let window = try SearchCoordinator(
+      account: workers[0].scope.account, profile: "personal", workers: workers)
     let warm = try await window.project(.inboxes)
     #expect(warm.threads.count == 250 && warm.unread == 250)
     #expect(warm.coverage.allSatisfy { $0.complete })
-    #expect(warm.rows.prefix(5).map(\.id.thread.scope.connection.id) == ["box0", "box1", "box2", "box3", "box4"])
+    #expect(
+      warm.rows.prefix(5).map(\.id.thread.scope.connection.id) == [
+        "box0", "box1", "box2", "box3", "box4",
+      ])
     #if !DEBUG
       let probe = Task { @MainActor in
         var last = ContinuousClock.now
@@ -97,7 +123,9 @@
         #expect(labels.count == 250)
       }
       probe.cancel()
-      print("Unified Inbox 250 Threads, n=50, p95 \(samples.sorted()[47]), longest main actor interval \(await probe.value)")
+      print(
+        "Unified Inbox 250 Threads, n=50, p95 \(samples.sorted()[47]), longest main actor interval \(await probe.value)"
+      )
     #endif
     await window.close()
   }

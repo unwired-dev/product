@@ -373,7 +373,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -551,8 +552,12 @@ final class WindowTests: XCTestCase {
     app.typeKey("a", modifierFlags: .command)
     app.typeText("update")
     waitUntil { search.value as? String == "update" }
-    waitUntil { selected.count <= 1 && window.buttons.matching(
-      NSPredicate(format: "label CONTAINS %@", "update")).count > 2 }
+    waitUntil {
+      selected.count <= 1
+        && window.buttons.matching(
+          NSPredicate(format: "label CONTAINS %@", "update")
+        ).count > 2
+    }
     // The earlier selection shows only if the new results list it.
     let opened = selected.count == 1 ? selected.firstMatch.label : nil
     app.typeKey(.downArrow, modifierFlags: [])
@@ -642,7 +647,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -726,7 +732,8 @@ final class WindowTests: XCTestCase {
     let environment = ProcessInfo.processInfo.environment
     let reported = environment["UNWIRED_TEST_SCENARIO"] == "registration-enrollment"
     XCTAssertTrue(reported || environment["UNWIRED_TEST_SCENARIO"] == "registration-revocation")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -863,7 +870,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-revocation")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -944,7 +952,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -1019,7 +1028,8 @@ final class WindowTests: XCTestCase {
     attach("Slash Command Menu Writing tools filtered")
     // Return removes the query and runs the tool as the format bar does.
     app.typeKey(.return, modifierFlags: [])
-    XCTAssertTrue(self.text("Rewrite · Shorter · On device", in: window).waitForExistence(timeout: 30))
+    XCTAssertTrue(
+      self.text("Rewrite · Shorter · On device", in: window).waitForExistence(timeout: 30))
     XCTAssertTrue(rewriteResult(in: window).waitForExistence(timeout: 30))
     // The panel's text views come before the body.
     let kept = NSPredicate(format: "value == %@", "Hi\n/he\n")
@@ -1075,8 +1085,10 @@ final class WindowTests: XCTestCase {
 
   // The selectable result is a native text view holding it as its value.
   private func rewriteResult(in window: XCUIElement) -> XCUIElement {
-    window.textViews.matching(NSPredicate(format: "value == %@", "Synthetic rewrite of local mail."))
-      .firstMatch
+    window.textViews.matching(
+      NSPredicate(format: "value == %@", "Synthetic rewrite of local mail.")
+    )
+    .firstMatch
   }
 
   // Types / on a new line and presses Down to the menu's row `index`, which becomes selected.
@@ -1146,7 +1158,9 @@ final class WindowTests: XCTestCase {
     attach(XCUIScreen.main.screenshot(), "Page Send menu")
     app.menuItems["Remind Me to Send…"].click()
     let tomorrow = app.menuItems.matching(
-      NSPredicate(format: "label BEGINSWITH %@ OR title BEGINSWITH %@", "Tomorrow Morning", "Tomorrow Morning")
+      NSPredicate(
+        format: "label BEGINSWITH %@ OR title BEGINSWITH %@", "Tomorrow Morning", "Tomorrow Morning"
+      )
     ).firstMatch
     XCTAssertTrue(tomorrow.waitForExistence(timeout: 5))
     attach(XCUIScreen.main.screenshot(), "Page reminder menu")
@@ -1542,7 +1556,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -1611,15 +1626,19 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
     app.launch()
     addTeardownBlock { if app.state != .notRunning { app.terminate() } }
     let window = app.windows["Inbox 1"]
     performanceSetup(app, window: window)
-    app.open(try XCTUnwrap(URL(string:
-      "mailto:maya@example.invalid?cc=ana@example.invalid&subject=Garden%20plan&body=See%20you%20soon"
-        + "&from=other@example.invalid")))
+    app.open(
+      try XCTUnwrap(
+        URL(
+          string:
+            "mailto:maya@example.invalid?cc=ana@example.invalid&subject=Garden%20plan&body=See%20you%20soon"
+            + "&from=other@example.invalid")))
     let linked = app.windows["Inbox 2"]
     XCTAssertTrue(linked.waitForExistence(timeout: 30))
     XCTAssertTrue(linked.buttons["Undo"].waitForExistence(timeout: 60))
@@ -1628,13 +1647,16 @@ final class WindowTests: XCTestCase {
     XCTAssertEqual(subject.value as? String, "Garden plan")
     XCTAssertEqual(linked.textViews.firstMatch.value as? String, "See you soon")
     func token(_ role: String, _ address: String) -> XCUIElement {
-      linked.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "\(role): ", address))
-        .firstMatch
+      linked.buttons.matching(
+        NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "\(role): ", address)
+      )
+      .firstMatch
     }
     XCTAssertTrue(token("To", "maya@example.invalid").exists)
     XCTAssertTrue(token("Cc", "ana@example.invalid").exists)
     // The link's from is ignored: the Startup Profile's Default Sending Identity sends it.
-    let from = linked.popUpButtons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send from")).firstMatch
+    let from = linked.popUpButtons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send from"))
+      .firstMatch
     XCTAssertEqual(from.label, "Send from casey@example.invalid")
     let attachment = XCTAttachment(screenshot: linked.screenshot())
     attachment.name = "Mail link New Message"
@@ -1666,7 +1688,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -1682,7 +1705,8 @@ final class WindowTests: XCTestCase {
     let sheet = window.sheets.firstMatch
     // The frames' three templates, each saved from the Draft's subject at the time.
     for (name, text) in [
-      ("Lease confirmation", "Lease signing on Thursday"), ("Out of office", "Away until 27 October"),
+      ("Lease confirmation", "Lease signing on Thursday"),
+      ("Out of office", "Away until 27 October"),
       ("Shipping address", ""),
     ] {
       subject.click()
@@ -1696,8 +1720,10 @@ final class WindowTests: XCTestCase {
       sheet.buttons["Save Template"].click()
       XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
     }
-    let shipping = app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Shipping address"))
-      .firstMatch
+    let shipping = app.menuItems.matching(
+      NSPredicate(format: "title BEGINSWITH %@", "Shipping address")
+    )
+    .firstMatch
     // The composer reads its templates again after a save; a menu opened before that ends shows
     // the earlier list.
     templates.click()
@@ -1737,7 +1763,8 @@ final class WindowTests: XCTestCase {
     executionTimeAllowance = 600
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -1824,7 +1851,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -1941,7 +1969,8 @@ final class WindowTests: XCTestCase {
     executionTimeAllowance = 600
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -1992,8 +2021,10 @@ final class WindowTests: XCTestCase {
     body.typeText("Hi Maya,")
     app.typeKey(.return, modifierFlags: [])
     app.typeText("Thursday at 6 pm works for me.")
-    let from = composer.popUpButtons.matching(NSPredicate(format: "label BEGINSWITH %@", "Send from"))
-      .firstMatch
+    let from = composer.popUpButtons.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Send from")
+    )
+    .firstMatch
     func send(from address: String) {
       from.click()
       let item = app.menuItems[address]
@@ -2154,7 +2185,8 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(line.waitForExistence(timeout: 10))
     let gap = { signature.frame.minY - line.frame.maxY }
     let placed = NSPredicate { _, _ in abs(gap() - 31) <= 2 }
-    _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: placed, object: nil)], timeout: 15)
+    _ = XCTWaiter.wait(
+      for: [XCTNSPredicateExpectation(predicate: placed, object: nil)], timeout: 15)
     XCTAssertEqual(gap(), 31, accuracy: 2, "line \(line.frame), signature \(signature.frame)")
     attach("S1 Signature inserted")
     // Shift-Tab in the signature returns to the page body, and so does Up Arrow from anywhere in
@@ -2289,7 +2321,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -2342,7 +2375,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -2391,7 +2425,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -2458,7 +2493,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -2537,7 +2573,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -2598,7 +2635,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -2646,7 +2684,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
     app.launch()
     addTeardownBlock { if app.state != .notRunning { app.terminate() } }
@@ -2694,7 +2733,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -2729,14 +2769,20 @@ final class WindowTests: XCTestCase {
       // #3001: the times every platform offers, each titled with its time; This Evening depends on
       // the clock, and This Weekend is offered from Sunday to Thursday.
       func offered(_ title: String) -> Bool {
-        app.menuItems.matching(NSPredicate(format: "label BEGINSWITH %@ OR title BEGINSWITH %@", title, title))
-          .firstMatch.exists
+        app.menuItems.matching(
+          NSPredicate(format: "label BEGINSWITH %@ OR title BEGINSWITH %@", title, title)
+        )
+        .firstMatch.exists
       }
       XCTAssertTrue(offered("Tomorrow Morning"), app.menuItems.debugDescription)
       // The time trails the title and is spoken with it.
-      XCTAssertTrue(app.menuItems.matching(NSPredicate(format: "label BEGINSWITH %@", "Tomorrow Morning, ")).firstMatch.exists)
+      XCTAssertTrue(
+        app.menuItems.matching(NSPredicate(format: "label BEGINSWITH %@", "Tomorrow Morning, "))
+          .firstMatch.exists)
       XCTAssertTrue(offered("Next Week"))
-      XCTAssertEqual(offered("This Weekend"), (1...5).contains(Calendar.current.component(.weekday, from: Date())))
+      XCTAssertEqual(
+        offered("This Weekend"),
+        (1...5).contains(Calendar.current.component(.weekday, from: Date())))
       if menu != nil { attach(XCUIScreen.main.screenshot(), "Reminder menu") }
       item.click()
       XCTAssertTrue(set.waitForExistence(timeout: 10))
@@ -2747,13 +2793,18 @@ final class WindowTests: XCTestCase {
     let clocks = Calendar.current
     let today = clocks.startOfDay(for: Date())
     let tomorrow = try XCTUnwrap(
-      clocks.date(bySettingHour: 8, minute: 0, second: 0, of: clocks.date(byAdding: .day, value: 1, to: today)!))
+      clocks.date(
+        bySettingHour: 8, minute: 0, second: 0,
+        of: clocks.date(byAdding: .day, value: 1, to: today)!))
     // XCUITest passes the field's date only as its description, such as "2026-11-27 08:00:00 +0000".
-    func shows(_ date: Date) -> Bool { String(describing: time.value ?? "").contains(date.description) }
+    func shows(_ date: Date) -> Bool {
+      String(describing: time.value ?? "").contains(date.description)
+    }
     let inlineSend = window.buttons["Send"].firstMatch
     choose(from: inlineSend, menu: "Remind Me to Send…")
     // The popover keeps a point of its edge on its anchor.
-    XCTAssertLessThanOrEqual(popover.frame.maxY, inlineSend.frame.minY + 1, "\(popover.frame) covers Send")
+    XCTAssertLessThanOrEqual(
+      popover.frame.maxY, inlineSend.frame.minY + 1, "\(popover.frame) covers Send")
     XCTAssertTrue(window.frame.contains(popover.frame), "\(popover.frame) leaves \(window.frame)")
     XCTAssertTrue(shows(tomorrow), "\(String(describing: time.value))")
     attach(window.screenshot(), "Choose Date and Time above Send")
@@ -2768,8 +2819,10 @@ final class WindowTests: XCTestCase {
     let send = composer.buttons["Send"].firstMatch
     XCTAssertTrue(send.waitForExistence(timeout: 10))
     choose(from: send, menu: "Remind Me to Send…")
-    XCTAssertGreaterThanOrEqual(popover.frame.minY, send.frame.maxY - 1, "\(popover.frame) covers Send")
-    XCTAssertTrue(composer.frame.contains(popover.frame), "\(popover.frame) leaves \(composer.frame)")
+    XCTAssertGreaterThanOrEqual(
+      popover.frame.minY, send.frame.maxY - 1, "\(popover.frame) covers Send")
+    XCTAssertTrue(
+      composer.frame.contains(popover.frame), "\(popover.frame) leaves \(composer.frame)")
     XCTAssertTrue(shows(tomorrow), "\(String(describing: time.value))")
     XCTAssertTrue(set.isEnabled)
     attach(composer.screenshot(), "Choose Date and Time from Send")
@@ -3444,7 +3497,8 @@ final class WindowTests: XCTestCase {
     // Choosing one shows its results under its name, with the search field hidden.
     savedRow("Gmail updates").click()
     let subtitle = window.descendants(matching: .any).matching(
-      NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "Saved search · ", "Saved search · ")
+      NSPredicate(
+        format: "label CONTAINS %@ OR value CONTAINS %@", "Saved search · ", "Saved search · ")
     ).firstMatch
     XCTAssertTrue(subtitle.waitForExistence(timeout: 15))
     XCTAssertTrue(search.waitForNonExistence(timeout: 10))
@@ -3503,7 +3557,8 @@ final class WindowTests: XCTestCase {
     let prompt = XCUIApplication(bundleIdentifier: "com.apple.UserNotificationCenter").dialogs
       .containing(
         NSPredicate(
-          format: "(label CONTAINS %@ AND label CONTAINS[c] %@) OR (value CONTAINS %@ AND value CONTAINS[c] %@)",
+          format:
+            "(label CONTAINS %@ AND label CONTAINS[c] %@) OR (value CONTAINS %@ AND value CONTAINS[c] %@)",
           "Unwired Mail", "contacts", "Unwired Mail", "contacts")
       ).firstMatch
     if prompt.waitForExistence(timeout: 10) {
@@ -3967,7 +4022,9 @@ final class WindowTests: XCTestCase {
     app.typeKey("n", modifierFlags: [.command, .option])
     let second = app.windows["Inbox 2"]
     // A new window may open on the confirmed-setup account page (#1189).
-    if second.buttons["Open Inbox"].waitForExistence(timeout: 10) { second.buttons["Open Inbox"].click() }
+    if second.buttons["Open Inbox"].waitForExistence(timeout: 10) {
+      second.buttons["Open Inbox"].click()
+    }
     XCTAssertTrue(second.buttons["New Message"].waitForExistence(timeout: 15))
     let secondStyle = compose(in: second)
     shows(secondStyle, "Body")
@@ -3986,7 +4043,6 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(second.popUpButtons["Text style"].exists)
     app.terminate()
   }
-
 
   // Signs the registration-draft-editor build in with Google and confirms the Recovery Key, which
   // opens the Inbox.
@@ -4355,20 +4411,31 @@ final class WindowTests: XCTestCase {
     }
     // The text's centre falls on the space between its words, which selects no text.
     let firstWord = {
-      window.webViews.staticTexts.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
+      window.webViews.staticTexts.firstMatch.coordinate(
+        withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
     }
-    assistanceRoundTrips(app, result: "Synthetic rewrite of local mail.", apply: "Replace your text with this rewrite", boldAfterApply: true) {
+    assistanceRoundTrips(
+      app, result: "Synthetic rewrite of local mail.", apply: "Replace your text with this rewrite",
+      boldAfterApply: true
+    ) {
       firstWord().doubleClick()
       self.writingTool("Rewrite the selected text", in: window, of: app).click()
     }
-    assistanceRoundTrips(app, result: "Synthetic rewrite of local mail.", apply: "Replace your text with this rewrite", boldAfterApply: false) {
+    assistanceRoundTrips(
+      app, result: "Synthetic rewrite of local mail.", apply: "Replace your text with this rewrite",
+      boldAfterApply: false
+    ) {
       window.webViews.textViews["Message body"].click()
       self.writingTool("Rewrite the message body", in: window, of: app).click()
     }
     // #1625: Generate a Draft asks from its prompt alone and inserts the result at the caret.
-    assistanceRoundTrips(app, result: "Synthetic rewrite of local mail.", apply: "Insert this draft at the cursor", boldAfterApply: false) {
+    assistanceRoundTrips(
+      app, result: "Synthetic rewrite of local mail.", apply: "Insert this draft at the cursor",
+      boldAfterApply: false
+    ) {
       window.webViews.textViews["Message body"].click()
-      self.writingTool("Generate a draft from a description of what to write", in: window, of: app).click()
+      self.writingTool("Generate a draft from a description of what to write", in: window, of: app)
+        .click()
       let generate = app.buttons["Generate a draft from this description"]
       XCTAssertTrue(generate.waitForExistence(timeout: 10))
       XCTAssertFalse(generate.isEnabled)
@@ -4377,7 +4444,10 @@ final class WindowTests: XCTestCase {
       waitUntil { generate.isEnabled }
       app.typeText("\r")
     }
-    assistanceRoundTrips(app, result: "Synthetic translation of local mail.", apply: "Replace the selected text with this translation", boldAfterApply: false) {
+    assistanceRoundTrips(
+      app, result: "Synthetic translation of local mail.",
+      apply: "Replace the selected text with this translation", boldAfterApply: false
+    ) {
       firstWord().doubleClick()
       // Translate To opens its submenu of the device's languages.
       self.writingTool("Translate the selected text", in: window, of: app).hover()
@@ -4395,7 +4465,8 @@ final class WindowTests: XCTestCase {
     window.buttons["Reply"].click()
     XCTAssertTrue(window.buttons["Undo"].waitForExistence(timeout: 30))
     assistanceRoundTrips(
-      app, result: "Synthetic reply to local mail.", apply: "Replace your reply with this suggestion",
+      app, result: "Synthetic reply to local mail.",
+      apply: "Replace your reply with this suggestion",
       draft: "Garden plans for spring", numbered: false, boldAfterApply: false
     ) {
       self.writingTool("Suggest a reply to the quoted message", in: window, of: app).click()
@@ -4468,7 +4539,8 @@ final class WindowTests: XCTestCase {
   private func waitUntil(_ condition: @escaping () -> Bool, timeout: TimeInterval = 20) {
     let met = NSPredicate { _, _ in condition() }
     XCTAssertEqual(
-      XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: met, object: nil)], timeout: timeout),
+      XCTWaiter.wait(
+        for: [XCTNSPredicateExpectation(predicate: met, object: nil)], timeout: timeout),
       .completed)
   }
 
@@ -4533,16 +4605,25 @@ final class WindowTests: XCTestCase {
       waitUntil { body() != original }
       waitUntil { body().joined(separator: " ").contains(result) }
       let accepted = body()
-      waitUntil { window.buttons["Numbered List"].isSelected == numbered && window.buttons["Bold"].isSelected == boldAfterApply }
+      waitUntil {
+        window.buttons["Numbered List"].isSelected == numbered
+          && window.buttons["Bold"].isSelected == boldAfterApply
+      }
       waitUntil { window.buttons["Undo"].isEnabled }
       window.buttons["Undo"].click()
       waitUntil { body() == original }
-      waitUntil { window.buttons["Numbered List"].isSelected == numbered && window.buttons["Bold"].isSelected == originalBold }
+      waitUntil {
+        window.buttons["Numbered List"].isSelected == numbered
+          && window.buttons["Bold"].isSelected == originalBold
+      }
       if !leaveUndone {
         waitUntil { window.buttons["Redo"].isEnabled }
         window.buttons["Redo"].click()
         waitUntil { body() == accepted }
-        waitUntil { window.buttons["Numbered List"].isSelected == numbered && window.buttons["Bold"].isSelected == boldAfterApply }
+        waitUntil {
+          window.buttons["Numbered List"].isSelected == numbered
+            && window.buttons["Bold"].isSelected == boldAfterApply
+        }
       }
       reopenDraft(app, titled: title)
       // The reopened page replaces any editor shown at launch once it has loaded.
@@ -4639,18 +4720,21 @@ final class WindowTests: XCTestCase {
       XCTAssertTrue(shows(destination))
       // AppKit lists the buttons in no fixed order, beside an untitled scroller.
       XCTAssertEqual(
-        Set(sheet.buttons.allElementsBoundByIndex.map(\.title).filter { !$0.isEmpty }), Set(buttons))
+        Set(sheet.buttons.allElementsBoundByIndex.map(\.title).filter { !$0.isEmpty }), Set(buttons)
+      )
     }
     let garden = "https://example.invalid/garden"
-    ask("garden plan", title: "Open this link in your browser?", destination: garden,
-        buttons: ["Open Link", "Cancel"])
+    ask(
+      "garden plan", title: "Open this link in your browser?", destination: garden,
+      buttons: ["Open Link", "Cancel"])
     app.typeKey("k", modifierFlags: .command)
     XCTAssertFalse(window.textFields["Type a command"].waitForExistence(timeout: 2))
     XCTAssertTrue(sheet.exists)
     app.typeKey(.escape, modifierFlags: [])
     XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
-    ask("garden plan", title: "Open this link in your browser?", destination: garden,
-        buttons: ["Open Link", "Cancel"])
+    ask(
+      "garden plan", title: "Open this link in your browser?", destination: garden,
+      buttons: ["Open Link", "Cancel"])
     sheet.buttons["Cancel"].click()
     XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
     let flagged = "https://garden.example.invalid/order"
@@ -4702,8 +4786,10 @@ final class WindowTests: XCTestCase {
       XCTAssertTrue(sheet.waitForExistence(timeout: 10))
       // AppKit exposes the alert's texts as values.
       XCTAssertTrue(
-        sheet.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "Remove “Travel”?"))
-          .firstMatch.exists)
+        sheet.descendants(matching: .any).matching(
+          NSPredicate(format: "value == %@", "Remove “Travel”?")
+        )
+        .firstMatch.exists)
       XCTAssertEqual(
         Set(sheet.buttons.allElementsBoundByIndex.map(\.title).filter { !$0.isEmpty }),
         ["Cancel", "Remove"])
@@ -4892,12 +4978,14 @@ final class WindowTests: XCTestCase {
         .waitForExistence(timeout: 10)
     }
     first.buttons["Translate this message"].click()
-    XCTAssertTrue(text("Translation into English · On device", in: first).waitForExistence(timeout: 10))
+    XCTAssertTrue(
+      text("Translation into English · On device", in: first).waitForExistence(timeout: 10))
     XCTAssertTrue(shows("Synthetic translation of local mail."))
     first.buttons["Translate Into"].click()
     XCTAssertFalse(app.menuItems["Translate into English"].exists)
     app.menuItems["Translate into German"].click()
-    XCTAssertTrue(text("Translation into German · On device", in: first).waitForExistence(timeout: 10))
+    XCTAssertTrue(
+      text("Translation into German · On device", in: first).waitForExistence(timeout: 10))
     XCTAssertTrue(first.buttons["Translate into German"].exists)
     first.buttons["Show the original message and forget the translation"].click()
     XCTAssertTrue(first.buttons["Translate Into"].waitForExistence(timeout: 10))
@@ -5135,7 +5223,9 @@ final class WindowTests: XCTestCase {
     func measure(_ name: String, _ count: Int, _ sample: (Int) -> (Double, Double)) {
       let before = firstQueryResults
       let windows = (0..<count).map(sample)
-      groups.append((name, name == "launch-to-first-list" ? 1000 : 200, windows, firstQueryResults - before, []))
+      groups.append(
+        (name, name == "launch-to-first-list" ? 1000 : 200, windows, firstQueryResults - before, [])
+      )
     }
     measure("launch-to-first-list", 10) { _ in
       app.terminate()
@@ -5149,7 +5239,10 @@ final class WindowTests: XCTestCase {
       let start = uptime()
       window.buttons[views[index]].click()
       if index == 2 { return (start, until(outlook, from: start, and: gmail)) }
-      return (start, until(index == 0 ? outlook : gmail, from: start, without: index == 0 ? gmail : outlook))
+      return (
+        start,
+        until(index == 0 ? outlook : gmail, from: start, without: index == 0 ? gmail : outlook)
+      )
     }
     func open(_ prefix: String, _ index: Int) -> (Double, Double) {
       let subject = String(format: "\(prefix) update %03d", index % 5 + 1)
@@ -5168,9 +5261,10 @@ final class WindowTests: XCTestCase {
       _ = show(index)
       measure("pilot-body \(provider)", 10) { open(provider, $0) }
     }
-    let pid = try XCTUnwrap(NSWorkspace.shared.runningApplications.first {
-      $0.bundleURL?.resolvingSymlinksInPath() == url.resolvingSymlinksInPath()
-    }?.processIdentifier)
+    let pid = try XCTUnwrap(
+      NSWorkspace.shared.runningApplications.first {
+        $0.bundleURL?.resolvingSymlinksInPath() == url.resolvingSymlinksInPath()
+      }?.processIdentifier)
     var usage = rusage_info_v4()
     let result = withUnsafeMutablePointer(to: &usage) {
       $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
@@ -5179,7 +5273,8 @@ final class WindowTests: XCTestCase {
     }
     XCTAssertEqual(result, 0)
     print("PERFORMANCE peak footprint bytes \(usage.ri_lifetime_max_phys_footprint)")
-    try reportPerformance(groups, evidence: evidence, overhead: queryOverhead(gmail), name: "Swift pilot")
+    try reportPerformance(
+      groups, evidence: evidence, overhead: queryOverhead(gmail), name: "Swift pilot")
   }
 
   // #626: warm encrypted-cache timings on this Mac for the local-mail budgets, over the
@@ -5212,9 +5307,9 @@ final class WindowTests: XCTestCase {
     let samples = [
       ("casey@example.invalid", "Outlook", "Gmail"), ("other@example.invalid", "Gmail", "Outlook"),
     ]
-      .map { address, own, other in
-        (address, (1...5).map { String(format: "\(own) update %03d", $0) }, "\(other) update")
-      }
+    .map { address, own, other in
+      (address, (1...5).map { String(format: "\(own) update %03d", $0) }, "\(other) update")
+    }
     func show(_ address: String, _ messages: [String], without other: String) {
       inbox(address).click()
       _ = until(row(messages[0]), from: uptime(), without: row(other))
@@ -5304,7 +5399,8 @@ final class WindowTests: XCTestCase {
       return (start, end)
     }
     window.buttons["New Message"].click()
-    let message = window.textViews.matching(NSPredicate(format: "label == %@", "Message")).firstMatch
+    let message = window.textViews.matching(NSPredicate(format: "label == %@", "Message"))
+      .firstMatch
     XCTAssertTrue(message.waitForExistence(timeout: 10))
     groups += typingSamples(app, window: window, body: message)
     let overhead = queryOverhead(window.buttons["New Message"])
@@ -5339,7 +5435,8 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(window.waitForExistence(timeout: 30))
     if page { draftEditorSignIn(window) } else { performanceSetup(app, window: window) }
     window.buttons["New Message"].click()
-    let body = page
+    let body =
+      page
       ? window.webViews.textViews["Message body"]
       : window.textViews.matching(NSPredicate(format: "label == %@", "Message")).firstMatch
     XCTAssertTrue(body.waitForExistence(timeout: 15))
@@ -5574,7 +5671,7 @@ final class WindowTests: XCTestCase {
       // selection at the end again, where the Link control is unavailable.
       let windows = (0..<20).map { index -> (start: Double, end: Double) in
         let start = uptime()
-        if index % 2 == 0 {
+        if index.isMultiple(of: 2) {
           app.typeKey(.leftArrow, modifierFlags: .shift)
           waitUntil { addLink.isEnabled }
         } else {
@@ -5626,7 +5723,7 @@ final class WindowTests: XCTestCase {
         let commit = try XCTUnwrap(
           shown.first {
             ($0.uptime ?? 0) >= pressed && ($0.uptime ?? 0) <= sample.1.end
-              && $0.linkable == (index % 2 == 0)
+              && $0.linkable == index.isMultiple(of: 2)
           }, "No mount showed sample \(index) of \(group.name)")
         return try XCTUnwrap(commit.uptime) - pressed
       }.sorted()
@@ -5679,7 +5776,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -5819,7 +5917,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
     app.launch()
     addTeardownBlock { if app.state != .notRunning { app.terminate() } }
@@ -5890,7 +5989,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -5968,7 +6068,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-sync-status-paused")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     // Settings › Appearance for this launch, which the app applies whatever the Mac's appearance.
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
@@ -5992,7 +6093,8 @@ final class WindowTests: XCTestCase {
       label.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
     let retryTime = normalized(
-      formatter.string(from: try XCTUnwrap(ISO8601DateFormatter().date(from: "2099-07-02T12:20:00Z"))))
+      formatter.string(
+        from: try XCTUnwrap(ISO8601DateFormatter().date(from: "2099-07-02T12:20:00Z"))))
 
     XCTAssertTrue(window.buttons["Continue"].waitForExistence(timeout: 30))
     window.buttons["Continue"].click()
@@ -6058,7 +6160,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-unsubscribe")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -6141,14 +6244,16 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
     app.launch()
     addTeardownBlock { if app.state != .notRunning { app.terminate() } }
     let window = app.windows["Inbox 1"]
     performanceSetup(app, window: window)
     let allInboxes = window.buttons["All Inboxes"]
-    let sent = window.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Sent")).firstMatch
+    let sent = window.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Sent"))
+      .firstMatch
     XCTAssertTrue(sent.waitForExistence(timeout: 15))
     sent.click()
     waitUntil { sent.isSelected && !allInboxes.isSelected }
@@ -6262,7 +6367,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -6332,7 +6438,8 @@ final class WindowTests: XCTestCase {
     try XCTSkipIf(half - 20 < 760, "The display is too narrow for two Inbox windows side by side")
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launch()
     addTeardownBlock { if app.state != .notRunning { app.terminate() } }
     let primary = app.windows["Inbox 1"]
@@ -6343,7 +6450,8 @@ final class WindowTests: XCTestCase {
     func row(_ window: XCUIElement, _ label: String) -> XCUIElement {
       window.buttons.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
     }
-    let draft = NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Draft.", "Work agenda")
+    let draft = NSPredicate(
+      format: "label BEGINSWITH %@ AND label CONTAINS %@", "Draft.", "Work agenda")
     // A window lists its Profile's mailbox and messages and none of the other mailbox's.
     func lists(_ window: XCUIElement, _ own: (String, String), without other: (String, String)) {
       XCTAssertTrue(window.buttons["Inbox. In \(own.0)"].waitForExistence(timeout: 30))
@@ -6398,7 +6506,8 @@ final class WindowTests: XCTestCase {
     XCTAssertTrue(switcher.waitForExistence(timeout: 15))
     switcher.click()
     // Each Profile Menu item adds its connections and unread count to the Profile's name.
-    app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Work, Microsoft")).firstMatch.click()
+    app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Work, Microsoft")).firstMatch
+      .click()
     XCTAssertTrue(work.buttons["Profile, Work"].waitForExistence(timeout: 15))
     // Each window takes its own half of the screen, so both stay in view side by side. The new
     // window starts in front, offset below the first's title bar: narrow it and move it right,
@@ -6406,11 +6515,15 @@ final class WindowTests: XCTestCase {
     func narrow(_ window: XCUIElement) {
       let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
         .withOffset(CGVector(dx: -2, dy: -2))
-      corner.click(forDuration: 0.2, thenDragTo: corner.withOffset(CGVector(dx: half - 20 - window.frame.width, dy: 0)))
+      corner.click(
+        forDuration: 0.2,
+        thenDragTo: corner.withOffset(CGVector(dx: half - 20 - window.frame.width, dy: 0)))
     }
     func place(_ window: XCUIElement, _ targetX: CGFloat, from grabX: CGFloat) {
       let top = window.coordinate(withNormalizedOffset: CGVector(dx: grabX, dy: 0.01))
-      top.click(forDuration: 0.2, thenDragTo: top.withOffset(CGVector(dx: targetX - window.frame.minX, dy: 0)))
+      top.click(
+        forDuration: 0.2,
+        thenDragTo: top.withOffset(CGVector(dx: targetX - window.frame.minX, dy: 0)))
     }
     narrow(work)
     place(work, half, from: 0.9)
@@ -6420,7 +6533,8 @@ final class WindowTests: XCTestCase {
     lists(work, microsoft, without: gmail)
     lists(primary, gmail, without: microsoft)
     for (window, own, other, name) in [
-      (work, microsoft, gmail, "Work window"), (primary, gmail, microsoft, "Primary Profile window"),
+      (work, microsoft, gmail, "Work window"),
+      (primary, gmail, microsoft, "Primary Profile window"),
     ] {
       search(window, "update 003")
       XCTAssertTrue(row(window, "\(own.1) 003").waitForExistence(timeout: 15))
@@ -6457,15 +6571,18 @@ final class WindowTests: XCTestCase {
     let sentAt = Date()
     work.buttons["Send"].click()
     func outbox(_ window: XCUIElement) -> XCUIElement {
-      window.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Outbox")).firstMatch
+      window.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Outbox"))
+        .firstMatch
     }
-    let sending = NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH %@", "Work report.", ". Sending soon")
+    let sending = NSPredicate(
+      format: "label BEGINSWITH %@ AND label ENDSWITH %@", "Work report.", ". Sending soon")
     // Send closes the composer once the Outbox admits the message; the Inbox column lists no Outbox.
     XCTAssertTrue(subject.waitForNonExistence(timeout: 10))
     XCTAssertTrue(work.buttons["Outbox"].waitForExistence(timeout: 5))
     XCTAssertFalse(work.descendants(matching: .any).matching(sending).firstMatch.exists)
     work.buttons["Outbox"].click()
-    XCTAssertTrue(work.descendants(matching: .any).matching(sending).firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(
+      work.descendants(matching: .any).matching(sending).firstMatch.waitForExistence(timeout: 5))
     XCTAssertFalse(outbox(primary).exists)
     XCTAssertFalse(primary.descendants(matching: .any).matching(sending).firstMatch.exists)
     attach(work, "Work window with its Outbox")
@@ -6510,7 +6627,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -6575,7 +6693,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -6657,7 +6776,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -6721,7 +6841,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -6737,7 +6858,8 @@ final class WindowTests: XCTestCase {
       add(attachment)
     }
     func row(_ format: String) -> XCUIElement {
-      window.buttons.matching(NSPredicate(format: format, "Gmail update 001", ". Pinned")).firstMatch
+      window.buttons.matching(NSPredicate(format: format, "Gmail update 001", ". Pinned"))
+        .firstMatch
     }
 
     row("label CONTAINS %@ AND NOT label CONTAINS %@").click()
@@ -6774,7 +6896,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -6831,7 +6954,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -7090,7 +7214,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -7112,8 +7237,10 @@ final class WindowTests: XCTestCase {
     let zoom = app.menuItems.matching(NSPredicate(format: "label BEGINSWITH %@", "Message Zoom…"))
       .firstMatch
     // The frames' 1280×800 window, where More ends the toolbar's single row.
-    let first = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Gmail update 001"))
-      .firstMatch
+    let first = window.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Gmail update 001")
+    )
+    .firstMatch
     XCTAssertTrue(first.waitForExistence(timeout: 60))
     let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
       .withOffset(CGVector(dx: -2, dy: -2))
@@ -7188,7 +7315,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -7210,8 +7338,10 @@ final class WindowTests: XCTestCase {
       XCTAssertTrue(item.waitForExistence(timeout: 10))
       return item
     }
-    let first = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Gmail update 002"))
-      .firstMatch
+    let first = window.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Gmail update 002")
+    )
+    .firstMatch
     XCTAssertTrue(first.waitForExistence(timeout: 60))
     // The frames' 1280×800 window.
     let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
@@ -7284,7 +7414,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += [
       "-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en",
       "-UnwiredAppearance", appearance.lowercased(),
@@ -7306,8 +7437,10 @@ final class WindowTests: XCTestCase {
     XCTAssertNoThrow(
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true))
     addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
-    let first = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Gmail update 002"))
-      .firstMatch
+    let first = window.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Gmail update 002")
+    )
+    .firstMatch
     XCTAssertTrue(first.waitForExistence(timeout: 60))
     // The frames' 1280×800 window.
     let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
@@ -7352,8 +7485,10 @@ final class WindowTests: XCTestCase {
     let pdf = try XCTUnwrap(PDFDocument(url: try XCTUnwrap(saved().first)))
     XCTAssertGreaterThanOrEqual(pdf.pageCount, 1)
     let text = pdf.string ?? ""
-    for line in ["Gmail update 002", "Sender 002", "sender002@example.invalid",
-                 "Nothing here came from a real mailbox."] {
+    for line in [
+      "Gmail update 002", "Sender 002", "sender002@example.invalid",
+      "Nothing here came from a real mailbox.",
+    ] {
       XCTAssertTrue(text.contains(line), "\(line) missing from: \(text)")
     }
     XCTAssertLessThan(
@@ -7381,7 +7516,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     // Sign-in runs in English even where the Mac prefers German, which this build offers.
     app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
     app.launch()
@@ -7456,8 +7592,10 @@ final class WindowTests: XCTestCase {
     app.typeKey("k", modifierFlags: .command)
     let query = window.textFields["Befehl eingeben"]
     XCTAssertTrue(query.waitForExistence(timeout: 15))
-    let commands = ["Antworten", "Bewegen nach …", "Als ungelesen markieren", "E-Mails durchsuchen"]
-      .map { window.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", $0)).firstMatch }
+    let commands = [
+      "Antworten", "Bewegen nach …", "Als ungelesen markieren", "E-Mails durchsuchen",
+    ]
+    .map { window.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", $0)).firstMatch }
     assertLaidOut([query] + commands, in: window)
     attach(window, "Command Palette")
     app.typeKey(.escape, modifierFlags: [])
@@ -7524,7 +7662,8 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
     app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-interfaceLanguage", "en"]
     app.launch()
     addTeardownBlock { if app.state != .notRunning { app.terminate() } }
@@ -7589,8 +7728,10 @@ final class WindowTests: XCTestCase {
       item.click()
       waitUntil { lines.value as? String == to }
     }
-    let message = window.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Gmail update 001"))
-      .firstMatch
+    let message = window.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "Gmail update 001")
+    )
+    .firstMatch
     XCTAssertTrue(lines.waitForExistence(timeout: 10))
     XCTAssertEqual(lines.value as? String, "1 Line")
     XCTAssertTrue(text("Row height follows the macOS sidebar icon size.", in: settings).exists)
@@ -7707,8 +7848,11 @@ final class WindowTests: XCTestCase {
     continueAfterFailure = false
     let environment = ProcessInfo.processInfo.environment
     XCTAssertEqual(environment["UNWIRED_TEST_SCENARIO"], "registration-performance")
-    let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
-    app.launchArguments += ["-interfaceLanguage", "en", "-UnwiredAppearance", appearance.lowercased()]
+    let app = XCUIApplication(
+      url: URL(fileURLWithPath: try XCTUnwrap(environment["UNWIRED_APP_PATH"])))
+    app.launchArguments += [
+      "-interfaceLanguage", "en", "-UnwiredAppearance", appearance.lowercased(),
+    ]
     app.launch()
     addTeardownBlock { if app.state != .notRunning { app.terminate() } }
     let window = app.windows["Inbox 1"]
@@ -7731,7 +7875,8 @@ final class WindowTests: XCTestCase {
     app.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "Work")).firstMatch.click()
     XCTAssertTrue(window.buttons["Profile, Work"].waitForExistence(timeout: 15))
     func labelled(_ label: String) -> XCUIElement {
-      window.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+      window.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label))
+        .firstMatch
     }
     // The heading names the Profile's scope, not Gmail, and the sidebar keeps Favorites only.
     XCTAssertTrue(labelled("All Inboxes. No mailboxes").waitForExistence(timeout: 30))
@@ -7777,7 +7922,9 @@ final class WindowTests: XCTestCase {
     }
     let app = XCUIApplication(url: appURL)
     // Settings › Appearance for this launch, which the app applies whatever the Mac's appearance.
-    app.launchArguments += ["-interfaceLanguage", "en", "-UnwiredAppearance", appearance.lowercased()]
+    app.launchArguments += [
+      "-interfaceLanguage", "en", "-UnwiredAppearance", appearance.lowercased(),
+    ]
     app.launch()
     addTeardownBlock { if app.state != .notRunning { app.terminate() } }
     let window = app.windows["Inbox 1"]
@@ -7915,8 +8062,10 @@ final class WindowTests: XCTestCase {
     ).firstMatch
     XCTAssertTrue(message.waitForExistence(timeout: 15))
     app.typeText("Keyboard reply")
-    let typed = window.textViews.matching(NSPredicate(format: "value CONTAINS %@", "Keyboard reply"))
-      .firstMatch
+    let typed = window.textViews.matching(
+      NSPredicate(format: "value CONTAINS %@", "Keyboard reply")
+    )
+    .firstMatch
     XCTAssertTrue(typed.waitForExistence(timeout: 10))
     // Paste goes through the Edit menu into the body as well.
     app.typeKey("a", modifierFlags: .command)
@@ -8141,7 +8290,8 @@ final class WindowTests: XCTestCase {
     let row = text("Time. Original: 9:30. Rewrite: —. Removed", in: window)
     XCTAssertTrue(count.exists)
     XCTAssertEqual(
-      window.textViews.matching(NSPredicate(format: "value CONTAINS %@", "detail differs")).count, 1)
+      window.textViews.matching(NSPredicate(format: "value CONTAINS %@", "detail differs")).count, 1
+    )
     XCTAssertTrue(row.exists)
     XCTAssertGreaterThan(count.frame.minY, shown("Synthetic rewrite of local mail.").frame.maxY)
     XCTAssertLessThan(count.frame.maxY, row.frame.minY)
@@ -8158,7 +8308,8 @@ final class WindowTests: XCTestCase {
     }
     XCTAssertEqual(order, ["rewrite", "count", "row"])
     XCTAssertEqual(
-      window.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", ". Original: ")).count, 1)
+      window.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", ". Original: ")).count, 1
+    )
     XCTAssertTrue(withChanges.exists)
     XCTAssertFalse(replace.exists)
     keep.click()
@@ -8234,7 +8385,8 @@ final class WindowTests: XCTestCase {
   // Opens the key window's Command Palette, narrows it to one command and runs it with Return.
   private func runCommand(_ name: String, in app: XCUIApplication) {
     app.typeKey("k", modifierFlags: .command)
-    let input = app.textFields.matching(NSPredicate(format: "label == %@", "Type a command")).firstMatch
+    let input = app.textFields.matching(NSPredicate(format: "label == %@", "Type a command"))
+      .firstMatch
     XCTAssertTrue(input.waitForExistence(timeout: 10))
     waitForFocus(input)
     app.typeText(name)
@@ -8292,7 +8444,9 @@ final class WindowTests: XCTestCase {
       changed * 10, sampled, "the open palette's panel is not drawn", file: file, line: line)
   }
 
-  private func waitForFocus(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+  private func waitForFocus(
+    _ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line
+  ) {
     let focused = NSPredicate(format: "hasKeyboardFocus == true")
     XCTAssertEqual(
       XCTWaiter.wait(
@@ -8316,11 +8470,13 @@ final class WindowTests: XCTestCase {
         self.add(capture)
       }
       let gap = self.knownAccessibilityGap(issue, in: app, screen: screen, textFocused: textFocused)
-      print("ACCESSIBILITY " + self.json([
-        "screen": screen, "audit": issue.compactDescription, "textFocused": textFocused,
-        "elementType": issue.element?.elementType.rawValue ?? -1,
-        "label": issue.element?.label ?? "", "knownGap": gap ?? "",
-      ]))
+      print(
+        "ACCESSIBILITY "
+          + self.json([
+            "screen": screen, "audit": issue.compactDescription, "textFocused": textFocused,
+            "elementType": issue.element?.elementType.rawValue ?? -1,
+            "label": issue.element?.label ?? "", "knownGap": gap ?? "",
+          ]))
       return gap != nil
     }
   }
@@ -8365,7 +8521,8 @@ final class WindowTests: XCTestCase {
   private func weakestWord(_ element: XCUIElement) -> Double? {
     // Drawing the capture into an sRGB context converts it from its own colour space.
     guard
-      let image = element.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+      let image = element.screenshot().image.cgImage(
+        forProposedRect: nil, context: nil, hints: nil),
       let context = CGContext(
         data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
         bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -8445,12 +8602,14 @@ final class WindowTests: XCTestCase {
     let label = issue.element?.label ?? ""
     // AppKit's Touch Bar for a focused text view.
     let touchBar =
-      type == .touchBar || (type == .popUpButton && ["list style", "text alignment"].contains(label))
+      type == .touchBar
+      || (type == .popUpButton && ["list style", "text alignment"].contains(label))
     switch issue.auditType {
     // Private Cloud's row is dimmed until Mail Assistance is on; WCAG exempts inactive controls.
     case .contrast
     where type == .staticText && screen == "Privacy & Data"
-      && ["Use Private Cloud", "Turn on Mail Assistance above to use Private Cloud."].contains(label):
+      && ["Use Private Cloud", "Turn on Mail Assistance above to use Private Cloud."].contains(
+        label):
       return "Inactive control"
     case .contrast where type == .staticText:
       return issue.element.flatMap { drawnContrastGap($0, in: app) }
@@ -8473,7 +8632,8 @@ final class WindowTests: XCTestCase {
       return "email address"
     // The Link Editor's hint, Private Cloud's explanation and the Writing tools result's privacy
     // note are sentences containing the word "text", not labels repeating their role.
-    case _ where type == .staticText && issue.compactDescription == "Label duplicates role description"
+    case _
+    where type == .staticText && issue.compactDescription == "Label duplicates role description"
       && [
         "Enter a web, email or phone link for the selected text.", WindowTests.privateCloudFooter,
         "Written on this device. It may be inaccurate, is not saved, and changes nothing until you use it. Used text takes the style of the text before it.",
@@ -8774,8 +8934,9 @@ final class WindowTests: XCTestCase {
   }
 
   private func json(_ object: [String: Any]) -> String {
-    String(
-      decoding: try! JSONSerialization.data(withJSONObject: object, options: .sortedKeys),
-      as: UTF8.self)
+    // Callers pass only JSON values.
+    // swiftlint:disable:next force_try
+    let data = try! JSONSerialization.data(withJSONObject: object, options: .sortedKeys)
+    return String(decoding: data, as: UTF8.self)
   }
 }

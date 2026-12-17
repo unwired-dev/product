@@ -31,7 +31,8 @@ package actor ArchiveTranscript: GmailTransport {
     unread = []
   }
 
-  init(scope: MailboxScope, target: String, replies: [Reply], file: URL, unread: Set<String>) throws {
+  init(scope: MailboxScope, target: String, replies: [Reply], file: URL, unread: Set<String>) throws
+  {
     self.scope = scope
     self.target = target
     self.replies = replies
@@ -61,8 +62,11 @@ package actor ArchiveTranscript: GmailTransport {
       let reply: Reply
       if id == target && replies.indices.contains(requests) {
         reply = replies[requests]
-      } else if file != nil { reply = .ok }
-      else { throw .invalidated }
+      } else if file != nil {
+        reply = .ok
+      } else {
+        throw .invalidated
+      }
       var updated = state
       updated.requests += 1
       if reply != .offline {
@@ -70,8 +74,9 @@ package actor ArchiveTranscript: GmailTransport {
         if desired { updated.archived.remove(id) } else { updated.archived.insert(id) }
       }
       if let file {
-        do { try JSONEncoder().encode(updated).write(to: file, options: .atomic) }
-        catch { throw .unavailable }
+        do { try JSONEncoder().encode(updated).write(to: file, options: .atomic) } catch {
+          throw .unavailable
+        }
       }
       state = updated
       if reply != .ok { throw .unavailable }
@@ -79,7 +84,10 @@ package actor ArchiveTranscript: GmailTransport {
     var labels = state.archived.contains(id) ? [] : [#""INBOX""#]
     if unread.contains(id) { labels.append(#""UNREAD""#) }
     return GmailReply(
-      status: 200, body: #"{"id":"\#(id)","threadId":"\#(expected)","labelIds":[\#(labels.joined(separator: ","))]}"#)
+      status: 200,
+      body:
+        #"{"id":"\#(id)","threadId":"\#(expected)","labelIds":[\#(labels.joined(separator: ","))]}"#
+    )
   }
 }
 
@@ -128,17 +136,39 @@ public struct PilotTrace: Decodable, Sendable {
 
   func seed(for fixture: MacInboxFixture?) throws -> (document: String, bodies: [String: String]) {
     var examples = [
-      ("Tomáš Dvořák", "Smlouva k bytu na Vinohradech", "Dobrý den, posílám upravenou verzi smlouvy. Prosím o kontrolu článku 4 a 7."),
-      ("Ana Kovač", "Lisbon weekend — final plan", "Flights are booked! Here is the plan for Friday, and one thing I need from you before Wednesday."),
-      ("ČSA Booking", "Your trip to Lisbon is confirmed", "Booking reference K7QX2M. Prague → Lisbon, Friday at 07:05."),
-      ("Jonas Weber", "Climbing on Saturday?", "The gym opens at nine. I can bring the spare harness if Ana is coming too."),
+      (
+        "Tomáš Dvořák", "Smlouva k bytu na Vinohradech",
+        "Dobrý den, posílám upravenou verzi smlouvy. Prosím o kontrolu článku 4 a 7."
+      ),
+      (
+        "Ana Kovač", "Lisbon weekend — final plan",
+        "Flights are booked! Here is the plan for Friday, and one thing I need from you before Wednesday."
+      ),
+      (
+        "ČSA Booking", "Your trip to Lisbon is confirmed",
+        "Booking reference K7QX2M. Prague → Lisbon, Friday at 07:05."
+      ),
+      (
+        "Jonas Weber", "Climbing on Saturday?",
+        "The gym opens at nine. I can bring the spare harness if Ana is coming too."
+      ),
       ("Mum", "Sunday lunch", "Dad is making svíčková again. Come at one and bring the photos."),
       ("Apple", "Your receipt from Apple", "iCloud+ with 200 GB storage. Billed to Mara Novak."),
-      ("Lukas Brandt", "Photos from the wedding", "Finally sorted through them. The ones by the lake are my favourite."),
-      ("Field Notes Weekly", "Issue 112: Quiet tools", "This week: why the best software gets out of the way."),
+      (
+        "Lukas Brandt", "Photos from the wedding",
+        "Finally sorted through them. The ones by the lake are my favourite."
+      ),
+      (
+        "Field Notes Weekly", "Issue 112: Quiet tools",
+        "This week: why the best software gets out of the way."
+      ),
     ]
     if fixture != nil {
-      examples.append(("Revolut", "Your October statement is ready", "Your monthly statement for the account ending in 0421 is ready."))
+      examples.append(
+        (
+          "Revolut", "Your October statement is ready",
+          "Your monthly statement for the account ending in 0421 is ready."
+        ))
     }
     let paragraphs = [
       "Hi both,",
@@ -146,23 +176,31 @@ public struct PilotTrace: Decodable, Sendable {
       "One thing I need from you, Mara: could you book dinner for Saturday before Wednesday? Somewhere near Miradouro da Graça would be perfect.",
       "Jonas, bring the good camera.", "Ana",
     ]
-    let letter = paragraphs.map { "<p>\($0)</p>" }.joined() + """
-      <img onerror="bad()" src="https://example.test/pixel" width="1" height="1">
-      """
+    let letter =
+      paragraphs.map { "<p>\($0)</p>" }.joined() + """
+        <img onerror="bad()" src="https://example.test/pixel" width="1" height="1">
+        """
     var rows = [[String: Any]]()
     var bodies = [String: String]()
     let unreadMessages = fixture == nil ? unreadIDs : designUnreadIDs
     let calendar = Calendar.current
     let today = calendar.startOfDay(for: .now)
     let week = calendar.dateInterval(of: .weekOfYear, for: today)?.start ?? today
-    let lastThursday = calendar.nextDate(after: week, matching: DateComponents(weekday: 5),
-      matchingPolicy: .nextTime, direction: .backward) ?? today
+    let lastThursday =
+      calendar.nextDate(
+        after: week, matching: DateComponents(weekday: 5),
+        matchingPolicy: .nextTime, direction: .backward) ?? today
     func received(_ index: Int) -> Date {
-      guard fixture != nil else { return Date(timeIntervalSince1970: Double(start) / 1000 - Double(index * 5400)) }
-      let day = index < 4 ? calendar.date(byAdding: .day, value: -(index / 2), to: today)
+      guard fixture != nil else {
+        return Date(timeIntervalSince1970: Double(start) / 1000 - Double(index * 5400))
+      }
+      let day =
+        index < 4
+        ? calendar.date(byAdding: .day, value: -(index / 2), to: today)
         : calendar.date(byAdding: .day, value: -((index - 4) / 2), to: lastThursday)
       let even = index.isMultiple(of: 2)
-      return calendar.date(bySettingHour: even ? 9 : 8, minute: even ? 41 : 12, second: 0, of: day ?? today) ?? today
+      return calendar.date(
+        bySettingHour: even ? 9 : 8, minute: even ? 41 : 12, second: 0, of: day ?? today) ?? today
     }
     for index in 0..<messages {
       let id = messageID(index)
@@ -173,16 +211,20 @@ public struct PilotTrace: Decodable, Sendable {
         "id": id, "threadId": index == 1 ? "original" : id, "sender": sender,
         "address": index == 1 ? "ana.kovac@gmail.com" : "sender\(index)@example.test",
         "subject": index < examples.count ? subject : "\(subject) (\(index))",
-        "recipients": ["Mara Novak", "Jonas Weber"], "preview": text, "receivedAt": date.ISO8601Format(), "unread": unread,
+        "recipients": ["Mara Novak", "Jonas Weber"], "preview": text,
+        "receivedAt": date.ISO8601Format(), "unread": unread,
         "labels": unread ? ["INBOX", "UNREAD"] : ["INBOX"],
       ])
       let html = index == 1 ? letter : "<p>\(text)</p>"
-      var body: [String: Any] = ["version": 2, "id": id, "html": html,
-        "text": index == 1 ? paragraphs.joined(separator: "\n\n") : text]
+      var body: [String: Any] = [
+        "version": 2, "id": id, "html": html,
+        "text": index == 1 ? paragraphs.joined(separator: "\n\n") : text,
+      ]
       if let fixture {
         body["headers"] = [
           "from": index == 1 ? "Ana Kovač <ana.kovac@gmail.com>" : "sender\(index)@example.test",
-          "to": index == 1 ? "\(fixture.address), Jonas Weber <jonas@example.test>" : fixture.address,
+          "to": index == 1
+            ? "\(fixture.address), Jonas Weber <jonas@example.test>" : fixture.address,
         ]
         body["attachments"] = [String]()
       }

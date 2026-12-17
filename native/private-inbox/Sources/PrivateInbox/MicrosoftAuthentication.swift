@@ -10,7 +10,8 @@ import Foundation
 // Presents Microsoft's authorization page in the system web authentication session and resolves
 // its callback. The session shares the system browser's sign-in, so a Microsoft account already
 // signed in there is offered.
-@MainActor final class MicrosoftAuthentication: NSObject, ASWebAuthenticationPresentationContextProviding {
+@MainActor
+final class MicrosoftAuthentication: NSObject, ASWebAuthenticationPresentationContextProviding {
   let presentation: RegistrationWindow
   init(presentation: @escaping RegistrationWindow) { self.presentation = presentation }
 

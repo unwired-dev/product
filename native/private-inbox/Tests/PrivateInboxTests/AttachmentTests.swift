@@ -114,7 +114,8 @@ extension PrivateInboxTests {
     #expect(try bounded.attachmentFile(connection: other, file: newer) != nil)
     #expect(
       try FileManager.default.contentsOfDirectory(
-        at: attachments.appendingPathComponent(first), includingPropertiesForKeys: nil).isEmpty)
+        at: attachments.appendingPathComponent(first), includingPropertiesForKeys: nil
+      ).isEmpty)
     let afterPresentation = try bounded.saveAttachment(
       connection: first, name: "after.pdf", data: data, size: bytes.count)
     #expect(try bounded.attachmentFile(connection: other, file: newer) == nil)
@@ -128,7 +129,8 @@ extension PrivateInboxTests {
     let leased = try twoFiles.saveAttachment(
       connection: other, name: "leased.pdf", data: data, size: bytes.count)
     let leasedURL = try #require(try twoFiles.attachmentFile(connection: other, file: leased))
-    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)],
+    try FileManager.default.setAttributes(
+      [.modificationDate: Date(timeIntervalSince1970: 1)],
       ofItemAtPath: leasedURL.path)
     let unleased = try twoFiles.saveAttachment(
       connection: first, name: "unleased.pdf", data: data, size: bytes.count)
@@ -184,8 +186,8 @@ extension PrivateInboxTests {
 private final class AttachmentHTTP: URLProtocol, @unchecked Sendable {
   static let started = AsyncStream<Void>.makeStream()
   static let stopped = AsyncStream<Void>.makeStream()
-  override class func canInit(with request: URLRequest) -> Bool { true }
-  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override static func canInit(with request: URLRequest) -> Bool { true }
+  override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
     let headers = request.url!.lastPathComponent == "length" ? ["Content-Length": "4"] : [:]
     let response = HTTPURLResponse(
@@ -268,7 +270,9 @@ extension PrivateInboxTests {
   }
 }
 
-private final class CancelledAttachmentResponse: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+private final class CancelledAttachmentResponse: NSObject, URLSessionTaskDelegate,
+  @unchecked Sendable
+{
   let receiver = BoundedResponse(limit: 4)
   let completed = AsyncStream<Void>.makeStream()
 

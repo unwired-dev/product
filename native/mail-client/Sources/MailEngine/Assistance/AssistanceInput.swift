@@ -59,7 +59,9 @@ struct AssistanceInput {
   }
 
   // Never refill a redacted prefix. A cut word may be the beginning of an address.
-  private static func redact(_ pieces: some Sequence<String>, budget: Int) -> (text: String, cut: Bool) {
+  private static func redact(_ pieces: some Sequence<String>, budget: Int) -> (
+    text: String, cut: Bool
+  ) {
     var units = [UInt16]()
     for piece in pieces {
       units.append(contentsOf: piece.utf16.prefix(budget + 1 - units.count))
@@ -80,8 +82,10 @@ struct AssistanceInput {
     }
     let recipients = [draft.to, draft.cc].joined().prefix(100).compactMap(\.name)
     let names = redact(recipients.lazy.map { [$0] }.joined(separator: [", "]), budget: 500)
-    var fields = ["operation": "reply", "recipientNames": names.text,
-      "authoredText": authored.trimmingCharacters(in: .whitespacesAndNewlines), "quotedText": ""]
+    var fields = [
+      "operation": "reply", "recipientNames": names.text,
+      "authoredText": authored.trimmingCharacters(in: .whitespacesAndNewlines), "quotedText": "",
+    ]
     let budget = try limit - encode(fields).utf16.count
     guard budget > 0 else { throw AssistanceFailure.tooLong }
     let lines = quoted.lazy.map { block in
@@ -89,7 +93,8 @@ struct AssistanceInput {
     }
     let raw = redact(lines.joined(separator: ["\n"]), budget: budget)
     let bounded = fit(raw.text, budget: budget)
-    let context = bounded.cut ? redact([raw.text], budget: bounded.text.utf16.count).text : bounded.text
+    let context =
+      bounded.cut ? redact([raw.text], budget: bounded.text.utf16.count).text : bounded.text
     guard hasVisibleText(context) else { throw AssistanceFailure.empty }
     fields["quotedText"] = context
     return try Self(text: encode(fields), omitted: raw.cut || bounded.cut)
@@ -98,7 +103,8 @@ struct AssistanceInput {
   static func draft(_ draft: Draft, selection: Range<Int>, action: DraftAssistance) throws -> Self {
     let body = draft.body.text
     guard selection.lowerBound >= 0, selection.upperBound <= body.utf16.count,
-      Range(NSRange(selection), in: body) != nil else { throw AssistanceFailure.empty }
+      Range(NSRange(selection), in: body) != nil
+    else { throw AssistanceFailure.empty }
     let whole = 0..<body.utf16.count
     func authored(_ range: Range<Int>, allowEmpty: Bool = false) throws -> String {
       guard range.count <= limit else { throw AssistanceFailure.tooLong }
@@ -112,7 +118,9 @@ struct AssistanceInput {
     case .generate(let prompt):
       guard prompt.utf16.count <= limit else { throw AssistanceFailure.tooLong }
       guard hasVisibleText(prompt) else { throw AssistanceFailure.empty }
-      let text = try encode(["operation": "generate", "prompt": prompt.trimmingCharacters(in: .whitespacesAndNewlines)])
+      let text = try encode([
+        "operation": "generate", "prompt": prompt.trimmingCharacters(in: .whitespacesAndNewlines),
+      ])
       return Self(text: text, range: selection.upperBound..<selection.upperBound)
     case .reply:
       var request = try reply(draft, authored: authored(whole, allowEmpty: true))
@@ -120,7 +128,8 @@ struct AssistanceInput {
       return request
     case .edit(let tool):
       let range = selection.isEmpty ? whole : selection
-      return try Self(text: encode(["operation": tool.rawValue, "authoredText": authored(range)]), range: range)
+      return try Self(
+        text: encode(["operation": tool.rawValue, "authoredText": authored(range)]), range: range)
     case .translate(let target):
       return try Self(text: authored(selection), target: target, range: selection)
     }

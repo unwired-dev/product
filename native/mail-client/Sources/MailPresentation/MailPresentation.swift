@@ -19,7 +19,9 @@ import Observation
   #if os(macOS)
     var canToggleRead: Bool {
       guard canChange, let selected, selected.message.draft != true else { return false }
-      return snapshot?.coverage.contains { $0.scope == selected.id.thread.scope && !$0.cacheOnly && $0.failure == nil } == true
+      return snapshot?.coverage.contains {
+        $0.scope == selected.id.thread.scope && !$0.cacheOnly && $0.failure == nil
+      } == true
     }
     func actionRefused() { failed = true }
     var zoom: Int?
@@ -30,10 +32,14 @@ import Observation
 
   private(set) var assistance: AssistanceSession?
 
-  init(workers: [MailboxWorker], readOnly: Bool = false, assistance settings: AssistanceSettings? = nil) {
+  init(
+    workers: [MailboxWorker], readOnly: Bool = false, assistance settings: AssistanceSettings? = nil
+  ) {
     self.workers = workers
     comparison = readOnly
-    if let settings, workers.count == 1, let worker = workers.first, let profile = worker.scope.profile {
+    if let settings, workers.count == 1, let worker = workers.first,
+      let profile = worker.scope.profile
+    {
       assistance = settings.session(profile: profile, mailbox: worker.scope) { [weak self] in
         self?.body != nil && self?.selected != nil
       }
@@ -53,8 +59,12 @@ import Observation
 
   func showOlder(_ page: MailboxProjection.Page) async { await window?.showOlder(page) }
 
-  func observe(profile: String, view: MailView = .inboxes, pins: Set<MailboxProjection.PinID> = [], query: String = "",
-    initialPages: Int = 0, restoring: @escaping @MainActor ([MailboxProjection.Row]) -> MailboxProjection.ID? = { _ in nil }
+  func observe(
+    profile: String, view: MailView = .inboxes, pins: Set<MailboxProjection.PinID> = [],
+    query: String = "",
+    initialPages: Int = 0,
+    restoring: @escaping @MainActor ([MailboxProjection.Row]) -> MailboxProjection.ID? = { _ in nil
+    }
   ) async {
     let coordinator: SearchCoordinator
     do {
@@ -73,7 +83,8 @@ import Observation
     unavailable = false
     await previous?.close()
     do {
-      try await coordinator.observe(view, pins: pins, query: query, initialPages: initialPages) { [weak self] value, ready in
+      try await coordinator.observe(view, pins: pins, query: query, initialPages: initialPages) {
+        [weak self] value, ready in
         guard let self, window === coordinator else { return }
         let subject = selected?.message.subject
         let first = snapshot == nil
@@ -157,7 +168,10 @@ import Observation
     apply { try await $0.undo() }
   }
 
-  private func apply(_ action: SearchCoordinator.Action? = nil, change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome) {
+  private func apply(
+    _ action: SearchCoordinator.Action? = nil,
+    change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome
+  ) {
     guard let window else { return }
     saving = true
     failed = false

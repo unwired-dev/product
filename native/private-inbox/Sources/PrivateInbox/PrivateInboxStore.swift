@@ -98,13 +98,18 @@ public final class PrivateInboxStore: @unchecked Sendable {
   enum Runtime { case bridge, swift }
 
   // All windows and background work share the selected runtime until process exit.
-  @MainActor private static var installation: (runtime: Runtime, store: PrivateInboxStore, lock: FileHandle?)?
+  @MainActor private static var installation:
+    (runtime: Runtime, store: PrivateInboxStore, lock: FileHandle?)?
   @MainActor private static var opening: Task<PrivateInboxStore, Error>?
 
   struct Staging: Sendable {
     let temporary: URL
-    var recoveryKeyExports: URL { temporary.appendingPathComponent("RecoveryKeyExports", isDirectory: true) }
-    var messagePDFExports: URL { temporary.appendingPathComponent("MessagePDFExports", isDirectory: true) }
+    var recoveryKeyExports: URL {
+      temporary.appendingPathComponent("RecoveryKeyExports", isDirectory: true)
+    }
+    var messagePDFExports: URL {
+      temporary.appendingPathComponent("MessagePDFExports", isDirectory: true)
+    }
     var pickedDraftFiles: URL { temporary.appendingPathComponent("draft-picks", isDirectory: true) }
     static let application = Staging(temporary: FileManager.default.temporaryDirectory)
   }
@@ -147,9 +152,11 @@ public final class PrivateInboxStore: @unchecked Sendable {
       // Only hold transaction locks during work, never a file lock across suspension.
       return nil
     #else
-      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+      try FileManager.default.createDirectory(
+        at: directory, withIntermediateDirectories: true,
         attributes: [.posixPermissions: 0o700])
-      let descriptor = Darwin.open(directory.appendingPathComponent("writer.lock").path,
+      let descriptor = Darwin.open(
+        directory.appendingPathComponent("writer.lock").path,
         O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
       guard descriptor >= 0 else { throw PrivateInboxError.unavailable }
       let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
@@ -159,7 +166,9 @@ public final class PrivateInboxStore: @unchecked Sendable {
   }
 
   private func clearStaging(_ staging: Staging) throws {
-    var urls = [staging.recoveryKeyExports, staging.messagePDFExports, staging.pickedDraftFiles, attachments]
+    var urls = [
+      staging.recoveryKeyExports, staging.messagePDFExports, staging.pickedDraftFiles, attachments,
+    ]
     #if os(iOS)
       // expo-print's rendered PDFs are staged here before Export as PDF.
       urls.append(URL.cachesDirectory.appendingPathComponent("Print", isDirectory: true))
@@ -186,8 +195,10 @@ public final class PrivateInboxStore: @unchecked Sendable {
       try check(readOwned("drafts.enc", authenticating: draftsAssociatedData)?.document)
       try check(readMailbox(file: "mailbox.enc", authenticating: mailboxAssociatedData)?.document)
       for connection in try files(in: "mailboxes") {
-        try check(readMailbox(file: connectionPath(connection.id, "mailbox.enc"),
-          authenticating: mailboxAssociatedData)?.document)
+        try check(
+          readMailbox(
+            file: connectionPath(connection.id, "mailbox.enc"),
+            authenticating: mailboxAssociatedData)?.document)
       }
     }
   }
@@ -305,8 +316,10 @@ public final class PrivateInboxStore: @unchecked Sendable {
     let manager = FileManager.default
     let legacy = directory.appendingPathComponent("mailbox.enc")
     guard manager.fileExists(atPath: legacy.path),
-      !manager.fileExists(atPath: directory.appendingPathComponent(
-        try connectionPath(connection, "mailbox.enc")).path),
+      !manager.fileExists(
+        atPath: directory.appendingPathComponent(
+          try connectionPath(connection, "mailbox.enc")
+        ).path),
       // An unreadable legacy cache is left alone rather than blocking this connection.
       let cache = (try? readMailbox(file: "mailbox.enc", authenticating: mailboxAssociatedData))
         ?? nil,
@@ -320,9 +333,10 @@ public final class PrivateInboxStore: @unchecked Sendable {
     if manager.fileExists(atPath: bodies.path) {
       if manager.fileExists(atPath: targetBodies.path) {
         // A saved body wins across both tiers; adoption must not restore an older opened copy.
-        var savedBodies = Set(try manager.contentsOfDirectory(
-          at: targetBodies, includingPropertiesForKeys: nil
-        ).map { $0.deletingPathExtension().lastPathComponent })
+        var savedBodies = Set(
+          try manager.contentsOfDirectory(
+            at: targetBodies, includingPropertiesForKeys: nil
+          ).map { $0.deletingPathExtension().lastPathComponent })
         for file in try manager.contentsOfDirectory(at: bodies, includingPropertiesForKeys: nil) {
           let destination = targetBodies.appendingPathComponent(file.lastPathComponent)
           let name = file.deletingPathExtension().lastPathComponent
@@ -372,7 +386,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
     history: (segments: [String: String], keep: Set<String>)? = nil
   ) throws -> [String: Any] {
     let revision = try writeMailboxDocument(
-      connection: connection, address: address, subject: subject, expectedRevision: expectedRevision,
+      connection: connection, address: address, subject: subject,
+      expectedRevision: expectedRevision,
       document: document, history: history, requireOwner: false)
     return ["revision": revision, "address": address, "document": document]
   }
@@ -397,7 +412,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
           try connectionPath(connection, history == nil ? "" : "history")),
         withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       for (name, segment) in history?.segments ?? [:] {
-        let stored = MailboxCache(revision: 1, address: address, subject: subject, document: segment)
+        let stored = MailboxCache(
+          revision: 1, address: address, subject: subject, document: segment)
         try write(
           JSONEncoder().encode(stored), file: try segmentPath(connection, name), key: key,
           authenticating: segmentAssociatedData(name))
@@ -490,7 +506,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
   // `keep` names the assets the document's Drafts use. Once the document is stored, every other
   // asset's bytes are removed, except imports this process has not seen committed yet.
   func commitDraftDocument(
-    owner: String, expectedRevision: Int, document: String, keep: [String] = [], consuming: String? = nil,
+    owner: String, expectedRevision: Int, document: String, keep: [String] = [],
+    consuming: String? = nil,
     closingEmpty: (id: String, tokens: Set<String>)? = nil
   ) throws -> Int {
     try transaction {
@@ -504,9 +521,14 @@ public final class PrivateInboxStore: @unchecked Sendable {
       var consumed = stored?.owner == owner ? stored?.consumed ?? [] : []
       // A torn-down editor can leave the only recoverable edit. Check under the same
       // lock as deletion, including checkpoints written after the composer read the Draft.
-      if let close = closingEmpty, records.contains(where: {
-        $0.record?.id == close.id && !consumed.contains($0.token) && !close.tokens.contains($0.token)
-      }) { return expectedRevision }
+      if let close = closingEmpty,
+        records.contains(where: {
+          $0.record?.id == close.id && !consumed.contains($0.token)
+            && !close.tokens.contains($0.token)
+        })
+      {
+        return expectedRevision
+      }
       if let consuming { consumed.insert(consuming) }
       consumed.formIntersection(records.map(\.token))
       var next = DraftStore(revision: expectedRevision + 1, owner: owner, document: document)
@@ -521,8 +543,9 @@ public final class PrivateInboxStore: @unchecked Sendable {
       // tag, with every asset file and recovery record still on disk. Unkept files are removed only
       // after the write, and one whose removal failed earlier still takes space until a later save
       // removes it.
-      guard plaintext.count + 28 + (try outgoingContentSize(replacing: "drafts.enc"))
-        <= Self.outgoingContentLimit
+      guard
+        plaintext.count + 28 + (try outgoingContentSize(replacing: "drafts.enc"))
+          <= Self.outgoingContentLimit
       else {
         throw PrivateInboxError.unavailable
       }
@@ -663,7 +686,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
 
   // The account's Saved Searches, kept like its window places.
   func openSavedSearchDocument(owner: String) throws -> (revision: Int, document: String?) {
-    try openDocument("saved-searches.enc", authenticating: savedSearchesAssociatedData, owner: owner)
+    try openDocument(
+      "saved-searches.enc", authenticating: savedSearchesAssociatedData, owner: owner)
   }
 
   func commitSavedSearchDocument(owner: String, expectedRevision: Int, document: String)
@@ -712,7 +736,9 @@ public final class PrivateInboxStore: @unchecked Sendable {
     _ = try writeCheckpoint(owner: owner, id: id, document: document, assets: assets)
   }
 
-  func writeCheckpoint(owner: String, id: String, document: String, assets: [String]) throws -> String {
+  func writeCheckpoint(owner: String, id: String, document: String, assets: [String]) throws
+    -> String
+  {
     try transaction {
       guard document.utf8.count <= Self.outgoingContentLimit else {
         throw PrivateInboxError.unavailable
@@ -721,8 +747,9 @@ public final class PrivateInboxStore: @unchecked Sendable {
       let plaintext = try JSONEncoder().encode(
         ComposerRecovery(owner: owner, id: id, document: document, assets: assets))
       // The assets it names are already counted as Draft assets.
-      guard plaintext.count + 28 + (try outgoingContentSize(replacing: "composer-recovery/\(name)"))
-        <= Self.outgoingContentLimit
+      guard
+        plaintext.count + 28 + (try outgoingContentSize(replacing: "composer-recovery/\(name)"))
+          <= Self.outgoingContentLimit
       else {
         throw PrivateInboxError.unavailable
       }
@@ -786,7 +813,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
 
   // Every record file, with nil for one that does not open as the record its name promises. A file
   // that cannot be read, as when the device locks meanwhile, fails rather than reading as damaged.
-  private func composerRecoveries() throws -> [(url: URL, record: ComposerRecovery?, token: String)] {
+  private func composerRecoveries() throws -> [(url: URL, record: ComposerRecovery?, token: String)]
+  {
     let urls: [URL]
     do {
       urls = try FileManager.default.contentsOfDirectory(
@@ -828,12 +856,17 @@ public final class PrivateInboxStore: @unchecked Sendable {
   // replaces: the Drafts and Send Reminders documents, Draft assets and composer recovery records.
   private func outgoingContentSize(replacing: String) throws -> Int {
     let documents = ["drafts.enc", "send-reminders.enc"].map { name in
-      (name, (try? FileManager.default.attributesOfItem(
-        atPath: directory.appendingPathComponent(name).path)[.size] as? Int) ?? 0)
+      (
+        name,
+        (try? FileManager.default.attributesOfItem(
+          atPath: directory.appendingPathComponent(name).path)[.size] as? Int) ?? 0
+      )
     }
-    return try (documents + ["draft-assets", "composer-recovery"].flatMap { folder in
-      try files(in: folder).map { ("\(folder)/\($0.id)", $0.size) }
-    }).reduce(0) { $1.0 == replacing ? $0 : $0 + $1.1 }
+    return try
+      (documents
+      + ["draft-assets", "composer-recovery"].flatMap { folder in
+        try files(in: folder).map { ("\(folder)/\($0.id)", $0.size) }
+      }).reduce(0) { $1.0 == replacing ? $0 : $0 + $1.1 }
   }
 
   private func files(in name: String) throws -> [(id: String, url: URL, size: Int)] {
@@ -860,7 +893,9 @@ public final class PrivateInboxStore: @unchecked Sendable {
     try importDraftAsset(owner: owner, id: id, bytes: bytes, pending: pending, immutable: false)
   }
 
-  func importDraftAsset(owner: String, id: String, bytes: Data, pending: Bool = true, immutable: Bool)
+  func importDraftAsset(
+    owner: String, id: String, bytes: Data, pending: Bool = true, immutable: Bool
+  )
     throws -> (size: Int, digest: String)
   {
     let url = try draftAssetURL(id)
@@ -896,7 +931,9 @@ public final class PrivateInboxStore: @unchecked Sendable {
     return try transaction { try verifiedDraftAsset(url, owner: owner, id: id, digest: digest) }
   }
 
-  private func verifiedDraftAsset(_ url: URL, owner: String, id: String, digest: String) throws -> Data {
+  private func verifiedDraftAsset(_ url: URL, owner: String, id: String, digest: String) throws
+    -> Data
+  {
     let data: Data
     do {
       data = try Data(contentsOf: url)
@@ -996,8 +1033,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
   // cannot leave its own directory, and returns the file's opaque name.
   public func saveAttachment(
     connection: String, name: String, data: String, size: Int, protectedFiles: Set<String> = []
-  ) throws -> String
-  {
+  ) throws -> String {
     guard size >= 0, size <= 25 * 1024 * 1024,
       data.utf8.count <= 4 * ((size + 2) / 3)
     else { throw PrivateInboxError.unavailable }
@@ -1007,10 +1043,13 @@ public final class PrivateInboxStore: @unchecked Sendable {
     guard let bytes = Data(base64Encoded: base64), bytes.count == size else {
       throw PrivateInboxError.unavailable
     }
-    return try saveAttachment(connection: connection, name: name, bytes: bytes, protectedFiles: protectedFiles)
+    return try saveAttachment(
+      connection: connection, name: name, bytes: bytes, protectedFiles: protectedFiles)
   }
 
-  func saveAttachment(connection: String, name: String, bytes: Data, protectedFiles: Set<String>) throws -> String {
+  func saveAttachment(connection: String, name: String, bytes: Data, protectedFiles: Set<String>)
+    throws -> String
+  {
     let size = bytes.count
     guard size <= 25 * 1024 * 1024 else { throw PrivateInboxError.unavailable }
     let file = UUID().uuidString
@@ -1145,7 +1184,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
   }
 
   private func bodyURL(_ connection: String, _ name: String, _ tier: BodyTier) throws -> URL {
-    directory.appendingPathComponent(try connectionPath(connection, "bodies/\(name).\(tier.rawValue)"))
+    directory.appendingPathComponent(
+      try connectionPath(connection, "bodies/\(name).\(tier.rawValue)"))
   }
 
   // A missing or unreadable body reads as nil. Verified access discards an unreadable one and
@@ -1172,7 +1212,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
           return nil
         }
         if !readOnly {
-          try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+          try FileManager.default.setAttributes(
+            [.modificationDate: Date()], ofItemAtPath: file.path)
         }
         return String(decoding: plaintext, as: UTF8.self)
       }
@@ -1194,7 +1235,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
         guard (cache?.revision ?? 0) == expectedRevision else { throw PrivateInboxError.conflict }
       }
       let (name, identity) = bodyName(address: address, subject: subject, id: id)
-      let protected = Set(protectedIds.map { bodyName(address: address, subject: subject, id: $0).0 })
+      let protected = Set(
+        protectedIds.map { bodyName(address: address, subject: subject, id: $0).0 })
       let plaintext = Data(document.utf8)
       // AES-GCM combined representation adds a 12-byte nonce and 16-byte tag.
       let storedSize = plaintext.count + 28
@@ -1203,8 +1245,9 @@ public final class PrivateInboxStore: @unchecked Sendable {
         at: directory.appendingPathComponent(try connectionPath(connection, "bodies")),
         withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       // Reserve capacity before publication, so interruption cannot leave an over-budget cache.
-      guard try evictBodies(
-        reserving: storedSize, replacing: bodyURL(connection, name, tier), protected: protected)
+      guard
+        try evictBodies(
+          reserving: storedSize, replacing: bodyURL(connection, name, tier), protected: protected)
       else {
         return false
       }
@@ -1304,7 +1347,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
 
   // Deterministic: opened bodies before prefetched ones, each least recently read first, then
   // by name. Nothing is removed unless the reservation then fits.
-  private func evictBodies(reserving bytes: Int, replacing file: URL?, protected: Set<String>) throws
+  private func evictBodies(reserving bytes: Int, replacing file: URL?, protected: Set<String>)
+    throws
     -> Bool
   {
     let entries = try bodies()
@@ -1313,7 +1357,9 @@ public final class PrivateInboxStore: @unchecked Sendable {
     // A refused tier change must preserve the old ciphertext and every protected body.
     var total = entries.reduce(bytes) { $0 + ($1.file == file ? 0 : $1.size) }
     let eligible = entries.filter { $0.name != name && !protected.contains($0.name) }.sorted {
-      ($0.tier == .opened ? 0 : 1, $0.read, $0.name) < ($1.tier == .opened ? 0 : 1, $1.read, $1.name)
+      ($0.tier == .opened ? 0 : 1, $0.read, $0.name) < (
+        $1.tier == .opened ? 0 : 1, $1.read, $1.name
+      )
     }
     var evicted: [BodyEntry] = []
     for entry in eligible where total > bodyLimit {
@@ -1343,7 +1389,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
   ) throws -> Data? {
     try transaction {
       let (name, identity) = try remoteName(
-        account: account, connection: connection, address: address, subject: subject, id: id, url: url)
+        account: account, connection: connection, address: address, subject: subject, id: id,
+        url: url)
       let file = directory.appendingPathComponent(try connectionPath(connection, "remote/\(name)"))
       let data: Data
       do {
@@ -1371,7 +1418,8 @@ public final class PrivateInboxStore: @unchecked Sendable {
   ) throws {
     try transaction {
       let (name, _) = try remoteName(
-        account: account, connection: connection, address: address, subject: subject, id: id, url: url)
+        account: account, connection: connection, address: address, subject: subject, id: id,
+        url: url)
       let file = directory.appendingPathComponent(try connectionPath(connection, "remote/\(name)"))
       do {
         try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
@@ -1382,19 +1430,24 @@ public final class PrivateInboxStore: @unchecked Sendable {
   // Stores a resource when it fits after evicting entries outside the protected set, which names
   // displayed resources across every connection; returns false when it cannot fit.
   public func commitRemoteContent(
-    account: String, connection: String, address: String, subject: String, id: String, url: String, data: Data,
+    account: String, connection: String, address: String, subject: String, id: String, url: String,
+    data: Data,
     protected: [(connection: String, address: String, subject: String, id: String, url: String)]
   ) throws -> Bool {
     try transaction {
       let (name, identity) = try remoteName(
-        account: account, connection: connection, address: address, subject: subject, id: id, url: url)
-      let target = directory.appendingPathComponent(try connectionPath(connection, "remote/\(name)"))
+        account: account, connection: connection, address: address, subject: subject, id: id,
+        url: url)
+      let target = directory.appendingPathComponent(
+        try connectionPath(connection, "remote/\(name)"))
       let kept = Set(
         try protected.map { resource in
           let name = try remoteName(
             account: account, connection: resource.connection, address: resource.address,
-            subject: resource.subject, id: resource.id, url: resource.url).0
-          return directory.appendingPathComponent(try connectionPath(resource.connection, "remote/\(name)"))
+            subject: resource.subject, id: resource.id, url: resource.url
+          ).0
+          return directory.appendingPathComponent(
+            try connectionPath(resource.connection, "remote/\(name)"))
         }
       ).union([target])
       let key = try existingKey()
@@ -1512,7 +1565,9 @@ public final class PrivateInboxStore: @unchecked Sendable {
     _ = try sealAndWrite(plaintext, file: name, key: key, authenticating: authenticating)
   }
 
-  private func sealAndWrite(_ plaintext: Data, file name: String, key: Data, authenticating: Data) throws -> Data {
+  private func sealAndWrite(_ plaintext: Data, file name: String, key: Data, authenticating: Data)
+    throws -> Data
+  {
     guard key.count == 32 else { throw PrivateInboxError.unavailable }
     let box = try AES.GCM.seal(
       plaintext, using: SymmetricKey(data: key), authenticating: authenticating)
@@ -1607,6 +1662,7 @@ public final class PrivateInboxStore: @unchecked Sendable {
 }
 
 // Draft asset identifiers imported in this process and not yet committed, shared by every store.
+// `lock` guards `ids`.
 final class ImportedAssets: @unchecked Sendable {
   private let lock = NSLock()
   private var ids: Set<String> = []
@@ -1623,12 +1679,14 @@ final class ImportedAssets: @unchecked Sendable {
     private let owner: String
 
     public init(owner: String) throws {
-      guard let identifier = Bundle.main.bundleIdentifier, identifier.hasPrefix("dev.unwired.mock."),
+      guard let identifier = Bundle.main.bundleIdentifier,
+        identifier.hasPrefix("dev.unwired.mock."),
         !owner.isEmpty, owner.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" })
       else { throw PrivateInboxError.unavailable }
       self.owner = owner
       let name = identifier + ".drafts." + owner
-      store = PrivateInboxStore(directory: URL.applicationSupportDirectory.appending(path: name), service: name)
+      store = PrivateInboxStore(
+        directory: URL.applicationSupportDirectory.appending(path: name), service: name)
     }
 
     public func pins() async throws -> (revision: Int, document: String?) {
@@ -1636,7 +1694,9 @@ final class ImportedAssets: @unchecked Sendable {
     }
 
     public func savePins(_ document: String, expected: Int) async throws -> Int {
-      try await store.perform { try $0.commitPinDocument(owner: owner, expectedRevision: expected, document: document) }
+      try await store.perform {
+        try $0.commitPinDocument(owner: owner, expectedRevision: expected, document: document)
+      }
     }
 
     public func windowPlaces() throws -> (revision: Int, document: String?) {
@@ -1644,18 +1704,21 @@ final class ImportedAssets: @unchecked Sendable {
     }
 
     public func saveWindowPlaces(_ document: String, expected: Int) throws {
-      _ = try store.commitWindowPlaceDocument(owner: owner, expectedRevision: expected, document: document)
+      _ = try store.commitWindowPlaceDocument(
+        owner: owner, expectedRevision: expected, document: document)
     }
 
     public func read() async throws -> (revision: Int, document: String?) {
       try await store.perform { try $0.openDraftDocument(owner: owner) }
     }
 
-    public func commit(_ document: String, expected: Int, keep: [String], consuming: String?,
-      closingEmpty: (id: String, tokens: Set<String>)?) async throws -> Int
-    {
+    public func commit(
+      _ document: String, expected: Int, keep: [String], consuming: String?,
+      closingEmpty: (id: String, tokens: Set<String>)?
+    ) async throws -> Int {
       try await store.perform {
-        try $0.commitDraftDocument(owner: owner, expectedRevision: expected, document: document,
+        try $0.commitDraftDocument(
+          owner: owner, expectedRevision: expected, document: document,
           keep: keep, consuming: consuming, closingEmpty: closingEmpty)
       }
     }
@@ -1665,7 +1728,9 @@ final class ImportedAssets: @unchecked Sendable {
     }
 
     public func journal(id: String, document: String, assets: [String]) async throws -> String {
-      try await store.perform { try $0.writeCheckpoint(owner: owner, id: id, document: document, assets: assets) }
+      try await store.perform {
+        try $0.writeCheckpoint(owner: owner, id: id, document: document, assets: assets)
+      }
     }
 
     public func forget(id: String, token: String) async throws {
@@ -1678,7 +1743,8 @@ final class ImportedAssets: @unchecked Sendable {
 
     public func store(id: String, bytes: Data) async throws -> String {
       try await store.perform {
-        try $0.importDraftAsset(owner: owner, id: id, bytes: bytes, pending: false, immutable: true).digest
+        try $0.importDraftAsset(owner: owner, id: id, bytes: bytes, pending: false, immutable: true)
+          .digest
       }
     }
 

@@ -42,19 +42,24 @@ import Testing
 
   @Test @MainActor func windowPlacesKeepRollbackRowsAndBoundHistory() throws {
     var revision = 1
-    var document = #"{"places":[{"window":"earlier","place":{"profile":"work","view":{"mailbox":"work","folder":"Sent"}}}]}"#
-    let places = MacWindowPlaces(open: { (revision, document) }, commit: { updated, expected in
-      #expect(expected == revision)
-      document = updated
-      revision += 1
-    })
+    var document =
+      #"{"places":[{"window":"earlier","place":{"profile":"work","view":{"mailbox":"work","folder":"Sent"}}}]}"#
+    let places = MacWindowPlaces(
+      open: { (revision, document) },
+      commit: { updated, expected in
+        #expect(expected == revision)
+        document = updated
+        revision += 1
+      })
     let original = try #require(try places.place(token: "earlier"))
     let inbox = Data(#"{"profile":"home","view":{},"selected":{"mailbox":"a","id":"123"}}"#.utf8)
     for id in 1...31 { try places.savePlace(inbox, token: String(id)) }
     try places.savePlace(inbox, token: "1")
     #expect(revision == 32)
     let preserved = try #require(try places.place(token: "earlier"))
-    #expect(try JSONDecoder().decode(MacPlace.self, from: original) == JSONDecoder().decode(MacPlace.self, from: preserved))
+    #expect(
+      try JSONDecoder().decode(MacPlace.self, from: original)
+        == JSONDecoder().decode(MacPlace.self, from: preserved))
     try places.savePlace(inbox, token: "32")
     #expect(try places.place(token: "earlier") == nil)
     #expect(try places.place(token: "1") != nil)
@@ -74,12 +79,16 @@ import Testing
     let shipped = source.appending(path: "catalogs.bundle")
     let english = InterfaceCatalog(directory: shipped, defaults: defaults, preferred: { ["fr-CA"] })
     #expect(english.language == "en")
-    #expect(english.text("search.subtitleRegular", count: 0, values: ["scope": "A"]) == "No results · A")
-    #expect(english.text("inbox.row", values: ["sender": "{{subject}}", "subject": "Hello"]) == "{{subject}}. Hello")
+    #expect(
+      english.text("search.subtitleRegular", count: 0, values: ["scope": "A"]) == "No results · A")
+    #expect(
+      english.text("inbox.row", values: ["sender": "{{subject}}", "subject": "Hello"])
+        == "{{subject}}. Hello")
     try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: false)
     for name in ["languages", "de", "en"] {
       let parent = name == "en" ? shipped : source.appending(path: "src/testing")
-      try FileManager.default.copyItem(at: parent.appending(path: name + ".json"),
+      try FileManager.default.copyItem(
+        at: parent.appending(path: name + ".json"),
         to: fixture.appending(path: name + ".json"))
     }
     let german = InterfaceCatalog(directory: fixture, defaults: defaults, preferred: { ["de-AT"] })
@@ -99,12 +108,17 @@ import Testing
 @MainActor private final class Collector: ReportingCollector {
   var active = false
   var deliver: (() -> Void)?
-  func start(generation: Int, receive: @escaping @MainActor @Sendable (Int, ReportingReport) -> Void) {
+  func start(
+    generation: Int, receive: @escaping @MainActor @Sendable (Int, ReportingReport) -> Void
+  ) {
     active = true
     deliver = {
-      receive(generation, ReportingReport(id: UUID().uuidString,
-        createdAt: (Date().timeIntervalSince1970 * 1000).rounded(.down), code: "native-crash",
-        name: "NativeCrash", frames: [], causes: [], breadcrumbs: []))
+      receive(
+        generation,
+        ReportingReport(
+          id: UUID().uuidString,
+          createdAt: (Date().timeIntervalSince1970 * 1000).rounded(.down), code: "native-crash",
+          name: "NativeCrash", frames: [], causes: [], breadcrumbs: []))
     }
   }
   func stop() { active = false }
@@ -112,13 +126,13 @@ import Testing
 
 private final class Receiver: URLProtocol, @unchecked Sendable {
   static let captured = AsyncStream<Void>.makeStream()
-  override class func canInit(with request: URLRequest) -> Bool { true }
-  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override static func canInit(with request: URLRequest) -> Bool { true }
+  override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
     guard let url = request.url else { return }
     if url.lastPathComponent == "capture" {
       Self.captured.continuation.yield()
-      return // Hold until the consent change cancels this request.
+      return  // Hold until the consent change cancels this request.
     }
     let status = url.lastPathComponent == "enable" ? "enabled" : "complete"
     let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
@@ -129,7 +143,9 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
   override func stopLoading() {}
 }
 
-@Test(.timeLimit(.minutes(1))) @MainActor func withdrawalCancelsAndPurgesBeforeReopening() async throws {
+@Test(.timeLimit(.minutes(1))) @MainActor func withdrawalCancelsAndPurgesBeforeReopening()
+  async throws
+{
   let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: directory) }
   let collector = Collector()
@@ -141,7 +157,8 @@ private final class Receiver: URLProtocol, @unchecked Sendable {
       persistence: ReportingPersistence(read: { data }, write: { data = $0 }),
       directory: directory, base: URL(string: "https://synthetic.convex.cloud"),
       available: true, nativeQualified: true,
-      metadata: ReportingMetadata(appNamespace: "dev.unwired.mail", platform: "macos",
+      metadata: ReportingMetadata(
+        appNamespace: "dev.unwired.mail", platform: "macos",
         appVersion: "1", build: "1", osVersion: "27", channel: "qualification"),
       collector: collector, session: URLSession(configuration: config))
     return ReportingPolicy(AppleReporting(ReportingVault(store)))

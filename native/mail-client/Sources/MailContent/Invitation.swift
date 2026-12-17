@@ -34,7 +34,9 @@ public struct Invitation: Sendable {
         parts.append(String(raw[start..<index]))
         start = raw.index(after: index)
         if ch == ":" {
-          guard parts[0].wholeMatch(of: #/[a-zA-Z0-9-]+/#) != nil else { throw MIMEFailure.malformed }
+          guard parts[0].wholeMatch(of: #/[a-zA-Z0-9-]+/#) != nil else {
+            throw MIMEFailure.malformed
+          }
           name = parts[0].uppercased()
           value = String(raw[start...])
           for field in parts.dropFirst() {
@@ -50,7 +52,8 @@ public struct Invitation: Sendable {
     }
 
     var written: String {
-      name + parameters.keys.sorted().map { ";" + $0 + "=" + (parameters[$0] ?? "") }.joined() + ":" + value
+      name + parameters.keys.sorted().map { ";" + $0 + "=" + (parameters[$0] ?? "") }.joined() + ":"
+        + value
     }
 
     var text: String {
@@ -59,7 +62,9 @@ public struct Invitation: Sendable {
 
     var address: String? {
       guard value.prefix(7).lowercased() == "mailto:" else { return nil }
-      guard let address = value.dropFirst(7).removingPercentEncoding, sendable(address) else { return nil }
+      guard let address = value.dropFirst(7).removingPercentEncoding, sendable(address) else {
+        return nil
+      }
       return address
     }
 
@@ -73,19 +78,26 @@ public struct Invitation: Sendable {
       let utc = value.hasSuffix("Z")
       guard parameters["RANGE"] == nil, !day || !utc, (day || utc) == (zone == nil),
         [nil, "DATE", "DATE-TIME"].contains(parameters["VALUE"]?.uppercased()),
-        let tz = TimeZone(identifier: zone ?? "UTC") else { throw MIMEFailure.malformed }
+        let tz = TimeZone(identifier: zone ?? "UTC")
+      else { throw MIMEFailure.malformed }
       let format = Invitation.formatter(day)
       let input = String(value.dropLast(utc ? 1 : 0))
-      guard let wall = format.date(from: input), format.string(from: wall) == input else { throw MIMEFailure.malformed }
+      guard let wall = format.date(from: input), format.string(from: wall) == input else {
+        throw MIMEFailure.malformed
+      }
       if zone == nil { return MeetingTime(wall, allDay: day) }
       var local = Calendar(identifier: .gregorian)
       local.timeZone = tz
-      guard let date = local.date(from: Invitation.wallTime(wall)) else { throw MIMEFailure.malformed }
+      guard let date = local.date(from: Invitation.wallTime(wall)) else {
+        throw MIMEFailure.malformed
+      }
       return MeetingTime(date, allDay: day)
     }
   }
 
-  private static let units: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
+  private static let units: Set<Calendar.Component> = [
+    .year, .month, .day, .hour, .minute, .second,
+  ]
 
   private static func wallTime(_ date: Date) -> DateComponents {
     var utc = Calendar(identifier: .gregorian)
@@ -102,12 +114,17 @@ public struct Invitation: Sendable {
   }
 
   package init(_ calendar: String) throws {
-    guard calendar.utf8.count <= 256 * 1024, !calendar.contains("\u{fffd}") else { throw MIMEFailure.limit }
-    let unfolded = calendar.replacingOccurrences(of: "\r\n", with: "\n").replacing(#/\n[ \t]/#, with: "")
+    guard calendar.utf8.count <= 256 * 1024, !calendar.contains("\u{fffd}") else {
+      throw MIMEFailure.limit
+    }
+    let unfolded = calendar.replacingOccurrences(of: "\r\n", with: "\n").replacing(
+      #/\n[ \t]/#, with: "")
     var stack = [String](), fields = [String: [Line]](), method: String?
     var opened = false, event = false, version = false
     for raw in unfolded.split(separator: "\n") {
-      guard raw.utf8.count <= 8192, !raw.contains(where: \.isNewline), !raw.contains("\0") else { throw MIMEFailure.malformed }
+      guard raw.utf8.count <= 8192, !raw.contains(where: \.isNewline), !raw.contains("\0") else {
+        throw MIMEFailure.malformed
+      }
       let line = try Line(raw)
       let value = line.value.uppercased()
       switch line.name {
@@ -118,7 +135,9 @@ public struct Invitation: Sendable {
         } else if value == "VEVENT" {
           guard !event, stack == ["VCALENDAR"] else { throw MIMEFailure.malformed }
           event = true
-        } else if value == "VCALENDAR" || stack.count > 16 { throw MIMEFailure.malformed }
+        } else if value == "VCALENDAR" || stack.count > 16 {
+          throw MIMEFailure.malformed
+        }
         stack.append(value)
       case "END":
         guard stack.popLast() == value else { throw MIMEFailure.malformed }
@@ -142,9 +161,11 @@ public struct Invitation: Sendable {
     guard stack.isEmpty, event, version, method == "REQUEST" || method == "CANCEL",
       method == "CANCEL" ? status == nil || status == "CANCELLED" : status != "CANCELLED",
       let uid = try one("UID")?.value, !uid.trimmingCharacters(in: .whitespaces).isEmpty,
-      sequenceText.wholeMatch(of: #/[0-9]+/#) != nil, let sequence = Int(sequenceText), sequence <= 9_007_199_254_740_991,
+      sequenceText.wholeMatch(of: #/[0-9]+/#) != nil, let sequence = Int(sequenceText),
+      sequence <= 9_007_199_254_740_991,
       let organizer = try one("ORGANIZER"), let address = organizer.address,
-      let startLine = try one("DTSTART"), fields["RDATE"] == nil, fields["EXDATE"] == nil, fields["EXRULE"] == nil
+      let startLine = try one("DTSTART"), fields["RDATE"] == nil, fields["EXDATE"] == nil,
+      fields["EXRULE"] == nil
     else { throw MIMEFailure.malformed }
     self.uid = uid
     self.sequence = sequence
@@ -160,27 +181,38 @@ public struct Invitation: Sendable {
     self.start = start
     timeZone = startLine.zone
     let occurrence = try one("RECURRENCE-ID")?.time()
-    guard occurrence == nil || occurrence?.allDay == start.allDay else { throw MIMEFailure.malformed }
+    guard occurrence == nil || occurrence?.allDay == start.allDay else {
+      throw MIMEFailure.malformed
+    }
     recurrence = occurrence?.at
     let finish = try one("DTEND")?.time()
     if let duration = try one("DURATION") {
       guard finish == nil else { throw MIMEFailure.malformed }
       let seconds = try Self.seconds(duration.value, day: start.allDay)
-      end = MeetingTime(Date(timeIntervalSince1970: start.at / 1000 + seconds), allDay: start.allDay)
+      end = MeetingTime(
+        Date(timeIntervalSince1970: start.at / 1000 + seconds), allDay: start.allDay)
     } else {
-      guard finish == nil || (finish?.allDay == start.allDay && (finish?.at ?? 0) > start.at) else { throw MIMEFailure.malformed }
+      guard finish == nil || (finish?.allDay == start.allDay && (finish?.at ?? 0) > start.at) else {
+        throw MIMEFailure.malformed
+      }
       end = finish
     }
     weeklyStarts = try one("RRULE").map { try Self.weekly($0.value, start: start, line: startLine) }
   }
 
   private static func seconds(_ duration: String, day: Bool) throws -> Double {
-    if day, let days = duration.wholeMatch(of: #/\+?P([0-9]{1,6})([DW])/#), let count = Double(days.1), count > 0 {
+    if day, let days = duration.wholeMatch(of: #/\+?P([0-9]{1,6})([DW])/#),
+      let count = Double(days.1), count > 0
+    {
       return count * (days.2 == "W" ? 7 : 1) * 86400
     }
-    guard !day, let time = duration.wholeMatch(of: #/\+?PT(?:([0-9]{1,6})H)?(?:([0-9]{1,6})M)?(?:([0-9]{1,6})S)?/#)
+    guard !day,
+      let time = duration.wholeMatch(
+        of: #/\+?PT(?:([0-9]{1,6})H)?(?:([0-9]{1,6})M)?(?:([0-9]{1,6})S)?/#)
     else { throw MIMEFailure.malformed }
-    let seconds = (Double(time.1 ?? "") ?? 0) * 3600 + (Double(time.2 ?? "") ?? 0) * 60 + (Double(time.3 ?? "") ?? 0)
+    let seconds =
+      (Double(time.1 ?? "") ?? 0) * 3600 + (Double(time.2 ?? "") ?? 0) * 60
+      + (Double(time.3 ?? "") ?? 0)
     guard seconds > 0 else { throw MIMEFailure.malformed }
     return seconds
   }
@@ -189,7 +221,8 @@ public struct Invitation: Sendable {
     var rule = [String: String]()
     for item in raw.uppercased().split(separator: ";", omittingEmptySubsequences: false) {
       let pair = item.split(separator: "=", maxSplits: 1)
-      guard pair.count == 2, rule.updateValue(String(pair[1]), forKey: String(pair[0])) == nil else { throw MIMEFailure.malformed }
+      guard pair.count == 2, rule.updateValue(String(pair[1]), forKey: String(pair[0])) == nil
+      else { throw MIMEFailure.malformed }
     }
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = line.zone.flatMap(TimeZone.init(identifier:)) ?? .gmt
@@ -204,7 +237,9 @@ public struct Invitation: Sendable {
       rule.removeValue(forKey: "BYDAY") ?? weekday == weekday,
       days.contains(rule.removeValue(forKey: "WKST") ?? "MO"), rule.count == 1
     else { throw MIMEFailure.malformed }
-    let count = rule["COUNT"].flatMap { $0.wholeMatch(of: #/[1-9][0-9]{0,3}/#) }.flatMap { Int($0.output) }
+    let count = rule["COUNT"].flatMap { $0.wholeMatch(of: #/[1-9][0-9]{0,3}/#) }.flatMap {
+      Int($0.output)
+    }
     let until = try rule["UNTIL"].map { try Line(Substring("UNTIL:" + $0)).time().at }
     guard count != nil || (until ?? -.infinity) >= start.at else { throw MIMEFailure.malformed }
     // Step through the declared wall time, so a gap skips one week without
@@ -223,19 +258,27 @@ public struct Invitation: Sendable {
     return starts
   }
 
-  package func reply(_ choice: InvitationChoice, from address: String, at date: Date) throws -> String {
+  package func reply(_ choice: InvitationChoice, from address: String, at date: Date) throws
+    -> String
+  {
     let matches = guests.filter { $0.address?.lowercased() == address.lowercased() }
-    guard !cancelled, !ambiguous, matches.count == 1, var guest = matches.first else { throw MIMEFailure.malformed }
+    guard !cancelled, !ambiguous, matches.count == 1, var guest = matches.first else {
+      throw MIMEFailure.malformed
+    }
     guest.parameters["RSVP"] = nil
     guest.parameters["PARTSTAT"] = choice.rawValue.uppercased()
     func stamp(_ date: Date, day: Bool = false) -> String {
       Self.formatter(day).string(from: date) + (day ? "" : "Z")
     }
     func time(_ name: String, _ at: Double) -> String {
-      name + (start.allDay ? ";VALUE=DATE:" : ":") + stamp(Date(timeIntervalSince1970: at / 1000), day: start.allDay)
+      name + (start.allDay ? ";VALUE=DATE:" : ":")
+        + stamp(Date(timeIntervalSince1970: at / 1000), day: start.allDay)
     }
-    var lines = ["BEGIN:VCALENDAR", "PRODID:-//Unwired//Unwired Mail//EN", "VERSION:2.0", "METHOD:REPLY",
-      "BEGIN:VEVENT", "UID:" + uid, "SEQUENCE:\(sequence)", "DTSTAMP:" + stamp(date), time("DTSTART", start.at)]
+    var lines = [
+      "BEGIN:VCALENDAR", "PRODID:-//Unwired//Unwired Mail//EN", "VERSION:2.0", "METHOD:REPLY",
+      "BEGIN:VEVENT", "UID:" + uid, "SEQUENCE:\(sequence)", "DTSTAMP:" + stamp(date),
+      time("DTSTART", start.at),
+    ]
     if let recurrence { lines.append(time("RECURRENCE-ID", recurrence)) }
     if let end { lines.append(time("DTEND", end.at)) }
     lines += [organizerLine.written, guest.written]

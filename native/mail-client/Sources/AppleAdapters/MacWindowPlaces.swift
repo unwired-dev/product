@@ -22,14 +22,20 @@
     ) {
       let access = try read { try vault.drafts(account: account.id) }
       let identities = try access.sendingIdentities().map {
-        MacIdentity(profile: $0.profile, id: $0.id, address: $0.address, available: $0.available, chosen: $0.chosen)
+        MacIdentity(
+          profile: $0.profile, id: $0.id, address: $0.address, available: $0.available,
+          chosen: $0.chosen)
       }
-      return (MacWindowPlaces(open: access.windowPlaces, commit: access.saveWindowPlaces), identities, { scope in
-        guard scope.account == account, try access.profile(scope.connection.id) == scope.profile
-        else { throw MailboxFailure.invalidated }
-        return try access.receivingAddress(connection: scope.connection.id,
-          generation: scope.generation, epoch: scope.connection.epoch)
-      })
+      return (
+        MacWindowPlaces(open: access.windowPlaces, commit: access.saveWindowPlaces), identities,
+        { scope in
+          guard scope.account == account, try access.profile(scope.connection.id) == scope.profile
+          else { throw MailboxFailure.invalidated }
+          return try access.receivingAddress(
+            connection: scope.connection.id,
+            generation: scope.generation, epoch: scope.connection.epoch)
+        }
+      )
     }
   }
 
@@ -41,19 +47,24 @@
     private func read() throws -> (Int, [[String: Any]]) {
       let (revision, document) = try open()
       guard let document else { return (revision, []) }
-      guard let root = try JSONSerialization.jsonObject(with: Data(document.utf8)) as? [String: Any],
-        let places = root["places"] as? [Any] else { throw MailboxFailure.invalidated }
+      guard
+        let root = try JSONSerialization.jsonObject(with: Data(document.utf8)) as? [String: Any],
+        let places = root["places"] as? [Any]
+      else { throw MailboxFailure.invalidated }
       return (revision, places.compactMap { $0 as? [String: Any] })
     }
 
     public func place(token: String) throws -> Data? {
-      guard !token.isEmpty, let row = try read().1.first(where: { $0["window"] as? String == token }),
-        let place = row["place"] as? [String: Any] else { return nil }
+      guard !token.isEmpty,
+        let row = try read().1.first(where: { $0["window"] as? String == token }),
+        let place = row["place"] as? [String: Any]
+      else { return nil }
       return try JSONSerialization.data(withJSONObject: place)
     }
 
     public func savePlace(_ data: Data, token: String) throws {
-      guard !token.isEmpty, let place = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+      guard !token.isEmpty,
+        let place = try JSONSerialization.jsonObject(with: data) as? [String: Any],
         let profile = place["profile"] as? String, !profile.isEmpty, place["view"] is [String: Any]
       else { throw MailboxFailure.invalidated }
       let (revision, places) = try read()
@@ -61,7 +72,8 @@
       if let old = earlier?["place"] as? NSDictionary, old.isEqual(to: place) { return }
       var updated = places.filter { $0["window"] as? String != token }
       updated.append(["window": token, "place": place])
-      let encoded = try JSONSerialization.data(withJSONObject: ["places": Array(updated.suffix(32))])
+      let encoded = try JSONSerialization.data(withJSONObject: ["places": Array(updated.suffix(32))]
+      )
       try commit(String(decoding: encoded, as: UTF8.self), revision)
     }
   }

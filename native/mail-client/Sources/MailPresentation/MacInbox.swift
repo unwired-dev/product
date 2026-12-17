@@ -49,7 +49,8 @@
       var pins, outbox, drafts: Bool?
 
       var isInbox: Bool {
-        (folder == nil || folder == "INBOX") && unified == nil && pins != true && outbox != true && drafts != true
+        (folder == nil || folder == "INBOX") && unified == nil && pins != true && outbox != true
+          && drafts != true
       }
     }
     struct Selection: Codable, Equatable {
@@ -71,7 +72,8 @@
   /// Window-local command validation and dispatch use the same subscription as the reader.
   @Observable public final class MacInbox {
     public enum Command: String, CaseIterable {
-      case newMessage, search, refresh, nextMessage, previousMessage, allInboxes, goToArchive, archive, delete, undo, print
+      case newMessage, search, refresh, nextMessage, previousMessage, allInboxes, goToArchive,
+        archive, delete, undo, print
       case reply, replyAll, forward, toggleRead, drafts, pin, moveTo, zoomIn, zoomOut, actualSize
     }
 
@@ -111,8 +113,12 @@
     public var pinsChanged: () -> Void = {}
     private var pins: Set<MailboxProjection.PinID>?
     private var pinning = false
-    public var selectedID: MailboxProjection.ID? { outgoing?.folder == nil ? model.selected?.id : nil }
-    public var selectedMessage: InboxMessage? { outgoing?.folder == nil ? model.selected?.message : nil }
+    public var selectedID: MailboxProjection.ID? {
+      outgoing?.folder == nil ? model.selected?.id : nil
+    }
+    public var selectedMessage: InboxMessage? {
+      outgoing?.folder == nil ? model.selected?.message : nil
+    }
     public var pinned: Bool { model.selected.map { pins?.contains($0.pin) == true } ?? false }
     public var destinations: [GmailLabel] {
       guard let row = model.selected, selectedID != nil else { return [] }
@@ -143,11 +149,14 @@
     }
 
     public func move(_ destination: GmailLabel, selection: MailboxProjection.ID) {
-      guard selectedID == selection, allows(.moveTo), destinations.contains(destination) else { return }
+      guard selectedID == selection, allows(.moveTo), destinations.contains(destination) else {
+        return
+      }
       model.change(.move(destination.id))
     }
 
-    public func response(_ kind: Draft.Response.Kind, selection: MailboxProjection.ID,
+    public func response(
+      _ kind: Draft.Response.Kind, selection: MailboxProjection.ID,
       transfer: @escaping @Sendable () -> any RemoteImages
     ) async throws -> (Draft, MessageReader) {
       guard let coordinator = model.window, let address = receivingAddress, selectedID == selection,
@@ -156,10 +165,13 @@
       let reader = try await coordinator.responseReader(selection, transfer: transfer)
       guard coordinator === model.window, selectedID == selection,
         let headers = reader.responseFields,
-        kind != .forward || (allows(.forward) && reader.attachmentInventoryComplete && reader.body.canForwardAsText)
+        kind != .forward
+          || (allows(.forward) && reader.attachmentInventoryComplete
+            && reader.body.canForwardAsText)
       else { await reader.close(); throw DraftFailure.unavailable }
       let sender = Draft.Sender(connection: selection.thread.scope.connection.id, address: address)
-      let draft = sender.response(kind, message: message.id, thread: message.threadId.isEmpty ? nil : message.threadId,
+      let draft = sender.response(
+        kind, message: message.id, thread: message.threadId.isEmpty ? nil : message.threadId,
         subject: message.subject, headers: headers, received: message.receivedAt,
         readable: reader.body.plainText, identities: profileAddresses, files: reader.attachments)
       return (draft, reader)
@@ -167,16 +179,21 @@
     public var printMessage: () -> Void = {}
     public var invalidatePlace: () -> Void = {}
 
-    public init?(profile: String, connections: [InboxConnection], sendable: [String]? = nil,
+    public init?(
+      profile: String, connections: [InboxConnection], sendable: [String]? = nil,
       defaultSender: String? = nil, profileAddresses: [String]? = nil,
-      outgoing: MacOutgoing? = nil, restoring place: MacPlace? = nil) {
+      outgoing: MacOutgoing? = nil, restoring place: MacPlace? = nil
+    ) {
       let account = connections.first?.workers.first?.scope.account
       guard !profile.isEmpty, outgoing == nil || outgoing?.profile == profile,
         !connections.isEmpty || outgoing != nil,
         connections.allSatisfy({ connection in
-          guard connection.workers.count == 1, let worker = connection.workers.first else { return false }
+          guard connection.workers.count == 1, let worker = connection.workers.first else {
+            return false
+          }
           return worker.scope.account == account && (worker.scope.profile ?? "personal") == profile
-        }) else { return nil }
+        })
+      else { return nil }
       self.profile = profile
       self.outgoing = outgoing
       self.sendable = sendable ?? connections.compactMap { $0.workers.first?.scope.connection.id }
@@ -193,10 +210,13 @@
       let start = restored ?? 0
       index = start
       model = InboxModel(workers: items[start].workers, assistance: items[start].assistance)
-      showingArchive = restored != nil && saved?.view.folder == "ARCHIVED"
+      showingArchive =
+        restored != nil && saved?.view.folder == "ARCHIVED"
         && items[start].workers.first?.hasGmailArchive == true
-      if let saved, saved.view.isInbox || showingArchive, saved.view.mailbox == nil || restored != nil,
-        (saved.selected?.folder ?? "INBOX") == (showingArchive ? "ARCHIVED" : "INBOX") {
+      if let saved, saved.view.isInbox || showingArchive,
+        saved.view.mailbox == nil || restored != nil,
+        (saved.selected?.folder ?? "INBOX") == (showingArchive ? "ARCHIVED" : "INBOX")
+      {
         pending = saved.selected
       }
       outgoing?.outboxEmptied = { [weak self] in self?.choose(0) }
@@ -204,18 +224,22 @@
 
     public var place: MacPlace? {
       if let folder = outgoing?.folder {
-        return MacPlace(profile: profile, view: .init(mailbox: nil, outbox: folder == .outbox, drafts: folder == .drafts),
+        return MacPlace(
+          profile: profile,
+          view: .init(mailbox: nil, outbox: folder == .outbox, drafts: folder == .drafts),
           selected: nil)
       }
       if noMailboxes { return MacPlace(profile: profile, view: .init(mailbox: nil), selected: nil) }
       guard let snapshot = model.snapshot else { return nil }
       let folder = showingArchive ? "ARCHIVED" : nil
       let selected = model.selection.map { id in
-        MacPlace.Selection(mailbox: id.thread.scope.connection.id, id: id.message,
+        MacPlace.Selection(
+          mailbox: id.thread.scope.connection.id, id: id.message,
           epoch: id.thread.scope.connection.epoch, receivedAt: id.receivedAt, folder: folder,
           pages: snapshot.coverage.first { $0.scope == id.thread.scope }?.revealed)
       }
-      return MacPlace(profile: profile, view: .init(mailbox: mailbox, folder: folder), selected: selected)
+      return MacPlace(
+        profile: profile, view: .init(mailbox: mailbox, folder: folder), selected: selected)
     }
 
     private var mailbox: String? {
@@ -233,10 +257,13 @@
       guard !noMailboxes else { return }
       let restored = pending
       pending = nil
-      let view: MailView = if showingArchive, let mailbox {
-        .folder(connection: mailbox, name: "ARCHIVED")
-      } else { .inboxes }
-      await model.observe(profile: profile, view: view, query: query, initialPages: restored?.pages ?? 0) { rows in
+      let view: MailView =
+        if showingArchive, let mailbox {
+          .folder(connection: mailbox, name: "ARCHIVED")
+        } else { .inboxes }
+      await model.observe(
+        profile: profile, view: view, query: query, initialPages: restored?.pages ?? 0
+      ) { rows in
         guard let restored else { return nil }
         return rows.first {
           let connection = $0.id.thread.scope.connection
@@ -255,7 +282,8 @@
 
     private func reload() {
       pending = nil
-      model = InboxModel(workers: connections[index].workers, assistance: connections[index].assistance)
+      model = InboxModel(
+        workers: connections[index].workers, assistance: connections[index].assistance)
     }
 
     func choose(_ next: Int) {
@@ -275,14 +303,19 @@
     }
 
     public func allows(_ command: Command) -> Bool {
-      if outgoing?.folder != nil && command != .newMessage && command != .allInboxes && command != .drafts { return false }
+      if outgoing?.folder != nil && command != .newMessage && command != .allInboxes
+        && command != .drafts
+      {
+        return false
+      }
       return switch command {
       case .newMessage: sender != nil && model.snapshot != nil
       case .allInboxes: true
       case .goToArchive: !showingArchive && archiveIndex != nil
       case .drafts: outgoing != nil
       case .reply, .replyAll, .forward:
-        model.body != nil && selectedID.map { sendable.contains($0.thread.scope.connection.id) } == true
+        model.body != nil
+          && selectedID.map { sendable.contains($0.thread.scope.connection.id) } == true
           && selectedMessage?.draft != true
           && (command != .forward || model.body?.canForwardAsText == true)
       case .toggleRead: model.canToggleRead
@@ -293,7 +326,8 @@
       case .nextMessage: adjacent(1) != nil
       case .previousMessage: adjacent(-1) != nil
       case .archive: model.canArchive
-      case .delete: !model.saving && model.selected.map { model.snapshot?.canTrash($0) == true } == true
+      case .delete:
+        !model.saving && model.selected.map { model.snapshot?.canTrash($0) == true } == true
       case .undo: model.canUndo
       case .print: model.selected != nil && model.body != nil
       }
@@ -349,22 +383,27 @@
     public func view<Document: View>(
       render: @escaping (ReaderBody.Rich, Binding<Bool>) -> Document
     ) -> some View {
-      MailWindow(model: model, connections: connections, connection: Binding(get: { self.index }, set: choose),
-        render: render, desktop: self)
-        .id(ObjectIdentifier(model))
-        .onChange(of: place) { if self.place != nil { self.invalidatePlace() } }
+      MailWindow(
+        desktop: self, connection: Binding(get: { self.index }, set: choose), render: render
+      )
+      .id(ObjectIdentifier(model))
+      .onChange(of: place) { if self.place != nil { self.invalidatePlace() } }
     }
 
     @ViewBuilder var emptyInbox: some View {
       if let catalog = outgoing?.catalog {
         VStack(alignment: .leading, spacing: 8) {
           Text(catalog.text("inbox.allInboxes")).font(.system(size: 15, weight: .semibold))
-          Text(catalog.text("profiles.noMailboxes")).font(.system(size: 11)).foregroundStyle(.secondary)
+          Text(catalog.text("profiles.noMailboxes")).font(.system(size: 11)).foregroundStyle(
+            .secondary)
           VStack(spacing: 8) {
-            Image(systemName: "tray.2").font(.system(size: 28)).padding(.bottom, 12).accessibilityHidden(true)
+            Image(systemName: "tray.2").font(.system(size: 28)).padding(.bottom, 12)
+              .accessibilityHidden(true)
             Text(catalog.text("inbox.noMailboxes")).font(.system(size: 15, weight: .semibold))
-            Text(catalog.text("inbox.noMailboxesDetail", values: ["profile": profiles[profile] ?? ""]))
-              .frame(maxWidth: 260).multilineTextAlignment(.center)
+            Text(
+              catalog.text("inbox.noMailboxesDetail", values: ["profile": profiles[profile] ?? ""])
+            )
+            .frame(maxWidth: 260).multilineTextAlignment(.center)
             Button(catalog.text("profiles.manage"), action: manageProfiles).padding(.top, 16)
           }.foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
         }.padding(14).navigationSplitViewColumnWidth(340)
@@ -373,18 +412,23 @@
 
     func profileMenu(colors: MailColors) -> some View {
       Menu {
-        Picker("Mail Profile", selection: Binding(get: { self.profile }, set: { self.switchProfile($0) })) {
+        Picker(
+          "Mail Profile", selection: Binding(get: { self.profile }, set: { self.switchProfile($0) })
+        ) {
           ForEach(profiles.keys.sorted(), id: \.self) { key in
             Text(self.profiles[key] ?? key).tag(key)
           }
         }
       } label: {
         HStack(spacing: 8) {
-          Text(String((profiles[profile] ?? profile).prefix(1)).uppercased()).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+          Text(String((profiles[profile] ?? profile).prefix(1)).uppercased()).font(
+            .system(size: 11, weight: .semibold)
+          ).foregroundStyle(.white)
             .frame(width: 22, height: 22).background(colors.monogram, in: Circle())
           Text(profiles[profile] ?? profile).fontWeight(.semibold).lineLimit(1)
           Spacer(minLength: 0)
-          Image(systemName: "chevron.down").font(.system(size: 10)).foregroundStyle(colors.secondary)
+          Image(systemName: "chevron.down").font(.system(size: 10)).foregroundStyle(
+            colors.secondary)
         }.padding(.horizontal, 8).frame(height: 28)
           .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 6))
           .contentShape(Rectangle())
@@ -399,9 +443,11 @@
         Divider()
         outgoing?.sidebar
         Button(action: settings) {
-          Label(outgoing?.catalog.text("native.settingsTitle") ?? "Settings", systemImage: "gearshape")
-            .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-            .contentShape(Rectangle())
+          Label(
+            outgoing?.catalog.text("native.settingsTitle") ?? "Settings", systemImage: "gearshape"
+          )
+          .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+          .contentShape(Rectangle())
         }.buttonStyle(.plain)
       }.padding(.horizontal, 16).padding(.bottom, 18)
     }

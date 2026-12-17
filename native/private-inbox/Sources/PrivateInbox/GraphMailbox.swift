@@ -10,7 +10,8 @@ extension RegistrationStore {
     guard let url = URL(string: value), url.scheme == "https", url.host == "graph.microsoft.com",
       url.port == nil, url.user == nil, url.password == nil, url.fragment == nil,
       url.path.range(
-        of: #"^/v1\.0/me/(mail[Ff]olders((/[\w=-]+|\('[\w=-]+'\))(/messages(/delta|/[\w=-]+)?|/childFolders)?)?|messages(/[\w=-]+(/\$value|/attachments(/[\w=-]+)?)?)?|mailboxSettings/automaticRepliesSetting|outlook/masterCategories)$"#,
+        of:
+          #"^/v1\.0/me/(mail[Ff]olders((/[\w=-]+|\('[\w=-]+'\))(/messages(/delta|/[\w=-]+)?|/childFolders)?)?|messages(/[\w=-]+(/\$value|/attachments(/[\w=-]+)?)?)?|mailboxSettings/automaticRepliesSetting|outlook/masterCategories)$"#,
         options: .regularExpression) != nil
     else { throw RegistrationError.unavailable }
     return url
@@ -38,7 +39,8 @@ extension RegistrationStore {
     func valid(_ value: String) -> Bool {
       value.range(of: #"^[\w=-]{1,512}$"#, options: .regularExpression) != nil
     }
-    guard valid(message), [read != nil, folder != nil, categories != nil].filter({ $0 }).count == 1,
+    guard valid(message),
+      [read != nil, folder != nil, categories != nil].filter({ $0 }).count == 1,
       folder.map(valid) ?? true, categories?.allSatisfy(Self.categoryName) ?? true,
       let url = URL(
         string: "https://graph.microsoft.com/v1.0/me/messages/\(message)"
@@ -135,8 +137,10 @@ extension RegistrationStore {
   // The one Microsoft send: the message as MIME through Graph's sendMail, which files its copy in
   // Sent Items. Any failure once the request starts may follow Microsoft accepting the message:
   // deliveryUnknown.
-  func graphSend(segments: [Any], connection: String, address: String, generation: String,
-    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil)
+  func graphSend(
+    segments: [Any], connection: String, address: String, generation: String,
+    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil
+  )
     async throws -> [String: Any]
   {
     let owner = try mailboxAccount(connection).productAccountId
@@ -147,13 +151,16 @@ extension RegistrationStore {
     }
     return try await graphCall(
       url: url, method: "POST", body: message.base64EncodedData(), contentType: "text/plain",
-      connection: connection, address: address, generation: generation, sending: true, permitted: permitted, gate: gate)
+      connection: connection, address: address, generation: generation, sending: true,
+      permitted: permitted, gate: gate)
   }
 
   // Sends the Outlook draft graphPrepare kept, which Graph then files in Sent Items. Any failure once
   // the request starts may follow Microsoft accepting the message: deliveryUnknown.
-  func graphSendDraft(draft: String, connection: String, address: String, generation: String,
-    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil)
+  func graphSendDraft(
+    draft: String, connection: String, address: String, generation: String,
+    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil
+  )
     async throws -> [String: Any]
   {
     guard Self.graphID(draft), let url = URL(string: "\(Self.graphMessages)/\(draft)/send") else {
@@ -173,22 +180,26 @@ extension RegistrationStore {
   func graphDiscard(messageId: String, connection: String, address: String, generation: String)
     async throws -> [String: Any]
   {
-    guard messageId.range(of: #"^[\w.-]{1,200}@[\w.-]{1,200}$"#, options: .regularExpression) != nil else {
+    guard messageId.range(of: #"^[\w.-]{1,200}@[\w.-]{1,200}$"#, options: .regularExpression) != nil
+    else {
       throw RegistrationError.unavailable
     }
-    var search = URLComponents(string: "https://graph.microsoft.com/v1.0/me/mailFolders/drafts/messages")
+    var search = URLComponents(
+      string: "https://graph.microsoft.com/v1.0/me/mailFolders/drafts/messages")
     search?.queryItems = [
       URLQueryItem(name: "$filter", value: "internetMessageId eq '<\(messageId)>'"),
       URLQueryItem(name: "$select", value: "id"),
     ]
     guard let url = search?.url else { throw RegistrationError.unavailable }
     for _ in 0..<200 {
-      let reply = try await graphCall(url: url, method: "GET", body: nil, connection: connection,
+      let reply = try await graphCall(
+        url: url, method: "GET", body: nil, connection: connection,
         address: address, generation: generation)
       guard reply["status"] as? Int == 200 else { return reply }
       guard let body = reply["body"] as? String,
         let json = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
-        let found = json["value"] as? [[String: Any]] else { throw RegistrationError.unavailable }
+        let found = json["value"] as? [[String: Any]]
+      else { throw RegistrationError.unavailable }
       if found.isEmpty {
         // An empty continuation is not proof that all matching drafts were removed.
         guard json["@odata.nextLink"] == nil else { throw RegistrationError.unavailable }
@@ -196,10 +207,14 @@ extension RegistrationStore {
       }
       for each in found {
         guard let id = each["id"] as? String, Self.graphID(id),
-          let target = URL(string: "\(Self.graphMessages)/\(id)") else { throw RegistrationError.unavailable }
-        let removed = try await graphCall(url: target, method: "DELETE", body: Data(),
+          let target = URL(string: "\(Self.graphMessages)/\(id)")
+        else { throw RegistrationError.unavailable }
+        let removed = try await graphCall(
+          url: target, method: "DELETE", body: Data(),
           connection: connection, address: address, generation: generation)
-        guard let status = removed["status"] as? Int, status == 204 || status == 404 else { return removed }
+        guard let status = removed["status"] as? Int, status == 204 || status == 404 else {
+          return removed
+        }
       }
     }
     throw RegistrationError.unavailable
@@ -256,7 +271,8 @@ extension RegistrationStore {
         try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
       }
     }
-    let discarded = try await graphDiscard(messageId: messageId, connection: connection,
+    let discarded = try await graphDiscard(
+      messageId: messageId, connection: connection,
       address: address, generation: generation)
     guard discarded["status"] as? Int == 204 else { return discarded }
     let (status, created) = try await call(
@@ -294,7 +310,8 @@ extension RegistrationStore {
         try await requireTrustedDevice(product)
         let current = try mailboxAccount(connection)
         guard current.productAccountId == owner, verifiedMailboxes.contains(connection),
-          mailboxGeneration(connection).uuidString == generation else {
+          mailboxGeneration(connection).uuidString == generation
+        else {
           throw PrivateInboxError.mailboxInvalidated
         }
         let end = min(start + Self.graphUploadRange, bytes.count)
@@ -351,7 +368,8 @@ extension RegistrationStore {
   private func graphCall(
     url: URL, method: String, body: Data?, contentType: String = "application/json",
     connection id: String, address: String, generation expected: String, sending: Bool = false,
-    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil, progress: (@Sendable (Int) -> Void)? = nil
+    permitted: @escaping @MainActor () -> Bool = { true }, gate: RegistrationOperationGate? = nil,
+    progress: (@Sendable (Int) -> Void)? = nil
   ) async throws -> [String: Any] {
     let generation = mailboxGeneration(id)
     guard generation.uuidString == expected else { throw PrivateInboxError.mailboxInvalidated }
@@ -376,7 +394,7 @@ extension RegistrationStore {
       identity = try await outside(gate) { try await microsoft.refresh(credential) }
     } catch is CancellationError {
       throw CancellationError()
-    } catch where !current() {
+    } catch  where !current() {
       // The connection changed while its old credential renewed.
       throw PrivateInboxError.mailboxInvalidated
     } catch RegistrationError.gmailUnavailable {
@@ -422,7 +440,7 @@ extension RegistrationStore {
     } catch RegistrationError.unavailable where sending {
       // It never left this device, so it is safe to try again.
       throw RegistrationError.unavailable
-    } catch where sending {
+    } catch  where sending {
       throw PrivateInboxError.deliveryUnknown
     } catch is GmailRequestInterrupted {
       throw RegistrationError.unavailable

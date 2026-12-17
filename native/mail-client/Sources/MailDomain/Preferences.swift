@@ -18,8 +18,13 @@ public typealias ProfileDetails = (
   func badges(profile: String) -> Bool
   func setBadges(_ enabled: Bool, profile: String)
   func open(_ file: PreferenceFile, account: String) async throws -> StoredPreferences
-  @discardableResult func save(_ file: PreferenceFile, account: String, revision: Int, document: String) async throws -> Int
-  func pull(_ file: PreferenceFile, account: String, profile: String) async throws -> PublishedPreferences?
-  func push(_ file: PreferenceFile, account: String, profile: String, document: String,
-    over previous: PublishedPreferences?) async throws -> Bool
+  @discardableResult func save(
+    _ file: PreferenceFile, account: String, revision: Int, document: String
+  ) async throws -> Int
+  func pull(_ file: PreferenceFile, account: String, profile: String) async throws
+    -> PublishedPreferences?
+  func push(
+    _ file: PreferenceFile, account: String, profile: String, document: String,
+    over previous: PublishedPreferences?
+  ) async throws -> Bool
 }

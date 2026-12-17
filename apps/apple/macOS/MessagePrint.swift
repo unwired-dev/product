@@ -9,7 +9,9 @@ final class MessagePrint: NSObject, WKNavigationDelegate {
   private var finish: (() -> Void)?
   private var timeout: Task<Void, Never>?
 
-  func start(_ html: String, window: NSWindow, valid: @escaping () -> Bool, finish: @escaping () -> Void) {
+  func start(
+    _ html: String, window: NSWindow, valid: @escaping () -> Bool, finish: @escaping () -> Void
+  ) {
     self.window = window
     self.valid = valid
     self.finish = finish
@@ -26,7 +28,9 @@ final class MessagePrint: NSObject, WKNavigationDelegate {
     }
   }
 
-  func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+  func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction) async
+    -> WKNavigationActionPolicy
+  {
     action.navigationType == .other && action.targetFrame?.isMainFrame == true
       && action.request.url?.absoluteString == "about:blank" ? .allow : .cancel
   }
@@ -39,15 +43,23 @@ final class MessagePrint: NSObject, WKNavigationDelegate {
     info.isVerticallyCentered = false
     info.horizontalPagination = .fit
     let operation = view.printOperation(with: info)
-    operation.runModal(for: window, delegate: self, didRun: #selector(done(_:success:context:)), contextInfo: nil)
+    operation.runModal(
+      for: window, delegate: self, didRun: #selector(done(_:success:context:)), contextInfo: nil)
   }
 
-  @objc private func done(_ operation: NSPrintOperation, success: Bool, context: UnsafeMutableRawPointer?) {
+  @objc private func done(
+    _ operation: NSPrintOperation, success: Bool, context: UnsafeMutableRawPointer?
+  ) {
     cancel()
   }
 
-  func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { fail() }
-  func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { fail() }
+  func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+    fail()
+  }
+  func webView(
+    _ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+    withError error: any Error
+  ) { fail() }
   func webViewWebContentProcessDidTerminate(_ view: WKWebView) { fail() }
 
   private func fail() {

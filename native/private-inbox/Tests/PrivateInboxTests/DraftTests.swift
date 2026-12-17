@@ -158,7 +158,9 @@ struct DraftTests {
     let pasted = Mutex<[Double]>([])
     _ = try await session.store.importDraftAsset(
       owner: owner, id: "paste0001",
-      source: ["kind": "data", "uri": "data:image/png;base64,\(session.bytes.base64EncodedString())"]
+      source: [
+        "kind": "data", "uri": "data:image/png;base64,\(session.bytes.base64EncodedString())",
+      ]
     ) { fraction in pasted.withLock { $0.append(fraction) } }
     #expect(pasted.withLock { $0 }.isEmpty)
   }
@@ -196,7 +198,8 @@ struct DraftTests {
       type: "image/png")
     let uri = try #require(thumbnail["uri"] as? String)
     #expect(uri.hasPrefix("data:image/png;base64,"))
-    let encoded = try #require(Data(base64Encoded: String(uri.dropFirst("data:image/png;base64,".count))))
+    let encoded = try #require(
+      Data(base64Encoded: String(uri.dropFirst("data:image/png;base64,".count))))
     #expect(encoded.count < image.count)
     let decoded = try #require(
       CGImageSourceCreateWithData(encoded as CFData, nil).flatMap {
@@ -311,13 +314,16 @@ struct DraftTests {
     #expect(opened["records"] as? [[String: String]] == [["id": "draft1", "document": document]])
     let relaunched = PrivateInboxStore(
       directory: session.directory, service: session.service,
-      attachments: session.directory.appendingPathComponent("tmp"), protectedDataAvailable: { true })
+      attachments: session.directory.appendingPathComponent("tmp"), protectedDataAvailable: { true }
+    )
     #expect(try relaunched.openComposerRecovery(owner: owner).map(\.document) == [document])
 
     // An earlier editor cannot retire a replacement, even when both edits use the same ID.
     let first = try cache.writeCheckpoint(owner: owner, id: "shared", document: "first", assets: [])
-    let second = try cache.writeCheckpoint(owner: owner, id: "shared", document: "second", assets: [])
-    let unchanged = try cache.commitDraftDocument(owner: owner, expectedRevision: 2, document: "{}",
+    let second = try cache.writeCheckpoint(
+      owner: owner, id: "shared", document: "second", assets: [])
+    let unchanged = try cache.commitDraftDocument(
+      owner: owner, expectedRevision: 2, document: "{}",
       closingEmpty: ("shared", [first]))
     #expect(unchanged == 2)
     try cache.removeComposerRecovery(id: "shared", matching: first)
@@ -329,7 +335,8 @@ struct DraftTests {
     // then drops the asset.
     let locked = PrivateInboxStore(
       directory: session.directory, service: session.service,
-      attachments: session.directory.appendingPathComponent("tmp"), protectedDataAvailable: { false })
+      attachments: session.directory.appendingPathComponent("tmp"),
+      protectedDataAvailable: { false })
     #expect(throws: PrivateInboxError.locked) {
       try locked.writeComposerRecovery(owner: owner, id: "draft2", document: "{}", assets: [])
     }
@@ -342,7 +349,8 @@ struct DraftTests {
     // A record moved to another file name does not open and is removed.
     try cache.writeComposerRecovery(owner: owner, id: "draft3", document: "{}", assets: [])
     let sealed = try #require(
-      try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first)
+      try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first
+    )
     try FileManager.default.copyItem(at: sealed, to: folder.appendingPathComponent("moved"))
     #expect(try cache.openComposerRecovery(owner: owner).map(\.id) == ["draft3"])
     #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 1)
@@ -360,7 +368,8 @@ struct DraftTests {
     defer { try? DeviceKeychain(service: freshService + ".database").remove("encryption-key") }
     let fresh = PrivateInboxStore(
       directory: session.directory.appendingPathComponent("fresh"), service: freshService,
-      attachments: session.directory.appendingPathComponent("tmp"), protectedDataAvailable: { true })
+      attachments: session.directory.appendingPathComponent("tmp"), protectedDataAvailable: { true }
+    )
     try fresh.writeComposerRecovery(owner: owner, id: "draft5", document: "{}", assets: [])
     _ = try fresh.commitDrafts(owner: owner, expectedRevision: 0, document: "{}")
     #expect(try fresh.openComposerRecovery(owner: owner).map(\.id) == ["draft5"])
@@ -445,12 +454,14 @@ struct DraftTests {
     // After relaunch only the same account reads them, and only while protected data is available.
     let relaunched = PrivateInboxStore(
       directory: session.directory, service: session.service,
-      attachments: session.directory.appendingPathComponent("tmp"), protectedDataAvailable: { true })
+      attachments: session.directory.appendingPathComponent("tmp"), protectedDataAvailable: { true }
+    )
     #expect(try relaunched.openMailTemplateDocument(owner: owner) == (1, document))
     #expect(try relaunched.openMailTemplateDocument(owner: "another-account") == (1, nil))
     let locked = PrivateInboxStore(
       directory: session.directory, service: session.service,
-      attachments: session.directory.appendingPathComponent("tmp"), protectedDataAvailable: { false })
+      attachments: session.directory.appendingPathComponent("tmp"),
+      protectedDataAvailable: { false })
     #expect(throws: PrivateInboxError.locked) {
       _ = try locked.commitMailTemplateDocument(owner: owner, expectedRevision: 1, document: "{}")
     }
@@ -656,7 +667,8 @@ struct DraftTests {
       owner: owner, expectedRevision: 0, document: document)
     #expect(committed["revision"] as? Int == 1)
     await #expect(throws: PrivateInboxError.conflict) {
-      _ = try await store.commitReadingPreferences(owner: owner, expectedRevision: 0, document: "{}")
+      _ = try await store.commitReadingPreferences(
+        owner: owner, expectedRevision: 0, document: "{}")
     }
     let file = session.directory.appendingPathComponent("reading-preferences.enc")
     #expect(try Data(contentsOf: file).range(of: Data("private-profile-id".utf8)) == nil)
@@ -706,7 +718,8 @@ struct DraftTests {
       owner: owner, expectedRevision: 0, document: document)
     #expect(committed["revision"] as? Int == 1)
     await #expect(throws: PrivateInboxError.conflict) {
-      _ = try await store.commitComposePreferences(owner: owner, expectedRevision: 0, document: "{}")
+      _ = try await store.commitComposePreferences(
+        owner: owner, expectedRevision: 0, document: "{}")
     }
     let file = session.directory.appendingPathComponent("compose-preferences.enc")
     #expect(try Data(contentsOf: file).range(of: Data("ana@example.invalid".utf8)) == nil)
@@ -797,7 +810,8 @@ struct DraftTests {
     let opened = try await store.openWindowPlaces()
     #expect(opened["owner"] as? String == owner && opened["revision"] as? Int == 0)
     #expect(opened["document"] is NSNull)
-    let document = #"{"places":[{"window":"token","place":{"profile":"work","view":{"folder":"Receipts"}}}]}"#
+    let document =
+      #"{"places":[{"window":"token","place":{"profile":"work","view":{"folder":"Receipts"}}}]}"#
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
       _ = try await store.commitWindowPlaces(
         owner: "another-account", expectedRevision: 0, document: document)
@@ -837,7 +851,8 @@ struct DraftTests {
     let opened = try await store.openSavedSearches()
     #expect(opened["owner"] as? String == owner && opened["revision"] as? Int == 0)
     #expect(opened["document"] is NSNull)
-    let document = #"{"searches":[{"id":"s","profile":"work","name":"Contracts 2026","query":"lease","view":{}}]}"#
+    let document =
+      #"{"searches":[{"id":"s","profile":"work","name":"Contracts 2026","query":"lease","view":{}}]}"#
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
       _ = try await store.commitSavedSearches(
         owner: "another-account", expectedRevision: 0, document: document)

@@ -11,9 +11,10 @@ import Observation
   private var retired = false
   private let sessions = NSHashTable<AssistanceSession>.weakObjects()
 
-  public init(_ store: any AssistanceStore, model: any MailAssistanceEngine, translation: any MailTranslation,
-    replacing previous: AssistanceSettings? = nil)
-  {
+  public init(
+    _ store: any AssistanceStore, model: any MailAssistanceEngine, translation: any MailTranslation,
+    replacing previous: AssistanceSettings? = nil
+  ) {
     self.store = store
     self.model = model
     self.translation = translation
@@ -35,8 +36,8 @@ import Observation
       withdrawn.insert(profile)
       for session in sessions.allObjects where session.profile == profile { session.cancel() }
     }
-    do { try store.saveAssistance(enabling: enabled ? profile : nil, withdrawing: withdrawn) }
-    catch { throw AssistanceFailure.unavailable }
+    do { try store.saveAssistance(enabling: enabled ? profile : nil, withdrawing: withdrawn) } catch
+    { throw AssistanceFailure.unavailable }
     withdrawn.removeAll()
   }
 
@@ -55,9 +56,10 @@ import Observation
     for session in sessions.allObjects { session.cancel() }
   }
 
-  public func session(profile: String, mailbox: MailboxScope? = nil,
-    current: @escaping @MainActor () -> Bool = { true }) -> AssistanceSession
-  {
+  public func session(
+    profile: String, mailbox: MailboxScope? = nil,
+    current: @escaping @MainActor () -> Bool = { true }
+  ) -> AssistanceSession {
     let session = AssistanceSession(self, profile: profile, mailbox: mailbox, current: current)
     sessions.add(session)
     return session
@@ -75,7 +77,8 @@ import Observation
   }
 
   public enum State: Equatable, Sendable {
-    case idle, working, available, languages([TranslationLanguage]), preview(Preview), failed(AssistanceFailure)
+    case idle, working, available, languages([TranslationLanguage]), preview(Preview), failed(
+      AssistanceFailure)
   }
 
   fileprivate let profile: String
@@ -85,9 +88,10 @@ import Observation
   private var result = State.idle
   @ObservationIgnored private(set) var task: Task<Void, Never>?
 
-  fileprivate init(_ settings: AssistanceSettings, profile: String, mailbox: MailboxScope?,
-    current: @escaping @MainActor () -> Bool)
-  {
+  fileprivate init(
+    _ settings: AssistanceSettings, profile: String, mailbox: MailboxScope?,
+    current: @escaping @MainActor () -> Bool
+  ) {
     self.settings = settings
     self.profile = profile
     self.mailbox = mailbox
@@ -119,7 +123,8 @@ import Observation
   public func languages() {
     start { [translation = settings.translation] in
       let list = await translation.languages()
-      guard list.count <= 500, list.allSatisfy({ Self.language($0.code) && (1...100).contains($0.name.utf16.count) })
+      guard list.count <= 500,
+        list.allSatisfy({ Self.language($0.code) && (1...100).contains($0.name.utf16.count) })
       else { throw AssistanceFailure.unavailable }
       return .languages(list)
     }
@@ -139,10 +144,11 @@ import Observation
         return
       }
       let next: State
-      do { next = try await work() }
-      catch is CancellationError { next = .idle }
-      catch AssistanceFailure.cancelled { next = .idle }
-      catch { next = .failed(error as? AssistanceFailure ?? .unavailable) }
+      do { next = try await work() } catch is CancellationError {
+        next = .idle
+      } catch AssistanceFailure.cancelled { next = .idle } catch {
+        next = .failed(error as? AssistanceFailure ?? .unavailable)
+      }
       guard !Task.isCancelled, let self else { return }
       task = nil
       result = enabled ? next : .idle
@@ -190,15 +196,18 @@ import Observation
       guard hasVisibleText(text), !text.unicodeScalars.contains("\u{fffc}") else {
         throw AssistanceFailure.unavailable
       }
-      return .preview(Preview(id: UUID(), text: text.trimmingCharacters(in: .whitespacesAndNewlines),
-        omitted: input.omitted, source: source, target: input.target, range: input.range))
+      return .preview(
+        Preview(
+          id: UUID(), text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+          omitted: input.omitted, source: source, target: input.target, range: input.range))
     }
   }
 
   private static func jsonObject(_ text: String) -> Bool {
     var value = text.trimmingCharacters(in: .whitespacesAndNewlines)
     if value.hasPrefix("```") || value.hasPrefix("~~~") {
-      value = value.components(separatedBy: .newlines).dropFirst().dropLast().joined(separator: "\n")
+      value = value.components(separatedBy: .newlines).dropFirst().dropLast().joined(
+        separator: "\n")
     }
     return (try? JSONSerialization.jsonObject(with: Data(value.utf8))) is [String: Any]
   }

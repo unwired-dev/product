@@ -8,7 +8,9 @@ import PrivateInbox
 
   public func state() throws -> ReportingState {
     let state = try vault.state()
-    guard let phase = DeletionPhase(rawValue: state.deletion) else { throw SessionFailure.unavailable }
+    guard let phase = DeletionPhase(rawValue: state.deletion) else {
+      throw SessionFailure.unavailable
+    }
     return (state.enabled, state.generation, phase)
   }
 
@@ -16,12 +18,18 @@ import PrivateInbox
     try vault.consent(enabled, generation: generation, renew: renew)
   }
 
-  public func beginDeletion(generation: Int) throws { try vault.beginDeletion(generation: generation) }
-  public func delete(generation: Int) async throws { try await vault.delete(generation: generation) }
+  public func beginDeletion(generation: Int) throws {
+    try vault.beginDeletion(generation: generation)
+  }
+  public func delete(generation: Int) async throws {
+    try await vault.delete(generation: generation)
+  }
   public func collect(generation: Int, limit: Int) throws -> Bool {
     try vault.collect(generation: generation, limit: limit)
   }
-  public func enable(generation: Int) async throws { try await vault.enable(generation: generation) }
+  public func enable(generation: Int) async throws {
+    try await vault.enable(generation: generation)
+  }
   public func capture(generation: Int) async throws -> (more: Bool, retry: Int?) {
     try await vault.capture(generation: generation)
   }

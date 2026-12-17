@@ -53,16 +53,19 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
+  {
     showInbox()
     return false
   }
 
-  static func restoreWindow(withIdentifier identifier: NSUserInterfaceItemIdentifier, state: NSCoder,
-    completionHandler: @escaping (NSWindow?, (any Error)?) -> Void)
-  {
+  static func restoreWindow(
+    withIdentifier identifier: NSUserInterfaceItemIdentifier, state: NSCoder,
+    completionHandler: @escaping (NSWindow?, (any Error)?) -> Void
+  ) {
     guard let token = UUID(uuidString: identifier.rawValue),
-      !shared.windows.contains(where: { $0.token == token }) else { return completionHandler(nil, nil) }
+      !shared.windows.contains(where: { $0.token == token })
+    else { return completionHandler(nil, nil) }
     completionHandler(shared.make(.inbox, token: token).window, nil)
   }
 
@@ -80,7 +83,9 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
         if host.kind == .composer { host.window.close() }
       }
       quitting = false
-      sender.reply(toApplicationShouldTerminate: ready && windows.allSatisfy { !$0.blocked && $0.composer == nil })
+      sender.reply(
+        toApplicationShouldTerminate: ready
+          && windows.allSatisfy { !$0.blocked && $0.composer == nil })
     }
     return .terminateLater
   }
@@ -100,7 +105,8 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
     }
     let host = DesktopWindow(kind, title: title, token: token)
     if let previous = windows.last?.window {
-      host.window.cascadeTopLeft(from: NSPoint(x: previous.frame.minX + 22, y: previous.frame.maxY - 22))
+      host.window.cascadeTopLeft(
+        from: NSPoint(x: previous.frame.minX + 22, y: previous.frame.maxY - 22))
     }
     windows.append(host)
     return host
@@ -114,7 +120,9 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
     return host
   }
 
-  private var settingsWindow: DesktopWindow { windows.first { $0.kind == .settings } ?? make(.settings) }
+  private var settingsWindow: DesktopWindow {
+    windows.first { $0.kind == .settings } ?? make(.settings)
+  }
 
   @objc func showSettings() { settingsWindow.show() }
 
@@ -131,10 +139,14 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
     func application(_ application: NSApplication, open urls: [URL]) {
       for url in urls { _ = AppleSession.handleRedirect(url) }
     }
-    func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+    func application(
+      _ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data
+    ) {
       events.session.registered(token)
     }
-    func application(_ application: NSApplication, didReceiveRemoteNotification payload: [String: Any]) {
+    func application(
+      _ application: NSApplication, didReceiveRemoteNotification payload: [String: Any]
+    ) {
       events.push(payload) { _ in }
     }
   }
@@ -174,6 +186,8 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
       }
     }
 
-    nonisolated static func now() -> Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6 }
+    nonisolated static func now() -> Double {
+      Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6
+    }
   }
 #endif

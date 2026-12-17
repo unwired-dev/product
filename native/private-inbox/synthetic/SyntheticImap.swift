@@ -16,8 +16,12 @@
     static let folders: [(folder: ImapListedFolder, messages: [ImapEnvelope])] = [
       (listed("INBOX"), inbox),
       (listed("Sent Messages", "\\Sent"), sent),
-      (listed("Bulk Mail"), [envelope(1, "Prize Desk", "prizes@example.invalid", "Unwanted offer")]),
-      (listed("Deleted Messages"), [envelope(1, "Old Shop", "shop@example.invalid", "Old receipt")]),
+      (
+        listed("Bulk Mail"), [envelope(1, "Prize Desk", "prizes@example.invalid", "Unwanted offer")]
+      ),
+      (
+        listed("Deleted Messages"), [envelope(1, "Old Shop", "shop@example.invalid", "Old receipt")]
+      ),
     ]
 
     // `registration-thread` (#3768) lists a message whose Message-ID a Sent reply answers.
@@ -177,13 +181,15 @@
       let messages = try current()
       return switch read {
       case .uids(let uids): messages.filter { uids.contains($0.uid) }
-      case .from(let uid): messages.filter { $0.uid >= uid }.suffix(1).map { $0 }
+      case .from(let uid): Array(messages.filter { $0.uid >= uid }.suffix(1))
       case .newest(let count, _): Array(messages.suffix(count))
       }
     }
     func flags(_ uids: [UInt32]) async throws -> [UInt32: [String]] {
       Dictionary(
-        uniqueKeysWithValues: try current().filter { uids.contains($0.uid) }.map { ($0.uid, $0.flags) })
+        uniqueKeysWithValues: try current().filter { uids.contains($0.uid) }.map {
+          ($0.uid, $0.flags)
+        })
     }
     func search(_ folder: String, for criterion: ImapSearchCriterion, newest: Int) async throws
       -> ImapMatches
