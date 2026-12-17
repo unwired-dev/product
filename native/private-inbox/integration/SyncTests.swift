@@ -540,13 +540,13 @@ extension PrivateInboxTests {
     _ = try await recovery.authorize(.gmail)
     let target = try #require(third.saved().product?.trustedDeviceId)
     let mailbox = try recovered.mailbox(account: account, connection: record.id, profile: "default")
-    let roster = fixture.backend.devices[account.id]
+    let savedDevices = fixture.backend.devices[account.id]
     fixture.backend.devices[account.id]?.removeAll { $0 == target }
     await #expect(throws: SyncFailure.changed) {
       try await engine.synchronize(.revoke(device: target), for: account)
     }
     #expect(try adapter.preparedRemoval(account: account) == nil)
-    fixture.backend.devices[account.id] = roster
+    fixture.backend.devices[account.id] = savedDevices
     _ = try await engine.synchronize(.revoke(device: target), for: account)
     let cancelled = try #require(try adapter.preparedRemoval(account: account))
     _ = try await engine.synchronize(.cancelRevocation(proposal: cancelled.proposal), for: account)
@@ -566,7 +566,7 @@ extension PrivateInboxTests {
     #expect(try adapter.preparedRemoval(account: account) == nil)
     fixture.targetLeavesDuringRemoval = false
     try creator.discardRevocation()
-    fixture.backend.devices[account.id] = roster
+    fixture.backend.devices[account.id] = savedDevices
     _ = try await engine.synchronize(.revoke(device: target), for: account)
     let replacement = try #require(adapter.backupPrompt(account: account).recovery)
     let prepared = try #require(try adapter.preparedRemoval(account: account))
