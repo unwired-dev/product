@@ -38,12 +38,12 @@ package struct DraftDetailCheck: Equatable, Sendable {
     // Match equal occurrences first. Pair the leftovers of each kind in reading order.
     var matches = Dictionary(grouping: after.indices.reversed()) { after[$0].key }
     var used = Set<Int>()
-    var seen = Set<String>()
+    var seen = Set<[UInt8]>()
     var missing = [Detail]()
     for detail in before {
       if let index = matches[detail.key]?.popLast() {
         used.insert(index)
-        if seen.insert(detail.value).inserted { kept.append(detail.value) }
+        if seen.insert(Array(detail.value.utf8)).inserted { kept.append(detail.value) }
       } else {
         missing.append(detail)
       }
@@ -89,7 +89,7 @@ package struct DraftDetailCheck: Equatable, Sendable {
         guard let href = span.link else { continue }
         let range = NSRange(location: overlap.lowerBound - start, length: overlap.count)
         let text = (span.text as NSString).substring(with: range)
-        if previous == href {
+        if let previous, previous.utf8.elementsEqual(href.utf8) {
           links[links.count - 1].label += text
         } else {
           links.append((href, text))
@@ -102,14 +102,15 @@ package struct DraftDetailCheck: Equatable, Sendable {
           let email = Detail(.email, String(href.dropFirst(7)), label: label)
           if !shown.contains(where: { $0.key == email.key }) { found.append(email) }
         } else {
-          let bare = href.replacing(#/^https?:[/][/]/#, with: "")
+          let bare = href.replacing(#/(?i)^https?:[/][/]/#, with: "")
           var forms = [href, bare]
           if bare.wholeMatch(of: #/[^/?#]+[/]/#) != nil {
             forms += [String(href.dropLast()), String(bare.dropLast())]
           }
-          if trimmed(href) != href
-            || !shown.contains(where: { $0.kind == .link && forms.contains($0.value) })
-          {
+          let visible = shown.contains { detail in
+            detail.kind == .link && forms.contains { $0.utf8.elementsEqual(detail.value.utf8) }
+          }
+          if trimmed(href) != href || !visible {
             found.append(Detail(.link, href, label: label))
           }
         }
@@ -132,6 +133,11 @@ package struct DraftDetailCheck: Equatable, Sendable {
   private struct Endpoint: Hashable {
     let kind: Kind
     let join, value: String
+
+    // URL paths with canonically equivalent Unicode can refer to distinct resources.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+      lhs.kind == rhs.kind && lhs.join == rhs.join && lhs.value.utf8.elementsEqual(rhs.value.utf8)
+    }
   }
 
   private struct Detail {
@@ -150,7 +156,7 @@ package struct DraftDetailCheck: Equatable, Sendable {
     func joins(_ next: Kind, with separator: String) -> Bool {
       let endpoints: Set<Kind> = [.date, .time, .amount, .number]
       guard endpoints.contains(kind), endpoints.contains(next),
-        kind == next || ((kind == .number || next == .number) && !separator.contains(": "))
+        kind == next || ((kind == .number || next == .number) && !separator.contains(#/:\s/#))
       else { return false }
       return separator.wholeMatch(of: #/(?i)\.?\s*(?:[/–—−:-]|to|until|through|till)\s*/#) != nil
     }
@@ -163,13 +169,15 @@ package struct DraftDetailCheck: Equatable, Sendable {
         guard left.join == right.join, index == 0 || left.kind == right.kind else { return false }
         let a = left.value
         let b = right.value
-        if a == b { return true }
+        if a.utf8.elementsEqual(b.utf8) { return true }
         switch index == 0 ? kind : left.kind {
         case .date: return similarDate(a, b) || similarDate(b, a)
         case .amount, .number:
           let group = #/(\d)[., '’](?=\d{3}(?!\d))/#
           return a.replacing(group) { $0.1 } == b.replacing(group) { $0.1 }
-        case .link: return a.replacing(#/[!?]+$/#, with: "") == b.replacing(#/[!?]+$/#, with: "")
+        case .link:
+          return a.replacing(#/[!?]+$/#, with: "").utf8.elementsEqual(
+            b.replacing(#/[!?]+$/#, with: "").utf8)
         default: return false
         }
       }

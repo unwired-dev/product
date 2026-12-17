@@ -120,3 +120,41 @@ func rewriteFlagsChangedDetails(original: String, result: String) throws {
   #expect(check.changes.map(\.status) == [.uncertain, .removed])
   #expect(check.changes.map(\.original) == ["€1\u{202f}500", link])
 }
+
+@Test func rewriteComparesLinkDestinationBytes() throws {
+  let first = "https://example.org/caf\u{e9}"
+  let second = "https://example.org/cafe\u{301}"
+  let text = "Open " + first
+  for suffix in ["", "?"] {
+    let check = try DraftDetailCheck(
+      Draft.paragraphs(text), selection: 0..<text.utf16.count, result: "Visit " + second + suffix)
+    #expect(check.changes.map(\.status) == [.changed])
+  }
+  var body = Draft.paragraphs("Open ")
+  var address = try #require(Draft.paragraphs(first).first?.spans?.first)
+  address.link = second
+  body[0].spans?.append(address)
+  let check = try DraftDetailCheck(body, selection: 0..<text.utf16.count, result: "Visit " + first)
+  #expect(check.changes.map(\.status) == [.removed])
+  #expect(check.changes.first?.original?.utf8.elementsEqual(second.utf8) == true)
+}
+
+@Test func rewriteRecognizesUppercaseWebRoots() throws {
+  let label = "HTTPS://example.org"
+  var body = Draft.paragraphs("Open ")
+  var address = try #require(Draft.paragraphs(label).first?.spans?.first)
+  address.link = label + "/"
+  body[0].spans?.append(address)
+  let check = try DraftDetailCheck(
+    body, selection: 0..<body.text.utf16.count, result: "Visit " + label)
+  #expect(check.kept == [label])
+  #expect(check.changes.isEmpty)
+}
+
+@Test func rewriteSeparatesSlotNumbersFromTimes() throws {
+  let original = "Slot 1:\t9am"
+  let check = try DraftDetailCheck(
+    Draft.paragraphs(original), selection: 0..<original.utf16.count, result: "Slot 1: 9am")
+  #expect(check.kept == ["1", "9am"])
+  #expect(check.changes.isEmpty)
+}
