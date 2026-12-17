@@ -142,7 +142,9 @@
       inputs: [
         Reference("apps/mobile/src/sync-status.tsx", "const syncStatusOf ="),
         Reference("apps/macos/src/sync-status.tsx", "const syncStatusOf ="),
-        Reference("apps/apple/iOS/UnwiredMobile.swift", "PilotScene()"),
+        Reference("apps/apple/iOS/UnwiredMobile.swift", "MobileWindow()"),
+        Reference("apps/apple/iOS/MobileWindow.swift", "MobileInbox(scene: scene)"),
+        Reference("\(client)/Sources/MailPresentation/MobileInbox.swift", "MailWindow(model: scene.inbox"),
         Reference("apps/apple/macOS/UnwiredMac.swift", "PilotScene()"),
         Reference("apps/apple/Shared/PilotScene.swift", "InboxView(connections: mailboxes)"),
         Reference("\(client)/Sources/MailPresentation/InboxView.swift", "model.showOlder(page)"),
