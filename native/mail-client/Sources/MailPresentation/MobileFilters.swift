@@ -90,16 +90,20 @@
   // UIKit centers an arrowless presentation on its source rect beside the toolbar.
   struct ArrowlessPopover: UIViewControllerRepresentable {
     let above: Bool
+    var reader: UIView?
     func makeUIViewController(context: Context) -> PlacementController {
       let controller = PlacementController()
+      controller.reader = reader
       controller.above = above
       return controller
     }
     func updateUIViewController(_ controller: PlacementController, context: Context) {
+      controller.reader = reader
       controller.above = above
     }
 
     final class PlacementController: UIViewController {
+      weak var reader: UIView?
       var above = true {
         didSet {
           guard above != oldValue, let popover = parent?.popoverPresentationController else {
@@ -112,6 +116,7 @@
       private var anchor = CGRect.null
       private var placed = CGRect.null
       private var placing = false
+      private weak var toolbarItem: UIBarButtonItem?
 
       override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
@@ -131,9 +136,31 @@
         ]
       }
 
+      override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        if reader != nil, let popover = parent?.popoverPresentationController {
+          place(popover)
+        }
+      }
+
       private func place(_ popover: UIPopoverPresentationController) {
         guard !placing else { return }
-        if popover.sourceRect != placed { anchor = popover.sourceRect }
+        placing = true
+        defer { placing = false }
+        // SwiftUI promotes toolbar menus to bar items. UIKit ignores sourceRect for these.
+        if let item = (popover.sourceItem as? UIBarButtonItem) ?? toolbarItem,
+          let reader, reader.window != nil,
+          let frame = item.frame(in: reader), !frame.isEmpty
+        {
+          toolbarItem = item
+          anchor = frame
+          if popover.sourceItem != nil {
+            popover.sourceItem = nil
+            popover.sourceView = reader
+          }
+        } else if popover.sourceRect != placed {
+          anchor = popover.sourceRect
+        }
         let height = popover.presentedViewController.preferredContentSize.height
         guard !anchor.isNull, height > 0 else { return }
         let rect = CGRect(
@@ -142,11 +169,9 @@
         guard rect != popover.sourceRect || !popover.permittedArrowDirections.isEmpty else {
           return
         }
-        placing = true
         popover.permittedArrowDirections = []
         popover.sourceRect = rect
         placed = popover.sourceRect
-        placing = false
       }
     }
   }

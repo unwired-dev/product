@@ -214,7 +214,9 @@ struct Reader<Document: View>: View {
                 scene: mobile, reader: reader, fallback: $fallback, showsDelete: compact || narrow,
                 anchor: actionAnchor)
             } else {
-              ReaderMore(scene: mobile, formatted: model.body?.rich != nil && !fallback) {
+              ReaderMore(
+                scene: mobile, anchor: actionAnchor, formatted: model.body?.rich != nil && !fallback
+              ) {
                 if UIDevice.current.userInterfaceIdiom == .pad {
                   MessagePrintActions(scene: mobile, print: nil, export: nil)
                 }

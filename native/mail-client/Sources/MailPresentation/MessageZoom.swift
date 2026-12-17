@@ -21,6 +21,7 @@ public struct MessageZoom: Equatable {
   /// Keep the native menu and popover on the same toolbar item as the window resizes.
   struct ReaderMore<Actions: View>: View {
     let scene: MobileScene
+    let anchor: UIView
     let formatted: Bool
     @ViewBuilder let actions: () -> Actions
     @AppStorage("UnwiredMessageZoom") private var stored = 100
@@ -50,7 +51,7 @@ public struct MessageZoom: Equatable {
           guard inbox === scene.inbox, selected == inbox.selection, formatted else { return }
           stored = zoom.percent
         }
-        .background { ArrowlessPopover(above: scene.compact) }
+        .background { ArrowlessPopover(above: scene.compact, reader: anchor) }
         .presentationCompactAdaptation(.popover)
       }
       .onChange(of: formatted) { if !formatted { showing = false } }

@@ -167,7 +167,9 @@ import Observation
             actions
           }
         } else {
-          ReaderMore(scene: scene, formatted: scene.inbox.body?.rich != nil && !fallback) {
+          ReaderMore(
+            scene: scene, anchor: anchor, formatted: scene.inbox.body?.rich != nil && !fallback
+          ) {
             MessagePrintActions(
               scene: scene,
               print: {
