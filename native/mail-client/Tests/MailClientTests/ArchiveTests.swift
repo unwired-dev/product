@@ -296,6 +296,10 @@
     let directory = URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../../packages/localization/catalogs.bundle").standardizedFileURL
     let catalog = InterfaceCatalog(directory: directory, preferred: { ["en"] })
+    let sentence = "Your response applies only to Fri 13. 11."
+    for date in ["Fri 13. 11.", "Fri 13. 11"] {
+      #expect(catalog.text("invitation.oneMeetingDetail", values: ["date": date]) == sentence)
+    }
     let scene = MobileScene(
       connections: [connection], drafts: DraftRepository(vault), outbox: nil, catalog: catalog,
       transfer: { mailbox })

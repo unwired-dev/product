@@ -574,7 +574,7 @@ extension InvitationChoice {
             update(choice)
           } label: {
             Label(title(choice.label), systemImage: "checkmark")
-              .fontWeight(.semibold).frame(maxWidth: .infinity)
+              .fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 22)
           }
           .buttonStyle(.borderedProminent).tint(colors.accent)
           .accessibilityLabel(title(choice.rawValue)).accessibilityAddTraits(.isSelected)
@@ -582,9 +582,10 @@ extension InvitationChoice {
           Button {
             update(choice)
           } label: {
-            Text(title(choice.label)).fontWeight(.semibold).frame(maxWidth: .infinity)
+            Text(title(choice.label)).fontWeight(.semibold).foregroundStyle(colors.ink)
+              .frame(maxWidth: .infinity, minHeight: 22)
           }
-          .buttonStyle(.bordered).tint(colors.ink)
+          .buttonStyle(.borderedProminent).tint(colors.content)
         }
       }
     }

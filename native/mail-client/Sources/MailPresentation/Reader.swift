@@ -39,6 +39,15 @@ struct Reader<Document: View>: View {
     #endif
   }
 
+  private var asksForImages: Bool {
+    #if os(iOS)
+      guard let images = model.remoteImages, !fallback else { return false }
+      return images.policy == .ask && !images.consent
+    #else
+      false
+    #endif
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       Text(message.subject)
@@ -53,7 +62,12 @@ struct Reader<Document: View>: View {
           }
           .commandHeader(mobile, inset: compact ? 0 : 8)
         #endif
-      if compact && !hasInvitation {
+      #if os(iOS)
+        if compact && asksForImages {
+          imagePrompt.padding(.horizontal, -16).padding(.top, 12).padding(.bottom, 22)
+        }
+      #endif
+      if compact && !hasInvitation && !asksForImages {
         Text("1 Message").font(.subheadline).foregroundStyle(colors.secondary)
           .padding(.top, 28).padding(.bottom, 30)
       }
@@ -86,7 +100,7 @@ struct Reader<Document: View>: View {
       }
       .font(sender)
       #if os(iOS)
-        .padding(.top, compact ? (hasInvitation ? 36 : 0) : 20)
+        .padding(.top, compact ? (hasInvitation && !asksForImages ? 36 : 0) : 20)
         .padding(.bottom, compact ? 10 : 16)
       #else
         .padding(.top, 16).padding(.bottom, 13)
@@ -105,7 +119,7 @@ struct Reader<Document: View>: View {
                 MobileInvitation(reader: reader, scene: mobile, mailbox: mailbox, compact: compact)
                   .id(ObjectIdentifier(reader))
                 if let rich = body.rich, !fallback {
-                  imagePrompt
+                  if !compact { imagePrompt }
                   document(rich).containerRelativeFrame(.vertical)
                 } else {
                   plain(body)
@@ -252,7 +266,7 @@ struct Reader<Document: View>: View {
     if let rich = body.rich, !fallback {
       #if os(iOS)
         VStack(alignment: .leading, spacing: compact ? 10 : 20) {
-          imagePrompt
+          if !compact { imagePrompt }
           document(rich)
         }
       #else
@@ -268,29 +282,37 @@ struct Reader<Document: View>: View {
       #if os(iOS)
         .environment(\.receivedMessageScale, CGFloat(zoom.percent) / 100)
         .environment(\.remoteImageAccess, model.remoteImages)
+        .environment(\.remoteImageLabel, mobile?.catalog.text("messageBody.imageNotLoaded") ?? "")
       #endif
   }
 
   #if os(iOS)
     // Ask explains what loading reveals before it offers to load.
     @ViewBuilder private var imagePrompt: some View {
-      if let images = model.remoteImages, images.policy == .ask, !images.consent, let mobile {
-        HStack(alignment: .top, spacing: 8) {
-          Image(systemName: "photo").foregroundStyle(colors.secondary).accessibilityHidden(true)
-          VStack(alignment: .leading, spacing: 8) {
+      if asksForImages, let images = model.remoteImages, let mobile {
+        let inset: CGFloat = compact ? 12 : 13.8
+        VStack(alignment: .leading, spacing: 4) {
+          HStack(alignment: .firstTextBaseline, spacing: 4.5) {
+            Image(systemName: "photo").imageScale(.small).accessibilityHidden(true)
             Text(mobile.catalog.text("messageBody.remoteImages"))
+              .lineHeight(.multiple(factor: 16 / 13))
               .fixedSize(horizontal: false, vertical: true)
-            Button(mobile.catalog.text("messageBody.loadImages")) {
-              model.loadImages(for: images.reader)
-            }
-            .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
-            .tint(colors.ink)
           }
+          .foregroundStyle(colors.secondary)
+          Button {
+            model.loadImages(for: images.reader)
+          } label: {
+            Text(mobile.catalog.text("messageBody.loadImages")).fontWeight(.semibold)
+              .foregroundStyle(colors.primary)
+              .padding(.horizontal, compact ? 2 : 4).frame(minHeight: compact ? 18 : 22)
+          }
+          .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.small)
+          .tint(colors.track)
         }
-        .font(compact ? .body : .subheadline)
+        .font(compact ? .footnote : .subheadline)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(colors.quiet, in: .rect(cornerRadius: 10))
+        .padding(inset)
+        .background(colors.quiet, in: .rect(cornerRadius: compact ? 10 : 11.5))
       }
     }
   #endif

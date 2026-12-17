@@ -55,6 +55,7 @@ public nonisolated struct MailColors {
   var destructive: Color { token(0xD70015, 0xFF6961) }
   public var secondary: Color { token(0x4F4F54, 0xB0B0B5) }
   public var quiet: Color { scheme == .light ? .black.opacity(0.05) : .white.opacity(0.06) }
+  var track: Color { scheme == .light ? .black.opacity(0.09) : .white.opacity(0.16) }
   var filterSheet: Color { token(0xF8F8F8, 0x1A1A1A) }
   var filterRow: Color { token(0xEBEBEB, 0x272727) }
   var commandField: Color { token(0xF2F2F2, 0x2B2B2B) }

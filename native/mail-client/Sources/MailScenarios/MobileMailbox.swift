@@ -98,12 +98,22 @@ public enum MobileMailbox: String, Sendable {
         "labels": read ? ["INBOX"] : ["INBOX", "UNREAD"],
       ])
       var paragraphs = ana ? PilotTrace.paragraphs : [text]
+      let newsletter = sample == .reading && example == .notes
+      if newsletter {
+        paragraphs = [
+          "The best tools disappear. This week we look at five readers’ desks and the software they stopped noticing.",
+          "Plus: a short history of the index card.",
+        ]
+      }
       if example == .invoice { paragraphs.append("Total 48 000 CZK, due 30 November.") }
       // The offline transcript cannot fetch missing correspondence or file metadata.
       var body: [String: Any] = [
         "version": 2, "id": id, "text": paragraphs.joined(separator: "\n\n"),
         "headers": ["from": from, "to": to, "messageId": "<\(id)@example.test>"], "attachments": [],
-        "html": paragraphs.map { "<p>\($0)</p>" }.joined(),
+        "html":
+          (newsletter
+          ? "<p><img src='https://images.example.test/desk' width='600' height='\(tablet ? 207 : 180)'></p>"
+          : "") + paragraphs.map { "<p>\($0)</p>" }.joined(),
       ]
       if example == .lena {
         let day = sample == .meeting ? "20261113" : "20261106"
@@ -145,6 +155,7 @@ public enum MobileMailbox: String, Sendable {
       try add("toolbar", .ben, 0, 9, 12)
       try add("invoice", .invoice, 0, 8, 30, read: true)
       try add("climbing", .petr, 0, 7, 58)
+      try add("newsletter", .notes, 2, 7, 0, read: true)
     } else {
       try add(
         "132", .ana, 0, tablet || search ? 8 : 10, 12,

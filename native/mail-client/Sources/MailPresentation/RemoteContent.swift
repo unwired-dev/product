@@ -63,6 +63,7 @@ public struct RemoteImageAccess: Equatable {
 
 extension EnvironmentValues {
   @Entry public var remoteImageAccess: RemoteImageAccess?
+  @Entry public var remoteImageLabel = ""
 }
 
 /// Shows authorized images in one web view. Page scripts stay off. Only WebKit's isolated
@@ -84,8 +85,15 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
       self, contentWorld: .defaultClient, name: Self.handler)
   }
 
-  /// Call once the document has loaded.
-  public func observe() async {
+  /// Call once the document has loaded. The label names images without a description.
+  public func observe(label: String) async {
+    #if os(iOS)
+      let symbol = UIImage(
+        systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: 24))
+      let icon = symbol?.pngData()?.base64EncodedString() ?? ""
+    #else
+      let icon = ""
+    #endif
     _ = try? await view?.callAsyncJavaScript(
       """
       const near = new Set();
@@ -98,8 +106,18 @@ public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
         }
         webkit.messageHandlers[name].postMessage([...near]);
       }, { rootMargin: '100% 0px' });
-      document.querySelectorAll('[data-remote]').forEach((slot) => remoteObserver.observe(slot));
-      """, arguments: ["name": Self.handler], contentWorld: .defaultClient)
+      const root = document.documentElement.style;
+      root.setProperty('--image-label', JSON.stringify(label));
+      root.setProperty('--image-icon', 'url(data:image/png;base64,' + icon + ')');
+      document.querySelectorAll('[data-remote]').forEach((slot) => {
+        const { width, height } = slot.dataset;
+        if (width) slot.style.width = 'min(100%, ' + width + 'px)';
+        if (height) slot.style.height = Math.min(height, 2000) + 'px';
+        remoteObserver.observe(slot);
+      });
+      window.onresize?.();
+      """, arguments: ["name": Self.handler, "label": label, "icon": icon],
+      contentWorld: .defaultClient)
   }
 
   public func update(_ access: RemoteImageAccess?) {

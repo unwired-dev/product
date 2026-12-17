@@ -93,7 +93,7 @@ import WebKit
     }
 
     host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: false, withdrawals: 0))
-    await host.observe()
+    await host.observe(label: "Image not loaded")
     try await Task.sleep(for: .milliseconds(200))
     #expect(try await shown() == ["", "Map", "Tram"])
     #expect(await images.paths.isEmpty)
