@@ -16,6 +16,8 @@ import Testing
   var approvals = [String: [String: Any]]()
   var rotations = [String: [String: Any]]()
   var proposal: String?
+  var removalKeyCurrent = true
+  var targetLeavesDuringRemoval = false
   var acknowledgements = Set<String>()
   var hideRotationOnce = false
   var loseProfileReply = false
@@ -125,7 +127,7 @@ import Testing
       }
     case "productAccount:getKeyRotationProposal":
       #expect(args["proposalId"] as? String == proposal)
-      value = ["keyEpoch": backend.epoch(account), "recoveryKeyCurrent": true] as [String: Any]
+      value = ["keyEpoch": backend.epoch(account), "recoveryKeyCurrent": removalKeyCurrent] as [String: Any]
     case "productAccount:listTrustedDevices":
       value = (backend.devices[account] ?? []).map {
         [
@@ -180,6 +182,10 @@ import Testing
         encryptedPayload: #require(backend.recovery[account]), updatedAt: recoveryRevision)))
     case "/trusted-devices/revoke":
       let target = try #require(args["trustedDeviceToRevokeId"] as? String)
+      if targetLeavesDuringRemoval {
+        backend.devices[account]?.removeAll { $0 == target }
+        return (409, Data(#"{"code":"KEY_ROTATION_CONFLICT"}"#.utf8))
+      }
       proposal = try #require(args["proposalId"] as? String)
       backend.revoked.insert(target)
       backend.devices[account]?.removeAll { $0 == target }
@@ -534,10 +540,33 @@ extension PrivateInboxTests {
     _ = try await recovery.authorize(.gmail)
     let target = try #require(third.saved().product?.trustedDeviceId)
     let mailbox = try recovered.mailbox(account: account, connection: record.id, profile: "default")
+    let roster = fixture.backend.devices[account.id]
+    fixture.backend.devices[account.id]?.removeAll { $0 == target }
+    await #expect(throws: SyncFailure.changed) {
+      try await engine.synchronize(.revoke(device: target), for: account)
+    }
+    #expect(try adapter.preparedRemoval(account: account) == nil)
+    fixture.backend.devices[account.id] = roster
     _ = try await engine.synchronize(.revoke(device: target), for: account)
     let cancelled = try #require(try adapter.preparedRemoval(account: account))
     _ = try await engine.synchronize(.cancelRevocation(proposal: cancelled.proposal), for: account)
+    do { _ = try await engine.synchronize(.cancelRevocation(proposal: cancelled.proposal), for: account) }
+    catch { Issue.record("Cancel after another window already discarded the proposal should refresh") }
     #expect(try adapter.preparedRemoval(account: account) == nil)
+    _ = try await engine.synchronize(.revoke(device: target), for: account)
+    let first = try #require(try adapter.preparedRemoval(account: account))
+    do { _ = try await engine.synchronize(.cancelRevocation(proposal: cancelled.proposal), for: account) }
+    catch { Issue.record("Cancel for an older proposal should refresh without cancelling the new one") }
+    #expect(try adapter.preparedRemoval(account: account)?.proposal == first.proposal)
+    let firstKey = try #require(adapter.backupPrompt(account: account).recovery)
+    fixture.targetLeavesDuringRemoval = true
+    await #expect(throws: SyncFailure.changed) {
+      try await engine.synchronize(.confirmRevocation(String(firstKey.suffix(4)), proposal: first.proposal), for: account)
+    }
+    #expect(try adapter.preparedRemoval(account: account) == nil)
+    fixture.targetLeavesDuringRemoval = false
+    try creator.discardRevocation()
+    fixture.backend.devices[account.id] = roster
     _ = try await engine.synchronize(.revoke(device: target), for: account)
     let replacement = try #require(adapter.backupPrompt(account: account).recovery)
     let prepared = try #require(try adapter.preparedRemoval(account: account))
@@ -563,9 +592,12 @@ extension PrivateInboxTests {
       #expect(current == true)
       #expect(try adapter.preparedRemoval(account: account) == nil)
     }
+    fixture.removalKeyCurrent = retryBeforeRestart
     let (reopened, _, restarted) = fixture.device(reopening: creator)
     _ = try await restarted.restore()
     #expect(try reopened.loadVault(account.id)?.revocation == nil)
+    let saved = try fixture.object(reopened.publishedVault()) as? [String: Any]
+    #expect(saved?["supersededRemoval"] as? String == (retryBeforeRestart ? nil : prepared.proposal))
     // A removal can overtake a descriptor edit between the rotation query and the CAS.
     let survivor = try #require(second.provider as? SyntheticGoogleRegistrationProvider)
     survivor.address = "changed@example.invalid"
