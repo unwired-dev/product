@@ -39,10 +39,16 @@
       let colors = AccountColors()
       ContentUnavailableView {
         Label(title, systemImage: symbol)
+          .font(UIDevice.current.userInterfaceIdiom == .pad ? .headline : .title3.weight(.semibold))
+          .foregroundStyle(colors.secondary)
       } description: {
-        if let message { Text(message).frame(maxWidth: 300) }
+        if let message {
+          Text(message).font(.subheadline).foregroundStyle(colors.secondary).frame(maxWidth: 300)
+        }
       } actions: {
-        Button(text("common.retry"), action: retry).buttonStyle(.bordered).tint(colors.ink)
+        Button(text("common.retry"), action: retry)
+          .font(.footnote).buttonStyle(.bordered).controlSize(.large).tint(colors.ink)
+          .padding(.top, 16)
       }
       .background(colors.content.ignoresSafeArea())
     }
