@@ -85,6 +85,7 @@ struct GoogleRegistrationIdentity {
   let idToken: String
   let accessToken: String
   let scopes: Set<String>
+  let tokenExpiresAt: Double
 }
 
 struct AppleRegistrationIdentity {

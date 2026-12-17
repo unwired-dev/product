@@ -1103,6 +1103,14 @@ extension PrivateInboxTests {
     try await a.selection(.quietStart, profile: work, setting: .quietStart(1260))
     try await b.selection(.quietEnd, profile: work, setting: .quietEnd(480))
     try await b.synchronize(.inbox, profile: work)
+    // The pull succeeds while the unrelated local edit cannot be published.
+    fixture.backend.beforePut = { _, _ in
+      fixture.backend.beforePut = nil
+      throw RegistrationError.unavailable
+    }
+    await #expect(throws: SessionFailure.unavailable) { try await a.synchronize(.inbox, profile: work) }
+    #expect(try await a.selection(.quietEnd, profile: work).choice == .quietEnd(480))
+    #expect(try await a.selection(.quietStart, profile: work).pending)
     try await a.synchronize(.inbox, profile: work)
     try await b.synchronize(.inbox, profile: work)
     quiet.start = 1260

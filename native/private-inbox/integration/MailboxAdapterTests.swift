@@ -374,9 +374,16 @@ extension PrivateInboxTests {
   let identity = store.session
   store.session = nil
   await #expect(throws: SessionFailure.staleAuthentication) { try await adapter.verifyAlias(alias, in: scope) }
-  store.session = identity
-  store.session?.tokenExpiresAt = 1
+  let google = try #require(store.provider as? SyntheticGoogleRegistrationProvider)
+  let expires = google.tokenExpiresAt
+  google.tokenExpiresAt = 1
+  store.session = try await store.productIdentity(.google, hint: nil)
   await #expect(throws: SessionFailure.staleAuthentication) { try await adapter.verifyAlias(alias, in: scope) }
+  _ = try await store.renewIdentity()
+  store.session = store.identity
+  store.identity = nil
+  await #expect(throws: SessionFailure.staleAuthentication) { try await adapter.verifyAlias(alias, in: scope) }
+  google.tokenExpiresAt = expires
   store.session = identity
   for bad in [primary, "a@b.invalid\r\nBcc: other@example.invalid"] {
     await #expect(throws: SessionFailure.self) { try await adapter.verifyAlias(bad, in: scope) }

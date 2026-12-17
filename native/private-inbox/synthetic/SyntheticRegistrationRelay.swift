@@ -239,7 +239,7 @@
       return GoogleRegistrationIdentity(
         subject: subject, credential: Data(subject.utf8), idToken: "synthetic-identity",
         accessToken: "synthetic-mail-access",
-        scopes: Set(reply["scopes"] as? [String] ?? []))
+        scopes: Set(reply["scopes"] as? [String] ?? []), tokenExpiresAt: Date().timeIntervalSince1970 + 3600)
     }
     func signIn(mail: Bool, hint: String?, settings: Bool) async throws -> GoogleRegistrationIdentity {
       try identity(

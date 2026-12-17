@@ -21,6 +21,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   private var mode = "MOVE"
   private var closed = 0
   nonisolated let idle = AsyncStream.makeStream(of: Void.self)
+  private var signalIdle = false
+  func announceChange() { signalIdle = true }
   var invitationSequence = 1
   func reviseInvitation() { invitationSequence += 1 }
   private var sent = 0
@@ -160,6 +162,10 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       return try json(["uidValidity": 8, "uids": Array(0..<min(sent, 2)).map { $0 + 1 }, "total": sent])
     case .idle:
       idle.continuation.yield(())
+      if signalIdle {
+        signalIdle = false
+        return try json(["events": ["exists"]])
+      }
       try await Task.sleep(for: .seconds(600))
       throw MailboxFailure.unavailable
     case .flags(let uids):
@@ -395,6 +401,27 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   await store.combineSentAndAll(false)
   let fresh = try await worker.search("from:pat after:2026/01/01 status before:2026-02-30", in: inbox)
   #expect(fresh.compactMap { $0.message.recipients } == [["sam@example.org"]])
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func idleRefreshesReminderPreferencesBeforeReconciliation() async throws {
+  let vault = DeliveryFixture()
+  let store = IMAPFixture(account: vault.accountID)
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  await store.announceChange()
+  var refreshed = false
+  var reconciled = false
+  let runtime = RefreshCoordinator(outbox: vault.reopen(), workers: [worker],
+    hold: { _ in false }, release: {}, route: { _ in nil },
+    refreshReminderPreferences: { refreshed = true },
+    reconcile: { _ in reconciled = refreshed })
+  defer { runtime.retire() }
+  var events = store.idle.stream.makeAsyncIterator()
+  runtime.observe()
+  // The second IDLE starts after processing the first one's change.
+  try #require(await events.next() != nil)
+  try #require(await events.next() != nil)
+  #expect(reconciled)
 }
 
 @Test(.timeLimit(.minutes(1))) func imapResetSearchAndCancellation() async throws {

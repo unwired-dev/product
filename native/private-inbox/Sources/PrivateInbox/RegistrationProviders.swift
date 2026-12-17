@@ -142,7 +142,7 @@ extension RegistrationStore {
     guard let subject = user.userID, let token = user.idToken?.tokenString else {
       throw RegistrationError.invalidIdentity
     }
-    try IdentityTokenClaims.validate(
+    let claims = try IdentityTokenClaims.validate(
       token, issuers: IdentityTokenClaims.google, audience: clientID, subject: subject, nonce: nonce
     )
     return GoogleRegistrationIdentity(
@@ -150,7 +150,7 @@ extension RegistrationStore {
       credential: try NSKeyedArchiver.archivedData(
         withRootObject: user, requiringSecureCoding: true),
       idToken: token, accessToken: user.accessToken.tokenString,
-      scopes: Set(user.grantedScopes ?? []))
+      scopes: Set(user.grantedScopes ?? []), tokenExpiresAt: claims.exp)
   }
 
   func signIn(mail: Bool, hint: String?, settings: Bool) async throws -> GoogleRegistrationIdentity
