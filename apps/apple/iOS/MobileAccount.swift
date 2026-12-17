@@ -111,6 +111,132 @@
     }
   }
 
+  private struct PrivacyRow<Value: View>: View {
+    let title: String
+    var icon: String?
+    var detail: String?
+    let regular: Bool
+    @ViewBuilder let value: Value
+    private let colors = AccountColors()
+
+    var body: some View {
+      LabeledContent {
+        value.foregroundStyle(colors.secondary)
+      } label: {
+        HStack(spacing: regular ? 12 : 14) {
+          if let icon {
+            Image(systemName: icon).foregroundStyle(colors.ink).frame(width: regular ? 20 : 22)
+              .accessibilityHidden(true)
+          }
+          VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            if let detail { Text(detail).font(.footnote).foregroundStyle(colors.secondary) }
+          }
+        }
+      }
+      .padding(.vertical, detail == nil ? 0 : 10)
+      .frame(minHeight: detail == nil ? (regular ? 46 : 52) : (regular ? 61 : 68))
+    }
+  }
+
+  private struct RemoteContentGroup: View {
+    let regular: Bool
+    private let settings = RemoteContentSettings.shared
+
+    var body: some View {
+      accountGroup(text("remoteContent.title"), regular: regular) {
+        PrivacyRow(title: text("settings.remoteContent"), icon: "photo", regular: regular) {
+          Picker(
+            text("settings.remoteContent"),
+            selection: Binding(get: { settings.policy }, set: { settings.choose($0) })
+          ) {
+            ForEach([RemoteContentSettings.Policy.ask, .never, .always], id: \.self) {
+              Text(text("remoteContent.policies." + $0.rawValue)).tag($0)
+            }
+          }.labelsHidden().pickerStyle(.menu).tint(AccountColors().primary)
+        }
+        Divider()
+        // The iPhone frames leave this row without a symbol.
+        PrivacyRow(
+          title: text("settings.trackingPixels"), icon: regular ? "eye" : nil,
+          detail: text("settings.trackingPixelsDetail"), regular: regular
+        ) { Text(text("settings.alwaysBlocked")) }
+        Divider()
+        PrivacyRow(
+          title: text("settings.attachmentDownloads"), icon: "paperclip", regular: regular
+        ) { Text(text("settings.whenOpened")) }
+      }
+    }
+  }
+
+  private struct AssistanceGroup: View {
+    let regular: Bool
+    let profiles: [(id: String, name: String)]
+    let enabled: (String) -> Bool
+    let setEnabled: (Bool, String) -> Void
+    let check: () async -> AssistanceFailure?
+    var active = "default"
+    @State private var choice: String?
+    @State private var availability: String?
+    private var profile: String { choice ?? active }
+    @Environment(\.scenePhase) private var phase
+    private let colors = AccountColors()
+
+    var body: some View {
+      let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+      VStack(alignment: .leading, spacing: regular ? 8 : 10) {
+        HStack(spacing: 10) {
+          Text(text("mailAssistance.title"))
+            .font(regular ? .footnote.weight(.semibold) : .subheadline.weight(.semibold))
+            .foregroundStyle(colors.secondary).accessibilityAddTraits(.isHeader)
+          Label(text("settings.onDevice"), systemImage: "cpu")
+            .labelStyle(.titleAndIcon).font(.footnote.weight(.medium))
+            .foregroundStyle(colors.onDevice)
+        }.padding(.leading, regular ? 14 : 16)
+        accountGroup(nil, regular: regular) {
+          Toggle(isOn: Binding(get: { enabled(profile) }, set: { setEnabled($0, profile) })) {
+            VStack(alignment: .leading, spacing: 2) {
+              Text(text("mailAssistance.title"))
+              Text(text("mailAssistance.detail_" + device)).font(.footnote)
+                .foregroundStyle(colors.secondary)
+            }
+          }
+          .tint(colors.accent).padding(.vertical, 10).frame(minHeight: regular ? 61 : 68)
+          Divider()
+          PrivacyRow(title: text("mailAssistance.profileTitle"), regular: regular) {
+            if profiles.count > 1 {
+              Picker(
+                text("mailAssistance.profileTitle"),
+                selection: Binding(get: { profile }, set: { choice = $0 })
+              ) {
+                ForEach(profiles, id: \.id) { Text($0.name).tag($0.id) }
+              }.labelsHidden().pickerStyle(.menu).tint(colors.primary)
+            } else {
+              Text(profiles.first?.name ?? "")
+            }
+          }
+          Divider()
+          PrivacyRow(title: text("settings.availability"), regular: regular) {
+            Text(availability ?? text("mailAssistance.checking"))
+              .multilineTextAlignment(.trailing)
+          }
+        }
+        Text(text("mailAssistance.footer")).font(regular ? .footnote : .subheadline)
+          .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 14 : 16)
+      }
+      .task(id: phase) {
+        guard phase == .active else { return }
+        switch await check() {
+        case nil: availability = text("mailAssistance.available_" + device)
+        case .notReady: availability = text("summary.model-not-ready")
+        case let reason? where [.ineligible, .disabled, .locale, .language].contains(reason):
+          availability = text("mailAssistance." + reason.rawValue)
+        default: availability = text("mailAssistance.unavailable")
+        }
+      }
+    }
+  }
+
   struct MobileAccount: View {
     #if REGISTRATION
       let anchor: UIView
@@ -733,31 +859,23 @@
 
     private func privacy(_ account: AccountSession) -> some View {
       VStack(alignment: .leading, spacing: 20) {
-        group("Remote Content") {
-          LabeledContent(text("settings.remoteContent"), value: "Block").frame(minHeight: 46)
-          Divider()
-          LabeledContent {
-            Text(text("settings.alwaysBlocked")).foregroundStyle(colors.secondary)
-          } label: {
-            caption(text("settings.trackingPixels"), text("settings.trackingPixelsDetail"))
+        RemoteContentGroup(regular: regular)
+        #if REGISTRATION
+          if let assistance = session.assistance, assistance.accountID == account.account.id {
+            AssistanceGroup(
+              regular: regular, profiles: profiles(account),
+              enabled: { assistance.enabled(profile: $0) },
+              setEnabled: { enabled, profile in
+                do { try assistance.setEnabled(enabled, profile: profile) } catch { failed = true }
+              }, check: assistance.unavailability,
+              active: scene?.activeProfile ?? "default")
           }
-          Divider()
-          LabeledContent("Attachment Downloads", value: "When Opened").frame(minHeight: 46)
-        }
-        group(text("mailAssistance.title")) {
-          Text(text("mailAssistance.description")).font(.footnote).foregroundStyle(colors.secondary)
-            .padding(.vertical, 12)
-          #if REGISTRATION
-            if let assistance = session.assistance, assistance.accountID == account.account.id {
-              ForEach(profiles(account), id: \.id) { profile in
-                assistanceToggle(assistance, profile: profile.id, name: profile.name).frame(
-                  minHeight: 46)
-              }
-            }
-          #else
-            Toggle("Personal", isOn: $sampleAssistance).frame(minHeight: 46)
-          #endif
-        }
+        #else
+          AssistanceGroup(
+            regular: regular, profiles: [("default", "Personal")],
+            enabled: { _ in sampleAssistance }, setEnabled: { on, _ in sampleAssistance = on },
+            check: { nil })
+        #endif
       }
     }
 
@@ -1251,18 +1369,6 @@
       }
       Text(text("mailboxes.allowSending")).font(.footnote).foregroundStyle(colors.secondary)
         .padding(.horizontal, regular ? 14 : 16)
-    }
-
-    private func assistanceToggle(_ settings: AssistanceSettings, profile: String, name: String)
-      -> some View
-    {
-      Toggle(
-        text("mailAssistance.profile", ["name": name]),
-        isOn: Binding(
-          get: { settings.enabled(profile: profile) },
-          set: { enabled in
-            do { try settings.setEnabled(enabled, profile: profile) } catch { failed = true }
-          }))
     }
 
     private func connect(_ account: AccountSession) -> some View {

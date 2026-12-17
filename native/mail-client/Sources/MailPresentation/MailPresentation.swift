@@ -15,6 +15,9 @@ import Observation
   }
   var messageZoom: MessageZoom?
   var transfer: (@Sendable () -> any RemoteImages)?
+  let remoteContent: RemoteContentSettings
+  // Permission belongs to this opening of the message and ends when the device chooses Never.
+  private var imageConsent: Int?
   private(set) var presentation: MessageReader?
   private(set) var body: ReaderBody?
   private(set) var unavailable = false
@@ -35,9 +38,10 @@ import Observation
   init(
     workers: [MailboxWorker], readOnly: Bool = false,
     assistance settings: AssistanceSettings? = nil,
-    preferences: PreferenceStore? = nil
+    preferences: PreferenceStore? = nil, remoteContent: RemoteContentSettings = .shared
   ) {
     self.workers = workers
+    self.remoteContent = remoteContent
     self.preferences = preferences
     comparison = readOnly
     if let settings, workers.count == 1, let worker = workers.first,
@@ -48,6 +52,17 @@ import Observation
       }
     }
   }
+
+  var remoteImages: RemoteImageAccess? {
+    guard let presentation, let connection = selection?.thread.scope.connection.id,
+      body?.rich?.remoteImages.isEmpty == false
+    else { return nil }
+    return RemoteImageAccess(
+      reader: presentation, policy: remoteContent.policy(for: connection),
+      consent: imageConsent == remoteContent.withdrawals)
+  }
+
+  func loadImages() { imageConsent = remoteContent.withdrawals }
 
   func assist(message id: String, translateTo target: String? = nil) {
     guard let row = selected, row.message.id == id, let body else { return }
@@ -138,6 +153,7 @@ import Observation
     if let presentation { Task { await presentation.close() } }
     presentation = nil
     body = nil
+    imageConsent = nil
     selection = id
     guard let window, let id, selected != nil else {
       selection = nil

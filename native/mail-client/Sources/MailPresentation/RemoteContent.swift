@@ -1,0 +1,192 @@
+import Foundation
+import MailEngine
+import Observation
+import SwiftUI
+import WebKit
+
+/// The device's saved choice for remote images. The Expo client wrote the same local value,
+/// so a saved Never, or a mailbox's own choice, still applies after the upgrade.
+@Observable public final class RemoteContentSettings {
+  public typealias Policy = MessageReader.Policy
+
+  private struct Saved: Codable {
+    var policy = Policy.ask
+    var overrides: [String: Policy] = [:]
+  }
+
+  public static let shared = RemoteContentSettings()
+  private static let key = "dev.unwired.remote-content-settings"
+  private let defaults: UserDefaults
+  private var saved: Saved
+  // Never ends the permission given to open messages, even if Ask returns at once.
+  private(set) var withdrawals = 0
+
+  init(defaults: UserDefaults = .standard) {
+    self.defaults = defaults
+    // Missing or unreadable settings ask, which loads nothing without consent.
+    saved =
+      defaults.string(forKey: Self.key).flatMap {
+        try? JSONDecoder().decode(Saved.self, from: Data($0.utf8))
+      } ?? Saved()
+  }
+
+  public var policy: Policy { saved.policy }
+
+  func policy(for connection: String) -> Policy { saved.overrides[connection] ?? saved.policy }
+
+  public func choose(_ policy: Policy) {
+    var next = saved
+    next.policy = policy
+    guard let data = try? JSONEncoder().encode(next) else { return }
+    defaults.set(String(decoding: data, as: UTF8.self), forKey: Self.key)
+    if policy == .never { withdrawals += 1 }
+    saved = next
+  }
+}
+
+/// What the open message may load now.
+public struct RemoteImageAccess: Equatable {
+  let reader: MessageReader
+  let policy: MessageReader.Policy
+  let consent: Bool
+  var authorized: Bool { policy == .always || (policy == .ask && consent) }
+
+  public static func == (a: Self, b: Self) -> Bool {
+    a.reader === b.reader && a.policy == b.policy && a.consent == b.consent
+  }
+}
+
+extension EnvironmentValues {
+  @Entry public var remoteImageAccess: RemoteImageAccess?
+}
+
+/// Shows authorized images in one web view. Page scripts stay off. Only WebKit's isolated
+/// world reports which placeholders are near and swaps in validated local data.
+public final class RemoteImageHost: NSObject, WKScriptMessageHandler {
+  private static let handler = "nearbyImages"
+  private weak var view: WKWebView?
+  private var access: RemoteImageAccess?
+  private var near: Set<Int> = []
+  private var shown: Set<Int> = []
+  private var tried: Set<String> = []
+  private var loads: [String: Task<Void, Never>] = [:]
+  private var revision = 0
+  private var syncing: Task<Void, Never>?
+
+  public func attach(to view: WKWebView) {
+    self.view = view
+    view.configuration.userContentController.add(
+      self, contentWorld: .defaultClient, name: Self.handler)
+  }
+
+  /// Call once the document has loaded.
+  public func observe() async {
+    _ = try? await view?.callAsyncJavaScript(
+      """
+      const near = new Set();
+      globalThis.remoteImages = new Map();
+      globalThis.remoteObserver = new IntersectionObserver((entries) => {
+        for (const { target, isIntersecting } of entries) {
+          const index = Number(target.dataset.remote);
+          if (isIntersecting) near.add(index); else near.delete(index);
+        }
+        webkit.messageHandlers[name].postMessage([...near]);
+      }, { rootMargin: '100% 0px' });
+      document.querySelectorAll('[data-remote]').forEach((slot) => remoteObserver.observe(slot));
+      """, arguments: ["name": Self.handler], contentWorld: .defaultClient)
+  }
+
+  public func update(_ access: RemoteImageAccess?) {
+    guard self.access != access else { return }
+    self.access = access
+    refresh()
+  }
+
+  public func stop() {
+    view?.configuration.userContentController.removeScriptMessageHandler(
+      forName: Self.handler, contentWorld: .defaultClient)
+    view = nil
+    access = nil
+    syncing?.cancel()
+    for load in loads.values { load.cancel() }
+  }
+
+  public func userContentController(
+    _ controller: WKUserContentController, didReceive message: WKScriptMessage
+  ) {
+    guard let indexes = message.body as? [Int] else { return }
+    near = Set(indexes)
+    refresh()
+  }
+
+  // Policy, consent and the visible range reach the reader in order, before any request.
+  private func refresh() {
+    revision += 1
+    guard syncing == nil else { return }
+    syncing = Task {
+      defer { syncing = nil }
+      while let access, !Task.isCancelled {
+        let current = revision
+        await access.reader.configure(device: access.authorized ? access.policy : nil)
+        if access.consent { await access.reader.loadImages() }
+        await access.reader.visibleImages(near)
+        if current != revision { continue }
+        tried.removeAll()
+        if access.authorized { load() } else { await hide() }
+        if current == revision { return }
+      }
+    }
+  }
+
+  private func load() {
+    guard let access, access.authorized, let urls = access.reader.body.rich?.remoteImages else {
+      return
+    }
+    let wanted = near.subtracting(shown).filter(urls.indices.contains).sorted()
+    for index in wanted {
+      let url = urls[index]
+      guard loads.count < 6, loads[url] == nil, tried.insert(url).inserted else { continue }
+      loads[url] = Task {
+        for index in wanted where urls[index] == url {
+          guard let image = try? await access.reader.remoteImage(at: index) else { break }
+          await show(image.source, at: index, for: access)
+        }
+        loads[url] = nil
+        if view != nil { load() }
+      }
+    }
+  }
+
+  private func show(_ source: String, at index: Int, for access: RemoteImageAccess) async {
+    guard self.access == access else { return }
+    shown.insert(index)
+    _ = try? await view?.callAsyncJavaScript(
+      """
+      const slot = document.querySelector('[data-remote="' + index + '"]');
+      if (!slot || remoteImages.has(slot)) return;
+      const image = document.createElement('img');
+      image.alt = slot.textContent;
+      image.style.maxWidth = '100%';
+      image.src = source;
+      await image.decode();
+      const before = slot.getBoundingClientRect();
+      remoteImages.set(slot, [...slot.childNodes]);
+      slot.replaceChildren(image);
+      window.onresize?.();
+      if (before.bottom <= 0) {
+        window.scrollBy(0, slot.getBoundingClientRect().bottom - before.bottom);
+      }
+      """, arguments: ["source": source, "index": index], contentWorld: .defaultClient)
+    if self.access?.authorized != true { await hide() }
+  }
+
+  private func hide() async {
+    shown.removeAll()
+    _ = try? await view?.callAsyncJavaScript(
+      """
+      for (const [slot, children] of globalThis.remoteImages ?? []) slot.replaceChildren(...children);
+      globalThis.remoteImages?.clear();
+      window.onresize?.();
+      """, contentWorld: .defaultClient)
+  }
+}

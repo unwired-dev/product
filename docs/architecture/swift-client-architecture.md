@@ -832,7 +832,8 @@ subscribes per window. It clears the selection when the message leaves the Inbox
 the subscription ends. The worker checks the subscription before and after the
 encrypted body read. Only [MailContent](../../native/mail-client/Sources/MailContent/MailContent.swift)
 output reaches the [nonpersistent reader host](../../apps/apple/Shared/IsolatedDocument.swift).
-Remote content and external navigation stay disabled. On Mac, once a document
+External navigation stays disabled. Remote images load only on iPhone and iPad,
+as [below](#remote-images-on-iphone-and-ipad). On Mac, once a document
 loads, the pilot prepares one blank view with a fresh nonpersistent store.
 The next selection takes it only when ready. A view that displayed mail is
 never reused. The [Mac benchmark](../native-journeys.md#swift-mac-warm-cache-comparison)
@@ -929,11 +930,28 @@ with a shared deadline and byte budget. Closing the reader or losing the rich
 view must call `close()` to cancel requests and reject late results.
 No provider credentials, cookies or referrers go to image hosts.
 
-This step supplies engine operations. The signed pilot still opens synthetic
-cached mail. Settings persistence, shared allocation across live windows and
-host controls remain with the corresponding migration steps.
+The signed pilot still opens synthetic cached mail. Shared allocation across live
+windows and the Mac controls remain with the corresponding migration steps.
 Keep the [maintained reader contract](../gmail-inbox.md#mime-inline-images)
 and [IMAP recovery behavior](../imap-mailboxes.md#reading) for qualification.
+
+#### Remote images on iPhone and iPad
+
+[RemoteContentSettings](../../native/mail-client/Sources/MailPresentation/RemoteContent.swift)
+reads and writes the device-local value the Expo client saved, including each
+mailbox's own choice. **Ask** is the default, and missing or unreadable settings
+ask. Privacy & Data offers **Ask**, **Never** and **Always Load** for the device.
+Under Ask, the reader explains what loading reveals before it offers
+**Load Images**. That permission covers one opening of one message. Choosing
+Never in any window ends it.
+
+`RemoteImageHost` runs app code in WebKit's isolated world while page scripts
+stay off. It reports placeholders within one viewport of the visible range and
+replaces them with validated `data:` images, six sources at a time. Never
+restores the descriptions. Images are kept only while the message is open. The
+Authorized Remote Content Cache, **Clear Remote Content** and printed remote
+images are not migrated yet. Sender trust and the per-mailbox controls belong to
+[#4372](https://github.com/unwired-dev/product/issues/4372).
 
 ### Message actions
 

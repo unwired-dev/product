@@ -1,0 +1,118 @@
+import Foundation
+import MailContent
+import MailDomain
+import Testing
+import WebKit
+
+@testable import MailEngine
+@testable import MailPresentation
+
+@Test @MainActor func remoteContentKeepsTheChoiceSavedByTheExpoClient() throws {
+  let name = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let key = "dev.unwired.remote-content-settings"
+  #expect(RemoteContentSettings(defaults: defaults).policy == .ask)
+  defaults.set("not settings", forKey: key)
+  #expect(RemoteContentSettings(defaults: defaults).policy == .ask)
+
+  defaults.set(#"{"policy":"never","overrides":{"work":"ask","home":"never"}}"#, forKey: key)
+  let settings = RemoteContentSettings(defaults: defaults)
+  #expect(settings.policy(for: "other") == .never && settings.policy(for: "work") == .ask)
+
+  // Choosing for the device keeps each mailbox's own choice.
+  settings.choose(.always)
+  let reopened = RemoteContentSettings(defaults: defaults)
+  #expect(reopened.policy(for: "other") == .always && reopened.policy(for: "home") == .never)
+  // Never ends consent already given, even when Ask returns straight away.
+  let before = settings.withdrawals
+  settings.choose(.never)
+  settings.choose(.ask)
+  #expect(settings.withdrawals != before)
+}
+
+#if os(macOS)
+  private actor Images: RemoteImages {
+    private(set) var paths: [String] = []
+    func image(_ url: URL) async throws(MailboxFailure) -> Data? {
+      paths.append(url.path())
+      return Data(
+        base64Encoded:
+          "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg=="
+      )
+    }
+  }
+
+  private final class Loaded: NSObject, WKNavigationDelegate {
+    let done = AsyncStream<Void>.makeStream()
+    func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+      done.continuation.yield()
+    }
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor
+  func authorizedImagesLoadOnlyNearTheVisibleText() async throws {
+    let stops = (1...200).map { "<p>Lisbon stop \($0)</p>" }.joined()
+    // Newsletters often leave images without a description.
+    let body = readerBody(
+      html: """
+        <p>Plan</p><img src='https://images.example/near'>
+        <img src='https://images.example/near' alt='Map'>\(stops)
+        <img src='https://images.example/far' alt='Tram'>
+        """, text: nil)
+    let images = Images()
+    let reader = MessageReader(body: body, sender: nil, transfer: { images }, validate: {})
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = .nonPersistent()
+    configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+    let view = WKWebView(
+      frame: CGRect(x: 0, y: 0, width: 340, height: 320), configuration: configuration)
+    let window = NSWindow(
+      contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = view
+    window.orderFrontRegardless()
+    defer { window.close() }
+    let host = RemoteImageHost()
+    defer { host.stop() }
+    host.attach(to: view)
+    let loaded = Loaded()
+    view.navigationDelegate = loaded
+    view.loadHTMLString(try #require(body.rich).document, baseURL: nil)
+    var finished = loaded.done.stream.makeAsyncIterator()
+    _ = await finished.next()
+    func shown() async throws -> [String] {
+      try await view.callAsyncJavaScript(
+        """
+        return [...document.querySelectorAll('[data-remote]')]
+          .map((slot) => slot.querySelector('img')?.complete ? 'image' : slot.textContent);
+        """, contentWorld: .defaultClient) as? [String] ?? []
+    }
+    func wait(for expected: [String]) async throws {
+      while try await shown() != expected { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: false))
+    await host.observe()
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(try await shown() == ["", "Map", "Tram"])
+    #expect(await images.paths.isEmpty)
+
+    host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: true))
+    try await wait(for: ["image", "image", "Tram"])
+    #expect(await images.paths == ["/near"])
+
+    _ = try await view.callAsyncJavaScript(
+      "window.scrollTo(0, document.documentElement.scrollHeight)", contentWorld: .defaultClient)
+    try await wait(for: ["image", "image", "image"])
+    #expect(await images.paths == ["/near", "/far"])
+
+    // Never restores every description. Asking again needs consent again.
+    host.update(RemoteImageAccess(reader: reader, policy: .never, consent: false))
+    try await wait(for: ["", "Map", "Tram"])
+    host.update(RemoteImageAccess(reader: reader, policy: .ask, consent: false))
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(try await shown() == ["", "Map", "Tram"])
+    #expect(await images.paths == ["/near", "/far"])
+  }
+#endif

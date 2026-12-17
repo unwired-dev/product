@@ -30,6 +30,14 @@ import Observation
     return (try? store.enabled(profile: profile, mailbox: mailbox)) == true
   }
 
+  /// Nil means the on-device models can run now. Nothing is sent to them.
+  public func unavailability() async -> AssistanceFailure? {
+    do { try await model.checkAvailability() } catch {
+      return error as? AssistanceFailure ?? .unavailable
+    }
+    return nil
+  }
+
   public func setEnabled(_ enabled: Bool, profile: String) throws {
     guard !retired else { throw AssistanceFailure.unavailable }
     if !enabled {

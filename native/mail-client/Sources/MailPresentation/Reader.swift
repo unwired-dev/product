@@ -105,6 +105,7 @@ struct Reader<Document: View>: View {
                 MobileInvitation(reader: reader, scene: mobile, mailbox: mailbox, compact: compact)
                   .id(ObjectIdentifier(reader))
                 if let rich = body.rich, !fallback {
+                  imagePrompt
                   document(rich).containerRelativeFrame(.vertical)
                 } else {
                   plain(body)
@@ -249,7 +250,14 @@ struct Reader<Document: View>: View {
 
   @ViewBuilder private func messageBody(_ body: ReaderBody) -> some View {
     if let rich = body.rich, !fallback {
-      document(rich)
+      #if os(iOS)
+        VStack(alignment: .leading, spacing: compact ? 10 : 20) {
+          imagePrompt
+          document(rich)
+        }
+      #else
+        document(rich)
+      #endif
     } else {
       ScrollView { plain(body) }
     }
@@ -259,8 +267,31 @@ struct Reader<Document: View>: View {
     render(rich, $fallback)
       #if os(iOS)
         .environment(\.receivedMessageScale, CGFloat(zoom.percent) / 100)
+        .environment(\.remoteImageAccess, model.remoteImages)
       #endif
   }
+
+  #if os(iOS)
+    // Ask explains what loading reveals before it offers to load.
+    @ViewBuilder private var imagePrompt: some View {
+      if let images = model.remoteImages, images.policy == .ask, !images.consent, let mobile {
+        HStack(alignment: .top, spacing: 8) {
+          Image(systemName: "photo").foregroundStyle(colors.secondary).accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: 8) {
+            Text(mobile.catalog.text("messageBody.remoteImages"))
+              .fixedSize(horizontal: false, vertical: true)
+            Button(mobile.catalog.text("messageBody.loadImages")) { model.loadImages() }
+              .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
+              .tint(colors.ink)
+          }
+        }
+        .font(compact ? .body : .subheadline)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(colors.quiet, in: .rect(cornerRadius: 10))
+      }
+    }
+  #endif
 
   private func plain(_ body: ReaderBody) -> some View {
     Text(body.plainText).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)

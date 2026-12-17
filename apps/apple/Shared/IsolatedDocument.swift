@@ -17,6 +17,7 @@
     #if os(iOS)
       @Environment(\.receivedMessageScale) private var scale
       @AppStorage("UnwiredFitWideMessages") private var fitWide = true
+      @Environment(\.remoteImageAccess) private var remoteImages
     #endif
 
     // A Mac selection can take one fresh, fully loaded blank view. Never return a
@@ -27,6 +28,7 @@
 
     final class Coordinator: NSObject, WKNavigationDelegate {
       #if os(iOS)
+        let images = RemoteImageHost()
         private var loaded = false
         private var scale: CGFloat = 1
         private var fitWide = true
@@ -35,6 +37,7 @@
         func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
           loaded = true
           measure(view)
+          Task { await images.observe() }
         }
 
         func update(_ view: WKWebView, scale: CGFloat, fitWide: Bool) {
@@ -44,7 +47,10 @@
           if loaded { measure(view) }
         }
 
-        func stop() { layout?.cancel() }
+        func stop() {
+          layout?.cancel()
+          images.stop()
+        }
 
         private func measure(_ view: WKWebView) {
           layout?.cancel()
@@ -130,9 +136,14 @@
     }
 
     #if os(iOS)
-      func makeUIView(context: Context) -> WKWebView { makeView(context) }
+      func makeUIView(context: Context) -> WKWebView {
+        let view = makeView(context)
+        context.coordinator.images.attach(to: view)
+        return view
+      }
       func updateUIView(_ uiView: WKWebView, context: Context) {
         context.coordinator.update(uiView, scale: scale, fitWide: fitWide)
+        context.coordinator.images.update(remoteImages)
       }
       static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         coordinator.stop()

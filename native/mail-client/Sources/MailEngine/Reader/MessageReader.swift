@@ -34,7 +34,7 @@ public actor MessageReader {
   private var closed = false
   private var downloading: [String: Task<Data, any Error>] = [:]
 
-  public enum Policy: Sendable { case never, ask, always }
+  public enum Policy: String, Codable, Sendable { case never, ask, always }
   private let makeTransfer: @Sendable () -> any RemoteImages
   private var transfer: (any RemoteImages)?
   private var policy = Policy.never

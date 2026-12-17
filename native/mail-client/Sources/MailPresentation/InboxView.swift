@@ -60,6 +60,7 @@ public nonisolated struct MailColors {
   var commandField: Color { token(0xF2F2F2, 0x2B2B2B) }
   public var accent: Color { token(0x3A3D44, 0x6A6E78) }
   public var ink: Color { token(0x3A3D44, 0xC8CBD2) }
+  public var onDevice: Color { token(0xA3321F, 0xFF9E88) }
   var unread: Color { token(0x3A3D44, 0x7A7E88) }
   var rule: Color { token(0xE5E5E5, 0x353535) }
   public var monogram: Color { token(0x15171B, 0x6A6E78) }
