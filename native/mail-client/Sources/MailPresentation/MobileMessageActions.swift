@@ -81,12 +81,18 @@ import Observation
     }
   }
 
+  struct ReaderActionAnchor: UIViewRepresentable {
+    let view: UIView
+    func makeUIView(context: Context) -> UIView { view }
+    func updateUIView(_ uiView: UIView, context: Context) {}
+  }
+
   struct MobileMessageActions: View {
     let scene: MobileScene
     let reader: MessageReader
     @Binding var fallback: Bool
     let showsDelete: Bool
-    @State private var anchor = UIView()
+    let anchor: UIView
     @State private var busy = false
     @State private var notice: String?
     @State private var confirm = false
@@ -159,7 +165,6 @@ import Observation
         }
       }
       .disabled(busy)
-      .background(Anchor(view: anchor))
       .confirmationDialog("Unsubscribe?", isPresented: $confirm) {
         Button("Unsubscribe") {
           guard let address = scene.readerMailbox?.address else { return }
@@ -234,12 +239,6 @@ import Observation
           if scene.inbox.presentation === reader { notice = failure }
         }
       }
-    }
-
-    private struct Anchor: UIViewRepresentable {
-      let view: UIView
-      func makeUIView(context: Context) -> UIView { view }
-      func updateUIView(_ uiView: UIView, context: Context) {}
     }
 
     private func share(_ url: URL) async throws -> Bool {

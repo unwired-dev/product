@@ -11,6 +11,7 @@ struct Reader<Document: View>: View {
   private var colors: MailColors { MailColors(scheme: scheme) }
   #if os(iOS)
     @Environment(MobileScene.self) private var mobile: MobileScene?
+    @State private var actionAnchor = UIView()
     private var topInset: CGFloat { compact ? 8 : 28 }
     private var inset: CGFloat { compact ? 24 : narrow ? 23 : 46 }
     @ScaledMetric private var subjectSize: CGFloat = 23
@@ -35,6 +36,11 @@ struct Reader<Document: View>: View {
         .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
         .accessibilityAddTraits(.isHeader)
         #if os(iOS)
+          // A toolbar Menu can discard its background before its action presents a panel.
+          .background(alignment: .trailing) {
+            ReaderActionAnchor(view: actionAnchor).frame(width: 1, height: 1).allowsHitTesting(
+              false)
+          }
           .commandHeader(mobile, inset: compact ? 0 : 8)
         #endif
       if compact {
@@ -194,7 +200,8 @@ struct Reader<Document: View>: View {
           if let reader = model.presentation {
             ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
               MobileMessageActions(
-                scene: mobile, reader: reader, fallback: $fallback, showsDelete: compact || narrow)
+                scene: mobile, reader: reader, fallback: $fallback, showsDelete: compact || narrow,
+                anchor: actionAnchor)
             }
           } else if UIDevice.current.userInterfaceIdiom == .pad {
             ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
