@@ -17,16 +17,18 @@
       let colors = MailColors(scheme: scheme)
       let diameter: CGFloat = compact ? 48 : 46
       let activeSize: CGFloat = compact ? 36 : 32
+      let wideSummary = scene.filtering && !compact
       HStack(spacing: 0) {
         Button {
           scene.filtering.toggle()
         } label: {
           Image(systemName: "line.3.horizontal.decrease")
-            .font(scene.filtering ? .callout : .title3)
+            .font(scene.filtering ? .body.weight(.medium) : .title3)
+            .scaleEffect(x: 1, y: 1.2)
             .foregroundStyle(scene.filtering ? .white : colors.primary)
             .frame(width: activeSize, height: activeSize)
             .background(scene.filtering ? colors.accent : .clear, in: Circle())
-            .frame(width: diameter, height: diameter)
+            .frame(width: wideSummary ? 44 : diameter, height: diameter)
             .contentShape(Circle())
         }
         .accessibilityLabel(scene.catalog.text("filters.filter"))
@@ -36,7 +38,7 @@
             scene.editingFilters = true
           } label: {
             VStack(alignment: .leading, spacing: 0) {
-              Text(scene.catalog.text("filters.filteredBy")).fontWeight(.semibold)
+              Text(scene.catalog.text("filters.filteredBy")).fontWeight(.semibold).foregroundStyle(colors.primary)
               HStack(spacing: 4) {
                 Text(summary)
                 Image(systemName: "chevron.down").font(.caption2).accessibilityHidden(true)
@@ -51,7 +53,9 @@
           .accessibilityHint(scene.catalog.text("filters.openHint"))
         }
       }
-      .glassEffect()
+      .background {
+        Color.clear.frame(height: wideSummary ? 40 : diameter).glassEffect()
+      }
       .popover(isPresented: $scene.editingFilters) {
         FilterChoices(scene: scene, compact: compact, draft: scene.filter)
           .presentationCompactAdaptation(.sheet)
@@ -68,6 +72,8 @@
     var body: some View {
       let colors = MailColors(scheme: scheme)
       let catalog = scene.catalog
+      let inset: CGFloat = compact ? 16 : 14
+      let corner: CGFloat = compact ? 20 : 14
       VStack(spacing: 0) {
         Text(catalog.text("filters.title")).font(.headline).accessibilityAddTraits(.isHeader)
           .frame(maxWidth: .infinity, minHeight: 44)
@@ -80,30 +86,32 @@
             }.accessibilityLabel(catalog.text("filters.apply"))
           }
         ScrollView {
-          VStack(alignment: .leading, spacing: 10) {
+          VStack(alignment: .leading, spacing: compact ? 10 : 8) {
             // Each mobile Inbox observes one mailbox. Only All Inboxes offers a mailbox checklist.
-            Text(catalog.text("filters.include")).font(.footnote.weight(.semibold))
-              .foregroundStyle(colors.secondary).padding(.horizontal, 16).padding(.top, 24)
+            Text(catalog.text("filters.include")).font((compact ? Font.footnote : .subheadline).weight(.semibold))
+              .foregroundStyle(colors.secondary).padding(.horizontal, inset).padding(.top, 24)
             Button {
               draft.unread.toggle()
             } label: {
-              HStack(spacing: 12) {
-                Image(systemName: "envelope.badge").frame(width: 20).accessibilityHidden(true)
+              HStack(spacing: compact ? 12 : 9) {
+                Image(systemName: "envelope.badge").foregroundStyle(colors.ink)
+                  .font(compact ? .body : .system(size: 18)).frame(width: 20).accessibilityHidden(true)
                 Text(catalog.text("filters.unread"))
                 Spacer()
                 if draft.unread { Image(systemName: "checkmark").foregroundStyle(colors.ink) }
-              }.padding(.horizontal, 16).frame(minHeight: 48).contentShape(Rectangle())
+              }.padding(.horizontal, inset).frame(minHeight: 48).contentShape(Rectangle())
             }
-            .background(colors.filterRow, in: .rect(cornerRadius: 20))
+            .background(colors.filterRow, in: .rect(cornerRadius: corner))
             .accessibilityAddTraits(draft.unread ? .isSelected : [])
             Toggle(isOn: $draft.today) {
-              HStack(spacing: 12) {
-                Image(systemName: "calendar").frame(width: 20).accessibilityHidden(true)
+              HStack(spacing: compact ? 12 : 9) {
+                Image(systemName: "calendar").foregroundStyle(colors.ink)
+                  .font(compact ? .body : .system(size: 18)).frame(width: 20).accessibilityHidden(true)
                 Text(catalog.text("filters.onlyToday"))
               }
             }
-            .padding(.horizontal, 16).frame(minHeight: 57)
-            .background(colors.filterRow, in: .rect(cornerRadius: 20))
+            .padding(.horizontal, inset).frame(minHeight: 57)
+            .background(colors.filterRow, in: .rect(cornerRadius: corner))
           }
         }.fixedSize(horizontal: false, vertical: !compact)
       }

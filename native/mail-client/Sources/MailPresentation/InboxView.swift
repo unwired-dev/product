@@ -351,9 +351,11 @@ struct MailWindow<Document: View>: View {
       #if os(iOS)
         let rows = mobile?.visibleRows(snapshot.rows, now: today) ?? snapshot.rows
         let searching = mobile?.searching == true
+        let showDays = !searching || UIDevice.current.userInterfaceIdiom == .pad
       #else
         let rows = snapshot.rows
         let searching = false
+        let showDays = true
       #endif
       VStack(alignment: .leading, spacing: 0) {
         VStack(alignment: compact ? .center : .leading, spacing: 1) {
@@ -378,6 +380,16 @@ struct MailWindow<Document: View>: View {
           .padding(.top, !compact && mobile != nil ? 0 : 11)
         #endif
         .padding(.bottom, 10).padding(.horizontal, 14 * scale)
+        #if os(iOS)
+          if searching, let mobile, mobile.profileMailboxes.count > 1 {
+            @Bindable var scene = mobile
+            Picker(scene.catalog.text("search.title"), selection: $scene.searchAll) {
+              Text(scene.catalog.text("search.allMailboxes")).tag(true)
+              Text(scene.catalog.text("search.currentMailbox")).tag(false)
+            }
+            .pickerStyle(.segmented).padding(.horizontal, 16).padding(.bottom, compact ? 28 : 8)
+          }
+        #endif
         ScrollView {
           LazyVStack(spacing: 0) {
             #if os(iOS)
@@ -391,7 +403,15 @@ struct MailWindow<Document: View>: View {
               }
             #endif
             #if os(iOS)
-              if rows.isEmpty, let mobile, mobile.showsCurrentResults {
+              if searching, !rows.isEmpty, let mobile {
+                let scope = mobile.searchAll ? mobile.catalog.text("search.allMailboxes") : mobile.connection.address
+                Text(mobile.catalog.text("search.topResults"))
+                  .font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
+                  .frame(maxWidth: .infinity, minHeight: compact ? 36 : 24, alignment: .leading)
+                  .padding(.leading, compact ? 18 : 10)
+                  .accessibilityAddTraits(.isHeader)
+                  .accessibilityLabel(mobile.catalog.text("search.topResultsLabel", count: rows.count, values: ["scope": scope]))
+              } else if rows.isEmpty, let mobile, mobile.showsCurrentResults {
                 if !searching && !snapshot.rows.isEmpty {
                   Text(mobile.catalog.text("filters.emptyDetail")).foregroundStyle(colors.secondary).padding()
                 } else if !mobile.query.isEmpty {
@@ -401,7 +421,7 @@ struct MailWindow<Document: View>: View {
             #endif
             ForEach(rows.enumerated(), id: \.element.id) { index, row in
               let day = row.message.day
-              if index == 0 || day != rows[index - 1].message.day {
+              if showDays && (index == 0 ? !searching : day != rows[index - 1].message.day) {
                 HStack(spacing: 10) {
                   colors.rule.frame(height: 1)
                   Text(day).fixedSize().accessibilityAddTraits(.isHeader)
@@ -413,7 +433,7 @@ struct MailWindow<Document: View>: View {
                 .padding(.horizontal, compact ? 4 : 10 * scale)
               }
               let next = rows.indices.contains(index + 1) ? rows[index + 1].message : nil
-              messageRow(row, separator: next?.day == day)
+              messageRow(row, separator: showDays ? next?.day == day : next != nil)
             }
           }.padding(.horizontal, compact ? 16 : 6 * scale)
         }
@@ -463,11 +483,35 @@ struct MailWindow<Document: View>: View {
     }
   }
 
+  private func resultText(_ text: String) -> Text {
+    #if os(iOS)
+      if let mobile, mobile.searching {
+        var result = AttributedString(text)
+        for word in mobile.query.split(whereSeparator: \.isWhitespace) {
+          var start = text.startIndex
+          while let match = text.range(of: word, options: [.caseInsensitive, .diacriticInsensitive],
+            range: start..<text.endIndex), !match.isEmpty, let span = Range(match, in: result) {
+            result[span].inlinePresentationIntent = .stronglyEmphasized
+            start = match.upperBound
+          }
+        }
+        return Text(result)
+      }
+    #endif
+    return Text(text)
+  }
+
   private func messageRow(_ row: MailboxProjection.Row, separator: Bool) -> some View {
     let message = row.message
     let selected = !compact && model.selection == row.id
     let dot: CGFloat = compact ? 9 : 8 * scale
     let rowHeight: CGFloat = scale > 1 && !selected && separator ? 69 : 68
+    var label = (message.unread ? "Unread, " : "") + message.sender + ", " + message.subject
+    #if os(iOS)
+      if let mobile, mobile.searching, let saved = row.savedBody {
+        label += ", " + mobile.catalog.text(saved ? "search.saved" : "search.download")
+      }
+    #endif
     return Button {
       model.select(row.id)
     } label: {
@@ -477,15 +521,15 @@ struct MailWindow<Document: View>: View {
           .padding(.top, compact ? 7 : 4 * scale).opacity(message.unread ? 1 : 0)
         VStack(alignment: .leading, spacing: scale > 1 ? 2 * scale : compact ? 2 : 1) {
           HStack {
-            Text(message.sender)
+            resultText(message.sender)
               .font(compact || scale == 1 ? .body : .subheadline)
-              .fontWeight(message.unread || compact ? .semibold : .regular)
+              .fontWeight(model.loadedQuery == "" && (message.unread || compact) ? .semibold : .regular)
             Spacer()
             Text(message.time).font(compact || scale == 1 ? .subheadline : .footnote)
               .foregroundStyle(selected ? .white : colors.secondary)
           }
           .frame(minHeight: compact ? 22 : nil)
-          Text(message.subject).frame(minHeight: compact ? 20 : nil)
+          resultText(message.subject).frame(minHeight: compact ? 20 : nil)
           Text(message.preview).foregroundStyle(selected ? .white : colors.secondary)
             .frame(minHeight: compact ? 20 : nil)
         }
@@ -505,9 +549,7 @@ struct MailWindow<Document: View>: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(
-      (message.unread ? "Unread, " : "") + message.sender + ", " + message.subject
-    )
+    .accessibilityLabel(label)
     .accessibilityAddTraits(selected ? .isSelected : [])
     #if os(iOS)
       .contextMenu {

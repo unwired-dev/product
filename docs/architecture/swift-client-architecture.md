@@ -887,10 +887,12 @@ It cannot submit messages or import personal files.
 
 Filter starts with unread mail. Tap **Filtered by** to edit Unread and Only
 Mail from Today, then apply the choices or dismiss to cancel. The list uses
-the device’s local day. Search starts with an empty list. Results bypass the
-filter and appear only for the current query. Cancel restores the filtered
-Inbox. The unread count covers the entire mailbox. Each mobile scene shows
-one mailbox at a time, so the All Inboxes mailbox checklist is unavailable.
+the device’s local day. Search starts with an empty list in Current Mailbox.
+All Mailboxes searches saved mail across the same account and Profile. Results
+appear newest first and bypass the filter. Replies use the mailbox that owns
+the result. Close Search restores the original mailbox and filter. The unread
+count covers the entire mailbox. The Inbox shows one mailbox at a time, so the
+All Inboxes filter checklist is unavailable.
 The regular iPad palette follows the
 [approved wide input](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T/Unwired-Mail?node-id=113-32785).
 It shows ⌘K and anchors commands to the input that opened them. Move, Snooze

@@ -49,6 +49,7 @@
           Spacer(minLength: 0)
           Button { scene.navigate(.search) } label: {
             Label("Search", systemImage: "magnifyingglass").labelStyle(.iconOnly)
+              .foregroundStyle(colors.primary)
               .frame(width: diameter, height: diameter).glassEffect(in: Circle())
           }
         } else {
@@ -57,6 +58,8 @@
               .accessibilityHidden(true)
             TextField("Search", text: $scene.query, prompt: Text("Search").foregroundColor(colors.secondary))
               .font(compact ? .body : .subheadline)
+              .foregroundStyle(colors.primary)
+              .padding(.leading, compact && scene.searching ? 3 : 0)
               .focused($focused)
               .autocorrectionDisabled().textInputAutocapitalization(.never)
               .commandHeader(scene)
@@ -72,12 +75,14 @@
           } label: {
             Image(systemName: "xmark")
               .font(compact ? .body : .title3)
+              .foregroundStyle(compact ? colors.primary : colors.ink)
               .frame(width: diameter, height: diameter)
               .contentShape(Circle()).glassEffect(in: Circle())
           }
           .accessibilityLabel(scene.catalog.text("search.close"))
         } else {
           NewMessage(scene: scene, diameter: diameter)
+            .foregroundStyle(compact && filtered ? colors.primary : colors.ink)
         }
       }
       .buttonStyle(.plain).tint(colors.ink).foregroundStyle(colors.ink)
@@ -139,8 +144,9 @@
         }
         .onChange(of: scene.inbox.selection) {
           if scene.compact && scene.inbox.selection != nil { focused = false }
-          mailbox = scene.connection.bookmark()
-          reader = scene.inbox.selection.map { scene.connection.bookmark($0.message) }
+          let owner = scene.readerMailbox ?? scene.connection
+          mailbox = owner.bookmark()
+          reader = scene.inbox.selection.map { owner.bookmark($0.message) }
         }
         .sheet(isPresented: $scene.account) {
           account().commandsOverlay(scene, sheet: true)

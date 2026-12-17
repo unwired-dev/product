@@ -185,6 +185,30 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
   await window.close()
 }
 
+@Test(.timeLimit(.minutes(1)), arguments: [false, true])
+@MainActor func liveSearchKeepsMatchesInNewestFirstOrder(acrossMailboxes: Bool) async throws {
+  let first = Gmail(count: 6), second = Gmail(count: 2)
+  for index in 1...6 { await first.received(String(index), at: (index % 2) * 86400 + index) }
+  var workers = [await first.worker()]
+  if acrossMailboxes { workers.append(await second.worker()) }
+  for worker in workers { try await worker.refresh() }
+  let model = InboxModel(workers: workers)
+  let observing = Task { await model.observe(profile: "personal", query: "is:unread") }
+  defer { observing.cancel() }
+  try await waitFor { model.snapshot != nil }
+  let initial = acrossMailboxes ? 8 : 6
+  for offset in 0..<3 {
+    let rows = try #require(model.snapshot?.rows)
+    #expect(rows.count == initial - offset)
+    #expect(rows.map(\.id) == rows.sorted(by: MailboxProjection.Row.newer).map(\.id))
+    #expect(rows.allSatisfy { $0.message.unread })
+    let row = try #require(rows.first)
+    model.change(.toggleRead, row.id)
+    try await waitFor { !model.saving && (model.unavailable || model.snapshot?.rows.count == rows.count - 1) }
+    try #require(!model.unavailable)
+  }
+}
+
 @Test(.timeLimit(.minutes(1))) @MainActor func windowsCanUndoSeparateArchives() async throws {
   let store = Gmail(count: 2)
   let worker = await store.worker()

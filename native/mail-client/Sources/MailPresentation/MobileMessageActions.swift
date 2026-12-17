@@ -38,7 +38,7 @@
       .background(Anchor(view: anchor))
       .confirmationDialog("Unsubscribe?", isPresented: $confirm) {
         Button("Unsubscribe") {
-          let address = scene.connection.address
+          guard let address = scene.readerMailbox?.address else { return }
           perform {
             guard let outbox = scene.outbox else { return }
             let result = try await outbox.unsubscribe(reader) { offer, recipient in
@@ -65,10 +65,10 @@
     }
 
     private var confirmation: String {
-      guard let offer = reader.unsubscribe else { return "" }
+      guard let offer = reader.unsubscribe, let mailbox = scene.readerMailbox else { return "" }
       switch offer.method {
       case .oneClick(let url): return "Send a request to \(url.host() ?? offer.list)?"
-      case .mail(let address, _, _): return "Email \(address) from \(scene.connection.address)?"
+      case .mail(let address, _, _): return "Email \(address) from \(mailbox.address)?"
       }
     }
 

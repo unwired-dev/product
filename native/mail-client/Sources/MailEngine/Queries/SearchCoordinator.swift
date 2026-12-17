@@ -107,6 +107,17 @@ public actor SearchCoordinator {
     return try await project(search.view, query: search.query, online: online, pins: pins, saved: saved)
   }
 
+  private func readSaved(_ view: MailView, from source: Source, query: SavedQuery?, pins: Set<String>,
+    token: UUID) async throws -> MailboxProjection
+  {
+    do {
+      return try await source.worker.saved(view, in: source.inbox, query: query, pins: pins)
+    } catch MailboxFailure.conflict {
+      try check(token)
+      return try await source.worker.saved(view, in: source.inbox, query: query, pins: pins)
+    }
+  }
+
   /// Publish saved matches before starting provider work. An older search never publishes over a newer one.
   public func project(_ view: MailView, query: String = "", online: Bool = false,
     pins: Set<MailboxProjection.PinID> = [],
@@ -128,13 +139,7 @@ public actor SearchCoordinator {
       do {
         let source = try await open(worker, token: token)
         let threads = Set(pins.filter { $0.scope == scope && $0.profile == profile }.map(\.key))
-        var local: MailboxProjection
-        do {
-          local = try await worker.saved(view, in: source.inbox, query: filter, pins: threads)
-        } catch MailboxFailure.conflict {
-          try check(token)
-          local = try await worker.saved(view, in: source.inbox, query: filter, pins: threads)
-        }
+        let local = try await readSaved(view, from: source, query: filter, pins: threads, token: token)
         guard var coverage = local.coverage.first else { throw MailboxFailure.unavailable }
         if online, filter != nil, !coverage.cacheOnly, !coverage.folders.isEmpty, view != .pins {
           coverage.server = .searching
@@ -358,6 +363,8 @@ extension SearchCoordinator {
       defer { group.cancelAll() }
       var subscribed = Set<UUID>()
       var latest = [MailboxScope: MailboxWorker.Snapshot]()
+      let filter = query.isEmpty ? nil : SavedQuery(query)
+      var matches = [MailboxScope: MailboxProjection]()
       for await update in updates {
         try check(token)
         switch update {
@@ -369,12 +376,24 @@ extension SearchCoordinator {
           }
         case .snapshot(let snapshot):
           let scope = snapshot.revision.scope
-          latest[scope] = snapshot
           failures[scope] = nil
-          guard latest.count + failures.count == workers.count else { continue }
-          if !query.isEmpty, let source = sources[scope], workers.count == 1 {
-            current = try await source.worker.saved(.inboxes, in: source.inbox, query: SavedQuery(query), pins: [])
+          if let filter {
+            guard let source = sources[scope] else { throw MailboxFailure.invalidated }
+            do {
+              matches[scope] = try await readSaved(.inboxes, from: source, query: filter, pins: [], token: token)
+            } catch MailboxFailure.conflict {
+              // A newer publication overtook the scan. Consume it without closing this window.
+              continue
+            } catch MailboxFailure.deviceRevoked {
+              throw await revoke()
+            }
+            guard matches.count + failures.count == workers.count else { continue }
+            try check(token)
+            current.rows = matches.values.flatMap(\.rows).sorted(by: MailboxProjection.Row.newer)
+            current.coverage = matches.values.flatMap(\.coverage) + failures.values
           } else {
+            latest[scope] = snapshot
+            guard latest.count + failures.count == workers.count else { continue }
             current = MailboxProjection(inboxes: Array(latest.values), profile: profile, failures: Array(failures.values))
           }
           let ready = await canUndo()

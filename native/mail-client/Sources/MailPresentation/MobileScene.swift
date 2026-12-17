@@ -100,7 +100,29 @@ struct InboxFilter: Equatable {
   var editingFilters = false
   var sidebarWidth: CGFloat = 0
   var searchFocused = false
-  var searching = false { didSet { if !searching { query = "" } } }
+  var searching = false {
+    didSet {
+      if !searching {
+        query = ""
+        searchAll = false
+      }
+    }
+  }
+  var profileMailboxes: [InboxConnection] {
+    connections.filter { $0.worker.scope.account == connection.worker.scope.account && $0.profile == connection.profile }
+  }
+  var searchAll = false {
+    didSet {
+      guard oldValue != searchAll else { return }
+      inbox.select(nil)
+      inbox = searchAll ? InboxModel(workers: profileMailboxes.map(\.worker)) : connection.model()
+      inbox.transfer = transfer
+    }
+  }
+  var readerMailbox: InboxConnection? {
+    guard let id = inbox.selection else { return nil }
+    return profileMailboxes.first { $0.worker.scope == id.thread.scope }
+  }
   var failure = false
   var undo: OutboxEntry?
   private var undoing = false
@@ -312,19 +334,19 @@ struct InboxFilter: Equatable {
   }
 
   var canRespond: Bool {
-    connection.canSend && inbox.body != nil && (!hasAccount || inbox.presentation?.correspondence != nil)
+    readerMailbox?.canSend == true && inbox.body != nil && (!hasAccount || inbox.presentation?.correspondence != nil)
       && !opening && composer == nil
   }
 
   func respond(_ kind: Draft.Response.Kind) {
-    guard canRespond, let message = inbox.selected?.message, let body = inbox.body else { return }
+    guard canRespond, let mailbox = readerMailbox, let message = inbox.selected?.message, let body = inbox.body else { return }
     let reader = inbox.presentation
     if kind == .forward, reader?.attachmentFailure != nil { failure = true; return }
     // The search index may include Bcc. Only the opened body supplies correspondence headers.
     var headers = reader?.correspondence ?? [:]
     if headers["from"] == nil { headers["from"] = message.address }
-    let identities = connections.filter { $0.profile == connection.profile }.map(\.address)
-    let draft = connection.sender.response(kind, message: message.id, thread: message.threadId,
+    let identities = profileMailboxes.map(\.address)
+    let draft = mailbox.sender.response(kind, message: message.id, thread: message.threadId,
       subject: message.subject, headers: headers, received: message.receivedAt, readable: body.plainText,
       identities: identities, files: reader?.attachments ?? [])
     let files = kind == .forward ? reader.map { $0.attachments.map($0.forwardedFile) } : nil
@@ -359,7 +381,10 @@ struct InboxFilter: Equatable {
 
   func open(new: Draft? = nil, id: String? = nil, recovering: Bool = false, reminder: Bool = false,
     forwarding: [@Sendable () async throws -> Data]? = nil) {
-    guard !retired, !opening, composer == nil, id != nil || connection.canSend else { return }
+    guard !retired, !opening, composer == nil else { return }
+    if let new {
+      guard profileMailboxes.contains(where: { $0.canSend && $0.worker.scope.connection.id == new.connection }) else { return }
+    } else if id == nil && !connection.canSend { return }
     opening = true
     Task { [self] in
       defer { opening = false }
@@ -384,7 +409,7 @@ struct InboxFilter: Equatable {
           session = try await drafts.open(id: value.draft.id, profile: profile)
         }
         guard !retired else { return }
-        let senders = connections.filter { $0.profile == profile && $0.canSend }.map(\.sender)
+        let senders = profileMailboxes.filter(\.canSend).map(\.sender)
         composer = ComposerModel(session: session, senders: senders, assistance: connection.assistance,
           compact: compact) { [weak self] revision in
             guard let self, !retired, let outbox else { throw DraftFailure.unavailable }
