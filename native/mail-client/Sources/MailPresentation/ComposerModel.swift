@@ -29,6 +29,9 @@ import Observation
 
   public var draft: Draft { session.value }
   public var sheet: Bool { opening == .sheet }
+  #if os(macOS)
+    public var commands: (() -> Void)?
+  #endif
   var canExpand: Bool { expand != nil }
 
   // Sync can move every open editor to a conflict copy. Only a composer opened

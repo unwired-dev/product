@@ -38,14 +38,15 @@ extension UnwiredMac: NSMenuItemValidation {
     item(file, "print", "p", #selector(command(_:)))
 
     let edit = menu("edit")
-    item(edit, "undo", "z", Selector(("undo:")))
+    item(edit, "undo", "z", #selector(command(_:)))
     edit.addItem(.separator())
     item(edit, "cut", "x", #selector(NSText.cut(_:)))
     item(edit, "copy", "c", #selector(NSText.copy(_:)))
     item(edit, "paste", "v", #selector(NSText.paste(_:)))
     item(edit, "selectAll", "a", #selector(NSText.selectAll(_:)))
-    item(edit, "archive", "e", #selector(command(_:)), [])
-    item(edit, "delete", "\u{7f}", #selector(command(_:)), [])
+    item(edit, "archive", "e", #selector(command(_:)), [], hidden: true)
+    item(edit, "delete", "\u{7f}", #selector(command(_:)), [], hidden: true)
+    item(edit, "search", "f", #selector(command(_:)), hidden: true)
     let format = menu("format")
     item(format, "increaseIndent", "]", Selector(("increaseIndent:")))
     item(format, "decreaseIndent", "[", Selector(("decreaseIndent:")))
@@ -58,12 +59,21 @@ extension UnwiredMac: NSMenuItemValidation {
     item(view, "previousMessage", "k", #selector(command(_:)), [])
     item(view, "allInboxes", "1", #selector(command(_:)), .command, hidden: true)
 
+    view.addItem(.separator())
+    item(view, "zoomIn", "+", #selector(command(_:)))
+    item(view, "zoomIn", "=", #selector(command(_:)), hidden: true)
+    item(view, "zoomOut", "-", #selector(command(_:)))
+    item(view, "actualSize", "0", #selector(command(_:)))
+
     let window = menu("window")
     item(window, "showInbox", "0", #selector(command(_:)), [.command, .shift])
     item(window, "minimize", "m", #selector(NSWindow.performMiniaturize(_:)))
     item(window, "nextWindow", "`", #selector(command(_:)))
     window.addItem(.separator())
+    let help = menu("help")
+    item(help, "keyboardShortcuts", "", #selector(command(_:)))
     NSApp.mainMenu = bar
+    NSApp.helpMenu = help
     NSApp.windowsMenu = window
   }
 
@@ -83,10 +93,13 @@ extension UnwiredMac: NSMenuItemValidation {
     case "showInbox", "newWindow": return true
     case "nextWindow": return !inboxes.isEmpty
     case "commands": return key != nil
+    case "keyboardShortcuts": return key?.inbox != nil
+    case "undo" where editing: return NSApp.target(forAction: Selector(("undo:"))) != nil
+    case "zoomIn", "zoomOut", "actualSize": return key?.inbox?.zoomable == true
     case "newMessage" where key?.kind != .inbox: return inboxes.first?.blocked != true
     default:
       guard let action = MacInbox.Command(rawValue: name), let key,
-        !item.keyEquivalentModifierMask.isEmpty || !editing else { return false }
+        !item.keyEquivalentModifierMask.isEmpty || (!editing && !key.palette) else { return false }
       return key.allows(action)
     }
   }
@@ -101,6 +114,14 @@ extension UnwiredMac: NSMenuItemValidation {
       let current = list.firstIndex { $0 === key } ?? -1
       list[(current + 1) % list.count].show()
     case "commands": key?.palette.toggle()
+    case "keyboardShortcuts": key?.shortcuts = true
+    case "undo" where editing: NSApp.sendAction(Selector(("undo:")), to: nil, from: item)
+    case "zoomIn", "zoomOut", "actualSize":
+      let levels = [50, 75, 85, 100, 115, 125, 150, 175, 200, 250, 300]
+      let defaults = UserDefaults.standard
+      let index = levels.firstIndex(of: defaults.integer(forKey: "UnwiredMessageZoom")) ?? 3
+      let next = name == "actualSize" ? 3 : index + (name == "zoomIn" ? 1 : -1)
+      if levels.indices.contains(next) { defaults.set(levels[next], forKey: "UnwiredMessageZoom") }
     case "newMessage" where key?.kind != .inbox: showInbox().newMessage()
     default:
       if let action = MacInbox.Command(rawValue: name) { key?.inbox?.run(action) }

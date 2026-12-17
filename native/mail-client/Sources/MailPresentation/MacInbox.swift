@@ -27,7 +27,7 @@
   /// Window-local command validation and dispatch use the same subscription as the reader.
   @Observable public final class MacInbox {
     public enum Command: String, CaseIterable {
-      case newMessage, refresh, nextMessage, previousMessage, allInboxes, archive, delete, undo, print
+      case newMessage, search, refresh, nextMessage, previousMessage, allInboxes, archive, delete, undo, print
     }
 
     public let profile: String
@@ -35,9 +35,13 @@
     private var index: Int
     private var pending: MacPlace.Selection?
     private(set) var model: InboxModel
+    private(set) var query = ""
+    public private(set) var searchRequest = 0
     public var profiles: [String: String] = [:]
     public var switchProfile: (String) -> Void = { _ in }
     public var settings: () -> Void = {}
+    public var commands: () -> Void = {}
+    public var zoomable: Bool { model.body?.rich != nil }
     public var compose: () -> Void = {}
     public var printMessage: () -> Void = {}
     public var invalidatePlace: () -> Void = {}
@@ -80,7 +84,7 @@
     func observe() async {
       let restored = pending
       pending = nil
-      await model.observe(profile: profile) { rows in
+      await model.observe(profile: profile, query: query) { rows in
         guard let restored else { return nil }
         return rows.first {
           let connection = $0.id.thread.scope.connection
@@ -91,11 +95,21 @@
       }
     }
 
+    public func search(_ text: String) {
+      guard text != query else { return }
+      query = text
+      reload()
+    }
+
+    private func reload() {
+      pending = nil
+      model = InboxModel(workers: connections[index].workers, assistance: connections[index].assistance)
+    }
+
     func choose(_ next: Int) {
       guard next != index, connections.indices.contains(next) else { return }
       index = next
-      pending = nil
-      model = InboxModel(workers: connections[next].workers, assistance: connections[next].assistance)
+      reload()
     }
 
     private func adjacent(_ offset: Int) -> MailboxProjection.ID? {
@@ -110,7 +124,7 @@
       switch command {
       case .newMessage: sender != nil && model.snapshot != nil
       case .allInboxes: true
-      case .refresh: model.snapshot != nil
+      case .refresh, .search: model.snapshot != nil
       case .nextMessage: adjacent(1) != nil
       case .previousMessage: adjacent(-1) != nil
       case .archive: model.canArchive
@@ -125,6 +139,7 @@
       switch command {
       case .newMessage: compose()
       case .allInboxes: choose(0)
+      case .search: searchRequest += 1
       case .refresh:
         let selected = index == 0 ? connections.dropFirst() : connections[index...index]
         Task { [model] in
@@ -167,9 +182,12 @@
         .buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading).padding()
     }
 
-    var toolbar: some View {
-      Button("New Message", systemImage: "square.and.pencil") { self.run(.newMessage) }
-        .disabled(!allows(.newMessage))
+    @ViewBuilder var toolbar: some View {
+      Button("Commands", systemImage: "command", action: commands).help("Commands (⌘K)")
+      Menu("More", systemImage: "ellipsis") {
+        Button("Print…", systemImage: "printer") { self.run(.print) }.disabled(!allows(.print))
+      }
+      Button("Delete", systemImage: "trash") { self.run(.delete) }.disabled(!allows(.delete))
     }
   }
 #endif

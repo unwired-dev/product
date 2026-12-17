@@ -22,6 +22,7 @@ import SwiftUI
   private var printing: MessagePrint?
   var composer: ComposerModel?
   var palette = false
+  var shortcuts = false
 
   init(_ kind: Kind, title: String, token: UUID) {
     self.kind = kind
@@ -65,6 +66,7 @@ import SwiftUI
       printing?.cancel()
       printing = nil
       palette = false
+      shortcuts = false
       if kind == .composer { window.close(); return }
     }
     mail = current
@@ -81,6 +83,7 @@ import SwiftUI
     guard let next = MacInbox(profile: id, connections: connections, restoring: place) else { return }
     next.profiles = mail.profiles
     next.compose = { [weak self] in self?.newMessage() }
+    next.commands = { [weak self] in self?.palette.toggle() }
     next.settings = { UnwiredMac.shared.showSettings() }
     next.switchProfile = { [weak self] id in
       guard let self, id != profile, !blocked else { return }
@@ -107,7 +110,7 @@ import SwiftUI
 
   var blocked: Bool {
     closed || working || composer?.busy == true || composer?.question == true
-      || window.attachedSheet != nil || printing != nil
+      || shortcuts || window.attachedSheet != nil || printing != nil
   }
 
   func allows(_ command: MacInbox.Command) -> Bool {
@@ -144,6 +147,7 @@ import SwiftUI
       editor.tearDown()
       throw DraftFailure.stale
     }
+    editor.commands = { [weak self] in self?.palette.toggle() }
     composer = editor
   }
 
@@ -157,12 +161,14 @@ import SwiftUI
     let target = app.make(.composer)
     target.origin = self
     target.profile = profile
+    editor.commands = { [weak target] in target?.palette.toggle() }
     target.composer = editor
     target.show()
   }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     guard !blocked else { return false }
+    palette = false
     guard composer != nil else { return true }
     Task {
       if await finishDraft(returning: kind == .composer) { sender.close() }
@@ -189,7 +195,7 @@ import SwiftUI
     alert.messageText = title
     alert.informativeText = detail
     for action in actions { alert.addButton(withTitle: catalog.text("drafts." + action)) }
-    alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+    alert.addButton(withTitle: catalog.text("common.cancel")).keyEquivalent = "\u{1b}"
     show()
     let response = await alert.beginSheetModal(for: window)
     return response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
@@ -198,11 +204,12 @@ import SwiftUI
   /// Window close, Profile changes and Quit all wait for the editor's last native value.
   func finishDraft(returning: Bool = false) async -> Bool {
     guard !blocked else { return false }
+    palette = false
     guard let editor = composer else { return true }
     working = true
     defer { working = false }
     if returning {
-      let subject = editor.draft.subject
+      let subject = editor.draft.subject.isEmpty ? catalog.text("drafts.noSubject") : editor.draft.subject
       let action = await ask(catalog.text("drafts.return.title"),
         detail: catalog.text("drafts.return.detail", values: ["title": subject]),
         actions: ["saveDraft", "discardDraft"])

@@ -876,5 +876,11 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     watch.cancel()
     await watch.value
     #expect(first.model.snapshot == nil && second.model.selection != nil)
+    first.search("subject:returned")
+    let search = Task { await first.observe() }
+    defer { search.cancel() }
+    try await waitFor { first.model.snapshot != nil }
+    #expect(first.model.snapshot?.rows.map(\.message.id) == ["returned"])
+    #expect(second.model.snapshot?.rows.count == 2 && second.model.selection != nil)
   }
 #endif

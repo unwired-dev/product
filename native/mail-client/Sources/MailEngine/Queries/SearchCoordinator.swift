@@ -333,7 +333,7 @@ extension SearchCoordinator {
   /// list end cannot advance the window twice.
   package func showOlder(_ page: MailboxProjection.Page) { observer?.yield(.older(page)) }
 
-  package func observe(_ view: MailView, pins: Set<MailboxProjection.PinID>,
+  package func observe(_ view: MailView, pins: Set<MailboxProjection.PinID>, query: String = "",
     show: @MainActor @Sendable (MailboxProjection, Bool) -> Void) async throws
   {
     guard observer == nil else { throw MailboxFailure.conflict }
@@ -347,6 +347,7 @@ extension SearchCoordinator {
       observer = nil
       sink.finish()
     }
+    let filter = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : SavedQuery(query)
     let shown = workers.filter { includes($0, in: view) }
     var parts = [MailboxScope: MailboxProjection]()
     for worker in shown {
@@ -377,7 +378,7 @@ extension SearchCoordinator {
         case .snapshot(let snapshot):
           let scope = snapshot.revision.scope
           if snapshot.coverage.failure == .deviceRevoked { throw await revoke() }
-          if snapshot.coverage.failure != nil || (view == .inboxes && pages == 0) {
+          if snapshot.coverage.failure != nil || (view == .inboxes && pages == 0 && filter == nil) {
             parts[scope] = .init(inbox: snapshot, profile: profile)
             reload = []
           } else { reload = [scope] }
@@ -389,7 +390,7 @@ extension SearchCoordinator {
         for scope in reload {
           guard let source = sources[scope] else { continue }
           do {
-            parts[scope] = try await localMail(view, source: source, filter: nil, pins: pins, token: token,
+            parts[scope] = try await localMail(view, source: source, filter: filter, pins: pins, token: token,
               pages: pages, previous: parts[scope])
           } catch MailboxFailure.conflict where parts[scope] != nil {
             // A newer snapshot will rebuild the revealed range. Don't clear

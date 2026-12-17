@@ -114,6 +114,12 @@ private struct ComposeForm: View {
         }
         Text(placement == .window ? label("newMessage") : title).font(.headline).lineLimit(1)
         Spacer()
+        #if os(macOS)
+          if placement == .window, let commands = model.commands {
+            Button(catalog.text("commands.open"), systemImage: "command", action: commands)
+              .help(catalog.text("commands.openPalette"))
+          }
+        #endif
         if placement == .window { sender }
         Button(label("assets.attachFile"), systemImage: "paperclip") { picking = true }
         Menu(label("actions"), systemImage: "ellipsis") {

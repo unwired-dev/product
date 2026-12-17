@@ -76,11 +76,9 @@ import Observation
           }
         }
         let available = Set(refresh.workers.compactMap(\.scope.profile))
-        let startup = UserDefaults.standard.string(forKey: "dev.unwired.preference.startup-profile:\(account.id)")
-        let preferred = startup.flatMap { available.contains($0) ? $0 : nil }
         guard let first = refresh.workers.first?.scope.profile else { mail = nil; return }
         mail = MacMail(refresh: refresh, connections: connections, profiles: profiles.filter { available.contains($0.key) },
-          startupProfile: preferred ?? (available.contains("default") ? "default" : first),
+          startupProfile: available.contains("default") ? "default" : first,
           catalog: session.catalog, places: windows.places, assistance: session.assistance)
       } catch { mail = nil }
     }
@@ -92,7 +90,20 @@ import Observation
   fileprivate let assistance: AssistanceSettings?
   let connections: [InboxConnection]
   let profiles: [String: String]
-  let startupProfile: String
+  private let fallback: String
+  private var startupKey: String {
+    "dev.unwired.preference.startup-profile:" + refresh.workers[0].scope.account.id
+  }
+  var startupProfile: String {
+    get {
+      guard let id = UserDefaults.standard.string(forKey: startupKey), profiles[id] != nil else { return fallback }
+      return id
+    }
+    set {
+      guard profiles[newValue] != nil else { return }
+      UserDefaults.standard.set(newValue, forKey: startupKey)
+    }
+  }
   let catalog: InterfaceCatalog
   private let places: MacWindowPlaces
 
@@ -102,7 +113,7 @@ import Observation
     self.refresh = refresh
     self.connections = connections
     self.profiles = profiles
-    self.startupProfile = startupProfile
+    fallback = startupProfile
     self.catalog = catalog
     self.places = places
     self.assistance = assistance

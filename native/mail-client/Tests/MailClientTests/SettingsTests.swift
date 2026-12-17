@@ -1,4 +1,4 @@
-import AppleAdapters
+@testable import AppleAdapters
 import Foundation
 import MailEngine
 import MailPresentation
@@ -7,6 +7,27 @@ import Testing
 @testable import PrivateInbox
 
 #if os(macOS)
+  @Test @MainActor func windowPlacesKeepRollbackRowsAndBoundHistory() throws {
+    var revision = 1
+    var document = #"{"places":[{"window":"earlier","place":{"profile":"work","view":{"mailbox":"work","folder":"Sent"}}}]}"#
+    let places = MacWindowPlaces(open: { (revision, document) }, commit: { updated, expected in
+      #expect(expected == revision)
+      document = updated
+      revision += 1
+    })
+    let original = try #require(places.place(token: "earlier"))
+    let inbox = Data(#"{"profile":"home","view":{},"selected":{"mailbox":"a","id":"123"}}"#.utf8)
+    for id in 1...31 { try places.savePlace(inbox, token: String(id)) }
+    try places.savePlace(inbox, token: "1")
+    #expect(revision == 32)
+    let preserved = try #require(places.place(token: "earlier"))
+    #expect(try JSONDecoder().decode(MacPlace.self, from: original) == JSONDecoder().decode(MacPlace.self, from: preserved))
+    try places.savePlace(inbox, token: "32")
+    #expect(try places.place(token: "earlier") == nil)
+    #expect(try places.place(token: "1") != nil)
+    #expect(try places.place(token: "32") != nil)
+  }
+
   @Test @MainActor func shippedCatalogAndRegionalFallback() throws {
     let source = URL(filePath: #filePath).deletingLastPathComponent()
       .appending(path: "../../../../packages/localization").standardizedFileURL

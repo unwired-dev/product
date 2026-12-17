@@ -193,6 +193,15 @@ windows; closing one asks its composer first, whose Save Draft returns the Draft
 to an Inbox window ([composing](drafts.md#composing)), and quitting asks as an
 Inbox window does.
 
+The approved File menu ([Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3157-741),
+[Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3157-1332))
+shows Print enabled for an open message. The Window menu
+([Light](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3157-1907),
+[Dark](https://www.figma.com/design/d1mHEaUNmnF7YUw6QwIs0T?node-id=3157-2505))
+shows two numbered Inboxes with a check beside the key Inbox.
+The [Swift client](architecture/swift-client-architecture.md#mac-windows-and-commands)
+uses these same references.
+
 | Command                                | Behavior                                             |
 | -------------------------------------- | ---------------------------------------------------- |
 | File > New Message, Command-N          | Start a Draft in an Inbox window                     |
