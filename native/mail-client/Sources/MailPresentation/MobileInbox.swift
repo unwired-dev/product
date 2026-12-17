@@ -17,6 +17,8 @@
     @State private var recovery: Recovery?
     @State private var started = false
     @State private var bottomInset: CGFloat = 0
+    @State private var windowWidth: CGFloat = 0
+    @State private var filterWidth: CGFloat = 0
     @FocusState private var focused: Bool
     @AppStorage("dev.unwired.preference.command-palette-hint") private var hint = ""
 
@@ -31,16 +33,20 @@
     private var searchBar: some View {
       let compact = size == .compact
       let diameter: CGFloat = compact ? 48 : 46
-      let fieldWidth: CGFloat = compact ? .infinity : 460
+      let fieldWidth: CGFloat = 460
       let colors = MailColors(scheme: scheme)
-      return HStack(spacing: 12) {
-        if !compact { Spacer(minLength: scene.sidebarWidth).padding(.trailing, -12) }
+      let filtered = scene.filtering && !scene.searching
+      let spacing: CGFloat = compact ? 12 : 8
+      // Center Search alone, or the summary and Search together when filtering.
+      let beforeSearch = scene.searching ? 0 : filterWidth + spacing
+      let leading = (windowWidth - fieldWidth) / 2 - (filtered ? beforeSearch / 2 : beforeSearch)
+      return HStack(spacing: spacing) {
         if !scene.searching {
           FilterControl(scene: scene, compact: compact)
-        } else if !compact {
-          Color.clear.frame(width: diameter, height: 1)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { filterWidth = $0 }
         }
-        if compact && scene.filtering && !scene.searching {
+        if compact && filtered {
+          Spacer(minLength: 0)
           Button { scene.navigate(.search) } label: {
             Label("Search", systemImage: "magnifyingglass").labelStyle(.iconOnly)
               .frame(width: diameter, height: diameter).glassEffect(in: Circle())
@@ -55,7 +61,7 @@
               .autocorrectionDisabled().textInputAutocapitalization(.never)
               .commandHeader(scene)
           }
-          .padding(.horizontal, 16).frame(maxWidth: fieldWidth, minHeight: diameter)
+          .padding(.horizontal, 16).frame(maxWidth: compact ? .infinity : fieldWidth, minHeight: diameter)
           .glassEffect()
         }
         if !compact { Spacer(minLength: 0) }
@@ -66,7 +72,8 @@
         }
       }
       .buttonStyle(.plain).tint(colors.ink).foregroundStyle(colors.ink)
-      .padding(.horizontal, compact ? 28 : 16)
+      .padding(.leading, compact ? 28 : max(scene.sidebarWidth + 20, leading))
+      .padding(.trailing, compact ? 28 : 16)
       .padding(.bottom, focused ? 12 : max(-6, (compact ? 28 : 18) - bottomInset))
       .background {
         LinearGradient(colors: [.clear, colors.content.opacity(0.94), colors.content],
@@ -100,6 +107,7 @@
           }
         }
         .coordinateSpace(name: "mail-window")
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
         .onChange(of: focused) {
           scene.searchFocused = focused

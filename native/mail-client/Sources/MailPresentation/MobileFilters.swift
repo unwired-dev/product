@@ -16,14 +16,17 @@
     var body: some View {
       let colors = MailColors(scheme: scheme)
       let diameter: CGFloat = compact ? 48 : 46
+      let activeSize: CGFloat = compact ? 36 : 32
       HStack(spacing: 0) {
         Button {
           scene.filtering.toggle()
         } label: {
           Image(systemName: "line.3.horizontal.decrease")
-            .font(.title3).foregroundStyle(scene.filtering ? .white : colors.primary)
-            .frame(width: diameter, height: diameter)
+            .font(scene.filtering ? .callout : .title3)
+            .foregroundStyle(scene.filtering ? .white : colors.primary)
+            .frame(width: activeSize, height: activeSize)
             .background(scene.filtering ? colors.accent : .clear, in: Circle())
+            .frame(width: diameter, height: diameter)
             .contentShape(Circle())
         }
         .accessibilityLabel(scene.catalog.text("filters.filter"))
@@ -33,10 +36,15 @@
             scene.editingFilters = true
           } label: {
             VStack(alignment: .leading, spacing: 0) {
-              Text(scene.catalog.text("filters.filteredBy")).font(.caption)
-              Text(summary).font(.subheadline.weight(.semibold))
+              Text(scene.catalog.text("filters.filteredBy")).fontWeight(.semibold)
+              HStack(spacing: 4) {
+                Text(summary)
+                Image(systemName: "chevron.down").font(.caption2).accessibilityHidden(true)
+              }
             }
-            .padding(.horizontal, 12).frame(maxWidth: compact ? .infinity : nil, minHeight: diameter)
+            .font(compact ? .caption : .footnote)
+            .padding(.leading, compact ? 2 : 0).padding(.trailing, compact ? 16 : 12)
+            .frame(minHeight: diameter)
             .contentShape(Rectangle())
           }
           .accessibilityLabel(scene.catalog.text("filters.filteredByLabel", values: ["label": summary]))
