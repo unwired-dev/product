@@ -126,9 +126,9 @@ import SwiftUI
     }
     guard let next = MacInbox(profile: id, connections: connections,
       sendable: identities.filter(\.available).map(\.id), defaultSender: identities.first(where: \.chosen)?.id,
-      outgoing: outgoing, restoring: place) else { return }
+      profileAddresses: identities.map(\.address), outgoing: outgoing, restoring: place) else { return }
     next.profiles = mail.profiles
-    next.collections = MailCollections(mail.collections, profile: id, workers: connections.flatMap(\.workers))
+    next.collections = mail.collections[id]
     next.pinsChanged = { [weak mail] in mail?.pinsChanged() }
     next.respond = { [weak self] in self?.respond($0) }
     next.moveTo = { [weak self] in self?.openMovePicker() }

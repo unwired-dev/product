@@ -6,13 +6,14 @@ struct CommandPanel: View {
   @Bindable var host: DesktopWindow
   let height: CGFloat
   @State private var search = ""
-  @State private var selected = 0
+  @State private var selected: String?
+  @State private var hovered: String?
   @FocusState private var focused: Bool
   @Environment(\.colorScheme) private var scheme
   private var catalog: InterfaceCatalog { UnwiredMac.shared.catalog }
 
   private struct Entry {
-    let section, title, hint, symbol: String
+    let id, section, title, hint, symbol: String
     var disabled = false
     var destructive = false
     var picker = false
@@ -43,7 +44,7 @@ struct CommandPanel: View {
       let title = catalog.text(key)
       let keywords = words.map { catalog.text("commands.keywords." + $0) } ?? ""
       guard matches(title + " " + keywords) else { return }
-      rows.append(Entry(section: section, title: title, hint: hint, symbol: Self.symbols[key] ?? "command",
+      rows.append(Entry(id: key, section: section, title: title, hint: hint, symbol: Self.symbols[key] ?? "command",
         disabled: disabled,
         destructive: destructive, picker: picker, run: run))
     }
@@ -51,7 +52,7 @@ struct CommandPanel: View {
     if let target = host.moveSelection {
       guard let inbox = host.inbox, target == inbox.selectedID else { return [] }
       for folder in inbox.destinations where matches(folder.name) {
-        rows.append(Entry(section: inbox.receivingAddress ?? "", title: folder.name, hint: "", symbol: "folder") {
+        rows.append(Entry(id: "folder:" + folder.id, section: inbox.receivingAddress ?? "", title: folder.name, hint: "", symbol: "folder") {
           guard host.inbox === inbox else { return }
           inbox.move(folder, selection: target)
         })
@@ -136,7 +137,7 @@ struct CommandPanel: View {
   }
 
   private func invoke(_ entry: Entry) {
-    guard !entry.disabled, host.window.isKeyWindow, !host.blocked else { return }
+    guard host.palette, !stale, !entry.disabled, host.window.isKeyWindow, !host.blocked else { return }
     if entry.picker { search = ""; focused = true } else { host.palette = false }
     entry.run()
   }
@@ -170,7 +171,7 @@ struct CommandPanel: View {
           .textFieldStyle(.plain)
           .focused($focused)
           .onExitCommand(perform: escape)
-          .onSubmit { if rows.indices.contains(selected) { invoke(rows[selected]) } }
+          .onSubmit { if let entry = rows.first(where: { $0.id == selected }) { invoke(entry) } }
           .onKeyPress(.downArrow) { step(rows, by: 1); return .handled }
           .onKeyPress(.upArrow) { step(rows, by: -1); return .handled }
         if !standalone {
@@ -196,18 +197,18 @@ struct CommandPanel: View {
           ScrollViewReader { proxy in
             ScrollView {
               VStack(alignment: .leading, spacing: 0) {
-                ForEach(rows.indices, id: \.self) { i in
+                ForEach(Array(rows.enumerated()), id: \.element.id) { i, entry in
                   if groups.contains(i) {
                     if i != 0 { Divider().padding(.horizontal, 8).frame(height: 12) }
                     Text(rows[i].section).lineLimit(1).font(.caption.weight(.semibold))
                       .foregroundStyle(.secondary).padding(.horizontal, 10).frame(height: 24)
                   }
-                  row(rows[i], at: i).id(i)
+                  row(entry).id(entry.id)
                 }
               }
             }
             .frame(height: min(moving ? height - 38 : height, CGFloat(rows.count * 28 + groups.count * 36 - 12)))
-            .onChange(of: selected) { proxy.scrollTo(selected) }
+            .onChange(of: selected) { if let selected { proxy.scrollTo(selected) } }
           }
         }
         Divider().padding(.horizontal, 8)
@@ -221,9 +222,9 @@ struct CommandPanel: View {
     }
     .buttonStyle(.plain)
     .onAppear { focused = true }
-    .onChange(of: rows.map { $0.title + $0.hint }, initial: true) {
-      selected = rows.firstIndex { !$0.disabled } ?? 0
-    }
+    // A background edit can make Send available. Only user input may retarget Return.
+    .onChange(of: search, initial: true) { selected = rows.first { !$0.disabled }?.id }
+    .onChange(of: moving) { selected = rows.first { !$0.disabled }?.id }
     .onChange(of: host.inbox?.selectedID) { stale = true }
     .onChange(of: host.inbox.map(ObjectIdentifier.init)) { stale = true }
     .onChange(of: host.composer.map(ObjectIdentifier.init)) { stale = true }
@@ -231,10 +232,10 @@ struct CommandPanel: View {
 
   private func step(_ rows: [Entry], by direction: Int) {
     guard !rows.isEmpty else { return }
-    var next = selected
+    var next = rows.firstIndex { $0.id == selected } ?? (direction > 0 ? -1 : 0)
     for _ in rows {
       next = (next + direction + rows.count) % rows.count
-      if !rows[next].disabled { selected = next; return }
+      if !rows[next].disabled { selected = rows[next].id; return }
     }
   }
 
@@ -243,8 +244,8 @@ struct CommandPanel: View {
       : Color(red: 106/255, green: 110/255, blue: 120/255)
   }
 
-  private func row(_ entry: Entry, at index: Int) -> some View {
-    let active = index == selected && !entry.disabled
+  private func row(_ entry: Entry) -> some View {
+    let active = entry.id == selected && !entry.disabled
     let spoken = entry.hint.replacingOccurrences(of: "⌘", with: catalog.text("shortcuts.key.command") + " ")
       .replacingOccurrences(of: "⇧", with: catalog.text("shortcuts.key.shift") + " ")
       .replacingOccurrences(of: "⌫", with: catalog.text("shortcuts.key.delete"))
@@ -258,12 +259,15 @@ struct CommandPanel: View {
       }
       .padding(.horizontal, 10).frame(height: 28).contentShape(Rectangle())
       .foregroundStyle(active ? Color.white : entry.destructive ? .red : .primary)
-      .background(active ? accent : .clear, in: .rect(cornerRadius: 6))
+      .background(active ? accent : hovered == entry.id ? Color.secondary.opacity(0.1) : .clear, in: .rect(cornerRadius: 6))
     }
     .accessibilityLabel(entry.title)
     .accessibilityValue(spoken)
     .disabled(entry.disabled)
-    .onHover { if $0 && !entry.disabled { selected = index } }
+    .onHover { inside in
+      if inside && !entry.disabled { hovered = entry.id }
+      else if hovered == entry.id { hovered = nil }
+    }
     .accessibilityAddTraits(active ? .isSelected : [])
   }
 }

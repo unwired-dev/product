@@ -70,7 +70,11 @@ import Observation
           case .account(let current) = try adapter.state(), !current.pendingDevice,
           refresh.matches(account: current.account, scopes: try session.stores(current, adapter).map(\.scope))
         else { mail = nil; return }
-        if mail?.refresh === refresh, mail?.assistance === session.assistance { return }
+        // Activation and reconnect both publish the refreshed session, including when workers are reused.
+        if mail?.refresh === refresh, mail?.assistance === session.assistance {
+          mail?.synchronizeCollections()
+          return
+        }
         let account = current.account
         let windows = try adapter.macWindows(account: account)
         var profiles = ["default": session.catalog.text("profiles.primary")]
@@ -84,6 +88,7 @@ import Observation
         // Drafts from removed mailboxes still belong to the Default Profile.
         mail = MacMail(refresh: refresh, connections: connections, identities: windows.identities,
           profiles: profiles, startupProfile: "default", places: windows.places, collections: try adapter.collections(account: account), assistance: session.assistance)
+        mail?.synchronizeCollections()
       } catch { mail = nil }
     }
   #endif
@@ -93,7 +98,7 @@ import Observation
   private(set) var version = 0
   enum Recovery { case idle, checking, pending }
   var recovery = Recovery.idle
-  let collections: any CollectionOperations
+  let collections: [String: MailCollections]
   let refresh: RefreshCoordinator
   fileprivate let assistance: AssistanceSettings?
   let connections: [InboxConnection]
@@ -118,7 +123,9 @@ import Observation
   fileprivate init(refresh: RefreshCoordinator, connections: [InboxConnection], identities: [MacIdentity], profiles: [String: String],
     startupProfile: String, places: MacWindowPlaces, collections: any CollectionOperations, assistance: AssistanceSettings? = nil)
   {
-    self.collections = collections
+    self.collections = Dictionary(uniqueKeysWithValues: profiles.keys.map { profile in
+      (profile, MailCollections(collections, profile: profile, workers: refresh.workers))
+    })
     self.refresh = refresh
     self.connections = connections
     self.identities = identities
@@ -133,7 +140,35 @@ import Observation
     connection.workers.first?.scope.profile ?? "personal"
   }
 
-  func pinsChanged() { version += 1 }
+  func pinsChanged() {
+    version += 1
+    #if REGISTRATION
+      synchronizeCollections()
+    #endif
+  }
+
+  #if REGISTRATION
+    @ObservationIgnored private var syncing = false
+    @ObservationIgnored private var syncAgain = false
+
+    // Serialize passes across Profiles because they share one encrypted collection document.
+    func synchronizeCollections() {
+      guard !syncing else { syncAgain = true; return }
+      syncing = true
+      Task {
+        defer { syncing = false }
+        repeat {
+          syncAgain = false
+          for collection in collections.values {
+            guard MacRuntime.shared.mail === self else { return }
+            // Offline edits stay committed for the next activation or reconnect.
+            try? await collection.synchronize()
+          }
+          version += 1
+        } while syncAgain
+      }
+    }
+  #endif
 
   enum DraftSource {
     case new(String)

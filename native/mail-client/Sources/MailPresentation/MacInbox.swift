@@ -72,6 +72,7 @@
     public let outgoing: MacOutgoing?
     private let sendable: [String]
     private let defaultSender: String?
+    private let profileAddresses: [String]
     private var index: Int
     private var pending: MacPlace.Selection?
     private(set) var model: InboxModel
@@ -138,19 +139,20 @@
       else { throw DraftFailure.stale }
       let reader = try await coordinator.responseReader(selection, transfer: transfer)
       guard coordinator === model.window, selectedID == selection,
-        kind != .forward || (reader.attachmentFailure == nil && (message.attachment != true || !reader.attachments.isEmpty))
+        let headers = reader.responseFields, kind != .forward || reader.attachmentInventoryComplete
       else { await reader.close(); throw DraftFailure.unavailable }
       let sender = Draft.Sender(connection: selection.thread.scope.connection.id, address: address)
       let draft = sender.response(kind, message: message.id, thread: message.threadId.isEmpty ? nil : message.threadId,
-        subject: message.subject, headers: reader.responseFields, received: message.receivedAt,
-        readable: reader.body.plainText, identities: connections.dropFirst().map(\.address), files: reader.attachments)
+        subject: message.subject, headers: headers, received: message.receivedAt,
+        readable: reader.body.plainText, identities: profileAddresses, files: reader.attachments)
       return (draft, reader)
     }
     public var printMessage: () -> Void = {}
     public var invalidatePlace: () -> Void = {}
 
     public init?(profile: String, connections: [InboxConnection], sendable: [String]? = nil,
-      defaultSender: String? = nil, outgoing: MacOutgoing? = nil, restoring place: MacPlace? = nil) {
+      defaultSender: String? = nil, profileAddresses: [String]? = nil,
+      outgoing: MacOutgoing? = nil, restoring place: MacPlace? = nil) {
       let account = connections.first?.workers.first?.scope.account
       guard !profile.isEmpty, outgoing == nil || outgoing?.profile == profile,
         !connections.isEmpty || outgoing != nil,
@@ -162,6 +164,7 @@
       self.outgoing = outgoing
       self.sendable = sendable ?? connections.compactMap { $0.workers.first?.scope.connection.id }
       self.defaultSender = defaultSender
+      self.profileAddresses = profileAddresses ?? connections.map(\.address)
       let items = [InboxConnection(readOnlyInboxes: connections)] + connections
       self.connections = items
       let saved = place?.profile == profile ? place : nil

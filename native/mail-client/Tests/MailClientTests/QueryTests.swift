@@ -10,6 +10,7 @@ import Testing
 private struct Offline: GmailHistoryStore, CachedBodyStore {
   let scope: MailboxScope
   let failure: MailboxFailure?
+  var cachedResponse: String?
 
   init(_ connection: String, account: String = "test", profile: String = "personal", failure: MailboxFailure? = nil) {
     self.failure = failure
@@ -45,7 +46,7 @@ private struct Offline: GmailHistoryStore, CachedBodyStore {
     if id == "old" { throw MailboxFailure.unavailable }
     if id == "older" { return nil }
     if id == "new" { return #"{"version":2,"id":"new","excluded":true,"text":"invoice"}"# }
-    return #"{"version":2,"id":"returned","headers":{"from":"oliver@example.org","to":"home@example.org, guest@example.org"},"attachments":[],"text":"plain","html":"<p>Invoice</p><p hidden>private</p>"}"#
+    return cachedResponse ?? #"{"version":2,"id":"returned","headers":{"from":"oliver@example.org","to":"home@example.org, needs-auth@example.org, guest@example.org"},"attachments":[],"text":"plain","html":"<p>Invoice</p><p hidden>private</p>"}"#
   }
 
   func commit(document: String, expectedRevision: MailboxRevision) throws(MailboxFailure) -> MailboxRevision {
@@ -912,12 +913,38 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     #expect(outgoing.folder == nil && inbox.sender == "other")
   }
 
+  private struct NoTransfer: RemoteImages {
+    func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
+  }
+
+  @Test(.timeLimit(.minutes(1))) @MainActor func macRefusesIncompleteResponseMetadata() async throws {
+    for kind in [Draft.Response.Kind.reply, .forward] {
+      var mailbox = Offline("home")
+      mailbox.cachedResponse = kind == .reply
+        ? #"{"version":2,"id":"returned","text":"legacy","attachments":[]}"#
+        : #"{"version":2,"id":"returned","text":"partial","headers":{"from":"oliver@example.org"}}"#
+      let home = InboxConnection(address: "home@example.org", worker: mailbox.worker()) {}
+      let inbox = try #require(MacInbox(profile: "personal", connections: [home]))
+      let subscription = Task { await inbox.observe() }
+      defer { subscription.cancel() }
+      try await waitFor { inbox.model.snapshot != nil }
+      let id = try #require(inbox.model.snapshot?.rows.first { $0.id.message == "returned" }?.id)
+      inbox.model.select(id)
+      try await waitFor { inbox.model.body != nil }
+      await #expect(throws: DraftFailure.unavailable) {
+        _ = try await inbox.response(kind, selection: id) { NoTransfer() }
+      }
+      #expect(inbox.selectedID == id)
+    }
+  }
+
   @Test(.timeLimit(.minutes(1))) @MainActor func macSelectionKeepsProfileSenderAndRefreshesAllMailboxes() async throws {
     var refreshed = [String]()
     let home = InboxConnection(address: "home@example.org", worker: Offline("home").worker()) { refreshed.append("home") }
     let other = InboxConnection(address: "other@example.org", worker: Offline("other").worker()) { refreshed.append("other") }
     let inbox = try #require(MacInbox(profile: "personal", connections: [home, other],
-      sendable: ["home", "other"], defaultSender: "other"))
+      sendable: ["home", "other"], defaultSender: "other",
+      profileAddresses: [home.address, other.address, "NEEDS-AUTH@example.org"]))
     let subscription = Task { await inbox.observe() }
     defer { subscription.cancel() }
     try await waitFor { inbox.model.snapshot?.coverage.count == 2 }
@@ -928,13 +955,15 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     try await waitFor { inbox.allows(.replyAll) }
     #expect(inbox.sender == "other")
     #expect(!inbox.allows(.toggleRead) && !inbox.allows(.moveTo))
-    struct NoTransfer: RemoteImages {
-      func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
-    }
     let (reply, reader) = try await inbox.response(.replyAll, selection: row.id) { NoTransfer() }
     await reader.close()
     #expect(reply.connection == "home" && reply.from == "home@example.org")
     #expect(reply.to.map(\.address) == ["oliver@example.org", "guest@example.org"])
+    // Gmail's multipart hint can be true even when the complete inventory has no files.
+    #expect(row.message.attachment == true)
+    let (forward, source) = try await inbox.response(.forward, selection: row.id) { NoTransfer() }
+    await source.close()
+    #expect(forward.response?.kind == .forward && forward.attachments == nil)
     inbox.model.zoom = 150
     inbox.model.select(nil)
     #expect(inbox.model.zoom == nil)

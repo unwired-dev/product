@@ -20,7 +20,8 @@ public actor MessageReader {
     var scope: MailboxScope { worker.scope }
   }
   nonisolated let context: Context?
-  package nonisolated let responseFields: [String: String]
+  package nonisolated let responseFields: [String: String]?
+  package nonisolated let attachmentInventoryComplete: Bool
   nonisolated let messageID: String?
   public nonisolated let invitation: Invitation?
   public nonisolated let unreadableInvitation: Bool
@@ -50,7 +51,7 @@ public actor MessageReader {
   private var budget: ImageBudget
 
   init(
-    body: ReaderBody, sender: String?, attachments: [ReceivedAttachment] = [],
+    body: ReaderBody, sender: String?, attachments: [ReceivedAttachment]? = nil,
     attachmentFailure: MailboxFailure? = nil, downloads: Downloads? = nil,
     context: Context? = nil, calendar: String? = nil, headers: ActionHeaders? = nil,
     transfer: @escaping @Sendable () -> any RemoteImages,
@@ -63,11 +64,12 @@ public actor MessageReader {
     unreadableInvitation = calendar != nil && invitation == nil
     var fields = headers
     if fields?.from == nil { fields?.from = sender }
-    responseFields = fields?.responseFields ?? [:]
+    responseFields = fields?.responseFields
     unsubscribe = fields?.offer
     self.body = body
     self.sender = sender
-    self.attachments = attachments
+    self.attachments = attachments ?? []
+    attachmentInventoryComplete = attachments != nil && attachmentFailure == nil
     self.attachmentFailure = attachmentFailure
     self.downloads = downloads
     self.makeTransfer = transfer

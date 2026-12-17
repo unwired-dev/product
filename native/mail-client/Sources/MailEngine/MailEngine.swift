@@ -2,7 +2,8 @@ import Foundation
 import MailContent
 import MailDomain
 
-typealias ReaderContent = (ReaderBody, [ReceivedAttachment], MailboxFailure?, String?, ActionHeaders?)
+// A missing attachment inventory cannot be forwarded as a confirmed empty list.
+typealias ReaderContent = (ReaderBody, [ReceivedAttachment]?, MailboxFailure?, String?, ActionHeaders?)
 
 struct CachedBody: Codable {
   struct Image: Codable {
@@ -107,7 +108,7 @@ extension MailboxWorker {
     let saved = cached?.presentation()
     try Task.checkCancellation()
     guard let graph else {
-      let fallback: ReaderContent? = saved.map { ($0.body, cached?.attachments ?? [], nil, cached?.calendar, cached?.headers) }
+      let fallback: ReaderContent? = saved.map { ($0.body, cached?.attachments, nil, cached?.calendar, cached?.headers) }
       // Older text-only cache entries lack action headers. Reading their text
       // does not require fetching attachment or action metadata.
       if let fallback, cached?.headers == nil ? !actions : saved?.complete == true { return fallback }
@@ -119,7 +120,7 @@ extension MailboxWorker {
           let body = try await reads.body(key, scope: scope) { try await self.gmailBody(message) }
           try Task.checkCancellation()
           guard let body, try await !bodyAccess(row, in: inbox).cacheOnly else { throw MailboxFailure.invalidated }
-          return (body.presentation().body, body.attachments ?? [], nil, body.calendar, body.headers)
+          return (body.presentation().body, body.attachments, nil, body.calendar, body.headers)
         } catch let failure as MailboxFailure {
           switch failure {
           case .unavailable, .authorizationRequired, .gmailLimit: break
@@ -169,9 +170,9 @@ extension MailboxWorker {
     // Older v2 descriptors have only the MIME path. Refresh them before
     // offering a download so a replacement at that path cannot be opened.
     let identified = cached?.attachments?.allSatisfy { GraphReader.valid($0.providerID ?? "") } == true
-    let files = identified ? (cached?.attachments ?? []) : []
+    let files = identified ? cached?.attachments : nil
     let fallback = saved?.body
-    let readable = fallback?.rich != nil || fallback?.plainText.isEmpty == false || !files.isEmpty
+    let readable = fallback?.rich != nil || fallback?.plainText.isEmpty == false || files?.isEmpty == false
     let complete = readable && identified && saved?.complete == true
     if let fallback, readable, access.cacheOnly || complete && (!actions || cached?.headers != nil) {
       return (fallback, files, nil, cached?.calendar, cached?.headers)
