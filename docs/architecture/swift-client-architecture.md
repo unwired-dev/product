@@ -320,6 +320,13 @@ to check links behind the selected words. If the text is identical, the editor
 keeps every original link. Hidden destinations stay out of the model input.
 Only the open preview holds the comparison.
 
+The open composer scopes review actions to the displayed request and phase.
+Editing the body while a text tool is running or awaiting acceptance discards
+its output and keeps the tool choice for Rewrite Again. A clarification has
+no output to discard. Edit Draft returns focus to the editor without asking
+the model again. Acceptance uses the editor’s Undo stack, and a later edit
+retires the shortcut to undo that replacement.
+
 The [synthetic cases](../../native/mail-client/Tests/MailClientTests/AssistanceTests.swift)
 and [hosted Keychain check](../../native/private-inbox/integration/SyncTests.swift)
 are separate from [physical qualification](../assistance-qualification.md).

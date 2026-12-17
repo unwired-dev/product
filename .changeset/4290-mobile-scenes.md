@@ -22,6 +22,6 @@ On iPhone and iPad, use Message Zoom in More to resize one formatted message or 
 
 In the Swift iPhone and iPad composer, type `/` at the start of a paragraph to choose a block style or attach a file. Type part of a command to narrow the list.
 
-The Swift client compares dates, times, amounts, numbers, links, addresses and quotes in a proposed rewrite with the selected Draft text on the device.
+The Swift client compares dates, times, amounts, numbers, links, addresses and quotes in a proposed rewrite with the selected Draft text on the device. Editing the Draft retires the suggestion, and accepting it registers one undoable edit.
 
 The Swift export service can save cached mail as readable EML files with a JSON manifest. It requires confirmation that the files will be unencrypted and never requests missing mail from a server.

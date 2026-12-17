@@ -86,7 +86,56 @@ import Observation
   private let settings: AssistanceSettings
   private let mailbox: MailboxScope?
   private let current: @MainActor () -> Bool
-  private var result = State.idle
+
+  // Only an edit tool can leave a dropped-result or Undo notice. The notice
+  // retains the tool, never the text or the discarded preview.
+  package struct Rewrite: Equatable {
+    package enum Phase: Equatable {
+      case working, failed(AssistanceFailure), preview(Preview), dropped, applied
+    }
+
+    package let id = UUID()
+    package let tool: WritingTool
+    package let phase: Phase
+  }
+
+  private var review: Rewrite?
+
+  package var rewrite: Rewrite? {
+    if review != nil && !enabled { cancel() }
+    return review
+  }
+
+  private func reviewResult(for tool: WritingTool) {
+    switch result {
+    case .working: review = Rewrite(tool: tool, phase: .working)
+    case .failed(let reason): review = Rewrite(tool: tool, phase: .failed(reason))
+    case .preview(let preview): review = Rewrite(tool: tool, phase: .preview(preview))
+    default: review = nil
+    }
+  }
+
+  package func draftChanged(bodyChanged: Bool) {
+    let previous = review
+    cancel()
+    guard bodyChanged, let previous else { return }
+    switch previous.phase {
+    case .working, .preview: review = Rewrite(tool: previous.tool, phase: .dropped)
+    case .dropped: review = previous
+    case .failed, .applied: break
+    }
+  }
+
+  package func applied(_ tool: WritingTool) {
+    guard enabled else { return }
+    review = Rewrite(tool: tool, phase: .applied)
+  }
+
+  private var result = State.idle {
+    didSet {
+      if let tool = review?.tool { reviewResult(for: tool) }
+    }
+  }
   @ObservationIgnored private(set) var task: Task<Void, Never>?
 
   fileprivate init(
@@ -163,6 +212,7 @@ import Observation
 
   package func draft(_ draft: Draft, selection: Range<Int>, action: DraftAssistance) {
     request { try .draft(draft, selection: selection, action: action) }
+    if case .edit(let tool) = action { reviewResult(for: tool) }
   }
 
   private func request(_ capture: () throws -> AssistanceInput) {

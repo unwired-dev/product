@@ -78,8 +78,15 @@ final class BodyEditor: NSObject {
   }
 
   func changed(replacing range: NSRange? = nil) {
-    model?.assistance?.cancel()
-    guard mounted, selectionEnd != nil, let model else { return }
+    guard mounted, selectionEnd != nil, let model else {
+      model?.assistance?.cancel()
+      return
+    }
+    // Invalidate before validation. A rejected paste can be undone before
+    // the next view update and must not revive the discarded suggestion.
+    if let assistance = model.assistance, !text.utf8.elementsEqual(model.draft.body.text.utf8) {
+      assistance.draftChanged(bodyChanged: true)
+    }
     let undo = view.undoManager
     if undo?.isUndoing != true && undo?.isRedoing != true {
       let previous = model.draft.body

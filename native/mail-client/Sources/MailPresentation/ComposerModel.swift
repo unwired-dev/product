@@ -101,6 +101,9 @@ import Observation
 
   public func assist(_ action: DraftAssistance) {
     guard let assistance, assistance.enabled, let selection = editor.selection else { return }
+    #if os(iOS)
+      if case .edit = action, mobileOwner?.compact == false { expanded = true }
+    #endif
     assistance.draft(draft, selection: selection, action: action)
   }
 
@@ -113,6 +116,39 @@ import Observation
     edit { caret = try $0.apply(live) }
     if draft != old { editor.replace(body: old.body, caret: caret) }
     assistance.cancel()
+  }
+
+  var rewrite: AssistanceSession.Rewrite? { assistance?.rewrite }
+
+  enum ReviewAction { case close, editDraft, retry, apply, undo }
+
+  func respond(to displayed: AssistanceSession.Rewrite, with action: ReviewAction) {
+    guard let assistance, let live = rewrite, live.id == displayed.id else { return }
+    switch (action, live.phase) {
+    case (.close, _): assistance.cancel()
+    case (.editDraft, .failed(.clarification)):
+      assistance.cancel()
+      #if os(macOS)
+        editor.view.window?.makeFirstResponder(editor.view)
+      #else
+        editor.view.becomeFirstResponder()
+      #endif
+    case (.retry, .failed(.clarification)), (.retry, .failed(.ineligible)),
+      (.retry, .failed(.refused)), (.retry, .failed(.language)):
+      break
+    case (.retry, .failed), (.retry, .dropped), (.retry, .preview):
+      guard hasVisibleText(draft.body.text) else { return }
+      assist(.edit(live.tool))
+    case (.apply, .preview(let preview)):
+      let previous = draft.body
+      accept(preview)
+      if draft.body != previous { assistance.applied(live.tool) }
+    case (.undo, .applied):
+      guard let undo = editor.view.undoManager, undo.canUndo else { return }
+      assistance.cancel()
+      undo.undo()
+    default: break
+    }
   }
 
   public func placement(compact: Bool) -> Placement {

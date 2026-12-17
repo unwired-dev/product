@@ -6,7 +6,11 @@ import Observation
 // edit starts the journal deadline, so continuous typing cannot postpone it.
 @Observable @MainActor public final class DraftSession {
   public private(set) var value: Draft {
-    didSet { assistance?.cancel() }
+    didSet {
+      assistance?.draftChanged(
+        bodyChanged: oldValue.id == value.id && oldValue.connection == value.connection
+          && oldValue.body != value.body)
+    }
   }
   public private(set) var assistance: AssistanceSession?
 

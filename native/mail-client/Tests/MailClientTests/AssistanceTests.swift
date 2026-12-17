@@ -192,6 +192,103 @@ import Testing
 #if os(macOS)
   import AppKit
 
+  @Test(.timeLimit(.minutes(1))) @MainActor func rewriteFollowsTheOpenEditor() async throws {
+    _ = NSApplication.shared
+    let sender = Draft.Sender(connection: "home", address: "me@example.org")
+    var draft = sender.message()
+    draft.body = Draft.paragraphs("Open example.org/pay")
+    draft.body[0].spans?[0].link = "https://example.org/pay"
+    let repository = DraftRepository(DraftFixture())
+    _ = try await repository.create(draft, profile: "personal")
+    let editor = try await repository.open(id: draft.id, profile: "personal")
+    let fixture = AssistanceFixture()
+    fixture.allowed = ["personal"]
+    let settings = fixture.settings
+    let model = ComposerModel(session: editor, senders: [sender], assistance: settings) { _ in
+      Issue.record("Unexpected Send")
+    }
+    let session = try #require(model.assistance)
+    let window = NSWindow(
+      contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    model.editor.mount()
+    let body = model.editor.view
+    window.contentView = body
+    let undo = try #require(body.undoManager)
+    fixture.unavailable = .clarification
+    model.assist(.edit(.shorten))
+    await session.task?.value
+    let clarification = try #require(model.rewrite)
+    #expect(clarification.phase == .failed(.clarification))
+    model.respond(to: clarification, with: .retry)
+    #expect(model.rewrite == clarification && session.task == nil)
+    model.respond(to: clarification, with: .editDraft)
+    #expect(model.rewrite == nil && window.firstResponder === body)
+    #expect(fixture.inputs.isEmpty && session.task == nil && !undo.canUndo)
+    #expect(model.draft == draft)
+    fixture.unavailable = nil
+    fixture.holdResponse = true
+    model.assist(.edit(.shorten))
+    let pending = session.task
+    while fixture.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
+    let working = try #require(model.rewrite)
+    model.respond(to: clarification, with: .close)
+    #expect(model.rewrite == working)
+    body.string = "New text"
+    model.editor.changed()
+    fixture.resume()
+    await pending?.value
+    let dropped = try #require(model.rewrite)
+    #expect(dropped.phase == .dropped && fixture.cancelled)
+    model.respond(to: working, with: .close)
+    #expect(model.rewrite == dropped)
+    fixture.holdResponse = false
+    model.respond(to: dropped, with: .retry)
+    await session.task?.value
+    let ready = try #require(model.rewrite)
+    #expect(ready.tool == .shorten)
+    #expect(fixture.inputs.last == #"{"authoredText":"New text","operation":"shorten"}"#)
+    let original = model.draft
+    // Finish the typing event before activating the card button.
+    if undo.groupingLevel == 1 { undo.endUndoGrouping() }
+    model.respond(to: ready, with: .apply)
+    #expect(model.draft.body.text == fixture.answer)
+    let applied = try #require(model.rewrite)
+    #expect(applied.phase == .applied)
+    model.respond(to: applied, with: .undo)
+    #expect(model.draft.body == original.body && body.string == "New text")
+    model.respond(to: ready, with: .apply)
+    #expect(model.rewrite == nil && model.draft.body == original.body)
+    model.assist(.edit(.friendly))
+    await session.task?.value
+    let suggestion = try #require(model.rewrite)
+    try settings.setEnabled(false, profile: "personal")
+    try settings.setEnabled(true, profile: "personal")
+    model.respond(to: suggestion, with: .apply)
+    #expect(model.rewrite == nil && model.draft.body == original.body)
+
+    model.assist(.edit(.neutral))
+    await session.task?.value
+    let obsolete = try #require(model.rewrite)
+    // An unsupported native insertion cannot enter the Draft. Returning to the
+    // old text must not make the earlier suggestion applicable again.
+    body.string = "\u{fffc}"
+    model.editor.changed()
+    body.string = original.body.text
+    model.editor.changed()
+    model.respond(to: obsolete, with: .apply)
+    #expect(model.draft.body == original.body)
+    body.string = ""
+    model.editor.changed()
+    let empty = try #require(model.rewrite)
+    #expect(empty.phase == .dropped)
+    model.respond(to: empty, with: .retry)
+    #expect(model.rewrite == empty && session.task == nil)
+    model.tearDown()
+    #expect(model.rewrite == nil)
+  }
+
   @Test(.timeLimit(.minutes(1))) @MainActor func assistanceRejectsStaleDraftAndUndo() async throws {
     _ = NSApplication.shared
     let sender = Draft.Sender(connection: "home", address: "me@example.org")
