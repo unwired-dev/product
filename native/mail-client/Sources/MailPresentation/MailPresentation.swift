@@ -90,6 +90,7 @@ import Observation
         guard let self, window === coordinator else { return }
         let subject = selected?.message.subject
         snapshot = value
+        if value.spamRejected { failed = true }
         loadedQuery = query
         if !saving { archived = ready }
         if subject != selected?.message.subject { assistance?.cancel() }

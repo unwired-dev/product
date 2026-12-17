@@ -70,6 +70,7 @@ struct Pending: Codable, Equatable, Sendable {
         return add.count == 1 && custom.contains(add[0]) && remove.count <= 1
           && remove.allSatisfy { custom.contains($0) || $0 == "INBOX" }
       case .restore:
+        if add.isEmpty && remove == ["SPAM"] { return true }
         return add == ["INBOX"] && remove.count <= 1
           && remove.allSatisfy { custom.contains($0) || ["SPAM", "TRASH"].contains($0) }
       default:

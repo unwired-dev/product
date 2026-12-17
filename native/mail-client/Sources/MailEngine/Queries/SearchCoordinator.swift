@@ -452,6 +452,10 @@ extension SearchCoordinator {
         }
         guard parts.count == shown.count else { continue }
         current = MailboxProjection(parts: shown.compactMap { parts[$0.scope] }, subscription: token, pages: pages)
+        if case .snapshot(let snapshot) = update, snapshot.rejected != nil,
+          let source = sources[snapshot.revision.scope] {
+          current.spamRejected = await source.worker.takeSpamFailure(in: source.inbox)
+        }
         let ready = await canUndo()
         try check(token)
         await show(current, ready)
@@ -466,6 +470,9 @@ extension SearchCoordinator {
       try check(request)
       do {
         try await worker.reconnect()
+        if let source = sources[worker.scope], await worker.takeSpamFailure(in: source.inbox) {
+          failures[worker.scope] = .unavailable
+        }
         if let observer, sources[worker.scope] == nil {
           let source = try await open(worker, token: request)
           observer.yield(.subscribe(source))

@@ -779,7 +779,7 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   await window.close()
 }
 
-@Test func gmailSpamRefusesNewDraftOnReplay() async throws {
+@Test(arguments: [true, false]) func gmailSpamRefusesNewDraftOnReplay(undo: Bool) async throws {
   let gmail = Gmail(count: 1)
   let worker = await gmail.worker()
   try await worker.refresh()
@@ -787,10 +787,44 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   let row = try #require(try await window.project(.inboxes).rows.first)
   try await window.select([row.id])
   #expect(try await window.apply(.spam).changed == 1)
+  let other = try SearchCoordinator(account: gmail.scope.account, profile: "personal", workers: [worker])
+  _ = try await other.project(.inboxes)
+  if undo { #expect(try await window.undo().changed == 1) }
   await gmail.change(["1"], to: ["DRAFT"], event: "labelsAdded")
   try await worker.reconnect()
   #expect(await gmail.effects == 0)
   #expect(await gmail.state("1") == ["DRAFT"])
+  #expect(try await other.reconnect().isEmpty)
+  let failures = try await window.reconnect()
+  #expect(failures.isEmpty == undo)
+  #expect(try await window.reconnect().isEmpty)
+  await other.close()
+  await window.close()
+}
+
+@Test func gmailSpamUndoKeepsHiddenSentSiblingOutOfInbox() async throws {
+  let gmail = Gmail(count: 2)
+  await gmail.groupThreads()
+  await gmail.change(["2"], to: ["SENT"], event: "labelsAdded")
+  func message(_ id: String, _ label: String) -> InboxMessage {
+    InboxMessage(id: id, threadId: "conversation", sender: "Pat", address: "pat@example.org",
+      subject: "Letter \(id)", preview: "", receivedAt: "2026-10-10T12:00:00.123Z",
+      labels: [label], recipients: nil, attachment: false, list: nil)
+  }
+  let state = InboxState(messages: [message("1", "INBOX")], checkpoint: .init(historyId: "2"),
+    views: [.init(label: "SENT", messages: [message("2", "SENT")])])
+  _ = try await gmail.commit(document: state.encoded(over: nil), expectedRevision: gmail.read().revision)
+  let window = try SearchCoordinator(account: gmail.scope.account, profile: "personal", workers: [await gmail.worker()])
+  let row = try #require(try await window.project(.inboxes).rows.first)
+  try await window.select([row.id])
+  let result = try await window.apply(.spam)
+  #expect(result.changed == 2 && result.hasUndo)
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await gmail.state("2").contains("SPAM"))
+  #expect(try await window.undo().changed == 2)
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await gmail.state("1").contains("INBOX"))
+  #expect(await gmail.state("2") == ["SENT"])
   await window.close()
 }
 
@@ -885,6 +919,50 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     try await waitFor { model.snapshot?.rows.first?.savedBody == true }
     #expect(model.selection == nil && model.loadedQuery == "subject:Styled")
     await other.close()
+  }
+
+  @Test func graphSpamSkipsLegacySentDraftAndRefusesLiveDraft() async throws {
+    let store = try Outlook(junk: true)
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let owner = MailboxOwner(store.scope, profile: "personal")
+    let base = await store.read()
+    var state = try InboxState.decode(base.document, owner: owner, graph: true)
+    let first = try #require(state.messages.first)
+    let legacy = InboxMessage(id: "legacy", threadId: first.threadId, sender: first.sender, address: first.address,
+      subject: "Unsent", preview: "", receivedAt: first.receivedAt, labels: ["SENT"],
+      recipients: [], attachment: nil, list: nil)
+    state.views = [.init(label: "SENT", messages: [legacy])]
+    _ = try await store.commit(document: state.encoded(over: base.document), expectedRevision: base.revision)
+    let window = try SearchCoordinator(account: store.scope.account, profile: "personal", workers: [worker])
+    let row = try #require(try await window.project(.inboxes).rows.first { $0.message.id == first.id })
+    try await window.select([row.id])
+    #expect(try await window.apply(.spam).changed == 1)
+    try await store.command("draft")
+    try await worker.reconnect()
+    #expect(await store.writes == 0)
+    await window.close()
+    await store.close()
+  }
+
+  @Test func graphSpamUndoUsesTheOriginalFolder() async throws {
+    let store = try Outlook(junk: true)
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let inbox = try await worker.open(profile: "personal")
+    var updates = inbox.snapshots.makeAsyncIterator()
+    let row = try #require(await updates.next()?.rows.first)
+    try await worker.organize(.archive, row, in: inbox)
+    try await worker.reconnect()
+    let archived = try #require(try await worker.folder("ARCHIVE", in: inbox).first { $0.message.id == row.message.id })
+    let receipt = try #require(try await worker.organize(.spam, archived, in: inbox))
+    try await worker.reconnect()
+    #expect(try await worker.folder("SPAM", in: inbox).contains { $0.message.id == row.message.id })
+    try await worker.undo(receipt, in: inbox)
+    try await worker.reconnect()
+    #expect(try await worker.folder("ARCHIVE", in: inbox).contains { $0.message.id == row.message.id })
+    await worker.close(inbox)
+    await store.close()
   }
 
   @Test func graphMoveSupersedesAnotherWindowsRestore() async throws {

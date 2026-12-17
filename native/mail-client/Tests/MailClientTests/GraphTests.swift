@@ -26,7 +26,7 @@
     private(set) var writes = 0
     private(set) var bytes: Data?
 
-    init(messages: Int = 4, pageSize: Int = 2, scope: MailboxScope? = nil) throws {
+    init(messages: Int = 4, pageSize: Int = 2, scope: MailboxScope? = nil, junk: Bool = false) throws {
       self.scope = scope ?? MailboxScope(account: "test", connection: UUID().uuidString, epoch: "1", generation: "1")
       provider.executableURL = URL(filePath: "/usr/bin/env")
       provider.currentDirectoryURL = URL(filePath: #filePath).deletingLastPathComponent()
@@ -38,7 +38,7 @@
         import {decodeBodyDocument} from './src/body-document.ts'
         import {createSyntheticGraph} from './src/testing/graph-mailbox.ts'
         const graph = createSyntheticGraph({messages: \(messages), pageSize: \(pageSize), inboxName: 'Posteingang'})
-        graph.withoutFolder('junkemail')
+        if (!\(junk)) graph.withoutFolder('junkemail')
         graph.createFolder('Travel', graph.createFolder('Work'))
         const item = graph.deliver({subject:'Itinerary', categories:['Work'],
           body:{contentType:'html', content:'<p>Synthetic body.</p><img src="cid:ordinary">'},
@@ -48,6 +48,7 @@
         let refuseFiles = false
         let replaceFile = false
         let deliverAfterDelta = false
+        let draft = false
         for await (const line of createInterface({input:process.stdin})) {
           const {url,change,command,document,cache} = JSON.parse(line)
           try {
@@ -85,6 +86,7 @@
               continue
             }
             if (command === 'move') graph.move(item,'archive')
+            if (command === 'draft') draft = true
             if (command === 'categorize') graph.categorize(item,['Work','Elsewhere'])
             if (command === 'lost') graph.failModify({lost:true})
             if (command === 'denied') graph.failModify({status:403})
@@ -99,6 +101,9 @@
             }
             const result = url ? await graph.native.graphRequest(url,{})
               : change ? await graph.native.graphModify(change,{}) : {status:200,body:''}
+            if (draft && url?.includes('parentFolderId') && url.includes('isDraft')) {
+              result.body = JSON.stringify({...JSON.parse(result.body),isDraft:true})
+            }
             if (replaceFile && url?.includes('/attachments?')) {
               const listing = JSON.parse(result.body)
               listing.value[0].id = 'replacement'

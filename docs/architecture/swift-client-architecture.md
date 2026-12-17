@@ -1015,7 +1015,9 @@ only for writable messages outside Spam and Trash. The action includes
 eligible saved messages in the same Thread and mailbox, even when Search
 matches only one. Drafts are excluded, including on replay. Microsoft must
 report a Junk folder and IMAP must support moving to a single resolved Junk
-folder. Undo uses the same window and mailbox as the original move.
+folder. Undo withdraws unsent moves and restores each moved member to its
+original folder or Gmail labels. A permanent refusal reports a failure in
+the initiating window, including when a later reconnect drains the queue.
 
 New Message in the Inbox requires its mailbox to support sending. A reader
 covering the list prefers its own mailbox. For receive-only mail it uses

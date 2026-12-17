@@ -1,6 +1,11 @@
 import Foundation
 import MailDomain
 
+extension InboxMessage {
+  // IMAP ids include UIDVALIDITY, UID and the entire folder name, which may contain dots.
+  var imapFolder: String { String(id.split(separator: ".", maxSplits: 2).last ?? "") }
+}
+
 // Same encrypted v1 document and segment format as imap-model.ts. Unknown
 // top-level fields (including invitation responses) survive every commit.
 struct IMAPState: Codable, Sendable {
@@ -143,6 +148,10 @@ struct IMAPState: Codable, Sendable {
 
 extension [IMAPState.Folder] {
   // Choices are specific to this connection incarnation. Never persist them as LIST attributes.
+  func isDrafts(_ name: String) -> Bool {
+    contains { $0.name.utf8.elementsEqual(name.utf8) && $0.roles.contains("drafts") }
+  }
+
   func resolving(_ choices: [String: String]) -> Self {
     var result = self
     for role in ["junk", "trash"] {

@@ -12,6 +12,8 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
   private var revision = 0
   private var files = [String: String]()
   private var labels = [String: [String]]()
+  private var sharedThread: String?
+  func groupThreads() { sharedThread = "conversation" }
   private var destination = "Label_1"
   private var head = 1
   private var rejectCommit = false
@@ -141,7 +143,7 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
     }
     func metadata(_ id: String) -> GmailReply {
       guard let labels = labels[id] else { return GmailReply(status: 404, body: "") }
-      return json(["id": id, "threadId": id, "labelIds": labels,
+      return json(["id": id, "threadId": sharedThread ?? id, "labelIds": labels,
         "internalDate": String(1_797_242_400_000 + (tied[id] ?? Int(id)!) * 1000)])
     }
     switch request {

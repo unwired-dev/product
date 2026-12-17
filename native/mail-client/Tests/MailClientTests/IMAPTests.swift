@@ -48,6 +48,8 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
 
   func cancelOnReply() { cancelReply = true }
   func setFlags(_ values: [String]) { flags = values }
+  private var draftsRole = false
+  func markFiledAsDrafts() { draftsRole = true }
   func setFlags(_ values: [String], in folder: String, uid: UInt32) { overrides["\(uid).\(folder)"] = values }
   func undeleteBeforeExpunge() { clearBeforeExpunge = true }
   func allowMoves() { acceptsMoves = true }
@@ -120,6 +122,7 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
       ]
       if ambiguous { folders.append(["name": "Second", "attributes": ["\\Sent"]]) }
       if combined { folders[2]["attributes"] = ["\\Sent", "\\All"] }
+      if draftsRole { folders[2]["attributes"] = ["\\Drafts"] }
       if skipped {
         folders.remove(at: 1)
         return try json(["folders": folders, "skippable": ["s%v*D"]])
@@ -268,6 +271,37 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   try await worker.reconnect()
   #expect(await store.changes.isEmpty)
   #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+  await worker.close(inbox)
+}
+
+@Test func imapSpamChecksTheSourceFolderAtAdmissionAndReplay() async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved"])
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await worker.folder("Filed", in: inbox).first)
+  try await worker.organize(.spam, row, in: inbox)
+  await store.markFiledAsDrafts()
+  try await worker.reconnect()
+  #expect(await store.changes.isEmpty)
+  try await worker.refresh()
+  let current = try #require(try await worker.folder("Filed", in: inbox).first)
+  await #expect(throws: MailboxFailure.invalidated) { try await worker.organize(.spam, current, in: inbox) }
+  await worker.close(inbox)
+}
+
+@Test func imapSpamUndoTargetsTheOriginalSentFolder() async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved"])
+  await store.allowMoves()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await worker.folder("Filed", in: inbox).first)
+  let undo = try #require(try await worker.organize(.spam, row, in: inbox))
+  try await worker.reconnect()
+  try await worker.undo(undo, in: inbox)
+  let pending = try IMAPState.decode(await store.read().document).pending
+  #expect(pending?.first?.action.destination == "Filed")
   await worker.close(inbox)
 }
 

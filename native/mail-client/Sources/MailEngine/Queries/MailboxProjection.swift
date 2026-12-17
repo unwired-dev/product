@@ -83,7 +83,8 @@ public struct MailboxProjection: Sendable {
     var canArchive = false
     var canTrash = false
     var canSpam = false
-    var trashAndJunk = Set<String>()
+    var protectedFolders = Set<String>()
+    var graph = false
   }
 
   public internal(set) var rows = [Row]()
@@ -94,6 +95,7 @@ public struct MailboxProjection: Sendable {
     let index: Int
   }
   package internal(set) var nextPage: Page?
+  package internal(set) var spamRejected = false
   public var unread: Int { rows.count { $0.message.unread } }
   public var threads: [ThreadID: [Row]] { Dictionary(grouping: rows + online, by: \.id.thread) }
 }
@@ -141,7 +143,8 @@ extension MailboxProjection {
     guard let status = coverage.first(where: { $0.scope == row.id.thread.scope }),
       !status.cacheOnly, status.failure == nil, !row.message.isDraft,
       !row.message.inView("TRASH"), !row.message.inView("SPAM") else { return nil }
-    if let folder = row.source.imap?.folder, status.trashAndJunk.contains(folder) { return nil }
+    if let folder = row.source.imap?.folder, status.protectedFolders.contains(folder) { return nil }
+    if status.graph && row.message.isLegacySentDraft { return nil }
     return status
   }
 
