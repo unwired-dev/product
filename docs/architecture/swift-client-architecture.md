@@ -354,7 +354,8 @@ Account to `SessionCoordinator.connectIMAP`. The admitted device rechecks
 Product Sign-In and verifies both logins before saving either credential.
 Only a refusal of the iCloud address’s local part on the reviewed server
 permits one retry with the full address. When no usable mailbox exists,
-the session remembers the setup failure across restarts. An existing connection
+the session remembers the setup failure across restarts. An unclassified
+server failure after sign-in uses `imap-offline`. An existing connection
 requires explicit password repair. The setup screens are still pending.
 
 Open the assigned Profile through `AppleSession.mailbox`. The shared worker
@@ -1025,8 +1026,10 @@ eligible saved messages in the same Thread and mailbox, even when Search
 matches only one. Drafts are excluded, including on replay. Microsoft must
 report a Junk folder and IMAP must support moving to a single resolved Junk
 folder. Undo withdraws unsent moves and restores each moved member to its
-original folder or Gmail labels. A permanent refusal reports a failure in
-the initiating window, including when a later reconnect drains the queue.
+original folder or Gmail labels. Undo also checks for newly marked Drafts.
+IMAP keeps a copied message pending while deletion of its source is uncertain.
+The initiating window receives a permanent refusal of either operation even
+if Search changed or closed before the next reconnect.
 
 New Message in the Inbox requires its mailbox to support sending. A reader
 covering the list prefers its own mailbox. For receive-only mail it uses

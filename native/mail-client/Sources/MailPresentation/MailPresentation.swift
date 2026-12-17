@@ -18,7 +18,10 @@ import Observation
   private(set) var saving = false
   private(set) var readerFailed = false
   private var failed = false
-  var actionFailed: Bool { failed || snapshot?.needsAttention == true }
+  // A queued refusal belongs to this scene even after its query subscription closes.
+  @Observable final class Notices { var spamRejected = false }
+  var notices = Notices()
+  var actionFailed: Bool { notices.spamRejected || failed || snapshot?.needsAttention == true }
   private var archived = false
   private(set) var lastChange = SearchCoordinator.Action.archive
   private let comparison: Bool
@@ -147,6 +150,7 @@ import Observation
 
   func reconnect() async {
     guard let window else { return }
+    notices.spamRejected = false
     failed = false
     await refresh(window)
   }
@@ -199,9 +203,12 @@ import Observation
     guard canChange, let row = snapshot?.rows.first(where: { $0.id == id }),
       action != .toggleRead || canMarkRead(row), action != .spam || canSpam(row) else { return }
     lastChange = action
+    let report: @Sendable () -> Void = { [weak notices] in
+      Task { @MainActor in notices?.spamRejected = true }
+    }
     apply(in: id.thread.scope) { window in
       try await window.select([id])
-      return try await window.apply(action)
+      return try await window.apply(action, reportSpamFailure: report)
     }
   }
 
@@ -214,6 +221,7 @@ import Observation
     _ change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome) {
     guard let window else { return }
     saving = true
+    notices.spamRejected = false
     failed = false
     Task {
       defer { if self.window === window { saving = false } }

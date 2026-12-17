@@ -802,6 +802,54 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
   await window.close()
 }
 
+@Test(.timeLimit(.minutes(1))) @MainActor func spamNoticeSurvivesClosingSearch() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  let list = InboxModel(workers: [worker])
+  let search = Task { await list.observe(profile: "personal", query: "is:unread") }
+  defer { search.cancel() }
+  try await waitFor { list.loadedQuery != nil }
+  let row = try #require(list.snapshot?.rows.first)
+  await gmail.failWrites(1)
+  list.change(.spam, row.id)
+  try await waitFor { !list.saving }
+  search.cancel()
+  await search.value
+  let inbox = Task { await list.observe(profile: "personal") }
+  defer { inbox.cancel() }
+  try await waitFor { list.loadedQuery == "" }
+  #expect(!list.actionFailed)
+  #expect(list.snapshot?.pending == 1)
+  await gmail.change(["1"], to: ["DRAFT"], event: "labelsAdded")
+  try await worker.reconnect()
+  try await waitFor { list.snapshot?.pending == 0 }
+  #expect(list.actionFailed)
+  #expect(await gmail.effects == 0)
+}
+
+@Test func spamUndoRejectionOnlyReachesItsOriginatingWindow() async throws {
+  let gmail = Gmail(count: 1)
+  let worker = await gmail.worker()
+  try await worker.refresh()
+  let window = try SearchCoordinator(account: gmail.scope.account, profile: "personal", workers: [worker])
+  let other = try SearchCoordinator(account: gmail.scope.account, profile: "personal", workers: [worker])
+  let row = try #require(try await window.project(.inboxes).rows.first)
+  _ = try await other.project(.inboxes)
+  try await window.select([row.id])
+  #expect(try await window.apply(.spam).changed == 1)
+  try await worker.reconnect()
+  #expect(try await window.undo().changed == 1)
+  await gmail.change(["1"], to: ["SPAM", "DRAFT"], event: "labelsAdded")
+  try await worker.reconnect()
+  #expect(try await other.reconnect().isEmpty)
+  #expect(try await window.reconnect()[gmail.scope] == .unavailable)
+  #expect(try await window.reconnect().isEmpty)
+  #expect(await gmail.state("1").contains("DRAFT"))
+  await other.close()
+  await window.close()
+}
+
 @Test func gmailSpamUndoKeepsHiddenSentSiblingOutOfInbox() async throws {
   let gmail = Gmail(count: 2)
   await gmail.groupThreads()

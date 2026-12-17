@@ -191,9 +191,9 @@ extension IMAPLogin {
       } catch let failure as SessionFailure {
         guard confirmed.mailboxes.allSatisfy({ $0.access == .authorizationRequired }) else { throw failure }
         switch failure {
-        case .imapRefused, .imapInsecure, .smtpRefused, .smtpInsecure, .cancelled, .unavailable:
+        case .imapRefused, .imapInsecure, .smtpRefused, .smtpInsecure, .cancelled:
           try vault.pauseSetup(failure.rawValue)
-        case .offline: try vault.pauseSetup("imap-offline")
+        case .offline, .unavailable: try vault.pauseSetup("imap-offline")
         default: throw failure
         }
         return try vault.state()

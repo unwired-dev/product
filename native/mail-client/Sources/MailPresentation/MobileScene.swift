@@ -209,9 +209,13 @@ struct InboxFilter: Equatable {
     return profileMailboxes.filter { visible.contains($0.worker.scope) }
   }
 
+  private var notices = [String: InboxModel.Notices]()
+
   private func replaceInbox() {
     inbox.select(nil)
     inbox = combined ? InboxModel(workers: profileMailboxes.map(\.worker), preferences: preferences) : connection.model()
+    if let previous = notices[connection.profileBookmark] { inbox.notices = previous }
+    else { notices[connection.profileBookmark] = inbox.notices }
     inbox.transfer = transfer
   }
 
@@ -266,6 +270,7 @@ struct InboxFilter: Equatable {
     } ?? 0
     index = initial
     inbox = connections[initial].model()
+    notices[connections[initial].profileBookmark] = inbox.notices
     inbox.transfer = transfer
   }
 

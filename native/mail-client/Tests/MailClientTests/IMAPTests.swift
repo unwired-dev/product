@@ -302,6 +302,30 @@ actor IMAPFixture: IMAPTransport, GmailHistoryStore {
   try await worker.undo(undo, in: inbox)
   let pending = try IMAPState.decode(await store.read().document).pending
   #expect(pending?.first?.action.destination == "Filed")
+  await store.setFlags(["\\Draft"])
+  try await worker.reconnect()
+  #expect(await store.changes == ["move"])
+  #expect(await worker.takeSpamFailure(in: inbox))
+  await worker.close(inbox)
+}
+
+@Test func imapSpamRetainsCopyWhenDraftSourceDeletionIsUncertain() async throws {
+  let store = IMAPFixture(choices: ["junk": "Saved"])
+  await store.useCopy()
+  let worker = MailboxWorker(mailbox: store, profile: "personal")
+  try await worker.refresh()
+  let inbox = try await worker.open(profile: "personal")
+  let row = try #require(try await worker.folder("Filed", in: inbox).first)
+  try await worker.organize(.spam, row, in: inbox)
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  await store.setFlags(["\\Deleted"], in: "Filed", uid: 3)
+  await store.markFiledAsDrafts()
+  await #expect(throws: MailboxFailure.unavailable) { try await worker.reconnect() }
+  #expect(try IMAPState.decode(await store.read().document).pending?.first?.copied != nil)
+  await store.setFlags([], in: "Filed", uid: 3)
+  try await worker.reconnect()
+  #expect(try IMAPState.decode(await store.read().document).pending?.isEmpty == true)
+  #expect(await store.changes == ["copy", "delete 3"])
   await worker.close(inbox)
 }
 

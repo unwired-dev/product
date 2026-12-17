@@ -275,7 +275,7 @@ public actor SearchCoordinator {
 
   public func offers(_ action: Action) -> Bool { plan(action) != nil }
 
-  public func apply(_ action: Action) async throws -> Outcome {
+  public func apply(_ action: Action, reportSpamFailure: (@Sendable () -> Void)? = nil) async throws -> Outcome {
     guard let (change, selected) = plan(action) else { throw MailboxFailure.invalidated }
     changing = true
     if observer == nil { request = UUID() }
@@ -291,7 +291,8 @@ public actor SearchCoordinator {
           do {
             let targets = action == .spam
               ? try await source.worker.spamTargets(rows, in: source.inbox) : rows.map(\.source)
-            let undo = try await source.worker.organize(change, rows: targets, in: source.inbox)
+            let undo = try await source.worker.organize(change, rows: targets, in: source.inbox,
+              reportSpamFailure: reportSpamFailure)
             return (scope, targets.count, undo, nil)
           } catch { return (scope, 0, nil, error as? MailboxFailure ?? .unavailable) }
         }

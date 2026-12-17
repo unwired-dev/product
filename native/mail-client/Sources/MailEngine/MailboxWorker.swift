@@ -77,6 +77,7 @@ public actor MailboxWorker {
     }
     let id = UUID()
     fileprivate let items: [Item]
+    fileprivate let spamOrigin: SpamOrigin?
     var count: Int { items.count }
   }
 
@@ -193,7 +194,11 @@ public actor MailboxWorker {
 
   // Only the initiating window consumes a permanent refusal. The queue
   // may settle during a background reconnect, after the action returned.
-  private var spamOrigins = [UUID: UUID]()
+  fileprivate struct SpamOrigin: Sendable {
+    let subscription: UUID
+    let report: (@Sendable () -> Void)?
+  }
+  private var spamOrigins = [UUID: SpamOrigin]()
   private var spamFailures = Set<UUID>()
 
   func takeSpamFailure(in inbox: Inbox) -> Bool { spamFailures.remove(inbox.id) != nil }
@@ -201,7 +206,10 @@ public actor MailboxWorker {
   private var rejected: UUID? {
     didSet {
       if let rejected {
-        if let window = spamOrigins.removeValue(forKey: rejected) { spamFailures.insert(window) }
+        if let origin = spamOrigins.removeValue(forKey: rejected) {
+          if let report = origin.report { report() }
+          else if windows[origin.subscription] != nil { spamFailures.insert(origin.subscription) }
+        }
         undoable = undoable.filter { !$0.value.items.contains { $0.id == rejected } }
       }
     }
@@ -305,7 +313,6 @@ public actor MailboxWorker {
   public func close(_ inbox: Inbox) { close(inbox.id) }
 
   private func close(_ id: UUID) {
-    spamOrigins = spamOrigins.filter { $0.value != id }
     spamFailures.remove(id)
     bodyObservers[id] = nil
     windows.removeValue(forKey: id)?.finish()
@@ -539,7 +546,8 @@ public actor MailboxWorker {
   }
 
   /// Validate and append all intents against one document. Retrying a CAS never sends mail.
-  func organize(_ action: GmailAction, rows: [Row], in inbox: Inbox, acknowledged: Int? = nil) async throws -> Undo? {
+  func organize(_ action: GmailAction, rows: [Row], in inbox: Inbox, acknowledged: Int? = nil,
+    reportSpamFailure: (@Sendable () -> Void)? = nil) async throws -> Undo? {
     guard let first = rows.first, Set(rows.map { $0.message.id }).count == rows.count,
       rows.allSatisfy({ $0.searchRevision == first.searchRevision }) else { throw MailboxFailure.invalidated }
     for row in rows { try validate(row, in: inbox) }
@@ -596,11 +604,12 @@ public actor MailboxWorker {
         }
       }
     }
-    guard items.count == rows.count, windows[inbox.id] != nil else { return nil }
-    let receipt = Undo(items: items)
-    if change.kind == .spam {
-      for item in items { spamOrigins[item.id] = inbox.id }
+    let origin = change.kind == .spam ? SpamOrigin(subscription: inbox.id, report: reportSpamFailure) : nil
+    if let origin {
+      for item in items { spamOrigins[item.id] = origin }
     }
+    guard items.count == rows.count, windows[inbox.id] != nil else { return nil }
+    let receipt = Undo(items: items, spamOrigin: origin)
     undoable[inbox.id] = receipt
     return receipt
   }
@@ -616,10 +625,15 @@ public actor MailboxWorker {
       throw MailboxFailure.invalidated
     }
     defer { undoInFlight.remove(undo.id) }
-    try await update { state in
+    let inverses = try await update { state in
       guard undoable[inbox.id]?.id == undo.id else { throw MailboxFailure.invalidated }
+      var ids = [UUID]()
       if var current = state.imap {
-        for item in undo.items { try current.undo(item.id, original: item.message, owner: owner) }
+        for item in undo.items {
+          if let id = try current.undo(item.id, original: item.message, owner: owner, spam: undo.spamOrigin != nil) {
+            ids.append(id)
+          }
+        }
         state = current.snapshot()
       } else {
         var pending = state.pending ?? []
@@ -629,10 +643,16 @@ public actor MailboxWorker {
             pending.remove(at: index)
             continue
           }
-          pending.append(Pending(id: UUID(), owner: owner, message: item.message, action: item.change))
+          let id = UUID()
+          pending.append(Pending(id: id, owner: owner, message: item.message, action: item.change))
+          ids.append(id)
         }
         state.pending = pending
       }
+      return ids
+    }
+    if let origin = undo.spamOrigin {
+      for id in inverses { spamOrigins[id] = origin }
     }
     if undoable[inbox.id]?.id == undo.id { undoable[inbox.id] = nil }
   }
