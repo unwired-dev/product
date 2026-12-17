@@ -556,6 +556,9 @@
           }.font(bodyFont).padding(.horizontal, regular ? 0 : 16)
             .padding(.top, regular ? 0 : (page == .account ? 8 : 20)).padding(.bottom, 24)
         }.background(colors.content.ignoresSafeArea()).privacySensitive()
+          .task(id: page == .mailboxes && phase == .active) {
+            if page == .mailboxes && phase == .active { await scene?.refreshSenders() }
+          }
       }
     }
 
@@ -974,6 +977,7 @@
 
     @ViewBuilder private func sendingSettings(_ scene: MobileScene, _ account: AccountSession) -> some View {
       let choices = scene.sendingConnections
+      let revision = scene.senderRevision
       if let current = scene.profileSender {
         let selected = choices.first { $0.sender == current }
         let title = text("mailboxes.defaultConnection")
@@ -984,7 +988,7 @@
             Spacer(minLength: 0)
             Picker(selection: Binding(get: { selected?.scope }, set: { scope in
               guard let scope else { return }
-              scene.chooseDefault(scope) { command in
+              scene.chooseDefault(scope, replacing: revision) { command in
                 perform { try await $0.synchronize(command, for: account.account) }
               }
             })) {

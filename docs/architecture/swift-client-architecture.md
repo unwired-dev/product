@@ -342,8 +342,9 @@ read from. A commit to a different scope fails before file access. A refused
 Gmail grant requires mailbox authorization. A revoked device instead triggers
 the vault’s account cleanup and a distinct device-revoked result.
 
-A changed registration, connection incarnation or saved Profile projection
-invalidates a handle. A cache-only connection can read but cannot commit or
+A changed registration, connection incarnation or Profile ownership
+invalidates a handle. A change to the Default Sending Identity refreshes
+open windows without retiring their mailboxes or Drafts. A cache-only connection can read but cannot commit or
 reach the provider. The Swift pilot refuses another provider subject's or address's
 cache even at the current revision. The maintained clients keep their existing
 replacement flow, which sees an empty document and can replace it. The

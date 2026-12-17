@@ -54,9 +54,11 @@ transport and known native exit gaps.
 
 - On Swift iPhone and iPad, **Settings → Email Accounts → Default Sending Connection**
   sets the active Mail Profile's default to a verified connection's primary address.
-  Settings checks the mailbox and the previous choice again before it saves the
-  encrypted setting. A newer choice on another device takes precedence. Selecting
-  an alias in **From** affects only that Draft.
+  Settings saves the encrypted setting only if the previous choice, mailbox and
+  Profile assignment still match. A newer choice on another device takes
+  precedence even when that mailbox is unavailable locally. Open Drafts keep
+  their From address and unsaved edits. Selecting an alias in **From** affects
+  only that Draft.
 - **New Message**, at the trailing edge of the Inbox's floating bar, starts a Draft from the
   mailbox the Inbox shows. Under **All Inboxes** it starts from the window Profile's
   **Default Sending Identity**, or its first usable mailbox when the Profile has none. A

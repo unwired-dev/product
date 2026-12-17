@@ -172,7 +172,9 @@ struct InboxFilter: Equatable {
   let catalog: InterfaceCatalog
   private let transfer: (@Sendable () -> any RemoteImages)?
   private let preferences: PreferenceStore?
-  private var defaultSenders: [String: Draft.Sender]
+  private var defaultSenders: [String: Draft.Sender] = [:]
+  private var senderRevisions: [String: String]? = [:]
+  public var senderRevision: String? { senderRevisions?[activeProfile] }
   private var aliases: [MailboxScope: [Draft.Sender]] = [:]
   private var knownAliases: [MailboxScope: [Draft.Sender]] = [:]
   let outbox: OutboxProcessor?
@@ -246,7 +248,8 @@ struct InboxFilter: Equatable {
   }
 
   public var profileSender: Draft.Sender? {
-    defaultSenders[activeProfile] ?? profileMailboxes.first(where: \.canSend)?.sender
+    guard senderRevisions != nil else { return nil }
+    return defaultSenders[activeProfile] ?? profileMailboxes.first(where: \.canSend)?.sender
   }
 
   public var sendingConnections: [(scope: MailboxScope, sender: Draft.Sender, provider: String, aliases: [Draft.Sender])] {
@@ -255,12 +258,14 @@ struct InboxFilter: Equatable {
     }
   }
 
-  public func chooseDefault(_ scope: MailboxScope, synchronize: (SessionCoordinator.SyncCommand) -> Void) {
-    guard !retired, let choice = sendingConnections.first(where: { $0.scope == scope }) else { return }
+  public func chooseDefault(_ scope: MailboxScope, replacing revision: String?,
+    synchronize: (SessionCoordinator.SyncCommand) -> Void) {
+    guard !retired, senderRevisions != nil,
+      let choice = sendingConnections.first(where: { $0.scope == scope }) else { return }
     if outbox == nil {
       defaultSenders[activeProfile] = choice.sender
     } else {
-      synchronize(.chooseSender(scope, address: choice.sender.address, replacing: defaultSenders[activeProfile]))
+      synchronize(.chooseSender(scope, address: choice.sender.address, replacing: revision))
     }
   }
 
@@ -285,7 +290,7 @@ struct InboxFilter: Equatable {
     profileMailboxes.filter(\.canSend).flatMap { [$0.sender] + (aliases[$0.worker.scope] ?? []) }
   }
 
-  func refreshSenders() async {
+  public func refreshSenders() async {
     guard let outbox else { return }
     let profile = connection.profileBookmark
     for mailbox in profileMailboxes where mailbox.canSend {
@@ -328,7 +333,6 @@ struct InboxFilter: Equatable {
     self.pins = pins
     self.savePDF = savePDF
     self.preferences = preferences
-    self.defaultSenders = defaultSenders
     self.drafts = drafts
     self.outbox = outbox
     hasSettings = outbox != nil || settings
@@ -346,11 +350,20 @@ struct InboxFilter: Equatable {
       knownAliases[scope] = item.previousAliases.map {
         Draft.Sender(connection: scope.connection.id, address: $0)
       }
-      if let sender = defaultSenders[item.profile], sender.connection == item.sender.connection,
+      if outbox == nil { aliases[scope] = knownAliases[scope] }
+    }
+    updateDefaults(defaultSenders, revisions: [:])
+  }
+
+  public func updateDefaults(_ values: [String: Draft.Sender], revisions: [String: String]?) {
+    defaultSenders = values
+    senderRevisions = revisions
+    for item in connections {
+      let scope = item.worker.scope
+      if let sender = values[item.profile], sender.connection == item.sender.connection,
         sender != item.sender, knownAliases[scope]?.contains(sender) != true {
         knownAliases[scope, default: []].append(sender)
       }
-      if outbox == nil { aliases[scope] = knownAliases[scope] }
     }
   }
 
@@ -505,6 +518,7 @@ struct InboxFilter: Equatable {
       open(id: id, reminder: true)
     case .link(let url):
       if url.scheme?.lowercased() == "unwired-mail" { follow(url); return }
+      guard senderRevisions != nil else { failure = true; return }
       do {
         let owner = connection.worker.scope.account.id
         let profile = hasAccount ? Self.startupProfile(account: owner) : connection.profile

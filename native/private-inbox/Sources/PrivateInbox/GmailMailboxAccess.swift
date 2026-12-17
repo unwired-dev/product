@@ -64,7 +64,7 @@ public struct MailboxSnapshot: Sendable {
       epoch = mailbox.epoch
       generation = store.mailboxGeneration(connection).uuidString
       profile = try store.profile(of: mailbox, saved: saved)
-      profiles = saved.profiles
+      profiles = try saved.accessProfiles()
       choices = provider == .imap ? try store.imapChoices(for: mailbox, saved: saved) : [:]
       // Stale work must not start authorization recovery for a replacement connection.
       if let expected, self != expected { throw PrivateInboxError.mailboxInvalidated }

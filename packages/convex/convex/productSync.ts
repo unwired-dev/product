@@ -392,6 +392,10 @@ const encryptedPayloadAtomicWriteValidator = v.object({
   payloadIdentifier: v.string(),
 });
 
+// A check without a revision asserts absence. Deletions still require a revision.
+const encryptedPayloadCheckValidator =
+  encryptedPayloadAtomicWriteValidator.omit('encryptedPayload');
+
 type EncryptedPayloadRevision = Readonly<
   Infer<typeof encryptedPayloadRevisionValidator>
 >;
@@ -401,7 +405,7 @@ type EncryptedPayloadAtomicWrite = Readonly<
 >;
 
 type EncryptedPayloadAtomicMutation = Readonly<{
-  checks: readonly EncryptedPayloadRevision[];
+  checks: readonly Infer<typeof encryptedPayloadCheckValidator>[];
   deletes: readonly EncryptedPayloadRevision[];
   trustedDeviceId: Id<'trustedDevices'>;
   writes: readonly EncryptedPayloadAtomicWrite[];
@@ -547,7 +551,7 @@ export const putEncryptedPayloadsAtomically = mutation({
   args: {
     ...trustedDeviceCredentialArgs,
     ...mailProfileCapabilityArgs,
-    checks: v.array(encryptedPayloadRevisionValidator),
+    checks: v.array(encryptedPayloadCheckValidator),
     deletes: v.array(encryptedPayloadRevisionValidator),
     trustedDeviceId: v.id('trustedDevices'),
     writes: v.array(encryptedPayloadAtomicWriteValidator),

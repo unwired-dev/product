@@ -14,7 +14,7 @@ import MailDomain
   public func matches(account: MailboxScope.Account, scopes: [MailboxScope]) -> Bool {
     guard !retired, drafts.vault.accountID == account.id, workers.map(\.scope) == scopes,
       let first = scopes.first else { return false }
-    // Draft access also checks the Trusted Device and the full Profile projection.
+    // Draft access also checks the Trusted Device and Profile ownership.
     return (try? drafts.vault.profile(first.connection.id)) == first.profile
   }
 

@@ -308,7 +308,9 @@ describe('productSync encrypted payloads', () => {
       ...proof,
       checks: [],
       deletes: [],
-      writes: [{ encryptedPayload, payloadIdentifier: 'mailbox-profile.assigned' }],
+      writes: [
+        { encryptedPayload, payloadIdentifier: 'mailbox-profile.assigned' },
+      ],
     });
     await expect(choose('mailbox-profile.assigned')).resolves.toMatchObject({
       committed: false,

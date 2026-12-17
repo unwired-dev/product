@@ -15,6 +15,18 @@
       private(set) var state: SessionState?
       private(set) var ready = false
       private(set) var runtime: RefreshCoordinator?
+      struct Sending: Equatable {
+        let values: [String: Draft.Sender]
+        let revisions: [String: String]
+
+        init(_ adapter: AppleSession, account: MailboxScope.Account) throws {
+          values = try adapter.defaultSenders(account: account).mapValues {
+            Draft.Sender(connection: $0.connection, address: $0.address)
+          }
+          revisions = try adapter.senderRevisions(account: account)
+        }
+      }
+      private(set) var sending: Sending?
       private var pins: MobilePins?
       private(set) var revision = 0
       private var waiting: [String: MailDestination] = [:]
@@ -22,6 +34,7 @@
       func lock() {
         ready = false
         state = nil
+        sending = nil
       }
 
       func update(_ session: ApplicationSession) {
@@ -31,9 +44,11 @@
           let refresh = session.refresh, refresh.workers.first?.scope.account == current.account {
           if runtime !== refresh { pins = nil }
           runtime = refresh
+          sending = session.adapter.flatMap { try? Sending($0, account: current.account) }
           if let pins { Task { await pins.reconnect() } }
         } else {
           runtime = nil
+          sending = nil
           pins = nil
         }
         ready = true
@@ -186,6 +201,10 @@
         .onChange(of: identifier) { route() }
         .onChange(of: installation.revision) { route() }
         .onChange(of: installation.runtime.map(ObjectIdentifier.init), initial: true) { load() }
+        .onChange(of: installation.sending) {
+          let sending = installation.sending
+          scene?.updateDefaults(sending?.values ?? [:], revisions: sending?.revisions)
+        }
         .onChange(of: installation.ready) { route() }
         .alert(session.catalog.text("notifications.changeFailed"), isPresented: $notificationFailed) { Button("OK") {} }
         .alert("Connect a mailbox, then open the link again.", isPresented: $repeatLink) { Button("OK") {} }
@@ -245,14 +264,12 @@
               providerLabel: provider, previousAliases: identity.previousAliases, assistance: session.assistance) {}
           }
           guard let first = runtime.workers.first else { return }
-          let defaults = try adapter.defaultSenders(account: first.scope.account).mapValues {
-            Draft.Sender(connection: $0.connection, address: $0.address)
-          }
+          let sending = try MobileInstallation.Sending(adapter, account: first.scope.account)
           scene = MobileScene(connections: connections, drafts: runtime.drafts, outbox: runtime.outbox,
-            defaultSenders: defaults,
             catalog: session.catalog, preferences: PreferenceStore(adapter, account: first.scope.account),
             pins: try installation.pins(for: first.scope.account, using: adapter),
             savePDF: saveMessagePDF, transfer: { AppleRemoteImages() })
+          scene?.updateDefaults(sending.values, revisions: sending.revisions)
         } catch { unavailable = true }
       #else
         Task {

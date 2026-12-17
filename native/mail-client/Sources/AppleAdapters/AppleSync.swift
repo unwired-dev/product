@@ -94,11 +94,16 @@ extension AppleSession: PrivateSyncOperations {
   public func assign(_ connection: String, to profile: String) async throws -> Bool {
     try await run { try await vault.assign(connection, to: profile) }
   }
-  public func chooseSender(_ scope: MailboxScope, address: String, replacing: (connection: String, address: String)?) async throws {
+  public func senderRevisions(account: MailboxScope.Account) throws -> [String: String] {
+    try read { try vault.senderRevisions(account: account.id) }
+  }
+  public func chooseSender(_ scope: MailboxScope, address: String, descriptorRevision: Double,
+    replacing: String?) async throws {
     guard let profile = scope.profile, let epoch = scope.connection.epoch else { throw SyncFailure.changed }
     try await run {
       try await vault.chooseSender(scope.connection.id, account: scope.account.id, profile: profile,
-        epoch: epoch, generation: scope.generation, address: address, replacing: replacing)
+        epoch: epoch, generation: scope.generation, address: address, descriptorRevision: descriptorRevision,
+        replacing: replacing)
     }
   }
 

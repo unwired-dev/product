@@ -40,8 +40,11 @@ import MailDomain
     }
     for attempt in 0...1 {
       do {
-        try await reconcile()
         let profiles = ProfileDirectory(vault: vault)
+        // A sender choice must validate the published descriptor as it stands.
+        // Ordinary reconciliation can republish a different local address.
+        if case .chooseSender = command { return try await profiles.refresh(command) }
+        try await reconcile()
         try await profiles.refresh(command)
         switch command {
         case .refresh: try await vault.reportActivity()

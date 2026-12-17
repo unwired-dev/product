@@ -301,7 +301,7 @@ extension SessionCoordinator {
     case confirmRevocation(String, proposal: String, settled: @MainActor (Bool) -> Void = { _ in })
     case cancelRevocation(proposal: String)
     case move(MailboxScope.Connection, from: String, to: String)
-    case chooseSender(MailboxScope, address: String, replacing: Draft.Sender?)
+    case chooseSender(MailboxScope, address: String, replacing: String?)
   }
 
   public func devices(for account: MailboxScope.Account, renew: Bool = false) async throws -> (

@@ -805,7 +805,7 @@ extension PrivateInboxTests {
     #expect(try await moved.read().document == queued.document)
   }
 
-  @Test(arguments: ["unresolved", "assignment", "descriptor"]) @MainActor
+  @Test(arguments: ["unresolved", "assignment", "descriptor", "renamed"]) @MainActor
   func defaultSenderRejectsConcurrentChanges(change: String) async throws {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }
@@ -828,6 +828,13 @@ extension PrivateInboxTests {
     switch change {
     case "unresolved":
       fixture.backend.records[account.id]?[competing.payloadIdentifier] = competing
+    case "renamed":
+      let payload = try store.sealMailboxDescriptor(local.record, [
+        "provider": "gmail", "address": "renamed@example.test", "epoch": epoch,
+      ])
+      fixture.backend.records[account.id]?[local.record] = try fixture.row([
+        "payloadIdentifier": local.record, "encryptedPayload": payload,
+      ])
     case "assignment":
       fixture.interveningRecord = try fixture.row(store.sealProfileRecord([
         "kind": "mailbox", "record": local.record, "profile": "work", "version": 1, "epoch": epoch,
@@ -844,8 +851,14 @@ extension PrivateInboxTests {
 
   @Test @MainActor func defaultSenderRequiresTheDisplayedMailboxAndCurrentProfileChoice() async throws {
     let fixture = SyncFixture()
-    defer { fixture.cleanup() }
-    let (store, adapter, session) = fixture.device()
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let service = "dev.unwired.sender." + directory.lastPathComponent
+    defer {
+      fixture.cleanup()
+      try? DeviceKeychain(service: service + ".database").remove("encryption-key")
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let (store, adapter, session) = fixture.device(cache: PrivateInboxStore(directory: directory, service: service))
     guard case .account(let active) = try await session.signIn(.google) else {
       Issue.record("Missing first account")
       return
@@ -870,6 +883,7 @@ extension PrivateInboxTests {
     _ = try await session.synchronize(choose, for: account)
     #expect(try editing.profile(local.id) == "default")
     #expect(try editing.defaultSenders()["default"]?.address == address)
+    _ = try await mailbox.read()
     let saved = try #require(adapter.defaultSenders(account: account)["default"])
     #expect(saved.connection == local.id && saved.address == address)
     // Another device changed the default after Settings opened. Don't overwrite its choice.
@@ -881,7 +895,7 @@ extension PrivateInboxTests {
     fixture.backend.records[account.id]?[row.payloadIdentifier] = row
     await #expect(throws: SyncFailure.changed) { try await session.synchronize(choose, for: account) }
     #expect(try adapter.defaultSenders(account: account)["default"]?.address == other)
-    let previous = Draft.Sender(connection: local.id, address: other)
+    let previous = try adapter.senderRevisions(account: account)["default"]
     _ = try await session.synchronize(.chooseSender(scope, address: address, replacing: previous), for: account)
     #expect(try adapter.defaultSenders(account: account)["default"]?.address == address)
     var changed = try store.saved()
@@ -923,7 +937,7 @@ extension PrivateInboxTests {
     fixture.backend.records[fixture.account]?[key] = StoredPayload(
       payloadIdentifier: key, encryptedPayload: other.encryptedPayload, updatedAt: row.updatedAt)
     _ = try await session.restore()
-    #expect(throws: PrivateInboxError.mailboxInvalidated) { try original.defaultSenders() }
+    #expect(try original.defaultSenders().isEmpty)
     #expect(try vault.drafts(account: fixture.account).defaultSenders().isEmpty)
     fixture.backend.records[fixture.account]?[key] = try choice(1)
     await #expect(throws: SyncFailure.changed) { try await session.synchronize(for: active.account) }

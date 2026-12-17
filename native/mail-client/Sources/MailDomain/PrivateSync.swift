@@ -86,5 +86,5 @@ public typealias SyncedDescriptor = (
   func reportActivity() async throws
   func assignedProfile(_ connection: String) throws -> String
   func assign(_ connection: String, to profile: String) async throws -> Bool
-  func chooseSender(_ scope: MailboxScope, address: String, replacing: (connection: String, address: String)?) async throws
+  func chooseSender(_ scope: MailboxScope, address: String, descriptorRevision: Double, replacing: String?) async throws
 }

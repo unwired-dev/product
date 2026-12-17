@@ -1,4 +1,5 @@
 ---
+'@private-email/convex': patch
 '@private-email/mobile': patch
 '@private-email/localization': patch
 ---
@@ -12,6 +13,8 @@ Set quiet hours for a Mail Profile on iPhone or iPad. New mail and reminder aler
 The Swift storage service can measure and clear downloaded mail without deleting message lists, Pins, Drafts, the Outbox or changes waiting to sync.
 
 Choose a default sending connection in Email Accounts or select an address for one Draft in the iPhone or iPad composer. Replies and forwards recognize aliases in To and Cc. The Swift service can verify a Microsoft or SMTP alias with a one-time code sent from the address to itself. The Outbox checks the selected alias again before sending and stops if the mailbox no longer offers it.
+
+Changing the default sender preserves open Drafts. If another device changes the default or moves the mailbox first, the original choice cannot overwrite that change.
 
 On iPad, choose Export as PDF in the reader’s More menu to save the message to Files.
 

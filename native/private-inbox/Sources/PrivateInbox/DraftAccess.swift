@@ -1,7 +1,7 @@
 import Foundation
 
 // Unlike mailbox access, opening local Drafts does not need a live provider grant.
-// Invalidate the handle on replacement, removal or a change to the Profile projection.
+// Invalidate the handle on replacement, removal or a change to Profile ownership.
 @MainActor public final class DraftAccess {
   public typealias Record = (id: String, version: Int, updatedAt: Double, draft: String?)
   private struct Owner: Equatable {
@@ -15,7 +15,7 @@ import Foundation
         product.pending != true, saved.accountRemoval == nil
       else { throw PrivateInboxError.mailboxInvalidated }
       device = product.trustedDeviceId
-      profiles = saved.profiles
+      profiles = try saved.accessProfiles()
       connections = Dictionary(saved.connections.map { ($0.id, $0.epoch) }, uniquingKeysWith: { first, _ in first })
     }
   }
