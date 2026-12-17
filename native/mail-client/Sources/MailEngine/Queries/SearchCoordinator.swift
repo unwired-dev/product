@@ -392,6 +392,10 @@ extension SearchCoordinator {
           do {
             parts[scope] = try await localMail(view, source: source, filter: nil, pins: pins, token: token,
               pages: pages, previous: parts[scope])
+          } catch MailboxFailure.conflict where parts[scope] != nil {
+            // A newer snapshot will rebuild the revealed range. Don't clear
+            // the window's selection while commits overtake the segment reads.
+            continue
           } catch MailboxFailure.deviceRevoked {
             throw await revoke()
           } catch {

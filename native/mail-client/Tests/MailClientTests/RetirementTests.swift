@@ -8,7 +8,7 @@
     case unsupportedInvite, responseRecovery, imapAnswer, oneClick, requestUndo, staleReader, cancelledExport
     case writerExclusion, latestRollback, incompatibleUpgrade
     case scopedSearch, partialCoverage, groupedUndo, savedConflicts, pinnedHistory
-    case windowHistory, mixedFailures, combinedProgress
+    case windowHistory, historyGap, mixedFailures, combinedProgress, limitRecovery, refreshRecovery
     case combinedWake, staleNotification, executionExpiry, alertPrivacy, badgeCoverage, reminderOwnership
     case offlineConflict, profileSettings, blockedSender, languageFallback, withdrawal, redaction
     case authorizedRecovery, rotationRecovery, revokedRead, profileAssignment
@@ -143,6 +143,9 @@
       owner: Reference("\(client)/Sources/MailEngine/Queries/SearchCoordinator.swift", "actor SearchCoordinator"),
       scenarios: [
         Scenario(test: Reference(queries, "func historyFollowsTheWindowAndProfile("), covers: [.windowHistory]),
+        Scenario(test: Reference(queries, "func historyContinuesPastMissingSegments("), covers: [.historyGap]),
+        Scenario(test: Reference(queries, "func backfillLimitSurvivesAStorageLock("), covers: [.limitRecovery]),
+        Scenario(test: Reference(queries, "func refreshPublishesProgressAndClearsRecoveredBackfill("), covers: [.refreshRecovery]),
         Scenario(test: Reference(queries, "func gmailPauseCannotHideStorageFailure("), covers: [.mixedFailures]),
         Scenario(test: Reference(queries, "func combinedHistoryCountsOnlyIncompletePasses("), covers: [.combinedProgress]),
         Scenario(test: Reference(queries, "func partialHistoryKeepsMetadataAndDisclosesCoverage("), covers: [.partialCoverage]),

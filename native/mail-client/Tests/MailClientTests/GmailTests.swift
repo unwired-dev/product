@@ -46,16 +46,25 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
 
   private var labelFailure: GmailReply?
   func failLabels(_ reply: GmailReply?) { labelFailure = reply }
+  private var onLabels: (@Sendable () async -> Void)?
+  func beforeLabels(_ action: @Sendable @escaping () async -> Void) { onLabels = action }
+  private var lockOnPage: GmailReply?
+  func lockDuringBackfill(_ reply: GmailReply) { lockOnPage = reply }
+  private var cacheOnly = false
+  func useCache(_ value: Bool) { cacheOnly = value }
+  private var advances = 0
+  func advanceDuringPaging(_ count: Int) { advances = count }
   private var locked = false
   func lock(_ value: Bool) { locked = value }
 
   func read() throws(MailboxFailure) -> MailboxDocument {
     mailboxReads += 1
     guard !locked else { throw .locked }
-    return MailboxDocument(revision: .init(scope: scope, number: revision), document: document, cacheOnly: false)
+    return MailboxDocument(revision: .init(scope: scope, number: revision), document: document, cacheOnly: cacheOnly)
   }
 
   func segment(_ name: String) throws(MailboxFailure) -> String {
+    if advances > 0 { revision += 1; advances -= 1 }
     guard let file = files[name] else { throw .unavailable }
     return file
   }
@@ -147,12 +156,20 @@ actor Gmail: GmailTransport, GmailHistoryStore, WritableBodyStore {
       return json(["id": message.id, "threadId": message.threadId, "payload": payload])
     case .profile: return json(["historyId": String(head), "messagesTotal": labels.count])
     case .labels:
+      let action = onLabels
+      onLabels = nil
+      await action?()
       if let labelFailure { return labelFailure }
       return json(["labels": [["id": destination, "name": "Travel", "type": "user"],
         ["id": "Label_2", "name": "Work", "type": "user"]]])
     case .list(let label, let token):
       let start = Int(token ?? "0")!
       if label == nil { pages.append(start) }
+      if label == nil, let reply = lockOnPage {
+        lockOnPage = nil
+        locked = true
+        return reply
+      }
       if start == stopped { stopped = nil; throw .unavailable }
       if token != nil && rejectToken { rejectToken = false; return GmailReply(status: 400, body: "") }
       let ids = labels.filter { entry in label.map(entry.value.contains) ?? true }.keys

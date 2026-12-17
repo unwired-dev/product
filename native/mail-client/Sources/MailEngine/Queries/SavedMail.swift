@@ -109,7 +109,9 @@ extension MailboxWorker {
               try Task.checkCancellation()
               do {
                 guard let store else { throw MailboxFailure.unavailable }
-                for (row, _) in try await history.page(index, from: store) { saved[row.id] = row }
+                for (row, _) in try await history.page(index, from: store, includingNewerChanges: true) {
+                  saved[row.id] = row
+                }
               } catch MailboxFailure.unavailable, is DecodingError { coverage.failedFolders.insert(key) }
             }
           }

@@ -599,7 +599,7 @@ public actor MailboxWorker {
   func scheduledRefresh() async throws {
     try checkGmailLimit()
     refreshing = true
-    defer { refreshing = false }
+    if !windows.isEmpty { _ = await savedInbox() }
     do {
       try await refresh(allowBackfill: { false })
       try Task.checkCancellation()
@@ -607,8 +607,11 @@ public actor MailboxWorker {
       syncFailure = nil
     } catch {
       syncFailure = error as? MailboxFailure ?? .unavailable
-      throw error
     }
+    refreshing = false
+    let failure = syncFailure
+    if !windows.isEmpty { _ = await savedInbox() }
+    if let failure { throw failure }
   }
 
   public func refresh(allowBackfill: @Sendable () -> Bool = { true }) async throws {
@@ -662,14 +665,14 @@ public actor MailboxWorker {
   /// One opportunity advances one page or fold. Let foreground work run between steps.
   @discardableResult
   public func backfillStep() async throws -> Bool {
+    try checkGmailLimit()
     do {
       return try await reads.background(scope.account.id) { try await self.download() }
     } catch {
-      if let (base, state) = try? await read(displayOnly: true) {
-        backfillFailure = error as? MailboxFailure ?? .unavailable
-        paused = true
-        publish(state, revision: base.revision, cacheOnly: base.cacheOnly)
-      }
+      // Keep Gmail's deadline even if protected storage locked during the request.
+      backfillFailure = error as? MailboxFailure ?? .unavailable
+      paused = true
+      if !windows.isEmpty { _ = await savedInbox() }
       throw error
     }
   }
@@ -680,9 +683,16 @@ public actor MailboxWorker {
       do {
         var (base, state) = try await read()
         guard !base.cacheOnly else { throw MailboxFailure.unavailable }
+        func finished() -> Bool {
+          if paused {
+            paused = false
+            publish(state, revision: base.revision, cacheOnly: false)
+          }
+          return false
+        }
         if let imap, var current = state.imap {
           guard let folder = current.folders.filter(\.selectable).sorted(by: { $0.priority < $1.priority })
-            .first(where: { !settled.contains($0.name) && !failedFolders.contains($0.name) }) else { return false }
+            .first(where: { !settled.contains($0.name) && !failedFolders.contains($0.name) }) else { return finished() }
           let step: (files: [String: String], settled: Bool)
           do { step = try await imap.backfill(&current, folder: folder.name, store: store) }
           catch IMAPFailure.missingFolder {
@@ -700,7 +710,7 @@ public actor MailboxWorker {
           if roles.isEmpty { roles = try await graph.discover() }
           var run = historyRun
           guard let files = try await graph.backfill(&state, roles: roles, run: &run,
-            skipping: failedFolders, store: store) else { return false }
+            skipping: failedFolders, store: store) else { return finished() }
           try Task.checkCancellation()
           paused = false
           try await commit(state, over: base, files: files)
@@ -713,7 +723,7 @@ public actor MailboxWorker {
         if history.foldDue {
           files = try await history.fold(from: store)
         } else {
-          guard history.current.complete != true else { return false }
+          guard history.current.complete != true else { return finished() }
           if state.history == nil { history.total = try await gmail.profile().messagesTotal }
           if let page = try await gmail.page(label: nil, token: history.current.pageToken) {
             files = try await history.append(page, from: store)
