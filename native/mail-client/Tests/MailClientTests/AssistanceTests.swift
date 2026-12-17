@@ -235,8 +235,19 @@ import Testing
     let working = try #require(model.rewrite)
     model.respond(to: clarification, with: .close)
     #expect(model.rewrite == working)
-    body.string = "New text"
+    body.setMarkedText(
+      "New", selectedRange: NSRange(location: 3, length: 0),
+      replacementRange: NSRange(location: 0, length: body.string.utf16.count))
     model.editor.changed()
+    #expect(body.hasMarkedText() && model.draft == draft && !session.enabled)
+    let composing = try #require(model.rewrite)
+    #expect(composing.phase == .dropped)
+    model.respond(to: composing, with: .retry)
+    #expect(session.task == nil && model.rewrite == composing)
+    body.insertText("New text", replacementRange: body.markedRange())
+    model.editor.changed()
+    #expect(!body.hasMarkedText() && model.draft.body.text == "New text" && session.enabled)
+    #expect(model.rewrite == composing)
     fixture.resume()
     await pending?.value
     let dropped = try #require(model.rewrite)

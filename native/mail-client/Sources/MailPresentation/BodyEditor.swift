@@ -78,7 +78,7 @@ final class BodyEditor: NSObject {
   }
 
   func changed(replacing range: NSRange? = nil) {
-    guard mounted, selectionEnd != nil, let model else {
+    guard mounted, let model else {
       model?.assistance?.cancel()
       return
     }
@@ -87,6 +87,8 @@ final class BodyEditor: NSObject {
     if let assistance = model.assistance, !text.utf8.elementsEqual(model.draft.body.text.utf8) {
       assistance.draftChanged(bodyChanged: true)
     }
+    // Marked text invalidates the suggestion, but belongs to the keyboard until committed.
+    guard selectionEnd != nil else { return }
     let undo = view.undoManager
     if undo?.isUndoing != true && undo?.isRedoing != true {
       let previous = model.draft.body
