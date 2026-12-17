@@ -733,6 +733,29 @@ extension IMAPFixture: CachedBodyStore {
   #expect(vault.claims.count == 2 && vault.submissions.count == 2 && vault.appended.count == 1)
 }
 
+@Test @MainActor func printAndPDFSharePresentationUntilThePickerCloses() async throws {
+  let letters = Letters()
+  let reader = try await letters.open()
+  let saved = try await reader.printMessage { _, _ in
+    do {
+      _ = try await reader.printMessage { _, _ in Issue.record("Duplicate print panel"); return true }
+      Issue.record("Accepted a second presentation")
+    } catch MailboxFailure.unavailable {}
+    throw CancellationError()
+  }
+  #expect(!saved)
+  let reopened = try await reader.printMessage { _, _ in true }
+  #expect(reopened)
+  await #expect(throws: MailboxFailure.invalidated) {
+    _ = try await reader.printMessage { _, _ in
+      await letters.replace()
+      try await reader.requireCurrent()
+      Issue.record("Presented a PDF after its mailbox changed")
+      return true
+    }
+  }
+}
+
 @Test @MainActor func readerActionsRejectReplacement() async throws {
   let letters = Letters(calendar: invitation, header: mailto)
   let reader = try await letters.open()

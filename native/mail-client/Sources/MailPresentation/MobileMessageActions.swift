@@ -22,6 +22,23 @@
     }
   }
 
+  struct MessagePrintActions: View {
+    let scene: MobileScene
+    let print: (() -> Void)?
+    let export: (() -> Void)?
+
+    var body: some View {
+      Section {
+        Button(scene.catalog.text("reading.print"), systemImage: "printer") { print?() }
+          .disabled(print == nil)
+        if scene.savePDF != nil {
+          Button(scene.catalog.text("reading.exportPDF"), systemImage: "doc.richtext") { export?() }
+            .disabled(export == nil)
+        }
+      }
+    }
+  }
+
   struct MobileMessageActions: View {
     let scene: MobileScene
     let reader: MessageReader
@@ -53,11 +70,9 @@
       Menu("More", systemImage: "ellipsis") {
         if UIDevice.current.userInterfaceIdiom == .phone { ReaderPin(scene: scene) }
         if UIDevice.current.userInterfaceIdiom == .pad {
-          Section {
-            Button(scene.catalog.text("reading.print"), systemImage: "printer") {
-              perform { _ = try await reader.printMessage { page, _ in try await printPage(page) } }
-            }
-          }
+          MessagePrintActions(scene: scene, print: {
+            perform { _ = try await reader.printMessage { page, _ in try await printPage(page) } }
+          }, export: exportPDF)
         }
         if let row = scene.inbox.selected, canMarkRead || canDelete {
           Section {
@@ -117,6 +132,18 @@
       }
     }
 
+    private func exportPDF() {
+      guard let save = scene.savePDF else { return }
+      perform(failure: scene.catalog.text("reading.exportPDFFailed")) {
+        _ = try await reader.printMessage { page, subject in
+          let data = try MessagePages().render(page)
+          try await reader.requireCurrent()
+          guard scene.inbox.presentation === reader else { throw CancellationError() }
+          return try await save(data, subject, saveCopy)
+        }
+      }
+    }
+
     private var confirmation: String {
       guard let offer = reader.unsubscribe, let mailbox = scene.readerMailbox else { return "" }
       switch offer.method {
@@ -125,13 +152,13 @@
       }
     }
 
-    private func perform(_ action: @escaping () async throws -> Void) {
+    private func perform(failure: String = "Couldn’t complete the action", _ action: @escaping () async throws -> Void) {
       guard !busy, scene.inbox.presentation === reader else { return }
       busy = true
       Task {
         defer { busy = false }
         do { try await action() }
-        catch { notice = "Couldn’t complete the action" }
+        catch { if scene.inbox.presentation === reader { notice = failure } }
       }
     }
 
@@ -155,6 +182,18 @@
       }
     }
 
+    private func saveCopy(_ file: URL) async throws -> Bool {
+      guard scene.inbox.presentation === reader, UIApplication.shared.isProtectedDataAvailable,
+        let controller = anchor.window?.rootViewController,
+        controller.presentedViewController == nil else { throw CancellationError() }
+      let picker = MessageSavePicker(forExporting: [file], asCopy: true)
+      return await withCheckedContinuation { result in
+        picker.completion = result
+        picker.delegate = picker
+        controller.present(picker, animated: true)
+      }
+    }
+
     private func printPage(_ page: String) async throws -> Bool {
       guard scene.inbox.presentation === reader, anchor.window != nil,
         UIPrintInteractionController.isPrintingAvailable else { throw CancellationError() }
@@ -167,6 +206,44 @@
         }
         if !shown { result.resume(returning: false) }
       }
+    }
+  }
+
+  // Use the same passive document and formatter as Print. The PDF stays in memory
+  // until the host stages a protected copy for Save to Files.
+  private nonisolated final class MessagePages: UIPrintPageRenderer {
+    override var paperRect: CGRect { CGRect(x: 0, y: 0, width: 612, height: 792) }
+    override var printableRect: CGRect { paperRect.insetBy(dx: 36, dy: 36) }
+
+    @MainActor func render(_ page: String) throws -> Data {
+      addPrintFormatter(UIMarkupTextPrintFormatter(markupText: page), startingAtPageAt: 0)
+      let count = numberOfPages
+      guard count > 0 else { throw MailboxFailure.unavailable }
+      return UIGraphicsPDFRenderer(bounds: paperRect).pdfData { context in
+        for index in 0..<count {
+          context.beginPage()
+          drawPage(at: index, in: printableRect)
+        }
+      }
+    }
+  }
+
+  private final class MessageSavePicker: UIDocumentPickerViewController, UIDocumentPickerDelegate {
+    var completion: CheckedContinuation<Bool, Never>?
+
+    private func finish(_ saved: Bool) {
+      let result = completion
+      completion = nil
+      result?.resume(returning: saved)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+      finish(!urls.isEmpty)
+    }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(false) }
+    override func viewDidDisappear(_ animated: Bool) {
+      super.viewDidDisappear(animated)
+      if isBeingDismissed || presentingViewController == nil { finish(false) }
     }
   }
 

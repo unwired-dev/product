@@ -130,7 +130,7 @@ public actor MessageReader {
     if expected == write.base { responseRevision = write.saved }
   }
 
-  func requireCurrent() async throws {
+  package func requireCurrent() async throws {
     try check()
     if let context, let responseRevision {
       _ = try await context.worker.bodyAccess(context.row, in: context.inbox, acknowledged: responseRevision)

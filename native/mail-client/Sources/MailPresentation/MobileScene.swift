@@ -189,6 +189,8 @@ struct InboxFilter: Equatable {
   var draftList = false
   var readerWidth: CGFloat = 0
   let hasSettings: Bool
+  public typealias SavePDF = @MainActor (Data, String, @MainActor (URL) async throws -> Bool) async throws -> Bool
+  let savePDF: SavePDF?
   var hasAccount: Bool { outbox != nil }
   var query = ""
   var filter = InboxFilter()
@@ -318,11 +320,13 @@ struct InboxFilter: Equatable {
 
   public init(connections: [InboxConnection], drafts: DraftRepository, outbox: OutboxProcessor?,
     defaultSenders: [String: Draft.Sender] = [:], catalog: InterfaceCatalog, preferences: PreferenceStore? = nil,
-    pins: MobilePins = MobilePins(), settings: Bool = false, transfer: (@Sendable () -> any RemoteImages)? = nil)
+    pins: MobilePins = MobilePins(), settings: Bool = false, savePDF: SavePDF? = nil,
+    transfer: (@Sendable () -> any RemoteImages)? = nil)
   {
     precondition(!connections.isEmpty && connections.allSatisfy { $0.workers.count == 1 })
     self.connections = connections
     self.pins = pins
+    self.savePDF = savePDF
     self.preferences = preferences
     self.defaultSenders = defaultSenders
     self.drafts = drafts

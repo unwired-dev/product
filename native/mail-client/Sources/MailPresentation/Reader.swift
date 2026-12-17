@@ -178,6 +178,12 @@ struct Reader<Document: View>: View {
             ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
               MobileMessageActions(scene: mobile, reader: reader, showsDelete: compact || narrow)
             }
+          } else if UIDevice.current.userInterfaceIdiom == .pad {
+            ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
+              Menu("More", systemImage: "ellipsis") {
+                MessagePrintActions(scene: mobile, print: nil, export: nil)
+              }
+            }
           }
           if compact && (!mobile.searching || UIDevice.current.userInterfaceIdiom == .phone) {
             ToolbarSpacer(.flexible, placement: .bottomBar)

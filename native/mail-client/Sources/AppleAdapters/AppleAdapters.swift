@@ -2,6 +2,12 @@ import Foundation
 import MailDomain
 import PrivateInbox
 
+@MainActor public func saveMessagePDF(_ bytes: Data, _ subject: String,
+  _ present: @MainActor (URL) async throws -> Bool) async throws -> Bool
+{
+  try await withMessagePDF(bytes, subject: subject, present: present)
+}
+
 public struct AppleMailbox: GmailHistoryStore, GmailTransport, GraphTransport {
   private let access: GmailMailboxAccess
   public let scope: MailboxScope

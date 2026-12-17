@@ -919,6 +919,10 @@ commands to the same worker as the Inbox. The native host supplies the
 confirmation, export and print panels. Export rechecks a downloaded attachment
 and releases the protected copy when the panel finishes or cancels. Print uses
 the passive reader document or escaped text without fetching resources.
+On iPad, Export as PDF renders that same page in memory. The host checks
+the open reader again and offers a protected, subject-named copy to the
+system Save to Files panel. Closing the panel removes the copy. Startup
+clears abandoned files from the same directory as the maintained client.
 
 [Invitation responses](../../native/mail-client/Sources/MailEngine/Reader/InvitationResponses.swift)
 use the [maintained revision key](../invitation-responses.md). Swift preserves

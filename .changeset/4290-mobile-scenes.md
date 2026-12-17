@@ -13,4 +13,6 @@ The Swift storage service can measure and clear downloaded mail without deleting
 
 Choose a default sending connection in Email Accounts or select an address for one Draft in the iPhone or iPad composer. Replies and forwards recognize aliases in To and Cc. The Swift service can verify a Microsoft or SMTP alias with a one-time code sent from the address to itself. The Outbox checks the selected alias again before sending and stops if the mailbox no longer offers it.
 
+On iPad, choose Export as PDF in the reader’s More menu to save the message to Files.
+
 The Swift export service can save cached mail as readable EML files with a JSON manifest. It requires confirmation that the files will be unencrypted and never requests missing mail from a server.

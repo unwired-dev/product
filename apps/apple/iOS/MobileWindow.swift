@@ -251,7 +251,8 @@
           scene = MobileScene(connections: connections, drafts: runtime.drafts, outbox: runtime.outbox,
             defaultSenders: defaults,
             catalog: session.catalog, preferences: PreferenceStore(adapter, account: first.scope.account),
-            pins: try installation.pins(for: first.scope.account, using: adapter), transfer: { AppleRemoteImages() })
+            pins: try installation.pins(for: first.scope.account, using: adapter),
+            savePDF: saveMessagePDF, transfer: { AppleRemoteImages() })
         } catch { unavailable = true }
       #else
         Task {
@@ -260,7 +261,8 @@
             guard !mailboxes.isEmpty else { throw MailboxFailure.unavailable }
             let offline: @Sendable () -> any RemoteImages = { OfflineImages() }
             scene = MobileScene(connections: mailboxes, drafts: Self.drafts, outbox: nil, catalog: InterfaceCatalog(),
-              pins: Self.pins, settings: Self.mode != nil, transfer: Self.mode == nil ? nil : offline)
+              pins: Self.pins, settings: Self.mode != nil, savePDF: saveMessagePDF,
+              transfer: Self.mode == nil ? nil : offline)
             if Self.mode == "settings" { scene?.account = true }
             if Self.mode == "offer" { offer = .gmail }
           } catch { unavailable = true }
