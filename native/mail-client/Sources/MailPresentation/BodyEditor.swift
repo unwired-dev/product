@@ -18,6 +18,7 @@ final class BodyEditor: NSObject {
   #else
     let view = DraftTextView()
     private var typedSlash = false
+    private var replacementRange: NSRange?
     var text: String { view.text }
     var selectionEnd: Int? { view.markedTextRange == nil ? NSMaxRange(view.selectedRange) : nil }
   #endif
@@ -76,13 +77,13 @@ final class BodyEditor: NSObject {
     view.isEditable = !locked && model?.draft.body.supportsNativeEditing == true
   }
 
-  func changed() {
+  func changed(replacing range: NSRange? = nil) {
     model?.assistance?.cancel()
     guard mounted, selectionEnd != nil, let model else { return }
     let undo = view.undoManager
     if undo?.isUndoing != true && undo?.isRedoing != true {
       let previous = model.draft.body
-      model.edit { $0.body = try $0.body.editing(text) }
+      model.edit { $0.body = try $0.body.editing(text, replacing: range) }
       if model.draft.body != previous { undoBody(previous) }
     }
     view.invalidateIntrinsicContentSize()
@@ -200,18 +201,25 @@ final class BodyEditor: NSObject {
       replacementText text: String
     ) -> Bool {
       typedSlash = text == "/" && ranges.count == 1
+      replacementRange = nil
       if let model, let menu = model.slash, textView.markedTextRange == nil,
         text == "\n" || text == "\t"
       {
         model.selectSlash(menu, index: menu.highlight ?? 0)
         return false
       }
+      if ranges.count == 1, typedSlash || model?.slash != nil {
+        replacementRange = ranges.first?.rangeValue
+      }
       return true
     }
 
     func textViewDidChange(_ textView: UITextView) {
-      changed()
-      defer { typedSlash = false }
+      changed(replacing: replacementRange)
+      defer {
+        typedSlash = false
+        replacementRange = nil
+      }
       guard typedSlash || model?.slash != nil else { return }
       guard let model, let catalog = model.mobileOwner?.catalog, let selection,
         let end = textView.selectedTextRange?.end,

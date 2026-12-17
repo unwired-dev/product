@@ -70,10 +70,25 @@ extension Array where Element == Draft.Block {
   }
 
   /// A native text change replaces only the changed range. Keep semantic runs on either side.
-  package func editing(_ input: String) throws -> Self {
+  package func editing(_ input: String, replacing range: NSRange? = nil) throws -> Self {
     let old = text
     if old.utf8.elementsEqual(input.utf8) { return self }
     guard supportsNativeEditing, !input.contains("\u{fffc}") else { throw DraftFailure.invalid }
+    // Repeated characters make a text diff ambiguous. Trust the native edit only
+    // when it accounts for the complete change, including any autocorrection.
+    if let range, let removed = Range(range, in: old) {
+      let length = input.utf16.count - (old.utf16.count - range.length)
+      if length >= 0,
+        let inserted = Range(NSRange(location: range.location, length: length), in: input),
+        old[..<removed.lowerBound].utf8.elementsEqual(input[..<inserted.lowerBound].utf8),
+        old[removed.upperBound...].utf8.elementsEqual(input[inserted.upperBound...].utf8)
+      {
+        return try replacing(
+          range.location..<NSMaxRange(range), with: Draft.paragraphs(String(input[inserted])),
+          mode: .typing
+        ).body
+      }
+    }
     let prefix = zip(old, input).prefix { $0.utf8.elementsEqual($1.utf8) }.count
     let before = old.dropFirst(prefix)
     let after = input.dropFirst(prefix)

@@ -395,6 +395,34 @@ private let sender = Draft.Sender(
     #expect(restored.value == draft)
   }
 
+  @Test @MainActor func slashCommandPreservesIdenticalLinkedSuffixThroughUndo() async throws {
+    var draft = sender.message()
+    draft.body = Draft.paragraphs("1")
+    draft.body[0].spans?[0].link = "https://example.org/one"
+    let model = try await openComposer(DraftFixture(), draft: draft)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 440, height: 500),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let editor = model.editor
+    window.contentView = editor.view
+    for (offset, character) in ["/", "1"].enumerated() {
+      editor.view.string = editor.text.prefix(offset) + character + editor.text.dropFirst(offset)
+      editor.changed(replacing: NSRange(location: offset, length: 0))
+    }
+    let undo = try #require(editor.view.undoManager)
+    undo.removeAllActions()
+    let previous = model.draft.body
+    let query = try #require(SlashQuery(previous, selection: 2..<2))
+    model.edit { try query.apply(to: &$0.body, kind: .heading1) }
+    editor.replace(body: previous, caret: 0)
+    #expect(model.draft.body[0].spans == draft.body[0].spans)
+    undo.undo()
+    #expect(editor.text == "/11")
+    #expect(model.draft.body[0].spans?.last == draft.body[0].spans?.first)
+  }
+
   @Test(arguments: [false, true]) @MainActor
   func templateInsertionUsesTheLatestNativeTextForCaretAndUndo(multiline: Bool) async throws {
     var draft = sender.message()
