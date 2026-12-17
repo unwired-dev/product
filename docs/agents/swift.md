@@ -7,9 +7,10 @@ the targets, allowed imports, actors and build commands; read the module
 contract of each target you change.
 
 Swift work is done when every package you touched builds with its tests, the
-affected tests pass, the build prints no warnings and
-[SwiftLint](#swiftlint) passes. If you changed code that also compiles for iOS,
-the iOS pilot build must pass too.
+affected tests pass, the build prints no warnings beyond the
+[demoted ones](#warnings-fail-the-build) and [SwiftLint](#swiftlint) passes.
+If you changed code that also compiles for iOS, the iOS pilot build must pass
+too.
 
 ## Isolation depends on the target
 
@@ -29,8 +30,9 @@ values rather than references.
 `@unchecked Sendable` and `nonisolated(unsafe)` are only for types whose safety
 the compiler cannot see, such as state guarded by a lock or a serial queue, or
 an immutable `NSObject`. The comment directly above each one states that
-invariant. `UncheckedConcurrencyTests` enforces this in the package sources
-and `apps/apple`.
+invariant. `UncheckedConcurrencyTests` fails when that comment is missing, in
+the package sources and `apps/apple`; review checks that it states the
+invariant.
 
 Use `MainActor.assumeIsolated` only in callbacks the framework documents as
 delivered on the main thread. Keep blocking work off the main actor and off
