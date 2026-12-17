@@ -414,12 +414,13 @@ extension SessionVault {
       if submitted {
         // A retry can lose a roster race while the first request can still
         // commit. A newly admitted device might leave again. Only a newer
-        // wrapper or a vanished original device makes that request obsolete.
+        // wrapper or a vanished survivor makes that request obsolete. The
+        // server retains the target after sign-out and never seals to it.
         if code == "KEY_ROTATION_CONFLICT",
           try await recovery().updatedAt <= pending.request.expectedRecoveryUpdatedAt {
           let roster = Set(try await devices().map(\.id))
-          let original = pending.request.envelopes.map(\.trustedDeviceId) + [pending.request.trustedDeviceId]
-          guard !roster.isSuperset(of: original) else { throw RegistrationError.unavailable }
+          let survivors = pending.request.envelopes.map(\.trustedDeviceId)
+          guard !roster.isSuperset(of: survivors) else { throw RegistrationError.unavailable }
         }
         // Read after the irreversible change, in case the first request won.
         if try await removalReceipt(id) != nil { return true }

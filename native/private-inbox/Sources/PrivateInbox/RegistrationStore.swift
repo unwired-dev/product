@@ -477,6 +477,15 @@ typealias BackendTransport = @MainActor (BackendRequest) async throws -> (Int, D
   }
 
   func save(_ saved: SavedRegistration) throws {
+    var saved = saved
+    // Admission may be observed through a reconnect after a lost reply.
+    // Save the warning before dropping its durable copy in registration.
+    if let notice = saved.supersededRemoval, let product = saved.product, product.pending != true,
+      var vault = try loadVault(product.productAccountId) {
+      vault.supersededRemoval = notice
+      try saveVault(vault)
+      saved.supersededRemoval = nil
+    }
     try keys.save(JSONEncoder().encode(saved), account: "registration")
   }
 
