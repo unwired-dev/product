@@ -78,6 +78,7 @@
     @State private var signingOut = false
     @State private var selected = ConsentProvider.gmail
     @State private var recovery = ""
+    @State private var recoveryRejected = false
     @State private var deleting = false
     @State private var page: Page?
     @State private var query = ""
@@ -111,6 +112,7 @@
       .onChange(of: phase) { if phase != .active { recovery = "" } }
       .onChange(of: state) {
         recovery = ""
+        recoveryRejected = false
         signingOut = false
         deleting = false
         trusted = nil
@@ -211,7 +213,8 @@
             .frame(maxWidth: .infinity, minHeight: proxy.size.height)
           }.padding(.leading, regular ? 9 : 0)
         }
-      }.background(colors.content.ignoresSafeArea()).toolbarVisibility(.hidden, for: .navigationBar)
+      }.background(colors.content.ignoresSafeArea())
+        .toolbarVisibility(inPhoneStack ? .automatic : .hidden, for: .navigationBar)
     }
 
     #if PILOT_TESTING
@@ -298,8 +301,12 @@
           approvalButton("recovery.unlock") {
             let entry = recovery
             recovery = ""
+            guard entry.contains(where: { !$0.isWhitespace }) else { recoveryRejected = true; return }
             perform { try await $0.synchronize(.recover(entry), for: account.account) }
-          }.disabled(recovery.isEmpty)
+          }
+          .alert(text("recovery.title"), isPresented: $recoveryRejected) {
+            Button(text("common.ok")) {}
+          } message: { Text(text("recovery.rejected")) }
           Label(text("recovery.lost"), systemImage: "info.circle")
             .font(regular ? .subheadline : .footnote).foregroundStyle(colors.secondary)
             .padding(regular ? 14 : 12).background(colors.quiet, in: .rect(cornerRadius: 10))
