@@ -1179,12 +1179,12 @@ extension PrivateInboxTests {
 
     // A server refusal belongs to the requesting device. Even reenrollment
     // into the same account must not let a late response purge the new keys.
-    let original = try store.saved()
+    let originalRegistration = try store.saved()
     let replacement = try otherStore.saved().product
     try await a.selection(.quietEnabled, profile: "default", setting: .quietEnabled(true))
     fixture.backend.beforePut = { _, _ in
       fixture.backend.beforePut = nil
-      var switched = original
+      var switched = originalRegistration
       switched.product = replacement
       try store.save(switched)
       throw RegistrationError.revoked
@@ -1193,7 +1193,7 @@ extension PrivateInboxTests {
     #expect(fixture.backend.beforePut == nil)
     #expect(try store.saved().product?.trustedDeviceId == replacement?.trustedDeviceId)
     #expect(try store.loadVault(account.id) != nil)
-    try store.save(original)
+    try store.save(originalRegistration)
 
     fixture.backend.revoked.insert(try #require(store.saved().product?.trustedDeviceId))
     await #expect(throws: SessionFailure.revoked) { try await a.retryPending() }
