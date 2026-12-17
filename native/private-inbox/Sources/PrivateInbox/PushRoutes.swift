@@ -289,7 +289,8 @@ extension RegistrationStore {
 
   // Before a removed connection's credential leaves: drops its waiting wakes, stops its watch and
   // removes its route. A route the relay could not remove is kept to retry without the credential.
-  @discardableResult func unroute(_ id: String, deferRemoval: Bool = false) async throws -> String? {
+  @discardableResult func unroute(_ id: String, deferRemoval: Bool = false) async throws -> String?
+  {
     guard transport != nil, let saved = try load(), let product = saved.product,
       let connection = saved.connection(id), connection.receipt.mailProvider == .gmail
     else { return nil }
@@ -317,9 +318,10 @@ extension RegistrationStore {
     guard transport != nil, let saved = try load(), let product = saved.product,
       product.pending != true
     else { return }
-    let pending = Set((saved.mailboxRemovals ?? []).map {
-      Self.relayConnection(account: product.productAccountId, subject: $0.subject)
-    })
+    let pending = Set(
+      (saved.mailboxRemovals ?? []).map {
+        Self.relayConnection(account: product.productAccountId, subject: $0.subject)
+      })
     for relayConnection in saved.pushRouteRemovals ?? [] {
       if productSync != nil && pending.contains(relayConnection) { continue }
       try await attempt {

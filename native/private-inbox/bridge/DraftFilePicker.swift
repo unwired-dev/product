@@ -34,7 +34,9 @@ private func pickedType(_ url: URL, declared: UTType?) -> String {
   let values = try? url.resourceValues(forKeys: [.contentTypeKey, .isRegularFileKey])
   if let type = values?.contentType?.preferredMIMEType
     ?? UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
-  { return type }
+  {
+    return type
+  }
   guard values?.isRegularFile == true, let file = try? FileHandle(forReadingFrom: url) else {
     return ""
   }

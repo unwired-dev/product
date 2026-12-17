@@ -8,10 +8,13 @@ extension Draft.Recipient {
     var end: Character?
     var escaped = false
     for ch in text {
-      if escaped { escaped = false }
-      else if end == "\"", ch == "\\" { escaped = true }
-      else if ch == end { end = nil }
-      else if end == nil {
+      if escaped {
+        escaped = false
+      } else if end == "\"", ch == "\\" {
+        escaped = true
+      } else if ch == end {
+        end = nil
+      } else if end == nil {
         if ch == "," || ch == ";" || ch.isNewline { parts.append(""); continue }
         if ch == "\"" { end = ch }
         if ch == "<" { end = ">" }
@@ -36,8 +39,11 @@ extension Draft.Recipient {
   }
 
   package static func sendable(_ address: String) -> Bool {
-    address.utf8.count <= 320 &&
-      address.wholeMatch(of: #/[a-zA-Z0-9!#$%&'*+\-\/=?^_`{|}~]+(?:\.[a-zA-Z0-9!#$%&'*+\-\/=?^_`{|}~]+)*@(?:[a-zA-Z0-9-]+\.)+[a-zA-Z0-9-]{2,}/#) != nil
+    address.utf8.count <= 320
+      && address.wholeMatch(
+        of:
+          #/[a-zA-Z0-9!#$%&'*+\-\/=?^_`{|}~]+(?:\.[a-zA-Z0-9!#$%&'*+\-\/=?^_`{|}~]+)*@(?:[a-zA-Z0-9-]+\.)+[a-zA-Z0-9-]{2,}/#
+      ) != nil
   }
 }
 
@@ -58,7 +64,9 @@ extension Draft {
       guard let recipient = Recipient.parse(entry) else { invalid.append(entry); continue }
       if seen.insert(recipient.address.lowercased()).inserted {
         self[keyPath: field.recipients].append(recipient)
-      } else { duplicate = true }
+      } else {
+        duplicate = true
+      }
     }
     self[entry: field] = (invalid + (rest.isEmpty ? [] : [rest])).joined(separator: ", ")
     if field != .to, !text.isEmpty { copies = true }

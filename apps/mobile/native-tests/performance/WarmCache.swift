@@ -1,4 +1,3 @@
-
 // Appended to InboxTests.swift only for the signed, physical-device runner.
 extension InboxTests {
   func testDeviceWarmCache() throws {
@@ -14,7 +13,9 @@ extension InboxTests {
     app.launchEnvironment["UNWIRED_LIFECYCLE_PATH"] = "seed"
     app.launch()
     app.launchEnvironment["UNWIRED_LIFECYCLE_PATH"] = "append"
-    print("DEVICE RAM \(ProcessInfo.processInfo.physicalMemory) OS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+    print(
+      "DEVICE RAM \(ProcessInfo.processInfo.physicalMemory) OS \(ProcessInfo.processInfo.operatingSystemVersionString)"
+    )
 
     func now() -> Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6 }
     func row(_ subject: String) -> XCUIElement {

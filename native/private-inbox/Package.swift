@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 import PackageDescription
 
 let package = Package(
@@ -29,7 +29,18 @@ let package = Package(
         .product(name: "Sentry", package: "sentry-cocoa"),
         .product(name: "SwiftMail", package: "SwiftMail"),
         .product(name: "Logging", package: "swift-log"),
-      ]),
-    .testTarget(name: "PrivateInboxTests", dependencies: ["PrivateInbox"]),
+      ],
+      // MicrosoftAuthentication's fallback anchor still calls UIWindow(), deprecated in iOS 26.
+      swiftSettings: [.treatWarning("DeprecatedDeclaration", as: .warning)]),
+    .testTarget(
+      name: "PrivateInboxTests", dependencies: ["PrivateInbox"],
+      // Swift 6.4.4 calls `try` and `await` unnecessary on async throwing calls inside the
+      // certification test's local functions.
+      swiftSettings: [.treatWarning("UnnecessaryEffectMarker", as: .warning)]),
   ]
 )
+
+// A warning fails the build. Settings a target declares can relax one diagnostic group.
+for target in package.targets {
+  target.swiftSettings = [.treatAllWarnings(as: .error)] + (target.swiftSettings ?? [])
+}

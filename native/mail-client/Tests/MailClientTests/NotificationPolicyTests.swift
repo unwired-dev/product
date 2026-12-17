@@ -4,7 +4,8 @@ import MailEngine
 import Testing
 
 @MainActor private final class NotificationFixture: NotificationOperations {
-  let scope = MailboxScope(account: "account", connection: "one", epoch: "now",
+  let scope = MailboxScope(
+    account: "account", connection: "one", epoch: "now",
     generation: "current", profile: "personal")
   var settings: NotificationSettings = (true, false, true)
   var rules: NotificationRules = (true, nil, nil)
@@ -16,20 +17,23 @@ import Testing
   func notificationSettings() async -> NotificationSettings { settings }
   func badges(profile: String) -> Bool { profile != "silent" }
   func setBadge(_ count: Int, account: String) async throws { counts.append(count) }
-  func post(in scope: MailboxScope, previews: Bool, archive: String, read: String,
-    alerts: (NotificationRules) -> [MailAlert]) async throws
-  {
+  func post(
+    in scope: MailboxScope, previews: Bool, archive: String, read: String,
+    alerts: (NotificationRules) -> [MailAlert]
+  ) async throws {
     mail += alerts(rules)
   }
   func reminders(account: String) async throws -> StoredPreferences { (3, document) }
-  func schedule(_ alerts: [ReminderAlert], account: String, previews: Bool,
-    draftRevision: Int, reminderRevision: Int) async throws
-  {
+  func schedule(
+    _ alerts: [ReminderAlert], account: String, previews: Bool,
+    draftRevision: Int, reminderRevision: Int
+  ) async throws {
     schedules.append(alerts)
   }
 
   func policy(_ drafts: DraftFixture) -> NotificationPolicy {
-    NotificationPolicy(self, account: scope.account, drafts: DraftRepository(drafts)) { key, values in
+    NotificationPolicy(self, account: scope.account, drafts: DraftRepository(drafts)) {
+      key, values in
       values["recipients"] ?? key
     }
   }
@@ -38,7 +42,8 @@ import Testing
 @Test @MainActor func onlyVisibleUnreadArrivalsExposeOptedInContent() async throws {
   let sink = NotificationFixture()
   let policy = sink.policy(DraftFixture())
-  let row = InboxMessage(id: "m", threadId: "t", sender: "", address: "from@example.org",
+  let row = InboxMessage(
+    id: "m", threadId: "t", sender: "", address: "from@example.org",
     subject: "private", preview: "", receivedAt: "", labels: ["INBOX", "UNREAD"],
     recipients: nil, attachment: nil, list: nil)
   var read = row, archived = row
@@ -72,7 +77,8 @@ import Testing
 @Test @MainActor func badgeWaitsForCountedProfilesAndClearsWhenDisabled() async {
   let sink = NotificationFixture()
   let policy = sink.policy(DraftFixture())
-  let silent = MailboxScope(account: "account", connection: "two", epoch: "b",
+  let silent = MailboxScope(
+    account: "account", connection: "two", epoch: "b",
     generation: "other", profile: "silent")
   await policy.reconcile(unread: [(sink.scope, 4), (silent, nil)])
   await policy.reconcile(unread: [(sink.scope, nil)])

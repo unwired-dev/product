@@ -47,7 +47,8 @@
           && action.request.url?.absoluteString == "about:blank" ? .allow : .cancel
       }
 
-      func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+      func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: any Error)
+      {
         fail()
       }
 

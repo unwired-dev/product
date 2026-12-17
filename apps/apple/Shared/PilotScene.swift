@@ -35,13 +35,16 @@ import SwiftUI
     if ProcessInfo.processInfo.environment["UNWIRED_LIFECYCLE_PATH"] != nil {
       var connections = [InboxConnection]()
       for (index, fixture) in PerformanceInbox.allCases.enumerated() {
-        let store = PilotMailbox(provider: fixture, directory: directory, identifier: identifier, slot: index)
+        let store = PilotMailbox(
+          provider: fixture, directory: directory, identifier: identifier, slot: index)
         if try await store.needsSeed(messageIDs: fixture.messageIDs) {
           let seed = try fixture.seed()
           try await store.prepare(seed: seed.document, bodies: seed.bodies)
         }
-        connections.append(InboxConnection(
-          address: fixture.address, worker: MailboxWorker(mailbox: store, profile: "personal")) {})
+        connections.append(
+          InboxConnection(
+            address: fixture.address, worker: MailboxWorker(mailbox: store, profile: "personal")
+          ) {})
       }
       return [InboxConnection(readOnlyInboxes: connections)] + connections
     }
@@ -109,7 +112,8 @@ import SwiftUI
       assistance?.retire()
       let models = AppleAssistance()
       if let store = try? adapter.assistance(account: session.account) {
-        assistance = AssistanceSettings(store, model: models, translation: models, replacing: assistance)
+        assistance = AssistanceSettings(
+          store, model: models, translation: models, replacing: assistance)
       }
     }
 
@@ -125,26 +129,38 @@ import SwiftUI
       if refresh != nil { Task { await adapter?.registerPush(token) } }
     }
 
-    private func stores(_ session: AccountSession, _ adapter: AppleSession) throws -> [AppleMailbox] {
+    private func stores(_ session: AccountSession, _ adapter: AppleSession) throws -> [AppleMailbox]
+    {
       try session.mailboxes.filter { $0.access != .authorizationRequired }.map {
-        try adapter.mailbox(account: session.account, connection: $0.id, profile: adapter.assignedProfile($0.id))
+        try adapter.mailbox(
+          account: session.account, connection: $0.id, profile: adapter.assignedProfile($0.id))
       }
     }
 
-    private func prepare(routed: String? = nil, restoring: Bool = false) async -> RefreshCoordinator? {
+    private func prepare(routed: String? = nil, restoring: Bool = false) async
+      -> RefreshCoordinator?
+    {
       await openInstallation()
       guard let adapter, let coordinator, window == nil else { return nil }
       while let restoration { await restoration.value }
       guard !Task.isCancelled, window == nil else { return nil }
       if !restoring, let refresh, case .account(let session) = try? adapter.state(),
-        !session.pendingDevice, session.mailboxes.allSatisfy({
-          (routed != nil && routed != $0.id) || $0.access == .verified || $0.access == .authorizationRequired
+        !session.pendingDevice,
+        session.mailboxes.allSatisfy({
+          (routed != nil && routed != $0.id) || $0.access == .verified
+            || $0.access == .authorizationRequired
         }), let stores = try? stores(session, adapter),
-        refresh.matches(account: session.account, scopes: stores.map(\.scope)) { return refresh }
+        refresh.matches(account: session.account, scopes: stores.map(\.scope))
+      {
+        return refresh
+      }
       restoration = Task {
         defer { restoration = nil }
-        guard case .account(let session) = try? await coordinator.restore(routed: routed, resuming: refresh != nil),
-          !session.pendingDevice else {
+        guard
+          case .account(let session) = try? await coordinator.restore(
+            routed: routed, resuming: refresh != nil),
+          !session.pendingDevice
+        else {
           refresh?.retire()
           refresh = nil
           return
@@ -159,13 +175,16 @@ import SwiftUI
             catalog.text($0, values: $1)
           }
           let workers = stores.map { store in
-            MailboxWorker(mailbox: store, profile: store.scope.profile ?? "default", arrived: {
-              await policy.arrived($0, in: store.scope)
-            })
+            MailboxWorker(
+              mailbox: store, profile: store.scope.profile ?? "default",
+              arrived: {
+                await policy.arrived($0, in: store.scope)
+              })
           }
           let outbox = try drafts.outbox()
           refresh?.retire()
-          refresh = RefreshCoordinator(outbox: outbox, workers: workers, hold: adapter.holdDelivery,
+          refresh = RefreshCoordinator(
+            outbox: outbox, workers: workers, hold: adapter.holdDelivery,
             release: adapter.releaseDelivery, route: adapter.pushRoute, reconcile: policy.reconcile)
         } catch {
           refresh?.retire()
@@ -179,7 +198,9 @@ import SwiftUI
     func activate() {
       active = true
       if poller == nil {
-        poller = RefreshCoordinator.polling { [weak self] in self?.refreshForeground(restoring: false) }
+        poller = RefreshCoordinator.polling { [weak self] in
+          self?.refreshForeground(restoring: false)
+        }
       }
       refreshForeground(restoring: true)
     }
@@ -224,14 +245,17 @@ import SwiftUI
       return await refresh.resumeDelivery(foreground: false)
     }
 
-    func perform(_ action: RefreshCoordinator.Action, account: String, connection: String,
-      epoch: String, message: String) async
-    {
+    func perform(
+      _ action: RefreshCoordinator.Action, account: String, connection: String,
+      epoch: String, message: String
+    ) async {
       guard let refresh = await prepare(routed: connection), !Task.isCancelled else { return }
-      try? await refresh.perform(action, account: account, connection: connection, epoch: epoch, message: message)
+      try? await refresh.perform(
+        action, account: account, connection: connection, epoch: epoch, message: message)
     }
 
-    func perform(in anchor: ASPresentationAnchor,
+    func perform(
+      in anchor: ASPresentationAnchor,
       _ operation: (SessionCoordinator) async throws -> SessionState
     ) async throws -> SessionState {
       await openInstallation()

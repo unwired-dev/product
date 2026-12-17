@@ -70,10 +70,12 @@ struct MicrosoftTokens: Codable {
   // mailbox settings scope stays, so reading automatic replies survives a refresh.
   static func refreshScopes(_ granted: [String]) -> String {
     let has = { (scope: String) in granted.contains { $0.lowercased().hasSuffix(scope) } }
-    return (["offline_access", "User.Read", has("mail.readwrite") ? "Mail.ReadWrite" : "Mail.Read"]
+    return
+      (["offline_access", "User.Read", has("mail.readwrite") ? "Mail.ReadWrite" : "Mail.Read"]
       + (has("mail.send") ? ["Mail.Send"] : [])
       + (has("mailboxsettings.readwrite")
-        ? ["MailboxSettings.ReadWrite"] : has("mailboxsettings.read") ? ["MailboxSettings.Read"] : []))
+        ? ["MailboxSettings.ReadWrite"]
+        : has("mailboxsettings.read") ? ["MailboxSettings.Read"] : []))
       .joined(separator: " ")
   }
   static let authority = URL(string: "https://login.microsoftonline.com/common/oauth2/v2.0")!
@@ -101,7 +103,8 @@ struct MicrosoftTokens: Codable {
 
   var redirectURI: String { callbackScheme + "://auth" }
 
-  func signIn(hint: String?, settings: MailboxSettingsAccess?) async throws -> MicrosoftMailIdentity {
+  func signIn(hint: String?, settings: MailboxSettingsAccess?) async throws -> MicrosoftMailIdentity
+  {
     let scopes = Self.scopes + (settings.map { " " + $0.scope } ?? "")
     let verifier = Self.randomToken()
     let state = Self.randomToken()
@@ -246,12 +249,15 @@ struct MicrosoftTokens: Codable {
   // The code from the authorization callback for this request. A refused or cancelled consent is
   // declined; a tenant or account Microsoft does not admit is gmailUnavailable. Microsoft returns
   // the redirect URI with a trailing slash.
-  static func authorizationCode(_ callback: URL, state: String, callbackScheme: String) throws -> String {
+  static func authorizationCode(_ callback: URL, state: String, callbackScheme: String) throws
+    -> String
+  {
     let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
     let value = { (name: String) in items.first { $0.name == name }?.value }
     guard callback.scheme == callbackScheme, callback.host == "auth",
       ["", "/"].contains(callback.path(percentEncoded: true)),
-      callback.port == nil, callback.user == nil, callback.password == nil, callback.fragment == nil,
+      callback.port == nil, callback.user == nil, callback.password == nil,
+      callback.fragment == nil,
       items.filter({ $0.name == "state" }).count == 1, value("state") == state
     else { throw RegistrationError.unavailable }
     if let error = value("error") {
@@ -262,7 +268,8 @@ struct MicrosoftTokens: Codable {
       default: throw RegistrationError.gmailUnavailable
       }
     }
-    guard items.filter({ $0.name == "code" }).count == 1, let code = value("code"), !code.isEmpty else {
+    guard items.filter({ $0.name == "code" }).count == 1, let code = value("code"), !code.isEmpty
+    else {
       throw RegistrationError.unavailable
     }
     return code

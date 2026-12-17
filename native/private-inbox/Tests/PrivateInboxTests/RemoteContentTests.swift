@@ -23,7 +23,9 @@ extension PrivateInboxTests {
       #expect(admission(refused) == .refused, "\(refused)")
     }
     #expect(admission("2606:4700::1111") == .ambiguous)
-    for permitted in ["8.8.8.8", "93.184.216.34", "2600:1f00:808:808:808:808:808:808", "64:ff9b::808:808"] {
+    for permitted in [
+      "8.8.8.8", "93.184.216.34", "2600:1f00:808:808:808:808:808:808", "64:ff9b::808:808",
+    ] {
       #expect(admission(permitted) == .admitted, "\(permitted)")
     }
   }
@@ -35,7 +37,8 @@ extension PrivateInboxTests {
     let fetcher = RemoteContentFetcher(
       resolve: { host in
         switch host {
-        case "images.example": [IPv4Address("93.184.216.34")!, IPv6Address("2600:1f00:808:808:808:808:808:808")!]
+        case "images.example":
+          [IPv4Address("93.184.216.34")!, IPv6Address("2600:1f00:808:808:808:808:808:808")!]
         case "rebind.example": [IPv4Address("93.184.216.34")!, IPv4Address("10.0.0.2")!]
         case "dual.example": [IPv6Address("2606:4700::1111")!, IPv4Address("93.184.216.34")!]
         case "ambiguous.example": [IPv6Address("2606:4700::1111")!]
@@ -46,14 +49,16 @@ extension PrivateInboxTests {
     for refused in [
       "http://images.example/a.png", "https://user:secret@images.example/a.png",
       "https://127.0.0.1/a.png", "https://[::1]/a.png", "https://rebind.example/a.png",
-      "https://ambiguous.example/a.png", "https://bücher.example/a.png", "ftp://images.example/a.png",
+      "https://ambiguous.example/a.png", "https://bücher.example/a.png",
+      "ftp://images.example/a.png",
     ] {
       await #expect(throws: RemoteContentError.refused, "\(refused)") {
         _ = try await fetcher.destination(try #require(URL(string: refused)))
       }
     }
     // A dual-stack host connects over its public IPv4 answer, never the ambiguous IPv6 one.
-    let dual = try await fetcher.destination(try #require(URL(string: "https://dual.example/a.png")))
+    let dual = try await fetcher.destination(
+      try #require(URL(string: "https://dual.example/a.png")))
     #expect(dual.address as? IPv4Address == IPv4Address("93.184.216.34"))
     let publicAddress = IPv4Address("93.184.216.34")!
     let target = try #require(URL(string: "https://mixed.example/a.png"))
@@ -105,7 +110,8 @@ extension PrivateInboxTests {
       #expect(RemoteAddress.isPublic(publicTarget), "public /\(length)")
       #expect(RemoteAddress.admission(privateTarget) == .ambiguous, "private /\(length)")
       await #expect(throws: RemoteContentError.refused, "resolved /\(length)") {
-        _ = try await fetcher.destination(try #require(URL(string: "https://internal.example/a.png")))
+        _ = try await fetcher.destination(
+          try #require(URL(string: "https://internal.example/a.png")))
       }
       await #expect(throws: RemoteContentError.refused, "literal /\(length)") {
         _ = try await fetcher.destination(
@@ -129,10 +135,12 @@ extension PrivateInboxTests {
     // An IPv6-only destination that may embed private IPv4 has nothing to connect to; with a
     // public IPv4 answer the possibly translated one is skipped.
     await #expect(throws: RemoteContentError.refused) {
-      _ = try await fetcher.destination(try #require(URL(string: "https://[2606:4700::1111]/a.png")))
+      _ = try await fetcher.destination(
+        try #require(URL(string: "https://[2606:4700::1111]/a.png")))
     }
     let mixed = RemoteContentFetcher(resolve: { _ in [bypass, IPv4Address("8.8.8.8")!] })
-    let pinned = try await mixed.destination(try #require(URL(string: "https://mixed.example/a.png")))
+    let pinned = try await mixed.destination(
+      try #require(URL(string: "https://mixed.example/a.png")))
     #expect(pinned.address as? IPv4Address == IPv4Address("8.8.8.8"))
     _ = try await fetcher.destination(try #require(URL(string: "https://[64:ff9b::808:808]/a.png")))
   }
@@ -143,7 +151,8 @@ extension PrivateInboxTests {
     let responses: [String: String] = [
       "/start": "HTTP/1.1 302 Found\r\nLocation: /next\r\n\r\n",
       "/dual": "HTTP/1.1 302 Found\r\nLocation: https://dual.example/next\r\n\r\n",
-      "/next": "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n",
+      "/next":
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n",
       "/private": "HTTP/1.1 301 Moved\r\nLocation: https://10.0.0.1/a.png\r\n\r\n",
       "/plain": "HTTP/1.1 307 Temporary\r\nLocation: http://images.example/a.png\r\n\r\n",
       "/loop": "HTTP/1.1 302 Found\r\nLocation: /loop\r\n\r\n",
@@ -169,14 +178,17 @@ extension PrivateInboxTests {
     #expect(try await fetch("/start") == Data("abcde".utf8))
     #expect(try await fetch("/dual") == Data("abcde".utf8))
     for refused in ["/private", "/plain", "/loop", "/missing"] {
-      await #expect(throws: RemoteContentError.refused, "\(refused)") { _ = try await fetch(refused) }
+      await #expect(throws: RemoteContentError.refused, "\(refused)") {
+        _ = try await fetch(refused)
+      }
     }
     for unreadable in ["/short", "/framing"] {
       await #expect(throws: RemoteContentError.unavailable, "\(unreadable)") {
         _ = try await fetch(unreadable)
       }
     }
-    let oversized = Data("HTTP/1.1 200 OK\r\n\r\n".utf8)
+    let oversized =
+      Data("HTTP/1.1 200 OK\r\n\r\n".utf8)
       + Data(count: RemoteContentFetcher.byteLimit + 1)
     #expect(throws: RemoteContentError.refused) { _ = try RemoteContentFetcher.response(oversized) }
     // A hostile chunk size must fail as a response, never trap on indexing or integer overflow.
@@ -188,7 +200,9 @@ extension PrivateInboxTests {
     }
     #expect(throws: RemoteContentError.unavailable) {
       _ = try RemoteContentFetcher.response(
-        Data("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\n0\r\n\r\n".utf8))
+        Data(
+          "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\n0\r\n\r\n".utf8
+        ))
     }
   }
 
@@ -286,7 +300,9 @@ extension PrivateInboxTests {
       #expect(try await send("https://lists.example\(path)") == outcome, "\(path)")
     }
     requests.withLock { $0.removeAll() }
-    for refused in ["http://lists.example/ok", "https://user@lists.example/ok", "https://127.0.0.1/ok"] {
+    for refused in [
+      "http://lists.example/ok", "https://user@lists.example/ok", "https://127.0.0.1/ok",
+    ] {
       #expect(try await send(refused) == .failed, "\(refused)")
     }
     let expired = OneClickUnsubscribe(
@@ -351,7 +367,7 @@ extension PrivateInboxTests {
     defer { server.stop() }
     let destination = Self.loopbackDestination(port: try await server.start())
     let release = DispatchSemaphore(value: 0)
-    defer { (0..<2).forEach { _ in release.signal() } }
+    defer { for _ in 0..<2 { release.signal() } }
     // An exchange whose trust evaluation stalls for 10 s, and whether that evaluation began.
     func stalled(timeout: Duration) -> (Task<Data, any Error>, AsyncStream<Void>) {
       let (evaluating, entered) = AsyncStream.makeStream(of: Void.self)
@@ -373,9 +389,9 @@ extension PrivateInboxTests {
     let (timedOut, timedOutEvaluation) = stalled(timeout: .seconds(1))
     await #expect(throws: RemoteContentError.unavailable) { try await timedOut.value }
     #expect(started.duration(to: clock.now) < .seconds(5))
-    #expect(await timedOutEvaluation.first { _ in true } != nil)
+    #expect(await timedOutEvaluation.contains { _ in true })
     let (cancelled, cancelledEvaluation) = stalled(timeout: .seconds(30))
-    #expect(await cancelledEvaluation.first { _ in true } != nil)
+    #expect(await cancelledEvaluation.contains { _ in true })
     started = clock.now
     cancelled.cancel()
     await #expect(throws: CancellationError.self) { try await cancelled.value }
@@ -441,14 +457,19 @@ extension PrivateInboxTests {
     let committed = try await store.commitRemoteContent(
       connection: connection, address: google.address, generation: generation, id: "m1",
       url: "https://images.example/a.png",
-      admission: ["data": image.base64EncodedString(), "protected": [[connection, "m1", "https://images.example/a.png"]]])
+      admission: [
+        "data": image.base64EncodedString(),
+        "protected": [[connection, "m1", "https://images.example/a.png"]],
+      ])
     #expect(committed["admitted"] as? Bool == true)
     func open(_ id: String, _ url: String, address: String? = nil) async throws -> Any? {
       try await store.openRemoteContent(
         connection: connection, address: address ?? google.address, generation: generation,
         id: id, url: url)["data"]
     }
-    #expect(try await open("m1", "https://images.example/a.png") as? String == image.base64EncodedString())
+    #expect(
+      try await open("m1", "https://images.example/a.png") as? String == image.base64EncodedString()
+    )
     #expect(try await open("m2", "https://images.example/a.png") is NSNull)
     #expect(try await open("m1", "https://images.example/b.png") is NSNull)
     await #expect(throws: PrivateInboxError.mailboxInvalidated) {
@@ -461,12 +482,20 @@ extension PrivateInboxTests {
     let bytes = Data(repeating: 7, count: 60)
     func admit(_ url: String, protecting: [String] = []) throws -> Bool {
       try small.commitRemoteContent(
-        account: account, connection: connection, address: google.address, subject: google.subject, id: "m1", url: url,
-        data: bytes, protected: protecting.map { (connection: connection, address: google.address, subject: google.subject, id: "m1", url: $0) })
+        account: account, connection: connection, address: google.address, subject: google.subject,
+        id: "m1", url: url,
+        data: bytes,
+        protected: protecting.map {
+          (
+            connection: connection, address: google.address, subject: google.subject, id: "m1",
+            url: $0
+          )
+        })
     }
     func stored(_ url: String) throws -> Bool {
       try small.openRemoteContent(
-        account: account, connection: connection, address: google.address, subject: google.subject, id: "m1", url: url)
+        account: account, connection: connection, address: google.address, subject: google.subject,
+        id: "m1", url: url)
         != nil
     }
     try small.clearRemoteContent()
@@ -475,17 +504,20 @@ extension PrivateInboxTests {
     // Showing 1 makes it recent; merely opening 2 afterwards, as an undisplayed cache probe does,
     // does not, so 2 is evicted first.
     try small.touchRemoteContent(
-      account: account, connection: connection, address: google.address, subject: google.subject, id: "m1",
+      account: account, connection: connection, address: google.address, subject: google.subject,
+      id: "m1",
       url: "https://a.example/1")
     #expect(try stored("https://a.example/2"))
     #expect(try admit("https://a.example/3"))
     #expect(try !stored("https://a.example/2"))
-    #expect(try !admit("https://a.example/4", protecting: ["https://a.example/1", "https://a.example/3"]))
+    #expect(
+      try !admit("https://a.example/4", protecting: ["https://a.example/1", "https://a.example/3"]))
     #expect(try stored("https://a.example/1") && stored("https://a.example/3"))
     // A resource larger than the entire budget is refused without evicting anything.
     #expect(
       try !small.commitRemoteContent(
-        account: account, connection: connection, address: google.address, subject: google.subject, id: "m1",
+        account: account, connection: connection, address: google.address, subject: google.subject,
+        id: "m1",
         url: "https://a.example/oversized", data: Data(count: 201), protected: []))
     #expect(try stored("https://a.example/1") && stored("https://a.example/3"))
 
@@ -493,34 +525,51 @@ extension PrivateInboxTests {
     try small.clearRemoteContent()
     #expect(try admit("https://a.example/protected"))
     let otherConnection = MailboxConnection.id(subject: "other-google-subject")
-    let protected = [(connection: connection, address: google.address, subject: google.subject,
-      id: "m1", url: "https://a.example/protected")]
-    #expect(try small.commitRemoteContent(
-      account: account, connection: otherConnection, address: google.address, subject: google.subject,
-      id: "m1", url: "https://a.example/other", data: bytes, protected: protected))
-    #expect(try small.commitRemoteContent(
-      account: account, connection: otherConnection, address: google.address, subject: google.subject,
-      id: "m1", url: "https://a.example/new", data: bytes, protected: protected))
+    let protected = [
+      (
+        connection: connection, address: google.address, subject: google.subject,
+        id: "m1", url: "https://a.example/protected"
+      )
+    ]
+    #expect(
+      try small.commitRemoteContent(
+        account: account, connection: otherConnection, address: google.address,
+        subject: google.subject,
+        id: "m1", url: "https://a.example/other", data: bytes, protected: protected))
+    #expect(
+      try small.commitRemoteContent(
+        account: account, connection: otherConnection, address: google.address,
+        subject: google.subject,
+        id: "m1", url: "https://a.example/new", data: bytes, protected: protected))
     #expect(try stored("https://a.example/protected"))
-    #expect(try small.openRemoteContent(
-      account: account, connection: otherConnection, address: google.address, subject: google.subject,
-      id: "m1", url: "https://a.example/other") == nil)
+    #expect(
+      try small.openRemoteContent(
+        account: account, connection: otherConnection, address: google.address,
+        subject: google.subject,
+        id: "m1", url: "https://a.example/other") == nil)
 
     // Replay the first connection's ciphertext at the other's actual resource file.
     let firstFolder = directory.appendingPathComponent("mailboxes/\(connection)/remote")
     let secondFolder = directory.appendingPathComponent("mailboxes/\(otherConnection)/remote")
-    let original = try #require(try FileManager.default.contentsOfDirectory(
-      at: firstFolder, includingPropertiesForKeys: nil).first)
-    let replacement = try #require(try FileManager.default.contentsOfDirectory(
-      at: secondFolder, includingPropertiesForKeys: nil).first)
+    let original = try #require(
+      try FileManager.default.contentsOfDirectory(
+        at: firstFolder, includingPropertiesForKeys: nil
+      ).first)
+    let replacement = try #require(
+      try FileManager.default.contentsOfDirectory(
+        at: secondFolder, includingPropertiesForKeys: nil
+      ).first)
     try Data(contentsOf: original).write(to: replacement)
-    #expect(try small.openRemoteContent(
-      account: account, connection: otherConnection, address: google.address, subject: google.subject,
-      id: "m1", url: "https://a.example/new") == nil)
+    #expect(
+      try small.openRemoteContent(
+        account: account, connection: otherConnection, address: google.address,
+        subject: google.subject,
+        id: "m1", url: "https://a.example/new") == nil)
     #expect(try stored("https://a.example/protected"))
-    #expect(try small.openRemoteContent(
-      account: "another-product-account", connection: connection, address: google.address,
-      subject: google.subject, id: "m1", url: "https://a.example/protected") == nil)
+    #expect(
+      try small.openRemoteContent(
+        account: "another-product-account", connection: connection, address: google.address,
+        subject: google.subject, id: "m1", url: "https://a.example/protected") == nil)
 
     // Missing key custody is an error, not permission to delete intact ciphertext.
     let database = DeviceKeychain(service: service + ".database")
@@ -571,8 +620,11 @@ private final class ImageServer: @unchecked Sendable {
       let identity = entry[kSecImportItemIdentity as String]
     else { throw RemoteContentError.unavailable }
     let tls = NWProtocolTLS.Options()
+    // SecIdentity is a CoreFoundation type: `as?` always succeeds, so the compiler rejects it.
+    // swiftlint:disable:next force_cast
+    let secIdentity = identity as! SecIdentity
     sec_protocol_options_set_local_identity(
-      tls.securityProtocolOptions, sec_identity_create(identity as! SecIdentity)!)
+      tls.securityProtocolOptions, sec_identity_create(secIdentity)!)
     let parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
     parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
     listener = try NWListener(using: parameters)
@@ -603,11 +655,14 @@ private final class ImageServer: @unchecked Sendable {
       let next = buffer + (data ?? Data())
       // A request is complete once its headers and any Content-Length body have arrived.
       let head = next.range(of: Data("\r\n\r\n".utf8))
-      let length = head.flatMap { head in
-        String(decoding: next[..<head.lowerBound], as: UTF8.self).split(separator: "\r\n")
-          .first { $0.lowercased().hasPrefix("content-length:") }
-          .flatMap { Int($0.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)) }
-      } ?? 0
+      let length =
+        head.flatMap { head in
+          String(decoding: next[..<head.lowerBound], as: UTF8.self).split(separator: "\r\n")
+            .first { $0.lowercased().hasPrefix("content-length:") }
+            .flatMap {
+              Int($0.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces))
+            }
+        } ?? 0
       if let head, next.count >= head.upperBound + length {
         lock.withLock { received.append(String(decoding: next, as: UTF8.self)) }
         guard answers else { return }

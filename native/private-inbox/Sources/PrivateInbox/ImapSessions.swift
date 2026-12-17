@@ -165,11 +165,13 @@ enum ImapStoredFlag: String, Sendable {
         guard ended?.listingPatterns(for: "*") == namespaces?.listingPatterns(for: "*") else {
           throw RegistrationError.unavailable
         }
-        let skippable: Set<String> = namespaces.map { namespaces in
-          let personal = NamespaceResponse(personal: namespaces.personal, otherUsers: [], shared: [])
-          return Set(namespaces.listingPatterns(for: "*"))
-            .subtracting(personal.listingPatterns(for: "*"))
-        } ?? Set()
+        let skippable: Set<String> =
+          namespaces.map { namespaces in
+            let personal = NamespaceResponse(
+              personal: namespaces.personal, otherUsers: [], shared: [])
+            return Set(namespaces.listingPatterns(for: "*"))
+              .subtracting(personal.listingPatterns(for: "*"))
+          } ?? Set()
         return ImapListing(
           folders: listed.map { info in
             ImapListedFolder(
@@ -260,7 +262,8 @@ enum ImapStoredFlag: String, Sendable {
     }
 
     func copy(_ uid: UInt32, to destination: String) async throws -> ImapCopy? {
-      Self.receipt(try await change { try await $0.copy(messages: UIDSet(UID(uid)), to: destination) }, uid)
+      Self.receipt(
+        try await change { try await $0.copy(messages: UIDSet(UID(uid)), to: destination) }, uid)
     }
 
     func expunge(_ uid: UInt32) async throws {
@@ -298,7 +301,8 @@ enum ImapStoredFlag: String, Sendable {
         let mapped = copied.mapping.first(where: { $0.source.value == uid }),
         mapped.destination.value > 0
       else { return nil }
-      return ImapCopy(uidValidity: copied.destinationUIDValidity.value, uid: mapped.destination.value)
+      return ImapCopy(
+        uidValidity: copied.destinationUIDValidity.value, uid: mapped.destination.value)
     }
 
     func search(_ folder: String, for criterion: ImapSearchCriterion, newest: Int) async throws
@@ -537,7 +541,8 @@ extension RegistrationStore {
     flag: ImapStoredFlag, set: Bool
   ) async throws -> [String: Any] {
     guard uid > 0 else { throw RegistrationError.unavailable }
-    try await imapCommand(session, connection: connection, address: address, generation: generation) {
+    try await imapCommand(session, connection: connection, address: address, generation: generation)
+    {
       try await $0.store(uid, flag: flag, set: set)
     }
     return [:]
@@ -550,7 +555,10 @@ extension RegistrationStore {
   ) async throws -> [String: Any] {
     guard uid > 0, Self.imapFolderName(destination) else { throw RegistrationError.unavailable }
     return Self.receiptReply(
-      try await imapCommand(session, connection: connection, address: address, generation: generation, received: received) {
+      try await imapCommand(
+        session, connection: connection, address: address, generation: generation,
+        received: received
+      ) {
         try await $0.move(uid, to: destination)
       })
   }
@@ -561,7 +569,10 @@ extension RegistrationStore {
   ) async throws -> [String: Any] {
     guard uid > 0, Self.imapFolderName(destination) else { throw RegistrationError.unavailable }
     return Self.receiptReply(
-      try await imapCommand(session, connection: connection, address: address, generation: generation, received: received) {
+      try await imapCommand(
+        session, connection: connection, address: address, generation: generation,
+        received: received
+      ) {
         try await $0.copy(uid, to: destination)
       })
   }
@@ -570,7 +581,8 @@ extension RegistrationStore {
     connection: String, address: String, generation: String, session: String, uid: UInt32
   ) async throws -> [String: Any] {
     guard uid > 0 else { throw RegistrationError.unavailable }
-    try await imapCommand(session, connection: connection, address: address, generation: generation) {
+    try await imapCommand(session, connection: connection, address: address, generation: generation)
+    {
       try await $0.expunge(uid)
     }
     return [:]
@@ -613,7 +625,8 @@ extension RegistrationStore {
         }
     case .messageId(let messageId):
       return messageId.count <= 300
-        && messageId.range(of: #"^[^\s\p{Cc}<>"\\@]+@[^\s\p{Cc}<>"\\@]+$"#, options: .regularExpression)
+        && messageId.range(
+          of: #"^[^\s\p{Cc}<>"\\@]+@[^\s\p{Cc}<>"\\@]+$"#, options: .regularExpression)
           != nil
     }
   }

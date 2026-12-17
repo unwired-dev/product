@@ -26,7 +26,8 @@ func gmailSelectsOnlySanitizedInlineImages(failure: String) async throws {
     let row = try #require(await snapshots.next()?.rows.first)
     return try #require(try await worker.reader(row, in: inbox).rich)
   }
-  let html = Data("""
+  let html = Data(
+    """
     <p>Hi</p><img src="cid:local"><img hidden src="cid:hidden"><img src="https://blocked.invalid/tracker">
     """.utf8)
   let size = try #require(Data(base64Encoded: png)).count
@@ -40,7 +41,8 @@ func gmailSelectsOnlySanitizedInlineImages(failure: String) async throws {
       {"mimeType":"message/rfc822","parts":[{"mimeType":"text/plain","body":{"size":7,"attachmentId":"inner"}}]}
     ]}}
     """
-  await store.supplyMessage(message.replacingOccurrences(of: #""data":"\#(png)""#, with: #""attachmentId":"\#(failure)""#))
+  await store.supplyMessage(
+    message.replacingOccurrences(of: #""data":"\#(png)""#, with: #""attachmentId":"\#(failure)""#))
   for offline in [false, true] {
     let rich = try await open(offline: offline)
     #expect(rich.inlineImages.isEmpty && rich.document.contains("Hi"))
@@ -49,7 +51,8 @@ func gmailSelectsOnlySanitizedInlineImages(failure: String) async throws {
   await store.supplyMessage(message)
   for offline in [false, true] {
     let rich = try await open(offline: offline)
-    #expect(rich.inlineImages.count == 1 && rich.remoteImages == ["https://blocked.invalid/tracker"])
+    #expect(
+      rich.inlineImages.count == 1 && rich.remoteImages == ["https://blocked.invalid/tracker"])
     #expect(!rich.document.contains("blocked.invalid"))
   }
   #expect(await store.bodyRequests == 3)
@@ -64,7 +67,8 @@ func gmailStopsOptionalReadsAndKeepsText(failure: String) async throws {
   var snapshots = inbox.snapshots.makeAsyncIterator()
   let row = try #require(await snapshots.next()?.rows.first)
   let html = Data(#"<p>Hi</p><img src="cid:local">"#.utf8)
-  await store.supplyMessage("""
+  await store.supplyMessage(
+    """
     {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
       {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}},
       {"mimeType":"text/calendar","body":{"size":12,"attachmentId":"\(failure)"}},
@@ -89,8 +93,11 @@ func gmailRequiredReadsPauseBackfillOnQuota(download: Bool) async throws {
   let inbox = try await worker.open(profile: "personal")
   var snapshots = inbox.snapshots.makeAsyncIterator()
   let row = try #require(await snapshots.next()?.rows.first)
-  let part = download ? #""mimeType":"application/pdf","filename":"report.pdf""# : #""mimeType":"text/plain""#
-  await store.supplyMessage("""
+  let part =
+    download
+    ? #""mimeType":"application/pdf","filename":"report.pdf""# : #""mimeType":"text/plain""#
+  await store.supplyMessage(
+    """
     {"id":"1","threadId":"1","payload":{\(part),"body":{"size":4,"attachmentId":"limited"}}}
     """)
   let limit = MailboxFailure.gmailLimit(until: nil)
@@ -111,7 +118,8 @@ func gmailRequiredReadsPauseBackfillOnQuota(download: Bool) async throws {
   var snapshots = inbox.snapshots.makeAsyncIterator()
   let row = try #require(await snapshots.next()?.rows.first)
   let html = Data(#"<p style="color:red">Readable</p><img src="cid:local">"#.utf8)
-  await store.supplyMessage("""
+  await store.supplyMessage(
+    """
     {"id":"1","threadId":"1","payload":{"mimeType":"multipart/alternative","parts":[
       {"mimeType":"text/plain","body":{"size":1,"data":"IA=="}},
       {"mimeType":"text/html","body":{"size":\(html.count),"data":"\(html.base64EncodedString())"}}
@@ -129,7 +137,8 @@ func gmailRequiredReadsPauseBackfillOnQuota(download: Bool) async throws {
   let inbox = try await worker.open(profile: "personal")
   var snapshots = inbox.snapshots.makeAsyncIterator()
   let row = try #require(await snapshots.next()?.rows.first)
-  await store.supplyMessage("""
+  await store.supplyMessage(
+    """
     {"id":"1","threadId":"1","payload":{"mimeType":"multipart/mixed","parts":[
       {"mimeType":"text/plain","body":{"size":2,"data":"aGk"}},
       {"mimeType":"multipart/mixed","headers":[{"name":"Content-Type","value":"multipart/alternative"}],
@@ -160,7 +169,8 @@ func gmailRequiredReadsPauseBackfillOnQuota(download: Bool) async throws {
     ("1797242401000", #"{"size":4,"data":"YWJj"}"#, .unavailable),
     ("1797242401000", #"{"size":262145,"attachmentId":"large"}"#, .unavailable),
   ] {
-    await store.supplyMessage("""
+    await store.supplyMessage(
+      """
       {"id":"1","threadId":"1","internalDate":"\(date)","payload":{"mimeType":"text/plain","body":\(body)}}
       """)
     await #expect(throws: failure) { try await worker.reader(row, in: inbox) }
@@ -503,7 +513,8 @@ private actor Transfer: RemoteImages {
   let request = Task { try await reader.remoteImage(at: 0) }
   _ = await requests.next()
   await reader.visibleImages([1])
-  await transport.respond(Data([0]), then: try #require(Data(base64Encoded: png)))
+  let bytes = try #require(Data(base64Encoded: png))
+  await transport.respond(Data([0]), then: bytes)
   #expect(try await request.value == nil)
   #expect(try await reader.remoteImage(at: 1) == nil)
   #expect(await transport.count == 1)

@@ -291,12 +291,14 @@ extension RegistrationStore {
       guard size <= PrivateInboxStore.draftAssetLimit else { throw PrivateInboxError.tooLarge }
       // Make the picker copy under complete protection. Never leave plaintext after import.
       let folder = pickedDraftFiles.appendingPathComponent(UUID().uuidString, isDirectory: true)
-      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+      try FileManager.default.createDirectory(
+        at: folder, withIntermediateDirectories: true,
         attributes: [.posixPermissions: 0o700, .protectionKey: FileProtectionType.complete])
       defer { try? FileManager.default.removeItem(at: folder) }
       let file = folder.appendingPathComponent("selection")
       try FileManager.default.copyItem(at: url, to: file)
-      try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)
+      try FileManager.default.setAttributes(
+        [.protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)
     #else
       guard outsideContainer(url) else { throw PrivateInboxError.unavailable }
       let file = url
@@ -407,7 +409,9 @@ extension RegistrationStore {
     }
     guard preview else { return [:] }
     guard let thumbnail else { return ["uri": NSNull()] }
-    var read: [String: Any] = ["uri": "data:image/png;base64,\(thumbnail.png.base64EncodedString())"]
+    var read: [String: Any] = [
+      "uri": "data:image/png;base64,\(thumbnail.png.base64EncodedString())"
+    ]
     if let (width, height) = thumbnail.dimensions {
       read["width"] = width
       read["height"] = height

@@ -21,10 +21,14 @@ import Observation
 
   private(set) var assistance: AssistanceSession?
 
-  init(workers: [MailboxWorker], readOnly: Bool = false, assistance settings: AssistanceSettings? = nil) {
+  init(
+    workers: [MailboxWorker], readOnly: Bool = false, assistance settings: AssistanceSettings? = nil
+  ) {
     self.workers = workers
     comparison = readOnly
-    if let settings, workers.count == 1, let worker = workers.first, let profile = worker.scope.profile {
+    if let settings, workers.count == 1, let worker = workers.first,
+      let profile = worker.scope.profile
+    {
       assistance = settings.session(profile: profile, mailbox: worker.scope) { [weak self] in
         self?.body != nil && self?.selected != nil
       }
@@ -44,7 +48,9 @@ import Observation
 
   func showOlder(_ page: MailboxProjection.Page) async { await window?.showOlder(page) }
 
-  func observe(profile: String, view: MailView = .inboxes, pins: Set<MailboxProjection.PinID> = []) async {
+  func observe(profile: String, view: MailView = .inboxes, pins: Set<MailboxProjection.PinID> = [])
+    async
+  {
     let coordinator: SearchCoordinator
     do {
       guard let account = workers.first?.scope.account else { throw MailboxFailure.unavailable }
@@ -136,7 +142,9 @@ import Observation
     apply { try await $0.undo() }
   }
 
-  private func apply(_ change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome) {
+  private func apply(
+    _ change: @escaping (SearchCoordinator) async throws -> SearchCoordinator.Outcome
+  ) {
     guard let window else { return }
     saving = true
     failed = false

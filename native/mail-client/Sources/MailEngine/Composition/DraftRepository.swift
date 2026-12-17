@@ -64,19 +64,23 @@ struct Recovery: Codable {
   }
 
   // The closure may be replayed once, so it only changes the supplied document.
-  func update<T>(consuming: String? = nil, closingEmpty: EmptyDraftClose? = nil,
+  func update<T>(
+    consuming: String? = nil, closingEmpty: EmptyDraftClose? = nil,
     validating: (@MainActor () async throws -> Void)? = nil,
-    _ change: (inout DraftDocument) throws -> T) async throws -> (Int, T)
-  {
+    _ change: (inout DraftDocument) throws -> T
+  ) async throws -> (Int, T) {
     for attempt in 0...1 {
       let opened = try await read()
       try await validating?()
       var document = opened.document
       let result = try change(&document)
       // An identical peer Save can still leave this editor's older checkpoint to consume.
-      if consuming == nil && document.drafts == opened.document.drafts && document.synced == opened.document.synced
+      if consuming == nil && document.drafts == opened.document.drafts
+        && document.synced == opened.document.synced
         && NSDictionary(dictionary: document.delivery).isEqual(to: opened.document.delivery)
-      { return (opened.revision, result) }
+      {
+        return (opened.revision, result)
+      }
       let encoded = try document.encode()
       // A no-op Save can adopt the stored version while this commit waits
       // without changing its revision. Protect that version as well as Undo.
@@ -117,7 +121,8 @@ struct Recovery: Codable {
     var records = [String: Recovery]()
     for entry in entries {
       let data = Data(entry.document.utf8)
-      let recovery = (try? decodeDraftValue(Recovery.self, data))
+      let recovery =
+        (try? decodeDraftValue(Recovery.self, data))
         ?? (try? decodeDraftValue(Draft.self, data)).map { Recovery(version: $0, base: nil) }
       guard var recovery, recovery.version.id == entry.id,
         recovery.base == nil || recovery.base?.id == entry.id
@@ -135,19 +140,26 @@ struct Recovery: Codable {
   // A peer tombstone can commit before an editor checkpoints under its new
   // identity. Keep the acknowledged edit recoverable against its original
   // base. Saving it preserves a conflict instead of resurrecting the deletion.
-  private func recoveryBase(_ record: Recovery, in document: DraftDocument, profile: String) -> Draft? {
+  private func recoveryBase(_ record: Recovery, in document: DraftDocument, profile: String)
+    -> Draft?
+  {
     guard (try? vault.profile(record.version.connection)) == profile else { return nil }
     let id = record.version.id
     let stored = document.drafts.first { $0.id == id }
     if let stored {
       guard (try? vault.profile(stored.connection)) == profile,
-        !record.version.sameContent(as: stored) else { return nil }
+        !record.version.sameContent(as: stored)
+      else { return nil }
     } else {
-      guard document.synced.contains(where: {
-        $0.id == id && $0.draft == nil && $0.updatedAt != nil && $0.removedHere != true
-      }) else { return nil }
+      guard
+        document.synced.contains(where: {
+          $0.id == id && $0.draft == nil && $0.updatedAt != nil && $0.removedHere != true
+        })
+      else { return nil }
     }
-    guard let base = record.base ?? stored, (try? vault.profile(base.connection)) == profile else { return nil }
+    guard let base = record.base ?? stored, (try? vault.profile(base.connection)) == profile else {
+      return nil
+    }
     return base
   }
 
@@ -159,7 +171,9 @@ struct Recovery: Codable {
     } ?? []
   }
 
-  public func open(id: String, profile: String, restoring: Bool = false) async throws -> DraftSession {
+  public func open(id: String, profile: String, restoring: Bool = false) async throws
+    -> DraftSession
+  {
     try await loadRecovery()
     readers[id, default: PendingReads()].count += 1
     defer { finishRead(id) }
@@ -169,14 +183,16 @@ struct Recovery: Codable {
     var token: String?
     if restoring {
       guard let recovery = previous?[id],
-        let original = recoveryBase(recovery, in: document, profile: profile) else { throw DraftFailure.stale }
+        let original = recoveryBase(recovery, in: document, profile: profile)
+      else { throw DraftFailure.stale }
       base = original
       value = recovery.version
       token = recovery.token
       previous?[id] = nil
     } else {
       guard let stored = document.drafts.first(where: { $0.id == id }),
-        try vault.profile(stored.connection) == profile else { throw DraftFailure.stale }
+        try vault.profile(stored.connection) == profile
+      else { throw DraftFailure.stale }
       // A crash between saving and removing a checkpoint may leave a redundant record.
       if let record = previous?[id] {
         guard record.version.sameContent(as: stored) else { throw DraftFailure.busy }
@@ -206,14 +222,17 @@ struct Recovery: Codable {
     return DraftRevision(source: source, matchesEdit: true, number: revision, draft: draft)
   }
 
-  func save(_ edit: Draft, base: Draft, profile: String, consuming: String?,
-    policy: DraftSession.SavePolicy) async throws -> DraftRevision {
+  func save(
+    _ edit: Draft, base: Draft, profile: String, consuming: String?,
+    policy: DraftSession.SavePolicy
+  ) async throws -> DraftRevision {
     try edit.validate()
     readers[edit.id, default: PendingReads()].count += 1
     defer { finishRead(edit.id) }
     let (revision, saved) = try await update(consuming: consuming) { document -> Draft in
       guard edit.id == base.id, try vault.profile(edit.connection) == profile,
-        try vault.profile(base.connection) == profile else { throw DraftFailure.stale }
+        try vault.profile(base.connection) == profile
+      else { throw DraftFailure.stale }
       if let index = document.drafts.firstIndex(where: { $0.id == edit.id }) {
         let current = document.drafts[index]
         guard try vault.profile(current.connection) == profile else { throw DraftFailure.stale }
@@ -235,28 +254,35 @@ struct Recovery: Codable {
       return copy
     }
     scheduleSync()
-    return DraftRevision(source: source, matchesEdit: saved.sameContent(as: edit), number: revision, draft: saved)
+    return DraftRevision(
+      source: source, matchesEdit: saved.sameContent(as: edit), number: revision, draft: saved)
   }
 
   func discard(_ base: Draft, profile: String, ifLastEditor editor: DraftSession?) async throws {
     _ = try await update(closingEmpty: editor?.emptyClose) { document in
       guard try vault.profile(base.connection) == profile else { throw DraftFailure.stale }
       // An empty Close must leave the stored base available to recover another window's edits.
-      if let editor, readers[base.id] != nil || otherEditor(of: base.id, besides: editor) != nil { return }
+      if let editor, readers[base.id] != nil || otherEditor(of: base.id, besides: editor) != nil {
+        return
+      }
       document.drafts.removeAll { $0.sameContent(as: base) }
     }
     scheduleSync()
   }
 
   func journal(_ edit: Draft, base: Draft, profile: String) async throws -> String {
-    guard try vault.profile(edit.connection) == profile, try vault.profile(base.connection) == profile,
-      previous?[edit.id] == nil else { throw DraftFailure.stale }
+    guard try vault.profile(edit.connection) == profile,
+      try vault.profile(base.connection) == profile,
+      previous?[edit.id] == nil
+    else { throw DraftFailure.stale }
     let bytes = try JSONEncoder().encode(Recovery(version: edit, base: base))
     return try await vault.journal(
       id: edit.id, document: String(decoding: bytes, as: UTF8.self), assets: edit.assets.map(\.id))
   }
 
-  func otherEditor(of id: String, besides editor: DraftSession, holding correction: Draft? = nil) -> DraftSession? {
+  func otherEditor(of id: String, besides editor: DraftSession, holding correction: Draft? = nil)
+    -> DraftSession?
+  {
     editors.lazy.compactMap(\.value).first {
       $0 !== editor && !$0.closed && $0.value.id == id
         && (correction.map($0.needsCheckpoint) ?? true)
@@ -267,9 +293,10 @@ struct Recovery: Codable {
     guard try await recovered(profile: profile).contains(where: { $0.id == id }) else {
       throw DraftFailure.stale
     }
-    guard let record = previous?.removeValue(forKey: id), let token = record.token else { throw DraftFailure.stale }
-    do { try await vault.forget(id: id, token: token) }
-    catch {
+    guard let record = previous?.removeValue(forKey: id), let token = record.token else {
+      throw DraftFailure.stale
+    }
+    do { try await vault.forget(id: id, token: token) } catch {
       previous?[id] = record
       throw error
     }
@@ -286,7 +313,9 @@ struct Recovery: Codable {
         try await Task.sleep(for: .seconds(2))
         self?.scheduled = nil
         try await self?.synchronize()
-      } catch { /* Offline saves stay durable for the next lifecycle request. */ }
+      } catch {
+        // Offline saves stay durable for the next lifecycle request.
+      }
     }
   }
 }

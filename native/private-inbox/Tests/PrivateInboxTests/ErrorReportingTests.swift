@@ -96,8 +96,8 @@ private final class ReportingHTTP: @unchecked Sendable {
 
 private final class ReportingHTTPProtocol: URLProtocol, @unchecked Sendable {
   static let recording = ReportingHTTP()
-  override class func canInit(with request: URLRequest) -> Bool { true }
-  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override static func canInit(with request: URLRequest) -> Bool { true }
+  override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
     if Self.recording.accept(request) { return }
     let (reply, status, failure) = Self.recording.response()
@@ -124,7 +124,8 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
 @Suite(.serialized) @MainActor struct ErrorReportingTests {
   let date = Date(timeIntervalSince1970: 1_800_000_000)
   let metadata = ReportingMetadata(
-    appNamespace: "dev.unwired.mail", platform: "macos", appVersion: "1", build: "1", osVersion: "27", channel: "qualification")
+    appNamespace: "dev.unwired.mail", platform: "macos", appVersion: "1", build: "1",
+    osVersion: "27", channel: "qualification")
 
   func report(createdAt: Double? = nil) -> ReportingReport {
     ReportingReport(
@@ -197,7 +198,8 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
     } else if corruption == "oversized" {
       malformed = String(repeating: " ", count: 1_048_577)
     } else {
-      malformed = String(decoding: try JSONSerialization.data(withJSONObject: document), as: UTF8.self)
+      malformed = String(
+        decoding: try JSONSerialization.data(withJSONObject: document), as: UTF8.self)
     }
     let before = try #require(memory.data)
     var state = try #require(try JSONSerialization.jsonObject(with: before) as? [String: Any])
@@ -220,7 +222,8 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
     let reopenedCollector = ReportingTestCollector()
     let reopened = self.store(memory, directory: directory, collector: reopenedCollector)
     try FileManager.default.createDirectory(at: reopened.cache, withIntermediateDirectories: true)
-    try Data("synthetic startup report".utf8).write(to: reopened.cache.appendingPathComponent("raw.json"))
+    try Data("synthetic startup report".utf8).write(
+      to: reopened.cache.appendingPathComponent("raw.json"))
     #expect(reopened.read()["available"] as? Bool == false)
     #expect(reopened.read()["enabled"] as? Bool == false)
     #expect(reopenedCollector.callbacks.isEmpty)
@@ -266,7 +269,8 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
             ReportingFrame(kind: "javascript", line: 1, column: 0),
             ReportingFrame(kind: "call-site", line: 2, column: 4),
             ReportingFrame(
-              kind: "native", address: "0x1001", imageUuid: UUID().uuidString, imageAddress: "0x1000"),
+              kind: "native", address: "0x1001", imageUuid: UUID().uuidString,
+              imageAddress: "0x1000"),
           ],
           causes: [
             ReportingCause(name: "TypeError", message: "Invalid array length"),
@@ -454,7 +458,8 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
     try FileManager.default.createDirectory(at: store.cache, withIntermediateDirectories: true)
     try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: store.cache.path)
     #expect(throws: (any Error).self) {
-      try store.save(generation: generation, document: ReportingDocument(deletion: "pending").encoded())
+      try store.save(
+        generation: generation, document: ReportingDocument(deletion: "pending").encoded())
     }
     #expect(!collector.active)
     #expect(throws: ReportingError.unavailable) {
@@ -510,7 +515,8 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
     #expect(before["installationId"] as? String != after["installationId"] as? String)
     #expect(before["credential"] as? String != after["credential"] as? String)
     #expect((after["generation"] as? Int ?? 0) > generation)
-    #expect(try ReportingDocument.decode(after["document"] as? String, now: date).deletion == "idle")
+    #expect(
+      try ReportingDocument.decode(after["document"] as? String, now: date).deletion == "idle")
   }
 
   @Test func lateNativeCallbacksCannotSurviveWithdrawalOrReenable() throws {
@@ -729,7 +735,7 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
     }
   }
 
-  @Test func HTTPAllowlistGenerationCredentialInjectionAndCancelledCapture() async throws {
+  @Test func httpAllowlistGenerationCredentialInjectionAndCancelledCapture() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let configuration = URLSessionConfiguration.ephemeral
@@ -788,7 +794,8 @@ private final class ReportingInvalidation: NSObject, URLSessionDelegate, @unchec
     let invalidation = ReportingInvalidation()
     let session = URLSession(configuration: .ephemeral, delegate: invalidation, delegateQueue: nil)
     _ = store(
-      ReportingMemory(), directory: directory, collector: ReportingTestCollector(), session: session)
+      ReportingMemory(), directory: directory, collector: ReportingTestCollector(), session: session
+    )
     var invalidated = invalidation.invalidated.makeAsyncIterator()
     #expect(await invalidated.next() != nil)
   }

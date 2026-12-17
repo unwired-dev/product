@@ -31,7 +31,8 @@ import Testing
   var grantsSettings = true
   // The credential each refresh renewed.
   var refreshed: [Data] = []
-  func signIn(mail: Bool, hint: String?, settings: Bool) async throws -> GoogleRegistrationIdentity {
+  func signIn(mail: Bool, hint: String?, settings: Bool) async throws -> GoogleRegistrationIdentity
+  {
     hints.append(hint)
     self.settings.append(settings)
     if let outcome { throw outcome }
@@ -85,7 +86,8 @@ import Testing
     if let gmailFailure { throw gmailFailure }
     return try gmailReply?(url, body) ?? gmailResponse
   }
-  func store(keys: DeviceKeychain, mailCache: PrivateInboxStore? = nil,
+  func store(
+    keys: DeviceKeychain, mailCache: PrivateInboxStore? = nil,
     deviceRevoked: ((ProductRegistrationReceipt) async throws -> Bool)? = nil
   ) -> RegistrationStore {
     RegistrationStore(
@@ -326,7 +328,8 @@ extension PrivateInboxTests {
     #expect(sent.last?.identity == nil)
     #expect(sent.last?.endpoint == .query)
     #expect(sent.last?.args["trustedDeviceId"] as? String == "synthetic-device")
-    #expect(sent.last?.args["trustedDeviceCredential"] as? String == String(repeating: "a", count: 64))
+    #expect(
+      sent.last?.args["trustedDeviceCredential"] as? String == String(repeating: "a", count: 64))
     #expect(sent.last?.args["productAccountId"] as? String == "account-synthetic-product-subject")
     // The device proof replaces anything TypeScript names in its place.
     _ = try await store.call([
@@ -335,7 +338,8 @@ extension PrivateInboxTests {
       "installation": true,
     ])
     #expect(sent.last?.identity?.subject == "synthetic-product-subject")
-    #expect(sent.last?.args["trustedDeviceCredential"] as? String == String(repeating: "a", count: 64))
+    #expect(
+      sent.last?.args["trustedDeviceCredential"] as? String == String(repeating: "a", count: 64))
     #expect(sent.last?.args["deviceIdentifier"] as? String == (try store.load()?.deviceIdentifier))
     // Product Sync presents this process's verified sign-in, and none after the session ends.
     let session: [String: Any] = [

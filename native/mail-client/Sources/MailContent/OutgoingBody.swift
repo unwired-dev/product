@@ -12,13 +12,14 @@ private func html(_ span: Draft.Span) -> String {
     text = "<img src=\"cid:\(image.id)@unwired.invalid\" alt=\"\(attribute(image.name))\"\(width)>"
   }
   for mark in (span.marks ?? []).reversed() {
-    let tag = switch mark {
-    case .bold: "strong"
-    case .italic: "em"
-    case .underline: "u"
-    case .strikethrough: "s"
-    case .code: "code"
-    }
+    let tag =
+      switch mark {
+      case .bold: "strong"
+      case .italic: "em"
+      case .underline: "u"
+      case .strikethrough: "s"
+      case .code: "code"
+      }
     let style = mark == .code && span.font != nil ? " style=\"font-family:inherit\"" : ""
     text = "<\(tag)\(style)>\(text)</\(tag)>"
   }
@@ -40,7 +41,9 @@ private func render(_ spans: [Draft.Span]) -> (plain: String, markup: String) {
     if let link = first.link {
       if shown != link { plain += " <\(link)>" }
       markup += "<a href=\"\(attribute(link))\">\(inner)</a>"
-    } else { markup += inner }
+    } else {
+      markup += inner
+    }
     rest = rest.dropFirst(run.count)
   }
   return (plain, markup)
@@ -107,12 +110,13 @@ private func render(_ blocks: [Draft.Block]) -> (plain: String, markup: String) 
       if ends { markup += "</code></pre>" }
     } else {
       if block.kind == .quote && opens { markup += "<blockquote>" }
-      let tag = switch block.kind {
-      case .heading1: "h1"
-      case .heading2: "h2"
-      case .heading3: "h3"
-      default: "p"
-      }
+      let tag =
+        switch block.kind {
+        case .heading1: "h1"
+        case .heading2: "h2"
+        case .heading3: "h3"
+        default: "p"
+        }
       markup += "<\(tag)\(style)>\(inner.isEmpty && tag == "p" ? "<br>" : inner)</\(tag)>"
       if block.kind == .quote && ends { markup += "</blockquote>" }
     }
@@ -127,8 +131,11 @@ func outgoingBody(_ draft: Draft) -> (plain: String, markup: String) {
   let bodies = parts.map(render)
   let plain = bodies.map(\.plain).joined(separator: "\r\n")
   if draft.response != nil, draft.response?.kind != .forward, !quote.isEmpty {
-    return (plain, render(draft.body).markup + render(draft.signature ?? []).markup
-      + "<div class=\"gmail_quote\">" + render(quote).markup + "</div>")
+    return (
+      plain,
+      render(draft.body).markup + render(draft.signature ?? []).markup
+        + "<div class=\"gmail_quote\">" + render(quote).markup + "</div>"
+    )
   }
   return (plain, bodies.map(\.markup).joined())
 }

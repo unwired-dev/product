@@ -69,9 +69,10 @@ import Testing
         """
     case "modify":
       #expect(url.path.hasSuffix("/messages/101/modify"))
-      #expect(try JSONDecoder().decode([String: [String]].self, from: #require(body)) == [
-        "addLabelIds": [], "removeLabelIds": ["INBOX"],
-      ])
+      #expect(
+        try JSONDecoder().decode([String: [String]].self, from: #require(body)) == [
+          "addLabelIds": [], "removeLabelIds": ["INBOX"],
+        ])
       archives += 1
       json = #"{"id":"101","threadId":"2","labelIds":[]}"#
     case "send":
@@ -85,9 +86,17 @@ import Testing
     case "messages": json = "{}"
     case "202":
       let upload = try #require(uploads.first)
-      let header = try #require(upload.components(separatedBy: "\r\n").first { $0.hasPrefix("Content-Type: multipart/mixed;") })
-      let field = ["name": "Content-Type", "value": String(header.dropFirst("Content-Type: ".count))]
-      return (200, try JSONSerialization.data(withJSONObject: ["id": "202", "payload": ["headers": [field]]]))
+      let header = try #require(
+        upload.components(separatedBy: "\r\n").first {
+          $0.hasPrefix("Content-Type: multipart/mixed;")
+        })
+      let field = [
+        "name": "Content-Type", "value": String(header.dropFirst("Content-Type: ".count)),
+      ]
+      return (
+        200,
+        try JSONSerialization.data(withJSONObject: ["id": "202", "payload": ["headers": [field]]])
+      )
     default:
       Issue.record("Unexpected Gmail request")
       throw RegistrationError.unavailable
@@ -128,17 +137,23 @@ import Testing
   #expect(cachedSession.mailboxes.map(\.access) == [.cached])
   let requests = google.gmailRequests.count
   let renewals = google.refreshes
-  await #expect(throws: MailboxFailure.unavailable) { try await first.presentation(row, in: inbox) { AppleRemoteImages() } }
+  await #expect(throws: MailboxFailure.unavailable) {
+    try await first.presentation(row, in: inbox) { AppleRemoteImages() }
+  }
   #expect(google.gmailRequests.count == requests && google.refreshes == renewals)
   google.refreshFailure = nil
   _ = try await session.restore(resuming: true)
   let matches = try await first.search("Encrypted", in: inbox)
   #expect(matches.map(\.message.id) == [row.message.id])
   let beforeOpen = google.gmailRequests.count
-  let reader = try await first.presentation(try #require(matches.first), in: inbox) { AppleRemoteImages() }
+  let reader = try await first.presentation(try #require(matches.first), in: inbox) {
+    AppleRemoteImages()
+  }
   #expect(reader.body.plainText == "Café")
   let attachment = try #require(reader.attachments.first)
-  #expect(attachment.name == "report.pdf" && attachment.mimeType == "application/pdf" && attachment.size == 3)
+  #expect(
+    attachment.name == "report.pdf" && attachment.mimeType == "application/pdf"
+      && attachment.size == 3)
   #expect(google.gmailRequests.count == beforeOpen + 2)
   let file = try await reader.download(at: 0)
   let mailbox = try adapter.mailbox(account: account, connection: connection, profile: profile)
@@ -148,7 +163,8 @@ import Testing
   await reader.close()
   await first.close(inbox)
   let bodies = gmail.folder.appendingPathComponent("mailboxes/\(connection)/bodies")
-  let files = try FileManager.default.contentsOfDirectory(at: bodies, includingPropertiesForKeys: nil)
+  let files = try FileManager.default.contentsOfDirectory(
+    at: bodies, includingPropertiesForKeys: nil)
   let ciphertext = try Data(contentsOf: #require(files.first))
   #expect(ciphertext.range(of: Data("Café".utf8)) == nil)
   #expect(ciphertext.range(of: Data("report.pdf".utf8)) == nil)
@@ -163,7 +179,9 @@ import Testing
   let cached = try #require(await rows.next()?.rows.first)
   let reads = provider.gmailRequests.count
   let refreshes = provider.refreshes
-  let offlineReader = try await restoredReader.presentation(cached, in: reopenedInbox) { AppleRemoteImages() }
+  let offlineReader = try await restoredReader.presentation(cached, in: reopenedInbox) {
+    AppleRemoteImages()
+  }
   #expect(offlineReader.body.plainText == "Café" && offlineReader.attachments == [attachment])
   #expect(provider.gmailRequests.count == reads && provider.refreshes == refreshes)
   await offlineReader.close()
@@ -173,7 +191,8 @@ import Testing
   _ = try await restoredReader.archive(cached, in: reopenedInbox)
   await restoredReader.close(reopenedInbox)
   await #expect(throws: MailboxFailure.unavailable) { try await restoredReader.reconnect() }
-  let encrypted = try Data(contentsOf: gmail.folder.appendingPathComponent("mailboxes/\(connection)/mailbox.enc"))
+  let encrypted = try Data(
+    contentsOf: gmail.folder.appendingPathComponent("mailboxes/\(connection)/mailbox.enc"))
   #expect(encrypted.range(of: Data("Encrypted test".utf8)) == nil)
 
   let (reopened, restored, restart, _) = try gmail.device(reopening: saved)
@@ -293,7 +312,12 @@ import Testing
     do {
       try store.recordProfiles([
         "profiles": [["id": "work", "name": "Work", "version": 1, "updatedAt": 1.0]],
-        "owners": [["record": local.record, "epoch": epoch, "profile": "work", "version": 1, "updatedAt": 1.0]],
+        "owners": [
+          [
+            "record": local.record, "epoch": epoch, "profile": "work", "version": 1,
+            "updatedAt": 1.0,
+          ]
+        ],
       ])
     } catch { Issue.record(error) }
   }

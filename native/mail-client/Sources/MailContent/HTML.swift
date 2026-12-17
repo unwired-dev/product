@@ -37,8 +37,14 @@ enum HTML {
           if let content = node.content { result.append(.text(String(cString: content))) }
         case XML_ELEMENT_NODE:
           let tag = String(cString: node.name)
-          if textOnly && ["head", "script", "style", "title", "iframe", "object", "form", "template",
-            "svg", "math", "img"].contains(tag) { continue }
+          if textOnly
+            && [
+              "head", "script", "style", "title", "iframe", "object", "form", "template",
+              "svg", "math", "img",
+            ].contains(tag)
+          {
+            continue
+          }
           var attributes: [String: String] = [:]
           var attribute = node.properties
           while let property = attribute?.pointee {

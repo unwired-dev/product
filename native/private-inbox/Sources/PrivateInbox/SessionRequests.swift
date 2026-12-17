@@ -138,16 +138,23 @@ extension SessionVault {
           let _: Epoch = try await result(
             .mutation, "productAccount:acknowledgeProductSyncKeyRotation",
             ["keyEpoch": rotation.keyEpoch])
-        } catch let error as RegistrationError where error.endsAccess { throw error } catch
-        { /* Adoption is durable. A later sync can acknowledge it. */  }
+        } catch let error as RegistrationError where error.endsAccess {
+          throw error
+        } catch {
+          // Adoption is durable. A later sync can acknowledge it.
+        }
       }
     }
   }
 
   public func beginRemoval(deleting: Bool) async throws {
-    do { try await store.stopMailboxWatches() } catch let error as RegistrationError
-      where error.endsAccess
-    { throw error } catch { /* The backend also removes the routes. */  }
+    do {
+      try await store.stopMailboxWatches()
+    } catch let error as RegistrationError where error.endsAccess {
+      throw error
+    } catch {
+      // The backend also removes the routes.
+    }
     try Task.checkCancellation()
     try store.recordRemoval(deleting ? .deletion : .signOut)
     store.forgetMailboxAccess()

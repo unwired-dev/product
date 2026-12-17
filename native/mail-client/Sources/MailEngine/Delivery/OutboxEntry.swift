@@ -4,7 +4,9 @@ import MailDomain
 
 // Keep unsupported shapes opaque and intact on every CAS.
 public struct OutboxEntry: Codable, Equatable, Sendable {
-  public enum State: String, Codable, Sendable { case waiting, queued, sending, filing, unknown, failed }
+  public enum State: String, Codable, Sendable {
+    case waiting, queued, sending, filing, unknown, failed
+  }
   enum Claim: String, Codable { case requested, held }
   public let id: String
   public let draft: Draft
@@ -23,8 +25,9 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
     var request = unsubscribe
     request?.answered = other.unsubscribe?.answered
     request?.predecessorSentAt = other.unsubscribe?.predecessorSentAt
-    return invitation == other.invitation && request == other.unsubscribe && id == other.id &&
-      message == other.message && epoch == other.epoch && sendAt == other.sendAt && draft == other.draft
+    return invitation == other.invitation && request == other.unsubscribe && id == other.id
+      && message == other.message && epoch == other.epoch && sendAt == other.sendAt
+      && draft == other.draft
   }
 
   func moving(to state: State, _ problem: DeliveryFailure? = nil) -> Self {
@@ -35,13 +38,17 @@ public struct OutboxEntry: Codable, Equatable, Sendable {
   }
 
   private var headers: [String] {
-    guard let first = message.segments.first?.text, let end = first.range(of: "\r\n\r\n") else { return [] }
+    guard let first = message.segments.first?.text, let end = first.range(of: "\r\n\r\n") else {
+      return []
+    }
     return first[..<end.lowerBound].components(separatedBy: "\r\n")
   }
 
   var messageId: String? {
     let ids = headers.filter { $0.hasPrefix("Message-ID:") }
-    guard ids.count == 1, let match = ids[0].wholeMatch(of: #/Message-ID: <([a-zA-Z0-9_.-]{1,200}@[a-zA-Z0-9_.-]{1,200})>/#)
+    guard ids.count == 1,
+      let match = ids[0].wholeMatch(
+        of: #/Message-ID: <([a-zA-Z0-9_.-]{1,200}@[a-zA-Z0-9_.-]{1,200})>/#)
     else { return nil }
     return String(match.1)
   }
@@ -85,11 +92,13 @@ extension DraftDocument {
       try rows.compactMap { row in
         let data = try JSONSerialization.data(withJSONObject: row)
         guard let entry = try? decodeDraftValue(OutboxEntry.self, data),
-          entry.validPurpose, entry.id == entry.draft.id, entry.sendAt.isFinite, entry.message.size >= 0,
+          entry.validPurpose, entry.id == entry.draft.id, entry.sendAt.isFinite,
+          entry.message.size >= 0,
           entry.boundary != nil || entry.messageId != nil,
           entry.state != .filing || entry.messageId != nil,
           entry.state != .waiting || entry.claim == nil,
-          ![.sending, .filing].contains(entry.state) || entry.claim == .held else { return nil }
+          ![.sending, .filing].contains(entry.state) || entry.claim == .held
+        else { return nil }
         try entry.draft.validate()
         return entry
       }
@@ -99,7 +108,8 @@ extension DraftDocument {
   private var cleanup: [DeliveryCleanup] {
     get throws {
       guard let values = delivery["deliveryCleanup"] else { return [] }
-      return try decodeDraftValue([DeliveryCleanup].self, JSONSerialization.data(withJSONObject: values))
+      return try decodeDraftValue(
+        [DeliveryCleanup].self, JSONSerialization.data(withJSONObject: values))
     }
   }
 
@@ -122,7 +132,8 @@ extension DraftDocument {
   mutating func setCleanup(_ intent: DeliveryCleanup?, for id: String) throws {
     var values = try cleanup.filter { $0.id != id }
     if let intent { values.append(intent) }
-    delivery["deliveryCleanup"] = values.isEmpty ? nil : try JSONSerialization.jsonObject(with: JSONEncoder().encode(values))
+    delivery["deliveryCleanup"] =
+      values.isEmpty ? nil : try JSONSerialization.jsonObject(with: JSONEncoder().encode(values))
   }
 
   func confirmedRetrySource(_ entry: OutboxEntry) throws -> Bool {
@@ -139,17 +150,22 @@ extension DraftDocument {
     }
   }
 
-  mutating func replace(_ prior: OutboxEntry?, with next: OutboxEntry?, receipt: SentReceipt? = nil) throws {
+  mutating func replace(_ prior: OutboxEntry?, with next: OutboxEntry?, receipt: SentReceipt? = nil)
+    throws
+  {
     var values = try rows
     var position = values.count
     if let prior {
-      guard try entries.contains(prior), let index = values.firstIndex(where: { $0["id"] as? String == prior.id })
+      guard try entries.contains(prior),
+        let index = values.firstIndex(where: { $0["id"] as? String == prior.id })
       else { throw DraftFailure.stale }
       position = index
       values.remove(at: index)
     }
     if let next {
-      guard let value = try JSONSerialization.jsonObject(with: JSONEncoder().encode(next)) as? [String: Any]
+      guard
+        let value = try JSONSerialization.jsonObject(with: JSONEncoder().encode(next))
+          as? [String: Any]
       else { throw DraftFailure.invalid }
       values.insert(value, at: position)
     }
@@ -161,7 +177,8 @@ extension DraftDocument {
       var latest = try sent.filter { $0.id != receipt.id }
       latest.append(receipt)
       latest.sort { $0.sentAt < $1.sentAt }
-      delivery["sent"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(latest.suffix(20)))
+      delivery["sent"] = try JSONSerialization.jsonObject(
+        with: JSONEncoder().encode(latest.suffix(20)))
     }
   }
 }
@@ -170,7 +187,8 @@ extension OutboxEntry {
   // The writer puts the whole header block before the first asset. Strip
   // Bcc including folded continuations only from the SMTP projection.
   func envelope() throws -> (message: FrozenMessage, recipients: [String]) {
-    guard let first = message.segments.first?.text, let end = first.range(of: "\r\n\r\n"), messageId != nil
+    guard let first = message.segments.first?.text, let end = first.range(of: "\r\n\r\n"),
+      messageId != nil
     else { throw DraftFailure.invalid }
     var hide = false
     let visible = headers.filter { line in
@@ -183,6 +201,10 @@ extension OutboxEntry {
     let size = message.size - (first.utf8.count - text.utf8.count)
     let recipients = (draft.to + draft.cc + draft.bcc).map(\.address)
     guard size > 0, (1...1000).contains(recipients.count) else { throw DraftFailure.invalid }
-    return (FrozenMessage(segments: [.init(text)] + message.segments.dropFirst(), size: size, threadId: nil), recipients)
+    return (
+      FrozenMessage(
+        segments: [.init(text)] + message.segments.dropFirst(), size: size, threadId: nil),
+      recipients
+    )
   }
 }

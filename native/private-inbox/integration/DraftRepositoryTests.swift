@@ -55,7 +55,9 @@ import Testing
   edit.attachments = [asset]
   try editor.edit(edit)
   failing.withLock { $0 = asset.id }
-  await #expect(throws: SessionFailure.unavailable) { try await editor.complete(asset, bytes: bytes) }
+  await #expect(throws: SessionFailure.unavailable) {
+    try await editor.complete(asset, bytes: bytes)
+  }
   let interrupted = DraftRepository(try adapter.drafts(account: account))
   #expect(try await interrupted.recovered(profile: "default") == [edit])
   #expect(try await interrupted.list(profile: "default").first?.number == created.number)
@@ -215,7 +217,8 @@ func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) asyn
   let repository = DraftRepository(access)
   let outbox = try repository.outbox()
   var draft = Draft(connection: connection, from: google.address, updatedAt: 1)
-  draft.to = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
+  draft.to = try JSONDecoder().decode(
+    [Draft.Recipient].self, from: Data(#"[{"address":"to@example.invalid"}]"#.utf8))
   let revision = try await repository.create(draft, profile: "default")
   let entry = try await outbox.admit(revision, profile: "default")
   #expect(try await repository.list(profile: "default").isEmpty)
@@ -230,7 +233,8 @@ func encryptedOutboxFencesExpiryAndRevocationDuringRenewal(cacheOnly: Bool) asyn
     rows[0]["claim"] = "held"
   }
   fields["outbox"] = rows
-  _ = try await access.commit(String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
+  _ = try await access.commit(
+    String(decoding: JSONSerialization.data(withJSONObject: fields), as: UTF8.self),
     expected: snapshot.revision, keep: [], consuming: nil, closingEmpty: nil)
 
   store.session = nil

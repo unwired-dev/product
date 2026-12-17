@@ -51,7 +51,8 @@ public struct MailboxSnapshot: Sendable {
     let choices: [String: String]
 
     @MainActor init(
-      _ store: RegistrationStore, account: String, connection: String, provider: MailProvider = .gmail,
+      _ store: RegistrationStore, account: String, connection: String,
+      provider: MailProvider = .gmail,
       matching expected: Owner? = nil
     ) throws {
       guard let saved = try store.load(), let product = saved.product,
@@ -69,14 +70,17 @@ public struct MailboxSnapshot: Sendable {
       // Stale work must not start authorization recovery for a replacement connection.
       if let expected, self != expected { throw PrivateInboxError.mailboxInvalidated }
       guard mailbox.authorizationNeeded != true else { throw AuthorizationFailure.grantRefused }
-      guard store.verifiedMailboxes.contains(connection) || store.cacheOnlyMailboxes.contains(connection)
+      guard
+        store.verifiedMailboxes.contains(connection)
+          || store.cacheOnlyMailboxes.contains(connection)
       else { throw PrivateInboxError.mailboxInvalidated }
     }
   }
 
-  init(store: RegistrationStore, gate: RegistrationOperationGate, account: String, connection: String,
-    provider: MailProvider = .gmail) throws
-  {
+  init(
+    store: RegistrationStore, gate: RegistrationOperationGate, account: String, connection: String,
+    provider: MailProvider = .gmail
+  ) throws {
     self.store = store
     self.gate = gate
     self.connection = connection
@@ -85,7 +89,8 @@ public struct MailboxSnapshot: Sendable {
   }
 
   private func validate() throws {
-    _ = try Owner(store, account: account, connection: connection,
+    _ = try Owner(
+      store, account: account, connection: connection,
       provider: provider, matching: owner)
   }
 
@@ -121,7 +126,8 @@ public struct MailboxSnapshot: Sendable {
 
   public func segment(_ name: String) async throws -> String {
     try await perform(preflight: false) {
-      let value = try await store.openMailboxSegment(connection: connection, name: name, generation: generation)
+      let value = try await store.openMailboxSegment(
+        connection: connection, name: name, generation: generation)
       guard let document = value["document"] as? String else { throw PrivateInboxError.unavailable }
       return document
     }
@@ -135,7 +141,8 @@ public struct MailboxSnapshot: Sendable {
     return try await perform(preflight: true) {
       try await store.writeMailbox(
         connection: connection, address: owner.address, expectedRevision: expectedRevision,
-        document: document, generation: generation, history: history, requireOwner: true).revision
+        document: document, generation: generation, history: history, requireOwner: true
+      ).revision
     }
   }
 
@@ -152,7 +159,9 @@ public struct MailboxSnapshot: Sendable {
     guard provider == .gmail else { throw PrivateInboxError.mailboxInvalidated }
     return try await perform(preflight: false) {
       let result: [String: Any]
-      @MainActor func read(_ path: String, _ query: [URLQueryItem] = []) async throws -> [String: Any] {
+      @MainActor func read(_ path: String, _ query: [URLQueryItem] = []) async throws -> [String:
+        Any]
+      {
         try await store.gmail(
           path: path, query: query, connection: connection, address: owner.address,
           generation: generation, gate: gate)
@@ -162,13 +171,18 @@ public struct MailboxSnapshot: Sendable {
       case .labels: result = try await read("labels")
       case .history(let id):
         guard id.wholeMatch(of: #/[0-9]+/#) != nil else { throw PrivateInboxError.unavailable }
-        result = try await read("history", [
-          URLQueryItem(name: "startHistoryId", value: id), URLQueryItem(name: "maxResults", value: "100"),
-        ])
+        result = try await read(
+          "history",
+          [
+            URLQueryItem(name: "startHistoryId", value: id),
+            URLQueryItem(name: "maxResults", value: "100"),
+          ])
       case .search(let query):
-        result = try await read("messages", [
-          URLQueryItem(name: "q", value: query), URLQueryItem(name: "maxResults", value: "50"),
-        ])
+        result = try await read(
+          "messages",
+          [
+            URLQueryItem(name: "q", value: query), URLQueryItem(name: "maxResults", value: "50"),
+          ])
       case .list(let label, let token):
         var query = [URLQueryItem]()
         if let label { query.append(URLQueryItem(name: "labelIds", value: label)) }
@@ -181,16 +195,21 @@ public struct MailboxSnapshot: Sendable {
       case .body(let message, let part):
         guard Self.validMessage(message) else { throw PrivateInboxError.unavailable }
         if let part {
-          guard part.wholeMatch(of: #/[0-9A-Za-z_-]+/#) != nil else { throw PrivateInboxError.unavailable }
+          guard part.wholeMatch(of: #/[0-9A-Za-z_-]+/#) != nil else {
+            throw PrivateInboxError.unavailable
+          }
           result = try await read("messages/\(message)/attachments/\(part)")
         } else {
-          result = try await read("messages/\(message)", [URLQueryItem(name: "format", value: "full")])
+          result = try await read(
+            "messages/\(message)", [URLQueryItem(name: "format", value: "full")])
         }
       case .metadata(let message):
         guard Self.validMessage(message) else { throw PrivateInboxError.unavailable }
         let headers = ["From", "Subject", "To", "Cc", "Bcc", "Content-Type", "List-Id"]
-        result = try await read("messages/\(message)", [URLQueryItem(name: "format", value: "metadata")]
-          + headers.map { URLQueryItem(name: "metadataHeaders", value: $0) })
+        result = try await read(
+          "messages/\(message)",
+          [URLQueryItem(name: "format", value: "metadata")]
+            + headers.map { URLQueryItem(name: "metadataHeaders", value: $0) })
       case .modify(let message, let add, let remove):
         result = try await store.gmailModify(
           message: message, add: add, remove: remove,
@@ -228,13 +247,16 @@ extension GmailMailboxAccess {
       let result: [String: Any]
       switch request {
       case .read(let url):
-        result = try await store.graph(url: url, connection: connection, address: owner.address,
+        result = try await store.graph(
+          url: url, connection: connection, address: owner.address,
           generation: generation, gate: gate)
       case .modify(let id, let read, let folder, let categories):
-        result = try await store.graphModify(message: id, read: read, folder: folder, categories: categories,
+        result = try await store.graphModify(
+          message: id, read: read, folder: folder, categories: categories,
           connection: connection, address: owner.address, generation: generation)
       case .category(let change):
-        result = try await store.graphChangeCategory(change: change, connection: connection,
+        result = try await store.graphChangeCategory(
+          change: change, connection: connection,
           address: owner.address, generation: generation)
       }
       guard let status = result["status"] as? Int, let body = result["body"] as? String else {
@@ -245,23 +267,30 @@ extension GmailMailboxAccess {
   }
 
   public func source(id: String) async throws -> Data {
-    guard provider == .gmail, Self.validMessage(id) else { throw PrivateInboxError.mailboxInvalidated }
+    guard provider == .gmail, Self.validMessage(id) else {
+      throw PrivateInboxError.mailboxInvalidated
+    }
     return try await perform(preflight: false) {
-      let result = try await store.gmail(path: "messages/\(id)", query: [.init(name: "format", value: "raw")],
+      let result = try await store.gmail(
+        path: "messages/\(id)", query: [.init(name: "format", value: "raw")],
         connection: connection, address: owner.address, generation: generation, gate: gate)
       struct Message: Decodable { let id, raw: String }
       guard result["status"] as? Int == 200, let text = result["body"] as? String,
         let message = try? JSONDecoder().decode(Message.self, from: Data(text.utf8)),
         message.id == id, message.raw.utf8.count <= 4 * ((40 * 1024 * 1024 + 2) / 3)
       else { throw PrivateInboxError.unavailable }
-      var base64 = message.raw.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+      var base64 = message.raw.replacingOccurrences(of: "-", with: "+").replacingOccurrences(
+        of: "_", with: "/")
       while !base64.utf8.count.isMultiple(of: 4) { base64 += "=" }
-      guard let bytes = Data(base64Encoded: base64), bytes.count <= 40 * 1024 * 1024 else { throw PrivateInboxError.unavailable }
+      guard let bytes = Data(base64Encoded: base64), bytes.count <= 40 * 1024 * 1024 else {
+        throw PrivateInboxError.unavailable
+      }
       return bytes
     }
   }
 
-  public func save(name: String, bytes: Data, protecting files: Set<String>) async throws -> String {
+  public func save(name: String, bytes: Data, protecting files: Set<String>) async throws -> String
+  {
     guard !isIMAP else { throw PrivateInboxError.mailboxInvalidated }
     var saved: String?
     do {
@@ -271,7 +300,8 @@ extension GmailMailboxAccess {
           connection: connection, address: owner.address, generation: generation, verified: true,
           discard: { try $0.discardAttachment(connection: connection, file: $1) }
         ) { cache, _ in
-          try cache.saveAttachment(connection: connection, name: name, bytes: bytes, protectedFiles: files)
+          try cache.saveAttachment(
+            connection: connection, name: name, bytes: bytes, protectedFiles: files)
         }
         saved = file
         try Task.checkCancellation()
@@ -285,7 +315,8 @@ extension GmailMailboxAccess {
 
   public func exportURL(_ file: String) async throws -> URL {
     try await perform(preflight: true) {
-      try await store.attachmentFile(connection: connection, address: owner.address, generation: generation, file: file)
+      try await store.attachmentFile(
+        connection: connection, address: owner.address, generation: generation, file: file)
     }
   }
 
@@ -298,21 +329,29 @@ extension GmailMailboxAccess {
   public func body(id: String, readOnly: Bool = false) async throws -> String? {
     try await perform(preflight: true) {
       if readOnly {
-        let reply = try await store.readMessageBodies(connection: connection, address: owner.address,
+        let reply = try await store.readMessageBodies(
+          connection: connection, address: owner.address,
           generation: generation, ids: [id])
         return (reply["documents"] as? [Any])?.first as? String
       }
-      return try await store.openMessageBody(connection: connection, address: owner.address,
+      return try await store.openMessageBody(
+        connection: connection, address: owner.address,
         generation: generation, id: id)["document"] as? String
     }
   }
 
-  public func cache(_ document: String, id: String, protectedIDs: [String], revision: Int) async throws {
+  public func cache(_ document: String, id: String, protectedIDs: [String], revision: Int)
+    async throws
+  {
     guard isMicrosoft || provider == .gmail else { throw PrivateInboxError.mailboxInvalidated }
     try await perform(preflight: true) {
-      _ = try await store.commitMessageBody(connection: connection, address: owner.address,
-        generation: generation, id: id, admission: ["document": document, "tier": "opened",
-          "protectedIds": protectedIDs, "expectedRevision": Double(revision)])
+      _ = try await store.commitMessageBody(
+        connection: connection, address: owner.address,
+        generation: generation, id: id,
+        admission: [
+          "document": document, "tier": "opened",
+          "protectedIds": protectedIDs, "expectedRevision": Double(revision),
+        ])
     }
   }
 }
@@ -324,9 +363,11 @@ extension GmailMailboxAccess {
     case open, capabilities, list
     case examine(String), select(String)
     case newest(Int, Int), from(UInt32), envelopes([UInt32]), flags([UInt32])
-    case search(String, String, [(key: String, value: String)]), sent(String, String), idle(String, Int)
+    case search(String, String, [(key: String, value: String)]), sent(String, String), idle(
+      String, Int)
     case mark(UInt32, String, Bool)
-    case move(UInt32, String, String), copy(UInt32, String, String), expunge(UInt32), receipt(String)
+    case move(UInt32, String, String), copy(UInt32, String, String), expunge(UInt32), receipt(
+      String)
     case history(String, UInt32, UInt32?, [UInt32])
   }
 
@@ -341,7 +382,8 @@ extension GmailMailboxAccess {
   private func remember(_ intent: String, copied: Bool) -> @MainActor (ImapCopy?) -> Void {
     { [self] mapping in
       guard store.mailboxGenerations[connection]?.uuidString == generation else { return }
-      store.imapReplies[connection] = MoveReply(generation: generation, profile: profile,
+      store.imapReplies[connection] = MoveReply(
+        generation: generation, profile: profile,
         intent: intent, copied: copied, mapping: mapping)
     }
   }
@@ -390,59 +432,84 @@ extension GmailMailboxAccess {
     let address = owner.address
     switch request {
     case .open:
-      return try await store.imapOpen(connection: connection, address: address, generation: generation)
+      return try await store.imapOpen(
+        connection: connection, address: address, generation: generation)
     case .history(let folder, let above, let below, let known):
-      return try await store.imapHistory(connection: connection, address: address, generation: generation,
+      return try await store.imapHistory(
+        connection: connection, address: address, generation: generation,
         request: .init(folder: folder, above: above, below: below, limit: 500, known: known))
     case .capabilities:
-      return try await store.imapCapabilities(connection: connection, address: address, generation: generation, session: session)
+      return try await store.imapCapabilities(
+        connection: connection, address: address, generation: generation, session: session)
     case .list:
-      return try await store.imapListFolders(connection: connection, address: address, generation: generation, session: session)
+      return try await store.imapListFolders(
+        connection: connection, address: address, generation: generation, session: session)
     case .examine(let folder):
-      return try await store.imapExamine(connection: connection, address: address, generation: generation, session: session, folder: folder)
+      return try await store.imapExamine(
+        connection: connection, address: address, generation: generation, session: session,
+        folder: folder)
     case .select(let folder):
-      return try await store.imapSelect(connection: connection, address: address, generation: generation, session: session, folder: folder)
+      return try await store.imapSelect(
+        connection: connection, address: address, generation: generation, session: session,
+        folder: folder)
     case .from(let uid):
-      return try await store.imapEnvelopes(connection: connection, address: address, generation: generation,
+      return try await store.imapEnvelopes(
+        connection: connection, address: address, generation: generation,
         session: session, read: .from(uid))
     case .newest(let count, let total):
-      return try await store.imapEnvelopes(connection: connection, address: address, generation: generation,
+      return try await store.imapEnvelopes(
+        connection: connection, address: address, generation: generation,
         session: session, read: .newest(count: count, total: total))
     case .envelopes(let uids):
-      return try await store.imapEnvelopes(connection: connection, address: address, generation: generation, session: session, read: .uids(uids))
+      return try await store.imapEnvelopes(
+        connection: connection, address: address, generation: generation, session: session,
+        read: .uids(uids))
     case .flags(let uids):
-      return try await store.imapFlags(connection: connection, address: address, generation: generation, session: session, uids: uids)
+      return try await store.imapFlags(
+        connection: connection, address: address, generation: generation, session: session,
+        uids: uids)
     case .search(let folder, let text, let fields):
       let keys = try fields.map { key, value in
-        guard let field = ImapSearchField(field: key, value: value) else { throw RegistrationError.unavailable }
+        guard let field = ImapSearchField(field: key, value: value) else {
+          throw RegistrationError.unavailable
+        }
         return field
       }
-      return try await store.imapSearch(connection: connection, address: address, generation: generation,
+      return try await store.imapSearch(
+        connection: connection, address: address, generation: generation,
         session: session, folder: folder, for: .text(text, fields: keys), newest: 50)
     case .sent(let folder, let id):
-      return try await store.imapSearch(connection: connection, address: address, generation: generation,
+      return try await store.imapSearch(
+        connection: connection, address: address, generation: generation,
         session: session, folder: folder, for: .messageId(id), newest: 2)
     case .idle(let folder, let seconds):
-      return try await store.imapIdle(connection: connection, address: address, generation: generation,
+      return try await store.imapIdle(
+        connection: connection, address: address, generation: generation,
         session: session, folder: folder, seconds: seconds)
     case .mark(let uid, let flag, let set):
       guard let flag = ImapStoredFlag(rawValue: flag) else { throw RegistrationError.unavailable }
-      return try await store.imapStore(connection: connection, address: address, generation: generation,
+      return try await store.imapStore(
+        connection: connection, address: address, generation: generation,
         session: session, uid: uid, flag: flag, set: set)
     case .receipt(let id):
       guard let reply = store.imapReplies[connection], reply.generation == generation,
-        reply.profile == profile, reply.intent == id else { return [:] }
+        reply.profile == profile, reply.intent == id
+      else { return [:] }
       var result = RegistrationStore.receiptReply(reply.mapping)
       result["copied"] = reply.copied
       return result
     case .move(let uid, let folder, let id):
-      return try await store.imapMove(connection: connection, address: address, generation: generation,
+      return try await store.imapMove(
+        connection: connection, address: address, generation: generation,
         session: session, uid: uid, destination: folder, received: remember(id, copied: false))
     case .copy(let uid, let folder, let id):
-      return try await store.imapCopy(connection: connection, address: address, generation: generation,
+      return try await store.imapCopy(
+        connection: connection, address: address, generation: generation,
         session: session, uid: uid, destination: folder, received: remember(id, copied: true))
     case .expunge(let uid):
-      return try await store.imapExpunge(connection: connection, address: address, generation: generation, session: session, uid: uid)
+      return try await store.imapExpunge(
+        connection: connection, address: address, generation: generation, session: session, uid: uid
+      )
     }
   }
 }
