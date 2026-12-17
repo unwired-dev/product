@@ -205,6 +205,39 @@
     return try #require(await iterator.next())
   }
 
+  @Test(arguments: [false, true]) @MainActor
+  func mobileFixturesKeepMailboxScopeAndReopenTheLease(tablet: Bool) async throws {
+    let inbox = try MobileMailbox.gmail.seed(tablet: tablet, search: false)
+    let other = try MobileMailbox.icloud.seed(tablet: tablet, search: false)
+    #expect(inbox.unread.count == 9 && other.unread.count == 3)
+    #expect(Set(inbox.bodies.keys).isDisjoint(with: other.bodies.keys))
+    let search = try MobileMailbox.gmail.seed(tablet: tablet, search: true)
+    let messages = try JSONDecoder().decode(Saved.self, from: Data(search.document.utf8)).messages
+    let query = SavedQuery("lisbon")
+    let matches = messages.filter { query.matches($0, body: search.bodies[$0.id]) }
+      .sorted { $0.receivedAt > $1.receivedAt }
+    let ids = tablet ? ["apartments", "132", "booking", "october"] : ["132", "booking", "reply", "tram"]
+    #expect(matches.map(\.id) == ids)
+    #expect(matches.allSatisfy { search.bodies[$0.id] != nil })
+
+    let vault = ScenarioDrafts()
+    let repository = DraftRepository(vault)
+    let draft = try vault.leaseDraft(tablet: tablet)
+    _ = try await repository.create(draft, profile: "personal")
+    let session = try await repository.open(id: draft.id, profile: "personal")
+    #expect(session.value.from == MobileMailbox.gmail.address)
+    #expect(session.value.body == draft.body)
+    let asset = try #require(session.value.assets.first)
+    let bytes = try await session.bytes(for: asset)
+    #expect((290_500..<291_500).contains(bytes.count))
+    let provider = try #require(CGDataProvider(data: bytes as CFData))
+    #expect(CGPDFDocument(provider)?.numberOfPages == 1)
+    await #expect(throws: DraftFailure.missingAsset) {
+      try await vault.bytes(id: asset.id, digest: "wrong")
+    }
+    try await session.close()
+  }
+
   @Test(.timeLimit(.minutes(1))) @MainActor
   func windowsShareMailButNotSelection() async throws {
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

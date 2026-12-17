@@ -3,6 +3,8 @@ require 'xcodeproj'
 
 Dir.chdir(__dir__)
 testing = ARGV.delete('--testing')
+mobile = ARGV.find { |arg| arg.start_with?('--mobile-fixtures=') }&.split('=', 2)&.last
+abort 'Use --testing --mobile-fixtures=inbox or --testing --mobile-fixtures=search' if mobile && !(testing && %w[inbox search].include?(mobile))
 # Explicit opt-in only. Ordinary pilot builds have no service configuration.
 registration = ARGV.delete('--registration')
 if registration
@@ -85,7 +87,12 @@ bootstrap = Dir['Shared/**/*.swift'].map { |file| shared.new_file(file.delete_pr
   if testing && platform == :ios
     info = "#{project.path.basename}/#{name}.plist"
     FileUtils.mkdir_p(project.path)
-    Xcodeproj::Plist.write_to_path({ 'CFBundleURLTypes' => [{ 'CFBundleURLSchemes' => %w[mailto unwired-mail] }] }, info)
+    attributes = { 'CFBundleURLTypes' => [{ 'CFBundleURLSchemes' => %w[mailto unwired-mail] }] }
+    if mobile
+      identifier += ".#{mobile}"
+      attributes['UnwiredMobileFixtures'] = mobile
+    end
+    Xcodeproj::Plist.write_to_path(attributes, info)
   end
 
   target.build_configurations.each do |config|

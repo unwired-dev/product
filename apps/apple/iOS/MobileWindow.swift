@@ -77,7 +77,26 @@
       @State private var offer: MailboxScope?
       @State private var notificationFailed = false
     #else
-      private static let drafts = DraftRepository(ScenarioDrafts())
+      private static let store = ScenarioDrafts()
+      private static let drafts = DraftRepository(store)
+
+      static func fixtures(mode: String, directory: URL, identifier: String) async throws -> [InboxConnection] {
+        let tablet = UIDevice.current.userInterfaceIdiom == .pad
+        let search = mode == "search"
+        let mailboxes: [MobileMailbox] = tablet && search ? [.gmail] : [.gmail, .icloud]
+        var result = [InboxConnection]()
+        for (index, fixture) in mailboxes.enumerated() {
+          let seed = try fixture.seed(tablet: tablet, search: search)
+          let provider = try fixture.provider(account: store.accountID, directory: directory, unread: seed.unread)
+          let mailbox = PilotMailbox(provider: provider, directory: directory, identifier: identifier, slot: index)
+          try await mailbox.prepare(seed: seed.document, bodies: seed.bodies)
+          result.append(InboxConnection(address: fixture.address, worker: MailboxWorker(mailbox: mailbox, profile: "personal")) {
+            await mailbox.reconnect()
+          })
+        }
+        _ = try await drafts.create(store.leaseDraft(tablet: tablet), profile: "personal")
+        return result
+      }
     #endif
 
     var body: some View {

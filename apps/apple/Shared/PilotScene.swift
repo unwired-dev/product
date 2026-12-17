@@ -49,6 +49,11 @@ import SwiftUI
         return connections
       #endif
     }
+    #if os(iOS)
+      if let mode = Bundle.main.object(forInfoDictionaryKey: "UnwiredMobileFixtures") as? String {
+        return try await MobileWindow.fixtures(mode: mode, directory: directory, identifier: identifier)
+      }
+    #endif
     guard let url = Bundle.main.url(forResource: "archive-v1", withExtension: "json")
     else { throw MailboxFailure.unavailable }
     let trace = try JSONDecoder().decode(PilotTrace.self, from: Data(contentsOf: url))

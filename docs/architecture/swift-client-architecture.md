@@ -705,6 +705,19 @@ The next selection takes it only when ready. A view that displayed mail is
 never reused. The [Mac benchmark](../native-journeys.md#swift-mac-warm-cache-comparison)
 measures the cost across both connections.
 
+For populated mobile fixtures, generate the testing project with
+`mise exec -- ruby apps/apple/create-project.rb --testing --mobile-fixtures=inbox`
+or replace `inbox` with `search`. Build the same Debug simulator scheme. The two
+variants append `.inbox` and `.search` to the mock mobile bundle identifier.
+Start with a fresh install to reset the local dates and encrypted mailbox.
+The Inbox variant gives Personal two mailboxes with nine and three unread
+messages. Open Ana’s Lisbon message for Commands, or open “Signing the lease
+on Thursday” in Drafts for the local PDF. The unsent draft resets at launch.
+Search for `lisbon` in the Search variant for four matches. The iPhone has a
+second mailbox for widening the search. The iPad uses one mailbox for the
+scope-free search state. Neither variant supplies a unified Inbox, registration,
+provider delivery or access to personal files.
+
 Run the [signed journey](../native-journeys.md#swift-inbox-pilot) separately from the
 package replay. The controlled session does not qualify live authorization, release
 performance or an upgrade. Retain the maintained lists, reader hosts, WebView dependencies,

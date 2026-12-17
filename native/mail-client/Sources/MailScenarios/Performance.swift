@@ -36,10 +36,6 @@ public enum PerformanceInbox: String, CaseIterable {
   }
 }
 
-private func json(_ value: [String: Any]) throws -> String {
-  String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
-}
-
 extension PerformanceInbox: GmailTransport {
   public var scope: MailboxScope {
     MailboxScope(account: "performance", connection: rawValue, epoch: "1", generation: "1")
