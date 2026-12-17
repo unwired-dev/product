@@ -62,7 +62,28 @@ private struct AppleDrafts: DeliveryOperations {
   }
 }
 
-extension AppleDrafts {
+extension AppleDrafts: UnsubscribeOperations {
+  func receivingAddress(_ scope: MailboxScope) throws -> String {
+    guard accountID == scope.account.id else { throw DraftFailure.stale }
+    return try session.read {
+      try access.receivingAddress(connection: scope.connection.id, generation: scope.generation, epoch: scope.connection.epoch)
+    }
+  }
+
+  func requests() async throws -> (revision: Int, document: String?) {
+    try await run(access.unsubscribeRequests)
+  }
+
+  func saveRequests(_ document: String, expected: Int) async throws {
+    try await run { try await access.saveUnsubscribeRequests(document, expected: expected) }
+  }
+
+  func oneClick(_ url: URL, scope: MailboxScope) async -> UnsubscribeOutcome {
+    guard accountID == scope.account.id else { return .failed }
+    let result = await access.oneClick(url, connection: scope.connection.id, generation: scope.generation)
+    return UnsubscribeOutcome(rawValue: result) ?? .uncertain
+  }
+
   func sender(_ connection: String) throws -> DeliveryMailbox? {
     guard let sender = try session.read({ try access.sender(connection) }),
       let provider = DeliveryProvider(rawValue: sender.provider.rawValue) else { return nil }

@@ -8,6 +8,19 @@ public actor MessageReader {
   public nonisolated let attachments: [ReceivedAttachment]
   /// A refused attachment grant still leaves the message text available.
   public nonisolated let attachmentFailure: MailboxFailure?
+  struct Context: Sendable {
+    let worker: MailboxWorker
+    let row: MailboxWorker.Row
+    let inbox: MailboxWorker.Inbox
+    let profile: String
+    var scope: MailboxScope { worker.scope }
+  }
+  nonisolated let context: Context?
+  nonisolated let messageID: String?
+  public nonisolated let invitation: Invitation?
+  public nonisolated let unreadableInvitation: Bool
+  public nonisolated let unsubscribe: UnsubscribeOffer?
+  private var presenting = false
   private let validate: @Sendable () async throws -> Void
   struct Downloads: Sendable {
     let store: any AttachmentStore
@@ -34,9 +47,18 @@ public actor MessageReader {
   init(
     body: ReaderBody, sender: String?, attachments: [ReceivedAttachment] = [],
     attachmentFailure: MailboxFailure? = nil, downloads: Downloads? = nil,
+    context: Context? = nil, calendar: String? = nil, headers: ActionHeaders? = nil,
     transfer: @escaping @Sendable () -> any RemoteImages,
     validate: @escaping @Sendable () async throws -> Void
   ) {
+    self.context = context
+    messageID = headers?.messageId.flatMap { isMessageID($0) ? $0 : nil }
+    let invitation = try? calendar.map(Invitation.init)
+    self.invitation = invitation
+    unreadableInvitation = calendar != nil && invitation == nil
+    var fields = headers
+    if fields?.from == nil { fields?.from = sender }
+    unsubscribe = fields?.offer
     self.body = body
     self.sender = sender
     self.attachments = attachments
@@ -54,7 +76,7 @@ public actor MessageReader {
     try await open(message, from: source, transfer: transfer, validate: {})
   }
 
-  static func open(_ message: IMAPMessageID, from source: any MessageSource,
+  static func open(_ message: IMAPMessageID, from source: any MessageSource, context: Context? = nil,
     transfer: @escaping @Sendable () -> any RemoteImages,
     validate: @escaping @Sendable () async throws -> Void) async throws -> MessageReader
   {
@@ -65,7 +87,7 @@ public actor MessageReader {
         let mime = try await Self.read(message, from: source)
         return try mime.download(descriptor)
       },
-      transfer: transfer, validate: {
+      context: context, calendar: try? mime.calendar(), headers: mime.headers, transfer: transfer, validate: {
         try await validate()
         try await source.validate()
       })
@@ -94,6 +116,64 @@ public actor MessageReader {
     guard !closed else { throw MailboxFailure.invalidated }
   }
 
+  // A Graph search is pinned to one mailbox revision. Advance only through
+  // this reader's own consecutive response writes, never an intervening sync.
+  private var responseRevision: Int?
+
+  func saveResponse(_ next: InvitationRecord?, replacing previous: InvitationRecord?, revision: InvitationRecord) async throws {
+    guard let context else { throw MailboxFailure.invalidated }
+    let expected = responseRevision ?? context.row.searchRevision
+    let write = try await context.worker.mailbox.saveResponse(next, replacing: previous, revision: revision,
+      expected: next == revision && next?.kind == "unknown" ? expected : nil)
+    if expected == write.base { responseRevision = write.saved }
+  }
+
+  func requireCurrent() async throws {
+    try check()
+    if let context, let responseRevision {
+      _ = try await context.worker.bodyAccess(context.row, in: context.inbox, acknowledged: responseRevision)
+    } else { try await validate() }
+    try check()
+  }
+
+  /// Native panels own presentation. A temporary download belongs only to this export.
+  public func exportAttachment(at index: Int,
+    present: @MainActor @Sendable (URL, String) async throws -> Bool) async throws -> Bool
+  {
+    guard !presenting, let store = downloads?.store as? any AttachmentExport else { throw MailboxFailure.unavailable }
+    presenting = true
+    defer { presenting = false }
+    let file = try await download(at: index)
+    let saved: Bool
+    do {
+      let url = try await store.exportURL(file)
+      try await requireCurrent()
+      saved = try await present(url, attachments[index].name)
+    } catch {
+      try await store.discard(file)
+      if error is CancellationError { return false }
+      throw error
+    }
+    try await store.discard(file)
+    return saved
+  }
+
+  public func printMessage(present: @MainActor @Sendable (String, String) async throws -> Bool) async throws -> Bool {
+    guard !presenting, let message = context?.row.message else { throw MailboxFailure.unavailable }
+    presenting = true
+    defer { presenting = false }
+    let page = printedMessage(message, body: body)
+    try await requireCurrent()
+    do { return try await present(page, message.subject) }
+    catch is CancellationError { return false }
+  }
+
+  public func organize(_ action: GmailAction) async throws -> MailboxWorker.Undo? {
+    guard let context else { throw MailboxFailure.invalidated }
+    try await requireCurrent()
+    return try await context.worker.organize(action, rows: [context.row], in: context.inbox, acknowledged: responseRevision)
+  }
+
   public func close() {
     closed = true
     for task in downloading.values { task.cancel() }
@@ -111,8 +191,7 @@ public actor MessageReader {
     }
     let source = downloads.store
     let task = Task {
-      try await validate()
-      try check()
+      try await requireCurrent()
       return try await downloads.fetch(descriptor)
     }
     downloading[descriptor.locator] = task
@@ -122,12 +201,10 @@ public actor MessageReader {
     } onCancel: {
       task.cancel()
     }
-    try await validate()
-    try check()
+    try await requireCurrent()
     let file = try await source.save(name: descriptor.name, bytes: bytes, protecting: files)
     do {
-      try await validate()
-      try check()
+      try await requireCurrent()
       return file
     } catch {
       try await source.discard(file)
@@ -136,8 +213,7 @@ public actor MessageReader {
   }
 
   public func inspectLink(at index: Int) async throws -> LinkInspection {
-    try await validate()
-    try check()
+    try await requireCurrent()
     guard let rich = body.rich, rich.linkRuns.indices.contains(index) else {
       throw MailboxFailure.unavailable
     }
@@ -178,8 +254,7 @@ public actor MessageReader {
   }
 
   public func remoteImage(at index: Int) async throws -> ReaderImage? {
-    try await validate()
-    try check()
+    try await requireCurrent()
     guard authorized, nearby.contains(index), let images = body.rich?.remoteImages,
       let url = URL(string: images[index], encodingInvalidCharacters: false)
     else { return nil }
@@ -206,8 +281,7 @@ public actor MessageReader {
     } onCancel: {
       task.cancel()
     }
-    try await validate()
-    try check()
+    try await requireCurrent()
     // Visibility cancels the transfer only when no occurrence of this URL is wanted.
     // A refusal applies to every occurrence even if the initiating one scrolled away.
     guard !task.isCancelled, authorized else { return nil }

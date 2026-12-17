@@ -12,8 +12,11 @@ import MailDomain
   // draft between the native upload and the durable handoff.
   private static var preparing = Set<String>()
   let repository: DraftRepository
-  private let vault: any DeliveryOperations
-  private let now: () -> Double
+  let vault: any DeliveryOperations
+  let now: () -> Double
+  var confirming = Set<[String]>()
+  var confirmedMessages = Set<[String]>()
+  var responding = Set<[String]>()
   private var running: Task<Void, Never>?
   private var wake: Task<Void, Never>?
   private var nextWake: Double?
@@ -21,7 +24,7 @@ import MailDomain
   private var needsPass = false
   private var active = false
   private var generation = 0
-  private var answers = [String: (entry: OutboxEntry, answer: DeliveryAnswer)]()
+  private var answers = [String: (entry: OutboxEntry, answer: DeliveryAnswer, at: Double)]()
 
   init(_ repository: DraftRepository, delivery: any DeliveryOperations,
     now: @escaping () -> Double = { Date().timeIntervalSince1970 * 1000 })
@@ -33,7 +36,8 @@ import MailDomain
 
   public func list(profile: String) async throws -> [OutboxEntry] {
     try await repository.read().document.entries.filter {
-      try vault.profile($0.draft.connection) == profile
+      try vault.profile($0.draft.connection) == profile &&
+        ($0.unsubscribe == nil || ($0.unsubscribe?.profile == profile && $0.unsubscribe?.account == vault.accountID))
     }
   }
 
@@ -83,6 +87,7 @@ import MailDomain
   }
 
   public func undo(_ entry: OutboxEntry, profile: String, acknowledgingUnknown: Bool = false) async throws -> Draft {
+    guard entry.editable else { throw DraftFailure.stale }
     var attempted: Draft?
     do {
       _ = try await repository.update { document in
@@ -147,7 +152,7 @@ import MailDomain
     nextWake = nil
   }
 
-  private func schedule(at date: Double) {
+  func schedule(at date: Double) {
     guard active, date < (nextWake ?? .infinity) else { return }
     wake?.cancel()
     nextWake = date
@@ -197,7 +202,9 @@ import MailDomain
         }
         retryAt[entry.id] = nil
         do {
-          if let known = answers[entry.id] {
+          if let at = entry.unsubscribe?.sentAt {
+            try await completeRequest(entry, at: at)
+          } else if let known = answers[entry.id] {
             try await record(known.answer, for: known.entry, permitted: permitted)
           } else if (entry.state == .waiting || entry.state == .queued) && now() < entry.sendAt {
             schedule(at: entry.sendAt)
@@ -225,7 +232,13 @@ import MailDomain
   }
 
   private func verified(_ entry: OutboxEntry) async throws -> DeliveryMailbox {
+    if let request = entry.unsubscribe {
+      guard request.account == vault.accountID, try vault.profile(entry.draft.connection) == request.profile else {
+        throw DeliveryFailure.mailbox
+      }
+    }
     guard let provider = try vault.sender(entry.draft.connection)?.provider,
+      entry.invitation == nil || provider == .imap,
       (provider == .gmail) == (entry.messageId == nil) else { throw DeliveryFailure.mailbox }
     return try await verified(entry.draft.connection, address: entry.draft.from, epoch: entry.epoch, provider: provider)
   }
@@ -248,7 +261,21 @@ import MailDomain
     return mailbox
   }
 
+  func confirmedAt(_ entry: OutboxEntry) -> Double? {
+    if let held = entry.unsubscribe?.sentAt { return held }
+    guard let known = answers[entry.id], known.entry.matches(entry), case .sent = known.answer else { return nil }
+    return known.at
+  }
+
+  private func knownSent(_ entry: OutboxEntry) -> Bool {
+    entry.unsubscribe?.retries?.contains { id in
+      if case .sent = answers[id]?.answer { return true }
+      return false
+    } == true
+  }
+
   private func deliver(_ initial: OutboxEntry, permitted: @escaping @MainActor () -> Bool) async throws {
+    guard !knownSent(initial) else { throw DraftFailure.busy }
     var entry = initial
     if entry.state == .waiting {
       entry = initial.moving(to: .queued)
@@ -343,7 +370,7 @@ import MailDomain
     }
   }
 
-  private func requireSent(_ mailbox: DeliveryMailbox) async throws {
+  func requireSent(_ mailbox: DeliveryMailbox) async throws {
     guard let smtp = vault as? any SMTPDelivery else { throw DeliveryFailure.mailbox }
     let imap = IMAPReader(transport: try smtp.imap(mailbox))
     try await imap.session { session in
@@ -366,10 +393,27 @@ import MailDomain
     }
     let envelope = mailbox.provider == .imap ? try entry.envelope() : nil
     let sending = entry.moving(to: .sending)
-    try await transition(entry, to: sending)
+    if entry.unsubscribe?.retries != nil {
+      let (_, proceed) = try await repository.update { document in
+        guard !knownSent(entry) else { throw DraftFailure.busy }
+        let confirmed = try document.confirmedRetrySource(entry)
+        try document.replace(entry, with: confirmed ? nil : sending)
+        return !confirmed
+      }
+      guard proceed else { return }
+      let document = try await repository.read().document
+      guard let current = try document.entries.first(where: { $0.state == .sending && $0.matches(sending) })
+      else { throw DraftFailure.stale }
+      if try knownSent(entry) || document.confirmedRetrySource(current) {
+        _ = try await repository.update { try $0.replace(current, with: nil) }
+        return
+      }
+    } else { try await transition(entry, to: sending) }
     let result: Submission
     if permitted(), (try? vault.sender(mailbox.connection)) == mailbox {
-      let allowed = { @MainActor [vault] in permitted() && (try? vault.sender(mailbox.connection)) == mailbox }
+      let allowed = { @MainActor [self] in
+        permitted() && !knownSent(entry) && (try? vault.sender(mailbox.connection)) == mailbox
+      }
       if let envelope {
         guard let smtp = vault as? any SMTPDelivery else { throw DraftFailure.invalid }
         result = await smtp.smtp(envelope.message, recipients: envelope.recipients, from: mailbox, permitted: allowed)
@@ -411,8 +455,16 @@ import MailDomain
   }
 
   private func reconcile(_ entry: OutboxEntry, permitted: @escaping @MainActor () -> Bool) async throws {
-    let unknown = entry.moving(to: .unknown)
-    if entry.state == .sending { try await transition(entry, to: unknown) }
+    var unknown = entry
+    if entry.state == .sending {
+      (_, unknown) = try await repository.update { document in
+        guard let current = try document.entries.first(where: { $0.state == .sending && $0.matches(entry) })
+        else { throw DraftFailure.stale }
+        let next = current.moving(to: .unknown)
+        try document.replace(current, with: next)
+        return next
+      }
+    }
     guard permitted() else { return }
     let mailbox = try await verified(entry)
     guard permitted() else { return }
@@ -428,10 +480,24 @@ import MailDomain
   // Keep the live answer through write failure. Even a competing conservative
   // conversion to unknown cannot erase it. A new process has no such proof.
   private func record(_ answer: DeliveryAnswer, for entry: OutboxEntry, permitted: @escaping @MainActor () -> Bool) async throws {
-    answers[entry.id] = (entry, answer)
-    let (_, recorded) = try await repository.update { document in
+    let at = confirmedAt(entry) ?? now().rounded(.down)
+    answers[entry.id] = (entry, answer, at)
+    if case .sent = answer, !entry.editable {
+      try await completeRequest(entry, at: at)
+      answers[entry.id] = nil
+      return
+    }
+    let (_, recorded) = try await repository.update { document -> OutboxEntry? in
       guard let current = try document.entries.first(where: { $0.matches(entry) }),
-        current.state == .sending || current.state == .unknown || (current.state == .filing && entry.state == .filing) else { return false }
+        current.state == .sending || current.state == .unknown || (current.state == .filing && entry.state == .filing) else { return nil }
+      if current.unsubscribe?.predecessorSentAt != nil || current.unsubscribe?.answered == true {
+        switch answer {
+        case .failed, .queued:
+          try document.replace(current, with: nil)
+          return nil
+        default: break
+        }
+      }
       switch answer {
       case .accepted: try document.replace(current, with: current.moving(to: .filing))
       case .sent(let message):
@@ -440,16 +506,16 @@ import MailDomain
       case .queued(let reason): try document.replace(current, with: current.moving(to: .queued, reason))
       case .unknown: try document.replace(current, with: current.moving(to: .unknown))
       }
-      return true
+      return current
     }
     answers[entry.id] = nil
-    guard recorded else { return }
+    guard let recorded else { return }
     if case .accepted = answer, permitted() {
-      try await file(entry.moving(to: .filing), permitted: permitted)
+      try await file(recorded.moving(to: .filing), permitted: permitted)
     }
     if case .queued = answer, permitted() { retry(entry.id) }
     if case .unknown = answer, permitted() {
-      try await reconcile(entry.moving(to: .unknown), permitted: permitted)
+      try await reconcile(recorded.moving(to: .unknown), permitted: permitted)
     }
   }
 }

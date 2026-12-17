@@ -70,7 +70,7 @@ private func parameter(_ key: String, _ name: String) -> String {
   return chunks.enumerated().map { "\(key)*\($0)*=\($1)" }.joined(separator: ";" + crlf + " ")
 }
 
-private func sendable(_ address: String) -> Bool {
+func sendable(_ address: String) -> Bool {
   guard address.utf8.count <= 320 else { return false }
   let halves = address.split(separator: "@", omittingEmptySubsequences: false)
   return halves.count == 2 && halves.allSatisfy {
@@ -158,9 +158,10 @@ private struct Writer {
   }
 }
 
-@concurrent package func freezeMessage(_ draft: Draft, at date: Date, provider: DeliveryProvider) async throws -> FrozenMessage {
+@concurrent package func freezeMessage(_ draft: Draft, at date: Date, provider: DeliveryProvider,
+  calendar: String? = nil, token: String? = nil) async throws -> FrozenMessage {
   try draft.validate()
-  let boundary = UUID().uuidString.lowercased()
+  let boundary = token ?? UUID().uuidString.lowercased()
   var messageId: String?
   if provider != .gmail {
     guard let domain = draft.from.split(separator: "@").last,
@@ -181,6 +182,10 @@ private struct Writer {
   writer.text("plain", body.plain)
   writer.literal += "\r\n--\(alternative)\r\n"
   writer.text("html", "<!DOCTYPE html><html><body>\(body.markup)</body></html>")
+  if let calendar {
+    writer.literal += "\r\n--\(alternative)\r\n"
+    writer.text("calendar; method=REPLY", calendar)
+  }
   writer.literal += "\r\n--\(alternative)--"
   // Graph keeps this exact alternative (including cid: references) when
   // its request limit requires attaching the files to an Outlook draft.

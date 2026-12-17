@@ -617,6 +617,36 @@ describe('recording a mailto unsubscribe request', () => {
     return id;
   };
 
+  it('keeps the Swift retry window after rollback without confirming the retry', async () => {
+    expect.hasAssertions();
+    const phone = await receiver('gmail');
+    const id = await lose(phone);
+    phone.outbox.dispose();
+    await phone.drafts.deliver(id, (entry) => ({
+      ...entry,
+      unsubscribe: {
+        ...present(entry.unsubscribe, 'a pending request'),
+        retries: ['original'],
+        predecessorSentAt: clock.now,
+      },
+    }));
+    const reopened = await phone.reopen();
+    try {
+      expect(reopened.delivered(id)).toBeUndefined();
+      const request = (receivedAt: number) =>
+        reopened.unsubscribe(receiving.gmail.id, listed, {
+          message: 'later',
+          receivedAt,
+        });
+      expect(waitingId(await request(clock.now))).toBe(id);
+      later(15 * 86_400_000);
+      expect(waitingId(await request(clock.now))).not.toBe(id);
+      expect(phone.sent()).toHaveLength(1);
+    } finally {
+      reopened.dispose();
+    }
+  });
+
   it('never sends a retry once the unknown request it tries again is found sent', async () => {
     expect.hasAssertions();
     const phone = await receiver('gmail');

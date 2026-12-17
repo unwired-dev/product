@@ -11,8 +11,38 @@ import Testing
 
 // Only storage, time, Convex and providers are synthetic. Each restart discards
 // every engine object. The provider accepts duplicates so the trace exposes them.
-@MainActor final class DeliveryFixture: DraftFixture, SMTPDelivery {
-  let server = IMAPFixture()
+@MainActor final class DeliveryFixture: DraftFixture, SMTPDelivery, UnsubscribeOperations {
+  var generation = "session"
+  var requestsDocument: String?
+  var requestsRevision = 0
+  var clicks = [URL]()
+  var clickResult = UnsubscribeOutcome.sent
+  var refuseReceipt = false
+  private func current(_ scope: MailboxScope) -> Bool {
+    !removed && scope.connection.epoch == epoch && scope.generation == generation
+  }
+  func receivingAddress(_ scope: MailboxScope) throws -> String {
+    guard current(scope) else { throw DeliveryFailure.mailbox }
+    return "from@example.org"
+  }
+  func requests() -> (revision: Int, document: String?) { (requestsRevision, requestsDocument) }
+  var beforeSaveRequests: (() -> Void)?
+  func saveRequests(_ document: String, expected: Int) throws {
+    let race = beforeSaveRequests
+    beforeSaveRequests = nil
+    race?()
+    guard !refuseReceipt else { throw DraftFailure.unavailable }
+    guard requestsRevision == expected else { throw DraftFailure.stale }
+    requestsDocument = document
+    requestsRevision += 1
+  }
+  func oneClick(_ url: URL, scope: MailboxScope) async -> UnsubscribeOutcome {
+    guard current(scope) else { return .failed }
+    clicks.append(url)
+    return clickResult
+  }
+
+  let server = IMAPFixture(account: "account")
   var recipients = [String]()
   var appended = [FrozenMessage]()
 
@@ -23,7 +53,12 @@ import Testing
     return await submit(message, prepared: nil, from: mailbox, permitted: permitted)
   }
 
-  func imap(_ mailbox: DeliveryMailbox) throws -> any IMAPTransport { server }
+  var preflightDelay = 0.0
+  func imap(_ mailbox: DeliveryMailbox) throws -> any IMAPTransport {
+    time += preflightDelay
+    preflightDelay = 0
+    return server
+  }
 
   func append(_ message: FrozenMessage, folder: String, session: String, from mailbox: DeliveryMailbox,
     permitted: @escaping @MainActor () -> Bool) async throws
@@ -50,6 +85,7 @@ import Testing
   var access = SessionMailbox.Access.verified
   var epoch = "original"
   var removed = false
+  var receiveOnly = false
   var verifications = 0
   var claims = [String]()
   var claimedElsewhere = false
@@ -81,9 +117,9 @@ import Testing
   }
 
   func sender(_ connection: String) throws -> DeliveryMailbox? {
-    guard !removed else { return nil }
+    guard !removed, !receiveOnly else { return nil }
     return DeliveryMailbox(connection: connection, address: "from@example.org", epoch: epoch,
-      generation: "session", provider: provider, access: access)
+      generation: generation, provider: provider, access: access)
   }
 
   func verify(_ mailbox: DeliveryMailbox) async throws { verifications += 1 }

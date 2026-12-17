@@ -8,7 +8,7 @@
   // Keep the maintained Graph fixture alive across worker restarts. Only
   // storage is substituted here. The hosted suite exercises the vault.
   actor Outlook: GraphTransport, GmailHistoryStore, WritableBodyStore {
-    let scope = MailboxScope(account: "test", connection: UUID().uuidString, epoch: "1", generation: "1")
+    let scope: MailboxScope
     let isMicrosoft = true
     let provider = Process()
     let input = Pipe(), output = Pipe()
@@ -26,7 +26,8 @@
     private(set) var writes = 0
     private(set) var bytes: Data?
 
-    init(messages: Int = 4, pageSize: Int = 2) throws {
+    init(messages: Int = 4, pageSize: Int = 2, scope: MailboxScope? = nil) throws {
+      self.scope = scope ?? MailboxScope(account: "test", connection: UUID().uuidString, epoch: "1", generation: "1")
       provider.executableURL = URL(filePath: "/usr/bin/env")
       provider.currentDirectoryURL = URL(filePath: #filePath).deletingLastPathComponent()
         .appending(path: "../../../../packages/mail-core").standardizedFileURL
@@ -59,9 +60,20 @@
                   '<span style="opacity:.0">Fraction</span><span style="opacity:-2%">Negative</span>' +
                   '<span style="opacity:+0e2!important">Exponent</span><span style="font-size:.0px">Zero</span>' +
                   '<p hidden>Secret</p><p style="display:none">Secret</p></body></html>'}})
-              graph.deliver({subject:'Photo',body:{contentType:'html',content:'<img src="cid:picture">'},
+              const event = [
+                'BEGIN:VCALENDAR','VERSION:2.0','METHOD:REQUEST','BEGIN:VEVENT','UID:project',
+                'DTSTART:20261103T120000Z','ORGANIZER:mailto:pat@example.org',
+                'ATTENDEE:mailto:from@example.org','END:VEVENT','END:VCALENDAR'].join('\\r\\n')
+              graph.deliver({subject:'Photo',calendar:event,body:{contentType:'html',content:'<img src="cid:picture">'},
                 attachments:[{name:'photo.png',contentType:'image/png',isInline:true,contentId:'picture',
                   bytes:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==','base64')}]})
+              graph.deliver({subject:'Oversized',calendar:event,
+                attachments:[{name:'other.ics',contentType:'application/ics',bytes:Buffer.from(event.replace('UID:project','UID:other'))},
+                  {name:'large.pdf',contentType:'application/pdf',bytes:Buffer.alloc(5*1024*1024)}]})
+              graph.deliver({subject:'Meeting',calendar:event,
+                attachments:[{name:'unrelated.ics',contentType:'application/ics',bytes:[1,2,3]}],
+                headers:[{name:'List-Id',value:'Team <team.example.org>'},
+                 {name:'List-Unsubscribe',value:'<mailto:unsubscribe@example.org>'}]})
               graph.deliver({subject:'Transient',folder:'archive'})
             }
             if (command === 'expire') {graph.expireDelta(); graph.deliver({subject:'Arrival'})}
@@ -294,6 +306,30 @@
     func image(_ url: URL) async throws(MailboxFailure) -> Data? { nil }
   }
 
+  @Test(.timeLimit(.minutes(1))) @MainActor func graphSearchResponseAdvancesOnlyItsOwnRevision() async throws {
+    let store = try Outlook(scope: .init(account: "account", connection: "graph", epoch: "original", generation: "session"))
+    defer { Task { await store.close() } }
+    try await store.command("bodies")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await worker.search("Meeting", in: inbox).first)
+    let reader = try await worker.presentation(row, in: inbox) { NoImages() }
+    let vault = DeliveryFixture()
+    vault.provider = .microsoft
+    let processor = vault.reopen()
+    let status = try await processor.respond(.accepted, to: reader)
+    guard case .sent = status else { Issue.record("Missing sent response"); return }
+    #expect(try await processor.invitationStatus(reader) == status)
+    let file = try await reader.download(at: 0)
+    #expect(await store.bytes == Data([1, 2, 3]))
+    await store.discard(file)
+    _ = try await reader.organize(.read)
+    try await worker.refresh(allowBackfill: { false })
+    await #expect(throws: MailboxFailure.invalidated) { _ = try await processor.respond(.declined, to: reader) }
+    #expect(vault.submissions.count == 1)
+  }
+
   @Test(.timeLimit(.minutes(1))) func graphBodyCacheAndTransientSearch() async throws {
     let store = try Outlook()
     defer { Task { await store.close() } }
@@ -302,6 +338,20 @@
     let inbox = try await worker.open(profile: "personal")
     try await worker.refresh(allowBackfill: { false })
     let rows = try await snapshot(inbox).rows
+    let meeting = try #require(rows.first { $0.message.subject == "Meeting" })
+    let old = #"{"version":2,"id":"\#(meeting.message.id)","text":"old","attachments":[]}"#
+    try await store.cache(old, id: meeting.message.id, protectedIDs: [], revision: store.read().revision)
+    let reads = await store.bodyReads
+    #expect(try await worker.reader(meeting, in: inbox).plainText == "old")
+    #expect(await store.bodyReads == reads)
+    let request = try await worker.presentation(meeting, in: inbox) { NoImages() }
+    #expect(await store.bodyReads == reads + 1)
+    #expect(request.invitation?.uid == "project")
+    #expect(request.unsubscribe?.identity == "team.example.org")
+    let oversized = try #require(rows.first { $0.message.subject == "Oversized" })
+    let limited = try await worker.presentation(oversized, in: inbox) { NoImages() }
+    #expect(limited.invitation == nil && !limited.unreadableInvitation && limited.attachments.count == 2)
+    #expect(await store.fileReads == 0)
     let styled = try #require(rows.first { $0.message.subject == "Styled" })
     #expect(try await worker.reader(styled, in: inbox).plainText == "Hello & welcome")
     let hit = try #require(try await worker.search("Transient", in: inbox).first)
@@ -325,6 +375,65 @@
     await #expect(throws: MailboxFailure.invalidated) { try await worker.reader(hit, in: inbox) }
     await store.offline()
     #expect(try await worker.reader(photo, in: inbox).rich?.inlineImages[0]?.source == online.source)
+  }
+
+  @Test(.timeLimit(.minutes(1))) func graphCalendarFailureKeepsInlineImageAndRetries() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    try await store.command("bodies")
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first { $0.message.subject == "Photo" })
+    await store.raceRead("/$value") { throw MailboxFailure.unavailable }
+    let partial = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(partial.body.rich?.inlineImages[0] != nil && partial.attachmentFailure == nil)
+    #expect(await store.body(id: row.message.id, readOnly: true) == nil)
+    let refreshed = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(refreshed.body.rich?.inlineImages[0] != nil && refreshed.invitation?.uid == "project")
+    #expect(await store.bodyReads == 2)
+  }
+
+  @Test(.timeLimit(.minutes(1))) func graphLatePartialReadPreservesCompleteCopy() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first)
+    await store.raceRead("/attachments?") {
+      let complete = try await worker.presentation(row, in: inbox) { NoImages() }
+      #expect(complete.attachments.count == 2)
+      throw MailboxFailure.unavailable
+    }
+    let partial = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(partial.attachmentFailure == .unavailable)
+    await store.offline()
+    let offline = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(offline.attachments.count == 2)
+  }
+
+  @Test(.timeLimit(.minutes(1))) func graphPartialActionRefreshPreservesCache() async throws {
+    let store = try Outlook()
+    defer { Task { await store.close() } }
+    let worker = MailboxWorker(mailbox: store, profile: "personal")
+    let inbox = try await worker.open(profile: "personal")
+    try await worker.refresh(allowBackfill: { false })
+    let row = try #require(try await snapshot(inbox).rows.first)
+    let id = row.message.id
+    let reader = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(reader.attachments.count == 2)
+    let cached = try #require(await store.body(id: id, readOnly: true))
+    var old = try #require(try JSONSerialization.jsonObject(with: Data(cached.utf8)) as? [String: Any])
+    old.removeValue(forKey: "headers")
+    let document = String(decoding: try JSONSerialization.data(withJSONObject: old), as: UTF8.self)
+    try await store.cache(document, id: id, protectedIDs: [], revision: store.read().revision)
+    try await store.command("denyFiles")
+    let partial = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(partial.attachmentFailure == .authorizationRequired && partial.attachments == reader.attachments)
+    await store.offline()
+    let offline = try await worker.presentation(row, in: inbox) { NoImages() }
+    #expect(offline.attachments == reader.attachments)
   }
 
   @Test(.timeLimit(.minutes(1))) func graphOpenSurvivesUnrelatedHistoryCommit() async throws {

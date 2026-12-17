@@ -1,6 +1,6 @@
 import Foundation
 
-enum MIMEFailure: Error {
+package enum MIMEFailure: Error {
   case malformed, limit
 }
 
@@ -16,8 +16,10 @@ package struct MIMEHeaders {
   let charset, boundary, filename, contentID: String?
   let attached, inline: Bool
   let sender: String?
+  let actions: ActionHeaders
 
   init(_ fields: [String: [String]]) throws {
+    actions = ActionHeaders(fields)
     // A group, a list, a repeated From or an ambiguous display name cannot grant consent.
     if let from = fields["from"], from.count == 1, from[0].utf8.count <= 998,
       let match = from[0].wholeMatch(
@@ -202,7 +204,7 @@ struct MIMEParser {
         .trimmingCharacters(in: .whitespaces)
       units += name.utf16.count + text.utf16.count
       guard units <= 4_194_304 else { throw MIMEFailure.limit }
-      if ["from", "content-type", "content-disposition", "content-id", "content-transfer-encoding"]
+      if ["from", "message-id", "list-id", "list-unsubscribe", "list-unsubscribe-post", "content-type", "content-disposition", "content-id", "content-transfer-encoding"]
         .contains(name)
       {
         fields[name, default: []].append(text)

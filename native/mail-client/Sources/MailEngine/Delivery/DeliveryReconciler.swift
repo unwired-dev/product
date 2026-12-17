@@ -58,8 +58,15 @@ import MailDomain
     if mailbox.provider == .imap {
       return try await sentCopy(entry, from: mailbox, permitted: permitted)
     }
+    return try await find(boundary: entry.boundary, messageId: entry.messageId, from: mailbox, permitted: permitted)
+  }
+
+  func find(boundary: String?, messageId: String?, from mailbox: DeliveryMailbox,
+    permitted: @escaping @MainActor () -> Bool) async throws -> String?
+  {
+    guard permitted(), try vault.sender(mailbox.connection) == mailbox else { throw DraftFailure.stale }
     if mailbox.provider == .microsoft {
-      guard let id = entry.messageId else { return nil }
+      guard let id = messageId, id.wholeMatch(of: #/[a-zA-Z0-9_.-]{1,200}@[a-zA-Z0-9_.-]{1,200}/#) != nil else { return nil }
       let path = GraphReader.root + GraphReader.path("SENT") + "/messages"
       let url = path + "?$filter=internetMessageId%20eq%20'%3C\(id)%3E'&$select=id&$top=2"
       let reply = try await vault.graphSent(mailbox, url: url)
@@ -68,7 +75,7 @@ import MailDomain
         copies.count == 1, GraphReader.valid(copies[0].id) else { return nil }
       return copies[0].id
     }
-    guard let boundary = entry.boundary else { return nil }
+    guard let boundary else { return nil }
     let reply = try await vault.sent(mailbox, message: nil)
     guard reply.status == 200 else { return nil }
     let ids = try JSONDecoder().decode(Page.self, from: Data(reply.body.utf8)).messages ?? []
