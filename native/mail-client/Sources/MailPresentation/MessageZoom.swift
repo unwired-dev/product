@@ -1,9 +1,9 @@
 /// The same Safari page levels as mail-core's messageZooms. Only the device default persists.
-struct MessageZoom: Equatable {
-  static let levels = [50, 75, 85, 100, 115, 125, 150, 175, 200, 250, 300]
-  let percent: Int
+public struct MessageZoom: Equatable {
+  public static let levels = [50, 75, 85, 100, 115, 125, 150, 175, 200, 250, 300]
+  public let percent: Int
 
-  init(_ stored: Int) {
+  public init(_ stored: Int) {
     percent = Self.levels.contains(stored) ? stored : 100
   }
 

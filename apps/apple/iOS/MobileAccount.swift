@@ -71,6 +71,46 @@
     }
   }
 
+  private struct ReadingSettings: View {
+    let regular: Bool
+    @AppStorage("UnwiredMessageZoom") private var zoom = 100
+    @AppStorage("UnwiredFitWideMessages") private var fitWide = true
+    private let colors = AccountColors()
+
+    var body: some View {
+      let device = regular ? "ipad" : "iphone"
+      let height: CGFloat = regular ? 46 : 52
+      VStack(alignment: .leading, spacing: regular ? 20 : 24) {
+        accountGroup(text("reading.appText"), regular: regular) {
+          LabeledContent(text("reading.textSize")) {
+            Text(text("reading.followsSystem")).foregroundStyle(colors.secondary)
+          }.frame(minHeight: height)
+        }
+        VStack(alignment: .leading, spacing: regular ? 8 : 10) {
+          accountGroup(text("reading.received"), regular: regular) {
+            LabeledContent(text("reading.zoom_" + device)) {
+              Picker(
+                text("reading.zoom_" + device),
+                selection: Binding(
+                  get: { MessageZoom(zoom).percent }, set: { zoom = $0 }
+                )
+              ) {
+                ForEach(MessageZoom.levels, id: \.self) { value in
+                  Text(text("reading.percent", ["value": value.formatted()])).tag(value)
+                }
+              }.labelsHidden().pickerStyle(.menu).tint(colors.primary)
+            }.frame(minHeight: height)
+            Divider()
+            Toggle(text("reading.fitWide_" + device), isOn: $fitWide)
+              .tint(colors.accent).frame(minHeight: regular ? 51 : 56)
+          }
+          Text(text("reading.footer_" + device)).font(regular ? .footnote : .subheadline)
+            .foregroundStyle(colors.secondary).padding(.horizontal, regular ? 14 : 16)
+        }
+      }
+    }
+  }
+
   struct MobileAccount: View {
     #if REGISTRATION
       let anchor: UIView
@@ -428,13 +468,14 @@
     }
 
     private enum Page: String, Hashable {
-      case account, mailboxes, profiles, notifications, privacy, language
+      case account, mailboxes, profiles, reading, notifications, privacy, language
       var title: String { text("settings.destinations." + rawValue) }
       var icon: String {
         switch self {
         case .account: "person.crop.circle"
         case .mailboxes: "at"
         case .profiles: "person.crop.rectangle.stack"
+        case .reading: "text.book.closed"
         case .notifications: "bell"
         case .privacy: "hand.raised"
         case .language: "character.bubble"
@@ -573,7 +614,8 @@
 
     private func destinations(_ account: AccountSession) -> some View {
       let sections: [(String, [Page])] = [
-        ("accounts", [.mailboxes, .profiles]), ("automation", [.notifications]),
+        ("accounts", [.mailboxes, .profiles]), ("mail", [.reading]),
+        ("automation", [.notifications]),
         ("application", [.language, .privacy]),
       ]
       return ScrollView {
@@ -640,6 +682,7 @@
             switch page {
             case .account: devices(account)
             case .mailboxes: emailAccounts(account)
+            case .reading: ReadingSettings(regular: regular)
             case .profiles:
               group(Page.profiles.title) {
                 ForEach(profiles(account), id: \.id) { profile in

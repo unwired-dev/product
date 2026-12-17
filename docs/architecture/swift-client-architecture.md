@@ -932,8 +932,13 @@ clears abandoned files from the same directory as the maintained client.
 On iPhone and iPad, Message Zoom scales only the displayed formatted document.
 It stays dimmed for plain text and after a WebKit fallback. Changing or closing
 the selection drops that window’s override. Use for All Messages stores the
-level in `UnwiredMessageZoom` on this device. The stored document, Print,
-PDF and Draft content stay unchanged. On iPhone the Reply menu holds the
+level in `UnwiredMessageZoom` on this device. Settings → Reading uses the same
+levels and stores Fit Wide Messages to the Screen in `UnwiredFitWideMessages`
+(default on). After navigation, app-owned layout code in WebKit’s isolated client
+world scales wide content to the viewport and keeps the top character or the
+same point in an image visible on zoom. Page scripts stay disabled. Layout
+failure falls back to readable text. The stored document, Print, PDF and Draft
+content stay unchanged. On iPhone the Reply menu holds the
 message actions, leaving Message Zoom in More.
 
 [Invitation responses](../../native/mail-client/Sources/MailEngine/Reader/InvitationResponses.swift)

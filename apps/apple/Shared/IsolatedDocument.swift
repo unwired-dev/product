@@ -16,6 +16,7 @@
     @Binding var fallback: Bool
     #if os(iOS)
       @Environment(\.receivedMessageScale) private var scale
+      @AppStorage("UnwiredFitWideMessages") private var fitWide = true
     #endif
 
     // A Mac selection can take one fresh, fully loaded blank view. Never return a
@@ -25,7 +26,38 @@
     #endif
 
     final class Coordinator: NSObject, WKNavigationDelegate {
-      #if os(macOS)
+      #if os(iOS)
+        private var loaded = false
+        private var scale: CGFloat = 1
+        private var fitWide = true
+        private var layout: Task<Void, Never>?
+
+        func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+          loaded = true
+          measure(view)
+        }
+
+        func update(_ view: WKWebView, scale: CGFloat, fitWide: Bool) {
+          guard self.scale != scale || self.fitWide != fitWide else { return }
+          self.scale = scale
+          self.fitWide = fitWide
+          if loaded { measure(view) }
+        }
+
+        func stop() { layout?.cancel() }
+
+        private func measure(_ view: WKWebView) {
+          layout?.cancel()
+          layout = Task { [scale, fitWide, fail] in
+            guard !Task.isCancelled else { return }
+            do {
+              try await MessageLayout.apply(to: view, scale: scale, fitWide: fitWide)
+            } catch {
+              if !Task.isCancelled { fail() }
+            }
+          }
+        }
+      #else
         var ready = false
 
         func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
@@ -100,9 +132,10 @@
     #if os(iOS)
       func makeUIView(context: Context) -> WKWebView { makeView(context) }
       func updateUIView(_ uiView: WKWebView, context: Context) {
-        if uiView.pageZoom != scale { uiView.pageZoom = scale }
+        context.coordinator.update(uiView, scale: scale, fitWide: fitWide)
       }
       static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        coordinator.stop()
         view.navigationDelegate = nil
         view.stopLoading()
       }

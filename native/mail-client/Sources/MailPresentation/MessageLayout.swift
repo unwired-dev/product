@@ -1,0 +1,55 @@
+import WebKit
+
+/// Only the app supplies code. Keep the range and the message itself in WebKit's isolated world.
+public enum MessageLayout {
+  public static func apply(to view: WKWebView, scale: CGFloat, fitWide: Bool) async throws {
+    let measured = try await view.callAsyncJavaScript(
+      """
+      const root = document.documentElement, body = document.body;
+      const layout = () => {
+        if (!root.clientWidth) return true;
+        let mark, element;
+        for (let x = 1; window.scrollY > 0 && x < root.clientWidth; x++) {
+          const hit = document.elementFromPoint(x, 1);
+          if (!hit || hit === root || hit === body) continue;
+          element ??= hit;
+          if (hit.closest('[data-remote]')) continue;
+          const range = document.caretRangeFromPoint(x, 1);
+          if (range?.startContainer.nodeType !== Node.TEXT_NODE ||
+              range.startOffset >= range.startContainer.length) continue;
+          range.setEnd(range.startContainer, range.startOffset + 1);
+          const rect = range.getBoundingClientRect();
+          if (rect.top <= 1 && rect.bottom >= 1) { mark = range; break; }
+        }
+        // When the top row has no text, preserve the same fraction of the visible element.
+        const anchor = mark ?? element;
+        const before = anchor?.getBoundingClientRect();
+        body.style.zoom = String(scale);
+        body.style.transform = '';
+        body.style.width = '';
+        body.style.minWidth = '';
+        root.style.overflowX = fit ? 'hidden' : '';
+        root.style.height = fit ? '0' : '';
+        body.style.display = fit ? 'flow-root' : '';
+        if (fit && root.scrollWidth > root.clientWidth) {
+          body.style.width = 'fit-content';
+          body.style.minWidth = '100%';
+          const ratio = root.clientWidth / root.scrollWidth;
+          body.style.transformOrigin = 'top left';
+          body.style.transform = 'scale(' + ratio + ')';
+        }
+        if (before) {
+          const after = anchor.getBoundingClientRect();
+          const fraction = mark || !before.height ? 0 : (1 - before.top) / before.height;
+          window.scrollBy(0, after.top - before.top + fraction * (after.height - before.height));
+        }
+        return Number.isFinite(body.getBoundingClientRect().height);
+      };
+      window.onresize = layout;
+      return layout();
+      """, arguments: ["scale": scale, "fit": fitWide], contentWorld: .defaultClient)
+    guard measured as? Bool == true else { throw LayoutError.invalid }
+  }
+
+  private enum LayoutError: Error { case invalid }
+}
