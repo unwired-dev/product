@@ -71,6 +71,7 @@ public enum Submission: Sendable {
 // Scoped to the same account and originating device as the encrypted Draft document.
 // No Scheduled Send credentials, transferable claims or provider schedules here.
 @MainActor public protocol DeliveryOperations: DraftOperations {
+  var isCurrent: Bool { get }
   func receivingAddress(_ scope: MailboxScope) throws -> String
   func sender(_ connection: String) throws -> DeliveryMailbox?
   func verify(_ mailbox: DeliveryMailbox) async throws

@@ -23,6 +23,7 @@ import SwiftUI
   var composer: ComposerModel?
   var palette = false
   var shortcuts = false
+  var settingsSection = "mailboxes"
 
   init(_ kind: Kind, title: String, token: UUID) {
     self.kind = kind
@@ -97,6 +98,7 @@ import SwiftUI
     next.compose = { [weak self] in self?.newMessage() }
     next.commands = { [weak self] in self?.palette.toggle() }
     next.settings = { UnwiredMac.shared.showSettings() }
+    next.manageProfiles = { UnwiredMac.shared.showProfiles() }
     next.switchProfile = { [weak self] id in
       guard let self, id != profile, !blocked else { return }
       Task { if await self.finishDraft() { self.select(id) } }
@@ -266,16 +268,20 @@ import SwiftUI
         actions: ["saveDraft", "discardDraft"])
       guard action == 0 || action == 1, let profile, mail === MacRuntime.shared.mail, !closed else { return false }
       if action == 0 {
-        if let destination = returnDestination(profile), let other = destination.composer {
-          guard !destination.blocked, await ask(catalog.text("drafts.return.busyTitle"),
-            detail: catalog.text("drafts.return.busyDetail", values: ["title": other.draft.subject]),
+        await editor.returnToInbox(prepare: { [weak self] in
+          guard let self, !self.closed, self.mail === MacRuntime.shared.mail else { return false }
+          guard let destination = self.returnDestination(profile) else { return true }
+          guard !destination.blocked else { return false }
+          guard let other = destination.composer else { return true }
+          guard await self.ask(self.catalog.text("drafts.return.busyTitle"),
+            detail: self.catalog.text("drafts.return.busyDetail", values: ["title": other.draft.subject]),
             actions: ["return.saveOther"]) == 0, destination.composer === other,
-            destination.profile == profile, !destination.blocked else { return false }
+            destination.profile == profile, destination.mail === self.mail, !destination.blocked else { return false }
           await other.perform(.save)
           guard other.closed else { return false }
           destination.editorClosed(other)
-        }
-        await editor.returnToInbox { [weak self] saved in
+          return !self.closed && self.mail === MacRuntime.shared.mail
+        }) { [weak self] saved in
           guard let self, !self.closed, self.mail === MacRuntime.shared.mail else { throw DraftFailure.stale }
           let destination = self.returnDestination(profile)
           let target = destination ?? self.app.make(.inbox)

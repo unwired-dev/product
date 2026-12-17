@@ -44,6 +44,7 @@
     public var profiles: [String: String] = [:]
     public var switchProfile: (String) -> Void = { _ in }
     public var settings: () -> Void = {}
+    public var manageProfiles: () -> Void = {}
     public var commands: () -> Void = {}
     public var zoom: Int? {
       get { model.zoom }
@@ -56,7 +57,9 @@
 
     public init?(profile: String, connections: [InboxConnection], sendable: [String]? = nil,
       defaultSender: String? = nil, outgoing: MacOutgoing? = nil, restoring place: MacPlace? = nil) {
-      guard let account = connections.first?.workers.first?.scope.account, !profile.isEmpty,
+      let account = connections.first?.workers.first?.scope.account
+      guard !profile.isEmpty, outgoing == nil || outgoing?.profile == profile,
+        !connections.isEmpty || outgoing != nil,
         connections.allSatisfy({ connection in
           guard connection.workers.count == 1, let worker = connection.workers.first else { return false }
           return worker.scope.account == account && (worker.scope.profile ?? "personal") == profile
@@ -88,6 +91,7 @@
         return MacPlace(profile: profile, view: .init(mailbox: nil, outbox: folder == .outbox, drafts: folder == .drafts),
           selected: nil)
       }
+      if noMailboxes { return MacPlace(profile: profile, view: .init(mailbox: nil), selected: nil) }
       guard let snapshot = model.snapshot else { return nil }
       let selected = model.selection.map { id in
         MacPlace.Selection(mailbox: id.thread.scope.connection.id, id: id.message,
@@ -106,7 +110,10 @@
       return defaultSender ?? sendable.first
     }
 
+    var noMailboxes: Bool { connections[0].workers.isEmpty }
+
     func observe() async {
+      guard !noMailboxes else { return }
       let restored = pending
       pending = nil
       await model.observe(profile: profile, query: query, initialPages: restored?.pages ?? 0) { rows in
@@ -197,6 +204,23 @@
         render: render, desktop: self)
         .id(ObjectIdentifier(model))
         .onChange(of: place) { if self.place != nil { self.invalidatePlace() } }
+    }
+
+    @ViewBuilder var emptyInbox: some View {
+      if let catalog = outgoing?.catalog {
+        VStack(alignment: .leading, spacing: 8) {
+          Text(catalog.text("inbox.allInboxes")).font(.system(size: 15, weight: .semibold))
+          Text(catalog.text("profiles.noMailboxes")).font(.system(size: 11)).foregroundStyle(.secondary)
+          VStack(spacing: 8) {
+            Image(systemName: "tray.2").font(.system(size: 28)).padding(.bottom, 12).accessibilityHidden(true)
+            Text(catalog.text("inbox.noMailboxes")).font(.system(size: 15, weight: .semibold))
+            Text(catalog.text("inbox.noMailboxesDetail", values: ["profile": profiles[profile] ?? ""]))
+              .frame(maxWidth: 260).multilineTextAlignment(.center)
+            Button(catalog.text("profiles.manage"), action: manageProfiles).padding(.top, 16)
+          }.foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.padding(14).navigationSplitViewColumnWidth(340)
+          .toolbar { ToolbarItem { toolbar } }
+      }
     }
 
     var profileMenu: some View {

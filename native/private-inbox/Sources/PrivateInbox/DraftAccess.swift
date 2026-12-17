@@ -32,6 +32,8 @@ import Foundation
     owner = try Owner(store, account: account)
   }
 
+  public var isCurrent: Bool { (try? validate()) != nil }
+
   private func validate() throws {
     guard try Owner(store, account: account) == owner else { throw PrivateInboxError.mailboxInvalidated }
   }

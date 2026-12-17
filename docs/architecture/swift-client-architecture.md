@@ -935,7 +935,9 @@ independently of the selected message. The sidebar opens saved Drafts and
 the Profile’s pending Outbox entries. Undo returns the message to Drafts
 before opening the editor. On launch the key Inbox offers Restore or Discard
 for unsaved changes in its Profile. Other windows observe the same committed
-changes without starting another delivery processor.
+changes without starting another delivery processor. Removing the Profile’s
+last mailbox leaves local Drafts and recovery available. The editor keeps
+the original From address and requires a usable sender before Send.
 
 AppKit restores Inbox windows by opaque UUID. The Product Account’s encrypted
 [window places](../../packages/mail-core/src/profile-windows.ts) keep at most
@@ -945,7 +947,8 @@ message identity against local rows before restoring a selection.
 
 For a populated comparison, run the signed Mac pilot with
 `UNWIRED_MAC_DESIGN=1`. Select Ana Kovač’s Lisbon message in Personal, open
-a second window and switch it to Work. The pilot uses synthetic provider
+a second window and switch it to Work. Use `UNWIRED_MAC_DESIGN=empty` to
+leave Work without a mailbox and check Manage Profiles. The pilot uses synthetic provider
 responses and the encrypted local Draft and Outbox stores. It does not send
 mail to a provider. Test real restoration with macOS set to retain windows
 on Quit and without the journey runner’s `-ApplePersistenceIgnoreState YES`.

@@ -6,9 +6,9 @@
   /// A window owns selection only. Admission, recovery and Undo use the account's one repository.
   @Observable public final class MacOutgoing {
     enum Folder { case drafts, outbox }
-    private let profile: String
+    let profile: String
     private let runtime: RefreshCoordinator
-    private let catalog: InterfaceCatalog
+    let catalog: InterfaceCatalog
     private let open: (Draft) -> Void
     private(set) var drafts = [Draft]()
     private(set) var entries = [OutboxEntry]()

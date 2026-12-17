@@ -864,6 +864,37 @@ func queuedWriteExtendsConcurrentBackfillLimit(refused: Bool) async throws {
     #expect(restored.model.selection == older.id)
   }
 
+  @Test @MainActor func macMailboxRemovalKeepsLocalDraftsAndRecoveryInTheirProfile() async throws {
+    let vault = DeliveryFixture()
+    let draft = try vault.draft()
+    let original = DraftRepository(vault)
+    _ = try await original.create(draft, profile: "personal")
+    let editor = try await original.open(id: draft.id, profile: "personal")
+    var edited = draft
+    edited.subject = "Local edits"
+    try editor.edit(edited)
+    try await editor.checkpoint()
+
+    let runtime = RefreshCoordinator(outbox: vault.reopen(), workers: [], hold: { _ in false },
+      release: {}, route: { _ in nil }, reconcile: { _ in })
+    defer { runtime.retire() }
+    let account = Offline(draft.connection, account: vault.accountID).scope.account
+    #expect(runtime.matches(account: account, scopes: []))
+    let outgoing = MacOutgoing(profile: "personal", runtime: runtime, catalog: InterfaceCatalog()) { _ in }
+    #expect(MacInbox(profile: "work", connections: [], outgoing: outgoing) == nil)
+    let inbox = try #require(MacInbox(profile: "personal", connections: [], outgoing: outgoing))
+    await inbox.observe()
+    await outgoing.reload()
+    #expect(inbox.noMailboxes && !inbox.allows(.newMessage) && !inbox.allows(.refresh))
+    #expect(inbox.place?.profile == "personal" && outgoing.drafts == [draft])
+    #expect(try await runtime.drafts.recovered(profile: "work").isEmpty)
+    #expect(try await runtime.drafts.recovered(profile: "personal") == [edited])
+    let restored = try await runtime.drafts.open(id: draft.id, profile: "personal", restoring: true)
+    #expect(restored.value == edited)
+    vault.isCurrent = false
+    #expect(!runtime.matches(account: account, scopes: []))
+  }
+
   @Test @MainActor func macEmptyOutboxReturnsToAllInboxes() async throws {
     let vault = DeliveryFixture()
     let runtime = RefreshCoordinator(outbox: vault.reopen(), workers: [], hold: { _ in false },

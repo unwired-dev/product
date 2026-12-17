@@ -107,8 +107,14 @@ final class UnwiredMac: NSObject, NSApplicationDelegate, NSWindowRestoration {
     return host
   }
 
-  @objc func showSettings() {
-    (windows.first { $0.kind == .settings } ?? make(.settings)).show()
+  private var settingsWindow: DesktopWindow { windows.first { $0.kind == .settings } ?? make(.settings) }
+
+  @objc func showSettings() { settingsWindow.show() }
+
+  func showProfiles() {
+    let host = settingsWindow
+    host.settingsSection = "profiles"
+    host.show()
   }
 }
 

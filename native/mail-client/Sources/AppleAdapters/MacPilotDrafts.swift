@@ -6,6 +6,7 @@
   /// Local transactions use the real vault. Synthetic Gmail never leaves the process.
   @MainActor public struct MacPilotDrafts: DeliveryOperations {
     public let accountID: String
+    public let isCurrent = true
     private let store: PilotDraftStore
     private let mailboxes: [(scope: MailboxScope, address: String)]
 

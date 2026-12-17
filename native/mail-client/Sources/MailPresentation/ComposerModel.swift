@@ -13,7 +13,11 @@ import Observation
   let senders: [Draft.Sender]
   let templates: [Draft.Template]
   private let admit: (DraftRevision) async throws -> Void
-  private var retryHandoff: ((DraftRevision) async throws -> Void)?
+  private struct Handoff {
+    let prepare: () async -> Bool
+    let receive: (DraftRevision) async throws -> Void
+  }
+  private var retryHandoff: Handoff?
   private let expand: ((DraftRevision) async throws -> Void)?
   private let opening: Placement
   private let openedID: String
@@ -226,18 +230,21 @@ import Observation
   }
 
   /// Keep the source editor attached until the receiving window accepts this exact revision.
-  public func returnToInbox(_ receive: @escaping (DraftRevision) async throws -> Void) async {
-    await perform(.save, handoff: receive)
+  public func returnToInbox(prepare: @escaping () async -> Bool = { true },
+    _ receive: @escaping (DraftRevision) async throws -> Void) async
+  {
+    await perform(.save, handoff: Handoff(prepare: prepare, receive: receive))
   }
 
   func retrySave() async {
     await perform(.save, handoff: retryHandoff)
   }
 
-  private func perform(_ action: Action, handoff: ((DraftRevision) async throws -> Void)?) async {
+  private func perform(_ action: Action, handoff: Handoff?) async {
     guard !busy, !closed, !detached, !Task.isCancelled else { return }
     assistance?.cancel()
     question = false
+    let retry = retryHandoff
     retryHandoff = handoff
     guard reading.isEmpty else { problem = .attachment; return }
     problem = nil
@@ -249,6 +256,13 @@ import Observation
     defer {
       busy = false
       if !closed && !detached { editor.lock(false) }
+    }
+    if let handoff {
+      guard await handoff.prepare(), !detached, !Task.isCancelled else {
+        retryHandoff = retry
+        if retry != nil { problem = .save(.save) }
+        return
+      }
     }
     var failure = Problem.editor
     do {
@@ -282,7 +296,7 @@ import Observation
           guard let expand else { throw DraftFailure.unavailable }
           try await expand(saved)
         }
-        if let handoff { try await handoff(saved) }
+        if let handoff { try await handoff.receive(saved) }
         retryHandoff = nil
         // The action succeeded. A cleanup error must never make Send available again.
         closed = true

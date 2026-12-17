@@ -12,6 +12,7 @@ import Testing
 // Only storage, time, Convex and providers are synthetic. Each restart discards
 // every engine object. The provider accepts duplicates so the trace exposes them.
 @MainActor final class DeliveryFixture: DraftFixture, SMTPDelivery, UnsubscribeOperations {
+  var isCurrent = true
   var generation = "session"
   var requestsDocument: String?
   var requestsRevision = 0

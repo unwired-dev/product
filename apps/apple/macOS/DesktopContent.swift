@@ -9,7 +9,7 @@ struct DesktopContent: View {
   var body: some View {
     Group {
       if host.kind == .settings {
-        DesktopSettings(mail: current, catalog: catalog)
+        DesktopSettings(mail: current, catalog: catalog, selection: $host.settingsSection)
           .toolbar {
             Button(catalog.text("commands.open"), systemImage: "command") { host.palette.toggle() }
           }
@@ -203,7 +203,7 @@ private struct ShortcutSheet: View {
 private struct DesktopSettings: View {
   let mail: MacMail?
   let catalog: InterfaceCatalog
-  @State private var selection = "mailboxes"
+  @Binding var selection: String
   @State private var search = ""
   @AppStorage("interfaceLanguage") private var language = ""
   @State private var startup = ""
@@ -219,6 +219,7 @@ private struct DesktopSettings: View {
         }
       }
       .searchable(text: $search)
+      .onChange(of: selection) { search = "" }
       .navigationSplitViewColumnWidth(224)
     } detail: {
       Form {

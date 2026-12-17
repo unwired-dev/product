@@ -28,7 +28,8 @@ import Observation
             refresh.retire()
             throw MailboxFailure.unavailable
           }
-          let profiles = Set(workers.map { $0.scope.profile ?? "personal" })
+          var profiles = Set(workers.map { $0.scope.profile ?? "personal" })
+          if ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"] == "empty" { profiles.insert("work") }
           let identities = zip(workers, connections).map { worker, connection in
             MacIdentity(profile: worker.scope.profile ?? "personal", id: worker.scope.connection.id,
               address: connection.address, available: true, chosen: false)
@@ -79,11 +80,9 @@ import Observation
             session.activate()
           }
         }
-        let available = Set(refresh.workers.compactMap(\.scope.profile))
-        guard let first = refresh.workers.first?.scope.profile else { mail = nil; return }
-        mail = MacMail(refresh: refresh, connections: connections, identities: windows.identities, profiles: profiles.filter { available.contains($0.key) },
-          startupProfile: available.contains("default") ? "default" : first,
-          places: windows.places, assistance: session.assistance)
+        // Drafts from removed mailboxes still belong to the Default Profile.
+        mail = MacMail(refresh: refresh, connections: connections, identities: windows.identities,
+          profiles: profiles, startupProfile: "default", places: windows.places, assistance: session.assistance)
       } catch { mail = nil }
     }
   #endif
@@ -99,7 +98,7 @@ import Observation
   let profiles: [String: String]
   private let fallback: String
   private var startupKey: String {
-    "dev.unwired.preference.startup-profile:" + refresh.workers[0].scope.account.id
+    "dev.unwired.preference.startup-profile:" + refresh.accountID
   }
   var startupProfile: String {
     get {
@@ -195,6 +194,7 @@ import Observation
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     var connections = [InboxConnection]()
     for (index, fixture) in MacInboxFixture.allCases.enumerated() {
+      if fixture == .work && ProcessInfo.processInfo.environment["UNWIRED_MAC_DESIGN"] == "empty" { continue }
       let provider = try fixture.provider(trace: trace, directory: directory)
       let store = PilotMailbox(provider: provider, directory: directory, identifier: name, slot: index)
       let seed = try fixture.seed(trace: trace)

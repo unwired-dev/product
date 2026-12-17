@@ -12,6 +12,7 @@ private struct AppleDrafts: DeliveryOperations {
   let accountID: String
   let session: AppleSession
   let access: DraftAccess
+  var isCurrent: Bool { access.isCurrent }
 
   private func run<T>(_ operation: () async throws -> T) async throws -> T {
     do { return try await operation() }

@@ -187,7 +187,12 @@ struct MailWindow<Document: View>: View {
           .frame(minHeight: 32 * scale)
           .padding(.top, scale == 1 ? 4 : 10)
           #endif
-          Text("Gmail").font(scale == 1 ? .subheadline : .footnote)
+          #if os(macOS)
+            let section = desktop?.noMailboxes == true ? desktop?.outgoing?.catalog.text("mailboxes.favorites") : nil
+          #else
+            let section: String? = nil
+          #endif
+          Text(section ?? "Gmail").font(scale == 1 ? .subheadline : .footnote)
             .fontWeight(.semibold).foregroundStyle(colors.secondary)
             .padding(.leading, 8).padding(.top, 14).padding(.bottom, 4)
           ForEach(connections.indices, id: \.self) { index in
@@ -214,7 +219,7 @@ struct MailWindow<Document: View>: View {
             .accessibilityAddTraits(active ? .isSelected : [])
           }
           #if os(macOS)
-            desktop?.outgoing?.sidebar
+            if desktop?.noMailboxes != true { desktop?.outgoing?.sidebar }
           #endif
         }
         .font(scale == 1 ? .body : .subheadline)
@@ -225,12 +230,18 @@ struct MailWindow<Document: View>: View {
       .navigationTitle("")
       #if os(macOS)
         .safeAreaInset(edge: .bottom) {
-          if let desktop { desktop.sidebarActions }
+          if let desktop {
+            VStack(alignment: .leading, spacing: 0) {
+              if desktop.noMailboxes { desktop.outgoing?.sidebar.padding(.horizontal, 16) }
+              desktop.sidebarActions
+            }
+          }
         }
       #endif
     } content: {
       #if os(macOS)
         if let outgoing = desktop?.outgoing, outgoing.folder != nil { outgoing.list }
+        else if let desktop, desktop.noMailboxes { desktop.emptyInbox }
         else { list().navigationSplitViewColumnWidth(340) }
       #else
         list().navigationSplitViewColumnWidth(340 * scale)

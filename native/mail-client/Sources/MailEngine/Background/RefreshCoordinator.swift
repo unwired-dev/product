@@ -12,9 +12,11 @@ import MailDomain
   public var outgoingChanged: (() -> Void)?
   public var drafts: DraftRepository { outbox.repository }
 
+  public var accountID: String { drafts.vault.accountID }
+
   public func matches(account: MailboxScope.Account, scopes: [MailboxScope]) -> Bool {
-    guard !retired, drafts.vault.accountID == account.id, workers.map(\.scope) == scopes,
-      let first = scopes.first else { return false }
+    guard !retired, accountID == account.id, workers.map(\.scope) == scopes else { return false }
+    guard let first = scopes.first else { return outbox.vault.isCurrent }
     // Draft access also checks the Trusted Device and the full Profile projection.
     return (try? drafts.vault.profile(first.connection.id)) == first.profile
   }

@@ -111,7 +111,8 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
     model.editor.view.string = "Last native edit"
     var received: DraftSession?
     var attempts = 0
-    await model.returnToInbox { saved in
+    var occupied = false
+    await model.returnToInbox(prepare: { !occupied }) { saved in
       attempts += 1
       if attempts == 1 { throw DraftFailure.unavailable }
       let target = try await DraftRepository(vault).open(id: saved.draft.id, profile: "personal")
@@ -123,6 +124,12 @@ private let sender = Draft.Sender(connection: "home", address: "me@example.org",
     model.editor.changed()
     #expect(model.draft.body.text == "Edited after refusal")
     try #require(model.notice == .save(.save))
+    occupied = true
+    await model.retrySave()
+    let stored = try await DraftRepository(vault).list(profile: "personal")
+    #expect(stored.first?.draft.body.text == "Last native edit" && attempts == 1)
+    try #require(model.notice == .save(.save) && model.editor.view.isEditable)
+    occupied = false
     await model.retrySave()
     #expect(model.closed && received?.value.body.text == "Edited after refusal")
   }
