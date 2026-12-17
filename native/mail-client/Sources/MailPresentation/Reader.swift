@@ -35,7 +35,7 @@ struct Reader<Document: View>: View {
         .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
         .accessibilityAddTraits(.isHeader)
         #if os(iOS)
-          .commandHeader(mobile)
+          .commandHeader(mobile, inset: compact ? 0 : 8)
         #endif
       if compact {
         Text("1 Message").font(.subheadline).foregroundStyle(colors.secondary)
@@ -124,15 +124,28 @@ struct Reader<Document: View>: View {
         }
         ToolbarItem(placement: compact ? .bottomBar : .topBarLeading) { archive }
         if let mobile {
-          if UIDevice.current.userInterfaceIdiom == .pad {
-            ToolbarItem(placement: .topBarLeading) { CommandInput(scene: mobile) }
-          }
-          ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
-            Menu("Reply", systemImage: "arrowshape.turn.up.left") {
-              Button("Reply") { mobile.respond(.reply) }
-              Button("Reply All") { mobile.respond(.replyAll) }
-              Button("Forward") { mobile.respond(.forward) }
-            }.disabled(!mobile.canRespond)
+          if compact || narrow {
+            if compact && UIDevice.current.userInterfaceIdiom == .pad {
+              ToolbarItem(placement: .topBarLeading) { CommandInput(scene: mobile) }
+            }
+            ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
+              Menu("Reply", systemImage: "arrowshape.turn.up.left") {
+                responses(mobile)
+              }.disabled(!mobile.canRespond)
+            }
+          } else {
+            if let row = model.selected, !model.readOnly, model.snapshot?.canTrash(row) == true {
+              ToolbarItem(placement: .topBarLeading) {
+                Button("Delete", systemImage: "trash", role: .destructive) {
+                  model.change(.trash, row.id)
+                }.disabled(mobile.composer != nil || model.saving)
+              }
+            }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            ToolbarItemGroup(placement: .topBarTrailing) {
+              responses(mobile).disabled(!mobile.canRespond)
+            }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
           }
           if let reader = model.presentation {
             ToolbarItem(placement: compact ? .bottomBar : .topBarTrailing) {
@@ -149,6 +162,14 @@ struct Reader<Document: View>: View {
       #endif
     }
   }
+
+  #if os(iOS)
+    @ViewBuilder private func responses(_ scene: MobileScene) -> some View {
+      Button("Reply", systemImage: "arrowshape.turn.up.left") { scene.respond(.reply) }
+      Button("Reply All", systemImage: "arrowshape.turn.up.left.2") { scene.respond(.replyAll) }
+      Button("Forward", systemImage: "arrowshape.turn.up.right") { scene.respond(.forward) }
+    }
+  #endif
 
   private var archive: some View {
     Button("Archive", systemImage: "archivebox") { model.archive() }

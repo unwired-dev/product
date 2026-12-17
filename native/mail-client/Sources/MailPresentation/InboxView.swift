@@ -26,7 +26,7 @@ struct MailColors {
   var content: Color { token(0xFFFFFF, 0x1E1E1E) }
   var primary: Color { (scheme == .light ? Color.black : .white).opacity(0.85) }
   var secondary: Color { token(0x4F4F54, 0xB0B0B5) }
-  var commandField: Color { token(0xF2F2F7, 0x2B2B2B) }
+  var commandField: Color { token(0xF2F2F2, 0x2B2B2B) }
   var accent: Color { token(0x3A3D44, 0x6A6E78) }
   var ink: Color { token(0x3A3D44, 0xC8CBD2) }
   var unread: Color { token(0x3A3D44, 0x7A7E88) }
@@ -196,7 +196,7 @@ struct MailWindow<Document: View>: View {
               .background(colors.monogram, in: Circle())
               .accessibilityHidden(true)
             #if os(iOS)
-              Text("Mailboxes").fontWeight(.semibold)
+              Text(mobile?.hasAccount == true ? "Profile" : "Personal").fontWeight(.semibold)
             #else
               Text("Personal").fontWeight(.semibold)
             #endif
@@ -204,9 +204,6 @@ struct MailWindow<Document: View>: View {
           .padding(.leading, 8)
           .frame(minHeight: 32 * scale)
           .padding(.top, scale == 1 ? 4 : 10)
-          #if os(iOS)
-            mobileMenu
-          #endif
           Text(scale == 1 ? "Gmail" : "Mailboxes").font(scale == 1 ? .subheadline : .footnote)
             .fontWeight(.semibold).foregroundStyle(colors.secondary)
             .padding(.leading, 8).padding(.top, 14).padding(.bottom, 4)
@@ -234,10 +231,25 @@ struct MailWindow<Document: View>: View {
         .foregroundStyle(colors.primary)
         .padding(.horizontal, 16 * scale)
       }
+      #if os(iOS)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+          if let mobile {
+            VStack(alignment: .leading, spacing: 0) {
+              Divider()
+              mobileMenu
+            }
+            .font(.subheadline).padding(.horizontal, 26)
+            .padding(.bottom, mobile.hasAccount ? 0 : 44)
+          }
+        }
+      #endif
       .navigationSplitViewColumnWidth(236 * scale + 16)
       .navigationTitle("")
     } content: {
       list().navigationSplitViewColumnWidth(340 * scale)
+        #if os(iOS)
+          .toolbarVisibility(mobile == nil ? .automatic : .hidden, for: .navigationBar)
+        #endif
     } detail: {
       detail()
         #if os(iOS)
@@ -299,7 +311,16 @@ struct MailWindow<Document: View>: View {
         VStack(alignment: compact ? .center : .leading, spacing: 1) {
           if !compact {
             #if os(iOS)
-              if let mobile { CommandInput(scene: mobile) }
+              if let mobile {
+                HStack(spacing: 10) {
+                  CommandInput(scene: mobile)
+                  if !narrow {
+                    Spacer(minLength: 0)
+                    Button("Refresh", systemImage: "arrow.clockwise") { Task { await refresh() } }
+                      .labelStyle(.iconOnly).buttonStyle(.glass)
+                  }
+                }
+              }
               Text("Inbox").font(.headline).frame(minHeight: 23)
             #endif
             Text(subtitle).font(scale == 1 ? .subheadline : .footnote).foregroundStyle(colors.secondary)
@@ -316,7 +337,7 @@ struct MailWindow<Document: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
         #if os(iOS)
-          .padding(.top, narrow ? 8 : 11)
+          .padding(.top, narrow ? 8 : (!compact && mobile != nil ? 14 : 11))
         #endif
         .padding(.bottom, 10).padding(.horizontal, 14 * scale)
         ScrollView {

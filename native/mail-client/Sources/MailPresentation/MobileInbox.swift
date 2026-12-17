@@ -38,7 +38,7 @@
             Button("Unread") { scene.query = "is:unread"; scene.searching = true }
             Button("With Attachments") { scene.query = "has:attachment"; scene.searching = true }
           } label: {
-            Image(systemName: "line.3.horizontal.decrease").font(.title3)
+            Image(systemName: "line.3.horizontal.decrease").font(.title3).foregroundStyle(colors.primary)
               .frame(width: diameter, height: diameter).glassEffect(in: Circle())
           }.accessibilityLabel("Filter")
         }
@@ -47,6 +47,7 @@
           Image(systemName: "magnifyingglass").font(.subheadline).foregroundStyle(colors.secondary)
             .accessibilityHidden(true)
           TextField("Search", text: $scene.query, prompt: Text("Search").foregroundColor(colors.secondary))
+            .font(compact ? .body : .subheadline)
             .focused($focused)
             .autocorrectionDisabled().textInputAutocapitalization(.never)
             .commandHeader(scene)
@@ -218,6 +219,18 @@
     }
   }
 
+  private struct KeyCap: View {
+    let title: String
+    @Environment(\.colorScheme) private var scheme
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+      Text(title).font(.caption).padding(.horizontal, 6).frame(minWidth: 31, minHeight: 19)
+        .background(MailColors(scheme: scheme).primary.opacity(0.07), in: .rect(cornerRadius: 5))
+    }
+  }
+
   struct CommandInput: View {
     let scene: MobileScene
     @State private var id = UUID()
@@ -235,7 +248,7 @@
             Text("Commands").lineLimit(1)
             Spacer(minLength: 0)
           }
-          Text("⌘K").font(.caption)
+          KeyCap("⌘K")
         }
         .font(.subheadline).foregroundStyle(colors.secondary)
         .padding(.horizontal, 14).frame(maxWidth: scene.compact ? nil : 278, minHeight: 36)
@@ -248,8 +261,8 @@
   }
 
   extension View {
-    func commandHeader(_ scene: MobileScene?) -> some View {
-      frame(minHeight: 44)
+    func commandHeader(_ scene: MobileScene?, inset: CGFloat = 0) -> some View {
+      padding(.vertical, inset).frame(minHeight: 44)
         .contentShape(Rectangle())
         .simultaneousGesture(DragGesture(minimumDistance: 16, coordinateSpace: .global).onChanged { value in
           if value.translation.height >= 24, value.translation.height > abs(value.translation.width) {
@@ -257,6 +270,7 @@
           }
         })
         .accessibilityAction(named: "Open Command Palette") { scene?.palette = true }
+        .padding(.vertical, -inset)
     }
 
     func commandsOverlay(_ scene: MobileScene, sheet: Bool) -> some View {
@@ -372,14 +386,13 @@
           }
         if !scene.compact {
           Button { scene.palette = false } label: {
-            Text("esc").font(.caption).padding(.horizontal, 6).padding(.vertical, 3)
-              .background(colors.rule, in: .rect(cornerRadius: 5))
+            KeyCap("esc")
               .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
           }.buttonStyle(.plain).accessibilityLabel("Close").keyboardShortcut(.cancelAction)
         }
       }
       .font(scene.compact ? .body : .subheadline)
-      .padding(.leading, 16).padding(.trailing, scene.compact ? 16 : 4).frame(minHeight: 44)
+      .padding(.leading, scene.compact ? 16 : 22).padding(.trailing, scene.compact ? 16 : 4).frame(minHeight: 44)
       .foregroundStyle(colors.primary)
     }
 
@@ -394,7 +407,7 @@
             ForEach(rows.indices, id: \.self) { i in
               let row = rows[i]
               if i == 0 || rows[i - 1].group != row.group {
-                if i > 0 { colors.rule.frame(height: 1).padding(.horizontal, 10).padding(.vertical, 6) }
+                if i > 0 { colors.rule.frame(height: 1).padding(.horizontal, compact ? 14 : 10).padding(.vertical, 6) }
                 Text(row.group).font(.footnote.weight(.semibold)).foregroundStyle(colors.secondary)
                   .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                   .padding(.horizontal, compact ? 14 : 12).padding(.top, 12).padding(.bottom, 4)
@@ -403,13 +416,14 @@
               Button { run(row) } label: {
                 HStack(spacing: compact ? 12 : 10) {
                   Image(systemName: row.symbol).font(compact ? .body : .subheadline)
+                    .imageScale(row.symbol == "arrowshape.turn.up.left.2" ? .small : .medium)
                     .frame(width: compact ? 26 : 22, height: compact ? 24 : 20).accessibilityHidden(true)
                   Text(row.title)
                   Spacer()
                   if row.action == nil {
                     Text(target == nil ? "Select a Thread" : "Not available").font(.caption)
                   } else if !compact, let shortcut = row.shortcut {
-                    Text(shortcut).foregroundStyle(selected ? .white : colors.secondary)
+                    Text(shortcut).foregroundStyle(selected ? .white : colors.secondary).padding(.trailing, 4)
                   }
                 }
                 .font(compact ? .body : .subheadline)
@@ -421,7 +435,7 @@
               .background(selected ? colors.accent : .clear, in: .rect(cornerRadius: 10))
               .id(i)
             }
-          }.padding(.horizontal, 8)
+          }.padding(.horizontal, 8).padding(.top, compact ? 0 : 8)
         }
         .onChange(of: highlight) { reader.scrollTo(highlight) }
       }
@@ -442,10 +456,15 @@
             .padding(.vertical, 10).accessibilityHidden(true)
         } else {
           colors.rule.frame(height: 1).padding(.horizontal, 18)
-          HStack {
-            Text("↑↓  Select     return  Run     esc  Close")
+          HStack(spacing: 6) {
+            KeyCap("↑↓")
+            Text("Select").padding(.trailing, 12)
+            KeyCap("return")
+            Text("Run").padding(.trailing, 12)
+            KeyCap("esc")
+            Text("Close")
             Spacer()
-          }.font(.caption).foregroundStyle(colors.secondary).padding(.horizontal, 20).padding(.vertical, 12)
+          }.font(.caption).foregroundStyle(colors.secondary).padding(.horizontal, 20).padding(.vertical, 10)
         }
       }
     }
@@ -473,7 +492,7 @@
               .frame(width: min(278, width))
               .background {
                 Color.clear.frame(height: 36).glassEffect()
-                  .overlay { Capsule().stroke(colors.accent.opacity(0.45), lineWidth: 3).padding(-2) }
+                  .overlay { Capsule().stroke(colors.accent.opacity(0.45), lineWidth: 3).padding(.horizontal, -6).padding(.vertical, -2) }
               }
             panel(rows)
               .frame(width: width, height: min(658, max(0, size.height - y - 52)))
