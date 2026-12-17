@@ -345,6 +345,14 @@ extension SessionVault {
     if rejected { throw RegistrationError.recoveryKeyMismatch }
   }
 
+  public func preparedRemoval(account: String) throws -> (device: String, proposal: String, submitted: Bool)? {
+    let saved = try store.saved()
+    guard saved.accountRemoval == nil, saved.product?.productAccountId == account,
+      saved.product?.pending != true else { throw RegistrationError.unavailable }
+    guard let pending = try store.loadVault(account)?.revocation else { return nil }
+    return (pending.request.trustedDeviceId, pending.request.proposalId, pending.submitted)
+  }
+
   public func prepareRemoval(_ target: String) async throws {
     let revision = try await recovery().updatedAt
     let roster = try await devices()
@@ -359,16 +367,21 @@ extension SessionVault {
     ])
   }
 
-  public func discardRemoval() throws {
-    guard try trust().removalSubmitted == false else { throw RegistrationError.unavailable }
+  public func discardRemoval(proposal: String) throws {
+    guard let pending = try store.publishedVault().revocation,
+      pending.request.proposalId == proposal, !pending.submitted else { throw WriteFailure.changed }
     try store.discardRevocation()
   }
 
-  public func activateRemoval(_ entry: String) async throws -> Bool {
+  public func activateRemoval(_ entry: String, proposal id: String) async throws -> Bool {
     struct Success: Decodable { let keyEpoch: Int }
     struct Failure: Decodable { let code: String }
-    let submitted = try trust().removalSubmitted
-    let proposal = try store.submitRevocation(entry)
+    guard let pending = try store.publishedVault().revocation,
+      pending.request.proposalId == id else { throw WriteFailure.changed }
+    let submitted = pending.submitted
+    let proposal: [String: Any]
+    do { proposal = try store.submitRevocation(entry) }
+    catch RegistrationError.recoveryKeyMismatch { throw WriteFailure.mismatch }
     let (status, data) = try await request(.action, "/trusted-devices/revoke", proposal)
     let code = try? JSONDecoder().decode(Failure.self, from: data).code
     switch status {
@@ -378,7 +391,13 @@ extension SessionVault {
       else { throw RegistrationError.unavailable }
       return true
     case 409 where code == "KEY_ROTATION_CONFLICT" || code == "TRUSTED_DEVICE_ALREADY_REMOVED":
-      try store.discardRevocation()
+      if code == "KEY_ROTATION_CONFLICT", try trust().deviceKey {
+        try store.withdrawRevocation()
+        try await catchUp()
+        try await prepareRemoval(pending.request.trustedDeviceId)
+      } else {
+        try store.discardRevocation()
+      }
       return false
     case 400, 401, 403, 404, 409:
       if submitted == false { try store.withdrawRevocation() }

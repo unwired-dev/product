@@ -69,10 +69,10 @@ public typealias SyncedDescriptor = (
   func recover(_ entry: String) async throws
   func roster() async throws -> (pending: [String], trusted: [TrustedDeviceSummary])
   func answer(_ id: String, code: String?) async throws
-  func catchUp() async throws
+  @discardableResult func catchUp() async throws -> (proposal: String, current: Bool)?
   func prepareRemoval(_ target: String) async throws
-  func activateRemoval(_ entry: String) async throws -> Bool
-  func discardRemoval() throws
+  func activateRemoval(_ entry: String, proposal: String) async throws -> Bool
+  func discardRemoval(proposal: String) throws
 
   func localMailboxes() throws -> (connections: [SyncConnection], removals: [SyncRemoval])
   func descriptors(readback: Bool) async throws -> [String: SyncedDescriptor]

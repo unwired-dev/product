@@ -84,6 +84,11 @@
     @State private var languageOverride = catalog.override
     @State private var trusted: [TrustedDeviceSummary]?
     @State private var rosterFailure: SessionFailure?
+    @State private var selectedDevice: String?
+    @State private var confirmRemoval = false
+    @State private var removalNotice: String?
+    @State private var removalEntry = ""
+    @State private var proposal: (device: String, proposal: String, submitted: Bool)?
     private var regular: Bool { size == .regular && UIDevice.current.userInterfaceIdiom == .pad }
 
     var body: some View {
@@ -108,13 +113,24 @@
         Button(text("accountRemoval.deletePermanently"), role: .destructive) { perform { try await $0.deleteAccount() } }
       } message: { Text(text("accountRemoval.deleteConfirm")) }
       .interactiveDismissDisabled(busy)
-      .onChange(of: phase) { if phase != .active { recovery = "" } }
+      .onChange(of: phase) {
+        if phase != .active { recovery = ""; removalEntry = "" }
+      }
+      .onChange(of: page) { if page != .account { selectedDevice = nil } }
+      .onChange(of: selectedDevice) {
+        confirmRemoval = false
+        removalEntry = ""
+        if selectedDevice != nil { removalNotice = nil }
+      }
       .onChange(of: state) {
         recovery = ""
         signingOut = false
         deleting = false
         trusted = nil
         rosterFailure = nil
+        selectedDevice = nil
+        removalNotice = nil
+        proposal = nil
         page = nil
       }
     }
@@ -416,12 +432,20 @@
           }.padding(.horizontal, 9).padding(.vertical, 7).frame(width: 249).glassEffect(in: .rect(cornerRadius: 22))
           VStack(alignment: .leading, spacing: 12) {
             let selected = page ?? .privacy
+            let device = selected == .account ? selectedSummary : nil
+            let title = device?.name ?? selected.title
             HStack {
-              Text(selected.title).font(.headline).accessibilityAddTraits(.isHeader)
+              if device != nil {
+                Button { selectedDevice = nil } label: {
+                  Image(systemName: "chevron.left").frame(width: 44, height: 44)
+                }.accessibilityLabel(text("settings.back"))
+              }
+              Text(title).font(.headline).accessibilityAddTraits(.isHeader)
               Spacer()
-              MobileAccountTitle(selected.title).frame(maxWidth: 300)
+              MobileAccountTitle(title).frame(maxWidth: 300)
             }.frame(minHeight: 44)
-            detail(selected, account).id(selected).padding(.top, selected == .account ? 0 : 7)
+            if let device { deviceDetail(device, account) }
+            else { detail(selected, account).id(selected).padding(.top, selected == .account ? 0 : 7) }
           }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.padding(.leading, 8).padding(.trailing, 32).padding(.vertical, 8)
           .background(colors.content.ignoresSafeArea())
@@ -437,6 +461,12 @@
               .tint(colors.ink)
               .navigationTitle(destination.title).navigationBarTitleDisplayMode(.inline)
               .toolbar { ToolbarItem(placement: .principal) { MobileAccountTitle(destination.title) } }
+              .navigationDestination(item: $selectedDevice) { id in
+                if let device = trusted?.first(where: { $0.id == id }) {
+                  deviceDetail(device, account)
+                    .navigationTitle(device.name).navigationBarTitleDisplayMode(.inline)
+                }
+              }
           }
       }
     }
@@ -600,20 +630,182 @@
       return text("revocation.lastActive", ["date": date.formatted(.relative(presentation: .named))])
     }
 
+    private var selectedSummary: TrustedDeviceSummary? {
+      trusted?.first { $0.id == selectedDevice }
+    }
+
+    private func deviceRow(_ key: String, _ value: String) -> some View {
+      HStack {
+        Text(text("revocation." + key))
+        Spacer()
+        Text(value).foregroundStyle(colors.secondary).multilineTextAlignment(.trailing)
+      }.frame(minHeight: regular ? 46 : 52)
+    }
+
+    private func deviceDetail(_ device: TrustedDeviceSummary, _ account: AccountSession) -> some View {
+      let name = ["name": device.name]
+      let currentProposal = proposal?.device == device.id
+      return ScrollView {
+        VStack(alignment: .leading, spacing: regular ? 20 : 26) {
+          if regular || !currentProposal {
+            group {
+              HStack(spacing: 16) {
+                Image(systemName: deviceSymbol(device)).font(.title2)
+                  .frame(width: 60, height: 60).background(colors.content, in: Circle()).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(device.name).font(regular ? .headline : .title3.weight(.semibold))
+                  if let kind = device.kind {
+                    Text(text("revocation.kind_" + kind)).font(.subheadline).foregroundStyle(colors.secondary)
+                  }
+                }
+              }.padding(.horizontal, 2).frame(minHeight: regular ? 87 : 92)
+            }
+            group {
+              if device.current {
+                deviceRow("status", text("revocation.currentDevice"))
+                Divider()
+              }
+              let added = Date(timeIntervalSince1970: device.registeredAt / 1000)
+              deviceRow("addedLabel", added.formatted(date: .abbreviated, time: .omitted))
+              if !device.current, let active = device.activeAt {
+                Divider()
+                deviceRow("lastActiveLabel", Date(timeIntervalSince1970: active / 1000)
+                  .formatted(date: .abbreviated, time: .shortened))
+              }
+            }
+          }
+          if device.current {
+            Text(text(UIDevice.current.userInterfaceIdiom == .pad ? "revocation.signOutIpad" : "revocation.signOutIphone"))
+              .font(.footnote).foregroundStyle(colors.secondary)
+          } else if currentProposal, let proposal {
+            removalForm(device.name, account, id: proposal.proposal, submitted: proposal.submitted)
+          } else if proposal == nil {
+            if device.activeAt == nil {
+              Text(text("revocation.notReported")).font(.footnote).foregroundStyle(colors.secondary)
+            }
+            group {
+              Button(text("settings.remove"), role: .destructive) { confirmRemoval = true }
+                .accessibilityLabel(text("revocation.remove", name)).frame(minHeight: regular ? 46 : 52)
+            }
+          }
+          if let removalNotice { Text(removalNotice).font(.footnote).foregroundStyle(colors.warning) }
+        }.font(bodyFont).padding(.horizontal, regular ? 0 : 16)
+          .padding(.top, regular ? 0 : 8).padding(.bottom, 24)
+      }
+      .background(colors.content.ignoresSafeArea()).privacySensitive()
+      .alert(text("revocation.confirmTitle", name), isPresented: $confirmRemoval) {
+        Button(text("revocation.cancel"), role: .cancel) {}
+        Button(text("revocation.remove", name), role: .destructive) {
+          removeDevice(.revoke(device: device.id), account)
+        }
+      } message: { Text(text("revocation.confirmPhone", name)) }
+    }
+
+    private func removalKey(_ account: AccountSession, id: String) -> String? {
+      #if REGISTRATION
+        guard phase == .active, let adapter = session.adapter,
+          (try? adapter.preparedRemoval(account: account.account))?.proposal == id else { return nil }
+        return try? adapter.backupPrompt(account: account.account).recovery
+      #else
+        return nil
+      #endif
+    }
+
+    @ViewBuilder private func removalForm(_ deviceName: String, _ account: AccountSession,
+      id: String, submitted: Bool) -> some View {
+      let name = ["name": deviceName]
+      if let key = removalKey(account, id: id) {
+        VStack(alignment: .leading, spacing: 10) {
+          Text(text("revocation.proposal", name)).font(.footnote.weight(.semibold))
+          group {
+            Text(key).font(.body.monospaced()).fixedSize(horizontal: false, vertical: true)
+              .accessibilityLabel(key.replacingOccurrences(of: "-", with: ", ")).padding(.vertical, 12)
+          }
+          Text(text("revocation.prompt", name)).font(.footnote).foregroundStyle(colors.secondary)
+          group {
+            TextField(text("revocation.label"), text: $removalEntry)
+              .textInputAutocapitalization(.characters).autocorrectionDisabled().frame(minHeight: 44)
+          }
+          let actions = regular ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 12))
+          actions {
+            Button(role: .destructive) {
+              removeDevice(.confirmRevocation(removalEntry, proposal: id) { current in
+                removalNotice = text(current ? "revocation.removed" : "revocation.superseded")
+              }, account)
+            } label: {
+              Text(text("revocation.remove", name)).frame(maxWidth: regular ? nil : .infinity, minHeight: 44)
+            }.buttonStyle(.borderedProminent).disabled(removalEntry.count != 4)
+            if !submitted {
+              Button(text("revocation.cancel"), role: .cancel) {
+                removeDevice(.cancelRevocation(proposal: id), account)
+              }.frame(minHeight: 44)
+            }
+          }
+        }
+      } else if phase == .active {
+        Button(text("common.retry")) { selectedDevice = nil }
+      }
+    }
+
+    private func removeDevice(_ command: SessionCoordinator.SyncCommand, _ account: AccountSession) {
+      #if REGISTRATION
+        guard !busy, let window = anchor.window, let adapter = session.adapter else { return }
+        busy = true
+        removalNotice = nil
+        removalEntry = ""
+        Task {
+          defer { busy = false }
+          do {
+            let result = try await session.perform(in: window) { coordinator in
+              guard try adapter.state() == state else { throw SessionFailure.invalidIdentity }
+              return try await coordinator.synchronize(command, for: account.account)
+            }
+            guard result == state else { retry(); return }
+            proposal = try adapter.preparedRemoval(account: account.account)
+            if proposal == nil { selectedDevice = nil }
+          } catch {
+            guard (try? adapter.state()) == state else { retry(); return }
+            proposal = try? adapter.preparedRemoval(account: account.account)
+            switch (command, error) {
+            case (_, SessionFailure.cancelled): return
+            case (.confirmRevocation, SyncFailure.rejected): removalNotice = text("revocation.mismatch")
+            case (.confirmRevocation(_, let shown, _), SyncFailure.changed):
+              if let proposal, shown != proposal.proposal { removalNotice = text("revocation.renewed") }
+              else { selectedDevice = nil }
+            case (.confirmRevocation, _): removalNotice = text("revocation.unconfirmed")
+            case (.cancelRevocation, _): removalNotice = text("revocation.cancel-failed")
+            default: removalNotice = text("revocation.prepare-failed")
+            }
+          }
+        }
+      #else
+        removalNotice = text("revocation.prepare-failed")
+      #endif
+    }
+
     @ViewBuilder private func devices(_ account: AccountSession) -> some View {
       card(account, detail: true)
+      if let proposal, trusted?.contains(where: { $0.id == proposal.device }) != true, rosterFailure != nil || trusted != nil {
+        removalForm(text("revocation.device"), account, id: proposal.proposal, submitted: proposal.submitted)
+      }
+      if let removalNotice, selectedDevice == nil {
+        Text(removalNotice).foregroundStyle(colors.secondary)
+      }
       VStack(alignment: .leading, spacing: 10) {
         group(text("revocation.title")) {
           if let trusted {
             ForEach(trusted) { device in
               if device.id != trusted.first?.id { Divider() }
-              HStack(spacing: 12) {
-                Image(systemName: deviceSymbol(device))
-                  .frame(width: regular ? 20 : 24).foregroundStyle(colors.ink)
-                caption(device.name, activity(device))
-                Spacer()
-                if device.current { Text(text("revocation.currentDevice")).foregroundStyle(colors.secondary) }
-              }
+              Button { selectedDevice = device.id } label: {
+                HStack(spacing: 12) {
+                  Image(systemName: deviceSymbol(device))
+                    .frame(width: regular ? 20 : 24).foregroundStyle(colors.ink)
+                  caption(device.name, activity(device))
+                  Spacer()
+                  if device.current { Text(text("revocation.currentDevice")).foregroundStyle(colors.secondary) }
+                  Image(systemName: "chevron.right").foregroundStyle(colors.secondary).accessibilityHidden(true)
+                }.contentShape(Rectangle())
+              }.buttonStyle(.plain).accessibilityHint(text("revocation.showsDetails"))
             }
           } else if let rosterFailure {
             let renew = rosterFailure == .staleAuthentication
@@ -622,7 +814,7 @@
               : text("common.retry")
             Button(title) { Task { await loadDevices(account, renew: renew) } }.frame(minHeight: 52)
           } else { ProgressView().frame(minHeight: 52) }
-        }.task(id: account.account) { await loadDevices(account) }
+        }.task(id: account.account) { if selectedDevice == nil { await loadDevices(account) } }
         Text(text("revocation.footer"))
           .font(.footnote).foregroundStyle(colors.secondary).padding(.horizontal, 16)
       }
@@ -659,9 +851,11 @@
           }
           guard current == state, !Task.isCancelled else { return }
           trusted = devices
+          proposal = try session.adapter?.preparedRemoval(account: account.account)
         } catch {
           guard !Task.isCancelled else { return }
           rosterFailure = error as? SessionFailure ?? .unavailable
+          proposal = try? session.adapter?.preparedRemoval(account: account.account)
         }
       #else
         let tablet = UIDevice.current.userInterfaceIdiom == .pad

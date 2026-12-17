@@ -102,7 +102,7 @@ extension SessionVault {
     return try store.prepareSignOut()
   }
 
-  public func catchUp() async throws {
+  @discardableResult public func catchUp() async throws -> (proposal: String, current: Bool)? {
     guard let product = try store.saved().product else { throw RegistrationError.unavailable }
     let account = product.productAccountId
     if let vault = try store.loadVault(account), vault.published {
@@ -113,7 +113,11 @@ extension SessionVault {
         let ciphertextBase64: String
         let encapsulatedKeyBase64: String
       }
-      var proposal: Epoch?
+      struct Receipt: Decodable {
+        let keyEpoch: Int
+        let recoveryKeyCurrent: Bool
+      }
+      var proposal: Receipt?
       if let pending = vault.revocation, pending.submitted {
         let path = "productAccount:getKeyRotationProposal"
         let (status, data) = try await request(
@@ -132,7 +136,13 @@ extension SessionVault {
           ])
         }
       }
-      if let proposal { try store.settleRevocation(keyEpoch: proposal.keyEpoch) }
+      var receipt: (proposal: String, current: Bool)?
+      if let proposal, let pending = vault.revocation {
+        try store.settleRevocation(keyEpoch: proposal.keyEpoch)
+        let held = try store.publishedVault()
+        guard held.revocation == nil else { throw RegistrationError.unavailable }
+        receipt = (pending.request.proposalId, proposal.recoveryKeyCurrent && proposal.keyEpoch == held.ring.current)
+      }
       if let rotation {
         do {
           let _: Epoch = try await result(
@@ -141,7 +151,9 @@ extension SessionVault {
         } catch let error as RegistrationError where error.endsAccess { throw error } catch
         { /* Adoption is durable. A later sync can acknowledge it. */  }
       }
+      return receipt
     }
+    return nil
   }
 
   public func beginRemoval(deleting: Bool) async throws {

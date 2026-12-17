@@ -1004,7 +1004,13 @@ It cannot submit messages or import personal files.
 
 Settings opens in the iPhone navigation stack or in an iPad workspace
 with a searchable sidebar. Account & Devices shows the signed-in identity,
-the trusted device roster and account removal controls. Email Accounts
+the trusted device roster and account removal controls. Open a device
+to see when it joined. Sign out to remove the current installation.
+Removing another device requires fresh Product Sign-In and confirmation
+of a new Recovery Key. Each window confirms or cancels only the proposal
+it showed. A submitted removal survives a lost reply. The receipt and
+the adopted epoch determine whether the confirmed key is still current.
+Email Accounts
 shows mailbox access, configured sending defaults and consent actions.
 Notifications separates device authorization from mailbox choices.
 Privacy & Data holds the on-device assistance controls. The Swift pilot

@@ -45,14 +45,21 @@ extension AppleSession: PrivateSyncOperations {
   public func answer(_ id: String, code: String?) async throws {
     try await run { try await vault.answer(id, code: code) }
   }
-  public func catchUp() async throws { try await run(vault.catchUp) }
+  @discardableResult public func catchUp() async throws -> (proposal: String, current: Bool)? {
+    try await run(vault.catchUp)
+  }
   public func prepareRemoval(_ target: String) async throws {
     try await run { try await vault.prepareRemoval(target) }
   }
-  public func activateRemoval(_ entry: String) async throws -> Bool {
-    try await run { try await vault.activateRemoval(entry) }
+  public func preparedRemoval(account: MailboxScope.Account) throws -> (device: String, proposal: String, submitted: Bool)? {
+    try read { try vault.preparedRemoval(account: account.id) }
   }
-  public func discardRemoval() throws { try read(vault.discardRemoval) }
+  public func activateRemoval(_ entry: String, proposal: String) async throws -> Bool {
+    try await run { try await vault.activateRemoval(entry, proposal: proposal) }
+  }
+  public func discardRemoval(proposal: String) throws {
+    try read { try vault.discardRemoval(proposal: proposal) }
+  }
 
   public func localMailboxes() throws -> (connections: [SyncConnection], removals: [SyncRemoval]) {
     try read(vault.localMailboxes)

@@ -63,14 +63,19 @@ import MailDomain
         throw SessionFailure.backupRequired
       }
       try await vault.prepareRemoval(device)
-    case .confirmRevocation(let entry):
+    case .confirmRevocation(let entry, let proposal, let settled):
       guard try vault.trust().removalSubmitted != nil else { return }
-      let activated = try await vault.activateRemoval(entry)
-      try await vault.catchUp()
-      guard activated else { throw SyncFailure.changed }
-      guard try vault.trust().removalSubmitted == nil else { throw SessionFailure.unavailable }
-    case .cancelRevocation:
-      if try vault.trust().removalSubmitted != nil { try vault.discardRemoval() }
+      if let receipt = try await vault.catchUp() {
+        guard receipt.proposal == proposal else { throw SyncFailure.changed }
+        settled(receipt.current)
+        return
+      }
+      guard try await vault.activateRemoval(entry, proposal: proposal) else { throw SyncFailure.changed }
+      guard let receipt = try await vault.catchUp(), receipt.proposal == proposal
+      else { throw SessionFailure.unavailable }
+      settled(receipt.current)
+    case .cancelRevocation(let proposal):
+      try vault.discardRemoval(proposal: proposal)
     case .refresh, .recover, .confirmBackup, .move: break
     }
   }

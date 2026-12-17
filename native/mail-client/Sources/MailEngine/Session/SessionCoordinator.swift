@@ -298,8 +298,8 @@ extension SessionCoordinator {
     case approve(request: String, code: String)
     case decline(request: String)
     case revoke(device: String)
-    case confirmRevocation(String)
-    case cancelRevocation
+    case confirmRevocation(String, proposal: String, settled: @MainActor (Bool) -> Void = { _ in })
+    case cancelRevocation(proposal: String)
     case move(MailboxScope.Connection, from: String, to: String)
   }
 

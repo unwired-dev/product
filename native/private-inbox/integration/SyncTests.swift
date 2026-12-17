@@ -416,7 +416,8 @@ extension PrivateInboxTests {
     #expect(try await otherDevice() == nil)
   }
 
-  @Test @MainActor func authorizedDevicesRecoverAndRotateAcrossRestart() async throws {
+  @Test(arguments: [true, false]) @MainActor
+  func authorizedDevicesRecoverAndRotateAcrossRestart(retryBeforeRestart: Bool) async throws {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }
     let (creator, adapter, engine) = fixture.device()
@@ -473,12 +474,34 @@ extension PrivateInboxTests {
     let target = try #require(third.saved().product?.trustedDeviceId)
     let mailbox = try recovered.mailbox(account: account, connection: record.id, profile: "default")
     _ = try await engine.synchronize(.revoke(device: target), for: account)
+    let cancelled = try #require(adapter.preparedRemoval(account: account))
+    _ = try await engine.synchronize(.cancelRevocation(proposal: cancelled.proposal), for: account)
+    #expect(try adapter.preparedRemoval(account: account) == nil)
+    _ = try await engine.synchronize(.revoke(device: target), for: account)
     let replacement = try #require(adapter.backupPrompt(account: account).recovery)
+    let prepared = try #require(adapter.preparedRemoval(account: account))
+    #expect(prepared.device == target && !prepared.submitted)
+    let entry = String(replacement.suffix(4))
+    await #expect(throws: SyncFailure.changed) {
+      try await engine.synchronize(.confirmRevocation(entry, proposal: cancelled.proposal), for: account)
+    }
+    await #expect(throws: SyncFailure.rejected) {
+      try await engine.synchronize(.confirmRevocation("", proposal: prepared.proposal), for: account)
+    }
+    #expect(fixture.proposal == nil)
     await #expect(throws: SessionFailure.offline) {
-      try await engine.synchronize(.confirmRevocation(String(replacement.suffix(4))), for: account)
+      try await engine.synchronize(.confirmRevocation(entry, proposal: prepared.proposal), for: account)
     }
     #expect(try creator.loadVault(account.id)?.revocation?.submitted == true)
     #expect(fixture.rotations[target] == nil)
+    if retryBeforeRestart {
+      var current: Bool?
+      _ = try await engine.synchronize(.confirmRevocation(entry, proposal: prepared.proposal) {
+        current = $0
+      }, for: account)
+      #expect(current == true)
+      #expect(try adapter.preparedRemoval(account: account) == nil)
+    }
     let (reopened, _, restarted) = fixture.device(reopening: creator)
     _ = try await restarted.restore()
     #expect(try reopened.loadVault(account.id)?.revocation == nil)
