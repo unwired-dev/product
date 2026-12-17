@@ -138,6 +138,22 @@ extension AppleDrafts: UnsubscribeOperations {
       access: sender.refused ? .authorizationRequired : sender.verified ? .verified : .cached)
   }
 
+  func aliases(_ mailbox: DeliveryMailbox) async throws -> [String] {
+    guard try sender(mailbox.connection) == mailbox, mailbox.access == .verified else { throw DraftFailure.stale }
+    let aliases: [String]
+    if mailbox.provider == .gmail {
+      let profile = try access.profile(mailbox.connection)
+      let source = try session.vault.mailbox(account: accountID, connection: mailbox.connection, profile: profile)
+      aliases = try await AppleMailbox(source).acceptedGmailAliases()
+    } else {
+      aliases = try await run {
+        try await access.manualAliases(connection: mailbox.connection, generation: mailbox.generation)
+      }
+    }
+    guard try sender(mailbox.connection) == mailbox else { throw DraftFailure.stale }
+    return aliases
+  }
+
   func verify(_ mailbox: DeliveryMailbox) async throws {
     try session.beginCommand()
     defer { session.endCommand() }

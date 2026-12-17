@@ -6,6 +6,16 @@ import Testing
 
 private let sender = Draft.Sender(connection: "home", address: "me@example.org", signature: Draft.paragraphs("Me"))
 
+@Test func receivingAliasUsesOnlyVisibleAddressesOfTheSelectedMailbox() {
+  let alias = Draft.Sender(connection: "home", address: "alias@example.org")
+  let other = Draft.Sender(connection: "away", address: "away@example.org")
+  let headers = ["to": "away@example.org", "cc": "My group: Name <ALIAS@example.org>;"]
+  #expect(sender.receiving(headers, among: [other, alias]) == alias)
+  #expect(sender.receiving(headers, among: [other]) == sender)
+  #expect(sender.receiving(["to": sender.address, "cc": alias.address], among: [alias]) == sender)
+  #expect(sender.receiving(["bcc": alias.address, "from": alias.address], among: [alias]) == sender)
+}
+
 @Test func replyKeepsAnotherIdentityInTheSameProfile() {
   let headers = ["from": "other@example.org", "to": "me@example.org, guest@example.org"]
   func addresses(_ kind: Draft.Response.Kind) -> [String] {

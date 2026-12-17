@@ -122,6 +122,9 @@ import Testing
       generation: generation, provider: provider, access: access)
   }
 
+  var verifiedAliases = [String]()
+  func aliases(_ mailbox: DeliveryMailbox) async throws -> [String] { verifiedAliases }
+
   func verify(_ mailbox: DeliveryMailbox) async throws { verifications += 1 }
 
   func claim(_ id: String, from mailbox: DeliveryMailbox) async throws -> Bool {
@@ -209,6 +212,53 @@ import Testing
     processor.pause()
     return try await processor.list(profile: "personal").first
   }
+}
+
+@Test @MainActor func aliasesBelongToOneActiveMailboxIncarnation() async throws {
+  let vault = DeliveryFixture()
+  let outbox = vault.reopen()
+  let draft = try vault.draft()
+  let scope = MailboxScope(account: vault.accountID, connection: draft.connection,
+    epoch: vault.epoch, generation: vault.generation, profile: "personal")
+  vault.verifiedAliases = ["alias@example.org"]
+  let choices = try await outbox.aliases(in: scope)
+  #expect(choices == [Draft.Sender(connection: draft.connection, address: "alias@example.org")])
+  vault.epoch = "replaced"
+  await #expect(throws: DraftFailure.stale) { try await outbox.aliases(in: scope) }
+}
+
+@Test(arguments: [DeliveryProvider.gmail, .microsoft], [false, true])
+@MainActor func queuedAliasRetainsItsAddressOrFailsClosed(provider: DeliveryProvider, withdrawn: Bool) async throws {
+  let vault = DeliveryFixture()
+  vault.provider = provider
+  var draft = try vault.draft()
+  draft.from = "alias@example.org"
+  vault.verifiedAliases = [draft.from]
+  let entry = try await vault.admit(draft)
+  if withdrawn { vault.verifiedAliases = [] }
+  vault.time = entry.sendAt + 1
+  let remaining = try await vault.run()
+  if withdrawn {
+    #expect(remaining?.state == .failed && remaining?.problem == .mailbox)
+    #expect(vault.submissions.isEmpty && vault.claims.isEmpty)
+  } else {
+    #expect(remaining == nil)
+    #expect(vault.submissions.count == 1)
+    #expect(vault.submissions.first?.segments.first?.text?.hasPrefix("From: alias@example.org\r\n") == true)
+  }
+}
+
+@Test @MainActor func withdrawingAnAliasDuringGraphPreparationStopsSubmission() async throws {
+  let vault = DeliveryFixture()
+  var draft = try vault.largeGraphDraft()
+  draft.from = "alias@example.org"
+  vault.verifiedAliases = [draft.from]
+  let entry = try await vault.admit(draft)
+  vault.onPrepare = { vault.verifiedAliases = [] }
+  vault.time = entry.sendAt
+  let remaining = try await vault.run()
+  #expect(remaining?.state == .failed && remaining?.problem == .mailbox)
+  #expect(vault.preparations.count == 1 && vault.submissions.isEmpty)
 }
 
 @Test @MainActor func retryAfterPeerAdmissionCannotSendAConflictCopy() async throws {
@@ -809,7 +859,7 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   }
 #endif
 
-@Test @MainActor func smtpLostAppendOnlyReconcilesFiling() async throws {
+@Test(arguments: [false, true]) @MainActor func smtpLostAppendOnlyReconcilesFiling(alias: Bool) async throws {
   let vault = DeliveryFixture()
   vault.provider = .imap
   let worker = MailboxWorker(mailbox: vault.server, profile: "personal")
@@ -818,6 +868,10 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   _ = try await worker.folder("Filed", in: inbox)
   let before = await vault.server.read().revision
   var draft = try vault.draft()
+  if alias {
+    draft.from = "alias@example.org"
+    vault.verifiedAliases = [draft.from]
+  }
   draft.cc = try JSONDecoder().decode([Draft.Recipient].self, from: Data(#"[{"address":"cc@example.org"}]"#.utf8))
   draft.bcc = try JSONDecoder().decode([Draft.Recipient].self, from: Data("""
     [{"address":"hidden@example.org","name":"A very long recipient display name to fold this field"},
@@ -827,8 +881,10 @@ func graphEditDiscardsOnlyKnownUnsentPreparation(uncertain: Bool) async throws {
   vault.time = entry.sendAt
   let filing = try #require(try await vault.run())
   #expect(filing.state == .filing)
+  vault.verifiedAliases = []
   #expect(vault.recipients == ["to@example.org", "cc@example.org", "hidden@example.org", "second@example.org"])
   let text = try #require(vault.submissions.first?.segments.first?.text)
+  #expect(text.hasPrefix("From: \(draft.from)\r\n"))
   #expect(!text.contains("Bcc:") && !text.contains("hidden@") && !text.contains("second@"))
   #expect(vault.appended == [entry.message])
   #expect(entry.message.segments.first?.text?.contains("Bcc:") == true)

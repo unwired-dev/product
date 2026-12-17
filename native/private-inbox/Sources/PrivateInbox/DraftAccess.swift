@@ -400,7 +400,8 @@ extension DraftAccess {
     for mailbox in saved.connections {
       let profile = try store.profile(of: mailbox, saved: saved)
       guard let identity = sending.first(where: { $0.profile == profile })?.identity,
-        identity.epoch == mailbox.epoch, identity.address == mailbox.receipt.address,
+        identity.epoch == mailbox.epoch,
+        identity.address == mailbox.receipt.address || RegistrationStore.envelopeAddress(identity.address),
         try store.publishedVault().ring.identifier("mailbox", mailbox.receipt.account) == identity.record
       else { continue }
       defaults[profile] = (mailbox.id, identity.address)

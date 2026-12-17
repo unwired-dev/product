@@ -1074,6 +1074,13 @@ and five attempts. Sending another code on the same connection
 invalidates the old one. Only the verified address and mailbox binding
 enter encrypted Product Sync. The verification message bypasses Drafts
 and the Outbox so it cannot be retried on another device.
+The Outbox checks that a selected alias still belongs to the original
+mailbox when accepting a Draft, claiming it and handing it to the provider.
+The message keeps its From header. Ordinary SMTP delivery uses the
+connection address on the envelope. If the alias is withdrawn before
+submission, the Outbox stops and keeps the Draft available for editing.
+If the provider already accepted the message, Sent filing and uncertain
+delivery checks continue against that mailbox without resending.
 Notifications separates device authorization from mailbox choices. On
 iPhone and iPad, the active Profile owns the Quiet Schedule. The start,
 end and switch sync independently. A window checks the schedule it showed

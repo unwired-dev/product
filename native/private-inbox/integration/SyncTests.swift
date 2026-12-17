@@ -790,7 +790,8 @@ extension PrivateInboxTests {
     #expect(try await moved.read().document == queued.document)
   }
 
-  @Test @MainActor func profileDefaultSurvivesReauthorizationButNotMailboxReplacement() async throws {
+  @Test(arguments: [false, true])
+  @MainActor func profileDefaultSurvivesReauthorizationButNotMailboxReplacement(alias: Bool) async throws {
     let fixture = SyncFixture()
     defer { fixture.cleanup() }
     let (store, adapter, session) = fixture.device()
@@ -802,7 +803,8 @@ extension PrivateInboxTests {
     let local = try #require(adapter.localMailboxes().connections.first)
     let epoch = try #require(local.epoch)
     let vault = SessionVault(store)
-    let address = try #require(store.saved().connection(local.id)?.receipt.address)
+    let primary = try #require(store.saved().connection(local.id)?.receipt.address)
+    let address = alias ? "different@example.invalid" : primary
     func choice(_ version: Int) throws -> StoredPayload {
       try fixture.row(store.sealProfileRecord([
         "kind": "sending", "profile": "default", "version": version,
