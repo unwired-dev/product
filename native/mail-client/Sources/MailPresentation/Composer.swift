@@ -120,7 +120,13 @@ private struct ComposeForm: View {
   @State private var discard = false
   private var draft: Draft { model.draft }
   private var missing: Bool { draft.to.isEmpty && draft.cc.isEmpty && draft.bcc.isEmpty && draft.entries == nil }
-  private var title: String { draft.subject.isEmpty ? label("newMessage") : draft.subject }
+  private var title: String {
+    #if os(iOS)
+      if let response = draft.response { return catalog.text("message." + response.kind.rawValue) }
+      if placement == .card || placement == .full { return label("newMessage") }
+    #endif
+    return draft.subject.isEmpty ? label("newMessage") : draft.subject
+  }
   private func label(_ name: String) -> String { catalog.text("drafts." + name) }
   private func perform(_ action: ComposerModel.Action) { Task { await model.perform(action) } }
 
@@ -190,7 +196,7 @@ private struct ComposeForm: View {
       return VStack(spacing: 0) {
         HStack(spacing: 11.5) {
           close.labelStyle(.iconOnly).buttonBorderShape(.circle).controlSize(.large).frame(width: 40, height: 44)
-          Text(draft.response == nil ? label("newMessage") : title).fontWeight(.semibold).lineLimit(1)
+          Text(title).fontWeight(.semibold).lineLimit(1)
             .frame(maxWidth: .infinity)
           CommandInput(scene: scene, composer: true).frame(width: 200)
           senderMenu(card: true).buttonStyle(.plain).frame(maxWidth: 247.7).layoutPriority(1)
