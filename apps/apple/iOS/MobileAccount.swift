@@ -190,24 +190,26 @@
               }
               if !regular { Spacer(minLength: 44) }
               AppleButton(dark: scheme == .dark, regular: regular) { perform { try await $0.signIn(.apple) } }
-                .id(scheme).frame(height: regular ? 46 : 52).padding(.top, regular ? 32 : 0)
+                .id(scheme).frame(height: regular ? 46 : 52)
+                .frame(maxWidth: regular ? 368 : .infinity).padding(.top, regular ? 32 : 0)
               Button {
                 perform { try await $0.signIn(.google) }
               } label: {
                 Text("Continue with Google").font(regular ? .subheadline : .headline).foregroundStyle(colors.primary)
-                  .frame(maxWidth: .infinity, minHeight: regular ? 46 : 52)
+                  .frame(maxWidth: regular ? 368 : .infinity, minHeight: regular ? 46 : 52)
                   .background(regular ? colors.quiet : .clear,
                     in: .rect(cornerRadius: regular ? 7 : 26))
                   .overlay(RoundedRectangle(cornerRadius: regular ? 7 : 26).stroke(.quaternary))
               }.buttonStyle(.plain)
               Text(text("onboarding.signIn.finePrint")).font(regular ? .caption : .footnote).foregroundStyle(colors.secondary)
                 .multilineTextAlignment(regular ? .leading : .center)
+                .frame(maxWidth: regular ? 368 : .infinity, alignment: regular ? .leading : .center)
                 .padding(.top, regular ? 28 : 0)
             }
-            .frame(maxWidth: regular ? 368 : .infinity, minHeight: regular ? 0 : max(0, proxy.size.height - 129))
+            .frame(maxWidth: regular ? 393 : .infinity, minHeight: regular ? 0 : max(0, proxy.size.height - 129), alignment: .leading)
             .padding(.horizontal, 16).padding(.top, regular ? 16 : 90).padding(.bottom, regular ? 24 : 39)
             .frame(maxWidth: .infinity, minHeight: proxy.size.height)
-          }.padding(.trailing, regular ? 16 : 0)
+          }.padding(.leading, regular ? 9 : 0)
         }
       }.background(colors.content.ignoresSafeArea()).toolbarVisibility(.hidden, for: .navigationBar)
     }
